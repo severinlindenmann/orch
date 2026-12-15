@@ -164,76 +164,143 @@ def _start(b):
     return json.loads(out)["url"]
 
 
-def _key(b):
-    """What session.js does on the way back: drop the code cookie, trade the code for the page key."""
-    code = b.jar.pop("orch_relay_code")
-    r, out = b.req("POST", "/signin/relay/key", {"code": code, "verifier": b.verifier})
-    assert r.status == 200 and r.getheader("Cache-Control") == "no-store", out
-    b.page = json.loads(out)["secret"]
-    return code
+def _finish(b, code, state, verifier=None, **extra):
+    """What the way back's page (relay-back.js) POSTs: the address it came back to and this tab's verifier."""
+    q = "?" + urlencode({"code": code, "state": state, **extra})
+    body = {"query": q, "verifier": b.verifier if verifier is None else verifier}
+    return b.req("POST", "/signin/relay/finish", body)
+
+
+def _flow(b) -> str:
+    return next(k for k in b.jar if k.startswith("orch_relay_flow_"))
+
+
+def _sessions(root) -> list:
+    d = dashlogin._dir(root, create=True)
+    return dashlogin._load(d, dashlogin._SESSIONS, "sessions")
 
 
 def _back(b, relay):
+    """The browser comes back from the relay: the page (no cookie, nothing asked), then its same-origin POST."""
     code, state = relay.sign_in(_start(b))
-    r, _ = b.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
-    assert r.status == 303
-    return b.jar["orch_relay_code"]
+    r, out = b.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
+    assert r.status == 200 and b.set_cookies == [] and b"Opening your workspace" in out
+    r, out = _finish(b, code, state)
+    assert r.status == 200 and r.getheader("Cache-Control") == "no-store", out
+    b.page = json.loads(out)["secret"]
+    return code, state
 
 
-def test_the_way_back_code_trades_for_the_page_key_once(live):
-    """ORCH-3724: the cookie holds a one-time code, never the page key; the code works once."""
+def test_the_way_back_page_sets_no_cookie_makes_no_session_and_pins_its_script(live):
+    """ORCH-3867 (F1, R1): coming back does nothing on the server; only the page's script, by its sha256, runs."""
+    from orch_dashboard import relaylogin
+    from orch_dashboard.server import web_file
+
     root, port, relay = live
     _on(root)
     b = Browser(port)
-    code = _back(b, relay)
-    _key(b)
+    code, state = relay.sign_in(_start(b))
+    r, out = b.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
+    assert r.status == 200 and b.set_cookies == [] and _sessions(root) == []
+    assert code in relay.codes  # the relay was not asked
+    js = web_file("relay-back.js")
+    pin = base64.b64encode(hashlib.sha256(js).digest()).decode()
+    csp = r.getheader("Content-Security-Policy")
+    assert f"script-src 'sha256-{pin}'" in csp and "default-src 'none'" in csp and "connect-src 'self'" in csp
+    assert r.getheader("Referrer-Policy") == "no-referrer" and r.getheader("Cache-Control") == "no-store"
+    assert out.count(b"<script>") == 1 and b"<script>" + js + b"</script>" in out
+    assert relaylogin._back_script()[1] == csp
+
+
+def test_finish_signs_in_once(live):
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    code, state = _back(b, relay)
     r, out = b.req("GET", "/api/session-state")
     assert json.loads(out)["state"] == "signed-in"
-    page = b.page
-    b.page = None
-    r, out = b.req(
-        "POST", "/signin/relay/key", {"code": code, "verifier": b.verifier}
-    )  # the same code again: spent
-    assert r.status == 403 and out == b"This sign-in did not finish. Sign in again."
-    assert page not in out.decode()
+    page, b.page = b.page, None
+    b.jar.update({"orch_relay_flow_x": "x" * 43})
+    r, out = _finish(b, code, state)  # the same code and state again: spent
+    assert r.status == 403 and page not in out.decode()
+    assert len(_sessions(root)) == 1
 
 
-def test_the_code_needs_the_session_cookie_it_was_made_for(live):
-    """Another local page that got the code cookie (cookies go to every port) but holds another session, or none,
-    gets no key; its try spends the code, so the real page signs in again instead of sharing a key."""
+def test_another_port_with_every_cookie_but_not_the_verifier_gets_nothing(live):
+    """ORCH-3867 F1: another server on this host gets every cookie of it (the flow cookie too) and can send any
+    Origin from outside a browser. Without the verifier from this tab's own storage: no session, the relay is not
+    asked, and the real page still finishes."""
     root, port, relay = live
     _on(root)
     b = Browser(port)
-    code = _back(b, relay)
-    other = Browser(port)
-    r, _ = other.req("POST", "/signin/relay/key", {"code": code, "verifier": b.verifier})  # no session cookie
-    assert r.status == 403
-    b2 = Browser(port)
-    code2 = _back(b2, relay)
-    name = dashlogin.cookie_name(root)
-    other.jar[name] = b.jar[name]  # b's session cookie with b2's code
-    r, _ = other.req("POST", "/signin/relay/key", {"code": code2, "verifier": b2.verifier})
-    assert r.status == 403
-    r, _ = b2.req("POST", "/signin/relay/key", {"code": code2, "verifier": b2.verifier})  # spent
-    assert r.status == 403
-
-
-def test_both_cookies_without_the_page_verifier_give_no_key(live):
-    """Another server on this host gets every cookie of it (the session cookie and the code) and can send any
-    Origin from outside a browser; without the verifier from the page's own storage it gets no key."""
-    root, port, relay = live
-    _on(root)
-    b = Browser(port)
-    code = _back(b, relay)
+    code, state = relay.sign_in(_start(b))
     thief = Browser(port)
     thief.jar = dict(b.jar)
-    for verifier in ("", "w" * 43):
-        r, out = thief.req("POST", "/signin/relay/key", {"code": code, "verifier": verifier})
-        assert r.status == 403 and out == b"This sign-in did not finish. Sign in again."
-    r, _ = b.req(
-        "POST", "/signin/relay/key", {"code": code, "verifier": b.verifier}
-    )  # spent by the wrong try
-    assert r.status == 403
+    for verifier in ("", "w" * 43, 5):
+        r, out = _finish(thief, code, state, verifier=verifier)
+        assert r.status == 403 and b"secret" not in out, out
+        assert not any(k.startswith("orch_dash") for k in thief.jar)
+    assert code in relay.codes and _sessions(root) == []
+    r, _ = _finish(b, code, state)
+    assert r.status == 200 and dashlogin.cookie_name(root) in b.jar
+
+
+def test_a_planted_flow_never_lets_the_person_in_as_someone_else(live):
+    """F1 the other way round: a server on another port starts its own flow (its own verifier) and plants its flow
+    cookie; the person's page has another verifier, so the planted flow never finishes in their browser."""
+    root, port, relay = live
+    _on(root)
+    evil = Browser(port)
+    evil.verifier = "e" * 43
+    code, state = relay.sign_in(_start(evil))
+    person = Browser(port)
+    person.jar = dict(evil.jar)
+    r, _ = _finish(person, code, state)
+    assert r.status == 403 and _sessions(root) == []
+
+
+def test_a_planted_cookie_of_the_same_name_does_not_block_the_sign_in(live):
+    """Review of ORCH-3867: another port sets a cookie with this flow's name and a longer path (the browser sends
+    it first) or a broken one; the finish tries every value of exactly this name."""
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    code, state = relay.sign_in(_start(b))
+    name = _flow(b)
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    h = {"Host": HOST, "Origin": f"https://{HOST}", "Content-Type": "application/json"}
+    h["Cookie"] = f'{name}=junk; bad="x; {name}={b.jar[name]}; orch_relay_flow_0000000000000000=y'
+    body = {"query": "?" + urlencode({"code": code, "state": state}), "verifier": b.verifier}
+    c.request("POST", "/signin/relay/finish", json.dumps(body), h)
+    r = c.getresponse()
+    assert r.status == 200 and json.loads(r.read())["secret"]
+
+
+def test_two_tabs_starting_a_sign_in_at_once_both_finish(live):
+    """ORCH-3867 R2: each tab keeps its own verifier (sessionStorage) and each flow its own cookie."""
+    root, port, relay = live
+    _on(root)
+    one, two = Browser(port), Browser(port)
+    two.verifier = "t" * 43
+    c1, s1 = relay.sign_in(_start(one))
+    two.jar = one.jar  # the same browser: one cookie jar
+    c2, s2 = relay.sign_in(_start(two))
+    assert len([k for k in one.jar if k.startswith("orch_relay_flow_")]) == 2
+    r, out = _finish(one, c1, s1)
+    assert r.status == 200, out
+    r, out = _finish(two, c2, s2)
+    assert r.status == 200, out
+    assert len(_sessions(root)) == 2 and not any(k.startswith("orch_relay_flow_") for k in one.jar)
+
+
+def test_the_state_of_another_flow_is_refused(live):
+    root, port, relay = live
+    _on(root)
+    b, other = Browser(port), Browser(port)
+    code, _ = relay.sign_in(_start(b))
+    _, state = relay.sign_in(_start(other))
+    r, _ = _finish(b, code, state)
+    assert r.status == 403 and _sessions(root) == []
 
 
 @pytest.mark.parametrize("body", [{}, {"check": "x" * 64}, {"check": "A" * 64}, {"check": 5}])
@@ -243,40 +310,44 @@ def test_start_needs_the_page_check(live, body):
     b = Browser(port)
     r, out = b.req("POST", "/signin/relay/start", body)
     assert r.status == 400 and out == b"This page is out of date. Reload it and try again."
-    assert "orch_relay_flow" not in b.jar
+    assert not any(k.startswith("orch_relay_flow") for k in b.jar)
 
 
-def test_an_ended_or_unknown_code_gives_no_key(live, monkeypatch):
-    from orch_dashboard import relaylogin
-
+@pytest.mark.parametrize("body", [{}, {"query": 5}, {"query": "x" * 3001}])
+def test_finish_needs_the_way_backs_address(live, body):
     root, port, relay = live
     _on(root)
     b = Browser(port)
-    code = _back(b, relay)
-    for bad in ({"code": "x" * 43, "verifier": b.verifier}, {"code": 5}, {"verifier": b.verifier}, {}):
-        r, _ = b.req("POST", "/signin/relay/key", bad)
-        assert r.status == 403
-    real = time.time
-    monkeypatch.setattr(relaylogin.time, "time", lambda: real() + relaylogin.CODE_LIFE + 1)
-    r, _ = b.req("POST", "/signin/relay/key", {"code": code, "verifier": b.verifier})
-    assert r.status == 403
+    relay.sign_in(_start(b))
+    r, out = b.req("POST", "/signin/relay/finish", body)
+    assert r.status == 400 and out == b"This page is out of date. Reload it and try again."
 
 
-def test_the_code_route_is_fenced(live):
+def test_finish_is_fenced(live):
     root, port, relay = live
     _on(root)
     b = Browser(port)
-    code = _back(b, relay)
+    code, state = relay.sign_in(_start(b))
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     h = {"Host": HOST, "Origin": "https://evil.example", "Content-Type": "application/json"}
     h["Cookie"] = "; ".join(f"{k}={v}" for k, v in b.jar.items())
-    c.request("POST", "/signin/relay/key", json.dumps({"code": code}), h)
+    body = {"query": "?" + urlencode({"code": code, "state": state}), "verifier": b.verifier}
+    c.request("POST", "/signin/relay/finish", json.dumps(body), h)
     r = c.getresponse()
-    assert r.status == 403 and b"secret" not in r.read()
-    r, _ = b.req(
-        "POST", "/signin/relay/key", {"code": code, "verifier": b.verifier}
-    )  # the refused try did not reach the code
+    assert r.status == 403 and b"secret" not in r.read() and not r.headers.get_all("Set-Cookie")
+    r, _ = _finish(b, code, state)  # the refused try did not reach the flow
     assert r.status == 200
+
+
+def test_stopped_at_the_relay_says_so_and_ends_the_flow(live):
+    """J1: a refusal is one line the page shows."""
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    code, state = relay.sign_in(_start(b))
+    r, out = _finish(b, code, state, error="access_denied")
+    assert r.status == 403 and out == signin_relay.ENDED.encode()
+    assert not any(k.startswith("orch_relay_flow_") for k in b.jar) and _sessions(root) == []
 
 
 def test_door_endpoint_reports_the_relay_only_when_on(live):
@@ -302,7 +373,7 @@ def test_start_sets_the_flow_cookie_and_answers_the_relay_page(live):
     b = Browser(port)
     url = _start(b)
     assert url.startswith(RELAY + "/signin/sf_")
-    raw = next(c for c in b.set_cookies if c.startswith("orch_relay_flow="))
+    raw = next(c for c in b.set_cookies if c.startswith("orch_relay_flow_"))
     assert "HttpOnly" in raw and "SameSite=Lax" in raw and "Path=/signin/relay" in raw and "Secure" in raw
     assert "Max-Age=600" in raw
     flow = relay.flows[url.rsplit("/", 1)[1]]
@@ -352,9 +423,8 @@ def test_one_address_cannot_use_up_the_workspace_sign_in_budget(live):
     )
     assert r.status == 429
     person = Browser(port, addr="198.51.100.7")
-    code, state = relay.sign_in(_start(person))
-    r, _ = person.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
-    assert r.status == 303 and dashlogin.cookie_name(root) in person.jar
+    _back(person, relay)
+    assert dashlogin.cookie_name(root) in person.jar
 
 
 class _H:
@@ -399,9 +469,7 @@ def test_callers_with_no_known_address_share_one_budget_under_the_relays(live):
     assert hidden.count(200) == signin_relay.UNKNOWN_STARTS[0][1] and set(hidden) == {200, 429}
     assert len(relay.flows) < 20  # the relay still has room
     person = Browser(port, addr="198.51.100.7")
-    code, state = relay.sign_in(_start(person))
-    r, _ = person.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
-    assert r.status == 303
+    _back(person, relay)
 
 
 def test_back_without_the_flow_cookie_is_refused(live):
@@ -410,32 +478,34 @@ def test_back_without_the_flow_cookie_is_refused(live):
     starter = Browser(port)
     code, state = relay.sign_in(_start(starter))
     other = Browser(port)  # the code and state reach another browser (login CSRF, a stolen link)
-    r, out = other.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
-    assert r.status == 403 and b"another browser" in out and b'href="/"' in out
+    r, out = _finish(other, code, state, verifier=starter.verifier)
+    assert r.status == 403 and b"another browser" in out
     assert not any(k.startswith("orch_dash") for k in other.jar)
 
 
-def test_back_with_the_cookie_signs_in_and_always_goes_to_the_start_page(live):
+def test_finish_sets_the_session_and_answers_the_key(live):
     root, port, relay = live
     _on(root)
     b = Browser(port)
     code, state = relay.sign_in(_start(b))
-    query = urlencode({"code": code, "state": state, "next": "https://evil.example/"})
-    r, _ = b.req("GET", "/signin/relay/back?" + query, origin=False)
-    assert r.status == 303 and r.getheader("Location") == "/"
+    flow = _flow(b)
+    r, out = _finish(
+        b, code, state, next="https://evil.example/"
+    )  # nothing from the request says where to go
+    assert (
+        r.status == 200
+        and r.getheader("Location") is None
+        and r.getheader("Referrer-Policy") == "no-referrer"
+    )
     session = next(c for c in b.set_cookies if c.startswith(dashlogin.cookie_name(root) + "="))
     assert (
         "HttpOnly" in session and "SameSite=Strict" in session and "Secure" in session and "Path=/" in session
     )
     # to the hard cap, not IDLE_DAYS from sign-in: the record ends it sooner without use (ORCH-3714)
     assert int(session.split("Max-Age=")[1].split(";")[0]) == dashlogin.CAP_DAYS * 86400
-    assert "orch_relay_flow" not in b.jar  # the flow cookie is gone
-    page = next(c for c in b.set_cookies if c.startswith("orch_relay_code="))
-    assert "HttpOnly" not in page and "SameSite=Strict" in page and "Max-Age=120" in page
-    # the key itself is never a cookie
-    assert not any(c.startswith("orch_relay_page=") for c in b.set_cookies)
-    # the page trades the code for its key (session.js); then the browser acts as the relay person
-    _key(b)
+    assert flow not in b.jar  # this flow's cookie is gone
+    assert len(b.set_cookies) == 2  # the key itself is never a cookie
+    b.page = json.loads(out)["secret"]
     r, out = b.req("GET", "/session/me", origin=False)
     me = json.loads(out)
     assert me["login"] == "relay" and me["person"] == "Anna" and me["own_name"] is True
@@ -445,20 +515,13 @@ def test_back_with_the_cookie_signs_in_and_always_goes_to_the_start_page(live):
     assert got == [
         ("relay", "Anna", "relay.example.org", True)
     ]  # Settings: "Signed in with relay.example.org"
-    # the same code and state again: spent
-    b2 = Browser(port)
-    b2.jar["orch_relay_flow"] = "x" * 43
-    r, out = b2.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
-    assert r.status == 403
 
 
 def test_relay_person_acts_as_themselves(live):
     root, port, relay = live
     _on(root)
     b = Browser(port)
-    code, state = relay.sign_in(_start(b))
-    b.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
-    _key(b)
+    _back(b, relay)
     from types import SimpleNamespace
 
     from orch_dashboard import tokenlogin
@@ -498,9 +561,7 @@ def test_every_password_route_is_closed_while_the_relay_door_is_on(live, path):
     _on(root)
     b = Browser(port)
     if path in pwlogin.SIGNED_IN:
-        code, state = relay.sign_in(_start(b))
-        b.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
-        _key(b)
+        _back(b, relay)
     r, out = b.req("POST", path, {"link": "x" * 43, "name": "Anna", "password": "x" * 12})
     assert r.status == 403
     assert out == b"This workspace signs in with relay.example.org. Use Sign in with relay.example.org."
@@ -533,9 +594,7 @@ def test_a_relay_person_is_signed_in_on_the_sign_in_chip(live, right):
     relay.people["rp_anna1"]["right"] = right
     _on(root)
     b = Browser(port)
-    code, state = relay.sign_in(_start(b))
-    b.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
-    _key(b)
+    _back(b, relay)
     r, out = b.req("GET", "/api/session-state")
     assert r.status == 200 and json.loads(out) == {"state": "signed-in"}
     b.page = None  # the cookie alone (no page key): view only
@@ -555,9 +614,7 @@ def test_removed_on_the_relay_signs_out_on_next_check(live):
     root, port, relay = live
     _on(root)
     b = Browser(port)
-    code, state = relay.sign_in(_start(b))
-    b.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
-    _key(b)
+    _back(b, relay)
     d = dashlogin._dir(root, create=False)
     rows = dashlogin._load(d, dashlogin._SESSIONS, "sessions")
     rows[0]["relay_checked"] -= signin_relay.CHECK_EVERY + 1
@@ -577,6 +634,7 @@ def test_a_flow_without_its_kept_check_does_not_sign_in(live):
     b = Browser(port)
     code, state = relay.sign_in(_start(b))
     relaylogin._checks.clear()
-    r, out = b.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
+    r, out = _finish(b, code, state)
     assert r.status == 403 and b"has ended" in out
-    assert "orch_relay_code" not in b.jar and not any(k.startswith("orch_dash") for k in b.jar)
+    assert not any(k.startswith(("orch_dash", "orch_relay_flow")) for k in b.jar)
+    assert code in relay.codes  # the relay was not asked

@@ -17,7 +17,10 @@ use std::collections::HashMap;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/v1/phone/pair", post(pair))
-        .route("/v1/phone/push", post(register_push))
+        .route(
+            "/v1/phone/push",
+            post(register_push).delete(crate::webapp::push_off),
+        )
         .route("/v1/phone/workspaces", get(workspaces))
         .route(
             "/v1/phone/workspaces/:id",
@@ -155,6 +158,10 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
 
 async fn register_push(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<StatusCode> {
     let v = parse_body(&body)?;
+    // a browser of the web app: its Web Push address (ORCH-4142)
+    if v.get("webpush").is_some() {
+        return crate::webapp::push_on(&app, &h, &v["webpush"]);
+    }
     let t = v["apns_token"].as_str().unwrap_or("");
     if !(64..=200).contains(&t.len()) || !t.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(invalid(
@@ -1765,7 +1772,8 @@ pub async fn push_message(app: &AppState, q: &Value) {
             .map(|(s, t, ..)| (s, t))
             .collect()
     };
-    if targets.is_empty() {
+    let web = web_targets(app, &to, &from, &q["body"], is_text);
+    if targets.is_empty() && web.is_empty() {
         return;
     }
     let name = {
@@ -1799,7 +1807,59 @@ pub async fn push_message(app: &AppState, q: &Value) {
         payload["text_id"] = q["id"].clone();
     }
     add_signed(&mut payload, q);
-    send_pushes(app, targets, &payload).await;
+    let plain = crate::webpush::payload_from_apns(&payload);
+    futures_util::join!(
+        send_pushes(app, targets, &payload),
+        crate::webpush::send_all(app, web, &plain, q["type"] == "question"),
+    );
+}
+
+/// The web app's browsers a push goes to (ORCH-4142): the same rules as for phones (reach, `to`, mute, the text
+/// budget), for every browser that turned notifications on.
+fn web_targets(
+    app: &AppState,
+    to: &str,
+    from: &str,
+    body: &Value,
+    is_text: bool,
+) -> Vec<(String, crate::webpush::Sub)> {
+    let c = app.db.lock().unwrap();
+    // only a browser with a live session that is not on a shared computer: one whose session ran out (or ended
+    // by an admin Reset) is not reached until it signs in again, even while its row waits for the idle sweep
+    let Ok(mut st) = c.prepare(
+        "SELECT d.id,d.workspaces,d.web_push FROM phones d WHERE d.kind='web' AND d.web_push IS NOT NULL
+         AND EXISTS (SELECT 1 FROM web_sessions s JOIN people p ON p.id=s.person
+            WHERE s.device=d.id AND s.gen=p.gen AND s.created_at>?1 AND s.last_used>?2)
+         AND NOT EXISTS (SELECT 1 FROM web_sessions s WHERE s.device=d.id AND s.shared=1)",
+    ) else {
+        return vec![];
+    };
+    let t = crate::util::now();
+    let rows: Vec<(String, String, String)> = st
+        .query_map(
+            rusqlite::params![
+                t - crate::webapp::SESSION_MAX,
+                t - crate::webapp::SESSION_IDLE
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map(|r| r.flatten().collect())
+        .unwrap_or_default();
+    let mut budget = app.push_budget.lock().unwrap();
+    rows.into_iter()
+        .filter(|(id, w, _)| {
+            store::parse_ws_list(w).iter().any(|x| x == from) && (to == "phones" || to == id)
+        })
+        .filter(|(id, ..)| !store::push_muted(&c, id, from, body))
+        .filter(|(id, ..)| {
+            !is_text
+                || budget
+                    .entry(format!("{from}|{id}"))
+                    .or_default()
+                    .allow(crate::util::now())
+        })
+        .filter_map(|(id, _, s)| crate::webpush::open_sub(&app.key, &id, &s).map(|sub| (id, sub)))
+        .collect()
 }
 
 /// The words of a push (ORCH-3692, contracts/vectors/push-text-v1.json): every `http://` or `https://` link
