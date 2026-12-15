@@ -944,20 +944,26 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
 def _kv_shape(t: str, code: bool | str = False, test: bool = False) -> bool:
     """Does a line hold a secret name whose value has a value's shape (_judge)? Each secret name is looked
     at; the scan goes on inside a value that is none (`f(secret: &[u8], token: "x")`)."""
+    return _kv_value_at(t, code, test) is not None
+
+
+def _kv_value_at(t: str, code: bool | str = False, test: bool = False) -> int | None:
+    """Where the value of the first secret name that _kv_shape counts starts in t, or None; -1 when the line
+    holds too many secret names to judge one by one (it counts, fail closed, with no place)."""
     from orch import phone_view
 
     pos = 0
     for _ in range(_MAX_HEADS):
         hit = next(phone_view._SECRET_KV._hits(t[pos:]), None)
         if hit is None:
-            return False
+            return None
         start = hit.end() - len(hit.group(3))  # where the value starts, in t[pos:]
         if _judge(t, hit, pos + start, code, t[: pos + hit.start()], test):
-            return True
+            return pos + start
         # ${API_TOKEN:-}, auth::Token: no new name inside a reference or a quoted type
         ref = None if code is True else _REF_AT.match(t, pos + start) or _CODE_TYPE.match(t, pos + start)
         pos = ref.end() if ref is not None else pos + max(start, 1)
-    return True  # a line with that many secret names is not judged one by one: it counts (fail closed)
+    return -1  # a line with that many secret names is not judged one by one: it counts (fail closed)
 
 
 # ORCH-2573 (Fernscout's public app, tests/fixtures/fsmini): in a code file a secret name is often a
@@ -1447,15 +1453,68 @@ def find(
     return [{"kind": k, "line": ln} for (ln, k) in sorted(found)]
 
 
-def refusal(found: list[dict], root: Path | None = None) -> str:
+# the secret name right before a value: the name, a closing quote or bracket, the separator and an opening
+# quote; or a flag and its blank (`--token x`). The separator is needed, so no piece of a value reads as one.
+_NAME_BEFORE = re.compile(
+    r"(?<![\w.-])([A-Za-z_][\w.-]{0,39})[\"'`\]\\]*\s*(?:=>|:=|[?+]?=|:)\s*[\"'`]?\Z"
+    r"|(?<![\w.-])--?([A-Za-z_][\w.-]{0,39})\s+[\"'`]?\Z"
+)
+
+
+def place(text: str, hit: dict, *, code: bool = False, shape: bool = True, test: bool = False) -> str:
+    """Where on its line a hit is, in plain words for a refusal, never the value (ORCH-3556): " at column 12"
+    and, for a value after a secret name, ", after the name sessions". "" when the place cannot be told
+    (the hit came from a cleaned or joined form of the line, a stored key, a line too full of names)."""
+    lines = text.split("\n")
+    if not 1 <= hit.get("line", 0) <= len(lines):
+        return ""
+    raw, kind, col = lines[hit["line"] - 1], hit.get("kind"), None
+    try:
+        rx = next((r for k, r in PATTERNS if k == kind and r.search(raw) is not None), None)
+        if rx is not None:
+            col = rx.search(raw).start()
+        elif kind == "secret-value":
+            from orch import phone_view
+
+            at = _kv_value_at(raw, code, test) if (code or shape) else None
+            if at is not None and at >= 0:
+                col = at
+            elif at is None:
+                scrubbed = phone_view._scrub_text(raw, kv=not (code or shape))
+                if scrubbed != raw:
+                    col = next(
+                        (i for i, (a, b) in enumerate(zip(raw, scrubbed, strict=False)) if a != b),
+                        min(len(raw), len(scrubbed)),
+                    )
+    except Exception:  # noqa: BLE001 - the place is a help, the refusal stands without it
+        return ""
+    if col is None:
+        return ""
+    out = f" at column {col + 1}"
+    if kind == "secret-value":
+        try:
+            from orch import phone_view
+
+            m = _NAME_BEFORE.search(raw[:col])
+            name = (m.group(1) or m.group(2)) if m is not None else ""
+            if name and phone_view.secret_name(name) and not find(name, strict=False):
+                out += f", after the name {name}"
+        except Exception:  # noqa: BLE001 - the name is a help too
+            pass
+    return out
+
+
+def refusal(found: list[dict], root: Path | None = None, text: str | None = None) -> str:
     """One sentence for the first hit. When the saved keys could not be compared, that comes first, with the
-    core's reason and the way out (a moved folder names its command), never "a secret" for harmless text."""
+    core's reason and the way out (a moved folder names its command), never "a secret" for harmless text.
+    With the scanned text the sentence also says where on the line the hit is (place)."""
     if any(f["kind"] == "keys-unreadable" for f in found):
         return unreadable_refusal(root)
     first = found[0]
     more = f" (and {len(found) - 1} more)" if len(found) > 1 else ""
+    where = place(text, first, shape=False) if text is not None else ""
     return (
-        f"The text has {WORDS.get(first['kind'], 'a secret')} on line {first['line']}{more}. "
+        f"The text has {WORDS.get(first['kind'], 'a secret')} on line {first['line']}{where}{more}. "
         "Remove it and try again."
     )
 
@@ -1549,6 +1608,7 @@ def refuse_if_secret_in(
     at, field = next((ln, f) for ln, f in reversed(starts) if ln <= first["line"])
     text = parts[starts.index((at, field))]
     line = f" on line {first['line'] - at + 1}" if "\n" in text else ""  # ORCH-2511: where it matched
+    line += place(text, {**first, "line": first["line"] - at + 1})  # ORCH-3556: and where on the line
     more = f" (and {len(found) - 1} more)" if len(found) > 1 else ""
     kind = WORDS.get(first["kind"], "a secret")
     raise Refused(
@@ -1765,6 +1825,8 @@ def refuse_if_secret(
         shown = Path(str(name)).name if name else ""
         label = f"The {what} {shown!r}" if shown and not find(shown, strict=False) else f"The {what}"
         where = f"in a file inside it on line {first['line']}" if inside else f"on line {first['line']}"
+        if not inside:  # ORCH-3556: where on the line, read as the file was read
+            where += place(data.decode("utf-8", "replace"), first, code=is_code(name))
         more = f" (and {len(found) - 1} more)" if len(found) > 1 else ""
         raise Refused(
             f"{label} has {WORDS.get(first['kind'], 'a secret')} {where}{more}, so nothing was {verb}. "
