@@ -84,11 +84,13 @@ Register-ScheduledTask -TaskName orchsmoke -Action $a -User $user -Password $pas
 $old = (Get-CimInstance Win32_UserProfile | Where-Object SID -eq $sid).LocalPath
 if ($old) { Remove-Item (Join-Path $old "orch-flow.log") -Force -ErrorAction SilentlyContinue }
 Start-ScheduledTask orchsmoke
-$t0 = Get-Date
+# A Stopwatch, not the clock: a fresh clone's clock can jump hours when Windows syncs it, which ended this wait
+# and the flow's own waits at once and cut the flow log short (ORCH-4185, develop 32608888).
+$t0 = [Diagnostics.Stopwatch]::StartNew()
 do {
     Start-Sleep 5
     $s = (Get-ScheduledTask orchsmoke).State; $r = (Get-ScheduledTaskInfo orchsmoke).LastTaskResult
-} while (($s -eq "Running" -or $r -eq 267011) -and ((Get-Date) - $t0).TotalSeconds -lt $MaxSec)
+} while (($s -eq "Running" -or $r -eq 267011) -and $t0.Elapsed.TotalSeconds -lt $MaxSec)
 Unregister-ScheduledTask orchsmoke -Confirm:$false
 # The profile folder can be C:\Users\<user>.<PC> when an old one is left over: ask Windows where it is.
 $profileDir = (Get-CimInstance Win32_UserProfile | Where-Object SID -eq $sid).LocalPath
