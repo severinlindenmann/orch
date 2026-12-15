@@ -2807,7 +2807,8 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .tabbar{position:static;flex:none}
 @media(min-width:721px){.device-app .tabbar{display:none}}
 /* a toast stands above the message box and the tab bar, never over Send */
-.device-app .toasts{bottom:calc(var(--touch) * 2 + var(--s4))}
+.device-app .toasts{top:auto;bottom:calc(var(--touch) * 2 + var(--s4));pointer-events:none}
+.device-app .toast{pointer-events:auto}
 @media(max-width:720px){
   .device-app:is([data-view=chat],[data-view=ticket],[data-view=new]) :is(.tabbar,.b-top){display:none}
   .device-app .b-list{border-right:0}
