@@ -1178,7 +1178,7 @@ def test_home_has_no_empty_sections():
             " ['drafts', 'stops'], ['drafts', 'stops', 'running orders']].map(listWords)))",
         ],
         capture_output=True,
-        text=True,
+        encoding="utf-8",  # node writes UTF-8; Windows reads cp1252 by default
         check=True,
     ).stdout
     assert json.loads(words) == ["", "drafts", "drafts or stops", "drafts, stops or running orders"]
@@ -1498,7 +1498,7 @@ def test_proposal_time_and_budget_show_only_values_and_your_time_once():
             "\n".join(src) + f"\nconsole.log(JSON.stringify({cases}.map(([t, b]) => timeBudget(t, b))))",
         ],
         capture_output=True,
-        text=True,
+        encoding="utf-8",  # node writes UTF-8; Windows reads cp1252 by default
         check=True,
     ).stdout
     empty, no_cost, full = json.loads(out)
@@ -1649,7 +1649,7 @@ def test_look_cards_on_a_tiny_dom():
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     test = Path(__file__).with_name("look-cards-dom.test.mjs")
-    out = subprocess.run(["node", "--test", str(test)], check=False, capture_output=True, text=True)
+    out = subprocess.run(["node", "--test", str(test)], check=False, capture_output=True, encoding="utf-8")
     assert out.returncode == 0, out.stdout + out.stderr
 
 
