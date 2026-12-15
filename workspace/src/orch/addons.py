@@ -193,6 +193,9 @@ def _src_env(name: str) -> str | None:
     return os.environ.get(name) if _env_source_ok() else None
 
 
+_NOTES_SHOWN: set[str] = set()
+
+
 def ignored_source_note() -> str | None:
     """Plain words for a person whose ORCH_REPO / ORCH_REF are set but not honoured on this install."""
     if _env_source_ok() or not (os.environ.get("ORCH_REPO") or os.environ.get("ORCH_REF")):
@@ -2812,7 +2815,8 @@ def batched(root: Path) -> set[str]:
 def add(root: Path, source: str, yes: bool = False, project_only: bool = False) -> None:
     """Install (if needed) and turn on in this workspace. `source` = built-in name or ./folder."""
     note = ignored_source_note()
-    if note:
+    if note and note not in _NOTES_SHOWN:  # once per command: init turns on many add-ons in one process
+        _NOTES_SHOWN.add(note)
         print(note, file=sys.stderr)
     if project_only:
         if not consented(root, source):
