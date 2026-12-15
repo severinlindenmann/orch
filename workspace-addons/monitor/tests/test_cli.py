@@ -38,24 +38,30 @@ ADD = ["rule", "add", "--watch", "programs:Simulator", "--when", "count>2 for 10
        "--pick", "oldest", "--keep", "2", "--json"]  # fmt: skip
 
 
-def test_helper_adds_a_rule_on_its_ticket_as_a_try_run(helper, capsys):
+def test_helper_adds_an_own_run_rule_that_is_on_at_once(helper, capsys):
+    """Owner pick C (ORCH-3577): a helper's stop rule watches its own run's programs and acts at once."""
     root, tid = helper
     rc, out, _ = run(capsys, *ADD)
     r = json.loads(out)
-    assert rc == 0 and r["state"] == "trying" and r["ticket"] == tid and r["ends"] == "ticket_done"
-    assert r["made_by"].startswith("agent:")
+    assert rc == 0 and r["state"] == "on" and r["ticket"] == tid and r["ends"] == "ticket_done"
+    assert r["watch"]["ticket"] == tid and r["watch"]["started_by"] == "orch"
+    assert r["made_by"].startswith("agent:") and r["allowed_by"].startswith("own run: agent:")
     assert (store.rules_dir(root) / f"{r['id']}.json").is_file()
+    assert store.find_rule(root, r["id"])["state"] == "on"  # the hash matches: the loop keeps it on
 
 
-def test_helper_turns_its_own_rule_on_only_after_a_try_run(helper, capsys, monkeypatch):
+def test_helper_rule_for_every_ticket_starts_as_a_try_run(helper, capsys):
+    _root, tid = helper
+    r = json.loads(run(capsys, *ADD, "--any-ticket")[1])
+    assert r["state"] == "trying" and "ticket" not in r["watch"] and r["ticket"] == tid
+    assert "allowed_by" not in r
+
+
+def test_helper_turns_its_own_rule_back_on_without_a_try_run(helper, capsys):
     root, _tid = helper
-    r = json.loads(run(capsys, *ADD, "--only-ticket")[1])
-    rc, out, _err = run(capsys, "rule", "on", r["id"], "--json")
-    assert rc == 2 and "try run" in json.loads(out)["error"]
-    st = store.state(root)
-    st["rules"][r["id"]] = {"tries": 1}
-    store.save_state(root, st)
-    rc, out, _ = run(capsys, "rule", "on", r["id"], "--json")
+    r = json.loads(run(capsys, *ADD)[1])
+    assert run(capsys, "rule", "off", r["id"], "--json")[0] == 0
+    rc, _out, _ = run(capsys, "rule", "on", r["id"], "--json")
     assert rc == 0
     on = store.find_rule(root, r["id"])
     assert on["state"] == "on" and on["allowed_by"].startswith("own run: agent:")
@@ -87,7 +93,7 @@ def test_helper_can_not_turn_on_a_rule_that_reaches_other_tickets(helper, capsys
     """ORCH-3990: a helper's own stop rule must watch only its ticket's programs; its own clean rule only the
     entries a helper may clean by hand."""
     root, _tid = helper
-    r = json.loads(run(capsys, *ADD)[1])  # no --only-ticket: every ticket's programs
+    r = json.loads(run(capsys, *ADD, "--any-ticket")[1])  # every ticket's programs
     _tried(root, r["id"])
     rc, out, _ = run(capsys, "rule", "on", r["id"], "--json")
     assert rc == 2 and "other tickets" in json.loads(out)["error"]
