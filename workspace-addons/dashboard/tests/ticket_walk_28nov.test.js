@@ -211,6 +211,23 @@ test('W-033: no line without a recorded change; never a guess', () => {
   assert.match(text(c.sinceThenLine(two)), /^Since then: pull request 131 merged on .+, pull request 132 closed on .+\.$/);
 });
 
+test('E2E r12 #19: In short follows the ticket to Done: no stale "Left" sentence, the merged pull request said', () => {
+  const c = ctx();
+  const summary = 'PR #4529 is green on the full CI and in the merge queue. Left: the queue\'s verdict.';
+  const helper = {at:'2026-12-10T00:08:00Z', by:'agent:claude', text:'Status active -> review'};
+  const done = {...base, status:'done', summary, refs:[pr(4529, 'merged')], history:[helper]};
+  const all = nodes(c.detail(done));
+  assert.equal(text(keyed(all, 'summary')), 'In short. PR #4529 is green on the full CI and in the merge queue.');
+  assert.equal(text(c.sinceThenLine(done)), 'Since then: pull request 4529 merged.');
+  // still in Review: the helper's words stay as written, and no line without a recorded change (W-033)
+  const review = {...done, status:'review'};
+  assert.equal(text(keyed(nodes(c.detail(review)), 'summary')), 'In short. ' + summary);
+  assert.equal(c.sinceThenLine(review), null);
+  // lines stay lines; a summary that only said what was left shows no empty "In short."
+  assert.equal(c.summaryShown({status:'done', summary:'Built it.\n\nStill left: the deploy.\nNext: ask the owner.'}), 'Built it.');
+  assert.equal(c.overviewInShort({...done, summary:'Left: everything.', refs:[]})[0], null);
+});
+
 // ---- O-08: what the click-through a-ticket-property-kinds found, as unit checks
 test('O-08: a choice whose save failed goes back to what is saved now, not to the value of its first draw', async () => {
   const toasts = [], synced = [];
