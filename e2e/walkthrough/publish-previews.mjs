@@ -155,8 +155,8 @@ try {
   const map = page.frames().find((f) => f.url().startsWith('https://www.google.com/maps'));
   const mapText = map ? await map.evaluate(() => document.body.innerText).catch(() => '') : '';
   check(/Map data/.test(mapText), 'links: embedded Google Map shows inside the page');
-  // Video players (YouTube, Vimeo) stay blank: an embed inherits the frame's opaque origin and the players need
-  // their own (ORCH-4145; a separate preview host name would fix it). Not checked here.
+  // Video players (YouTube, Vimeo) stay blank here: no frame address, so an embed inherits the frame's opaque origin.
+  // With ORCH_PUBLISH_FRAME_URL they play: e2e/walkthrough/publish-video-embeds.mjs (ORCH-4147).
   await save('links');
 
   await open('html');

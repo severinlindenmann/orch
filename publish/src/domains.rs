@@ -76,6 +76,10 @@ fn reserved(st: &State, host: &str) -> bool {
             .as_deref()
             .is_some_and(|u| at_or_below(host, &crate::config::url_host(u)))
         || cfg.app_hosts.iter().any(|h| h.host == host)
+        // the preview frame's whole site (ORCH-4147): no app may share a site with the frame of HTML pages
+        || cfg
+            .frame_host()
+            .is_some_and(|f| at_or_below(host, &crate::config::site_of(&f)))
         || cfg
             .domain_reserved
             .iter()

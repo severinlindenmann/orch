@@ -1,11 +1,15 @@
 // /_/frame.html: runs inside <iframe sandbox="allow-scripts"> on the file page (opaque origin, so it cannot
-// reach the parent page, its #k= key, cookies or storage). The parent posts the decrypted files once:
+// reach the parent page, its #k= key, cookies or storage). When the server has a frame address of its own
+// (ORCH_PUBLISH_FRAME_URL, ORCH-4147) it runs there instead, inline, with allow-same-origin: another site than the
+// file page, so embedded video players get a real origin and the page still cannot reach the file page. The parent posts the decrypted files once:
 // {entry, files: [{path, type, bytes}]}. Relative URLs in the page, its CSS and fetch()/XHR calls are
 // served from those files via blob: URLs. Links to other .html files of the folder open them in place; links to
 // other sites open in a new tab (a site loaded inside this frame is blocked by the file page's CSP; ORCH-4145).
 "use strict";
 (function () {
   if (window.parent === window) return;
+  // The file page's origin on the frame's own address (the server fills it in); "" on the public URL (opaque).
+  const PARENT = "__PARENT_ORIGIN__";
   const TYPES = {
     html: "text/html", htm: "text/html", css: "text/css", js: "text/javascript", mjs: "text/javascript",
     json: "application/json", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
@@ -133,13 +137,17 @@
     });
   }
 
-  window.addEventListener("message", function (e) {
-    if (done || e.source !== window.parent || !e.data || !Array.isArray(e.data.files)) return;
+  // The files come once, from the parent window (and on the frame's own address from the file page's origin); the
+  // listener is gone before the page's own code runs, so nothing the page sends later is taken as files.
+  window.addEventListener("message", function onFiles(e) {
+    if (done || e.source !== window.parent || (PARENT && e.origin !== PARENT)) return;
+    if (!e.data || !Array.isArray(e.data.files)) return;
     done = true;
+    window.removeEventListener("message", onFiles);
     e.data.files.forEach(function (f) {
       if (f && typeof f.path === "string" && f.bytes instanceof Uint8Array) files[f.path] = f;
     });
     if (e.data.entry in files) render(e.data.entry);
   });
-  window.parent.postMessage({ orchFrame: "ready" }, "*");
+  window.parent.postMessage({ orchFrame: "ready" }, PARENT || "*");
 })();
