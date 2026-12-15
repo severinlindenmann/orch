@@ -1209,12 +1209,12 @@ window.DOCS_SAMPLE = {
     {
      "who": "you",
      "text": "You sign in at the relay's /app with your relay account",
-     "detail": "Your email code or authenticator code. Tick This is a shared computer on a computer that is not yours."
+     "detail": "The relay's own sign-in page. Tick This is a shared computer on a computer that is not yours."
     },
     {
      "who": "server",
      "text": "Relay makes this browser one of your devices",
-     "detail": "Signed in for up to 30 days, or 14 days unused; a shared computer for at most 12 hours and it keeps nothing. Every text the browser sends carries its own key."
+     "detail": "Signed in for up to 30 days, or 14 days unused; a shared computer for at most 12 hours and it keeps nothing. Every write is signed with this browser's own key."
     },
     {
      "who": "server",
@@ -1235,10 +1235,10 @@ window.DOCS_SAMPLE = {
      "branch": [
       {
        "if": "Always, a command approval or Merge",
-       "then": "Your authenticator code first"
+       "then": "A fresh authenticator code first"
       },
       {
-       "if": "No connection",
+       "if": "A text with no connection",
        "then": "Waits and goes out later"
       },
       {
