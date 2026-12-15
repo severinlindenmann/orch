@@ -2075,6 +2075,9 @@ def stack(root: Path) -> list[dict]:
                         ),
                         **({"links": q["links"]} if isinstance(q.get("links"), list) else {}),
                         **({"group": q["group"]} if isinstance(q.get("group"), str) else {}),
+                        # E2E r12 #21: a new request from another workspace starts no work until the person
+                        # says Work on it, so Review does not count it as holding up work now
+                        **({"new_request": True} if q.get("kind") == "relay:request" else {}),
                         # ORCH-2182: the decision-first card's "If you wait" and "What matters" lines
                         **({"if_wait": q["if_wait"]} if isinstance(q.get("if_wait"), str) else {}),
                         **(
