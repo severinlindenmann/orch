@@ -608,41 +608,51 @@ pub async fn session_layer(
     if let Err(e) = browser_checks(&app.cfg.public_url, &parts.headers) {
         return e.into_response();
     }
+    // the session first: nobody without one makes the relay read a body (outside review, ORCH-4140)
+    let dev = {
+        let c = app.db.lock().unwrap();
+        match session_of(&c, &parts.headers) {
+            Ok(Some(s)) => s.0,
+            Ok(None) => return signed_out(),
+            Err(e) => return e.into_response(),
+        }
+    };
+    let too_large = || {
+        ApiError {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            code: "too_large",
+            message: "This file is too big for the web app.".into(),
+        }
+        .into_response()
+    };
     let write = !matches!(parts.method, Method::GET | Method::HEAD);
     let (bytes, body) = if write && path.starts_with("/v1/") {
+        let said = parts
+            .headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<usize>().ok());
+        if said.is_some_and(|n| n > MAX_WRITE) {
+            return too_large();
+        }
         match axum::body::to_bytes(body, MAX_WRITE).await {
             Ok(b) => (Some(b), None),
-            Err(_) => {
-                return ApiError {
-                    status: StatusCode::PAYLOAD_TOO_LARGE,
-                    code: "too_large",
-                    message: "This file is too big for the web app.".into(),
-                }
-                .into_response()
-            }
+            Err(_) => return too_large(),
         }
     } else {
         (None, Some(body))
     };
-    let dev = {
+    if let Some(b) = &bytes {
+        let pq = parts
+            .uri
+            .path_and_query()
+            .map(|p| p.as_str().to_string())
+            .unwrap_or(path.clone());
         let c = app.db.lock().unwrap();
-        let s = match session_of(&c, &parts.headers) {
-            Ok(Some(s)) => s,
-            Ok(None) => return signed_out(),
-            Err(e) => return e.into_response(),
-        };
-        if let Some(b) = &bytes {
-            let pq = parts
-                .uri
-                .path_and_query()
-                .map(|p| p.as_str().to_string())
-                .unwrap_or(path.clone());
-            if let Err(e) = check_proof(&c, &s.0, &parts.headers, parts.method.as_str(), &pq, b) {
-                return e.into_response();
-            }
+        if let Err(e) = check_proof(&c, &dev, &parts.headers, parts.method.as_str(), &pq, b) {
+            return e.into_response();
         }
-        s.0
-    };
+    }
     if let Ok(v) = HeaderValue::from_str(&format!("{dev}.{}", device_mac(&dev))) {
         parts.headers.insert(DEVICE_HEADER, v);
     }
@@ -710,17 +720,31 @@ pub fn is_live_words(s: &str) -> bool {
 pub fn answer_needs_step_up(item: &Value, msg: &Value) -> bool {
     let sub = msg["subtype"].as_str().unwrap_or("");
     if sub == "decision" {
+        // fail closed (outside review): only a refusal, or Allow once on a card the relay knows is not a command,
+        // goes without a fresh code
         let choice = msg["decision"]["choice"].as_str().unwrap_or("");
-        return choice == "always" || (choice == "allow_once" && item["kind"] == "command");
+        return match choice {
+            "deny" | "no" | "not_now" | "cancel" => false,
+            "allow_once" => item.is_null() || item["kind"] == "command",
+            _ => true,
+        };
     }
     if sub == "answer" {
         let opt = msg["answer"]["option"].as_str().unwrap_or("");
-        if is_live_words(opt) || msg["answer"]["label"].as_str().is_some_and(is_live_words) {
+        let words = [
+            opt,
+            msg["answer"]["label"].as_str().unwrap_or(""),
+            msg["answer"]["text"].as_str().unwrap_or(""),
+        ];
+        if words.iter().any(|w| is_live_words(w) || risky_text(w)) {
             return true;
         }
         if let Some(opts) = item["request"]["options"].as_array() {
             return opts.iter().any(|o| {
-                o["id"].as_str() == Some(opt) && o["label"].as_str().is_some_and(is_live_words)
+                o["id"].as_str() == Some(opt)
+                    && o["label"]
+                        .as_str()
+                        .is_some_and(|l| is_live_words(l) || risky_text(l))
             });
         }
     }
@@ -1058,7 +1082,8 @@ async fn register_key(State(app): State<AppState>, h: HeaderMap, body: Bytes) ->
     if had.as_deref() == Some(pk) {
         return Ok(Json(json!({"key_id": crate::signkeys::key_id(&raw)})));
     }
-    if had.is_some() && !stepped_up(&c, &dev) {
+    // a first key too (outside review): a stolen cookie alone cannot put its own key in before the browser does
+    if !stepped_up(&c, &dev) {
         return Err(step_up_needed());
     }
     crate::phonekeys::set_on_pair(&c, &dev, Some(pk))?;
@@ -1206,8 +1231,10 @@ fn risky_text(t: &str) -> bool {
         .filter(|w| !w.is_empty())
         .collect();
     words.iter().any(|w| {
-        matches!(*w, "always" | "accept" | "merge" | "publish")
-            || w.starts_with("allow")
+        matches!(
+            *w,
+            "always" | "accept" | "merge" | "publish" | "deploy" | "release" | "ship"
+        ) || w.starts_with("allow")
             || w.starts_with("approv")
     }) || t.contains("put it live")
         || t.contains("put live")
@@ -1279,6 +1306,13 @@ mod tests {
         assert!(!answer_needs_step_up(&req, &ans("b")));
         assert!(answer_needs_step_up(&Value::Null, &ans("merge")));
         assert!(!answer_needs_step_up(&Value::Null, &ans("emerge")));
+        // fail closed (outside review): an unknown choice, Allow once on a card the relay cannot find, other go words
+        assert!(answer_needs_step_up(&req, &dec("allow_session")));
+        assert!(answer_needs_step_up(&Value::Null, &dec("allow_once")));
+        assert!(!answer_needs_step_up(&Value::Null, &dec("deny")));
+        assert!(answer_needs_step_up(&Value::Null, &ans("deploy")));
+        let said = json!({"subtype": "answer", "answer": {"option": "b", "text": "approve and ship it"}});
+        assert!(answer_needs_step_up(&req, &said));
     }
 
     #[test]
