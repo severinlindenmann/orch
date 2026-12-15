@@ -126,8 +126,7 @@ async fn setup(t: &T, id: &str, name: &str, token: &str) -> Person {
         .starts_with("data:image/svg+xml;base64,"));
     let secret = b32dec(v["key"].as_str().unwrap());
     assert_eq!(secret.len(), 20);
-    // the first code of the setup uses the step before now, so later codes can use the current step
-    let code = totp(&secret, (now() / 30 - 1) as u64, 6);
+    let code = setup_code(&secret).await;
     let short = post_json(
         t,
         "/signin/setup/finish",
@@ -165,6 +164,19 @@ async fn setup(t: &T, id: &str, name: &str, token: &str) -> Person {
 async fn person(t: &T, name: &str, rights: Value) -> Person {
     let (id, token) = add_person(t, name, rights).await;
     setup(t, &id, name, &token).await
+}
+
+/// The first authenticator code of a setup: the step before now, so later codes can use the current
+/// step. The server takes one step either side of its own clock, so this code only works until the
+/// current 30-second step ends; close to that turn, wait for the next step first, or a slow request
+/// lands two steps later and is refused with 422 (ORCH-4184, flaky on release 85).
+async fn setup_code(secret: &[u8]) -> String {
+    const MARGIN: i64 = 5;
+    let left = 30 - now().rem_euclid(30);
+    if left <= MARGIN {
+        tokio::time::sleep(std::time::Duration::from_millis(left as u64 * 1000 + 100)).await;
+    }
+    totp(secret, (now() / 30 - 1) as u64, 6)
 }
 
 /// The authenticator code of now, with the used-step memory cleared (each test sign-in needs a fresh code).
@@ -2002,7 +2014,7 @@ async fn a_setup_restarted_in_another_tab_never_keeps_an_unseen_secret() {
             r.get(0)
         })
         .unwrap();
-    let code = totp(&secret, (now() / 30 - 1) as u64, 6);
+    let code = setup_code(&secret).await;
     let base = t.base.clone();
     let tok = token.clone();
     let finish = tokio::spawn(async move {
