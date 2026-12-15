@@ -173,6 +173,7 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   await p2.getByRole('button', { name: 'Sign out' }).first().click();
   await p2.locator('#signout').getByRole('button', { name: 'Sign out' }).click();
   await p2.getByRole('heading', { name: 'You are signed out' }).waitFor();
+  must((await p2.locator('#b-list').innerHTML()) === '' && (await p2.locator('#b-thread').innerHTML()) === '', 'signed out: nothing of hers is left in the page');
   must((await browserOf(anna)) === undefined, 'signed out herself: no browser of hers left on the relay');
   const h = await admin('GET', '/admin/api/history');
   const kinds = new Set(h.j.items.map((i) => i.kind));

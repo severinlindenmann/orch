@@ -48,6 +48,7 @@
   // blob: address; html and svg are never shown inline (they only get a name and the words "Open on the computer").
   const IMG_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
   const blobUrls = new Map(); // blob_id -> object URL | 'loading' | 'failed'
+  function blobsDrop() { for (const u of blobUrls.values()) if (String(u).startsWith('blob:')) URL.revokeObjectURL(u); blobUrls.clear(); }
   function blobImg(f, alt) {
     if (!f || !f.blob_id) return '';
     if (!IMG_MIME.has(f.mime)) return `<span class="file-chip"><span class="file-type">${esc((f.name.split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><span><strong>${esc(f.name)}</strong><br><span class="meta">Open on the computer</span></span></span>`;

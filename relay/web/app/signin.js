@@ -11,7 +11,16 @@
   const WEBMARK = 'orch.app.web';
   const webMark = (on) => { try { if (on) localStorage.setItem(WEBMARK, '1'); else localStorage.removeItem(WEBMARK); } catch (_) { /* private window */ } };
   const hadWeb = () => { try { return localStorage.getItem(WEBMARK) === '1'; } catch (_) { return false; } };
-  function cut() { webMark(false); feedReset(); feedForget(); dropDev(); keysDrop(); DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer); setState('cut'); }
+  // signed out or cut: the keys, the kept feed, the pictures and what the page shows all go
+  function endSession(state) {
+    webMark(false); feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop();
+    DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer);
+    Object.assign(D, { ws: [], tickets: [], questions: [], messages: [], thread: [], loaded: false });
+    for (const id of ['b-list', 'b-thread']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
+    V.shown = null;
+    setState(state);
+  }
+  function cut() { endSession('cut'); }
 
   let timer = null, busy = false;
   async function refresh(withThread) {
@@ -94,6 +103,7 @@
     DEV = { id: me.device, name: me.person ? me.person + ' · ' + me.name : me.name, web: true };
     SHARED = !!me.shared;
     webMark(!SHARED);
+    if (SHARED) { await feedForget(); await keysDrop(); }
     try { DKEY = await ensureKey(me); } catch (x) { if (x instanceof Cut) return cut(); DKEY = null; }
     await startApp(false);
     if (welcome) toast('You are signed in' + (SHARED ? '. Nothing is kept on this computer.' : '.'));

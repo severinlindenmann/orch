@@ -35,14 +35,15 @@
     }
     return { attachments: out, files };
   }
-  async function sendText(to, fields, staged) {
-    V.sendId = V.sendId || cid(); // kept for a retry of this same message, so a lost answer never makes a second one
-    const body = { to, client_id: V.sendId, ...fields };
+  async function sendText(to, fields, staged, own) {
+    // the id is kept for a retry of this same message, so a lost answer never makes a second one; own = a text of its own
+    const id = own || (V.sendId = V.sendId || cid());
+    const body = { to, client_id: id, ...fields };
     const up = staged.length ? await upload(staged) : { attachments: [], files: [] };
     if (up.attachments.length) body.attachments = up.attachments;
     // signed with this browser's key; without one the relay takes it only while it still takes unsigned texts
     await api('POST', '/v1/phone/send', DKEY ? await signedText(body, up.files) : body);
-    V.sendId = null;
+    if (!own) V.sendId = null;
   }
   function sendError(x) {
     V.sending = false;
@@ -106,8 +107,8 @@
       await api('POST', '/app/shared', { on });
     } catch (x) { if (x instanceof Cut) return cut(); toast(x.message, true); return render(); }
     SHARED = on;
-    if (on) { MEMKEY = DKEY; webMark(false); feedForget(); keysDrop(); try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
-    else { webMark(true); if (DKEY) await keyPut(DEV.id, DKEY).catch(() => {}); MEMKEY = null; feedSave(); toast('This browser keeps your messages again, so the next start is quick.'); }
+    if (on) { MEMKEY = DKEY; webMark(false); clearTimeout(F.saveT); F.saveT = null; await feedForget(); await keysDrop(); try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
+    else { webMark(true); if (DKEY && await keyPut(DEV.id, DKEY).then(() => true, () => false)) MEMKEY = null; feedSave(); toast('This browser keeps your messages again, so the next start is quick.'); }
     render();
   }
 
@@ -135,7 +136,7 @@
       const shown = QWORD[d.answer] || d.answer;
       await answerQ(d.q, { answer: d.answer }, shown);
       // an old review question has no place for words: the comment goes to the ticket's chat, so it is not lost
-      if (note && q && q.message.ticket && V.answered[d.q]) sendText(q.message.from, { text: note, ticket: q.message.ticket }, []).catch(sendError);
+      if (note && q && q.message.ticket && V.answered[d.q]) sendText(q.message.from, { text: note, ticket: q.message.ticket }, [], cid()).catch((x) => { if (x instanceof Cut) return cut(); toast(x.message || 'Your comment did not reach the workspace.', true); });
       return qb;
     }
     if (d.ownOpen) { V.own[d.ownOpen] = true; render(); const t = $(`#own-${CSS.escape(d.ownOpen)}`); if (t) t.focus(); return; }
@@ -167,7 +168,7 @@
         // 401 = the relay already cut it off. Anything else: the token still works, so stay and say it.
         if (!(x instanceof Cut)) { toast('Sign-out did not work. Check the connection and try again.', true); return; }
       }
-      webMark(false); feedReset(); feedForget(); dropDev(); keysDrop(); DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer); setState('left');
+      endSession('left');
     }
   });
   // an open More… stays open while new items redraw the page
