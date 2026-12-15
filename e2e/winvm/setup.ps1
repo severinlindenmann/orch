@@ -57,8 +57,13 @@ Step "git" {
 # Sync it now, while nothing is timed; the network is up (git came down). A failed sync does not stop the setup.
 Step "clock" {
     "clock before: $((Get-Date).ToUniversalTime().ToString('u'))" | Write-Host
-    try { Start-Service w32time -ErrorAction Stop } catch { "time service: $($_.Exception.Message)" | Write-Host }
-    $rc = Invoke-Native w32tm /resync /force
+    try { Start-Service w32time -ErrorAction Stop; (Get-Service w32time).WaitForStatus("Running", "00:00:20") }
+    catch { "time service: $($_.Exception.Message)" | Write-Host }
+    for ($try = 1; $try -le 3; $try++) {  # a just started service can refuse the first resync
+        $rc = Invoke-Native w32tm /resync /force
+        if ($rc -eq 0) { break }
+        Start-Sleep -Seconds 5
+    }
     if ($rc -ne 0) { "clock sync failed (exit $rc): later waits use a Stopwatch, not the clock" | Write-Host }
     "clock after: $((Get-Date).ToUniversalTime().ToString('u'))" | Write-Host
 }

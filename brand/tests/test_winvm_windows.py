@@ -253,7 +253,9 @@ def test_the_dispatchers_own_copy_keeps_itself_on_develop(tmp_path, monkeypatch)
     for k, v in {"user.name": "t", "user.email": "t@t", "commit.gpgsign": "false"}.items():
         g(origin, "config", k, v)
     (origin / "f").write_text("1")
-    g(origin, "add", "f")
+    (origin / "e2e" / "winvm").mkdir(parents=True)
+    (origin / "e2e" / "winvm" / "dispatch.py").write_text("x = 1\n")
+    g(origin, "add", "-A")
     g(origin, "commit", "-q", "-m", "one")
     old = g(origin, "rev-parse", "HEAD")
     subprocess.run(["git", "clone", "-q", str(origin), str(copy)], check=True)
@@ -271,13 +273,19 @@ def test_the_dispatchers_own_copy_keeps_itself_on_develop(tmp_path, monkeypatch)
     assert d.keep_current(copy) is True and g(copy, "rev-parse", "HEAD") == new
     assert d.keep_current(copy) is False  # already on the newest develop
 
+    # a develop whose dispatch.py does not compile is not taken
+    (origin / "e2e" / "winvm" / "dispatch.py").write_text("def broken(:\n")
+    g(origin, "add", "-A")
+    g(origin, "commit", "-q", "-m", "broken")
+    assert d.keep_current(copy) is False and g(copy, "rev-parse", "HEAD") == new
+
     g(copy, "checkout", "-q", "-b", "mine", old)  # someone's branch is never moved
     assert d.keep_current(copy) is False and g(copy, "rev-parse", "HEAD") == old
 
 
 def test_the_loop_moves_its_copy_but_once_and_dry_run_never_do(monkeypatch, tmp_path):
     src = (ROOT / "e2e" / "winvm" / "dispatch.py").read_text(encoding="utf-8")
-    assert "keep_current(HERE.parents[1])" in src and "if not (a.once or a.dry_run):" in src
+    assert "if not (a.once or a.dry_run) and keep_current(HERE.parents[1]):" in src
     d = _dispatch()
     monkeypatch.setenv("WINVM_OUT", str(tmp_path))
     monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
