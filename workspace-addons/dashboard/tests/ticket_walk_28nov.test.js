@@ -226,6 +226,8 @@ test('E2E r12 #19: In short follows the ticket to Done: no stale "Left" sentence
   // lines stay lines; a summary that only said what was left shows no empty "In short."
   assert.equal(c.summaryShown({status:'done', summary:'Built it.\n\nStill left: the deploy.\nNext: ask the owner.'}), 'Built it.');
   assert.equal(c.overviewInShort({...done, summary:'Left: everything.', refs:[]})[0], null);
+  // the list under a bare "Left:" goes with it; other words that end in a colon stay
+  assert.equal(c.summaryShown({status:'done', summary:'Shipped.\nLeft:\n- the verdict\n- deploy\nOpen: 3 files changed.'}), 'Shipped.\nOpen: 3 files changed.');
 });
 
 // ---- O-08: what the click-through a-ticket-property-kinds found, as unit checks

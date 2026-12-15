@@ -58,7 +58,6 @@ def test_page_and_kit(srv):
     assert get(srv, "/kit/../server.py")[0] == 404
 
 
-
 def test_first_paint_shows_the_skeleton_not_empty_panes(srv):
     # E2E r12 #18: the three panes showed empty (or the page body nothing) for 1-3 s before the folders came
     _code, _h, body = get(srv, "/")
@@ -72,6 +71,7 @@ def test_first_paint_shows_the_skeleton_not_empty_panes(srv):
         assert 'class="skeleton' in part, pane
     js = get(srv, "/web/files.js")[2].decode()
     assert "removeAttribute('aria-busy')" in js
+
 
 def test_reads(srv):
     st = json.loads(get(srv, "/api/status")[2])

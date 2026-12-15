@@ -22,7 +22,11 @@ def clean(value, cap=120):
     # third of the Factory page's answer)
     if not text.isprintable():
         text = "".join(
-            " " if unicodedata.category(c) in ("Cc", "Zl", "Zp") else "" if unicodedata.category(c) == "Cf" else c
+            " "
+            if unicodedata.category(c) in ("Cc", "Zl", "Zp")
+            else ""
+            if unicodedata.category(c) == "Cf"
+            else c
             for c in text
         )
     text = " ".join(text.split())

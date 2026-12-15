@@ -445,12 +445,16 @@ def retries_view(data):
     top = rows[0]
     flaky = top["count"] >= FLAKY_AT
     # E2E r12 #23: one count per card (the title's), and the check named as a check, not a bare lower-case word
-    most = "All of them" if top["count"] >= total else "Most of them"
+    if top["count"] >= total:
+        most = f"All of them: the check “{top['check']}”"
+    elif top["count"] * 2 > total:
+        most = f"Most of them: the check “{top['check']}”"
+    else:
+        most = f"Most often the check “{top['check']}”"
     return {
         "title": f"Checks were run again {total} {'time' if total == 1 else 'times'} this month",
         "text": (
-            f"{most}: the check “{top['check']}”, after a timeout or network error."
-            + (" It keeps failing: look at it." if flaky else "")
+            f"{most}, after a timeout or network error." + (" It keeps failing: look at it." if flaky else "")
         )[:300],
         "tone": "warn" if flaky else "info",
     }

@@ -531,6 +531,8 @@ def test_retries_banner_says_what_was_run_again_and_when_a_check_keeps_failing()
         and "3" not in many["text"]  # E2E r12 #23: one count per card
         and "keeps failing" in many["text"]
     )
+    spread = retries_view({"total": 10, "checks": [{"check": "a", "count": 2}, {"check": "b", "count": 1}]})
+    assert spread["text"].startswith("Most often the check “a”")  # 2 of 10 is not most of them
 
 
 def test_overview_route_carries_the_retries(server, fake_orch, answer):

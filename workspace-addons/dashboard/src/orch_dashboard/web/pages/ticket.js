@@ -2459,11 +2459,20 @@ function sinceThenLine(t) {
 // line (W-033).
 // E2E r12 #19: once the ticket is Done, a sentence of the summary that says what is left ("Left: the queue's verdict")
 // is no longer true, so it is not shown; the rest stays as written.
-const LEFT_SENTENCE = /^(?:what(?:'s| is) left|still left|left(?: to do)?|remaining|to do|open|next)\s*:/i;
+const LEFT_SENTENCE = /^(?:what(?:'s| is) left|still left|left(?: to do)?|remaining|to do|next)\s*:/i;
+const LEFT_ITEM = /^\s*(?:[-*\u2022]|\d+[.)])\s+/;  // a list line under a bare "Left:" goes with it
 function summaryShown(t) {
   const said = String(t.summary || '');
   if (t.status !== 'done') return said;
-  return said.split('\n').flatMap(line => { const kept = line.split(/(?<=[.!?])[ \t]+/).filter(x => !LEFT_SENTENCE.test(x.trim())).join(' '); return kept.trim() || !line.trim() ? [kept] : []; }).join('\n').trim();
+  let inLeft = false;
+  return said.split('\n').flatMap(line => {
+    if (inLeft && LEFT_ITEM.test(line)) return [];
+    const parts = line.replace(/([.!?])[ \t]+/g, '$1\n').split('\n');  // its sentences (no look-behind: older Safari)
+    const kept = parts.filter(x => !LEFT_SENTENCE.test(x.trim())), last = parts[parts.length - 1].trim();
+    inLeft = LEFT_SENTENCE.test(last) && /:$/.test(last);
+    const out = kept.join(' ');
+    return out.trim() || !line.trim() ? [out] : [];
+  }).join('\n').trim();
 }
 function overviewInShort(t) {
   if (!t.summary) return null;

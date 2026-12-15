@@ -105,10 +105,12 @@ function loadFullTicket(ref) {
   // E2E r12 #25: the read session.js started with the page (window.orchFirstTicket), taken once when it is this ticket
   const early = (typeof window !== 'undefined' && window.orchFirstTicket) || null;
   if (early) window.orchFirstTicket = null;
+  // only for the page's first open: a read taken later (the ticket left the live state minutes on) asks again
+  const fresh = early && !(typeof performance !== 'undefined' && performance.now() > 10000) ? early : null;
   const read = () => fetch('/api/ticket/' + encodeURIComponent(key), {cache:'no-store'})
     .then(res => res.ok ? res.json() : (res.status === 404 ? (fullMissing.add(key), null) : Promise.reject(new Error(String(res.status)))));
   // without an early read the read starts at once, as before
-  const first = early ? Promise.resolve(early).then(b => b?.ticket && sameTicket(b.ticket, key) ? b : null, () => null).then(b => b || read()) : read();
+  const first = fresh ? Promise.resolve(fresh).then(b => b?.ticket && sameTicket(b.ticket, key) ? b : null, () => null).then(b => b || read()) : read();
   return first
     .then(body => { const t = body?.ticket; if (t?.id) { fullTickets.set(t.id, t); fullMissing.delete(key); } else if (body) fullMissing.add(key); return t || null; })
     .catch(() => { fullMissing.add(key); return null; })

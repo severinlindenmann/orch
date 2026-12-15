@@ -344,7 +344,9 @@ class Store:
             rows = [json.loads(line) for line in data.splitlines()]
             # E2E r12 #25: the same journal is read several times per page answer; its lines are checked once per
             # content (the rows themselves are parsed fresh every time, so no caller shares them)
-            mark = hashlib.sha256(data).digest()
+            mark = hashlib.sha256(
+                Path(__file__).with_name("proposal.schema.json").read_bytes() + b"\0" + data
+            ).digest()
             if mark not in _JOURNALS_OK:
                 for row in rows:
                     validate(row, "journal_line")
