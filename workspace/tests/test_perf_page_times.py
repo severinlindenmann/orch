@@ -171,7 +171,7 @@ def test_a_miss_reads_twice_more_and_the_middle_of_five_counts():
     # a page that is slow in most reads still fails
     take, _ = _reads(*({"Factory (warm)": ms} for ms in (1273, 1692, 520, 1400, 516)))
     bad = pt._against(pt.sampled(take, lambda d: pt._against(d, develop)), develop)
-    assert len(bad) == 1 and bad[0].startswith("Factory (warm): 1.40 s")
+    assert len(bad) == 1 and bad[0].startswith("Factory (warm): 1.27 s")
 
 
 def test_a_failed_read_in_any_sample_stays_failed():
