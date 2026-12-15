@@ -1100,3 +1100,16 @@ def test_notice_label_names_the_tool_that_writes_the_notices():
     """ORCH-3564: the Chat's subagent card gets its engine chip from the adapter data, not the page."""
     assert adapters.notice_label("task-notification") == "Claude"
     assert adapters.notice_label("no-such-format") == ""
+
+
+def test_full_mode_switches_off_claudes_last_removal_question(proj):
+    """ORCH-4209 (owner's choice): in Bypass permissions Claude also skips its own "can't rule out a dangerous
+    removal" question, so a helper never stops for a yes; the other modes and tools keep their questions."""
+    on = {"CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS": "1"}
+    assert adapters.permission_env("claude", proj, "full") == on
+    assert adapters.permission_env("claude", proj, "auto") == {}
+    assert adapters.permission_env("claude", proj, "ask") == {}
+    assert adapters.permission_env("claude", proj) == {}  # the workspace's mode: auto
+    config.set_permissions(proj, "full")
+    assert adapters.permission_env("claude", proj) == on
+    assert adapters.permission_env("codex", proj) == {} and adapters.permission_env("generic", proj) == {}
