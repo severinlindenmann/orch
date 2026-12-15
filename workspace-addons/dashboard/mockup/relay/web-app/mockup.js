@@ -1,5 +1,6 @@
 /* The web app mockup (ORCH-4141): snapshots of the running page (relay/tests/browser-page/screens.mjs with SNAP=this
-   folder, and more.mjs for step 4: read aloud, a group, team chat, the viewer, Start). Only the way between the screens is wired here: tabs, rows and the top bar open the matching snapshot. */
+   folder, more.mjs for step 4: read aloud, a group, team chat, the viewer, Start, and install.mjs for step 3: notify, the
+   notifications row, and offline, a text that waits for the connection; ORCH-4144). Only the way between the screens is wired here: tabs, rows and the top bar open the matching snapshot. */
 (function () {
   'use strict';
   const page = { chats: 'index.html', tickets: 'ticket.html', needs: 'needs.html', settings: 'settings.html', new: 'new.html', start: 'start.html' };

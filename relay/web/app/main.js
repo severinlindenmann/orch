@@ -252,7 +252,8 @@
     try {
       const how = await sendText(to, { ...(text ? { text } : {}), ...where }, staged);
       V.mentions = [];
-      if (how === 'queued') { toast(QUEUED_WORDS); render(); }
+      // drawn again here, so the new composer's Send must not stay busy: a second text may wait too (ORCH-4144)
+      if (how === 'queued') { V.sending = false; toast(QUEUED_WORDS); render(); }
       V.staged = V.staged.filter((x) => !staged.includes(x));
       const box = V.kind + ':' + V.id === convo ? $('[data-composer] [name=text]') : null; if (box) { box.value = ''; box.readOnly = false; }
       V.sending = false;
