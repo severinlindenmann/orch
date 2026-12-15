@@ -503,6 +503,26 @@ def test_other_tools_get_no_claude_settings(proj, run, monkeypatch):
     assert seen and all(ACCOUNT_SWITCH not in e for e in seen)
 
 
+REMOVAL_SWITCH = "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS"
+
+
+@pytest.mark.parametrize("mode", ["full", "auto"])
+def test_only_bypass_mode_switches_off_claudes_removal_question(proj, run, monkeypatch, mode):
+    """ORCH-4209: a Claude helper in Bypass permissions (full) gets the switch, other modes do not."""
+    from orch import config
+
+    monkeypatch.delenv(REMOVAL_SWITCH, raising=False)
+    config.set_permissions(proj, mode)
+    tid = _ticket_with_check(proj, run)
+    rec = runs.claim(proj, tid, "x", "claude")
+    seen: list[dict] = []
+    monkeypatch.setattr(runs, "_on_term", lambda *a: None)
+    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
+    assert runs.wrap(proj, rec["run"], tid, "claude", ["claude"]) == 0
+    assert seen and all((e.get(REMOVAL_SWITCH) == "1") is (mode == "full") for e in seen)
+    assert REMOVAL_SWITCH not in os.environ
+
+
 @pytest.mark.parametrize("where", ["plan", "record_session", "release"])
 def test_a_wrapper_crash_mid_loop_leaves_no_claim_and_no_working(proj, run, monkeypatch, where):
     """ORCH-3979: plan, record_session or release raising inside the turn loop must not leave the claim on

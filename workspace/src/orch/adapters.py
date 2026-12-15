@@ -620,6 +620,22 @@ def run_env(name: str, root: Path | None = None) -> dict:
     return dict(load(name, root).get("run_env") or {})
 
 
+def permission_env(name: str, root: Path | None = None, mode: str | None = None) -> dict:
+    """Settings for a helper process in one permission mode (its adapter's `permission_env`; mode: the run's,
+    else the workspace's). Claude at full: its own last "can't rule out a dangerous removal" question is off
+    too, so a helper in Bypass permissions never stops for a yes (owner's choice, ORCH-4209). A person's own
+    stricter tool config (person_state) keeps it, like permission_args."""
+    a = load(name, root)
+    mode = mode or config.permissions(root)
+    env = (a.get("permission_env") or {}).get(mode)
+    if not env:
+        return {}
+    entry = (a.get("permissions") or {}).get(mode)
+    if isinstance(entry, dict) and person_state(entry.get("unless_config"))["strict"]:
+        return {}
+    return {str(k): str(v) for k, v in env.items()}
+
+
 def hooks_doc(name: str, run_id: str, root: Path | None = None) -> dict | None:
     """The tool's hook settings for one live run (for .orch/run/hooks-<run>.json)."""
     hooks = load(name, root).get("hooks")

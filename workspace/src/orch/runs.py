@@ -3155,6 +3155,7 @@ def _wrap(
     env = {
         **_agent_environ(root),
         **adapters.run_env(name, root),
+        **_permission_env(root, tid, name),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,
         "ORCH_AGENT": name,
@@ -3303,6 +3304,17 @@ def _wrap(
         item_ids = p["item_ids"]
 
 
+def _permission_env(root: Path, tid: str, name: str) -> dict:
+    """The helper's settings for the mode this ticket starts in (the same choice as plan: its kind's mode,
+    else the workspace's)."""
+    try:
+        perm = sessionmode.for_ticket(root, tickets.load(root, tid))
+        perm = sessionmode.tool_mode(name, perm, root) if perm else None
+        return adapters.permission_env(name, root, perm)
+    except Exception:  # noqa: BLE001 - without it the helper keeps its own safety questions
+        return {}
+
+
 def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_session: str | None) -> int:
     """The pane process of a live run: the agent runs on the pane's terminal; this waits for it to end."""
     rec = read(root, tid)
@@ -3315,6 +3327,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
     env = {
         **_agent_environ(root),
         **adapters.run_env(name, root),
+        **_permission_env(root, tid, name),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,
         "ORCH_AGENT": name,
