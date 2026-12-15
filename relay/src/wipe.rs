@@ -86,6 +86,7 @@ fn collect(c: &Connection, scope: Scope) -> rusqlite::Result<()> {
            WHERE blob_id IS NOT NULL AND id IN (SELECT id FROM wipe_msgs)",
         "INSERT OR IGNORE INTO wipe_blobs(id) SELECT blob_id FROM view_blobs WHERE msg_id IN (SELECT id FROM wipe_msgs)",
         "INSERT OR IGNORE INTO wipe_blobs(id) SELECT blob_id FROM phone_blobs WHERE msg_id IN (SELECT id FROM wipe_msgs)",
+        "INSERT OR IGNORE INTO wipe_blobs(id) SELECT blob_id FROM webhook_blobs WHERE msg_id IN (SELECT id FROM wipe_msgs)",
         "INSERT OR IGNORE INTO wipe_blobs(id) SELECT blob_id FROM problems WHERE id IN (SELECT id FROM wipe_probs)",
     ] {
         c.execute(sql, [])?;
@@ -102,6 +103,7 @@ const FREE_BLOBS: &str = "SELECT w.id FROM wipe_blobs w WHERE
        NOT EXISTS(SELECT 1 FROM messages m WHERE m.blob_id=w.id AND m.id NOT IN (SELECT id FROM wipe_msgs))
    AND NOT EXISTS(SELECT 1 FROM view_blobs v WHERE v.blob_id=w.id AND v.msg_id NOT IN (SELECT id FROM wipe_msgs))
    AND NOT EXISTS(SELECT 1 FROM phone_blobs p WHERE p.blob_id=w.id AND p.msg_id NOT IN (SELECT id FROM wipe_msgs))
+   AND NOT EXISTS(SELECT 1 FROM webhook_blobs h WHERE h.blob_id=w.id AND h.msg_id NOT IN (SELECT id FROM wipe_msgs))
    AND NOT EXISTS(SELECT 1 FROM problems q WHERE q.blob_id=w.id AND q.id NOT IN (SELECT id FROM wipe_probs))";
 
 fn ids(c: &Connection, sql: &str, p: &[&dyn rusqlite::ToSql]) -> rusqlite::Result<Vec<String>> {
@@ -181,6 +183,7 @@ pub fn run(c: &Connection, scope: Scope) -> rusqlite::Result<(Counts, Files)> {
     for t in [
         "view_blobs",
         "phone_blobs",
+        "webhook_blobs",
         "phone_client_ids",
         "question_taken_back",
     ] {

@@ -125,8 +125,9 @@ Only the person marks a step "Won't do"; you cannot. Ask instead, with the step 
 
     orch ask <id> "Mark step c2 as won't do?" --option yes --option "No, run it in CI" --check c2
 
-Say in the no option where the step would run; a bare yes and no is refused. Never offer a protected machine (a
-production machine the owner listed, `orch config get workspace.protected_machines`) for a test: offer CI or a
+Ask in exactly these words (other words are refused: their yes would not mark the step); give the reason in a step
+note first. Say in the no option where the step would run; a bare yes and no is refused. Never offer a protected
+machine (a production machine the owner listed, `orch config get workspace.protected_machines`) for a test: offer CI or a
 throwaway server. Wait for the answer. A yes marks the step won't do by itself; never tick or reopen it yourself.
 
 **iOS builds**

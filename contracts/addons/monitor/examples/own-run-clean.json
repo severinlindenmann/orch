@@ -1,0 +1,13 @@
+{
+  "schema": "orch.monitor.rule/1",
+  "id": "r_19ab44e7",
+  "title": "Clean my finished test folders",
+  "watch": { "folders": "test-homes" },
+  "when": { "metric": "count", "over": 0 },
+  "then": { "do": "clean", "entry": "test-homes" },
+  "state": "on",
+  "made_by": "agent:claude",
+  "allowed_by": "own run: agent:claude 2026-12-14T22:41:00Z",
+  "allowed_hash": "06a4f3981a6bd360",
+  "ticket": "t_ln5tbn"
+}

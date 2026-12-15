@@ -361,3 +361,48 @@ async fn a_subscriber_resumes_after_an_event_of_a_deleted_workspace() {
     let c = t.app.db.lock().unwrap();
     assert!(rows_naming(&c, "m_cursor_a").is_empty());
 }
+
+#[tokio::test]
+async fn delete_workspace_removes_inbox_webhook_files() {
+    let t = start().await;
+    let a = t.add_ws("Gone").await;
+    let (s, v) = t
+        .call(
+            &a,
+            "POST",
+            "/v1/webhooks",
+            Some(json!({"mode": "permanent", "inbox": true})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let url = v["url"]
+        .as_str()
+        .unwrap()
+        .replace("https://relay.test", &t.base);
+    let r = t
+        .http
+        .post(&url)
+        .body("a file from outside")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 202);
+    let blob = t.inbox(&a).await[0]["body"]["file"]["blob_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let dir = t.app.cfg.data_dir.clone();
+    assert!(dir.join("blobs").join(&blob).exists());
+    let (s, _) = t
+        .admin_json("DELETE", &format!("/admin/api/workspaces/{}", a.id), None)
+        .await;
+    assert_eq!(s, 204);
+    let c = t.app.db.lock().unwrap();
+    assert!(!dir.join("blobs").join(&blob).exists(), "blob file left");
+    assert_eq!(count(&c, "SELECT COUNT(*) FROM webhook_blobs"), 0);
+    assert_eq!(count(&c, "SELECT COUNT(*) FROM blobs"), 0);
+    assert_eq!(
+        count(&c, "SELECT COUNT(*) FROM messages WHERE type='webhook'"),
+        0
+    );
+}

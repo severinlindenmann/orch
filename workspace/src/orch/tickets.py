@@ -4341,6 +4341,20 @@ def _guard_question(
             "A question about skipping a step must say where it would run if the answer is no. "
             'Use options such as yes and "No, run it in CI", not a bare yes and no.'
         )
+    if (
+        check is not None
+        and _WONT_WORDS_RE.search(text)
+        and any(isinstance(o, str) and _YES.fullmatch(o.strip()) for o in options or [])
+        and not _wont_do_canon(check).fullmatch(text.strip())
+    ):
+        # ORCH-3942: only these exact words mark the step on a yes (_wont_do_yes); any other wording was taken
+        # and its yes then left the step open without a word.
+        raise Refused(
+            f"A yes marks {check} as won't do only when the question is exactly "
+            f'"Mark step {check} as won\'t do?". '
+            f"Ask it in those words; give the reason in the no option or first in a note on the step "
+            f'(orch check note <ticket> {check} "<why>").'
+        )
 
 
 def _refuse_if_wont_do(item: dict, tid: str, cid: str) -> None:
@@ -4393,6 +4407,18 @@ def _mark_wont_do(t: dict, cid: str, by: str, why: str = "") -> dict:
 _YES = re.compile(r"yes(?:\s*:.*)?", re.IGNORECASE | re.DOTALL)  # "yes", or "Yes: <why>" (#2309)
 
 
+# a question that asks to leave a step out, in any of the usual words (the guard in _guard_question)
+_WONT_WORDS_RE = re.compile(
+    r"\b(?:won['\u2019]?t[ _-](?:be )?do(?:ne)?|will not (?:be )?do(?:ne)?|skip(?:ped|ping)?)\b",
+    re.IGNORECASE,
+)
+
+
+def _wont_do_canon(cid: str) -> re.Pattern:
+    """The one won't-do question a yes counts for (WONT_DO_AGENT's words)."""
+    return re.compile(rf"Mark step {re.escape(cid)} as won['\u2019]t do\??", re.IGNORECASE)
+
+
 def _wont_do_yes(q: dict, ans: str) -> bool:
     """A person's yes to exactly the question WONT_DO_AGENT tells helpers to ask ("Mark step c2 as won't do?",
     tied to that step, with a yes option). ORCH-267: the yes marks the step; no second click. Only that exact
@@ -4401,7 +4427,7 @@ def _wont_do_yes(q: dict, ans: str) -> bool:
     cid, text = q.get("check"), q.get("text")
     if not isinstance(cid, str) or not isinstance(text, str):
         return False
-    canon = re.compile(rf"Mark step {re.escape(cid)} as won['\u2019]t do\??", re.IGNORECASE)
+    canon = _wont_do_canon(cid)
     yeses = [
         o.strip().casefold()
         for o in q.get("options") or []

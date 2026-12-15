@@ -1,0 +1,15 @@
+{
+  "schema": "orch.monitor.rule/1",
+  "id": "r_7c03b2de",
+  "title": "No more than 4 Simulators of any helper",
+  "computer": "this",
+  "watch": { "programs": "Simulator|simctl", "started_by": "orch" },
+  "when": { "metric": "count", "over": 4, "for": "10m" },
+  "then": { "do": "stop", "pick": "oldest", "keep": 4 },
+  "tell": "starter",
+  "limits": { "per_hour": 2 },
+  "state": "trying",
+  "made_by": "agent:claude",
+  "ticket": "t_ln5tbn",
+  "ends": "ticket_done"
+}

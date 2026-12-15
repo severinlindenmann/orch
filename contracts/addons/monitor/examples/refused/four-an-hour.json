@@ -1,0 +1,1 @@
+{"id": "r_bad00003", "title": "Too often", "watch": {"programs": "node"}, "when": {"metric": "count", "over": 5}, "then": {"do": "stop"}, "limits": {"per_hour": 4}, "_refused": "at most 3 times an hour"}
