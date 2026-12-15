@@ -81,9 +81,9 @@ final class AppModel {
     private(set) var transportDown = false
 
     // Navigation
-    var tab: Tab = .chats
+    var tab: Tab = .chats { didSet { PerfLog.shared.show(tab: tab, route: path.last) } }
     /// Chats navigation stack (workspace chat, ticket chat, new chat, info).
-    var path: [ChatRoute] = []
+    var path: [ChatRoute] = [] { didSet { PerfLog.shared.show(tab: tab, route: path.last) } }
     /// Push tap: the question the open chat scrolls to.
     var focusedQuestion: String?
     /// Every question seen since launch, so an answered one stays in its chat.
@@ -289,6 +289,7 @@ final class AppModel {
 
     /// Cold launch: the last known rows, set through the normal setters (revision, groups) before the first frame.
     private func restoreSnapshot(phoneId: String) {
+        let sp = PerfSignpost.begin("AppModel.restoreSnapshot"); defer { PerfSignpost.end(sp) }
         guard let s = LocalSnapshotStore.load(from: snapshotURL, phoneId: phoneId) else { return }
         workspaces = s.workspaces
         // With the switch on, kept questions get the full check again before the first frame (never an unchecked row).
@@ -429,7 +430,8 @@ final class AppModel {
     private func cached<T>(_ key: WritableKeyPath<DerivedCache, T?>, _ make: () -> T) -> T {
         validateCache()
         if let v = derivedCache[keyPath: key] { return v }
-        let v = make()
+        PerfCount.add(.derivedBuild)
+        let v = PerfSignpost.measure("AppModel.derivedBuild", make)
         derivedCache[keyPath: key] = v
         return v
     }
@@ -437,13 +439,15 @@ final class AppModel {
     private func cached<K: Hashable, T>(_ key: WritableKeyPath<DerivedCache, [K: T]>, _ k: K, _ make: () -> T) -> T {
         validateCache()
         if let v = derivedCache[keyPath: key][k] { return v }
-        let v = make()
+        PerfCount.add(.derivedBuild)
+        let v = PerfSignpost.measure("AppModel.derivedBuild", make)
         derivedCache[keyPath: key][k] = v
         return v
     }
     private func validateCache() {
         let rev = revision, items = outbox.items, minute = Int(Date().timeIntervalSince1970 / 60)
         if derivedCache.revision != rev || derivedCache.minute != minute || derivedCache.outbox != items {
+            PerfCount.add(.cacheDrop)
             derivedCache = DerivedCache(revision: rev, outbox: items, minute: minute, rebuilds: derivedCache.rebuilds)
         }
     }
@@ -809,6 +813,7 @@ final class AppModel {
     /// The phone's own check of what workspaces send (contracts/msgsig.md): only accepted, unchanged (or, until the
     /// hard cut, unsigned) messages are shown; validly signed ones from a workspace not accepted yet wait in `held`.
     private func checked(_ items: [PhoneMessage]) -> [PhoneMessage] {
+        let sp = PerfSignpost.begin("AppModel.checked"); defer { PerfSignpost.end(sp) }
         guard let me = credentials?.phoneId ?? (useMock ? "ph_mock000000" : nil) else { return items.filter(\.fromPhone) }
         let accepted = trust.accepted(), hints = keyHints
         return items.compactMap { m in
@@ -832,6 +837,7 @@ final class AppModel {
     /// Questions get the same check (ORCH-1296): the card shows the question as the workspace signed it. A question
     /// from a workspace not accepted yet stays off the list until Accept; the next refresh brings it back.
     private func checkedQuestions(_ items: [Question]) -> [Question] {
+        let sp = PerfSignpost.begin("AppModel.checkedQuestions"); defer { PerfSignpost.end(sp) }
         guard let me = credentials?.phoneId ?? (useMock ? "ph_mock000000" : nil) else { return [] }
         let accepted = trust.accepted(), hints = keyHints
         return items.compactMap { q in
