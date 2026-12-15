@@ -95,3 +95,27 @@ def test_login_words_follow_home():
         "The Wiki connection stopped working."
     )
     assert counts.stopped_logins({"items": [{"state": "works"}, {"state": "soon"}]}) == []
+
+
+def test_picking_another_helper_clears_the_old_helpers_block_at_once(proj, run):
+    """ORCH-4156 (e2e r12 #2): after the person picked their own helper, the saved login check kept
+    codex `chosen: true` until the next background check (up to 15 minutes): Home said Blocked now, New
+    ticket's Start was greyed, Settings asked to sign in to Codex. The pick re-marks the saved rows at once.
+    """
+    run("init")
+    assert run("config", "set", "workspace.agent", "codex")[0] == 0
+    _seed_login_block(proj)
+    assert counts.now(proj)["blocked"]["count"] == 1
+    code, _, err = run("config", "agent", "add", "own", "--command", "echo {prompt}")
+    assert code == 0, err
+    code, _, err = run("config", "set", "workspace.agent", "own")
+    assert code == 0, err
+    rows = health.last(proj)["items"]
+    assert not any(r.get("chosen") for r in rows), rows
+    # what Home (blockedLogins), New ticket's Start (helperSignedOut with no helper named) and Settings read
+    assert not [r for r in rows if r.get("chosen") and r.get("state") in ("renew", "unreachable")]
+    assert counts.now(proj)["blocked"]["count"] == 0
+    assert "Blocked: 0" in run("counts")[1]
+    # and back: picking codex again marks its row chosen, so its real block shows again at once
+    assert run("config", "set", "workspace.agent", "codex")[0] == 0
+    assert counts.now(proj)["blocked"]["count"] == 1
