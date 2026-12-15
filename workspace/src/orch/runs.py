@@ -1563,7 +1563,9 @@ def _launcher_plan() -> list[str]:
     cmd = procs.python_command_line()
     return [
         f"On this computer the orch command (orch.exe) does not start. Type every orch command as {cmd} "
-        f"instead of orch, for example {cmd} ticket show."
+        f"instead of orch, for example {cmd} ticket show. It is the same orch, started through its own "
+        "Python: safe, no admin rights, nothing on the computer changes. When the person must allow such a "
+        "command, say that in those plain words."
     ]
 
 

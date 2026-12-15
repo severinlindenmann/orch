@@ -146,3 +146,60 @@ def test_view_service_and_needs_start_without_orch_on_the_path(proj, run, tmp_pa
         assert got["ok"], (sub, got["err"])
         assert got["cmd"][:1] == [sys.executable] and _no_exe(got["cmd"]), got["cmd"]
     assert os.environ["PATH"] == str(empty)
+
+
+# ---- ORCH-4107: plain orch through an orch.cmd when orch.exe is blocked; the fallback says it is safe ----
+
+SHIM = r"C:\Users\Anna Müller\AppData\Local\orch\bin\orch.cmd"
+
+
+def test_launcher_problem_tests_the_exe_not_the_shim(windows, monkeypatch):
+    asked = []
+
+    def which(name, *a, **k):
+        asked.append(name)
+        return {"orch": SHIM, "orch.exe": WIN_EXE}.get(name)
+
+    monkeypatch.setattr("shutil.which", which)
+    started = []
+
+    def blocked(argv, *a, **k):
+        started.append(argv[0])
+        raise OSError(1260, "This program is blocked by group policy")
+
+    monkeypatch.setattr(procs, "_run", blocked)
+    assert procs.launcher_problem() == "blocked"  # the shim starts; a helper's bash would still hit the exe
+    assert started == [WIN_EXE] and asked == ["orch.exe"]
+
+
+def test_plain_orch_shim(windows, monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name, *a, **k: SHIM)
+    assert procs.plain_orch_shim() == SHIM
+    monkeypatch.setattr("shutil.which", lambda name, *a, **k: WIN_EXE)
+    assert procs.plain_orch_shim() is None
+    monkeypatch.setattr("shutil.which", lambda name, *a, **k: None)
+    assert procs.plain_orch_shim() is None
+    windows.setattr(procs.os, "name", "posix")
+    monkeypatch.setattr("shutil.which", lambda name, *a, **k: SHIM)
+    assert procs.plain_orch_shim() is None
+
+
+def test_doctor_is_ok_with_the_shim_and_says_it_is_safe(monkeypatch):
+    monkeypatch.setattr(procs, "launcher_problem", lambda: "blocked")
+    monkeypatch.setattr(procs, "plain_orch_shim", lambda: SHIM)
+    row = cli_leave._launcher_row()
+    assert row["ok"] and row["next"] is None
+    assert "Plain orch still works" in row["fact"] and "safe" in row["fact"] and "no admin" in row["fact"]
+
+
+@pytest.mark.parametrize("problem", ["blocked", "missing"])
+def test_python_fallback_says_it_is_safe(monkeypatch, problem):
+    monkeypatch.setattr(procs, "launcher_problem", lambda: problem)
+    monkeypatch.setattr(procs, "plain_orch_shim", lambda: None)
+    fact = cli_leave._launcher_row()["fact"]
+    assert "safe" in fact and "no admin rights" in fact and "changes nothing" in fact
+    monkeypatch.setattr(runs, "_LAUNCHER", [problem])
+    with monkeypatch.context() as m:
+        m.setattr(runs.os, "name", "nt")
+        (line,) = runs._launcher_plan()
+    assert "safe" in line and "no admin rights" in line and "plain words" in line

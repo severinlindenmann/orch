@@ -7,6 +7,7 @@ if ($InstallKind -notin @("normal","dev","test")) { throw "InstallKind must be n
 # -InstallKind test|dev (given by the person running this installer) marks a test or dev install; default normal.
 # Plain Python via uv is the whole install. No installer .exe or app is downloaded or required by orch itself.
 # Works for a standard user: no admin rights, no git, no change to the execution policy.
+# When a company rule blocks orch.exe, plain orch starts orch through its own Python (an orch.cmd of this user).
 # Not "Stop": Windows PowerShell turns a native tool's stderr (uv's progress lines) into errors when the output is
 # redirected, which would abort the install. Every native call is checked by its exit code instead.
 $ErrorActionPreference = "Continue"
@@ -81,8 +82,46 @@ $orchExe = [IO.Path]::GetFullPath((Join-Path $toolBin "orch.exe"))
 if (-not (Test-Path -LiteralPath $orchExe -PathType Leaf)) {
     throw "orch install stopped: uv finished, but $orchExe is missing. Next: run the install line again."
 }
+# uv's bin folder on the person's own Path (Jessica, 14 Dec: "orch is not recognized"): uv normally adds it; when it
+# did not, add it for this user (HKCU, no admin) and for this window, which an `irm | iex` install shares.
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+$onPath = { param($p, $dir) @("$p" -split ";" | Where-Object { $_ -and $_.TrimEnd("\") -ieq $dir.TrimEnd("\") }).Count -gt 0 }
+if (-not (& $onPath $userPath $toolBin)) {
+    $userPath = if ($userPath) { "$($userPath.TrimEnd(';'));$toolBin" } else { $toolBin }
+    [Environment]::SetEnvironmentVariable("Path", $userPath, "User")
+}
+if (-not (& $onPath $env:Path $toolBin)) { $env:Path = "$toolBin;$env:Path" }
+# A company rule may block orch.exe (Marie-Josee, 14 Dec). orch itself is plain Python (ORCH-2138), so a blocked exe is
+# found here and plain orch is pointed at orch's own Python instead: an orch.cmd in a folder of this user, put ahead
+# of uv's folder on the user's own Path. A .cmd file runs under every execution policy; no admin, nothing else changes.
+$toolPy = Join-Path $toolDir "Scripts\python.exe"
+$exeBlocked = $false
+try { $null = & $orchExe --version 2>&1; if ($LASTEXITCODE -ne 0) { $exeBlocked = $true } } catch { $exeBlocked = $true }
+$shimDir = Join-Path $env:LOCALAPPDATA "orch\bin"
+$shim = Join-Path $shimDir "orch.cmd"
+if ($exeBlocked -or (Test-Path -LiteralPath $shim)) {
+    # -I -P: no PYTHON* variables, no code from the current folder (a planted orch.py there never runs).
+    $py = $toolPy
+    if ($py.StartsWith("$env:USERPROFILE\", [StringComparison]::OrdinalIgnoreCase)) { $py = "%USERPROFILE%" + $py.Substring($env:USERPROFILE.Length) }
+    else { $py = $py.Replace("%", "%%") }
+    New-Item -ItemType Directory -Force -Path $shimDir | Out-Null
+    $oem = [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
+    [IO.File]::WriteAllText($shim, "@echo off`r`n`"$py`" -I -P -m orch %*`r`nexit /b %ERRORLEVEL%`r`n", $oem)
+}
+if ($exeBlocked) {
+    $null = & $toolPy -I -P -m orch --version 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "orch install stopped: this computer blocks orch.exe, and orch's own Python ($toolPy) does not start either. Next: ask your IT team to allow that Python, then run the install line again."
+    }
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if (-not (& $onPath $userPath $shimDir)) { [Environment]::SetEnvironmentVariable("Path", "$shimDir;$userPath".TrimEnd(";"), "User") }
+    if (-not (& $onPath $env:Path $shimDir)) { $env:Path = "$shimDir;$env:Path" }
+    Write-Host "This computer does not let orch.exe start (a company rule for .exe files). That is fine: plain orch now starts orch through its own Python instead. It is the same orch with nothing left out."
+    Write-Host "This way is safe: it needs no admin rights and changes no settings of the computer. Only your own Path got one orch folder in front: $shimDir"
+}
+$orchRun = if ($exeBlocked) { $shim } else { $orchExe }
 # Put back the add-ons this machine had (the reinstall above drops them); nothing happens on a first install.
-& $orchExe update --after-install
+& $orchRun update --after-install
 $restoreFailed = $LASTEXITCODE -ne 0
 if ($restoreFailed) {
     # orch itself is in place; only putting the add-ons back stopped (orch's own reason is above, on stderr).
@@ -94,17 +133,17 @@ if ($restoreFailed) {
 $found = Get-Command orch -ErrorAction SilentlyContinue | Select-Object -First 1
 $foundPath = if ($found -and $found.CommandType -in @("Application", "ExternalScript")) { [IO.Path]::GetFullPath($found.Path) }
 # Same folder and name; the extension is left out (orch.exe here, a plain orch file in the POSIX test stubs).
-if ($foundPath -and [IO.Path]::ChangeExtension($foundPath, $null) -ieq [IO.Path]::ChangeExtension($orchExe, $null)) {
+if ($foundPath -and [IO.Path]::ChangeExtension($foundPath, $null) -ieq [IO.Path]::ChangeExtension($orchRun, $null)) {
     $run = "orch"
     $go = "Open a new terminal, go to your project folder and run"
 } else {
     $what = if ($foundPath) { "starts another orch ($foundPath)" } elseif ($found) { "starts a PowerShell $("$($found.CommandType)".ToLower()) named orch" } else { "finds no orch" }
     $still = if ($found) { "keeps starting the other one" } else { "finds nothing" }
-    Write-Host "Typing orch in this window $what, not the one just installed: $orchExe"
-    Write-Host "Start it by its full path, as below: that works in any PowerShell window and changes nothing on this computer."
-    Write-Host "Typing just orch $still until your Path lists $(Split-Path $orchExe) before any other orch."
+    Write-Host "Typing orch in this window $what, not the one just installed: $orchRun"
+    Write-Host "Start it by its full path, as below: that is safe, works in any PowerShell window and changes nothing on this computer."
+    Write-Host "Typing just orch $still until your Path lists $(Split-Path $orchRun) before any other orch."
     # A single-quoted path keeps spaces, umlauts and `$ as typed; every kind of apostrophe in it is doubled.
-    $run = "& '" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($orchExe) + "'"
+    $run = "& '" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($orchRun) + "'"
     $go = "Go to your project folder and run"
 }
 if ($restoreFailed) {

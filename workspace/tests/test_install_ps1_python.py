@@ -25,3 +25,30 @@ def test_only_a_link_this_window_cannot_use_is_taken_away():
 
 def test_a_448_failure_names_the_way_out():
     assert "os error 448" in PS and "instead of over SSH" in PS
+
+
+# ORCH-4107: a blocked orch.exe is found by the installer; plain orch then starts orch's own Python
+INSTALL = PS
+
+
+def test_a_blocked_exe_is_found_and_plain_orch_goes_through_python():
+    assert "try { $null = & $orchExe --version 2>&1" in INSTALL and "$exeBlocked = $true" in INSTALL
+    assert '$shim = Join-Path $shimDir "orch.cmd"' in INSTALL
+    assert "-I -P -m orch %*" in INSTALL  # no code from the current folder, every argument passed on
+    assert "$orchRun = if ($exeBlocked) { $shim } else { $orchExe }" in INSTALL
+    assert "& $orchRun update --after-install" in INSTALL and "& $orchExe update" not in INSTALL
+    # the shim folder goes ahead of uv's on the person's own Path and in this window
+    assert '[Environment]::SetEnvironmentVariable("Path", "$shimDir;$userPath"' in INSTALL
+    assert '$env:Path = "$shimDir;$env:Path"' in INSTALL
+
+
+def test_the_installer_never_needs_admin():
+    for word in ("RunAs", "Set-ExecutionPolicy", "HKLM:", '"Machine")', "Start-Process"):
+        assert word not in INSTALL, word
+    assert INSTALL.count('SetEnvironmentVariable("Path"') == 2
+    assert all('"User")' in line for line in INSTALL.splitlines() if "SetEnvironmentVariable(" in line)
+
+
+def test_the_blocked_message_says_it_is_safe_in_plain_words():
+    assert "That is fine: plain orch now starts orch through its own Python instead." in INSTALL
+    assert "This way is safe: it needs no admin rights" in INSTALL
