@@ -109,7 +109,14 @@ if ($results.Count -ne $Flows.Count -or ($results | Where-Object { $_ -ne "RESUL
 if (-not $BlockExe -and -not $NoBlockedRun -and $Flows -contains "standard-user") {
     "--- then with orch.exe blocked (ORCH-4107)"
     try {
-        & $PSCommandPath -Ref $Ref -Installer $Installer -Repo $Repo -EnvFile $EnvFile -Flows blocked-exe -User orchblock -BlockExe -MaxSec 900
+        # A new shell with its own -ExecutionPolicy Bypass: this run set the machine policy to Restricted above, so
+        # "& $PSCommandPath" is refused when the caller's shell had no Bypass of its own (CI's shell: powershell).
+        $ps = (Get-Process -Id $PID).Path
+        $inner = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "-Ref", $Ref, "-Installer", $Installer,
+            "-Flows", "blocked-exe", "-User", "orchblock", "-BlockExe", "-MaxSec", "900")
+        if ($Repo) { $inner += @("-Repo", $Repo) }
+        if ($EnvFile) { $inner += @("-EnvFile", $EnvFile) }
+        & $ps @inner
         $rc = $LASTEXITCODE
     } finally {  # orch.exe starts again on this machine afterwards
         Remove-Item -Force "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers\0\Paths\{4107b10c-0000-4000-8000-000000004107}" -ErrorAction SilentlyContinue
