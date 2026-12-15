@@ -1181,7 +1181,8 @@ def test_install_ps1_failed_restore_says_installed_and_gives_one_step(tmp_path):
     assert lines[-1].startswith("  & '") and lines[-1].endswith("' update")
     log = tmp_path / "orch-calls.log"
     # nothing is retried for the person; the one --version is the check whether orch.exe starts (ORCH-4107)
-    assert log.read_text().splitlines() == ["--version", "update --after-install"]
+    # ... and the last --version, after the add-ons step, is the check that orch starts (ORCH-4182)
+    assert log.read_text().splitlines() == ["--version", "update --after-install", "--version"]
     # the printed line is real PowerShell: pasted, it runs that installed copy with `update`
     r = subprocess.run(
         [shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-Command", lines[-1].strip()],
@@ -1198,3 +1199,30 @@ def test_install_ps1_failed_restore_by_name_when_orch_runs_the_installed_copy(tm
     assert _RESTORE_SUMMARY in lines
     go = "Open a new terminal, go to your project folder and run this to put your add-ons back:"
     assert lines[-2:] == [go, "  orch update"]
+
+
+# ORCH-4182: one install at a time per user, and the install ends by starting orch
+_PS = (ROOT / "install.ps1").read_text(encoding="utf-8")
+
+
+def test_install_ps1_takes_a_per_user_lock_and_holds_it_to_the_end():
+    assert "[IO.FileShare]::None" in _PS and 'Join-Path $lockDir "install.lock"' in _PS
+    assert "Another orch install is running for this user. Waiting" in _PS
+    assert "run the install line again" in _PS.split("did not end in 10 minutes")[1][:200]
+    assert _PS.rstrip().endswith("} finally {\n    $installLock.Dispose()\n}")
+    # the lock comes before anything is downloaded or replaced
+    assert _PS.index("$installLock = [IO.File]::Open") < _PS.index("Installing uv") < _PS.index("uv tool install --reinstall")
+
+
+def test_install_ps1_does_not_start_while_the_background_finish_runs():
+    assert 'Join-Path $finishHome "finish.updating"' in _PS and "-lt 2100" in _PS
+    assert "orch is still updating in the background" in _PS
+    assert _PS.index("finish.updating") < _PS.index("Installing uv")
+
+
+def test_install_ps1_ends_by_running_orch_version_and_says_how_to_repair():
+    tail = _PS.split("& $orchRun update --after-install")[1]
+    assert "& $orchRun --version" in tail and "Traceback|ModuleNotFoundError" in tail
+    assert "orch is not installed completely" in tail and "then run the install line again" in tail
+    # the success words come only after the check
+    assert tail.index("--version") < tail.index('Write-Host "orch is installed."')
