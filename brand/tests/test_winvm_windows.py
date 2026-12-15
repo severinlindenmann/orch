@@ -129,7 +129,7 @@ def test_a_dropped_ssh_connection_keeps_waiting_for_the_tests(tmp_path):
     fake.chmod(0o755)
     out = tmp_path / "out"
     env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": str(tmp_path),
-           "WINVM_LOCK": str(tmp_path / "lock"), "WINVM_DROP_PAUSE": "0", "WINVM_REPO": str(ROOT)}
+           "WINVM_SLOT_DIR": str(tmp_path / "slot"), "WINVM_DROP_PAUSE": "0", "WINVM_REPO": str(ROOT)}
     r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(out)],
                        env=env, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -227,7 +227,7 @@ def test_a_taken_vm_slot_waits_instead_of_failing_the_commit(tmp_path):
     fake.chmod(0o755)
     out = tmp_path / "out"
     env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": str(tmp_path),
-           "WINVM_LOCK": str(tmp_path / "lock"), "WINVM_SLOT_PAUSE": "0", "WINVM_REPO": str(ROOT)}
+           "WINVM_SLOT_DIR": str(tmp_path / "slot"), "WINVM_SLOT_PAUSE": "0", "WINVM_REPO": str(ROOT)}
     r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(out)],
                        env=env, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
