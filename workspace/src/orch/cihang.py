@@ -47,7 +47,8 @@ def _value(v: str) -> str:
 
 def parse_jobs(text: str) -> dict[str, dict]:
     """{job key: {"name", "timeout", "uses"}} of one workflow file's `jobs:` block. timeout is None when
-    the job sets none or sets an expression."""
+    the job sets none or an expression without a number; an expression with numbers (`... && 15 || 25`, a
+    longer limit on this Mac's runner, ORCH-3901) gives its largest, so a job is never called hung early."""
     out: dict[str, dict] = {}
     lines = text.splitlines()
     try:
@@ -88,6 +89,8 @@ def parse_jobs(text: str) -> dict[str, dict]:
             cur["uses"] = v or None
         elif v.isdigit():
             cur["timeout"] = int(v)
+        elif "${{" in v and (nums := re.findall(r"(?<![\w.])\d+(?![\w.])", v)):
+            cur["timeout"] = max(int(n) for n in nums)
     return out
 
 
