@@ -134,6 +134,8 @@ pub struct App {
     pub db: Db,
     pub notify: Notify,
     pub pusher: Arc<dyn Pusher>,
+    /// Web Push to the web app's browsers (ORCH-4142); tests put a fake in.
+    pub web_send: Mutex<Arc<dyn crate::webpush::WebSend>>,
     /// Our own transcription service, the only speech to text (ORCH-3437); tests put a fake in.
     pub own_service: Mutex<Arc<dyn crate::transcribe::OwnService>>,
     /// Text to speech (Deepgram Aura); tests put a fake in.
@@ -272,6 +274,9 @@ impl App {
             db: Db(Mutex::new(conn)),
             notify: Notify::new(),
             pusher,
+            web_send: Mutex::new(
+                crate::webpush::test_sender().unwrap_or_else(|| Arc::new(crate::webpush::Https)),
+            ),
             own_service: Mutex::new(Arc::new(crate::transcribe::SelfHosted::default())),
             speaker: Mutex::new(Arc::new(Aura::default())),
             transcribe_rate: Mutex::new(HashMap::new()),

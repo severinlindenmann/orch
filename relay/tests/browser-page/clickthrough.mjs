@@ -399,7 +399,7 @@ async function oneFilledPerPage(browser, stage) {
   await pv.locator('[data-signout]').click();
   await pv.locator('[data-signout-yes]').click();
   await pv.getByRole('heading', { name: 'You are signed out' }).waitFor();
-  must((await pv.evaluate(() => new Promise((ok) => { const r = indexedDB.open('orch.relay.keys', 1); r.onsuccess = () => { const q = r.result.transaction('k').objectStore('k').count(); q.onsuccess = () => ok(q.result); }; r.onerror = () => ok(-1); }))) === 0, 'sign-out removed the key');
+  must((await pv.evaluate(() => new Promise((ok) => { const r = indexedDB.open('orch.relay.keys', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => { const q = r.result.transaction('k').objectStore('k').count(); q.onsuccess = () => ok(q.result); }; r.onerror = () => ok(-1); }))) === 0, 'sign-out removed the key (since ORCH-4142 the whole store is deleted)');
   must((await pv.evaluate(() => new Promise((ok) => { const r = indexedDB.open('orch.relay.feed', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => { const q = r.result.transaction('k').objectStore('k').count(); q.onsuccess = () => ok(q.result); }; r.onerror = () => ok(-1); }))) === 0, 'sign-out removed the feed kept in this browser');
   await pctx.close();
 

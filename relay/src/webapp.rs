@@ -48,6 +48,11 @@ pub const STEP_UP_SECS: i64 = 600;
 pub const OLD_LINK_GRACE: i64 = 7 * 86400;
 /// A write's proof may be this old (or this far ahead).
 pub const PROOF_SKEW: i64 = 300;
+/// A text written offline waits in the browser's outbox with its proof made when it was written (ORCH-4142): the
+/// relay takes it up to this long after (once: the relay dedupes on its `client_id`), never older.
+pub const QUEUED_MAX: i64 = 24 * 3600;
+/// The one write that may wait in the outbox.
+pub const QUEUED_PATH: &str = "/v1/phone/send";
 /// Sign-in starts per client address in `START_WINDOW` (ORCH-3867 F2), and open app flows in all.
 pub const STARTS_PER_ADDR: i64 = 20;
 pub const START_WINDOW: i64 = 600;
@@ -72,6 +77,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
     }
     let _ = c.execute("ALTER TABLE phones ADD COLUMN grant_ws TEXT", []);
+    // ORCH-4142: the browser's notification address (Web Push), sealed with the master key
+    let _ = c.execute("ALTER TABLE phones ADD COLUMN web_push TEXT", []);
     let _ = c.execute("ALTER TABLE signin_flows ADD COLUMN app_bind TEXT", []);
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY, device TEXT NOT NULL, person TEXT NOT NULL,
@@ -542,6 +549,16 @@ pub fn proof_text(method: &str, path_q: &str, body: &[u8], t: i64) -> String {
     )
 }
 
+/// A text from the outbox: marked `X-Orch-Queued: 1`, a POST to `QUEUED_PATH` (no query), with a `client_id`.
+fn queued_text(h: &HeaderMap, method: &str, path_q: &str, body: &[u8]) -> bool {
+    hv(h, "x-orch-queued") == Some("1")
+        && method == "POST"
+        && path_q == QUEUED_PATH
+        && serde_json::from_slice::<Value>(body)
+            .ok()
+            .is_some_and(|v| v["client_id"].as_str().is_some_and(|c| !c.is_empty()))
+}
+
 fn check_proof(
     c: &Connection,
     dev: &str,
@@ -573,8 +590,22 @@ fn check_proof(
         .and_then(|p| p.split_once('.'))
         .ok_or_else(bad)?;
     let t: i64 = t.parse().map_err(|_| bad())?;
-    if (now() - t).abs() > PROOF_SKEW {
-        return Err(bad());
+    let oldest = if queued_text(h, method, path_q, body) {
+        QUEUED_MAX
+    } else {
+        PROOF_SKEW
+    };
+    if t > now() + PROOF_SKEW || now() - t > oldest {
+        return Err(if now() - t > oldest && oldest == QUEUED_MAX {
+            ApiError {
+                status: StatusCode::FORBIDDEN,
+                code: "queued_too_old",
+                message: "This text waited more than a day to be sent, so the relay did not take it. Write it again."
+                    .into(),
+            }
+        } else {
+            bad()
+        });
     }
     let raw = crate::signkeys::parse_public(&key).map_err(|_| bad())?;
     let vk = ed25519_dalek::VerifyingKey::from_bytes(&raw).map_err(|_| bad())?;
@@ -1046,7 +1077,8 @@ async fn me(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
         .collect();
     Ok(Json(
         json!({"kind": "web", "device": dev, "name": dname, "person": pname, "shared": shared,
-        "has_key": key.is_some(), "stepped_up": stepped_up(&c, &dev), "workspaces": ws}),
+        "has_key": key.is_some(), "stepped_up": stepped_up(&c, &dev), "workspaces": ws,
+        "push_key": crate::webpush::vapid_public(&app.key), "push_on": push_on_for(&c, &dev)}),
     ))
 }
 
@@ -1174,6 +1206,10 @@ async fn set_shared(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> R
     if n != 1 {
         return Err(unauthorized());
     }
+    // a shared computer keeps nothing, so it gets no notifications either (ORCH-4142)
+    if on {
+        c.execute("UPDATE phones SET web_push=NULL WHERE id=?1", [&dev])?;
+    }
     let dname: String = c
         .query_row("SELECT name FROM phones WHERE id=?1", [&dev], |r| r.get(0))
         .unwrap_or_default();
@@ -1200,6 +1236,54 @@ async fn set_shared(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> R
         json!({"shared": on}),
         &[session_cookie(&value, on)],
     ))
+}
+
+// ---------- notifications (ORCH-4142) ----------
+
+fn push_on_for(c: &Connection, dev: &str) -> bool {
+    c.query_row(
+        "SELECT web_push IS NOT NULL FROM phones WHERE id=?1",
+        [dev],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
+}
+
+fn shared_session(c: &Connection, dev: &str) -> bool {
+    c.query_row(
+        "SELECT COALESCE(MAX(shared),0)=1 FROM web_sessions WHERE device=?1",
+        [dev],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
+}
+
+/// `POST /v1/phone/push` `{webpush: {endpoint, keys: {p256dh, auth}}}` from a web-app browser (its proof checked by
+/// `session_layer`): its notification address, only to a known push service, never on a shared computer.
+pub fn push_on(app: &AppState, h: &HeaderMap, v: &Value) -> Res<StatusCode> {
+    let c = app.db.lock().unwrap();
+    let (dev, _) = device_of(&c, h)?;
+    if shared_session(&c, &dev) {
+        return Err(ApiError {
+            status: StatusCode::CONFLICT,
+            code: "shared_computer",
+            message: "A shared computer gets no notifications.".into(),
+        });
+    }
+    let sub = crate::webpush::parse_sub(v).map_err(invalid)?;
+    c.execute(
+        "UPDATE phones SET web_push=?2 WHERE id=?1",
+        params![dev, crate::webpush::seal_sub(&app.key, &dev, &sub)],
+    )?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `DELETE /v1/phone/push`: this browser gets no more notifications.
+pub async fn push_off(State(app): State<AppState>, h: HeaderMap) -> Res<StatusCode> {
+    let c = app.db.lock().unwrap();
+    let (dev, _) = device_of(&c, &h)?;
+    c.execute("UPDATE phones SET web_push=NULL WHERE id=?1", [&dev])?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// POST /app/signout: this browser's session and device end.
