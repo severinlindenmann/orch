@@ -467,7 +467,9 @@ function chatSorted(m, readOnly) {
       chatText('p', 'meta', [s.why === 'orch is not sure' ? 'orch is not sure' : 'Best guess first', clean(s.unsure.guess_why)].filter(Boolean).join(' · ')),
       h('div', {className:'chat-actions'}, opts.map(pick),
         h('button', {type:'button', className:'btn outline sm', 'data-chat-action':'move', 'data-id':s.id, 'data-to':'new', 'data-key':key + '-new', disabled:readOnly || busy}, 'New ticket'),
-        h('button', {type:'button', className:'btn ghost sm', 'data-chat-action':'move', 'data-id':s.id, 'data-to':'chat', 'data-key':key + '-chat', disabled:readOnly || busy}, 'Keep in Chat')));
+        h('button', {type:'button', className:'btn ghost sm', 'data-chat-action':'move', 'data-id':s.id, 'data-to':'chat', 'data-key':key + '-chat', disabled:readOnly || busy}, 'Keep in Chat'),
+        // ORCH-4002: everything that waits for a place is sorted on the Inbox page too
+        readOnly || !state?.inbox ? null : h('a', {className:'btn ghost sm', href:'#inbox', 'data-key':key + '-inbox'}, 'Open the Inbox')));
   }
   const w = s.where || {}, read = chatSortedRead(s);
   const where = w.kind === 'ticket' ? h('a', {href:chatLink(w.id)}, chatPlace(w)) : 'Chat';
