@@ -2582,6 +2582,33 @@ def test_inbox_ops_validation():
             actions.OPS[op](args)
 
 
+def test_inbox_back_and_sort_validation():
+    """ORCH-4002: Undo of a put (inbox.back) takes item and group ids; Settings > Inbox (inbox.sort) one or two
+    known sources, on as a real true/false and a level from 50 to 100; nothing else reaches the command."""
+    items = ["m_0123456789abcdef", "b_0123456789abcdef"]
+    assert actions.OPS["inbox.back"]({"items": items}) == (["inbox", "back"], [], items)
+    assert actions.OPS["inbox.sort"]({"sources": ["tool", "workspace"], "on": True, "sure": 70}) == (
+        ["inbox", "sort"],
+        ["--sure=70"],
+        ["tool", "workspace", "on"],
+    )
+    assert actions.OPS["inbox.sort"]({"sources": ["phone"], "on": False})[2] == ["phone", "off"]
+    argv = actions.build_argv("inbox.sort", {"sources": ["phone"], "on": True})
+    assert argv[-3:] == ["--", "phone", "on"]
+    for op, args in [
+        ("inbox.back", {"items": ["--all"]}),
+        ("inbox.sort", {"sources": ["--help"], "on": True}),
+        ("inbox.sort", {"sources": ["call"], "on": True}),
+        ("inbox.sort", {"sources": [], "on": True}),
+        ("inbox.sort", {"sources": ["phone"], "on": "yes"}),
+        ("inbox.sort", {"sources": ["phone"], "on": True, "sure": 30}),
+        ("inbox.sort", {"sources": ["phone"], "on": True, "sure": True}),
+        ("inbox.sort", {"sources": ["phone"], "on": True, "by": "agent:x"}),
+    ]:
+        with pytest.raises(actions.BadRequest):
+            actions.OPS[op](args)
+
+
 def test_inbox_drop_sends_each_file_through_orch_on_stdin(tmp_path, monkeypatch):
     """ORCH-4001: drag and drop onto the Inbox page: one group, each file as it is (stdin), the words once."""
     import base64

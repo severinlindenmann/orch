@@ -1,0 +1,109 @@
+// The Inbox page and Settings › Inbox (ORCH-4002, the owner's look M on ORCH-3997). Drops are seeded with this
+// checkout's orch (inbox_drop, as the phone and `orch inbox drop` write them), one with a proposal. The person:
+// sees the waiting number in the menu, picks two tiles of a drop ("2 of 3 selected"), puts all of the drop on the
+// proposed ticket with the one main button and takes it back with the toast's Undo; makes a new ticket from a note;
+// deletes a drop (bin) and puts it back from the bin; drops a file onto the page; opens Settings › Inbox, where the
+// phone is unlocked (30 decisions) and the computer is not, turns the phone on and sets its level.
+module.exports = {
+  name: 'Inbox: put a drop on its proposed ticket, Undo, new ticket, bin and back, drop a file, Settings › Inbox',
+  covers: ['page:inbox', 'page:settings/inbox', 'inbox.put', 'inbox.back', 'inbox.new', 'inbox.delete', 'inbox.restore', 'inbox.drop', 'inbox.sort'],
+  async run({ page, open, reload, act, must, python, shot }) {
+    const seeded = JSON.parse(python([
+      'import json',
+      'from pathlib import Path',
+      'from orch import inbox_drop, inbox_sorted, tickets',
+      'root = Path.cwd()',
+      'ME = "human:you"',
+      'k = tickets.create(root, "Kitchen offer Meier", ME)',
+      'for i in range(30):  # 30 earlier phone proposals the person accepted: the phone unlocks',
+      '    d = inbox_drop.drop(root, text=f"earlier note {i}", source="phone", by=ME)',
+      '    e = next(x for x in inbox_sorted.items(root) if x["id"] == d["items"][0]["id"])',
+      '    inbox_sorted.guess(root, e, {"id": k["id"], "key": k.get("key")}, 90, "kitchen")',
+      '    inbox_drop.put(root, [e["id"]], k["id"], how="person", by=ME)',
+      'png = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000" + "1f15c4890000000d49444154789c6360000002000105fe02fea70000000049454e44ae426082")',
+      'g = inbox_drop.drop(root, [("left wall.png", png), ("counter.png", png + b"\\x00")], text="Counter three metres twenty", source="phone", by=ME)',
+      'for it in g["items"]:',
+      '    e = next(x for x in inbox_sorted.items(root) if x["id"] == it["id"])',
+      '    inbox_sorted.guess(root, e, {"id": k["id"], "key": k.get("key")}, 72, "Same place as the site visit")',
+      'n = inbox_drop.drop(root, text="Idea: remind customers two days before", source="phone", by=ME)',
+      'b = inbox_drop.drop(root, text="Old flyer text, not needed", source="computer", by=ME)',
+      'print(json.dumps({"ticket": k["id"], "key": k.get("key"), "group": g["batch"], "items": [x["id"] for x in g["items"]], "note": n["batch"], "bin": b["batch"]}))',
+    ].join('\n')).trim().split('\n').pop());
+
+    // the menu says how many wait
+    await open('#inbox');
+    await reload();  // the state the page had came before the seed
+    await page.locator('[data-inbox-page]').waitFor();
+    const count = page.locator('.sidebar a[href="#inbox"] .count');
+    must(Number((await count.innerText()).trim()) === 5, 'the menu does not show the 5 waiting items beside Inbox: ' + await count.innerText().catch(() => 'no number'));
+    const card = page.locator(`article[data-drop="${seeded.group}"]`);
+    await card.waitFor();
+    must(/Kitchen offer Meier/.test(await card.innerText()) && /72% sure/.test(await card.innerText()), 'the drop shows no proposal with its sureness');
+
+    // tap two tiles: "2 of 3 selected", the main button names the count and the ticket
+    const tiles = card.locator('.drop-tile');
+    await tiles.nth(0).click();
+    await tiles.nth(1).click();
+    must(/2 of 3 selected/.test(await card.innerText()), 'picking two tiles does not say "2 of 3 selected"');
+    must(await card.getByRole('button', { name: /^Put 2 on/ }).count() === 1, 'the main button does not name the picked count');
+    must(await page.locator('.bulk-bar').count() === 1, 'no bar for the picked items');
+    await shot('inbox-picked');
+    await tiles.nth(1).click();  // a second tap unpicks it
+    must(/1 of 3 selected/.test(await card.innerText()), 'a second tap does not unpick the tile');
+    await page.locator('.bulk-bar').getByRole('button', { name: 'Clear' }).click();
+
+    // the one main button: all 3 on the proposed ticket, then the toast's Undo takes them back
+    await act('inbox.put', () => card.getByRole('button', { name: /^Put all 3 on/ }).click());
+    await page.locator(`article[data-drop="${seeded.group}"]`).waitFor({ state: 'detached' });
+    await act('inbox.back', () => page.locator('.ui-toast').getByRole('button', { name: 'Undo' }).click());
+    await reload();
+    await page.locator(`article[data-drop="${seeded.group}"]`).waitFor();
+
+    // New ticket from the note
+    await act('inbox.new', () => page.locator(`article[data-drop="${seeded.note}"]`).getByRole('button', { name: 'New ticket' }).click());
+    await reload();
+    must(await page.locator(`article[data-drop="${seeded.note}"]`).count() === 0, 'the note still waits after New ticket');
+
+    // Delete (… menu) moves the drop to the bin; Put back in the Inbox from the Bin
+    const old = page.locator(`article[data-drop="${seeded.bin}"]`);
+    await old.locator('details.menu summary').click();
+    await act('inbox.delete', () => old.getByRole('menuitem', { name: 'Delete' }).click());
+    await reload();
+    must(await page.locator(`article[data-drop="${seeded.bin}"]`).count() === 0, 'a deleted drop still waits');
+    await page.getByRole('tab', { name: /^Bin/ }).click();
+    await page.locator(`article[data-drop="${seeded.bin}"]`).waitFor();
+    await act('inbox.restore', () => page.locator(`article[data-drop="${seeded.bin}"]`).getByRole('button', { name: 'Put back in the Inbox' }).click());
+    await page.getByRole('tab', { name: /^Waiting/ }).click();
+    await page.locator(`article[data-drop="${seeded.bin}"]`).waitFor();
+
+    // a file dropped onto the page becomes a drop from this computer
+    await act('inbox.drop', () => page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['Prices: oak 214, walnut 260'], 'prices.txt', { type: 'text/plain' }));
+      const target = document.querySelector('[data-inbox-page]');
+      target.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+      target.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    }));
+    await reload();
+    await page.getByText('prices.txt').first().waitFor();
+    await shot('inbox-after');
+
+    // Settings › Inbox: the phone is unlocked, this computer is not
+    await open('#settings/inbox');
+    const phone = page.locator('[data-key="source-phone"]');
+    await phone.waitFor();
+    must(/You accepted 3[0-3] of 3[0-3] proposals/.test(await phone.innerText()), 'the phone row does not say how many proposals were accepted');
+    const computer = page.locator('[data-key="source-computer"]');
+    must(/Decide 30 more to unlock/.test(await computer.innerText()), 'the computer row is not locked');
+    must(await computer.getByRole('switch').isDisabled(), 'a locked source can be turned on');
+    await act('inbox.sort', () => phone.getByRole('switch').click());
+    await reload();
+    await page.locator('[data-key="source-phone"]').waitFor();
+    must(await page.locator('[data-key="source-phone"]').getByRole('switch').getAttribute('aria-checked') === 'true', 'the phone is not on after a reload');
+    await act('inbox.sort', () => page.locator('[data-key="source-phone"]').getByRole('radio', { name: '70%' }).click());
+    await reload();
+    await page.locator('[data-key="source-phone"]').waitFor();
+    must(await page.locator('[data-key="source-phone"]').getByRole('radio', { name: '70%' }).getAttribute('aria-checked') === 'true', 'the level 70% is not kept');
+    await shot('settings-inbox');
+  },
+};
