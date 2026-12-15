@@ -3867,7 +3867,7 @@ body[data-live-narrow] .drop-wall{grid-template-columns:minmax(0,1fr)}
 .inbox-strip .inbox-strip-end{margin-left:auto}
 .inbox-tools{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s3)}
 .inbox-tools .inbox-search{margin-left:auto;width:min(240px,100%)}
-@media(max-width:720px){.inbox-tools .inbox-search{margin-left:0;width:100%}.inbox-strip strong{flex:1 1 calc(100% - 32px)}.inbox-strip .inbox-strip-end{margin-left:auto}}
+@media(max-width:720px){.inbox-tools .inbox-search{margin-left:0;width:100%}.inbox-tools .segmented{width:100%;flex-wrap:nowrap}.inbox-tools .segmented .btn{flex:1;justify-content:center;padding-inline:var(--s2);gap:var(--s1);white-space:nowrap}.inbox-strip strong{flex:1 1 calc(100% - 32px)}.inbox-strip .inbox-strip-end{margin-left:auto}}
 .inbox-drop-hint{margin:0;color:var(--text-muted);font-size:var(--fs-meta)}
 /* The whole page takes files: while files are dragged over it a dashed frame says so. */
 .inbox-page[data-dragging=true]{outline:2px dashed var(--brand);outline-offset:-8px;border-radius:var(--radius-card)}
