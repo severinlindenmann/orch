@@ -193,9 +193,9 @@ final class PerfWorkTests: XCTestCase {
         let m = try await loadedModel()
 
         let first = try await work("a_first_load") { await m.refresh(retry: false) }
-        XCTAssertEqual(m.messages.count, Self.bigChat + Self.spread, "every message passed its envelope check and is shown")
+        XCTAssertEqual(m.messages.count, m.pageSize, "the newest page (the app polls 100): every message passed its envelope check and is shown")
         XCTAssertEqual(m.questions.count, Self.questionCount, "every question passed its envelope check")
-        XCTAssertGreaterThanOrEqual(first["envelope_checks"] ?? 0, Self.bigChat + Self.spread,
+        XCTAssertGreaterThanOrEqual(first["envelope_checks"] ?? 0, m.pageSize + Self.questionCount,
                                     "the counter sees the real envelope checks of the first load")
         _ = m.workspaceSummaries
 
@@ -205,7 +205,7 @@ final class PerfWorkTests: XCTestCase {
         // One new message arrives on the next poll.
         box!.insert(try newMessage(1))
         try await work("c_one_new_message") { await m.refresh(retry: false, quiet: true); _ = m.workspaceSummaries }
-        XCTAssertEqual(m.messages.count, Self.bigChat + Self.spread + 1)
+        XCTAssertEqual(m.messages.count, m.pageSize + 1)
 
         // A read mark in another chat.
         try await work("d_read_mark") { m.markRead(.topic(workspace: wsId(1), ticket: "t_pwork1x1")); _ = m.workspaceSummaries }
