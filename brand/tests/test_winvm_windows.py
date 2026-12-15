@@ -233,3 +233,54 @@ def test_a_taken_vm_slot_waits_instead_of_failing_the_commit(tmp_path):
     r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(tmp_path / "out2")],
                        env={**env, "WINVM_SLOT_WAIT": "0"}, capture_output=True, text=True, timeout=120)
     assert r.returncode != 0 and "no free Windows VM slot" in r.stdout
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="needs git")
+def test_the_dispatchers_own_copy_keeps_itself_on_develop(tmp_path, monkeypatch):
+    """ORCH-4185: the service ran from a copy left on 8fd3bd6a0, without the merged wait for a taken VM slot
+    (ORCH-4097), and 36f1c433 went red in 0 min. A detached, clean copy now moves to the newest develop by itself;
+    a branch, local changes or WINVM_SELF_UPDATE=0 are left alone."""
+    d = _dispatch()
+
+    def g(repo, *args):
+        r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        return r.stdout.strip()
+
+    origin, copy = tmp_path / "origin", tmp_path / "copy"
+    origin.mkdir()
+    g(origin, "init", "-q", "-b", "develop")
+    for k, v in {"user.name": "t", "user.email": "t@t", "commit.gpgsign": "false"}.items():
+        g(origin, "config", k, v)
+    (origin / "f").write_text("1")
+    g(origin, "add", "f")
+    g(origin, "commit", "-q", "-m", "one")
+    old = g(origin, "rev-parse", "HEAD")
+    subprocess.run(["git", "clone", "-q", str(origin), str(copy)], check=True)
+    g(copy, "checkout", "-q", "--detach", old)
+    (origin / "f").write_text("2")
+    g(origin, "commit", "-q", "-am", "two")
+    new = g(origin, "rev-parse", "HEAD")
+
+    monkeypatch.setenv("WINVM_SELF_UPDATE", "0")
+    assert d.keep_current(copy) is False and g(copy, "rev-parse", "HEAD") == old
+    monkeypatch.delenv("WINVM_SELF_UPDATE")
+    (copy / "f").write_text("local change")
+    assert d.keep_current(copy) is False and g(copy, "rev-parse", "HEAD") == old
+    g(copy, "checkout", "-q", "--", "f")
+    assert d.keep_current(copy) is True and g(copy, "rev-parse", "HEAD") == new
+    assert d.keep_current(copy) is False  # already on the newest develop
+
+    g(copy, "checkout", "-q", "-b", "mine", old)  # someone's branch is never moved
+    assert d.keep_current(copy) is False and g(copy, "rev-parse", "HEAD") == old
+
+
+def test_the_loop_moves_its_copy_but_once_and_dry_run_never_do(monkeypatch, tmp_path):
+    src = (ROOT / "e2e" / "winvm" / "dispatch.py").read_text(encoding="utf-8")
+    assert "keep_current(HERE.parents[1])" in src and "if not (a.once or a.dry_run):" in src
+    d = _dispatch()
+    monkeypatch.setenv("WINVM_OUT", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
+    monkeypatch.setattr(d, "keep_current", lambda repo: pytest.fail("--once never moves the copy"))
+    monkeypatch.setattr(d, "runner_mode", lambda: "github")
+    assert d.main() == 0
