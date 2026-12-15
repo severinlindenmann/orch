@@ -1,0 +1,1 @@
+{"id": "r_bad00002", "title": "Clean my home", "watch": {"folders": "home"}, "when": {"metric": "count", "over": 0}, "then": {"do": "clean", "entry": "/Users"}, "_refused": "clean takes one of Monitor's known entries"}

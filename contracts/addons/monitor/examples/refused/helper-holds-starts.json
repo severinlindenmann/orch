@@ -1,0 +1,1 @@
+{"id": "r_bad00001", "title": "Hold starts", "watch": {"computer": "this"}, "when": {"metric": "memory_pct", "over": 50}, "then": {"do": "hold_starts"}, "made_by": "agent:claude", "_refused": "Only built-in rules hold new helper starts"}
