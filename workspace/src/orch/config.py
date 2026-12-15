@@ -103,14 +103,24 @@ def approve_agent(root: Path, name: str, e: dict) -> None:
     """A person's yes for exactly this command here (the hash covers workspace, name, adapter, command,
     interactive and prompt: any change asks again)."""
     p = _approvals_path()
-    try:
-        data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else []
-    except (OSError, ValueError):
-        data = []
-    if not isinstance(data, list):
-        data = []
     k = _entry_key(root, name, e)
-    if k not in data:
+    # read, change and replace under one lock: two people's yes at once both stay (ORCH-3855, as ORCH-3719)
+    # the lock keeps the file's own name, so the helpers' deny rule for that name covers it too
+    with _writing(p.with_name(f".{p.stem}.lock"), p):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            data = []
+        except OSError as err:  # held by another program right now: refuse, never wipe the other entries
+            raise Refused(
+                f"orch could not read {p} just now ({err.strerror or err}). Try again in a moment."
+            ) from None
+        except ValueError:
+            data = []
+        if not isinstance(data, list):
+            data = []
+        if k in data:
+            return
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
         try:

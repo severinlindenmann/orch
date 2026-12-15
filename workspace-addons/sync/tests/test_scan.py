@@ -36,6 +36,10 @@ def test_clean_ticket_and_text_artifact_pass():
         (b"sk-" + b"a1" * 15, "api-key"),
         (b"AKIA" + b"ABCDEFGHIJKLMNOP", "aws-key"),
         (b"xoxb-1234567890-abcdef", "slack-token"),
+        (b"xapp" + b"-1-" + b"q" * 16, "slack-token"),  # built in parts: never a real-looking token in git
+        (b"xoxe" + b"-1-" + b"q" * 16, "slack-token"),
+        (b"xoxe.xoxp" + b"-1-" + b"q" * 16, "slack-token"),
+        (b"xoxc" + b"-1-" + b"q" * 16, "slack-token"),
         (b"key=sk_live_" + b"a1B2" * 6, "stripe-key"),
         (b"rk_live_" + b"x" * 24, "stripe-key"),
         (b"whsec_" + b"q" * 32, "stripe-key"),
