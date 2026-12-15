@@ -234,6 +234,7 @@ async fn list_ws(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> 
         w["phone_outdated"] = store::phone_outdated(&c, w["id"].as_str().unwrap()).into();
         crate::signin::add_dashboard(&c, w);
         w["web_app"] = crate::webapp::switch_json(&c, w["id"].as_str().unwrap());
+        w["web_app"]["url"] = web_app_url(&app).into();
         w["people_with_right"] = c
             .query_row(
                 "SELECT COUNT(*) FROM person_rights WHERE workspace=?1",
@@ -257,12 +258,17 @@ async fn put_web_app(
     let Some(on) = v["on"].as_bool() else {
         return Err(invalid("`on` is true or false."));
     };
-    let r = {
+    let mut r = {
         let c = app.db.lock().unwrap();
         crate::webapp::set_switch(&c, &app.key, &id, on, "admin")?
     };
+    r["url"] = web_app_url(&app).into();
     app.notify.notify_waiters();
     Ok(Json(r))
+}
+
+fn web_app_url(app: &AppState) -> String {
+    format!("{}/app", app.cfg.public_url.trim_end_matches('/'))
 }
 
 /// POST /admin/api/browsers/<id>/signout: the browser is signed out of the web app at once.
@@ -283,8 +289,10 @@ async fn signout_browser(
 async fn old_links(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     guard(&app, &h)?;
     let c = app.db.lock().unwrap();
-    Ok(Json(json!({"count": crate::webapp::old_links_count(&c),
-        "ends": fmt_time(crate::webapp::old_links_end(&c)), "ended": crate::webapp::old_links_ended(&c)})))
+    Ok(Json(
+        json!({"count": crate::webapp::old_links_count(&c), "url": web_app_url(&app),
+        "ends": fmt_time(crate::webapp::old_links_end(&c)), "ended": crate::webapp::old_links_ended(&c)}),
+    ))
 }
 
 /// POST /admin/api/old-browser-links/stop: "Stop all old browser links now".
@@ -1399,7 +1407,8 @@ async fn list_phones(
             .filter(|k| matches!(*k, "phone" | "browser"));
         let low = |v: &Value| v.as_str().unwrap_or("").to_lowercase();
         items.retain(|p| {
-            kind.is_none_or(|k| p["kind"] == k)
+            // "browser" lists the web app's browsers and the old browser links (ORCH-4140)
+            kind.is_none_or(|k| p["kind"] == k || (k == "browser" && p["kind"] == "web"))
                 && (word.is_empty()
                     || low(&p["name"]).contains(&word)
                     || low(&p["person_name"]).contains(&word))

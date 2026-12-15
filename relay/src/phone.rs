@@ -761,13 +761,17 @@ async fn answer(
         check("answer_request", &v)?;
         let qid = v["question_message_id"].as_str().unwrap_or("");
         let text = v["answer"].as_str().unwrap_or("");
-        crate::webapp::check_step_up_text(&c, &pid, text)?;
         let cid = v["client_id"].as_str().map(String::from);
         let q = store::get_msg(&c, qid)?
             .filter(|q| {
                 q.typ == "question" && (q.to == "phones" || q.to == pid) && ws.contains(&q.from)
             })
             .ok_or_else(|| not_found("No such question."))?;
+        // ORCH-4140: a web browser needs a fresh code to approve (Always, a permission, Merge)
+        if crate::webapp::is_web(&c, &pid) {
+            let (qb, _) = store::open_payload(&app.key, &q);
+            crate::webapp::check_step_up_v1(&c, &pid, &qb, text)?;
+        }
         // The database lock makes check + insert one step: the first answer wins.
         let prev = c
             .query_row(

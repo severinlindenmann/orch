@@ -1193,13 +1193,32 @@ pub fn check_step_up(c: &Connection, key: &crate::crypto::Key, pid: &str, msg: &
     Ok(())
 }
 
-/// The same rule on an answer of the old path (a plain text answer to a question).
-pub fn check_step_up_text(c: &Connection, pid: &str, answer: &str) -> Res<()> {
+/// The same rule on an answer of the old path (a text answer to a v1 question, `question` its body). The words
+/// of the answer alone are not enough: a question that asks for a permission (it has a `scope`) or offers Always,
+/// Allow, Approve or Merge needs a fresh code for every answer except a plain refusal.
+pub fn check_step_up_v1(c: &Connection, pid: &str, question: &Value, answer: &str) -> Res<()> {
+    if !is_web(c, pid) || stepped_up(c, pid) {
+        return Ok(());
+    }
     let a = answer.trim().to_lowercase();
-    if is_web(c, pid)
-        && !stepped_up(c, pid)
-        && (a == "always" || a.starts_with("always ") || is_live_words(&a))
-    {
+    let risky_word = |w: &str| {
+        let w = w.trim().to_lowercase();
+        w == "always"
+            || w.starts_with("always ")
+            || w.starts_with("allow")
+            || w.starts_with("approve")
+            || is_live_words(&w)
+    };
+    let asks = question.get("scope").is_some_and(|s| !s.is_null())
+        || question["options"]
+            .as_array()
+            .is_some_and(|o| o.iter().filter_map(|x| x.as_str()).any(risky_word));
+    let refusal = [
+        "no", "deny", "not now", "not_now", "cancel", "stop", "refuse", "changes",
+    ]
+    .iter()
+    .any(|r| a == *r || a.starts_with(&format!("{r} ")));
+    if risky_word(&a) || (asks && !refusal) {
         return Err(step_up_needed());
     }
     Ok(())

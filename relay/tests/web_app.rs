@@ -693,12 +693,24 @@ async fn an_always_answer_from_the_web_app_needs_a_fresh_code() {
         let c = t.app.db.lock().unwrap();
         c.execute("UPDATE web_sessions SET stepup_at=?1", [now() - 3600])
             .unwrap();
-        assert!(orch_relay::webapp::check_step_up_text(&c, &dev, "Always").is_err());
-        assert!(orch_relay::webapp::check_step_up_text(&c, &dev, "Merge").is_err());
-        assert!(orch_relay::webapp::check_step_up_text(&c, &dev, "Yes").is_ok());
+        let plain = json!({"question_id": "q1", "text": "Lunch?", "options": ["Yes", "No"]});
+        let perm = json!({"question_id": "q2", "text": "May it run tests?", "options": ["Allow once", "Always", "No"]});
+        let scoped = json!({"question_id": "q3", "text": "Run it?", "options": ["Yes", "No"], "scope": "ticket"});
+        let check =
+            |q: &Value, a: &str| orch_relay::webapp::check_step_up_v1(&c, &dev, q, a).is_ok();
+        assert!(!check(&plain, "Always"));
+        assert!(!check(&plain, "Merge"));
+        assert!(check(&plain, "Yes"));
+        assert!(
+            !check(&perm, "Allow once"),
+            "an approval of a permission needs it too"
+        );
+        assert!(check(&perm, "No"));
+        assert!(!check(&scoped, "Yes"));
+        assert!(check(&scoped, "No"));
         c.execute("UPDATE web_sessions SET stepup_at=?1", [now()])
             .unwrap();
-        assert!(orch_relay::webapp::check_step_up_text(&c, &dev, "Always").is_ok());
+        assert!(check(&perm, "Always"));
     }
     let _ = ck;
 }
