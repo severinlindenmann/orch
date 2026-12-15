@@ -408,7 +408,11 @@ def _helper_run(t: dict, after: datetime | None) -> tuple[datetime, datetime | N
         start = parse(r.get("started")) if isinstance(r, dict) else None
         if start and (best is None or start >= best[0]):
             mins = r.get("minutes")
-            best = (start, parse(r.get("ended")), mins if isinstance(mins, int) else None)
+            best = (
+                start,
+                parse(r.get("ended")),
+                mins if isinstance(mins, int) and not isinstance(mins, bool) else None,
+            )
     if best and (after is None or best[0] >= after - timedelta(minutes=5)):
         return best
     return None
