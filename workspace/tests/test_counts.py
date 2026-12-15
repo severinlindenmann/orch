@@ -176,3 +176,29 @@ def test_in_progress_and_not_started_leave_out_what_needs_you():
     s = counts.summary(ts, {"t_readyy": {"running": True, "helper": {"state": "working"}}})
     assert s["not_started"] == ["t_backlg"]
     assert s["in_progress"] == ["t_readyy", "t_begun1", "t_active"]
+
+
+def test_working_now_is_the_one_working_number(monkeypatch, tmp_path):
+    # ORCH-4161: Live, the menu and Monitor read this one number: working or starting helpers of live runs
+    monkeypatch.setattr(
+        counts,
+        "live_runs",
+        lambda root: {
+            "t_a": {"running": True, "helper": {"state": "working"}},
+            "t_b": {"running": True, "helper": {"state": "starting"}},
+            "t_c": {"running": True, "helper": {"state": "idle"}},
+            "t_d": {"running": True, "helper": {"state": "waiting"}},
+            "t_e": {"running": False, "helper": {"state": "working"}},
+        },
+    )
+    assert counts.working_now(tmp_path) == 2
+
+
+def test_places_is_what_the_limit_counts(monkeypatch, tmp_path):
+    # ORCH-4161: "n of max" is the very count the limit is checked against, never every open session
+    from orch import runs_live
+
+    monkeypatch.setattr(runs_live, "live_alive", lambda root: [{"ticket": "t_a"}, {"ticket": "t_b"}])
+    monkeypatch.setattr(runs_live, "oneshot_alive", lambda root: [{"ticket": "t_c"}])
+    monkeypatch.setattr(runs_live, "max_live", lambda root: 4)
+    assert runs_live.places(tmp_path) == {"held": 3, "max": 4}
