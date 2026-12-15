@@ -20,7 +20,8 @@ PATTERNS = {
     "github-token": rb"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})",
     "api-key": rb"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}",
     "aws-key": rb"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])",
-    "slack-token": rb"(?<![A-Za-z0-9])xox[abprs]-[A-Za-z0-9-]{10,}",
+    # Slack bot, user, app-level (xapp-), refresh (xoxe-, xoxe.xoxp-) and client (xoxc-) tokens, as orch.secretscan
+    "slack-token": rb"(?<![A-Za-z0-9])(?:xox[abceprs]|xoxe\.xox[bp]|xapp)-[A-Za-z0-9-]{10,}",
     # R5.2, the same forms as the core's secret scan (orch.secretscan): Stripe live and webhook keys, Google API
     # keys, GitLab personal tokens, JWTs (one start per run of their characters, possessive parts)
     "stripe-key": rb"(?<![A-Za-z0-9])(?:sk|rk)_live_[A-Za-z0-9]{16,}|(?<![A-Za-z0-9])whsec_[A-Za-z0-9]{24,}",
