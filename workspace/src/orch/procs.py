@@ -93,6 +93,22 @@ def python_command_line() -> str:
     return f'"{sys.executable}" -m orch'
 
 
+def plain_orch_shim() -> str | None:
+    """Windows only: the orch.cmd that plain `orch` starts, when install.ps1 put one ahead of a blocked
+    orch.exe (ORCH-4107). It starts this orch through its own Python. None when plain orch is anything
+    else."""
+    if os.name != "nt":
+        return None
+    import shutil
+
+    found = shutil.which("orch")
+    local = os.environ.get("LOCALAPPDATA")
+    if not found or not local:
+        return None
+    ours = os.path.normcase(os.path.join(local, "orch", "bin", "orch.cmd"))  # only the installer's own
+    return found if os.path.normcase(os.path.abspath(found)) == ours else None
+
+
 def launcher_problem() -> str | None:
     """Windows only: "missing" when no orch launcher is on the PATH, "blocked" when it is there but does not
     start (a company rule that blocks .exe files); None when it works, and always None on macOS/Linux."""
@@ -100,7 +116,9 @@ def launcher_problem() -> str | None:
         return None
     import shutil
 
-    exe = shutil.which("orch")
+    # orch.exe itself, never the orch.cmd install.ps1 puts ahead of it when the exe is blocked (ORCH-4107):
+    # that one always starts, but a helper's bash shell does not run .cmd files by their plain name.
+    exe = shutil.which("orch.exe")
     if not exe:
         return "missing"
     try:

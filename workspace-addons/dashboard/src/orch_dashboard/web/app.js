@@ -102,8 +102,16 @@ function loadFullTicket(ref) {
   const key = String(ref);
   if (snapshot || fullLoading.has(key)) return null;
   fullLoading.add(key);
-  return fetch('/api/ticket/' + encodeURIComponent(key), {cache:'no-store'})
-    .then(res => res.ok ? res.json() : (res.status === 404 ? (fullMissing.add(key), null) : Promise.reject(new Error(String(res.status)))))
+  // E2E r12 #25: the read session.js started with the page (window.orchFirstTicket), taken once when it is this ticket
+  const early = (typeof window !== 'undefined' && window.orchFirstTicket) || null;
+  if (early) window.orchFirstTicket = null;
+  // only for the page's first open: a read taken later (the ticket left the live state minutes on) asks again
+  const fresh = early && !(typeof performance !== 'undefined' && performance.now() > 10000) ? early : null;
+  const read = () => fetch('/api/ticket/' + encodeURIComponent(key), {cache:'no-store'})
+    .then(res => res.ok ? res.json() : (res.status === 404 ? (fullMissing.add(key), null) : Promise.reject(new Error(String(res.status)))));
+  // without an early read the read starts at once, as before
+  const first = fresh ? Promise.resolve(fresh).then(b => b?.ticket && sameTicket(b.ticket, key) ? b : null, () => null).then(b => b || read()) : read();
+  return first
     .then(body => { const t = body?.ticket; if (t?.id) { fullTickets.set(t.id, t); fullMissing.delete(key); } else if (body) fullMissing.add(key); return t || null; })
     .catch(() => { fullMissing.add(key); return null; })
     .finally(() => { fullLoading.delete(key); if (typeof render === 'function') render(); });
@@ -641,8 +649,9 @@ function navAddons(pages, here, navLink) {
 }
 // The menu's way to the All add-ons page (ORCH-3903): "All add-ons…" with how many there are.
 function allAddonsRow(navLink) {
-  const n = window.DashAddons?.count?.() || 0;
-  return h('div', {className:'nav-row', 'data-key':'nav-row-all-addons'}, navLink('#addons', 'All add-ons…', 'addons', n ? h('span', {className:'meta nav-tail', 'data-key':'nav-all-addons-n'}, String(n)) : null));
+  // E2E r12 #20: "6 of 17" (on of all) in every workspace; only the total when every one is on
+  const n = window.DashAddons?.countWords?.() || '';
+  return h('div', {className:'nav-row', 'data-key':'nav-row-all-addons'}, navLink('#addons', 'All add-ons…', 'addons', n ? h('span', {className:'meta nav-tail', 'data-key':'nav-all-addons-n', title:/ of /.test(n) ? 'On of all add-ons' : 'All on'}, n) : null));
 }
 // No add-on with a page is on (ORCH-3903): the Add-ons part of the menu is one row, Turn on add-ons, to the same page.
 function noAddonsNav(navLink) {
@@ -1098,11 +1107,12 @@ async function refresh() {
     // ORCH-3569: the page's first read was started by session.js while the scripts loaded; taken once
     const early = !state && !have ? window.orchFirstState : null;
     window.orchFirstState = null;
-    const res = (early && await early.catch(() => null)) || await fetch('/api/state' + have, {cache:'no-store'});
+    const res = (early && await early.catch(() => null)) || await fetch('/api/state' + have, {cache:'no-store', headers:{'X-Orch-Poll':'1'}});
     if (res.status === 401) { if (!signedOut) toSignIn(); return; }  // no sign-in: no shapes that never fill
     if (signedOut) return;  // the late check found no sign-in meanwhile: the sign-in covers the page
     // ORCH-3967: orch was updated and this server restarts; the page reloads into its "restarting" page
-    if (res.status === 503 && res.headers.get('X-Orch-Updated') === '1') { location.reload(); return; }
+    // (a 503, or a 200 for this repeating read that says X-Orch-Poll: E2E r12 #27)
+    if (res.headers?.get?.('X-Orch-Updated') === '1') { location.reload(); return; }
     if (!res.ok) { failKind = 'error'; throw new Error('Could not load the workspace.'); }
     noteBoot(res);
     let next = await res.json();
@@ -1211,6 +1221,7 @@ function setMenu(open) {
   document.querySelector('.sidebar').dataset.open = String(open);
   const more = document.querySelector('#tabbar [data-tab="more"]');
   if (more) more.setAttribute('aria-expanded', String(open));
+  window.repaintTabbar?.();  // E2E r12 #24: the page's own tab is not marked while the menu is open
   if (open && more) window.scrollTo(0, 0);
   fitTopbar();  // the page name and Chat show only beside the open phone menu (ORCH-3904): measure the bar again
 }
@@ -1257,11 +1268,12 @@ function paintTabbar(here, needCount, needsWords) {
   tabbarArgs = [here, needCount, needsWords];
   const open = document.querySelector('.sidebar')?.dataset.open === 'true';
   const live = snapshot ? null : window.LiveBar?.tab?.(here) || null;
-  const items = [{key:'home', label:'Home', href:'#home', current:here === '#home'}, {key:'tickets', label:'Tickets', href:'#tickets', current:here === '#tickets'},
+  const mark = window.DashHelpers.phoneTabMarks(here, open, live);  // E2E r12 #24: one marked tab
+  const items = [{key:'home', label:'Home', href:'#home', current:mark.home}, {key:'tickets', label:'Tickets', href:'#tickets', current:mark.tickets},
     // ORCH-4002 (look M): Inbox is a tab of its own on the phone, between Tickets and Review
-    !snapshot && state?.inbox ? {key:'inbox', label:'Inbox', href:'#inbox', current:here === '#inbox', count:state.inbox.waiting || 0, countLabel:inboxWaitingWords()} : null,
-    snapshot ? null : {key:'review', label:'Review', href:'#review', current:here === '#review', count:needCount, countLabel:needsWords}, live,
-    {key:'more', label:'More', expanded:open, current:!!here && !live?.current && !['#home', '#tickets', '#inbox', '#review'].includes(here), controls:'side-menu', testid:'tabbar-more', onClick:() => setMenu(document.querySelector('.sidebar').dataset.open !== 'true')}].filter(Boolean);
+    !snapshot && state?.inbox ? {key:'inbox', label:'Inbox', href:'#inbox', current:mark.inbox, count:state.inbox.waiting || 0, countLabel:inboxWaitingWords()} : null,
+    snapshot ? null : {key:'review', label:'Review', href:'#review', current:mark.review, count:needCount, countLabel:needsWords}, live ? {...live, current:mark.live, expanded:mark.live && live.expanded} : null,
+    {key:'more', label:'More', expanded:open, current:mark.more && !open, controls:'side-menu', testid:'tabbar-more', onClick:() => setMenu(document.querySelector('.sidebar').dataset.open !== 'true')}].filter(Boolean);
   let bar = document.getElementById('tabbar');
   if (!bar || [...bar.children].map(c => c.dataset.tab).join() !== items.map(it => it.key).join()) {
     bar?.remove();

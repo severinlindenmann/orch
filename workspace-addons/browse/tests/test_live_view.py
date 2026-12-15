@@ -4,7 +4,7 @@ import threading
 import time
 
 import pytest
-from conftest import browser_ready
+from conftest import browser_ready, close_broker
 from world import World
 
 from orch_browse import channel, cli, paths
@@ -19,7 +19,7 @@ def world(ws, monkeypatch):
     monkeypatch.setenv("ORCH_BROWSE_TEST_MAP", w.env_map())
     paths.save_sites(ws, "t_abc123", ["site.test"])
     yield w
-    cli.main(["close", "--ticket", "t_abc123"])
+    close_broker(ws)
     w.stop()
 
 

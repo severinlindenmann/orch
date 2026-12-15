@@ -50,6 +50,7 @@ pub fn router(app: AppState) -> Router {
             axum::routing::put(crate::signkeys::put),
         )
         .route("/v1/me/pins", axum::routing::put(crate::pins::put))
+        .route("/v1/me/web-app", axum::routing::put(put_web_app_veto))
         .route("/v1/me/signing-key/change", post(crate::signgate::change))
         .route(
             "/v1/me/signing-key/withdraw",
@@ -85,9 +86,15 @@ pub fn router(app: AppState) -> Router {
         .merge(
             crate::phone::router()
                 .merge(crate::feed::device_router())
+                .merge(crate::webapp::router())
                 .route_layer(axum::middleware::from_fn_with_state(
                     app.clone(),
                     crate::phone::same_origin_only,
+                ))
+                // ORCH-4140: the web app's session cookie counts only on these routes
+                .route_layer(axum::middleware::from_fn_with_state(
+                    app.clone(),
+                    crate::webapp::session_layer,
                 )),
         )
         .merge(crate::subs::router())
@@ -136,6 +143,8 @@ fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
     o.insert("msg".into(), crate::msgv2::caps_or_v1(c, id));
     o.insert("serves".into(), crate::feed::serves(c)?);
     o.insert("signing_key".into(), crate::signkeys::info(c, id));
+    // ORCH-4140: whether the relay admin turned the web app on for it, and its own veto
+    o.insert("web_app".into(), crate::webapp::switch_json(c, id));
     o.insert(
         "signing_key_state".into(),
         crate::signgate::state_info(c, id),
@@ -152,6 +161,26 @@ async fn whoami(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
 
 /// `PATCH /v1/me`: a workspace proposes a new description and/or tags. Nothing changes until the owner approves
 /// in the admin panel; one pending change per workspace, a new one replaces it.
+/// PUT /v1/me/web-app `{off}` (ORCH-4140): the workspace turns the web app off for itself (or back on). Its off
+/// wins over the relay admin's switch: browsers no longer see it and cannot send to it.
+async fn put_web_app_veto(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    body: axum::body::Bytes,
+) -> Res<Json<Value>> {
+    let v = parse_body(&body)?;
+    let Some(off) = v["off"].as_bool() else {
+        return Err(invalid("`off` is true or false."));
+    };
+    let r = {
+        let c = app.db.lock().unwrap();
+        let ws = auth::workspace(&c, &h)?;
+        crate::webapp::set_veto(&c, &app.key, &ws, off)?
+    };
+    app.notify.notify_waiters();
+    Ok(Json(r))
+}
+
 async fn patch_me(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -255,7 +284,7 @@ pub fn not_available() -> &'static str {
 const APP_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; \
      connect-src 'self'; font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
 
-fn app_file(ct: &'static str, body: &'static str) -> Response {
+pub fn app_file(ct: &'static str, body: &'static str) -> Response {
     (
         [
             (header::CONTENT_TYPE, ct),
@@ -298,12 +327,24 @@ pub fn app_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(
             "/app/app.js",
             get(|| async {
+                // The web app's parts (ORCH-4141), in one closure: no build tool, the relay joins them at start.
                 let js = JS.get_or_init(|| {
-                    [
+                    let parts = [
+                        include_str!("../web/app/core.js"),
+                        include_str!("../web/app/data.js"),
+                        include_str!("../web/app/feed.js"),
+                        include_str!("../web/app/cards-v2.js"),
+                        include_str!("../web/app/cards.js"),
+                        include_str!("../web/app/signin.js"),
+                        include_str!("../web/app/screens.js"),
+                        include_str!("../web/app/main.js"),
+                    ];
+                    format!(
+                        "{}\n;\n{}\n;\n(function () {{\n'use strict';\n{}\n}})();\n",
                         include_str!("../../workspace/src/orch_ui/static/icons.js"),
-                        include_str!("../web/app.js"),
-                    ]
-                    .join("\n;\n")
+                        include_str!("../web/app/rules.js"),
+                        parts.join("\n")
+                    )
                 });
                 app_file("text/javascript; charset=utf-8", js.as_str())
             }),

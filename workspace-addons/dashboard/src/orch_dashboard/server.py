@@ -3061,6 +3061,11 @@ def warm(srv) -> None:
     tickets; the first page would wait for all of it). Only the started server (cli.main) calls it."""
 
     def build():
+        # the page and its script bundles are made before the first link opens, not by the first request (r12 #37:
+        # the first paint took 4 s on Windows, every later one under 1 s)
+        for page in ("index.html", "signin.html"):
+            with contextlib.suppress(Exception):
+                versioned_page(web_file(page))
         try:
             # the last run's copy first, served to the first pages while this builds (ORCH-3652), then the build
             srv.state_cache.warm()

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The relay browser page's click-through (ORCH-1197, #2495): a relay built from this checkout on loopback with a
-# temp data folder, one browser signed in through /app with Playwright, 29 checks (clickthrough.mjs).
+# temp data folder, browsers signed in at /app with a relay account (signin.mjs) with Playwright: webapp.mjs (sign-in,
+# Web app switch, sign-out) and clickthrough.mjs (the page itself). ONLY=webapp runs one of them.
 #
 #   relay/tests/browser-page/run.sh [path/to/orch-relay]     default: relay/target/debug/orch-relay
 #
@@ -31,4 +32,7 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 curl -fs "$PUB/health" > /dev/null || { echo "the relay did not answer on $PUB/health; log in $OUT/relay.log" >&2; exit 1; }
-node "$here/clickthrough.mjs"
+# ORCH-4140: the web app's sign-in and switch first (webapp.mjs), then the page itself (clickthrough.mjs).
+# the screens' rules first: plain cases, no browser (contracts/vectors/web-app-rules-v1.json)
+node --test "$here/../../web/app/rules.test.js"
+for s in ${ONLY:-webapp clickthrough screens}; do node "$here/$s.mjs"; done

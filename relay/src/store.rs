@@ -122,6 +122,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::feed::init(c)?;
     crate::idle::init(c)?;
     crate::signin::init(c)?;
+    crate::webapp::init(c)?;
     Ok(())
 }
 
@@ -804,6 +805,7 @@ pub fn phones_of(c: &Connection, ws: &str) -> rusqlite::Result<Vec<Value>> {
     for row in rows {
         let (id, name, list, last, kind) = row?;
         if parse_list(&list).iter().any(|w| w == ws) {
+            let kind = crate::webapp::outward_kind(&kind);
             let mut p = json!({"id": id, "name": name, "kind": kind, "online": online(last), "last_seen": last.map(fmt_time)});
             p["msg"] = crate::msgv2::caps_or_v1(c, &id);
             crate::phonekeys::add_to_card(c, &mut p);
