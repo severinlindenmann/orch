@@ -107,6 +107,41 @@ def test_behind_pace_aims_higher_but_at_most_twice(proj, calm):
     assert t["target"] == 6 and "behind pace" in t["why"]
 
 
+def test_cap_and_active_account_only_ahead_of_a_96_pace_falls(proj, calm):
+    """ORCH-4211: the owner keeps 4 % back (cap 96) and a second, parked account has room. Pacing over both
+    at 100 % said "behind pace" while the active account ran ahead; only the active one at 96 % counts."""
+    _on(proj, 4)
+    active = dict(_week(83, 48), active=True)  # 13 left to 96 with 48 h of the week to go
+    parked = dict(_week(37, 48), active=False)
+    _budget(proj, [active, parked])
+    assert dispatcher.target(proj, NOW)["target"] < 4  # active only, cap 100: ahead already
+    config.set_budget_cap_percent(proj, "96")
+    assert config.budget_cap_percent(proj) == 96
+    t = dispatcher.target(proj, NOW)
+    want = 96 * 48 / 168
+    assert t["pace"] == round(13 / want, 2) and t["pace"] < 0.9
+    assert t["target"] == 2 and "ahead of pace" in t["why"] and t["used"] == 83
+    # the old count (every account, 100 %) would have aimed above the set number
+    assert dispatcher.pace([active, parked], NOW)["ratio"] > 1.1
+    # at the cap the week counts as used up for the dispatcher
+    _budget(proj, [dict(_week(96, 48), active=True), parked])
+    t = dispatcher.target(proj, NOW)
+    assert t["target"] == 0 and "used up" in t["why"]
+    # no row marked active (an older add-on): every row counts, as before
+    _budget(proj, [_week(83, 48), _week(37, 48)])
+    assert dispatcher.target(proj, NOW)["target"] == round(4 * (13 + 59) / (2 * want))
+
+
+def test_budget_cap_setting_bounds_and_who_raises(proj):
+    assert config.budget_cap_percent(proj) == 100
+    with pytest.raises(Refused):
+        config.set_budget_cap_percent(proj, "49")
+    with pytest.raises(Refused):
+        config.set_budget_cap_percent(proj, "101")
+    assert config.set_budget_cap_percent(proj, "96 %") == 96
+    assert config.budget_cap_percent(proj) == 96
+
+
 def test_ahead_of_pace_aims_lower_and_used_up_is_zero(proj, calm):
     _on(proj, 4)
     _budget(proj, [_week(80, 84)])  # 20 left over half a week: ratio 0.4
@@ -333,6 +368,12 @@ def test_config_keys(proj, run):
     assert run("config", "set", "workflow.dispatcher_helpers", "4", "--by", "human:owner")[0] == 0
     assert run("config", "set", "workflow.dispatcher_helpers", "2", "--by", "agent:helper")[0] == 0
     assert config.dispatcher_helpers(proj) == 2
+    # ORCH-4211: a helper lowers the budget cap, only the owner raises it
+    assert run("config", "set", "workflow.budget_cap_percent", "96", "--by", "agent:helper")[0] == 0
+    code, _, err = run("config", "set", "workflow.budget_cap_percent", "100", "--by", "agent:helper")
+    assert code == 2 and "Only the owner raises" in err
+    assert run("config", "set", "workflow.budget_cap_percent", "120", "--by", "human:owner")[0] == 2
+    assert run("config", "get", "workflow.budget_cap_percent")[1].strip() == "96"
 
 
 # ---------------------------------------------------------------- e2e with the scripted fake agent (R3.4)
