@@ -636,8 +636,9 @@ function navAddons(pages, here, navLink) {
 }
 // The menu's way to the All add-ons page (ORCH-3903): "All add-ons…" with how many there are.
 function allAddonsRow(navLink) {
-  const n = window.DashAddons?.count?.() || 0;
-  return h('div', {className:'nav-row', 'data-key':'nav-row-all-addons'}, navLink('#addons', 'All add-ons…', 'addons', n ? h('span', {className:'meta nav-tail', 'data-key':'nav-all-addons-n'}, String(n)) : null));
+  // E2E r12 #20: "6 of 17" (on of all) in every workspace; only the total when every one is on
+  const n = window.DashAddons?.countWords?.() || '';
+  return h('div', {className:'nav-row', 'data-key':'nav-row-all-addons'}, navLink('#addons', 'All add-ons…', 'addons', n ? h('span', {className:'meta nav-tail', 'data-key':'nav-all-addons-n', title:/ of /.test(n) ? 'On of all add-ons' : 'All on'}, n) : null));
 }
 // No add-on with a page is on (ORCH-3903): the Add-ons part of the menu is one row, Turn on add-ons, to the same page.
 function noAddonsNav(navLink) {
