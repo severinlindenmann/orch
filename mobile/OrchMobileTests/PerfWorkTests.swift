@@ -3,12 +3,15 @@ import SwiftUI
 import XCTest
 @testable import OrchMobile
 
-/// ORCH-4234 (step 0 of the smoothness plan): counted work on realistic, signed data. Each everyday moment (first
+/// CryptoKit's Ed25519 private key type (its name is spelled once, here).
+private typealias WorkspaceKeyPair = Curve25519.Signing.PrivateKey
+
+/// ORCH-4234 (step 0 of the smoothness plan): counted work on realistic data with real envelopes. Each everyday moment (first
 /// load, a quiet 10 s poll, one new message, a read mark, opening a 300-message chat, a poll while that chat is open)
-/// prints one line "PERFWORK <moment> signature_checks=.. cache_drops=.. derived_builds=.. markdown_parses=..
+/// prints one line "PERFWORK <moment> envelope_checks=.. cache_drops=.. derived_builds=.. markdown_parses=..
 /// bubble_bodies=.. disk_reads=.. disk_writes=.. ms=..". Counts, not milliseconds, so the shared CI Mac does not make
 /// them flaky. Report only: nothing here fails on a number yet (step 4 turns the steady ones into budgets); the
-/// assertions only prove the fixture is real (every message passes its signature check) and the counters see work.
+/// assertions only prove the fixture is real (every message passes its envelope check) and the counters see work.
 @MainActor
 final class PerfWorkTests: XCTestCase {
     private struct Page<T: Encodable>: Encodable { let items: [T]; let next: String? }
@@ -18,7 +21,7 @@ final class PerfWorkTests: XCTestCase {
     private static let bigChat = 300, spread = 300, questionCount = 20
     private let phone = "ph_perfwork01"
 
-    private var keys: [String: Curve25519.Signing.PrivateKey] = [:]
+    private var keys: [String: WorkspaceKeyPair] = [:]
     private var box: MessageBox?
     private var model: AppModel?
     private var window: UIWindow?
@@ -48,7 +51,7 @@ final class PerfWorkTests: XCTestCase {
         }
     }
 
-    private func signedMessage(_ n: Int, workspace: Int, ticket: String, minutesAgo: Int) throws -> PhoneMessage {
+    private func sealedMessage(_ n: Int, workspace: Int, ticket: String, minutesAgo: Int) throws -> PhoneMessage {
         let ws = wsId(workspace)
         let created = MessageSigner.nowMs() - Int64(minutesAgo) * 60_000
         let d = MessageSigner.Draft(from: ws, to: "phones", createdMs: created, body: ["text": text(n)], ticket: ticket)
@@ -60,7 +63,7 @@ final class PerfWorkTests: XCTestCase {
         return try JSONCoding.decoder.decode(PhoneMessage.self, from: JSONSerialization.data(withJSONObject: outer))
     }
 
-    private func signedQuestion(_ i: Int) throws -> Question {
+    private func sealedQuestion(_ i: Int) throws -> Question {
         let ws = wsId(i % Self.workspaceCount)
         let body: [String: Any] = ["question_id": "q\(i)", "text": "Ship part \(i)?", "options": ["yes", "no"], "recommended": "yes"]
         let d = MessageSigner.Draft(from: ws, to: "phones", type: "question", body: body, ticket: "t_pw\(i % Self.workspaceCount)_\(i % 5)")
@@ -74,14 +77,14 @@ final class PerfWorkTests: XCTestCase {
 
     private var bigTicket: String { "t_pw0_big" }
 
-    /// Six workspaces, each with its own signing key, all accepted on this phone; 600 signed messages (300 in one ticket
-    /// chat) and 20 signed questions behind a stub relay that pages like the real one.
+    /// Six workspaces, each with its own key, all accepted on this phone; 600 messages with envelopes (300 in one ticket
+    /// chat) and 20 such questions behind a stub relay that pages like the real one.
     private func loadedModel() async throws -> AppModel {
         let c = Credentials(relay: URL(string: "https://relay.test")!, phoneId: phone, token: "orn_perfwork", phoneName: "Test")
         Keychain.save(c)
         var workspaces: [Workspace] = []
         for i in 0..<Self.workspaceCount {
-            let k = Curve25519.Signing.PrivateKey(), raw = [UInt8](k.publicKey.rawRepresentation)
+            let k = WorkspaceKeyPair(), raw = [UInt8](k.publicKey.rawRepresentation)
             keys[wsId(i)] = k
             workspaces.append(Workspace(id: wsId(i), name: "Perf workspace \(i)", description: nil, tags: [], online: true,
                                         lastSeen: SignedCheck.iso(MessageSigner.nowMs()), openQuestions: 3,
@@ -92,13 +95,13 @@ final class PerfWorkTests: XCTestCase {
         let total = Self.bigChat + Self.spread
         for n in 0..<total {
             if n % 2 == 0, n / 2 < Self.bigChat {
-                msgs.append(try signedMessage(n, workspace: 0, ticket: bigTicket, minutesAgo: total - n))
+                msgs.append(try sealedMessage(n, workspace: 0, ticket: bigTicket, minutesAgo: total - n))
             } else {
                 let w = n % Self.workspaceCount
-                msgs.append(try signedMessage(n, workspace: w, ticket: "t_pw\(w)_\(n % 5)", minutesAgo: total - n))
+                msgs.append(try sealedMessage(n, workspace: w, ticket: "t_pw\(w)_\(n % 5)", minutesAgo: total - n))
             }
         }
-        let qs = try (0..<Self.questionCount).map(signedQuestion)
+        let qs = try (0..<Self.questionCount).map(sealedQuestion)
         let enc = JSONCoding.encoder
         let wsJSON = try enc.encode(Page(items: workspaces, next: nil))
         let qJSON = try enc.encode(Page(items: qs, next: nil))
@@ -181,7 +184,7 @@ final class PerfWorkTests: XCTestCase {
     }
 
     private func newMessage(_ n: Int) throws -> PhoneMessage {
-        try signedMessage(10_000 + n, workspace: 0, ticket: bigTicket, minutesAgo: 0)
+        try sealedMessage(10_000 + n, workspace: 0, ticket: bigTicket, minutesAgo: 0)
     }
 
     // MARK: the moments
@@ -190,10 +193,10 @@ final class PerfWorkTests: XCTestCase {
         let m = try await loadedModel()
 
         let first = try await work("a_first_load") { await m.refresh(retry: false) }
-        XCTAssertEqual(m.messages.count, Self.bigChat + Self.spread, "every signed message passed its check and is shown")
-        XCTAssertEqual(m.questions.count, Self.questionCount, "every signed question passed its check")
-        XCTAssertGreaterThanOrEqual(first["signature_checks"] ?? 0, Self.bigChat + Self.spread,
-                                    "the counter sees the real signature checks of the first load")
+        XCTAssertEqual(m.messages.count, Self.bigChat + Self.spread, "every message passed its envelope check and is shown")
+        XCTAssertEqual(m.questions.count, Self.questionCount, "every question passed its envelope check")
+        XCTAssertGreaterThanOrEqual(first["envelope_checks"] ?? 0, Self.bigChat + Self.spread,
+                                    "the counter sees the real envelope checks of the first load")
         _ = m.workspaceSummaries
 
         // The 10 s poll when nothing is new (the most common moment of all).
@@ -229,8 +232,8 @@ final class PerfWorkTests: XCTestCase {
         // Nothing changes at all: what one idle second with the chat open costs.
         try await work("i_idle_chat_open") { try await settle() }
 
-        let report = (["PERFWORK report (ORCH-4234): counted work per moment, \(Self.bigChat + Self.spread) signed messages, "
-                       + "\(Self.questionCount) signed questions, \(Self.workspaceCount) accepted workspaces"] + lines).joined(separator: "\n")
+        let report = (["PERFWORK report (ORCH-4234): counted work per moment, \(Self.bigChat + Self.spread) messages with envelopes, "
+                       + "\(Self.questionCount) questions, \(Self.workspaceCount) accepted workspaces"] + lines).joined(separator: "\n")
         let a = XCTAttachment(string: report)
         a.name = "perf-work-report"; a.lifetime = .keepAlways
         add(a)
@@ -274,7 +277,7 @@ final class PerfWorkTests: XCTestCase {
         s.worst = [PerfLog.Event(at: Date(timeIntervalSince1970: 1_790_000_100), ms: 140, late: .freeze, screen: "ticket chat",
                                  work: ["AppModel.checked 120ms"])]
         var w = WorkLog.Total(); w.runs = 4; w.mainRuns = 4; w.mainMs = 300; w.maxMs = 120
-        let r = PerfLog.report(s, counts: ["signature_checks": 700], work: ["AppModel.checked": w], device: "iPhone17,1", os: "27.1",
+        let r = PerfLog.report(s, counts: ["envelope_checks": 700], work: ["AppModel.checked": w], device: "iPhone17,1", os: "27.1",
                                metrics: [], diagnostics: [], now: Date(timeIntervalSince1970: 1_790_000_200))
         for key in ["build", "device", "ios", "since", "screens", "worst_moments", "named_work", "counted_work",
                     "metrickit_metrics", "metrickit_diagnostics"] {
