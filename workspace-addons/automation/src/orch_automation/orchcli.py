@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -290,9 +291,59 @@ def ticket(root: Path, tid: str) -> dict | None:
     return next((t for t in tickets(root) if t["id"] == tid), None)
 
 
+# ORCH-3599 (validation r4-r6): after `orch stop` an `orch relay inbox --wait 30` of the listener was left running
+# without its loop (parent 1), once even started 27 s after the stop. The loop's stop signal now ends the long
+# poll in flight and no new one starts.
+STOPPING = threading.Event()
+_WAITS: set[subprocess.Popen] = set()
+_WAITS_LOCK = threading.Lock()
+
+
+def end_waits() -> None:
+    """The loop is stopping: end the relay long poll in flight and start no other."""
+    STOPPING.set()
+    with _WAITS_LOCK:
+        running = list(_WAITS)
+    for p in running:
+        with contextlib.suppress(OSError):
+            p.terminate()
+
+
 def relay_since(root: Path, cursor: int, wait: int = 30):
-    """`orch relay inbox --since <cursor> --wait N --json` (marks nothing seen). None on failure."""
-    data = call(root, "relay", "inbox", "--since", str(cursor), "--wait", str(wait), by=False)
+    """`orch relay inbox --since <cursor> --wait N --json` (marks nothing seen). None on failure or when the loop
+    is stopping (end_waits)."""
+    if STOPPING.is_set():
+        return None
+    args = ("relay", "inbox", "--since", str(cursor), "--wait", str(wait))
+    if os.name == "nt":  # run_within ends the real Python behind the launcher; the orphan was seen on POSIX
+        data = call(root, *args, by=False)
+        return data if isinstance(data, dict) else None
+    try:
+        p = subprocess.Popen(
+            [*_orch_cmd(), *args, "--json"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        )
+    except OSError:
+        return None
+    with _WAITS_LOCK:
+        _WAITS.add(p)
+    try:
+        if STOPPING.is_set():  # the stop came while it started
+            p.terminate()
+        try:
+            out, _ = p.communicate(timeout=wait + 90)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            return None
+    finally:
+        with _WAITS_LOCK:
+            _WAITS.discard(p)
+    if p.returncode != 0 or STOPPING.is_set():
+        return None
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None
     return data if isinstance(data, dict) else None
 
 
