@@ -33,13 +33,25 @@ def gen(proj, monkeypatch, subprocess_home, child_trust):
     return _set
 
 
+def _wrappers(tid):
+    """The detached `orch run _wrap ... --ticket <tid>` processes still alive (ps, POSIX only)."""
+    import subprocess
+
+    out = subprocess.run(["ps", "-ax", "-o", "pid=,command="], capture_output=True, text=True).stdout
+    return [ln for ln in out.splitlines() if " run _wrap " in ln and f" --ticket {tid} " in ln]
+
+
 def _wait(proj, tid, gone=True, timeout=25):
+    """gone: the claim has ended AND the wrapper process has exited. The wrapper releases the claim and then
+    still finishes (its output, its session): a test that ended at the claim left it running past the
+    session's end, and the leftover-program check failed CI light (ORCH-4130)."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        if (runs.read(proj, tid) is None) == gone:
+        if (runs.read(proj, tid) is None) == gone and not (gone and _wrappers(tid)):
             return
         time.sleep(0.05)
-    raise AssertionError(f"claim on {tid} did not {'end' if gone else 'appear'}: {runs.read(proj, tid)}")
+    what, left = ("end", _wrappers(tid)) if gone else ("appear", [])
+    raise AssertionError(f"claim on {tid} did not {what}: {runs.read(proj, tid)} {left}")
 
 
 def _lines(log, kind):
