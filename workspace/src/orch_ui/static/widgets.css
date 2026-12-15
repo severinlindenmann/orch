@@ -2718,6 +2718,109 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-read{display:flex;align-items:center;justify-content:flex-end;gap:var(--s1)}
 .device-app .x-chosen{display:flex;align-items:center;gap:var(--s2);font-weight:500}
 @media(max-width:720px){.device-app .x-decide>.btn{flex:1}}
+/* Web app screens (ORCH-4141, owner picked draft A "Messenger" on 14 Dec): the list at the left has a heading with
+   New topic (.x-list-h), the Chats / Tickets / Needs you switch (.x-filter, computers only), the install row
+   (.x-install), chat rows with three lines (.x-chat .x-line) and ticket groups (.short-group). The open pane holds a
+   chat (.x-log of .msg-row bubbles, question cards in .msg-bubble.is-card), a ticket (.x-col: .x-review card with
+   picture tiles .x-drafts, steps .x-ticks, results, ticket chat), New topic (.x-new: workspace pick, the big voice
+   button .x-mic, who looks at the result) or Settings (.x-set rows). On a phone one pane at a time, the bottom bar
+   (.tabbar) in the page; an open chat, ticket or new topic takes the whole screen (body[data-view]). */
+.device-app .b-list{gap:var(--s3)}
+.device-app .x-list-h{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);padding:var(--s1) var(--s1) 0 var(--s2)}
+.device-app .x-h{font-size:var(--fs-4);line-height:var(--s6);letter-spacing:0}
+.device-app .x-h2{font-size:var(--fs-3);line-height:var(--s5);letter-spacing:0}
+.device-app .x-filter{width:100%;flex-wrap:nowrap}
+.device-app .x-filter .btn{flex:1 1 auto;justify-content:center;white-space:nowrap}
+.device-app .x-install{padding:var(--s3);gap:var(--s2);flex-wrap:wrap}
+.device-app .x-install .actions{margin-left:auto}
+.device-app .x-chat{align-items:center}
+.device-app .x-chat .grow{flex:1}
+.device-app .x-line{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-width:0;min-height:var(--s5)}
+.device-app .x-line>.count,.device-app .x-line>.badge,.device-app .x-line>time{flex:none}
+.device-app .x-group-h{padding:var(--s2) var(--s4);border-bottom:0}
+.device-app .short-row{width:100%;border-left:0;border-right:0;border-bottom:0;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.device-app .short-group>.card-h+.short-row{border-top:0}
+.device-app .short-row:hover{background:var(--surface-2)}
+.device-app .short-row[aria-current=true]{background:var(--nav-selected)}
+.device-app .x-steps{width:var(--s8);flex:none}
+.device-app .x-list-note{padding:0 var(--s2)}
+.device-app .x-needs{display:grid;gap:var(--s3)}
+.device-app .x-needs .qcard,.device-app .x-needs .x-review{background:var(--surface)}
+.device-app .x-needs .x-review .x-drafts{grid-template-columns:repeat(2,minmax(0,1fr))}
+.device-app .x-pick{flex:1;display:grid;place-items:center}
+.device-app .x-log{display:flex;flex-direction:column;gap:var(--s1);max-width:50rem;margin:0 auto;width:100%}
+.device-app .x-log .day-line{margin:var(--s2) 0}
+.device-app .x-col{display:grid;gap:var(--s4);max-width:50rem;margin:0 auto;width:100%;align-content:start}
+.device-app .x-sec{display:grid;gap:var(--s3)}
+.device-app .x-foot{display:flex;align-items:center;justify-content:flex-end;gap:var(--s3)}
+.device-app .x-foot .msg-time{margin-top:0}
+.device-app .msg-files{display:grid;gap:var(--s1)}
+.device-app .x-wait{color:var(--text);display:inline-flex;align-items:center;gap:var(--s1)}
+.device-app .msg-bubble.is-card .qcard{margin:0}
+.device-app .x-own{border-style:dashed;justify-content:flex-start;gap:var(--s2)}
+.device-app .x-own .ic{flex:none}
+.device-app .x-review{display:grid;gap:var(--s3)}
+.device-app .x-review[data-phase=sent]{border-left:3px solid var(--success)}
+.device-app .x-drafts{display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:var(--s2)}
+.device-app .x-draft{display:grid;align-content:start;gap:0;padding:0;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.device-app .x-draft[aria-checked=true]{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand)}
+.device-app .x-draft:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.device-app .x-draft-cap{display:grid;gap:var(--s0);padding:var(--s2)}
+.device-app .x-pic{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:var(--surface-3)}
+.device-app .x-pic-wait{display:grid;place-items:center;color:var(--text-muted);font-size:var(--fs-meta)}
+.device-app .x-pic-wait .skeleton{width:100%;height:100%}
+.device-app .x-preview .x-pic{max-height:20rem;object-fit:contain;border-radius:var(--radius)}
+.device-app .x-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2)}
+.device-app .x-compare figure{margin:0;display:grid;gap:var(--s1)}
+.device-app .x-comment{min-height:var(--s9);height:auto}
+.device-app .x-ticks{list-style:none;margin:0;padding:0}
+.device-app .x-ticks .card-row{flex-wrap:nowrap}
+.device-app .x-ticks .meta{flex:none;white-space:nowrap}
+.device-app .x-tick{display:grid;place-items:center;flex:none;width:var(--s5);height:var(--s5);border:1px solid var(--border-strong);border-radius:50%}
+.device-app .x-tick.done{border-color:transparent;background:var(--success-soft);color:var(--success)}
+.device-app .x-wont{text-decoration:line-through;color:var(--text-muted)}
+.device-app .result-card{color:var(--text);font:inherit;text-align:left;text-decoration:none;cursor:pointer;padding:0}
+.device-app .x-fs{display:grid;gap:var(--s2);min-width:0;margin:0;padding:0;border:0}
+.device-app .x-fs legend{padding:0;margin-bottom:var(--s2);font-weight:500}
+.device-app .x-picklist{margin-top:0}
+.device-app .x-talk{display:flex;align-items:center;gap:var(--s4)}
+.device-app .x-mic{display:grid;place-items:center;flex:none;width:calc(var(--s9) + var(--s5));height:calc(var(--s9) + var(--s5));border:0;border-radius:50%;background:var(--brand);color:var(--on-brand);transition:background var(--dur-base) var(--ease-move)}
+.device-app .x-mic svg{width:var(--s6);height:var(--s6)}
+.device-app .x-mic:hover{background:var(--brand-strong)}
+.device-app .x-mic:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.device-app .x-mic[aria-pressed=true]{background:var(--danger)}
+.device-app .x-new textarea.input{height:auto}
+.device-app .x-seg label{min-height:var(--touch)}
+.device-app .x-staged{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.device-app .x-chip{display:inline-flex;align-items:center;gap:var(--s1)}
+.device-app .x-rec{padding:var(--s2) var(--s3)}
+.device-app .x-set{padding-block:var(--s3);min-height:calc(var(--touch) + var(--s3))}
+.device-app .x-set .grow{flex:1 1 calc(var(--s9) * 2)}
+.device-app .x-select{width:auto;flex:none;max-width:60%}
+.device-app .x-shared{display:flex;align-items:flex-start;gap:var(--s3);cursor:pointer}
+.device-app .x-shared>span{display:grid;gap:var(--s0)}
+.device-app .x-shared .checkbox{margin-top:var(--s0)}
+.device-app .door .x-msgpage{justify-items:center;text-align:center}
+.device-app .door .stack{align-items:center;width:100%}
+.device-app .door-text{display:flex;align-items:center;justify-content:center;gap:var(--s2)}
+.device-app .door-text svg{flex:none}
+.device-app .tabbar{position:static;flex:none}
+@media(min-width:721px){.device-app .tabbar{display:none}}
+/* a toast stands above the message box and the tab bar, never over Send */
+.device-app .toasts{top:auto;bottom:calc(var(--touch) * 2 + var(--s4));pointer-events:none}
+.device-app .toast{pointer-events:auto}
+@media(max-width:720px){
+  .device-app:is([data-view=chat],[data-view=ticket],[data-view=new]) :is(.tabbar,.b-top){display:none}
+  .device-app .b-list{border-right:0}
+  .device-app .toasts{right:var(--s4)}
+  .device-app .x-talk{flex-direction:column;text-align:center}
+  .device-app .x-new .segmented{width:100%}
+  .device-app .x-new .segmented label{flex:1 1 100%}
+  .device-app .x-new .actions .btn{width:100%}
+  .device-app .x-select{max-width:100%}
+  .device-app .x-drafts{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(prefers-reduced-motion:reduce){.device-app .x-mic{transition:none}}
 /* Add-on page visuals (ORCH-746, contract addon-view.schema.json "chart", "flow", table "filter"/"fold"/"compact"):
    a bar chart per day, work moving left to right through stages, table tabs by one column, one-line rows. Tokens only. */
 .blk-pair:has(>.blk-chart){grid-template-columns:repeat(2,minmax(0,1fr))}
