@@ -1211,7 +1211,11 @@ def test_install_ps1_takes_a_per_user_lock_and_holds_it_to_the_end():
     assert "run the install line again" in _PS.split("did not end in 10 minutes")[1][:200]
     assert _PS.rstrip().endswith("} finally {\n    $installLock.Dispose()\n}")
     # the lock comes before anything is downloaded or replaced
-    assert _PS.index("$installLock = [IO.File]::Open") < _PS.index("Installing uv") < _PS.index("uv tool install --reinstall")
+    assert (
+        _PS.index("$installLock = [IO.File]::Open")
+        < _PS.index("Installing uv")
+        < _PS.index("uv tool install --reinstall")
+    )
 
 
 def test_install_ps1_does_not_start_while_the_background_finish_runs():
