@@ -2916,7 +2916,12 @@ async function reviewReach(page, dash, width) {
     return noSideways(page);
   }
   // ORCH-228 has nothing in its chat yet (no finished step, no message, no question)
-  await liveBarState(page, st => { for (const t of st.tickets) if (t.id === 't_bar228') Object.assign(t, { checklist: [], history: [], questions: [] }); });
+  // ORCH-4252: without the fixture's own deck card (the server now reads the real Review list): this step checks the
+  // stand-in questions as before; a deck card under the bottom layer is cut to its title (issue linked on ORCH-4252)
+  await liveBarState(page, st => {
+    for (const t of st.tickets) if (t.id === 't_bar228') Object.assign(t, { checklist: [], history: [], questions: [] });
+    if (st.review && typeof st.review === 'object') st.review = { ...st.review, cards: [] };
+  });
   barAsk = true;  // the waiting tickets carry their open question: Review has cards to answer
   await page.goto(dash + '/#review');
   await page.evaluate(() => { try { Object.keys(localStorage).filter(k => k.indexOf('orch.live.layer') === 0).forEach(k => localStorage.removeItem(k)); } catch (e) { /* none */ } });
