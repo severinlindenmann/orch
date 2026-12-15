@@ -263,8 +263,8 @@ for it (see `deploy/publish.caddy`), and the DNS name points at the server. Unse
 address as before. The private-network listener never uses it.
 
 On the frame address the server answers only `GET /_/frame.html` (the frame script inline); every other path, and a
-service worker's fetch of its script, is a 404. Each load sends `Clear-Site-Data: "cache", "storage"` (plus `"cookies"` only when the
-frame has a domain of its own: that part clears the whole domain's cookies), so a shared page finds no storage another
+service worker's fetch of its script, is a 404. Each load sends `Clear-Site-Data: "cache", "storage"` (plus `"cookies"` only when no
+other name of this server is on the frame's domain: that part clears the whole domain's cookies), so a shared page finds no storage another
 one left there; on a sub-domain, cookies a page sets stay until they expire. Only pages that embed something (an `iframe` in their HTML or
 script) use the frame address; all others stay in the opaque frame. Two embedding pages open at the same moment
 (or one in Safari, which does not clear) could still see each other's storage; a fresh name per view (wildcard

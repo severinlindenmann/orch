@@ -413,10 +413,20 @@ impl Config {
         let (h, _) = split_authority(host_header, 443);
         h.trim_end_matches('.').ends_with(&format!(".{f}"))
     }
-    /// True when the frame address is on the same domain as the public address (a sub-domain of it, ORCH-4147).
+    /// True when the frame address shares its domain with another name this server answers on: the public
+    /// address, the private address or an app host name (ORCH-4147). Then the frame never clears the domain's
+    /// cookies, which those names' visitors still need.
     pub fn frame_shares_domain(&self) -> bool {
-        self.frame_host()
-            .is_some_and(|f| site_of(&f) == site_of(&self.public_host()))
+        let Some(f) = self.frame_host() else {
+            return false;
+        };
+        let site = site_of(&f);
+        site == site_of(&self.public_host())
+            || self.app_hosts.iter().any(|a| site_of(&a.host) == site)
+            || self
+                .private_url
+                .as_deref()
+                .is_some_and(|u| site_of(&url_host(u)) == site)
     }
     /// Origin of the public URL (`https://publish.example.com`, no path, no default port).
     pub fn public_origin(&self) -> String {

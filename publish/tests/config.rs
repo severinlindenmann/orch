@@ -90,6 +90,7 @@ fn a_frame_address_that_is_an_app_host_stops_the_start() {
     c.public_url = "https://publish.example.com".into();
     c.frame_url = Some("https://view.example.net".into());
     assert!(c.validate().is_ok());
+    assert!(!c.frame_shares_domain());
     c.app_hosts = vec![orch_publish::config::AppHost {
         host: "travel.example.net".into(),
         app: "travel".into(),
@@ -99,6 +100,8 @@ fn a_frame_address_that_is_an_app_host_stops_the_start() {
         c.validate().is_ok(),
         "another name on the same domain is fine"
     );
+    // the frame then shares its domain with an app host: it never clears that domain's cookies
+    assert!(c.frame_shares_domain());
     c.app_hosts[0].host = "view.example.net".into();
     assert!(c.validate().is_err());
     let mut c = Config::new("/tmp/x".into(), "t".into());
