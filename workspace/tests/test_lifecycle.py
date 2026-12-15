@@ -954,3 +954,13 @@ def test_a_start_without_tmux_keeps_why_it_has_no_screen_on_the_run(proj, run, g
     rec = runs.read(proj, tid2)
     assert rec["no_live"] == "asked" and "start_note" not in rec  # Focus says why (r-1128-1616-ws)
     assert run("run", "stop", tid2)[0] == 0
+
+
+def test_a_ticket_made_without_a_terminal_names_the_person_not_a_helper(proj, run, monkeypatch):
+    """r12 #34: plain SSH has no terminal and no detected helper; the Created line still says who made it."""
+    monkeypatch.delenv("ORCH_RUN", raising=False)
+    monkeypatch.setattr(tickets, "attended", lambda: False)
+    assert tickets.agent_tool() is None
+    tid = _new(run)
+    first = tickets.load(proj, tid)["history"][0]
+    assert first["by"].startswith("human:") and first["text"].startswith("Created")
