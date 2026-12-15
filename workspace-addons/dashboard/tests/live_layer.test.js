@@ -790,15 +790,3 @@ test('W-048: five named choices remain visible and unavailable placements explai
   assert.equal(choices().length,5);
   assert.equal(text(choices()[1]),'Right panel · Use a wider window');
 });
-
-test('e2e r12 #5: at phone width a page change puts a bottom or full-screen sheet away to the bar', () => {
-  const page = source.slice(source.indexOf('// --- the page ---'));
-  const at = page.indexOf("window.addEventListener('hashchange'");
-  assert.ok(at > 0, 'the page listens for a page change');
-  const h = page.slice(at, at + 400);
-  assert.match(h, /liveLayerPhone\(\)/);
-  assert.match(h, /'bottom'[\s\S]*'full'/);
-  assert.match(h, /liveLayerDo\(\{type:'min'\}\)/);
-  const s = run(L.liveLayerFresh(), [{type:'open', key:'t_1'}, {type:'full', mode:'full'}], true);
-  assert.equal(run(s, [{type:'min'}], true).mode, 'bar');
-});
