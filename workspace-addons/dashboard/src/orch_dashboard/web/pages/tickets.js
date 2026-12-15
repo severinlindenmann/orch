@@ -521,7 +521,8 @@ function helperChip(t) {
 }
 // Steps as "3/4" with a bar, always on one line (ORCH-62); "–" when there are none.
 function stepsCell(t, row) {
-  const tasks = array(t.checklist), total = tasks.length || row.children || 0, done = tasks.length ? tasks.filter(window.DashHelpers.resolved).length : row.done || 0;
+  // Won't-do tasks are left out of both numbers, like the ticket page ("0 of 1 tasks done · 1 won't do").
+  const tasks = array(t.checklist).filter(task => !task.wont_do), total = tasks.length || row.children || 0, done = tasks.length ? tasks.filter(task => task.done).length : row.done || 0;
   if (!total) return h('span', {className:'meta'}, '–');
   return h('div', {className:'step-progress', title:window.DashHelpers.stepsText(done, total)}, h('div', {className:'progress', role:'progressbar', 'aria-label':'Tasks done', 'aria-valuemin':0, 'aria-valuemax':total, 'aria-valuenow':done}, widthSpan(Math.round(done / total * 100))),
     h('span', {className:'meta steps-count'}, done + '/' + total));
@@ -703,7 +704,7 @@ function boardStateIcon(t) {
   return h('span', {className:'nowrap', role:'img', title:s.word, 'aria-label':s.word, 'data-state':s.helper || s.pill, 'data-key':'state-' + t.id}, window.UI.statusIcon(look));
 }
 function boardCard(t, lane = '') {
-  const tasks = array(t.checklist), done = tasks.filter(window.DashHelpers.resolved).length;
+  const tasks = array(t.checklist).filter(task => !task.wont_do), done = tasks.filter(task => task.done).length;
   const parts = familyOf().kids.get(t.id) || [], parent = boardParent(tickets(), t), kind = boardKind(t);
   const open = boardPartsOpen.has(t.id) && parts.length;
   const late = t.due && overdue(t) && (questions(t).length || shown(t).status === 'review');

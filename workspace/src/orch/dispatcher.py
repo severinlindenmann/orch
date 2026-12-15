@@ -3,10 +3,13 @@
 Off until the owner turns it on (`orch config set workflow.dispatcher on`). Each `orch run tend` pass then:
 
 1. Works out the target. `workflow.dispatcher_helpers` (H, default 3) helpers work while the weekly budget
-   is exactly on pace. The pace is the budget left divided by the share of the week left, over every
-   subscription an add-on reports (aiming at 100 % at each reset): behind pace (budget to spare) the target
-   rises, at most to 2 H; ahead of pace it falls; a used-up week or 5-hour window makes it 0. Unknown
-   budget: H. Never more than the helper limit (`workspace.live_max`), orch's own limit for the helpers it
+   is exactly on pace. The pace is the budget left divided by the share of the week left, over the
+   subscription helpers use now (the row marked active; every row an add-on reports when none is marked),
+   aiming at `workflow.budget_cap_percent` (default 100 %) at each reset (ORCH-4211): behind pace (budget
+   to spare) the target rises, at most to 2 H; ahead of pace it falls; the active account's week used up to
+   the cap makes it 0, and so do every account's 5-hour window full or every account at a limit (helpers
+   may switch to any account, so these look at all rows at their own caps). Unknown budget: H.
+   Never more than the helper limit (`workspace.live_max`), orch's own limit for the helpers it
    starts by itself (`workspace.auto_max`, default 2: ORCH-2502) or 10.
 2. Holds every new start while automation is paused, a usage-limit stop is noted, the computer is busy
    (load above LOAD_PER_CORE per core, or runs_live's own load and disk check) or the disk is almost full.
@@ -23,7 +26,7 @@ from its 30-second look); core never reads an add-on's own files. Schema `orch.b
 
     {"schema": "orch.budget/1", "at": "<UTC ISO>", "accounts": [
         {"week_used": 40.0, "week_cap": 100.0, "week_resets_at": "<UTC ISO>",
-         "short_used": 12.0, "short_cap": 100.0, "short_resets_at": "<UTC ISO>"}]}
+         "short_used": 12.0, "short_cap": 100.0, "short_resets_at": "<UTC ISO>", "active": true}]}
 
 `short_resets_at` is optional (ORCH-2878). A window whose reset time has passed has room again until the next
 reading says otherwise, so starts resume by themselves at the reset even when the numbers lag.
@@ -105,23 +108,33 @@ def budget_accounts(root: Path, now: float | None = None) -> list[dict]:
     return out
 
 
-def pace(accounts: list[dict], now: float) -> dict | None:
+def in_use(accounts: list[dict]) -> list[dict]:
+    """ORCH-4211: the accounts helpers run on now (a row the add-on marks `"active": true`), else every row
+    (an add-on that does not say which is active). A parked account's spare budget is not the active one's."""
+    active = [a for a in accounts if a.get("active") is True]
+    return active or accounts
+
+
+def pace(accounts: list[dict], now: float, cap_percent: float = 100.0) -> dict | None:
     """{"ratio": budget left / budget the time left would use on pace, "used": combined week %, "short_full":
     every account reports its 5-hour window used up, "none_free": every account is at its week or 5-hour
-    limit}, or None when nothing is known. ratio 1.0 = on pace."""
-    left = want = cap_sum = used_sum = 0.0
+    limit}, or None when nothing is known. ratio 1.0 = on pace. `cap_percent` (workflow.budget_cap_percent)
+    lowers every account's weekly cap: the pace then aims at that much by each reset."""
+    left = want = cap_sum = used_sum = full_sum = 0.0
     short_full = blocked = 0
     for a in accounts:
         used = max(0.0, _num(a.get("week_used")) or 0.0)
         cap = _num(a.get("week_cap"))
         cap = 100.0 if cap is None or cap <= 0 else min(cap, 100.0)
+        full, cap = cap, min(cap, cap_percent)
         reset = _ts(a.get("week_resets_at"))
         week_over = reset is not None and reset <= now  # the week reset already: room again (ORCH-2878)
         share = 1.0 if reset is None else min(1.0, max(0.0, (reset - now) / 3600.0 / WEEK_HOURS))
         left += max(0.0, cap - used)
         want += cap * share
         cap_sum += cap
-        used_sum += min(used, cap)
+        full_sum += full
+        used_sum += min(used, full)  # "used" stays the week % people see, the cap only moves the aim
         s_used, s_cap = _num(a.get("short_used")), _num(a.get("short_cap"))
         s_reset = _ts(a.get("short_resets_at"))
         if s_used is not None and s_reset is not None and s_reset <= now:
@@ -142,7 +155,7 @@ def pace(accounts: list[dict], now: float) -> dict | None:
         ratio = left / want
     return {
         "ratio": ratio,
-        "used": round(100.0 * used_sum / cap_sum, 1),
+        "used": round(100.0 * used_sum / full_sum, 1),
         "short_full": short_full == len(accounts),  # an account with no 5-hour number may still have room
         # every account at one of its limits (one at its week, another at its 5 hours): none can run a helper
         "none_free": blocked == len(accounts),
@@ -199,7 +212,12 @@ def target(root: Path, now: float | None = None, load=None) -> dict:
     now = time.time() if now is None else now
     h = config.dispatcher_helpers(root)
     most = min(2 * h, HARD_MAX, runs_live.max_live(root) or HARD_MAX, config.auto_max(root))
-    p = pace(budget_accounts(root, now), now)
+    accounts = budget_accounts(root, now)
+    p = pace(in_use(accounts), now, float(config.budget_cap_percent(root)))
+    if p is not None:  # the limits: any account helpers could switch to still has room
+        whole = pace(accounts, now)
+        if whole is not None:
+            p["short_full"], p["none_free"] = whole["short_full"], whole["none_free"]
     if p is None:
         n, why = h, f"budget unknown: {h} helpers"
     elif p["short_full"]:

@@ -144,6 +144,14 @@ def _helper_tool() -> str | None:
     return agent_tool() or ("unknown" if os.environ.get("ORCH_RUN") else None)
 
 
+def current_actor_login() -> str:
+    try:
+        user = getpass.getuser()
+    except Exception:
+        user = "user"
+    return unicodedata.normalize("NFC", personid.login_actor(user))
+
+
 def attended() -> bool:
     """A person at an interactive terminal runs this command (stdin is a terminal). Not an identity check:
     only the default label for a caller that names nobody (R4.3)."""
@@ -428,9 +436,21 @@ def fill_missing(data: dict) -> dict:
     for item in data["checklist"] if isinstance(data["checklist"], list) else ():
         if isinstance(item, dict):
             item.setdefault("evidence", [])
+            item.setdefault("text", "")
+            item.setdefault("done", False)
     for q in data["questions"] if isinstance(data["questions"], list) else ():
         if isinstance(q, dict):
             q.setdefault("answer", None)
+            q.setdefault("text", "")
+            q.setdefault("options", [])
+            q.setdefault("recommended", None)
+    # ... and its id (ORCH-3855): show, answer and check looked items up by id and stopped with KeyError 'id'.
+    # The next free number, in file order, so every read gives the same id until a save writes it.
+    for key, prefix in (("checklist", "c"), ("questions", "q")):
+        items = [x for x in data[key] if isinstance(x, dict)] if isinstance(data[key], list) else []
+        for item in items:
+            if not isinstance(item.get("id"), str) or not item["id"].strip():
+                item["id"] = _next_id(items, prefix)
     return data
 
 
@@ -1539,6 +1559,11 @@ def create(
         "history": [],
     }
     under = f" under {_parent_words(parent_ticket)}" if parent_ticket else ""
+    if by == "agent:unknown" and not os.environ.get("ORCH_RUN"):
+        # r12 #34: no terminal (plain SSH, a script) and no helper detected: the person who made the
+        # ticket is shown as themselves, not as a helper. Making a ticket needs no human proof; the
+        # human-only steps still use acting_actor, which keeps agent:unknown.
+        by = current_actor_login()
     add_history(ticket, by, "Created" + under, at=t)
     if parent is not None:
         ticket["parent"] = parent
