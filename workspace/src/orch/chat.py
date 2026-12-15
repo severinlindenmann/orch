@@ -916,9 +916,13 @@ def _pass_on_lines(root: Path) -> list[str]:
         return []
     return [
         "When the person asks you to pass a message on to another workspace, send it with: "
-        'orch relay send <workspace> "<text>" (add --reply-to <message id> when it answers a message of '
-        "theirs). It is a plain text and works for the workspaces your admin connected; when orch refuses "
-        "one, tell the person in plain words that this workspace cannot be written to."
+        'orch relay send <workspace> "<text>" --ticket <ticket it is for> (or --no-ticket for a quick '
+        "question with no ticket; --reply-to <message id> when it answers a message of theirs). Their answer "
+        "lands on that ticket. It is a plain text and works for the workspaces your admin connected; when "
+        "orch refuses one, tell the person in plain words that this workspace cannot be written to.",
+        "An answer from another workspace that landed here but belongs to a ticket: move it there before you "
+        "work on it: orch relay move <message id> --ticket <ticket>. A question you sent without a ticket: "
+        "orch relay link <sent message id> --ticket <ticket>.",
     ]
 
 
@@ -1004,9 +1008,13 @@ HELPER_COMMANDS = {
     ("ref", "list"): ("read", {"id"}, ("id",)),
     ("relay", "send"): (
         "relay",
-        {"workspace", "text", "reply_to", "ticket", "summary", "speak", "ref"},
+        {"workspace", "text", "reply_to", "ticket", "no_ticket", "summary", "speak", "ref"},
         ("ticket",),
     ),
+    # ORCH-3932: an answer from another workspace that landed in Chat goes to its ticket; a sent question gets
+    # its ticket afterwards. Both name a real ticket, never the Chat.
+    ("relay", "move"): ("write", {"id", "ticket"}, ("ticket",)),
+    ("relay", "link"): ("write", {"id", "ticket"}, ("ticket",)),
     ("chat", "reply"): ("reply", {"text", "reply_to", "ticket", "ref", "summary"}, ("ticket",)),
     ("relay", "topic"): ("plain", {"message", "title"}, ()),  # makes a ticket from a phone text; no target
     ("chat", "status"): ("read", set(), ()),
@@ -1108,6 +1116,13 @@ def guard(root: Path, args) -> None:
     if used - allowed or getattr(args, "wsub", None) is not None:
         raise no
     gid = tickets.general_id(root)
+    if kind == "relay":
+        ws = ""
+        with contextlib.suppress(Refused):
+            ws = relay.resolve(root, str(getattr(args, "workspace", "")))
+        if _DM_WS.fullmatch(ws):
+            _helper_ws_send(root, args, ws, gid)
+            return  # ORCH-3932: a text to another workspace names its own ticket (checked there)
     for f in targets:
         v = getattr(args, f, None)
         if not v:
@@ -1150,7 +1165,7 @@ def guard(root: Path, args) -> None:
         except Refused:
             raise no from None
         if _DM_WS.fullmatch(to):
-            _helper_ws_send(root, args, to)
+            _helper_ws_send(root, args, to, gid)
             return
         paired = {p.get("id") for p in relay._read_dir(root).get("phones", []) if isinstance(p, dict)}
         if not _PHONE_TARGET.fullmatch(to) or (to != "phones" and to not in paired):
@@ -1165,16 +1180,46 @@ def guard(root: Path, args) -> None:
 _DM_WS = re.compile(r"ws_[a-z0-9]{10}")
 
 
-def _helper_ws_send(root: Path, args, ws: str) -> None:
+def _helper_ws_send(root: Path, args, ws: str, gid: str | None = None) -> None:
     """ORCH-2513: the helper may pass a plain text on to a connected workspace, under the rule a person's
     own Chat message has (dm_send): the workspace is in the list and the admin allowed texts to it. No
-    cards, no reading out, no ticket: a text only (it is scanned for secrets like every relay send)."""
+    cards, no reading out: a text only (it is scanned for secrets like every relay send).
+    ORCH-3932: a new text (not an answer to one of theirs) says which ticket it asks for (--ticket, never the
+    Chat) or that it is for none (--no-ticket); without either it is refused with the open tickets that fit,
+    so the answer cannot fall to Chat by a forgotten flag."""
     contact = next((c for c in _contacts_list(root) if c["ws"] == ws), None)
     if contact is None or not contact["can"]["chat"]:
         name = contact["name"] if contact else relay.clean_untrusted(ws, 100)
         raise Refused(f"You may not message {name}: the admin has not allowed texts to it.")
-    if _given(args, "relay", "send") - {"workspace", "text", "reply_to"}:
+    used = _given(args, "relay", "send")
+    if used - {"workspace", "text", "reply_to", "ticket", "no_ticket"}:
         raise Refused("The Chat helper sends another workspace a plain text only.")
+    ticket = getattr(args, "ticket", None)
+    if ticket:
+        if getattr(args, "no_ticket", False):
+            raise Refused("Give --ticket <id> or --no-ticket, not both.")
+        try:
+            rid = tickets.resolve(root, ticket)
+            t = tickets.load(root, rid) if isinstance(rid, str) else None
+        except (Refused, ValueError, OSError):
+            t = None
+        if t is None:
+            raise Refused(f"No ticket {ticket}. Find it: orch ticket list")
+        if t.get("general") is True or t["id"] == gid:
+            raise Refused("That is the Chat. Name the ticket the message is for, or add --no-ticket.")
+        if t.get("status") in tickets.CLOSED:
+            raise Refused(f"{t.get('key') or t['id']} is closed. Name an open ticket, or add --no-ticket.")
+        return
+    if getattr(args, "no_ticket", False):
+        return  # a quick question: its answer may come back to Chat
+    if rt := getattr(args, "reply_to", None):
+        try:  # an answer to a message of theirs (a real one, from that workspace)
+            if relay.load_message(root, str(rt)).get("from") == ws:
+                return
+        except (Refused, OSError, ValueError):
+            pass
+        raise Refused(f"{rt} is no message from that workspace. Add --ticket <ticket> or --no-ticket.")
+    raise Refused(relay.chat_send_refusal(root, ws, str(getattr(args, "text", "") or "")))
 
 
 def can_of(flags) -> dict:
