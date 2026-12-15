@@ -1311,7 +1311,8 @@ mod tests {
         assert!(answer_needs_step_up(&Value::Null, &dec("allow_once")));
         assert!(!answer_needs_step_up(&Value::Null, &dec("deny")));
         assert!(answer_needs_step_up(&Value::Null, &ans("deploy")));
-        let said = json!({"subtype": "answer", "answer": {"option": "b", "text": "approve and ship it"}});
+        let said =
+            json!({"subtype": "answer", "answer": {"option": "b", "text": "approve and ship it"}});
         assert!(answer_needs_step_up(&req, &said));
     }
 

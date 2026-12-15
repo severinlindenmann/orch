@@ -10,7 +10,7 @@
 <div class="b-signin-main">
 <section class="stack" data-show="signin joining used cut left" hidden aria-labelledby="inv-h">
 <h1 id="inv-h">Sign in</h1>
-<p class="muted">Use your relay account: your name, your password and a code from your authenticator app. You see the workspaces your relay admin turned the web app on for.</p>
+<p class="muted">Sign in with your name, password and the code from your authenticator app.</p>
 <label class="row"><input type="checkbox" class="checkbox" data-shared> This is a shared computer</label>
 <p class="meta">On a shared computer nothing is kept: you are signed out when the browser closes.</p>
 <div class="row"><button class="btn primary lg" type="button" data-signin>Sign in</button></div>
@@ -29,6 +29,6 @@
 <div class="b-panes"><aside class="b-list" id="b-list" aria-label="Chats"></aside><section class="b-thread" id="b-thread" aria-label="Conversation"></section></div>
 </div>
 <dialog class="dialog" id="signout" aria-labelledby="signout-h"><h2 id="signout-h">Sign out of this browser?</h2><p class="muted">You can sign in again with your relay account.</p><div class="actions"><button class="btn" type="button" data-close-dialog autofocus>Stay signed in</button><button class="btn danger" type="button" data-signout-yes>Sign out</button></div></dialog>
-<dialog class="dialog" id="stepup" aria-labelledby="stepup-h"><form class="stack" data-stepup><h2 id="stepup-h">Type a fresh code</h2><p class="muted">This needs a code from your authenticator app.</p><div class="field"><label for="su-code">Code</label><input class="input" id="su-code" name="code" inputmode="numeric" autocomplete="one-time-code" required></div><p class="meta" data-stepup-error role="alert" hidden></p><div class="actions"><button class="btn" type="button" data-close-dialog>Cancel</button><button class="btn primary" type="submit">Confirm</button></div></form></dialog>
+<dialog class="dialog" id="stepup" aria-labelledby="stepup-h"><form class="stack" data-stepup><h2 id="stepup-h">Type a fresh code</h2><p class="muted">Type the 6-digit code from your authenticator app. It confirms Always, a command or Merge.</p><div class="field"><label for="su-code">Code</label><input class="input" id="su-code" name="code" inputmode="numeric" autocomplete="one-time-code" required></div><p class="meta" data-stepup-error role="alert" hidden></p><div class="actions"><button class="btn" type="button" data-close-dialog>Cancel</button><button class="btn primary" type="submit">Confirm</button></div></form></dialog>
 <script src="/app/app.js"></script>
 </body></html>
