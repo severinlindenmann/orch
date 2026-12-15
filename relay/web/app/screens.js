@@ -203,7 +203,7 @@
       <div class="x-composer-line"><label class="btn icon ghost" aria-label="Add files or photos">${ic('clip', 18)}<input type="file" class="sr-only" data-attach multiple></label>
       <input class="input" name="text" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(label)}"${V.sending ? ' readonly' : ''}${t && mentionables().length ? ' role="combobox" aria-autocomplete="list" aria-expanded="false"' : ''}>
       ${geoButton()}${micButton('composer')}
-      <button class="btn primary" type="submit"${V.sending ? ' disabled aria-busy="true"' : ''}>${ic('send', 16)}<span class="x-send-word">Send</span></button></div>
+      <button class="btn primary" type="submit" aria-label="Send"${V.sending ? ' disabled aria-busy="true"' : ''}>${ic('send', 16)}<span class="x-send-word">Send</span></button></div>
       ${V.rec === 'composer' ? recBar() : ''}<p class="meta" data-note>${esc(note)}</p></form>`;
   }
   // Voice: recorded in this tab, written out by the relay (POST /v1/phone/transcribe), put in the box to check first.
