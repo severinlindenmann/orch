@@ -662,6 +662,57 @@ struct WorkspaceSummaryKey: Equatable {
         return keys
     }
 
+    /// The same keys as `all`, built from slices kept across changes (ORCH-3460). Building and comparing `all` copied and
+    /// walked every message of every workspace (~255 ms with 30 workspaces x 200 chats, also when nothing changed). Here an
+    /// input list that did not change returns its old slices, and a slice equal to its old one keeps the old storage, so
+    /// comparing an unchanged workspace's key is a pointer check per field (Array and Dictionary `==` test storage first).
+    struct Memo {
+        private var messages = SplitMemo<[PhoneMessage], [PhoneMessage]>()
+        private var tickets = SplitMemo<[Ticket], [Ticket]>()
+        private var commands = SplitMemo<Placed<CommandCard>, [CommandCard]>()
+        private var requests = SplitMemo<Placed<RequestCard>, [RequestCard]>()
+        private var notes = SplitMemo<Placed<V2Message>, [V2Message]>()
+        private var read = SplitMemo<[String: String], [String: String]>()
+        private var erased = SplitMemo<[String: String], [String: String]>()
+
+        mutating func keys(_ d: ConversationInputs, read seen: ReadState) -> [String: WorkspaceSummaryKey] {
+            let known = d.workspaces.map(\.id)
+            var keys: [String: WorkspaceSummaryKey] = [:]
+            for w in d.workspaces { keys[w.id] = WorkspaceSummaryKey(workspace: w, known: known, speak: d.speak) }
+            for (w, s) in messages.slices(of: d.messages, split: { Self.group($0) { $0.workspaceId } }) { keys[w]?.messages = s }
+            for (w, s) in tickets.slices(of: d.tickets, split: { Self.group($0) { $0.workspace } }) { keys[w]?.tickets = s }
+            for q in d.questions where keys[q.message.from] != nil {
+                keys[q.message.from]!.questions.append(q)
+                if let a = d.answers[q.id] { keys[q.message.from]!.answers[q.id] = a }
+            }
+            for o in d.outbox where keys[o.workspace] != nil { keys[o.workspace]!.outbox.append(o) }
+            for (w, s) in commands.slices(of: Placed(items: d.commands, known: known), split: { p in
+                let set = Set(p.known); return Self.group(p.items) { V2Place.conversation($0, workspaces: set).workspace }
+            }) { keys[w]?.commands = s }
+            for (w, s) in requests.slices(of: Placed(items: d.requests, known: known), split: { p in
+                let set = Set(p.known); return Self.group(p.items) { V2Place.conversation($0.message, workspaces: set).workspace }
+            }) { keys[w]?.requests = s }
+            for (w, s) in notes.slices(of: Placed(items: d.notes, known: known), split: { p in
+                let set = Set(p.known); return Self.group(p.items) { V2Place.conversation($0, workspaces: set).workspace }
+            }) { keys[w]?.notes = s }
+            for (w, s) in read.slices(of: seen.seen, split: Self.groupChatKeys) { keys[w]?.read = s }
+            for (w, s) in erased.slices(of: d.erased, split: Self.groupChatKeys) { keys[w]?.erased = s }
+            return keys
+        }
+        private static func group<E>(_ items: [E], by ws: (E) -> String) -> [String: [E]] {
+            var out: [String: [E]] = [:]
+            for e in items { out[ws(e), default: []].append(e) }
+            return out
+        }
+        private static func groupChatKeys(_ d: [String: String]) -> [String: [String: String]] {
+            var out: [String: [String: String]] = [:]
+            for (k, v) in d { if let w = workspace(ofChatKey: k) { out[w, default: [:]][k] = v } }
+            return out
+        }
+    }
+    /// A v2 list and the workspaces its items are placed by: the placement changes when either does.
+    struct Placed<T: Equatable>: Equatable { var items: [T]; var known: [String] }
+
     /// The workspace a read or delete key names: "ws:<ws>", "g:<ws>", "t:<ws>|<ticket>", "s:<ws>|<id>", "seq:g:<ws>".
     static func workspace(ofChatKey key: String) -> String? {
         var rest = Substring(key)
@@ -670,6 +721,20 @@ struct WorkspaceSummaryKey: Equatable {
         let after = rest[rest.index(after: colon)...]
         let ws = after.firstIndex(of: "|").map { after[..<$0] } ?? after
         return ws.isEmpty ? nil : String(ws)
+    }
+}
+
+/// One input split by workspace, kept across changes (ORCH-3460): the same source returns the same slices, and after a
+/// change a slice equal to its old one keeps the old storage, so a later `==` on it is a pointer check.
+struct SplitMemo<Source: Equatable, Slice: Equatable> {
+    private var source: Source?
+    private var slices: [String: Slice] = [:]
+    mutating func slices(of new: Source, split: (Source) -> [String: Slice]) -> [String: Slice] {
+        if let source, source == new { return slices }
+        var fresh = split(new)
+        for (w, s) in fresh { if let old = slices[w], old == s { fresh[w] = old } }
+        source = new; slices = fresh
+        return fresh
     }
 }
 
@@ -696,4 +761,19 @@ enum LanguageLabel {
     static func label(memo: String, conversation: String) -> String? {
         memo.caseInsensitiveCompare(conversation) == .orderedSame ? nil : memo.uppercased()
     }
+}
+
+/// A value built from one input, built again only when the input changed (ORCH-3460). Unchanged Array and Dictionary
+/// inputs compare by storage first, so a hit costs a few pointer checks; the same output keeps its storage too.
+struct InputMemo<Input: Equatable, Output> {
+    private let make: (Input) -> Output
+    private var last: (input: Input, output: Output)?
+    init(_ make: @escaping (Input) -> Output) { self.make = make }
+    mutating func value(_ input: Input) -> Output {
+        if let last, last.input == input { return last.output }
+        let out = make(input)
+        last = (input, out)
+        return out
+    }
+    mutating func drop() { last = nil }
 }

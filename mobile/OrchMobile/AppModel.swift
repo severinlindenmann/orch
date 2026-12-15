@@ -36,7 +36,7 @@ final class AppModel {
     /// Perf tests: drop every derived value, as any change of an input does.
     func invalidateDerivedForTests() { revision &+= 1 }
     /// Perf tests: forget the per-workspace summaries too, so the next read is a full rebuild.
-    func dropSummaryMemoForTests() { summaryMemo = [:]; revision &+= 1 }
+    func dropSummaryMemoForTests() { summaryMemo = [:]; summaryKeys = WorkspaceSummaryKey.Memo(); ticketsMemo.drop(); revision &+= 1 }
     #endif
     private(set) var workspaces: [Workspace] = [] { didSet { revision &+= 1; rebuildGroups() } }
     private(set) var questions: [Question] = [] { didSet { revision &+= 1 } }
@@ -405,7 +405,19 @@ final class AppModel {
     var phoneName: String { credentials?.phoneName ?? "This iPhone" }
     /// "Your tickets": Needs you, Working on, Done.
     /// The older update list, then the tickets of workspaces on the one feed (ORCH-3183; a newer feed update wins).
-    var tickets: [Ticket] { cached(\.tickets) { TicketBuilder.build(updates: updates + v2.ticketUpdates, questions: questions, answers: answers) } }
+    var tickets: [Ticket] { cached(\.tickets) { ticketsMemo.value(TicketInputs(updates: updates, v2: v2.tickets, questions: questions, answers: answers)) } }
+    /// What the tickets are built from. Kept across changes (ORCH-3460): a read mark or a new message no longer rebuilds
+    /// every ticket (~110 ms with 30 workspaces x 200 chats); unchanged lists compare by storage.
+    private struct TicketInputs: Equatable {
+        var updates: [TicketUpdate]; var v2: [String: TicketUpdate]; var questions: [Question]; var answers: [String: String]
+    }
+    @ObservationIgnored private var ticketsMemo = InputMemo<TicketInputs, [Ticket]> {
+        TicketBuilder.build(updates: $0.updates + V2Fold.sortedTicketUpdates($0.v2), questions: $0.questions, answers: $0.answers)
+    }
+    /// The v2 card lists as arrays, the same array while their dictionary is unchanged (the list key compares by storage).
+    @ObservationIgnored private var v2Commands = InputMemo<[String: CommandCard], [CommandCard]> { Array($0.values) }
+    @ObservationIgnored private var v2Requests = InputMemo<[String: RequestCard], [RequestCard]> { Array($0.values) }
+    @ObservationIgnored private var v2Notes = InputMemo<[String: V2Message], [V2Message]> { Array($0.values) }
 
     /// Cached derived data: valid while `revision`, the outbox items and the clock minute are unchanged.
     private struct DerivedCache {
@@ -1175,8 +1187,8 @@ final class AppModel {
         cached(\.inputs) {
             ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers,
                                outbox: outbox.items, speak: settings.speak, erased: archive.erased,
-                               commands: Array(v2.commands.values), requests: Array(v2.requests.values),
-                               notes: Array(v2.notes.values))
+                               commands: v2Commands.value(v2.commands), requests: v2Requests.value(v2.requests),
+                               notes: v2Notes.value(v2.notes))
         }
     }
     /// The workspace list: presence, General and topics with status, unread, "Starting topic…".
@@ -1188,13 +1200,14 @@ final class AppModel {
     /// Per workspace: the inputs its summary was built from and the summary. Kept across changes (ORCH-3434): with 30
     /// workspaces x 200 chats a full rebuild took over half a second on every new message.
     @ObservationIgnored private var summaryMemo: [String: (key: WorkspaceSummaryKey, summary: WorkspaceSummary)] = [:]
+    @ObservationIgnored private var summaryKeys = WorkspaceSummaryKey.Memo()
     #if DEBUG
     /// Workspaces rebuilt by the last list rebuild (tests).
     @ObservationIgnored private(set) var lastSummaryBuilds = 0
     #endif
     private func incrementalSummaries() -> [WorkspaceSummary] {
         let d = conversationInputs, read = readState
-        let keys = WorkspaceSummaryKey.all(d, read: read)
+        let keys = summaryKeys.keys(d, read: read)
         var memo: [String: (key: WorkspaceSummaryKey, summary: WorkspaceSummary)] = [:]
         var built = 0
         let out = d.workspaces.map { w -> WorkspaceSummary in
