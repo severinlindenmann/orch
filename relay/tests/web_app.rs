@@ -196,7 +196,15 @@ async fn pages(t: &T, s: &Started, p: &Person) -> String {
         .await
         .unwrap();
     assert_eq!(r.status(), 303);
-    let bind = pair(&cookie_of(&r, "orch_signin").unwrap());
+    // each sign-in has its own binding cookie, orch_signin_f<hash of the flow> (ORCH-3785)
+    let bind = pair(
+        r.headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find(|v| v.starts_with("orch_signin_f"))
+            .unwrap(),
+    );
     let page = http()
         .get(format!("{}{}", t.base, s.flow_path))
         .header("Cookie", &bind)

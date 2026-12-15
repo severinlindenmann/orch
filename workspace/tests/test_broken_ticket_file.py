@@ -155,6 +155,34 @@ def test_a_hand_written_question_without_answer_fields_can_be_asked_and_answered
     assert code == 0 and "Done by hand?" in out, err
 
 
+def test_a_hand_written_question_or_step_without_an_id_gets_one(proj, run):
+    """ORCH-3855: a step or question written by hand with no id read, but show, answer and check stopped with
+    KeyError 'id'. It now reads with the next free id (the same on every read), and a save keeps it."""
+    run("init")
+    tid = json.loads(run("ticket", "new", "No ids", "--json", "--by", "human:t")[1])["id"]
+    p = tickets.ticket_path(proj, tid)
+    t = json.loads(p.read_text(encoding="utf-8"))
+    t["questions"] = [{"id": "q1", "text": "first?", "options": []}, {"text": "Which day?", "options": []}]
+    t["checklist"] = [
+        {"text": "Step one", "done": False},
+        {"id": "c2", "text": "Two"},
+        {"id": "", "text": "Three"},
+    ]
+    p.write_text(json.dumps(t), encoding="utf-8")
+    loaded = tickets.load(proj, tid)
+    assert [c["id"] for c in loaded["checklist"]] == ["c3", "c2", "c4"]
+    assert [q["id"] for q in loaded["questions"]] == ["q1", "q2"]
+    code, out, err = run("ticket", "show", tid)
+    assert code == 0 and "Which day?" in out and "Step one" in out, err
+    code, _, err = run("answer", tid, "q2", "Monday", "--by", "human:t")
+    assert code == 0, err
+    code, _, err = run("check", "done", tid, "c3", "--note", "done", "--by", "human:t")
+    assert code == 0, err
+    saved = json.loads(p.read_text(encoding="utf-8"))
+    assert [c["id"] for c in saved["checklist"]] == ["c3", "c2", "c4"] and saved["checklist"][0]["done"]
+    assert saved["questions"][1]["answer"] == "Monday"
+
+
 @pytest.mark.parametrize("text", [TYPO, EMPTY])
 def test_save_refuses_over_a_broken_file_and_keeps_it(broken, proj, text):
     """ORCH-3978: tickets.save never counts an unreadable file as unchanged: refused, the bytes stay."""
