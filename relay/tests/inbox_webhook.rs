@@ -6,6 +6,12 @@ use std::sync::atomic::Ordering::Relaxed;
 
 const DAY: i64 = 86_400;
 
+/// The Inbox upload slots are one set for the whole process, so the tests of this file take turns.
+async fn serial() -> tokio::sync::MutexGuard<'static, ()> {
+    static M: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    M.lock().await
+}
+
 async fn make_inbox(t: &T, w: &Ws, mode: &str) -> (String, String) {
     let (s, v) = t
         .call(
@@ -85,6 +91,7 @@ async fn fetch(t: &T, w: &Ws, blob: &str) -> reqwest::Response {
 
 #[tokio::test]
 async fn a_file_lands_in_the_inbox_and_only_that_workspace_can_fetch_it() {
+    let _g = serial().await;
     let t = start().await;
     let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
     let (id, url) = make_inbox(&t, &a, "permanent").await;
@@ -142,6 +149,7 @@ async fn a_file_lands_in_the_inbox_and_only_that_workspace_can_fetch_it() {
 
 #[tokio::test]
 async fn text_is_optional_and_a_phone_style_reader_gets_no_blob() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     let (_, url) = make_inbox(&t, &a, "permanent").await;
@@ -154,6 +162,7 @@ async fn text_is_optional_and_a_phone_style_reader_gets_no_blob() {
 
 #[tokio::test]
 async fn old_path_and_plain_webhooks_do_not_mix() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     let (id, url) = make_inbox(&t, &a, "permanent").await;
@@ -186,6 +195,7 @@ async fn old_path_and_plain_webhooks_do_not_mix() {
 
 #[tokio::test]
 async fn wrong_token_is_401_and_stores_nothing() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     let (_, url) = make_inbox(&t, &a, "permanent").await;
@@ -195,13 +205,14 @@ async fn wrong_token_is_401_and_stores_nothing() {
 }
 
 #[tokio::test]
-async fn a_file_over_25_mb_is_refused_with_and_without_content_length() {
+async fn a_file_over_25_mb_is_413_and_a_body_without_length_is_411() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     let (_, url) = make_inbox(&t, &a, "once").await;
     let big = vec![b'a'; 25 * 1024 * 1024 + 1];
     assert_eq!(put(&t, &url, big.clone()).await.status(), 413);
-    // chunked: no Content-Length
+    // no Content-Length: 411 before anything is taken
     let chunks: Vec<Result<Vec<u8>, std::io::Error>> =
         big.chunks(1024 * 1024).map(|c| Ok(c.to_vec())).collect();
     let r = t
@@ -213,9 +224,12 @@ async fn a_file_over_25_mb_is_refused_with_and_without_content_length() {
         .send()
         .await
         .unwrap();
-    assert_eq!(r.status(), 413);
+    assert_eq!(r.status(), 411);
     let v: Value = r.json().await.unwrap();
-    assert_eq!(v["message"], "A file can be at most 25 MB.");
+    assert_eq!(
+        v["message"],
+        "Send the file with its length (Content-Length)."
+    );
     nothing_stored(&t);
     // a refused call did not use up the once webhook
     assert_eq!(put(&t, &url, b"ok".to_vec()).await.status(), 202);
@@ -223,10 +237,17 @@ async fn a_file_over_25_mb_is_refused_with_and_without_content_length() {
 
 #[tokio::test]
 async fn an_empty_body_is_422() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     let (_, url) = make_inbox(&t, &a, "permanent").await;
-    let r = put(&t, &url, vec![]).await;
+    let r = t
+        .http
+        .post(&url)
+        .header("content-length", "0")
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 422);
     assert_eq!(
         r.json::<Value>().await.unwrap()["message"],
@@ -237,6 +258,7 @@ async fn an_empty_body_is_422() {
 
 #[tokio::test]
 async fn the_daily_call_cap_is_429_with_retry_after_and_stores_nothing_more() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     t.app.webhook_inbox_calls_per_day.store(2, Relaxed);
@@ -265,6 +287,7 @@ async fn the_daily_call_cap_is_429_with_retry_after_and_stores_nothing_more() {
 
 #[tokio::test]
 async fn the_daily_byte_cap_is_429_and_a_refused_call_uses_no_bytes() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     t.app.webhook_inbox_bytes_per_day.store(100, Relaxed);
@@ -281,6 +304,7 @@ async fn the_daily_byte_cap_is_429_and_a_refused_call_uses_no_bytes() {
 
 #[tokio::test]
 async fn concurrent_calls_cannot_both_pass_the_cap() {
+    let _g = serial().await;
     let t = start().await;
     t.app.webhook_inbox_calls_per_day.store(3, Relaxed);
     let now = orch_relay::util::now();
@@ -302,6 +326,7 @@ async fn concurrent_calls_cannot_both_pass_the_cap() {
 
 #[tokio::test]
 async fn a_once_inbox_webhook_takes_one_file_then_410() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     let (_, url) = make_inbox(&t, &a, "once").await;
@@ -313,6 +338,7 @@ async fn a_once_inbox_webhook_takes_one_file_then_410() {
 
 #[tokio::test]
 async fn file_names_are_cleaned() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     let (_, url) = make_inbox(&t, &a, "permanent").await;
@@ -342,6 +368,7 @@ async fn file_names_are_cleaned() {
 
 #[tokio::test]
 async fn text_is_cut_and_cleaned() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     let (_, url) = make_inbox(&t, &a, "permanent").await;
@@ -360,6 +387,7 @@ async fn text_is_cut_and_cleaned() {
 
 #[tokio::test]
 async fn inbox_with_verify_or_a_non_bool_is_refused_at_create() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     let (s, v) = t
@@ -389,6 +417,7 @@ async fn inbox_with_verify_or_a_non_bool_is_refused_at_create() {
 
 #[tokio::test]
 async fn purge_keeps_the_blob_while_the_message_is_there_and_removes_both_after() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     let (_, url) = make_inbox(&t, &a, "permanent").await;
@@ -432,8 +461,16 @@ fn spawn_open(
 ) {
     let (tx, body) = open_body();
     let (c, u) = (t.http.clone(), url.to_string());
-    let h =
-        tokio::spawn(async move { c.post(u).body(body).send().await.unwrap().status().as_u16() });
+    let h = tokio::spawn(async move {
+        c.post(u)
+            .header("content-length", "8")
+            .body(body)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    });
     (tx, h)
 }
 
@@ -443,6 +480,7 @@ async fn settle() {
 
 #[tokio::test]
 async fn inbox_uploads_have_their_own_bucket() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     let (_, u1) = make_inbox(&t, &a, "permanent").await;
@@ -480,6 +518,8 @@ async fn inbox_uploads_have_their_own_bucket() {
         .await
         .unwrap();
     assert_eq!(own.status(), 201);
+    tx1.send(Ok(b"more".to_vec())).await.unwrap();
+    tx2.send(Ok(b"more".to_vec())).await.unwrap();
     drop(tx1);
     drop(tx2);
     assert_eq!(h1.await.unwrap(), 202);
@@ -491,6 +531,7 @@ async fn inbox_uploads_have_their_own_bucket() {
 
 #[tokio::test]
 async fn a_used_up_day_is_refused_before_the_body_is_read() {
+    let _g = serial().await;
     let t = start().await;
     let a = t.add_ws("A").await;
     t.app.webhook_inbox_calls_per_day.store(1, Relaxed);
@@ -500,7 +541,11 @@ async fn a_used_up_day_is_refused_before_the_body_is_read() {
     let (_tx, body) = open_body();
     let r = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        t.http.post(&url).body(body).send(),
+        t.http
+            .post(&url)
+            .header("content-length", "1")
+            .body(body)
+            .send(),
     )
     .await
     .expect("answered without the body")
@@ -524,4 +569,107 @@ async fn a_used_up_day_is_refused_before_the_body_is_read() {
     .unwrap();
     assert_eq!(r.status(), 429);
     assert_eq!(count(&t, "SELECT COUNT(*) FROM blobs"), 1);
+}
+
+#[tokio::test]
+async fn inbox_calls_cannot_hold_the_slots_of_workspace_uploads() {
+    let _g = serial().await;
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    t.app.upload_wait_ms.store(300, Relaxed);
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    // every Inbox slot taken: Inbox calls wait, then 503; workspace uploads are not touched
+    let held = orch_relay::api::INBOX_UPLOADS
+        .acquire_many(orch_relay::api::INBOX_UPLOADS_AT_ONCE as u32)
+        .await
+        .unwrap();
+    let r = put(&t, &url, b"x".to_vec()).await;
+    assert_eq!(r.status(), 503);
+    nothing_stored(&t);
+    let own = t
+        .http
+        .post(format!("{}/v1/blobs", t.base))
+        .header("X-Orch-Workspace", &a.id)
+        .header("Authorization", format!("Bearer {}", a.token))
+        .body(b"mine".to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(own.status(), 201);
+    drop(held);
+    assert_eq!(put(&t, &url, b"x".to_vec()).await.status(), 202);
+}
+
+#[tokio::test]
+async fn a_full_inbox_answers_507_until_files_are_fetched_and_gone() {
+    let _g = serial().await;
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let b = t.add_ws("B").await;
+    t.app.inbox_store_max.store(100, Relaxed);
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    let (_, url_b) = make_inbox(&t, &b, "permanent").await;
+    assert_eq!(put(&t, &url, vec![b'a'; 60]).await.status(), 202);
+    let r = put(&t, &url, vec![b'a'; 41]).await;
+    assert_eq!(r.status(), 507);
+    assert_eq!(
+        r.json::<Value>().await.unwrap()["message"],
+        "This workspace's Inbox is full on the relay. Try again once it has fetched its files."
+    );
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM blobs"), 1);
+    // the room is per workspace
+    assert_eq!(put(&t, &url_b, vec![b'a'; 90]).await.status(), 202);
+    // a message that is gone gives its room back
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM messages WHERE to_addr=?1", [&a.id])
+        .unwrap();
+    assert_eq!(put(&t, &url, vec![b'a'; 41]).await.status(), 202);
+}
+
+#[tokio::test]
+async fn a_workspace_can_have_20_inbox_addresses() {
+    let _g = serial().await;
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    for _ in 0..20 {
+        make_inbox(&t, &a, "permanent").await;
+    }
+    let (s, v) = t
+        .call(
+            &a,
+            "POST",
+            "/v1/webhooks",
+            Some(json!({"mode": "permanent", "inbox": true})),
+        )
+        .await;
+    assert_eq!(s, 422);
+    assert_eq!(
+        v["message"],
+        "A workspace can have at most 20 Inbox addresses. Delete one first: orch relay webhook delete <id>."
+    );
+    // plain webhooks and other workspaces are not counted
+    make_plain(&t, &a).await;
+    let b = t.add_ws("B").await;
+    make_inbox(&t, &b, "permanent").await;
+}
+
+#[tokio::test]
+async fn text_drops_hidden_characters() {
+    let _g = serial().await;
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    // bidi override, zero-width space, line separator, soft hyphen, a tag character; newline stays
+    let raw = "a%E2%80%AEb%E2%80%8Bc%E2%80%A8d%C2%ADe%F3%A0%80%81f%0Ag";
+    assert_eq!(
+        put(&t, &format!("{url}&text={raw}"), b"x".to_vec())
+            .await
+            .status(),
+        202
+    );
+    let items = t.inbox(&a).await;
+    assert_eq!(items[0]["body"]["text"], "abcdef\ng");
 }

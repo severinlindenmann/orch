@@ -52,6 +52,22 @@ pub fn gone(m: impl Into<String>) -> ApiError {
 pub fn too_large(m: impl Into<String>) -> ApiError {
     e(StatusCode::PAYLOAD_TOO_LARGE, "too_large", m)
 }
+/// 411: an Inbox call must announce its size.
+pub fn length_required() -> ApiError {
+    e(
+        StatusCode::LENGTH_REQUIRED,
+        "length_required",
+        "Send the file with its length (Content-Length).",
+    )
+}
+/// 507: the workspace's Inbox files on the relay are at their limit.
+pub fn inbox_full() -> ApiError {
+    e(
+        StatusCode::INSUFFICIENT_STORAGE,
+        "insufficient_storage",
+        "This workspace's Inbox is full on the relay. Try again once it has fetched its files.",
+    )
+}
 pub fn invalid(m: impl Into<String>) -> ApiError {
     e(StatusCode::UNPROCESSABLE_ENTITY, "invalid", m)
 }

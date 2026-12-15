@@ -633,6 +633,11 @@ pub const UPLOADS_AT_ONCE: usize = 4;
 /// A whole workspace upload at most this long (100 MB at about 110 KB/s).
 const UPLOAD_TOTAL: std::time::Duration = std::time::Duration::from_secs(900);
 static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(UPLOADS_AT_ONCE);
+/// Inbox webhook uploads (outside callers) held in memory at the same time, for the whole relay: their own
+/// small semaphore, so outside callers can never hold the slots of workspace uploads.
+pub const INBOX_UPLOADS_AT_ONCE: usize = 2;
+pub static INBOX_UPLOADS: tokio::sync::Semaphore =
+    tokio::sync::Semaphore::const_new(INBOX_UPLOADS_AT_ONCE);
 // ORCH-4009: uploads one workspace may have in flight (more are refused with 429 before the body is read) and
 // the slowest average upload speed once past the grace time (else 408) are settings: `state::upload_limits_from_env`.
 
@@ -689,13 +694,14 @@ pub(crate) fn take_share(app: &AppState, me: &str) -> Res<WsUpload> {
 /// Content-Length), the idle, total and minimum-speed limits of a workspace upload. Returns the bytes and their sha256.
 pub(crate) async fn read_capped(
     app: &AppState,
+    slots: &'static tokio::sync::Semaphore,
     body: Body,
     max: usize,
     too_big: &str,
 ) -> Res<(Vec<u8>, String)> {
     // ORCH-3729: at most UPLOADS_AT_ONCE uploads are held in memory at a time; the others wait their turn.
     // A slot is waited for only so long, and a slow or stalled upload gives its slot back (idle and total limits).
-    let _turn = tokio::time::timeout(app.upload_wait(), UPLOADS.acquire())
+    let _turn = tokio::time::timeout(app.upload_wait(), slots.acquire())
         .await
         .map_err(|_| ApiError {
             status: StatusCode::SERVICE_UNAVAILABLE,
@@ -774,7 +780,14 @@ async fn post_blob(
         }
     }
     let _share = take_share(&app, &me)?;
-    let (buf, sha) = read_capped(&app, body, MAX_BLOB, "Files can be at most 100 MB.").await?;
+    let (buf, sha) = read_capped(
+        &app,
+        &UPLOADS,
+        body,
+        MAX_BLOB,
+        "Files can be at most 100 MB.",
+    )
+    .await?;
     let mut buf = buf;
     let size = buf.len();
     let id = rand_id("b_", 16);

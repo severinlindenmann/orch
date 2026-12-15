@@ -172,6 +172,8 @@ pub struct App {
     /// Limits of an Inbox webhook per day (fields so tests can lower them).
     pub webhook_inbox_calls_per_day: std::sync::atomic::AtomicU32,
     pub webhook_inbox_bytes_per_day: std::sync::atomic::AtomicU64,
+    /// Live Inbox files one workspace may hold on the relay (a field so tests can lower it).
+    pub inbox_store_max: std::sync::atomic::AtomicU64,
     /// "workspace|phone" -> text-push budget state
     pub push_budget: Mutex<HashMap<String, PushBudget>>,
     /// Subscribers: open streams, rate limits, push rounds (subs.rs).
@@ -220,6 +222,10 @@ pub const WEBHOOK_BYTES_PER_DAY: u64 = 20 * 1024 * 1024;
 pub const WEBHOOK_INBOX_CALLS_PER_DAY: u32 = 100;
 /// Accepted file bytes per Inbox webhook per UTC day (250 MB).
 pub const WEBHOOK_INBOX_BYTES_PER_DAY: u64 = 250 * 1024 * 1024;
+/// Live Inbox files per workspace on the relay (2 GB).
+pub const INBOX_STORE_MAX: u64 = 2 * 1024 * 1024 * 1024;
+/// Inbox addresses per workspace.
+pub const INBOX_ADDRESSES_MAX: i64 = 20;
 /// Above this many entries, the webhook rate maps drop entries of past windows/days.
 const WEBHOOK_RATE_PRUNE_AT: usize = 1024;
 
@@ -275,6 +281,7 @@ impl App {
             webhook_inbox_day_calls: Mutex::new(HashMap::new()),
             webhook_inbox_calls_per_day: WEBHOOK_INBOX_CALLS_PER_DAY.into(),
             webhook_inbox_bytes_per_day: WEBHOOK_INBOX_BYTES_PER_DAY.into(),
+            inbox_store_max: INBOX_STORE_MAX.into(),
             subs: Default::default(),
             feed_streams: Mutex::new(HashMap::new()),
             signin: Default::default(),

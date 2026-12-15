@@ -13,6 +13,7 @@ use axum::Json;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use std::sync::atomic::Ordering::Relaxed;
 
 const MAX_PAYLOAD: usize = 1024 * 1024;
 
@@ -95,6 +96,18 @@ pub async fn create(
     let secret = given.clone().or(made.clone());
     let c = app.db.lock().unwrap();
     let me = auth::workspace(&c, &h)?;
+    if inbox {
+        let n: i64 = c.query_row(
+            "SELECT COUNT(*) FROM webhooks WHERE workspace=?1 AND inbox=1",
+            [&me],
+            |r| r.get(0),
+        )?;
+        if n >= crate::state::INBOX_ADDRESSES_MAX {
+            return Err(invalid(
+                "A workspace can have at most 20 Inbox addresses. Delete one first: orch relay webhook delete <id>.",
+            ));
+        }
+    }
     let id = rand_id("wh_", 10);
     let token = rand_token("whk_", 16);
     let sealed = secret
@@ -326,16 +339,22 @@ fn deliver(
 /// The biggest file one Inbox call takes (25 MB).
 pub const MAX_INBOX_FILE: usize = 25 * 1024 * 1024;
 
+/// Characters never kept from outside text: control, bidi, zero-width, line and paragraph separators, soft hyphen
+/// and tag characters.
+fn unsafe_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c as u32,
+            0x00AD | 0x061C | 0x180E | 0x200B..=0x200F | 0x2028 | 0x2029 | 0x202A..=0x202E
+            | 0x2060..=0x2064 | 0x2066..=0x2069 | 0xFEFF | 0xE0000..=0xE007F)
+}
+
 /// A file name from the outside, made safe: no control, bidi or zero-width characters, no `/`, `\\`, no leading
 /// dots, at most 200 characters; `file` when nothing is left.
 pub fn clean_file_name(raw: &str) -> String {
-    let bad = |c: char| {
-        c.is_control()
-            || matches!(c, '/' | '\\')
-            || matches!(c as u32,
-                0x061C | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x2069 | 0xFEFF)
-    };
-    let kept: String = raw.chars().filter(|c| !bad(*c)).collect();
+    let kept: String = raw
+        .chars()
+        .filter(|c| !unsafe_char(*c) && !matches!(c, '/' | '\\'))
+        .collect();
     let kept = kept.trim().trim_start_matches('.').trim();
     let cut: String = kept.chars().take(200).collect();
     let cut = cut.trim_end();
@@ -346,14 +365,25 @@ pub fn clean_file_name(raw: &str) -> String {
     }
 }
 
-/// Words sent with a file: control characters other than newline dropped, at most 2000 characters.
+/// Words sent with a file: unsafe characters other than newline dropped, at most 2000 characters.
 fn clean_text(raw: &str) -> Option<String> {
     let t: String = raw
         .chars()
-        .filter(|c| *c == '\n' || !c.is_control())
+        .filter(|c| *c == '\n' || !unsafe_char(*c))
         .take(2000)
         .collect();
     (!t.trim().is_empty()).then_some(t)
+}
+
+/// Live Inbox file bytes of a workspace: files of webhook messages that went to it and still exist.
+fn inbox_used(c: &rusqlite::Connection, ws: &str) -> rusqlite::Result<u64> {
+    c.query_row(
+        "SELECT COALESCE(SUM(b.size),0) FROM webhook_blobs wb JOIN messages m ON m.id=wb.msg_id
+         JOIN blobs b ON b.id=wb.blob_id WHERE m.type='webhook' AND m.to_addr=?1",
+        [ws],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|n| n.max(0) as u64)
 }
 
 /// POST/PUT /inbox/<id>?token=whk_...&name=...&text=... : the body is ONE file for the workspace's Inbox.
@@ -402,28 +432,35 @@ async fn inbox_deliver(
         (ws, mode, ticket)
     };
     let too_big = "A file can be at most 25 MB.";
-    // (d)
-    if let Some(n) = headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<usize>().ok())
-    {
-        if n > MAX_INBOX_FILE {
-            return Err(too_large(too_big));
-        }
-    }
-    // the day's calls and bytes are checked before the body is read, counted only after it
+    // (d) the size must be announced (411), and not above the cap (413)
     let announced = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(0);
+        .ok_or_else(length_required)?;
+    if announced > MAX_INBOX_FILE as u64 {
+        return Err(too_large(too_big));
+    }
+    // the day's calls and bytes and the workspace's room are checked before the body is read, counted after it
     if let Err(limit) = app.webhook_peek_inbox(&id, announced, now()) {
         return Ok(Err(limit));
     }
+    {
+        let c = app.db.lock().unwrap();
+        if inbox_used(&c, &ws)?.saturating_add(announced) > app.inbox_store_max.load(Relaxed) {
+            return Err(inbox_full());
+        }
+    }
     // (e) and (f): an own bucket (never the workspace's own upload share), then the global upload slots
     let _share = take_inbox_slot(&app, &id, &ws)?;
-    let (mut buf, sha) = crate::api::read_capped(&app, body, MAX_INBOX_FILE, too_big).await?;
+    let (mut buf, sha) = crate::api::read_capped(
+        &app,
+        &crate::api::INBOX_UPLOADS,
+        body,
+        MAX_INBOX_FILE,
+        too_big,
+    )
+    .await?;
     if buf.is_empty() {
         return Err(invalid("Send the file as the body."));
     }
@@ -438,7 +475,7 @@ async fn inbox_deliver(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !unsafe_char(*c))
         .take(100)
         .collect();
     let blob_id = rand_id("b_", 16);
@@ -461,6 +498,10 @@ async fn inbox_deliver(
         )?;
         if n == 0 {
             return Err(gone("This webhook was already used."));
+        }
+        // again before storing, under the database lock: two calls at once cannot both fit into the last room
+        if inbox_used(&tx, &ws)?.saturating_add(size as u64) > app.inbox_store_max.load(Relaxed) {
+            return Err(inbox_full());
         }
         tx.execute(
             "INSERT INTO blobs(id,uploader,size,sha256,created_at) VALUES(?1,?2,?3,?4,?5)",
