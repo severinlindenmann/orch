@@ -84,6 +84,14 @@ pub fn webhook_limited(daily: bool) -> ApiError {
         },
     )
 }
+/// 429 for an Inbox webhook whose calls of the day are used up.
+pub fn webhook_inbox_calls_limited() -> ApiError {
+    e(
+        StatusCode::TOO_MANY_REQUESTS,
+        "rate_limited",
+        "This Inbox address reached its daily limit of files. Try again tomorrow.",
+    )
+}
 /// 429 for a workspace that shared its daily limit of problem reports.
 pub fn problem_limited() -> ApiError {
     e(

@@ -1,0 +1,413 @@
+//! Inbox webhook addresses: `POST /v1/webhooks {inbox: true}` and `/inbox/<id>` take ONE FILE per call.
+mod common;
+use common::*;
+use serde_json::{json, Value};
+use std::sync::atomic::Ordering::Relaxed;
+
+const DAY: i64 = 86_400;
+
+async fn make_inbox(t: &T, w: &Ws, mode: &str) -> (String, String) {
+    let (s, v) = t
+        .call(
+            w,
+            "POST",
+            "/v1/webhooks",
+            Some(json!({"mode": mode, "ticket": "t_7k3f9q", "inbox": true})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(v["inbox"], true);
+    let url = v["url"].as_str().unwrap();
+    assert!(url.starts_with("https://relay.test/inbox/wh_"), "{url}");
+    let path = url.strip_prefix("https://relay.test").unwrap();
+    (
+        v["id"].as_str().unwrap().to_string(),
+        format!("{}{}", t.base, path),
+    )
+}
+
+async fn make_plain(t: &T, w: &Ws) -> (String, String) {
+    let (s, v) = t
+        .call(
+            w,
+            "POST",
+            "/v1/webhooks",
+            Some(json!({"mode": "permanent"})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let path = v["url"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("https://relay.test")
+        .unwrap();
+    (
+        v["id"].as_str().unwrap().to_string(),
+        format!("{}{}", t.base, path),
+    )
+}
+
+async fn put(t: &T, url: &str, body: Vec<u8>) -> reqwest::Response {
+    t.http.post(url).body(body).send().await.unwrap()
+}
+
+fn count(t: &T, sql: &str) -> i64 {
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(sql, [], |r| r.get(0))
+        .unwrap()
+}
+
+fn nothing_stored(t: &T) {
+    assert_eq!(
+        count(t, "SELECT COUNT(*) FROM messages WHERE type='webhook'"),
+        0
+    );
+    assert_eq!(count(t, "SELECT COUNT(*) FROM blobs"), 0);
+    assert_eq!(count(t, "SELECT COUNT(*) FROM webhook_blobs"), 0);
+    let files = std::fs::read_dir(t.app.blob_path("x").parent().unwrap())
+        .unwrap()
+        .count();
+    assert_eq!(files, 0, "no blob file left");
+}
+
+async fn fetch(t: &T, w: &Ws, blob: &str) -> reqwest::Response {
+    t.http
+        .get(format!("{}/v1/blobs/{blob}", t.base))
+        .header("X-Orch-Workspace", &w.id)
+        .header("Authorization", format!("Bearer {}", w.token))
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_file_lands_in_the_inbox_and_only_that_workspace_can_fetch_it() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
+    let (id, url) = make_inbox(&t, &a, "permanent").await;
+    let data: Vec<u8> = vec![0xff, 0xfe, 0x00, 0x80, b'a', 0xc3, 0x28, 0x01];
+    let r = t
+        .http
+        .put(format!("{url}&name=report.pdf&text=Hello%0Aworld&other=1"))
+        .header("content-type", "application/pdf")
+        .body(data.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 202);
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["size"], data.len());
+    let items = t.inbox(&a).await;
+    assert_eq!(items.len(), 1);
+    let m = &items[0];
+    assert_eq!(m["type"], "webhook");
+    assert_eq!(m["from"], format!("webhook:{id}"));
+    assert_eq!(m["ticket"], "t_7k3f9q");
+    assert_eq!(m["body"]["inbox"], true);
+    assert_eq!(m["body"]["verified"], false);
+    assert_eq!(m["body"]["webhook_id"], id);
+    assert_eq!(m["body"]["text"], "Hello\nworld");
+    let f = &m["body"]["file"];
+    assert_eq!(f["name"], "report.pdf");
+    assert_eq!(f["size"], data.len());
+    assert_eq!(f["content_type"], "application/pdf");
+    assert_eq!(f["sha256"], v["sha256"]);
+    let blob = f["blob_id"].as_str().unwrap();
+    let r = fetch(&t, &a, blob).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.bytes().await.unwrap().to_vec(), data);
+    // nobody else
+    assert_eq!(fetch(&t, &b, blob).await.status(), 404);
+    // the list says it is an Inbox address
+    let (_, l) = t.call(&a, "GET", "/v1/webhooks", None).await;
+    assert_eq!(l["items"][0]["inbox"], true);
+    let (_, p) = {
+        let (pid, _) = make_plain(&t, &a).await;
+        let (_, l) = t.call(&a, "GET", "/v1/webhooks", None).await;
+        let it = l["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == pid)
+            .unwrap()
+            .clone();
+        (0, it)
+    };
+    assert_eq!(p["inbox"], false);
+}
+
+#[tokio::test]
+async fn text_is_optional_and_a_phone_style_reader_gets_no_blob() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    assert_eq!(put(&t, &url, b"x".to_vec()).await.status(), 202);
+    let items = t.inbox(&a).await;
+    assert!(items[0]["body"].get("text").is_none());
+    assert_eq!(items[0]["body"]["file"]["name"], "file");
+    assert_eq!(items[0]["body"]["file"]["content_type"], "");
+}
+
+#[tokio::test]
+async fn old_path_and_plain_webhooks_do_not_mix() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (id, url) = make_inbox(&t, &a, "permanent").await;
+    let old = url.replace("/inbox/", "/webhook/");
+    let r = put(&t, &old, b"x".to_vec()).await;
+    assert_eq!(r.status(), 404);
+    let unknown = t
+        .http
+        .post(format!("{}/webhook/wh_nope?token=whk_x", t.base))
+        .body("x")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown.status(), 404);
+    assert_eq!(
+        r.json::<Value>().await.unwrap(),
+        unknown.json::<Value>().await.unwrap()
+    );
+    let (_, plain) = make_plain(&t, &a).await;
+    let r = put(&t, &plain.replace("/webhook/", "/inbox/"), b"x".to_vec()).await;
+    assert_eq!(r.status(), 404);
+    assert_eq!(
+        count(
+            &t,
+            &format!("SELECT COUNT(*) FROM messages WHERE from_addr='webhook:{id}'")
+        ),
+        0
+    );
+}
+
+#[tokio::test]
+async fn wrong_token_is_401_and_stores_nothing() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    let bad = url.split("token=").next().unwrap().to_string() + "token=whk_wrong";
+    assert_eq!(put(&t, &bad, b"x".to_vec()).await.status(), 401);
+    nothing_stored(&t);
+}
+
+#[tokio::test]
+async fn a_file_over_25_mb_is_refused_with_and_without_content_length() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (_, url) = make_inbox(&t, &a, "once").await;
+    let big = vec![b'a'; 25 * 1024 * 1024 + 1];
+    assert_eq!(put(&t, &url, big.clone()).await.status(), 413);
+    // chunked: no Content-Length
+    let chunks: Vec<Result<Vec<u8>, std::io::Error>> =
+        big.chunks(1024 * 1024).map(|c| Ok(c.to_vec())).collect();
+    let r = t
+        .http
+        .post(&url)
+        .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
+            chunks,
+        )))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 413);
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v["message"], "A file can be at most 25 MB.");
+    nothing_stored(&t);
+    // a refused call did not use up the once webhook
+    assert_eq!(put(&t, &url, b"ok".to_vec()).await.status(), 202);
+}
+
+#[tokio::test]
+async fn an_empty_body_is_422() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    let r = put(&t, &url, vec![]).await;
+    assert_eq!(r.status(), 422);
+    assert_eq!(
+        r.json::<Value>().await.unwrap()["message"],
+        "Send the file as the body."
+    );
+    nothing_stored(&t);
+}
+
+#[tokio::test]
+async fn the_daily_call_cap_is_429_with_retry_after_and_stores_nothing_more() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    t.app.webhook_inbox_calls_per_day.store(2, Relaxed);
+    let (id, url) = make_inbox(&t, &a, "permanent").await;
+    assert_eq!(put(&t, &url, b"1".to_vec()).await.status(), 202);
+    assert_eq!(put(&t, &url, b"2".to_vec()).await.status(), 202);
+    let r = put(&t, &url, b"3".to_vec()).await;
+    assert_eq!(r.status(), 429);
+    let retry: i64 = r.headers()["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=DAY).contains(&retry), "{retry}");
+    assert_eq!(r.json::<Value>().await.unwrap()["error"], "rate_limited");
+    let n = count(
+        &t,
+        &format!("SELECT COUNT(*) FROM messages WHERE from_addr='webhook:{id}'"),
+    );
+    assert_eq!(n, 2);
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM blobs"), 2);
+    // another Inbox address has its own count
+    let (_, url2) = make_inbox(&t, &a, "permanent").await;
+    assert_eq!(put(&t, &url2, b"1".to_vec()).await.status(), 202);
+}
+
+#[tokio::test]
+async fn the_daily_byte_cap_is_429_and_a_refused_call_uses_no_bytes() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    t.app.webhook_inbox_bytes_per_day.store(100, Relaxed);
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    let r = put(&t, &url, vec![b'a'; 101]).await;
+    assert_eq!(r.status(), 429);
+    assert!(r.headers().contains_key("retry-after"));
+    nothing_stored(&t);
+    assert_eq!(put(&t, &url, vec![b'a'; 60]).await.status(), 202);
+    assert_eq!(put(&t, &url, vec![b'a'; 41]).await.status(), 429);
+    assert_eq!(put(&t, &url, vec![b'a'; 40]).await.status(), 202);
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM blobs"), 2);
+}
+
+#[tokio::test]
+async fn concurrent_calls_cannot_both_pass_the_cap() {
+    let t = start().await;
+    t.app.webhook_inbox_calls_per_day.store(3, Relaxed);
+    let now = orch_relay::util::now();
+    let mut hs = vec![];
+    for _ in 0..16 {
+        let app = t.app.clone();
+        hs.push(std::thread::spawn(move || {
+            app.webhook_admit_inbox("wh_x", 1, now).is_ok()
+        }));
+    }
+    let ok = hs
+        .into_iter()
+        .filter(|_| true)
+        .map(|h| h.join().unwrap())
+        .filter(|x| *x)
+        .count();
+    assert_eq!(ok, 3);
+}
+
+#[tokio::test]
+async fn a_once_inbox_webhook_takes_one_file_then_410() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (_, url) = make_inbox(&t, &a, "once").await;
+    assert_eq!(put(&t, &url, b"one".to_vec()).await.status(), 202);
+    assert_eq!(put(&t, &url, b"two".to_vec()).await.status(), 410);
+    assert_eq!(t.inbox(&a).await.len(), 1);
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM blobs"), 1);
+}
+
+#[tokio::test]
+async fn file_names_are_cleaned() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    let long = "x".repeat(300);
+    let cases = [
+        ("..%2F..%2Fetc%2Fpasswd", "etcpasswd"),
+        ("..%5C..%5Cwin.ini", "win.ini"),
+        ("a%0Ab%0D.txt", "ab.txt"),
+        ("%E2%80%AEgpj.exe", "gpj.exe"),
+        ("%20%20.hidden%20", "hidden"),
+        ("..", "file"),
+        ("", "file"),
+        (long.as_str(), &long[..200]),
+    ];
+    for (raw, want) in cases {
+        assert_eq!(
+            put(&t, &format!("{url}&name={raw}"), b"x".to_vec())
+                .await
+                .status(),
+            202
+        );
+        let items = t.inbox(&a).await;
+        let last = items.last().unwrap();
+        assert_eq!(last["body"]["file"]["name"], want, "{raw}");
+    }
+}
+
+#[tokio::test]
+async fn text_is_cut_and_cleaned() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    let words = "w".repeat(2500);
+    put(
+        &t,
+        &format!("{url}&text=a%00b%1Bc%0Ad{words}"),
+        b"x".to_vec(),
+    )
+    .await;
+    let items = t.inbox(&a).await;
+    let text = items[0]["body"]["text"].as_str().unwrap();
+    assert!(text.starts_with("abc\nd"));
+    assert_eq!(text.chars().count(), 2000);
+}
+
+#[tokio::test]
+async fn inbox_with_verify_or_a_non_bool_is_refused_at_create() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (s, v) = t
+        .call(
+            &a,
+            "POST",
+            "/v1/webhooks",
+            Some(json!({"mode": "permanent", "inbox": true, "verify": "github"})),
+        )
+        .await;
+    assert_eq!(s, 422);
+    assert_eq!(v["message"], "An Inbox address takes no verify.");
+    for bad in [json!("yes"), json!(1)] {
+        let (s, _) = t
+            .call(
+                &a,
+                "POST",
+                "/v1/webhooks",
+                Some(json!({"mode": "permanent", "inbox": bad})),
+            )
+            .await;
+        assert_eq!(s, 422);
+    }
+    let (_, l) = t.call(&a, "GET", "/v1/webhooks", None).await;
+    assert!(l["items"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn purge_keeps_the_blob_while_the_message_is_there_and_removes_both_after() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    assert_eq!(put(&t, &url, b"keep me".to_vec()).await.status(), 202);
+    let blob = t.inbox(&a).await[0]["body"]["file"]["blob_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    {
+        let c = t.app.db.lock().unwrap();
+        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now() + 89 * DAY).unwrap();
+    }
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM webhook_blobs"), 1);
+    assert_eq!(fetch(&t, &a, &blob).await.status(), 200);
+    {
+        let c = t.app.db.lock().unwrap();
+        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now() + 91 * DAY).unwrap();
+    }
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM webhook_blobs"), 0);
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM blobs"), 0);
+    assert!(!t.app.blob_path(&blob).exists());
+}

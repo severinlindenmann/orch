@@ -20,9 +20,14 @@ const MAX_PAYLOAD: usize = 1024 * 1024;
 pub fn init(c: &rusqlite::Connection) -> rusqlite::Result<()> {
     let _ = c.execute("ALTER TABLE webhooks ADD COLUMN verify TEXT", []);
     let _ = c.execute("ALTER TABLE webhooks ADD COLUMN secret BLOB", []);
+    let _ = c.execute(
+        "ALTER TABLE webhooks ADD COLUMN inbox INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS webhook_seen(webhook TEXT NOT NULL, mark TEXT NOT NULL, at INTEGER NOT NULL,
-            PRIMARY KEY(webhook, mark));",
+            PRIMARY KEY(webhook, mark));
+         CREATE TABLE IF NOT EXISTS webhook_blobs(blob_id TEXT NOT NULL, msg_id TEXT NOT NULL, PRIMARY KEY(blob_id, msg_id));",
     )
 }
 
@@ -57,6 +62,14 @@ pub async fn create(
             _ => return Err(invalid("`verify` must be github or stripe.")),
         },
     };
+    let inbox = match v.get("inbox") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(invalid("`inbox` must be true or false.")),
+    };
+    if inbox && verify.is_some() {
+        return Err(invalid("An Inbox address takes no verify."));
+    }
     let given = match v.get("secret") {
         None | Some(Value::Null) => None,
         Some(x) => {
@@ -88,11 +101,15 @@ pub async fn create(
         .as_ref()
         .map(|s| crate::crypto::seal(&app.key, &format!("webhook-secret:{id}"), s.as_bytes()));
     c.execute(
-        "INSERT INTO webhooks(id,workspace,mode,ticket,token_hash,created_at,verify,secret) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-        params![id, me, mode, ticket, token_hash(&token), now(), verify, sealed],
+        "INSERT INTO webhooks(id,workspace,mode,ticket,token_hash,created_at,verify,secret,inbox) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![id, me, mode, ticket, token_hash(&token), now(), verify, sealed, inbox],
     )?;
-    let url = format!("{}/webhook/{id}?token={token}", app.cfg.public_url);
+    let kind = if inbox { "inbox" } else { "webhook" };
+    let url = format!("{}/{kind}/{id}?token={token}", app.cfg.public_url);
     let mut out = json!({"id": id, "url": url});
+    if inbox {
+        out["inbox"] = true.into();
+    }
     if let Some(k) = &verify {
         out["verify"] = k.as_str().into();
     }
@@ -106,14 +123,15 @@ pub fn row_json(r: &rusqlite::Row, with_ws: bool) -> rusqlite::Result<Value> {
     let last: Option<i64> = r.get(5)?;
     let mut o = json!({"id": r.get::<_, String>(0)?, "mode": r.get::<_, String>(2)?,
         "ticket": r.get::<_, Option<String>>(3)?, "created_at": fmt_time(r.get(4)?),
-        "last_call_at": last.map(fmt_time), "verify": r.get::<_, Option<String>>(6)?});
+        "last_call_at": last.map(fmt_time), "verify": r.get::<_, Option<String>>(6)?,
+        "inbox": r.get::<_, i64>(7)? != 0});
     if with_ws {
         o["workspace"] = r.get::<_, String>(1)?.into();
     }
     Ok(o)
 }
 
-pub const COLS: &str = "id,workspace,mode,ticket,created_at,last_call_at,verify";
+pub const COLS: &str = "id,workspace,mode,ticket,created_at,last_call_at,verify,inbox";
 
 pub async fn list(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     let c = app.db.lock().unwrap();
@@ -154,11 +172,19 @@ pub async fn call(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let (err, secs) = match deliver(app, method, id, q, headers, body) {
-        Ok(Ok(s)) => return s.into_response(),
-        Err(e) => return e.into_response(),
-        Ok(Err(WebhookLimit::Calls(s))) => (webhook_limited(false), s),
-        Ok(Err(WebhookLimit::Bytes(s))) => (webhook_limited(true), s),
+    match deliver(app, method, id, q, headers, body) {
+        Ok(Ok(s)) => s.into_response(),
+        Err(e) => e.into_response(),
+        Ok(Err(limit)) => limited(limit),
+    }
+}
+
+/// 429 with `Retry-After` for a refused call.
+fn limited(limit: WebhookLimit) -> Response {
+    let (err, secs) = match limit {
+        WebhookLimit::Calls(s) => (webhook_limited(false), s),
+        WebhookLimit::CallsToday(s) => (webhook_inbox_calls_limited(), s),
+        WebhookLimit::Bytes(s) => (webhook_limited(true), s),
     };
     let mut r = err.into_response();
     r.headers_mut().insert(header::RETRY_AFTER, secs.into());
@@ -205,7 +231,7 @@ fn deliver(
     );
     let row: Option<Row> = c
         .query_row(
-            "SELECT workspace,mode,ticket,token_hash,verify,secret FROM webhooks WHERE id=?1",
+            "SELECT workspace,mode,ticket,token_hash,verify,secret FROM webhooks WHERE id=?1 AND inbox=0",
             [&id],
             |r| {
                 Ok((
@@ -295,4 +321,165 @@ fn deliver(
     drop(c);
     app.notify.notify_waiters();
     Ok(Ok(StatusCode::ACCEPTED))
+}
+
+/// The biggest file one Inbox call takes (25 MB).
+pub const MAX_INBOX_FILE: usize = 25 * 1024 * 1024;
+
+/// A file name from the outside, made safe: no control, bidi or zero-width characters, no `/`, `\\`, no leading
+/// dots, at most 200 characters; `file` when nothing is left.
+pub fn clean_file_name(raw: &str) -> String {
+    let bad = |c: char| {
+        c.is_control()
+            || matches!(c, '/' | '\\')
+            || matches!(c as u32,
+                0x061C | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x2069 | 0xFEFF)
+    };
+    let kept: String = raw.chars().filter(|c| !bad(*c)).collect();
+    let kept = kept.trim().trim_start_matches('.').trim();
+    let cut: String = kept.chars().take(200).collect();
+    let cut = cut.trim_end();
+    if cut.is_empty() {
+        "file".into()
+    } else {
+        cut.into()
+    }
+}
+
+/// Words sent with a file: control characters other than newline dropped, at most 2000 characters.
+fn clean_text(raw: &str) -> Option<String> {
+    let t: String = raw
+        .chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .take(2000)
+        .collect();
+    (!t.trim().is_empty()).then_some(t)
+}
+
+/// POST/PUT /inbox/<id>?token=whk_...&name=...&text=... : the body is ONE file for the workspace's Inbox.
+pub async fn inbox_call(
+    State(app): State<AppState>,
+    Path(id): Path<String>,
+    Query(mut q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    body: axum::body::Body,
+) -> Response {
+    let token = q.remove("token").unwrap_or_default();
+    match inbox_deliver(app, id, token, q, headers, body).await {
+        Ok(Ok(v)) => (StatusCode::ACCEPTED, Json(v)).into_response(),
+        Ok(Err(limit)) => limited(limit),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn inbox_deliver(
+    app: AppState,
+    id: String,
+    token: String,
+    q: HashMap<String, String>,
+    headers: HeaderMap,
+    body: axum::body::Body,
+) -> Res<Result<Value, WebhookLimit>> {
+    // (a) to (c): nothing is read or stored before these
+    let (ws, mode, ticket) = {
+        let c = app.db.lock().unwrap();
+        let row: Option<(String, String, Option<String>, String, bool)> = c
+            .query_row(
+                "SELECT workspace,mode,ticket,token_hash,used=1 FROM webhooks WHERE id=?1 AND inbox=1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()?;
+        let Some((ws, mode, ticket, hash, used)) = row else {
+            return Err(not_found("No such webhook."));
+        };
+        if !ct_eq(&hash, &token_hash(&token)) {
+            return Err(unauthorized());
+        }
+        if mode != "permanent" && used {
+            return Err(gone("This webhook was already used."));
+        }
+        (ws, mode, ticket)
+    };
+    let too_big = "A file can be at most 25 MB.";
+    // (d)
+    if let Some(n) = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        if n > MAX_INBOX_FILE {
+            return Err(too_large(too_big));
+        }
+    }
+    // (e) and (f): the same upload slots as a workspace upload
+    let _share = crate::api::take_share(&app, &ws)?;
+    let (mut buf, sha) = crate::api::read_capped(&app, body, MAX_INBOX_FILE, too_big).await?;
+    if buf.is_empty() {
+        return Err(invalid("Send the file as the body."));
+    }
+    let size = buf.len();
+    // (g) counted after the body is read and before anything is stored
+    if let Err(limit) = app.webhook_admit_inbox(&id, size as u64, now()) {
+        return Ok(Err(limit));
+    }
+    let name = clean_file_name(q.get("name").map(String::as_str).unwrap_or(""));
+    let content_type: String = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(100)
+        .collect();
+    let blob_id = rand_id("b_", 16);
+    let mut wh_body = json!({"webhook_id": id, "inbox": true, "verified": false,
+        "file": {"blob_id": blob_id, "name": name, "size": size, "sha256": sha, "content_type": content_type}});
+    if let Some(t) = q.get("text").and_then(|t| clean_text(t)) {
+        wh_body["text"] = t.into();
+    }
+    crate::crypto::seal_in_place(&app.key, &blob_id, &mut buf);
+    crate::api::store_blob(&app.blob_path(&blob_id), &buf)
+        .await
+        .map_err(internal)?;
+    drop(buf);
+    let stored: Res<()> = (|| {
+        let mut c = app.db.lock().unwrap();
+        let tx = c.transaction()?;
+        let n = tx.execute(
+            "UPDATE webhooks SET last_call_at=?2, used=1 WHERE id=?1 AND (mode='permanent' OR used=0)",
+            params![id, now()],
+        )?;
+        if n == 0 {
+            return Err(gone("This webhook was already used."));
+        }
+        tx.execute(
+            "INSERT INTO blobs(id,uploader,size,sha256,created_at) VALUES(?1,?2,?3,?4,?5)",
+            params![blob_id, format!("webhook:{id}"), size as i64, sha, now()],
+        )?;
+        let m = store::system_message(
+            &tx,
+            &app.key,
+            &format!("webhook:{id}"),
+            &ws,
+            "webhook",
+            ticket.as_deref(),
+            None,
+            wh_body,
+        )?;
+        tx.execute(
+            "INSERT INTO webhook_blobs(blob_id,msg_id) VALUES(?1,?2)",
+            params![blob_id, m["id"].as_str().unwrap_or("")],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })();
+    let _ = mode;
+    if let Err(e) = stored {
+        // no row, no file
+        let _ = tokio::fs::remove_file(app.blob_path(&blob_id)).await;
+        return Err(e);
+    }
+    app.notify.notify_waiters();
+    Ok(Ok(json!({"ok": true, "size": size, "sha256": sha})))
 }
