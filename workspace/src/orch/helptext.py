@@ -169,10 +169,12 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "manager stop": ("orch manager stop",),
     "manager status": ("orch manager status",),
     "session": ("orch session new chat", "orch session list"),
-    "session new": ("orch session new chat", "orch session new terminal"),
+    "session new": ("orch session new chat", "orch session new terminal --another"),
     "session list": ("orch session list",),
     "session stop": ("orch session stop chat",),
-    "session end": ("orch session end chat",),
+    "session end": ("orch session end chat", "orch session end terminal 2"),
+    "session bind": ("orch session bind DM1-12 --session empty 2", "orch session bind DM1-12"),
+    "session unbind": ("orch session unbind empty 2",),
     # helpers' run, settings and tools: shown once they are listed (ORCH-1877)
     "run": (f"orch run start {K}", f"orch run status {K}"),
     "run start": (f"orch run start {K}", f'orch run start {K} --text "Start with the test"'),
@@ -263,6 +265,8 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
         "orch relay send Design --file report.pdf",
     ),
     "relay topic": ('orch relay topic --from m_ab12 "Plan the launch"',),
+    "relay move": (f"orch relay move m_ab12 --ticket {K}",),
+    "relay link": (f"orch relay link m_cd34 --ticket {K}",),
     "relay delegate": (
         f'orch relay delegate Design "Draw the logo" --ticket {K} --dry-run',
         f'orch relay delegate Design "Draw the logo" --ticket {K}',
@@ -303,6 +307,16 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     ),
     "relay webhook list": ("orch relay webhook list",),
     "relay webhook delete": ("orch relay webhook delete h_ab12",),
+    # ORCH-4001/4002: the Inbox (people use the Inbox page; these are the backup)
+    "inbox": ("orch inbox list", 'orch inbox drop notes.pdf --text "For the offer"'),
+    "inbox list": ("orch inbox list", "orch inbox list --bin"),
+    "inbox drop": ('orch inbox drop notes.pdf --text "For the offer"',),
+    "inbox put": (f"orch inbox put m_ab12 m_cd34 {K}",),
+    "inbox new": ('orch inbox new m_ab12 --title "Plan the visit"',),
+    "inbox delete": ("orch inbox delete m_ab12",),
+    "inbox restore": ("orch inbox restore m_ab12",),
+    "inbox back": ("orch inbox back m_ab12",),
+    "inbox sort": ("orch inbox sort workspace on --sure 80", "orch inbox sort workspace off"),
 }
 
 # The next step for commands whose printed `Next:` line reads a ticket or the run's result.
@@ -314,6 +328,8 @@ NEXT = {
     "ticket artifacts-dir": "save the files there, then: orch check done <ticket> <task> --file <file>",
     "publish new": "orch publish app <folder>",
     "relay topic": "orch ticket show <ticket>  (the ticket it made)",
+    "relay move": "orch run status <ticket>  (its helper gets the message)",
+    "relay link": "orch ticket show <ticket>  (their answers land there)",
     "publish invite": "open the folder in your helper; it is connected to publish.",
     "relay invite": "open the folder in your helper; it is connected to the relay.",
     "addon check": "fix what it lists, then: orch addon add <name>",
@@ -321,7 +337,10 @@ NEXT = {
     "ticket status": "orch ticket list",
     "ticket show": 'orch check add <ticket> "<step>"  (one task per step)',
     "ticket tree": "orch ticket show <ticket>",
-    "check done": 'orch ticket summary <ticket> "<where things stand>"  (when every task is done)',
+    "check done": (
+        'orch ticket summary <ticket> "<where things stand>"  '
+        "(at most 200 characters, when every task is done)"
+    ),
     "github expert": "orch ticket list",
     "github release": "orch review list  (what still waits for the owner)",
     "ref wait": "orch ticket show <ticket>",
@@ -390,6 +409,7 @@ def _hide_off_addons(p: argparse.ArgumentParser, off: set[str]) -> None:
 def apply(parser: argparse.ArgumentParser, on: frozenset[str] | set[str] = frozenset()) -> None:
     """Give every help screen its examples and next step; hide what names a built-in add-on that is off."""
     off = {a for a in addons.CORE_ADDONS if a not in on}
+    from orch import limits  # it reads tickets; loaded only when help is built
 
     def walk(p: argparse.ArgumentParser, path: str) -> None:
         if path.split(" ")[0] not in addons.CORE_ADDONS:
@@ -398,6 +418,8 @@ def apply(parser: argparse.ArgumentParser, on: frozenset[str] | set[str] = froze
         if sp is not None and sp.metavar is None:
             sp.metavar = "<command>"
         notes = [p.epilog] if p.epilog else []
+        if lim := limits.block(path):  # ORCH-3557: the limits a refusal names, before they are hit
+            notes.append(lim)
         ex = examples(path, p) if path else ()
         if ex:
             notes.append("Examples:\n" + "\n".join(f"  {e}" for e in ex))

@@ -1190,29 +1190,50 @@ def _session_kind(t: dict) -> str | None:
     return t["session"] if t.get("session") in ("empty", "terminal") else None
 
 
+def _session_number(t: dict) -> int:
+    n = t.get("number")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n >= 1 else 1
+
+
 def load_sessions(root: Path) -> list[dict]:
-    """[{id, kind, title, closed}]: every session without a ticket this workspace made (read from the ticket
-    files, no orch call). Whether a helper's is on comes from its run; the plain terminal is open until closed."""
-    found: dict[str, dict] = {}
+    """[{id, kind, number, title, closed, bound?}]: every session without a ticket this workspace made (read from
+    the ticket files, no orch call), several empty helpers and plain terminals by number (ORCH-3976). Whether a
+    helper's is on comes from its run; the plain terminal is open until closed. bound: {id, key, title} of the
+    ticket an open one is bound to (core sessions.bound)."""
+    found: dict[tuple[str, int], dict] = {}
     for f in _hidden_files(root):
         t = _load(f)
         if not (isinstance(t, dict) and isinstance(t.get("id"), str) and t["id"] == f.stem):
             continue
         kind = _session_kind(t)
-        if kind and kind not in found:
-            found[kind] = {
+        num = _session_number(t) if kind in ("empty", "terminal") else 1
+        if kind and (kind, num) not in found:
+            row = {
                 "id": t["id"],
                 "kind": kind,
-                "title": SESSION_TITLES[kind],
+                "number": num,
+                "title": SESSION_TITLES[kind] + (f" {num}" if num > 1 else ""),
                 "closed": bool(t.get("closed_at")),
             }
             if kind == "empty":
-                found[kind]["model"] = _next_model(t)
+                row["model"] = _next_model(t)
             if kind == "terminal" and not t.get("closed_at") and _signin_shown(root, t["id"]):
-                found[kind].update(
-                    title="Sign-in", signin=True
-                )  # a sign-in card's window in front (ORCH-865)
-    return [found[k] for k in SESSION_TITLES if k in found]
+                row.update(title="Sign-in", signin=True)  # a sign-in card's window in front (ORCH-865)
+            if isinstance(t.get("bound_to"), str) and (b := _bound(root, t["id"])):
+                row["bound"] = b
+            found[(kind, num)] = row
+    order = list(SESSION_TITLES)
+    return [found[k] for k in sorted(found, key=lambda k: (order.index(k[0]), k[1]))]
+
+
+def _bound(root: Path, tid: str) -> dict | None:
+    """The ticket this session is bound to (core sessions.bound, ORCH-3976); None without the core."""
+    try:
+        from orch import sessions as core_sessions
+
+        return core_sessions.bound(root, tid)
+    except Exception:  # noqa: BLE001 - an older core: no binding
+        return None
 
 
 def _signin_shown(root: Path, tid: str) -> bool:
@@ -1266,8 +1287,8 @@ def _next_model(t: dict) -> str | None:
 
 
 def shape_sessions(sessions: list[dict], runs: dict) -> list[dict]:
-    """[{id, kind, title, open, model?}] for the bar and the wall: a helper is open while its session runs; the
-    Empty helper says the model it starts on."""
+    """[{id, kind, number, title, open, model?, bound?}] for the bar and the wall: a helper is open while its
+    session runs; the Empty helper says the model it starts on; bound: the ticket it works on (ORCH-3976)."""
     out = []
     for s in sessions:
         on = (runs.get(s["id"]) or {}).get("running") is True
@@ -1275,9 +1296,11 @@ def shape_sessions(sessions: list[dict], runs: dict) -> list[dict]:
             {
                 "id": s["id"],
                 "kind": s["kind"],
+                "number": s.get("number", 1),
                 "title": s["title"],
                 "open": not s["closed"] if s["kind"] == "terminal" else on,
                 **({"signin": True} if s.get("signin") else {}),
+                **({"bound": s["bound"]} if s.get("bound") else {}),
                 **({"model": s["model"]} if s.get("model") else {}),
             }
         )
@@ -1303,6 +1326,23 @@ def load_ticket_chats(root: Path, orch_bin: str | None) -> list | None:
 def load_chat_days(root: Path, orch_bin: str | None) -> list | None:
     d = run_orch(orch_bin, ["chat", "days", "--json"], root)
     return d if isinstance(d, list) else None
+
+
+def _inbox_waiting(root: Path) -> int:
+    try:
+        from orch import inbox_drop
+    except ImportError:
+        return 0
+    return inbox_drop.waiting_count(root)
+
+
+def load_inbox(root: Path, orch_bin: str | None, view: str = "waiting") -> dict | None:
+    """ORCH-4001: the Inbox (`orch inbox list --json`), one view: waiting, put, bin or all."""
+    flag = {"waiting": [], "put": ["--put"], "bin": ["--bin"], "all": ["--all"]}.get(view)
+    if flag is None:
+        return None
+    d = run_orch(orch_bin, ["inbox", "list", *flag, "--json"], root)
+    return d if isinstance(d, dict) else None
 
 
 def load_chat_day(root: Path, orch_bin: str | None, day: str) -> dict | None:
@@ -2412,6 +2452,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "chat": chat,
         # Chats page (team chat step 1): tickets with chat lines or an open question, newest first, unread counts
         "ticket_chats": ticket_chats,
+        # ORCH-4002: the number beside Inbox in the menu (live page only; a shared copy has no Inbox)
+        "inbox": {"waiting": _inbox_waiting(root)} if with_settings else None,
         "needs": needs if isinstance(needs, list) else [],
         "parked": f_parked.result() if f_parked else [],  # ORCH-2431: live page only
         "paused": load_paused(root) if with_settings else None,  # W-043: live page only

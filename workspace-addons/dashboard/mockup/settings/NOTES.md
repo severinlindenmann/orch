@@ -406,3 +406,8 @@ the page is new work, not a move, and was not built here.
 - Words settled for Login 2-4 (owner plan, ORCH-3027): a person's right is "works here" or "manages people"
   (invite: "Work here" / "Work here and manage people"); an invite link works once for 24 hours; the first-person
   setup link and a recovery link work once for 10 minutes.
+
+## Inbox (ORCH-4002)
+
+- `settings-inbox.html`: Settings > Inbox, one switch and level per source, locked until 30 decisions, with the
+  accepted count. Made from the running dashboard on sample data.

@@ -150,6 +150,11 @@ def run(args) -> int:
     raise Refused(f"Unknown command {cmd}.")
 
 
+# ORCH-3557: the limit the refusal names, shown before it is hit (the skill says the same; a test keeps them in step)
+LIMIT_LINE = f"A lesson is one plain line of at most {store.MAX_TEXT} characters, with no < or >."
+LIMITS = f"Limits:\n  - {LIMIT_LINE}"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="orch lessons")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
@@ -160,14 +165,14 @@ def main(argv=None) -> int:
         s.add_argument("--json", action="store_true")
         return s
 
-    s = p("add")
-    s.add_argument("text")
+    s = p("add", epilog=LIMITS, formatter_class=argparse.RawDescriptionHelpFormatter)
+    s.add_argument("text", help="the lesson: one plain line")
     s.add_argument("--ticket")
     s.add_argument("--by")
     p("list")
-    s = p("edit")
+    s = p("edit", epilog=LIMITS, formatter_class=argparse.RawDescriptionHelpFormatter)
     s.add_argument("id")
-    s.add_argument("text")
+    s.add_argument("text", help="the new text: one plain line")
     s.add_argument("--by")
     s = p("rm")
     s.add_argument("id")

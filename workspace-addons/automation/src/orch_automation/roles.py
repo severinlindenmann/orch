@@ -114,8 +114,13 @@ def begin(root: Path, tid: str, at: str | None = None, limit: int | None = None)
 
 
 def current(root: Path, tid: str) -> int | None:
-    cur = (load_state(root).get(tid) or {}).get("current_run") or {}
-    return cur.get("run") if isinstance(cur.get("run"), int) else None
+    """The run going on now; when its start was not stored (ORCH-3555), the newest run there is, else None."""
+    st = load_state(root).get(tid) or {}
+    cur = st.get("current_run") or {}
+    if isinstance(cur.get("run"), int):
+        return cur["run"]
+    n = max([x["run"] for x in run_lines(root, tid)] + [int(st.get("run_count") or 0)])
+    return n if n >= 1 else None
 
 
 def number_for(root: Path, tid: str, at: str) -> int | None:
@@ -384,9 +389,11 @@ def prompt(tid: str, n: int) -> str:
     return (
         f' This is run {n}. First read the newest history lines that start with "For the next run:" (the'
         " person's notes). When you finish, write its result once:"
-        f' orch automation result {tid} "<what it found, one line>" --outcome ok|problems|not-finished|failed'
+        f' orch automation result {tid} "<what it found, one line>" --run {n}'
+        " --outcome ok|problems|not-finished|failed"
         ' (add --checked "<line>" per thing checked and --file <name> per file it made).'
-        f' Every problem it found: orch automation finding {tid} "<short title>" (it makes or reuses the ticket).'
+        f' Every problem it found: orch automation finding {tid} "<short title>" --run {n}'
+        " (it makes or reuses the ticket)."
     )
 
 

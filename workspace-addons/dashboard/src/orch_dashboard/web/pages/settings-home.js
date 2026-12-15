@@ -19,8 +19,8 @@ const SH_GROUPS = [
   ['computer', 'This computer', 'What runs here and how much.'],
 ];
 // The tabs of Settings, in order (draft C's left column): home is the Add-ons tab. The add-on with the phone panel
-// gets its own tab after People (settings.js adds it); Sign-in is left out of a saved snapshot.
-const SH_TABS = ['home', 'rules', 'agent', 'copies', 'people', 'signin', 'problems', 'general', 'about'];
+// gets its own tab after People (settings.js adds it); Sign-in and Inbox are left out of a saved snapshot.
+const SH_TABS = ['home', 'rules', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'];
 // The pages of Settings: [address, name, line]
 const SH_PAGES = {
   agent:['Your helper', 'Which program does the work and what it needs.'],
@@ -32,6 +32,7 @@ const SH_PAGES = {
   general:['This workspace', 'Name, description, tags, icon and folder.'],
   about:['About & updates', 'Version, updates, tools.'],
   addons:['Add-ons', 'Every add-on, its switch and Add add-ons.'],
+  inbox:['Inbox', 'One switch and level per source.'],
 };
 const SH_EXPLAIN = 'Off: it is added but does nothing until you turn it on. Not added: it is not here yet; Add brings it. Remove takes an add-on away again; your tickets stay.';
 const SH_FILTERS = [['all', 'All add-ons'], ['on', 'On'], ['off', 'Off'], ['none', 'Not added']];

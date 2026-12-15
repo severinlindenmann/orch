@@ -119,6 +119,18 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: workspace-addons/lessons
         run: uv run pytest -q -n 2
+      - name: "context: install"
+        if: ${{ !cancelled() }}
+        working-directory: workspace-addons/context
+        run: uv sync
+      - name: "context: ruff"
+        if: ${{ !cancelled() }}
+        working-directory: workspace-addons/context
+        run: uv run ruff check . && uv run ruff format --check .
+      - name: "context: tests"
+        if: ${{ !cancelled() }}
+        working-directory: workspace-addons/context
+        run: uv run pytest -q -n 2
       - name: "monitor: install"
         if: ${{ !cancelled() }}
         working-directory: workspace-addons/monitor

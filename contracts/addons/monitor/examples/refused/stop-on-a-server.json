@@ -1,0 +1,1 @@
+{"id": "r_bad00005", "title": "Stop on the relay", "computer": "relay", "watch": {"programs": "node"}, "when": {"metric": "count", "over": 5}, "then": {"do": "stop"}, "_refused": "On other computers a rule watches the computer or its disks"}

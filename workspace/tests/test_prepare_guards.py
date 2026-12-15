@@ -16,6 +16,7 @@ import pytest
 from orch import config, prepare, runs, runs_live, tickets
 from orch.errors import Refused
 from orch.runs import Busy
+from orch.runs_live import resume_after_answer as _real_resume  # the real one (conftest stubs it per test)
 
 
 @pytest.fixture
@@ -404,3 +405,90 @@ def test_a_prepare_run_that_ends_prepared_records_what_it_cost(proj, new_ticket,
     assert prepare._costs(proj) == [0.42]
     runs._prepare_end(proj, tid, "r_1", 1, "agent:fake")  # an error records nothing
     assert prepare._costs(proj) == [0.42]
+
+
+# ---------------------------------------------------------------- ORCH-4155: an answer to Prepare's question
+
+
+@pytest.fixture
+def real_resume(monkeypatch):
+    """The real answer → start path (conftest stubs it); runs.start stays recorded by `starts`."""
+    monkeypatch.setattr(runs_live, "resume_after_answer", _real_resume)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)  # the answer is the person's (the dashboard)
+
+
+def _prepare_asks(proj, run, tid):
+    rec = runs.claim(proj, tid, "human:t", "fake", pid=os.getpid(), prepare=True)
+    code, _, err = run("ask", tid, "Formal tone?", "--option", "yes", "--option", "no", "--by", "agent:fake")
+    assert code == 0, err
+    runs.release(proj, tid, rec["run"])  # the one-step prepare run ends after asking
+    t = tickets.load(proj, tid)
+    assert t["status"] == "open" and any(h["text"] == "Asked q1" for h in t["history"])
+
+
+def test_an_answer_to_prepares_question_lets_prepare_go_on(proj, run, new_ticket, starts, real_resume):
+    """e2e r12 A11: the preparing run asked "Asked q1" (no ", waiting"), the answer woke no helper."""
+    tid = new_ticket("welcome note pls")
+    _prepare_asks(proj, run, tid)
+    code, _, err = run("answer", tid, "q1", "yes", "--via", "dashboard", "--by", "human:t")
+    assert code == 0, err
+    assert starts == [tid]  # the prepare run again (the fixture asserts _prepare): no manual start
+    assert tickets.load(proj, tid)["status"] == "open"  # still Backlog: only a person starts the work
+
+
+def test_an_answer_wakes_prepare_also_when_it_filled_the_ticket_before_asking(
+    proj, run, new_ticket, starts, real_resume
+):
+    """A real helper tidies first, then asks: its run ends Prepared (review of ORCH-4155)."""
+    tid = new_ticket("welcome note pls")
+    rec = runs.claim(proj, tid, "human:t", "fake", pid=os.getpid(), prepare=True)
+    _complete(proj, tid)
+    assert run("ask", tid, "Formal tone?", "--option", "yes", "--option", "no", "--by", "agent:fake")[0] == 0
+    runs.release(proj, tid, rec["run"])
+    runs._prepare_end(proj, tid, rec["run"], 0, "agent:fake")
+    assert tickets.load(proj, tid)["prepare"]["state"] == "prepared"
+    assert runs.start_prepare(proj, tid, "human:t")["skipped"]  # a second Save is still not prepared again
+    assert run("answer", tid, "q1", "yes", "--via", "dashboard", "--by", "human:t")[0] == 0
+    assert starts == [tid]
+
+
+def test_an_answer_to_prepares_question_on_a_busy_machine_goes_on_when_a_helper_is_free(
+    proj, run, new_ticket, starts, real_resume, monkeypatch
+):
+    tid = new_ticket("welcome note pls")
+    rec = runs.claim(proj, tid, "human:t", "fake", pid=os.getpid(), prepare=True)
+    _complete(proj, tid)
+    assert run("ask", tid, "Formal tone?", "--option", "yes", "--option", "no", "--by", "agent:fake")[0] == 0
+    runs.release(proj, tid, rec["run"])
+    runs._prepare_end(proj, tid, rec["run"], 0, "agent:fake")
+    monkeypatch.setattr(runs_live, "_full", lambda root: 3)  # every helper place taken
+    assert run("answer", tid, "q1", "yes", "--via", "dashboard", "--by", "human:t")[0] == 0
+    assert starts == [] and tid in [t for t, _ in runs_live.waiting_line(proj)]
+    monkeypatch.setattr(runs_live, "_full", lambda root: 0)
+    assert runs_live.start_waiting(proj) == [tid] and starts == [tid]
+
+
+def test_an_answer_to_prepares_question_after_a_person_started_it_starts_the_work(
+    proj, run, new_ticket, monkeypatch, real_resume
+):
+    tid = new_ticket("welcome note pls")
+    _prepare_asks(proj, run, tid)
+    tickets.mark_working(proj, tid, "human:t", "Fake")  # the person pressed Start meanwhile
+    work: list[dict] = []
+    monkeypatch.setattr(
+        runs, "start", lambda root, t, by, **kw: work.append({"tid": t, **kw}) or {"run": "r_w"}
+    )
+    code, _, err = run("answer", tid, "q1", "yes", "--via", "dashboard", "--by", "human:t")
+    assert code == 0, err
+    assert work == [{"tid": tid}]  # a normal start, not a prepare run
+
+
+def test_the_needs_list_dates_prepares_question_from_its_ask(proj, run, new_ticket):
+    from orch import needs
+
+    tid = new_ticket("welcome note pls")
+    runs.claim(proj, tid, "human:t", "fake", pid=os.getpid(), prepare=True)
+    assert run("ask", tid, "Formal tone?", "--option", "yes", "--option", "no", "--by", "agent:fake")[0] == 0
+    t = tickets.load(proj, tid)
+    at = next(h["at"] for h in t["history"] if h["text"] == "Asked q1")
+    assert needs._asked_at(proj, t, "q1") == at

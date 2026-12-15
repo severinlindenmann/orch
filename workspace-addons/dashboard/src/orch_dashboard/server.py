@@ -110,7 +110,7 @@ MID_BODY = (
     400 * 1024
 )  # an add-on click: a Save carries its text (at most 160 KB as UTF-8, escaped twice as JSON)
 MID_OPS = ("addon.act", "app.env.set")  # app.env.set: an 8 KB value may double when escaped as JSON
-BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.share")
+BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.share", "inbox.drop")
 _BIG_READS = threading.BoundedSemaphore(1)
 # ORCH-3705: a big body waits at most BIG_WAIT s for the slot and must arrive within BIG_GRACE s plus 16 KB/s
 BIG_WAIT, BIG_GRACE, BIG_MIN_RATE = 30.0, 30.0, 16 * 1024
@@ -787,6 +787,30 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             hdr["Content-Encoding"] = "gzip"
             body = packed
         return self._send(200, body, ctype, hdr, csp=csp)
+
+    def _send_json_tagged(self, body: bytes):
+        """JSON the page reads again and again (ORCH-3977): tagged by its content hash, so an unchanged answer is a 304
+        with no body; gzip-compressed when accepted (its own tag, as _send_static). Never kept without asking."""
+        import gzip
+
+        tag = content_tag(body)
+        packed = (
+            gzip.compress(body, compresslevel=5)
+            if len(body) > GZIP_MIN and _accepts_gzip(self.headers.get("Accept-Encoding"))
+            else None
+        )
+        hdr = {
+            "ETag": f'"{tag}-gz"' if packed is not None else f'"{tag}"',
+            "Cache-Control": "private, no-cache",
+            "Vary": "Accept-Encoding",
+        }
+        asked = {t.strip().removeprefix("W/") for t in (self.headers.get("If-None-Match") or "").split(",")}
+        if hdr["ETag"] in asked:
+            return self._send(304, b"", "application/json", hdr)
+        if packed is not None:
+            hdr["Content-Encoding"] = "gzip"
+            body = packed
+        return self._send(200, body, "application/json", hdr)
 
     def _send(self, code, body: bytes, ctype: str, extra: dict | None = None, csp: str | None = None):
         self._answer_log(code)
@@ -1707,6 +1731,17 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if path == "/api/inbox":  # ORCH-4001: the Inbox grouped by drop (view waiting, put, bin or all)
+            from .data import load_inbox
+
+            view = (parse_qs(query).get("view") or ["waiting"])[0]
+            d = load_inbox(self.root, self.orch_bin, view)
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
+        m = re.fullmatch(r"/api/inbox/file/(m_[a-z0-9]{16})/([^/]{1,200})", path)
+        if m:  # one item's file: pictures inline, everything else only as a download (safe previews)
+            return self._inbox_file(m.group(1), unquote(m.group(2)))
         if path == "/api/chat/days":  # History: the days that have texts, newest first
             d = load_chat_days(self.root, self.orch_bin)
             return self._send(200, json.dumps(d if d is not None else []).encode(), "application/json")
@@ -1732,9 +1767,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                     json.dumps(sessiontalk.turn_text(self.root, m.group(1), turn)).encode(),
                     "application/json",
                 )
-            return self._send(
-                200, json.dumps(sessiontalk.talk(self.root, m.group(1))).encode(), "application/json"
-            )
+            # ORCH-3977: read every few seconds, also while the pane shows the terminal, so an unchanged conversation
+            # answers 304 with no body and a changed one comes gzip-compressed (a slow connection stays usable)
+            return self._send_json_tagged(json.dumps(sessiontalk.talk(self.root, m.group(1))).encode())
         m = re.fullmatch(r"/api/jobs/(t_[a-z0-9]{6,16})", path)
         if m:  # the "!" commands of a stopped helper's chat with their last lines (ORCH-3272), read only
             from orch import localrun
@@ -1902,7 +1937,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|live|soft|addon-add|settings-home|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|live|soft|addon-add|settings-home|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2475,6 +2510,28 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "application/json",
             {"Set-Cookie": cookie_line + tokenlogin.secure_attr(self), "Cache-Control": "no-store"},
         )
+
+    def _inbox_file(self, mid: str, name: str):
+        """ORCH-4001: the Inbox copy of a file, byte for byte. Only a picture orch itself recognised is shown
+        inline; any other file (PDF, office, HTML, text) is a download, sandboxed, never run on the page."""
+        from orch import inbox_drop
+        from orch.errors import Refused
+
+        try:
+            p, inline = inbox_drop.file_info(self.root, mid, name)
+            raw = p.read_bytes()
+        except (Refused, OSError):
+            return self._send(404, b"not found", "text/plain")
+        mime = inbox_drop._mime(raw[:200000], name)
+        inline = inline and mime in inbox_drop.INLINE
+        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "file"
+        hdr = {
+            "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe}"',
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "private, no-store",
+        }
+        return self._send(200, raw, mime if inline else "application/octet-stream", hdr)
 
     def do_POST(self):
         self._trace()

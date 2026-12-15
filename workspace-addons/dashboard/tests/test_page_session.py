@@ -599,6 +599,12 @@ ACT_ARGS = {
     "chat.read": {"ticket": TID},
     "chat.make_ticket": {"id": "m_abcdefghijkl"},
     "chat.move": {"id": "m_abcdefghijkl", "to": "chat"},  # ORCH-3060: Move / Undo in Chat
+    "inbox.put": {"items": ["m_0123456789abcdef"], "ticket": TID},  # ORCH-4001: the Inbox
+    "inbox.new": {"items": ["b_0123456789abcdef"]},
+    "inbox.delete": {"items": ["m_0123456789abcdef"]},
+    "inbox.restore": {"items": ["m_0123456789abcdef"]},
+    "inbox.back": {"items": ["m_0123456789abcdef"]},  # ORCH-4002: the Inbox page and Settings > Inbox
+    "inbox.sort": {"sources": ["phone"], "on": True, "sure": 80},
     "check.set": {"ticket": TID, "check": "c1", "done": True},
     "check.wont_do": {"ticket": TID, "check": "c1"},
     "ticket.model": {"ticket": TID, "model": "opus"},
@@ -616,6 +622,8 @@ ACT_ARGS = {
     "run.stop": {"ticket": TID},
     "run.interrupt": {"ticket": TID},
     "session.end": {"kind": "empty"},
+    "session.bind": {"session": TID, "ticket": "t_bcdefg"},  # ORCH-3976
+    "session.unbind": {"session": TID},
     "run.send": {"ticket": TID, "text": "x"},
     "pull.merge": {"ticket": TID, "url": "https://github.com/acme/app/pull/12", "head": "a" * 40},
     "run.take_back": {"ticket": TID, "id": "p_abcdef12"},

@@ -680,6 +680,12 @@ def test_addon_act_edit_takes_one_line_of_plain_text(act_orch, ws):
         assert post(base, {"op": "addon.act", "args": {**args, "verb": "rm", "value": "x"}})[0] == 400
         assert len(acts(act_orch)) == n
         assert post(base, {"op": "addon.act", "args": {**args, "value": "x" * 200}})[0] == 200
+        # Context's Add to ticket…: the same one plain line (the ticket keys), on a cx_ item
+        link = {"addon": "alpha", "verb": "link", "target": "cx_7k3f9q2m4a", "value": " ALTY-12, ALTY-14 "}
+        assert post(base, {"op": "addon.act", "args": link})[0] == 200
+        assert acts(act_orch)[-1][:4] == ["alpha", "act", "link", "--value=ALTY-12, ALTY-14"]
+        assert acts(act_orch)[-1][-2:] == ["--", "cx_7k3f9q2m4a"]
+        assert post(base, {"op": "addon.act", "args": {**link, "value": "two\nlines"}})[0] == 400
     finally:
         srv.shutdown()
         srv.server_close()
@@ -2505,3 +2511,138 @@ def test_orch_3705_a_big_body_has_a_total_deadline_and_a_bounded_wait(monkeypatc
         assert h._read_body(10) is None  # the slot stays taken: busy, never a wait for hours
     finally:
         server._BIG_READS.release()
+
+
+def test_session_numbers_and_bind_argv_and_refusals():
+    """ORCH-3976: another empty helper or plain terminal, one of several by its id, and binding one to a ticket."""
+    common = ["--by", actions.actor(), "--json"]
+    b = actions.build_argv
+    assert b("session.new", {"kind": "terminal", "another": True}) == [
+        "session", "new", "terminal", "--another", *common,
+    ]  # fmt: skip
+    assert b("session.new", {"kind": "empty", "another": True, "model": "opus", "agent": "codex"}) == [
+        "session", "new", "empty", "--another", "--model", "opus", "--agent", "codex", *common,
+    ]  # fmt: skip
+    assert b("session.new", {"kind": "terminal", "session": "t_abcdef"}) == [
+        "session", "new", "t_abcdef", *common,
+    ]  # fmt: skip
+    assert b("session.end", {"kind": "terminal", "session": "t_abcdef"}) == [
+        "session", "end", "t_abcdef", *common,
+    ]  # fmt: skip
+    assert b("session.bind", {"session": "t_abcdef", "ticket": "t_bcdefg"}) == [
+        "session", "bind", "t_bcdefg", "--session", "t_abcdef", *common,
+    ]  # fmt: skip
+    assert b("session.unbind", {"session": "t_abcdef"}) == ["session", "unbind", "t_abcdef", *common]
+    for op, bad in (
+        ("session.new", {"kind": "chat", "another": True}),
+        ("session.new", {"kind": "terminal", "another": "yes"}),
+        ("session.new", {"kind": "terminal", "another": True, "session": "t_abcdef"}),
+        ("session.new", {"kind": "terminal", "session": "--all"}),
+        ("session.end", {"kind": "terminal", "session": "-rf"}),
+        ("session.bind", {"session": "t_abcdef", "ticket": "--all"}),
+        ("session.bind", {"session": "--x", "ticket": "t_bcdefg"}),
+        ("session.bind", {"session": "t_abcdef"}),
+        ("session.bind", {"session": "t_abcdef", "ticket": "t_bcdefg", "extra": 1}),
+        ("session.unbind", {}),
+    ):
+        with pytest.raises(actions.BadRequest):
+            b(op, bad)
+    assert actions.needs_session("session.bind") and actions.needs_session("session.unbind")
+
+
+def test_inbox_ops_validation():
+    """ORCH-4001: the Inbox page's ops: items are item ids (m_ + 16) or group ids (b_...), the ticket an id;
+    nothing else reaches the command."""
+    items = ["m_0123456789abcdef", "b_0123456789abcdef"]
+    assert actions.OPS["inbox.put"]({"items": items, "ticket": "t_abcdef"}) == (
+        ["inbox", "put"],
+        [],
+        [*items, "t_abcdef"],
+    )
+    assert actions.OPS["inbox.new"]({"items": items, "title": "-Kitchen"}) == (
+        ["inbox", "new"],
+        ["--title=-Kitchen"],
+        items,
+    )
+    assert actions.OPS["inbox.delete"]({"items": items})[2] == items
+    assert actions.OPS["inbox.restore"]({"items": items[:1]})[2] == items[:1]
+    argv = actions.build_argv("inbox.put", {"items": items[:1], "ticket": "t_abcdef"})
+    assert argv[-3:] == ["--", items[0], "t_abcdef"], "the ids after --: never read as flags"
+    for op, args in [
+        ("inbox.put", {"items": ["--help"], "ticket": "t_abcdef"}),
+        ("inbox.put", {"items": items, "ticket": "--all"}),
+        ("inbox.put", {"items": [], "ticket": "t_abcdef"}),
+        ("inbox.put", {"items": items, "ticket": "t_abcdef", "by": "agent:x"}),
+        ("inbox.delete", {"items": ["m_short"]}),
+        ("inbox.delete", {"items": "m_0123456789abcdef"}),
+        ("inbox.restore", {"items": ["b_0123456789abcdef"]}),
+        ("inbox.new", {"items": items, "ticket": "t_abcdef"}),
+    ]:
+        with pytest.raises(actions.BadRequest):
+            actions.OPS[op](args)
+
+
+def test_inbox_back_and_sort_validation():
+    """ORCH-4002: Undo of a put (inbox.back) takes item and group ids; Settings > Inbox (inbox.sort) one or two
+    known sources, on as a real true/false and a level from 50 to 100; nothing else reaches the command."""
+    items = ["m_0123456789abcdef", "b_0123456789abcdef"]
+    assert actions.OPS["inbox.back"]({"items": items}) == (["inbox", "back"], [], items)
+    assert actions.OPS["inbox.sort"]({"sources": ["tool", "workspace"], "on": True, "sure": 70}) == (
+        ["inbox", "sort"],
+        ["--sure=70"],
+        ["tool", "workspace", "on"],
+    )
+    assert actions.OPS["inbox.sort"]({"sources": ["phone"], "on": False})[2] == ["phone", "off"]
+    argv = actions.build_argv("inbox.sort", {"sources": ["phone"], "on": True})
+    assert argv[-3:] == ["--", "phone", "on"]
+    for op, args in [
+        ("inbox.back", {"items": ["--all"]}),
+        ("inbox.sort", {"sources": ["--help"], "on": True}),
+        ("inbox.sort", {"sources": ["call"], "on": True}),
+        ("inbox.sort", {"sources": [], "on": True}),
+        ("inbox.sort", {"sources": ["phone"], "on": "yes"}),
+        ("inbox.sort", {"sources": ["phone"], "on": True, "sure": 30}),
+        ("inbox.sort", {"sources": ["phone"], "on": True, "sure": True}),
+        ("inbox.sort", {"sources": ["phone"], "on": True, "by": "agent:x"}),
+    ]:
+        with pytest.raises(actions.BadRequest):
+            actions.OPS[op](args)
+
+
+def test_inbox_drop_sends_each_file_through_orch_on_stdin(tmp_path, monkeypatch):
+    """ORCH-4001: drag and drop onto the Inbox page: one group, each file as it is (stdin), the words once."""
+    import base64
+
+    calls = []
+
+    class R:
+        returncode = 0
+        stderr = b""
+
+        def __init__(self, out):
+            self.stdout = json.dumps(out).encode()
+
+    def fake(argv, **kw):
+        calls.append((argv, kw.get("input")))
+        return R({"batch": "b_x", "items": [{"id": "m_" + "0" * 16, "new": True}]})
+
+    monkeypatch.setattr(actions, "_run", fake)
+    monkeypatch.setattr(actions, "human_env", lambda root, orch_bin: {})
+    pic = b"\xff\xd8\xff\xe1Exif GPS"
+    code, _, _out = actions.run_op(
+        tmp_path,
+        "/bin/orch",
+        "inbox.drop",
+        {"text": "Kitchen", "files": [{"name": "a.jpg", "data": base64.b64encode(pic).decode()}]},
+        session=True,
+    )
+    assert code == 200 and len(calls) == 2, "the words, then each file"
+    (words, _), (argv, stdin) = calls
+    assert "--text=Kitchen" in words and stdin == pic, "the bytes as they are"
+    assert "--stdin=a.jpg" in argv and not any(a.startswith("--text") for a in argv)
+    groups = {a for c, _ in calls for a in c if a.startswith("--group=b_")}
+    assert len(groups) == 1, "one group for the whole drop"
+    with pytest.raises(actions.BadRequest):
+        actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "", "files": []}, session=True)
+    with pytest.raises(actions.BadRequest):
+        actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "ticket": "t_abcdef"}, session=True)

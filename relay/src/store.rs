@@ -902,6 +902,10 @@ pub fn purge(c: &Connection, data_dir: &Path, at: i64) -> rusqlite::Result<(usiz
         [],
     )?;
     c.execute(
+        "DELETE FROM webhook_blobs WHERE msg_id NOT IN (SELECT id FROM messages)",
+        [],
+    )?;
+    c.execute(
         "DELETE FROM phone_client_ids WHERE msg_id NOT IN (SELECT id FROM messages)",
         [],
     )?;
@@ -934,7 +938,8 @@ pub fn purge(c: &Connection, data_dir: &Path, at: i64) -> rusqlite::Result<(usiz
            AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs)))
            AND id NOT IN (SELECT blob_id FROM problems)
            AND id NOT IN (SELECT blob_id FROM messages WHERE blob_id IS NOT NULL)
-           AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)",
+           AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)
+           AND id NOT IN (SELECT blob_id FROM webhook_blobs)",
     )?;
     let ids: Vec<String> = st
         .query_map([cutoff, at - 86400], |r| r.get(0))?

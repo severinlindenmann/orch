@@ -217,7 +217,11 @@ def look2(e):
         got = json.loads(out.strip().splitlines()[-1])
     finally:
         e.sh(["orch", "stop", "--all"], cwd=e.ws(n))
-    check("Saved" in got["status"] and got["title"].startswith(n), f"saved: {got}")
+    # the tab title is not checked for the workspace name: look.js sets "<workspace> · orch" after Save, but
+    # the dashboard's next redraw (app.js render) sets "<page> · orch" again, so that name lives only until a
+    # redraw (nightly 49454265709 read "Settings · orch"); the new favicon is what Save changes for good
+    saved = got["favicon"].startswith("data:image/svg+xml") and got["title"].endswith(" · orch")
+    check("Saved" in got["status"] and saved, f"saved: {got}")
     show = e.orchj(n, "look", "show")
     check((show["icon"], show["color"], show["set_by"]) == ("wallet", "amber", "human"), f"look show {show}")
     who = e.rapi(n, "GET", "/v1/whoami").json()

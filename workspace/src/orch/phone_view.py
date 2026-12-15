@@ -243,6 +243,30 @@ _ONE_LETTER = re.compile(
     r"[A-Za-z](?=(?:[ \t]*+[-+*/%<>|&^()=;,][ \t]*+\w{0,3}+)*+[ \t\r]*+(?:\n|\Z))(?![\w])"
 )
 _CODE_WORDS = frozenset({"otp", "totp", "code", "passcode", "pincode"})
+# a count after a plural name (`sessions=87%`, `"sessions": 12,`, `| tokens: 4096 |`, ORCH-3556): a plural
+# names how many, and a session id, key or token is never a number of at most six digits. The name is the
+# plural alone or with a count word before it (max_tokens, n_sessions); not secrets or credentials (a
+# password can be digits) and not a kind of key (wifi_keys). The number ends at a blank, the end of the line
+# or what closes a table cell, a list or a JSON field, with at most a closing quote or backtick and a full
+# stop before it; after a `,` `;` `|` `)` `]` `}` only a blank, a quote, another closer or the line end may
+# follow (`12,Zk9f...` stays a value). The scan goes on after it. `session=12`, `pin: 1234`,
+# `sessions=12ab`, `sessions=1234567` stay values.
+_COUNT_NAMES = frozenset({"sessions", "keys", "tokens", "cookies", "sigs"})
+_COUNT_CLOSE = frozenset(",;|)]}\"'`")
+_COUNT_WORDS = frozenset({"max", "min", "n", "num", "total", "active", "open", "used", "count"})
+_COUNT = re.compile(
+    r"(?P<q>[\"']?+)[0-9]{1,6}+(?:\.[0-9]{1,4}+)?+%?+(?P=q)"
+    r"(?=[`\"']?+\.?+(?:\s|\Z|[,;|)\]}](?:[\s`\"',;|)\]}]|\Z)))"
+)
+
+
+def _count_name(name: str) -> bool:
+    """Is a label a plural that names how many (sessions, max_tokens, n-sessions), see _COUNT_NAMES?"""
+    words = re.split(r"[_.\-\s]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name.strip("\"'`")).lower())
+    words = [w for w in words if w]
+    return bool(words) and words[-1] in _COUNT_NAMES and set(words[:-1]) <= _COUNT_WORDS
+
+
 _BLANK = re.compile(r"[ \t\r]*+")
 _SHAPE_REST = 400
 
@@ -274,6 +298,12 @@ def _no_secret_shape(text: str, head) -> int | None:
             return m.end()
     if whole and (m := _ONE_LETTER.match(text, pos, end)) is not None:
         return m.end()
+    if _count_name(head.group(1)) and (m := _COUNT.match(text, pos, end)) is not None:
+        # after `:` the value is the rest of the line: past the count only what closes a field, a cell or a
+        # list may come next (`tokens: 4096 <value>` stays a value; `"sessions": 12, "ok": 1` is a count)
+        rest = text[m.end() : end].lstrip(" \t\r")
+        if not colon or not rest or rest[0] in _COUNT_CLOSE:
+            return m.end()
     return None
 
 
@@ -809,7 +839,8 @@ _SPACED_VALUES = (
 #   file name with a line number or words after it (`token.py: two words`): read as prose (#963, #1874);
 # - a value that is only a printf conversion (`token=%s`), a list of ticket ids after a label that is no
 #   password word (`sessions: ORCH-12, ORCH-13`) or one letter in a line of arithmetic (`key = k;`): never a
-#   secret (_no_secret_shape, ORCH-2710, ORCH-2806);
+#   secret, nor a count of at most six digits after a plural name (`sessions=87%`, `"max_tokens": 4096`)
+#   (_no_secret_shape, ORCH-2710, ORCH-2806, ORCH-3556);
 # - in the value-shape scan (secretscan._judge) plain words after `PASS:` in capitals (a test result) and
 #   after a `pass:` that does not start its line (`One pass: clean up by path`) are read as prose, also when
 #   the first word is a letters-only password (ORCH-2559 closed only the label at the start of a line);
