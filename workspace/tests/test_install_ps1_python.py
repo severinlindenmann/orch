@@ -33,9 +33,9 @@ INSTALL = PS
 
 def test_a_blocked_exe_is_found_and_plain_orch_goes_through_python():
     assert "try { $null = & $orchExe --version 2>&1" in INSTALL and "$exeBlocked = $true" in INSTALL
-    assert '$shim = Join-Path $shimDir "orch.cmd"' in INSTALL
+    assert '$shim = if ($shimDir) { Join-Path $shimDir "orch.cmd" }' in INSTALL
     assert "-I -P -m orch %*" in INSTALL  # no code from the current folder, every argument passed on
-    assert "$orchRun = if ($exeBlocked) { $shim } else { $orchExe }" in INSTALL
+    assert "$orchRun = if ($exeBlocked -and $shim) { $shim } else { $orchExe }" in INSTALL
     assert "& $orchRun update --after-install" in INSTALL and "& $orchExe update" not in INSTALL
     # the shim folder goes first on the person's own Path and in this window, and away once the exe starts
     assert "Set-UserPath $shimDir -Front" in INSTALL and "Set-WindowPath $shimDir -Front" in INSTALL

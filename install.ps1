@@ -110,10 +110,6 @@ function Set-WindowPath([string]$dir, [switch]$Front, [switch]$Remove) {
     if ($Front) { $parts = @($dir) + $parts }
     $env:Path = $parts -join ";"
 }
-# uv's bin folder on the person's own Path (Jessica, 14 Dec: "orch is not recognized"): uv normally adds it; when it
-# did not, add it for this user and for this window.
-Set-UserPath $toolBin
-Set-WindowPath $toolBin
 # A company rule may block orch.exe (Marie-Josee, 14 Dec). orch itself is plain Python (ORCH-2138), so a blocked exe is
 # found here and plain orch is pointed at orch's own Python instead: an orch.cmd in a folder of this user, put ahead
 # of uv's folder on the user's own Path. A .cmd file runs under every execution policy; no admin, nothing else changes.
@@ -121,9 +117,10 @@ Set-WindowPath $toolBin
 $toolPy = Join-Path $toolDir "Scripts\python.exe"
 $exeBlocked = $false
 try { $null = & $orchExe --version 2>&1; if ($LASTEXITCODE -ne 0) { $exeBlocked = $true } } catch { $exeBlocked = $true }
-$shimDir = Join-Path $env:LOCALAPPDATA "orch\bin"
-$shim = Join-Path $shimDir "orch.cmd"
-if ($exeBlocked) {
+# Only Windows has LOCALAPPDATA and blocks an exe; elsewhere (the POSIX test stubs) none of this runs.
+$shimDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "orch\bin" } else { $null }
+$shim = if ($shimDir) { Join-Path $shimDir "orch.cmd" } else { $null }
+if ($exeBlocked -and $shim) {
     # -I -P: no PYTHON* variables, no code from the current folder (a planted orch.py there never runs). The path is
     # kept short and plain for cmd: %% for a literal %, then the user's own folders as cmd variables.
     $py = $toolPy.Replace("%", "%%")
@@ -145,12 +142,12 @@ if ($exeBlocked) {
     Set-WindowPath $shimDir -Front
     Write-Host "This computer does not let orch.exe start (a company rule for .exe files). orch does not need it: plain orch now starts the same orch through its own Python, which this computer allows."
     Write-Host "This way is safe: it needs no admin rights and changes no settings of the computer. Only your own Path got one orch folder in front: $shimDir"
-} elseif (Test-Path -LiteralPath $shim) {
+} elseif ($shim -and (Test-Path -LiteralPath $shim)) {
     Remove-Item -LiteralPath $shim -Force
     Set-UserPath $shimDir -Remove
     Set-WindowPath $shimDir -Remove
 }
-$orchRun = if ($exeBlocked) { $shim } else { $orchExe }
+$orchRun = if ($exeBlocked -and $shim) { $shim } else { $orchExe }
 # Put back the add-ons this machine had (the reinstall above drops them); nothing happens on a first install.
 & $orchRun update --after-install
 $restoreFailed = $LASTEXITCODE -ne 0
