@@ -1197,6 +1197,34 @@ def _inbox_restore(a):
     return ["inbox", "restore"], [], _inbox_items(a, groups=False)
 
 
+def _inbox_back(a):
+    """ORCH-4002: Undo of a put (the strip's Undo, the toast after Put on): back to waiting in the Inbox."""
+    _only(a, ("items",))
+    return ["inbox", "back"], [], _inbox_items(a)
+
+
+INBOX_SORT_SOURCES = ("phone", "computer", "mail", "webhook", "tool", "workspace")
+
+
+def _inbox_sort(a):
+    """ORCH-4002, Settings > Inbox: one row's switch and level (a row may stand for two sources: Other apps)."""
+    _only(a, ("sources", "on", "sure"))
+    src = a.get("sources")
+    if not isinstance(src, list) or not 1 <= len(src) <= len(INBOX_SORT_SOURCES):
+        raise BadRequest("Pick a source.")
+    if any(x not in INBOX_SORT_SOURCES for x in src):
+        raise BadRequest("That is not an Inbox source.")
+    if not isinstance(a.get("on"), bool):
+        raise BadRequest("Say on or off.")
+    flags = []
+    sure = a.get("sure")
+    if sure is not None:
+        if not isinstance(sure, int) or isinstance(sure, bool) or not 50 <= sure <= 100:
+            raise BadRequest("Pick a level from 50 to 100.")
+        flags = [f"--sure={sure}"]
+    return ["inbox", "sort"], flags, [*dict.fromkeys(src), "on" if a["on"] else "off"]
+
+
 def inbox_drop(root: Path, orch_bin: str | None, args, session: bool = False) -> tuple[int, str, dict | None]:
     """Drag and drop onto the Inbox page (ORCH-4001): words and files become one group, each file through
     `orch inbox drop --stdin` (kept as it is), the words in the first call. The person's own way in."""
@@ -2012,6 +2040,8 @@ OPS = {
     "inbox.new": _inbox_new,
     "inbox.delete": _inbox_delete,
     "inbox.restore": _inbox_restore,
+    "inbox.back": _inbox_back,
+    "inbox.sort": _inbox_sort,
     "check.add": _check_add,
     "check.set": _check_set,
     "check.wont_do": _check_wont_do,

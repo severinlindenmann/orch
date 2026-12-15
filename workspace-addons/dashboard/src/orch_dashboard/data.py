@@ -1328,6 +1328,14 @@ def load_chat_days(root: Path, orch_bin: str | None) -> list | None:
     return d if isinstance(d, list) else None
 
 
+def _inbox_waiting(root: Path) -> int:
+    try:
+        from orch import inbox_drop
+    except ImportError:
+        return 0
+    return inbox_drop.waiting_count(root)
+
+
 def load_inbox(root: Path, orch_bin: str | None, view: str = "waiting") -> dict | None:
     """ORCH-4001: the Inbox (`orch inbox list --json`), one view: waiting, put, bin or all."""
     flag = {"waiting": [], "put": ["--put"], "bin": ["--bin"], "all": ["--all"]}.get(view)
@@ -2421,6 +2429,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "chat": chat,
         # Chats page (team chat step 1): tickets with chat lines or an open question, newest first, unread counts
         "ticket_chats": ticket_chats,
+        # ORCH-4002: the number beside Inbox in the menu (live page only; a shared copy has no Inbox)
+        "inbox": {"waiting": _inbox_waiting(root)} if with_settings else None,
         "needs": needs if isinstance(needs, list) else [],
         "parked": f_parked.result() if f_parked else [],  # ORCH-2431: live page only
         "paused": load_paused(root) if with_settings else None,  # W-043: live page only
