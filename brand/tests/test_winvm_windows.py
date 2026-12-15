@@ -137,6 +137,12 @@ def test_a_dropped_ssh_connection_keeps_waiting_for_the_tests(tmp_path):
     assert (tmp_path / "waits").read_text().strip() == "3"
     log = (out / "tests.log").read_text()
     assert "42 passed" in log and "connection drops while waiting for the tests: 2" in log
+    # ORCH-4198: the clone boots 1 h behind (hardware clock read as local time); its clock is set from the Mac's
+    # before setup downloads anything, or a fresh certificate is "not valid yet".
+    calls = (tmp_path / "calls").read_text().splitlines()
+    clock = next(i for i, c in enumerate(calls) if c.startswith("ssh ") and "Set-Date" in c)
+    setup = next(i for i, c in enumerate(calls) if c.startswith("run ") and "setup.ps1" in c)
+    assert clock < setup and "[DateTimeKind]::Utc" in calls[clock] and "ToLocalTime()" in calls[clock]
 
 
 def test_setup_retries_a_download_on_a_fresh_clone():
