@@ -838,6 +838,8 @@ def _names_a_value(v: str) -> bool:
         return a.end() == len(v) or _names_a_value(v[a.end() :])
     if _PLACEHOLDER_WORD.fullmatch(v) or _NAMES.fullmatch(v) or _HEADER.fullmatch(v):
         return True
+    if _plain_link(v):
+        return True  # `tokens: https://severin.io/branding/tokens.json`: where a value lives (ORCH-4078)
     if (
         _IDENT.fullmatch(v)
         and "_" in v.strip("_")
@@ -846,6 +848,27 @@ def _names_a_value(v: str) -> bool:
     ):
         return True  # "api_key", "auth_token": the name of a field, not its value ("secret" alone is one)
     return re.split(r"[\s,(|]", v, maxsplit=1)[0].lower() in _TYPE_WORDS
+
+
+# A plain web address (ORCH-4078): a scheme, a host with a dot and a path, nothing else, every part of it
+# plain words. No user or password in it (password-in-url reads that), no query or fragment (`?token=...`), no
+# piece of host or path that could be a key: a capability link (a webhook's or a share link's random path, a
+# tunnel's random host) stays a value. After a secret name a plain link says where a value is, it is none.
+_PLAIN_LINK = re.compile(r"(?i)https?://([a-z0-9.-]+)(?::\d{1,5})?((?:/[A-Za-z0-9._~-]*)*)")
+# one piece between dots, dashes, underscores and slashes: a word (`branding`, `Tokens`, `API`) or a short
+# number or version (`v1`, `2026`, `x86`)
+_LINK_WORD = re.compile(r"[A-Z]?[a-z]{1,20}|[A-Z]{1,8}s?|[A-Za-z]{0,3}\d{1,4}[a-z]{0,2}")
+_CONSONANTS = re.compile(r"(?i)[^aeiouy\d]{6}")  # six consonants in a row: random letters, not a word
+
+
+def _plain_link(v: str) -> bool:
+    m = _PLAIN_LINK.fullmatch(v) if len(v) <= 200 else None
+    if m is None or "." not in m.group(1).strip("."):
+        return False
+    pieces = [p for p in re.split(r"[/._~-]", m.group(1) + "/" + m.group(2)) if p]
+    return len(pieces) <= 16 and all(
+        _LINK_WORD.fullmatch(p) is not None and _CONSONANTS.search(p) is None for p in pieces
+    )
 
 
 def _value_shape(value: str) -> bool:
@@ -864,7 +887,12 @@ def _value_shape(value: str) -> bool:
         return not _names_a_value(r.group(0))  # also the end of the string it is in: -H "X-Key: $API_KEY"
     if (a := _AUTH_SCHEME.match(v)) is not None and a.end() < len(v):
         return _value_shape(v[a.end() :])  # Authorization: Bearer <token>, Reader $READER_TOKEN
-    first = v.split(None, 1)[0] if v.split() else ""
+    first, _, rest = v.partition(" ") if v.split() else ("", "", "")
+    if _plain_link(first.rstrip(",;`")):
+        # `token: https://x.example.com/a Kx9mQ...`: a value after the link. One word is judged as a bare
+        # value is; words after it (`see the docs`) only by a random-looking piece
+        rest = rest.strip()
+        return _random_piece(rest) or (len(rest.split()) == 1 and _value_shape(rest))
     return not _names_a_value(first.rstrip(",;`"))  # `token: String` in backticks: the type, not "String`"
 
 
@@ -1689,6 +1717,48 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
         return
 
 
+def _is_container(blob: bytes) -> bool:
+    """A zip or a tar that _unpacked opens, whose files fill it end to end: nothing before, between or after
+    them (a tar may end in zero bytes), no zip comment, and all of it within the unpack budget. Only the
+    index and headers are read, nothing is unpacked here (a zip bomb). Anything else keeps the stricter
+    rule."""
+    import io
+    import struct
+    import tarfile
+    import zipfile
+
+    try:
+        if blob[:4] == b"PK\x03\x04" and zipfile.is_zipfile(io.BytesIO(blob)):
+            with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                infos = sorted(z.infolist(), key=lambda i: i.header_offset)
+                if z.comment or not infos or sum(i.file_size for i in infos) > _UNPACK_LIMIT:
+                    return False
+                at = 0
+                for i in infos:
+                    head = blob[i.header_offset : i.header_offset + 30]
+                    if i.header_offset != at or len(head) < 30 or head[:4] != b"PK\x03\x04":
+                        return False
+                    name_len, extra_len = struct.unpack("<HH", head[26:30])
+                    at = i.header_offset + 30 + name_len + extra_len + i.compress_size
+                    if i.flag_bits & 0x08:  # a data descriptor after the data
+                        at += 16 if blob[at : at + 4] == b"PK\x07\x08" else 12
+                return at == z.start_dir and blob.rfind(b"PK\x05\x06") == len(blob) - 22  # end record last
+        if len(blob) > 512 and blob[257:262] == b"ustar":
+            with tarfile.open(fileobj=io.BytesIO(blob)) as t:
+                members = t.getmembers()
+                if not members or sum(m.size for m in members) > _UNPACK_LIMIT:
+                    return False
+                at = 0
+                for m in members:
+                    if m.offset != at:
+                        return False
+                    at = m.offset_data + (-(-m.size // 512) * 512 if m.isfile() else 0)
+                return not blob[at:].strip(b"\x00")
+    except Exception:  # noqa: BLE001 - not a readable container: the stricter rule
+        return False
+    return False
+
+
 def _is_utf8_text(blob: bytes) -> bool:
     if b"\x00" in blob:
         return False
@@ -1738,10 +1808,16 @@ def _scan_bytes(
     for blob, labels in scans:
         picture = len(scans) > 1 or blob.startswith(pngpixels.MAGIC)  # a proven view: every rule
         text_only = labels and not picture and not _is_utf8_text(blob)
+        # a zip or tar: its files are unpacked and read again as files (_unpacked), so the text runs of the
+        # container itself get the value-shape rule every file gets (ORCH-4078); any other binary keeps the
+        # stricter label rule
+        packed = text_only and _is_container(blob)
         for start in range(0, max(len(blob), 1), step - overlap):
             for text in _views(blob[start : start + step]):
                 if text_only:
-                    found = find(text, root, strict=strict, labels=False) or find(_text_lines(text))
+                    found = find(text, root, strict=strict, labels=False) or find(
+                        _text_lines(text), shape=packed
+                    )
                 else:
                     # a page's scripts and a sheet's selectors only in the first window: a later one may
                     # start inside a comment
