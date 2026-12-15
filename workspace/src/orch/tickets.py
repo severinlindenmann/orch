@@ -1687,12 +1687,14 @@ def proof_state(ticket: dict, root: Path | None = None, cache: bool = False) -> 
 
     for c in items:
         evs = [e for e in c.get("evidence") or [] if isinstance(e, dict)]
-        sig_ev = _latest(evs, "files_sig")
+        # the newest recorded run decides; one without a signature (git slow or missing) is unknown, so an
+        # older run's signature never makes a fresh run look "changed"
+        sig_ev = _latest(evs, "ran_at")
         if _ev_failed(evs):
             per[c["id"]] = "failed"
         elif not c.get("done"):
             per[c["id"]] = "missing"
-        elif sig_ev is not None and isinstance(sig_ev["files_sig"], str) and moved(sig_ev):
+        elif sig_ev is not None and isinstance(sig_ev.get("files_sig"), str) and moved(sig_ev):
             per[c["id"]] = "changed"
         elif any(e.get("type") != "note" for e in evs):
             per[c["id"]] = "passed"
