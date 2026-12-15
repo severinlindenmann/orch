@@ -408,6 +408,9 @@ def test_proof_refs_that_leave_the_evidence_folder_are_never_uploaded(proj, run,
         real = proj / ".orch" / "tickets"
         for f in real.iterdir():
             os.replace(f, fake / f.name) if f.is_file() else None
+        for d in real.glob("*/artifacts"):  # the empty files folder each ticket gets at creation (ORCH-3554)
+            d.rmdir()
+            d.parent.rmdir() if not any(d.parent.iterdir()) else None
         real.rmdir() if not any(real.iterdir()) else None
         os.symlink(fake, real)
     elif kind == "other_ticket":

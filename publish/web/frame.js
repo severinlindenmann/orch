@@ -1,7 +1,8 @@
 // /_/frame.html: runs inside <iframe sandbox="allow-scripts"> on the file page (opaque origin, so it cannot
 // reach the parent page, its #k= key, cookies or storage). The parent posts the decrypted files once:
 // {entry, files: [{path, type, bytes}]}. Relative URLs in the page, its CSS and fetch()/XHR calls are
-// served from those files via blob: URLs. Links to other .html files of the folder open them in place.
+// served from those files via blob: URLs. Links to other .html files of the folder open them in place; links to
+// other sites open in a new tab (a site loaded inside this frame is blocked by the file page's CSP; ORCH-4145).
 "use strict";
 (function () {
   if (window.parent === window) return;
@@ -71,6 +72,15 @@
     return open.apply(this, args);
   };
 
+  // A link that leaves the folder (another site, mail, phone): it opens in a new tab with no handle on this frame.
+  const OUTSIDE = /^\s*(?:https?:|mailto:|tel:|\/\/)/i;
+  function outside(a) {
+    if (!OUTSIDE.test(a.getAttribute("href") || "")) return false;
+    a.setAttribute("target", "_blank");
+    a.setAttribute("rel", "noopener noreferrer");
+    return true;
+  }
+
   function rewrite(path) {
     const doc = new DOMParser().parseFromString(new TextDecoder().decode(files[path].bytes), "text/html");
     const attr = function (sel, a) {
@@ -93,9 +103,10 @@
     });
     doc.querySelectorAll("style").forEach(function (n) { n.textContent = css(path, n.textContent); });
     doc.querySelectorAll("[style]").forEach(function (n) { n.setAttribute("style", css(path, n.getAttribute("style"))); });
-    doc.querySelectorAll("a[href]").forEach(function (n) {
+    doc.querySelectorAll("a[href],area[href]").forEach(function (n) {
       const p = resolve(path, n.getAttribute("href"));
       if (p && /\.html?$/i.test(p)) n.setAttribute("data-orch-page", p);
+      else outside(n);
     });
     if (dir(path) && !doc.querySelector("base")) {
       const b = doc.createElement("base");
@@ -109,6 +120,11 @@
     document.open();
     document.write(html);
     document.close();
+    // links the page's own script made after it was written: marked when clicked, before the browser follows them
+    document.addEventListener("click", function (e) {
+      const a = e.target && e.target.closest ? e.target.closest("a[href],area[href]") : null;
+      if (a && !a.hasAttribute("data-orch-page")) outside(a);
+    }, true);
     document.addEventListener("click", function (e) {
       const a = e.target && e.target.closest ? e.target.closest("a[data-orch-page]") : null;
       if (!a) return;

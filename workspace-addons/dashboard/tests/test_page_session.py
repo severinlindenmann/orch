@@ -616,6 +616,8 @@ ACT_ARGS = {
     "run.stop": {"ticket": TID},
     "run.interrupt": {"ticket": TID},
     "session.end": {"kind": "empty"},
+    "session.bind": {"session": TID, "ticket": "t_bcdefg"},  # ORCH-3976
+    "session.unbind": {"session": TID},
     "run.send": {"ticket": TID, "text": "x"},
     "pull.merge": {"ticket": TID, "url": "https://github.com/acme/app/pull/12", "head": "a" * 40},
     "run.take_back": {"ticket": TID, "id": "p_abcdef12"},
@@ -623,6 +625,7 @@ ACT_ARGS = {
     "run.local": {"ticket": TID, "text": "echo hi"},
     "run.local.stop": {"ticket": TID, "job": "j_abcdefghij"},
     "card.once": {"ticket": TID, "key": "q1", "digest": "a" * 64, "confirmed": True},
+    "card.term": {"ticket": TID, "key": "q1", "digest": "a" * 64},
     "run.allow": {"ticket": TID, "job": "j_abcdefghij", "shown": "sh tools/hello.sh"},
     "run.allow.remove": {"entry": "a_0123456789"},
     "addon.start": {},

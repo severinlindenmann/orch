@@ -1526,15 +1526,15 @@ def decide(
     return out
 
 
-WONT_Q = "Mark step {cid} as won't do?"  # the one question the orch skill tells a helper to ask
-
-
 def _mark_wont_do(root: Path, tid: str, q: dict, d: dict, by: str) -> None:
     """A yes on "Mark step cN as won't do?" (asked with --check cN) marks that step won't do, as the orch
     skill says. The answer is saved first; a step that cannot be marked (already done, a busy file) is said in
     the history, never silently dropped."""
     cid, picked = q.get("check"), d.get("picked")
-    if not (cid and d.get("action") == "use" and picked == "yes" and q.get("text") == WONT_Q.format(cid=cid)):
+    if not (cid and d.get("action") == "use" and isinstance(picked, str) and tickets._wont_do_yes(q, picked)):
+        return
+    step = next((c for c in tickets.load(root, tid).get("checklist") or [] if c.get("id") == cid), None)
+    if step is not None and step.get("wont_do"):  # tickets.answer marked it: no second mark, no false alarm
         return
     try:
         tickets.check_wont_do(root, tid, cid, by)
@@ -1967,7 +1967,7 @@ def run_last(t: dict, q: dict, card: dict, root: Path | None = None) -> dict:
     rows = t.get("run_attempts") if isinstance(t.get("run_attempts"), dict) else {}
     last = rows.get(q["id"]) if isinstance(rows.get(q["id"]), dict) else None
     out: dict = {"phone_run": runcard.phone_ok(q)}
-    if (card.get("run") or {}).get("class") == "login":
+    if (card.get("run") or {}).get("class") in ("login", "copy"):  # copy: Run in terminal (ORCH-3600)
         out["run_terminal"] = runcard.terminal_ok(root, q)
         now = runcard.login_now(t, q["id"])
         if now:

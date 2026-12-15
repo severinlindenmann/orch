@@ -880,3 +880,30 @@ def test_a_real_command_next_to_a_git_daemon_in_one_shell_still_counts():
         (902, 900, 299, WATCHER_GIT),
     ]
     assert [c["label"] for c in runwatch.tool_commands(AGENT, table)] == ["pytest"]
+
+
+def test_session_watchers_lists_only_the_git_under_the_watcher_wrapper():
+    """ORCH-4139: tend ends these after 10 min; never the wrapper, a tool shell or a git push."""
+    wrap = '/bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher'
+    table = [
+        (100, 1, 3000, "claude --session-id x"),
+        (101, 100, 1500, wrap),
+        (102, 101, 1500, "/usr/bin/git -c protocol.ext.allow=never -c core.fsmonitor= fsmonitor--daemon run"),
+        (103, 101, 1500, wrap),  # the stopper subshell
+        (110, 100, 1600, "/bin/zsh -c source ~/.claude/shell-snapshots/s.sh && eval 'git push'"),
+        (111, 110, 1600, "git push"),
+        (200, 1, 3000, "claude --session-id other"),
+        (201, 200, 9000, wrap),
+        (202, 201, 9000, "/usr/bin/git fsmonitor--daemon run"),
+        (300, 1, 3000, "claude --session-id third"),
+        (301, 300, 2000, wrap),
+        (302, 301, 2000, "/usr/bin/git -c protocol.ext.allow=never status --porcelain"),  # not the daemon
+        (303, 300, 2000, wrap),  # a wrapper with no git under it
+        (400, 1, 3000, "/bin/zsh"),  # not an agent: its wrapper's daemon is not under 100
+        (401, 400, 2000, wrap),
+        (402, 401, 2000, "/usr/bin/git fsmonitor--daemon run"),
+    ]
+    assert runwatch.session_watchers(100, table) == [{"pid": 102, "wrapper": 101, "seconds": 1500}]
+    assert runwatch.session_watchers(None, table) == []
+    assert runwatch.session_watchers(999, table) == []
+    assert runwatch.session_watchers(300, table) == []

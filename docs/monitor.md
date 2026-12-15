@@ -90,11 +90,15 @@ are made writable first. This takes over the hand-made bridge `~/orch-dev/script
 
 ## Guard rails (always)
 
-- **Try run first**: a stop or clean rule starts as `trying`: it records "would stop 3 Simulators (9.1 GB)" in the log
-  and on the rule, and does nothing. `orch monitor dry-run [<id>]` shows the same on demand.
-- **Who turns it on**: a person (`orch monitor rule on <id>`, or the dashboard click). A helper may turn on only its
-  own ticket's program rule, only `started_by: orch`, only after a try run (owner q10, option C). `allowed_by` and a
-  hash of what the rule does are stored; editing the rule later puts it back to `trying`.
+- **Own run at once, wider after a try run** (owner q10, option C; ORCH-3577): a helper's stop rule for the programs
+  its own ticket's helper started, and its clean of finished runs' throwaway folders (test-homes, pytest-temp,
+  vm-run-logs), is on at once and writes each action on the ticket. Every other stop or clean rule starts as
+  `trying`: it records "would stop 3 Simulators (9.1 GB)" in the log and on the rule, and does nothing.
+  `orch monitor dry-run [<id>]` shows the same on demand.
+- **Who turns a wider rule on**: a person only (`orch monitor rule on <id>` in their own terminal, the dashboard
+  click, or the `monitor:rule` card Monitor puts on the helper's ticket after 3 try runs or one and a day). A helper's
+  answer on that card is refused. `allowed_by` and a hash of what the rule does are stored; editing the rule later
+  puts it back to `trying`. The format: contracts/addons/monitor/rule.md.
 - **Only orch's programs**: launch records (the helper run's process tree, recorded every look, with each program's
   start time) decide "started by orch". The start time is checked again right before every signal, so a reused pid is
   never hit. Never: pid 0/1, other users, Monitor and its parents, the helper session itself (`orch run stop`), the
@@ -264,7 +268,7 @@ oldest first, at most 500 points: the minute tier for `1h` and `1d`, the 15-minu
 
 | verb | target | does |
 |---|---|---|
-| `on` / `off` | a rule id | turn a rule on (after its try run) / off |
+| `on` / `off` | a rule id | turn a rule on / off (a person's act) |
 | `stop` | a suggestion id `s_...` | stop the programs it names (checked again first) |
 | `clean` | a suggestion id or a catalogue entry | clean it |
 | `seen` | an alert id | hide it until it comes back |

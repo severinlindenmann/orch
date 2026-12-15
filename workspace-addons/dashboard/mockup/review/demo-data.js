@@ -33,6 +33,12 @@ window.SWIPE_ITEMS=[
  {id:'r1b',kind:'run',kindLabel:'Run',icon:'code',ticket:'DT-57',ticketId:'DT-57',ticketTitle:'Read the Azure reports',when:'today 14:24',title:'Sign in to Azure so I can read the reports?',
   text:'Sign in to Azure so I can read the reports?',okLabel:'I ran it',noLabel:'Not now',then:'The helper goes on once it ran.',runTerminal:true,
   run:{v:1,command:'az login',cwd:'~/workspace-orch',class:'login',exe:null,changes:'Sign in again'}},
+ /* Run in terminal on the card (ORCH-3600, owner picked draft A on ORCH-3255): a command orch did not check. The card
+    shows the terminal box with the command; Run in terminal opens it on the page, waiting for Enter; a password prompt
+    works there and exit 0 answers the card with what it printed kept as evidence. */
+ {id:'r1c',kind:'run',kindLabel:'Run',icon:'code',ticket:'DT-72',ticketId:'DT-72',ticketTitle:'Make the newsletter key',when:'today 09:38',title:'Please run this once: it asks for your admin password and puts the newsletter key into the shared vault.',
+  text:'Please run this once: it asks for your admin password and puts the newsletter key into the shared vault.',okLabel:'I ran it',noLabel:'Not now',then:'The helper goes on once it ran.',runTerminal:true,
+  run:{v:1,command:'bash tools/add-newsletter-key.sh',cwd:'~/workspace-demo',class:'copy',exe:null,changes:'Makes one key and stores it in the shared vault',undo:'Delete newsletter-key in the shared vault'}},
  /* A CI workflow change the owner merges (ORCH-305, ORCH-429): the changed lines with the risky ones red, the check's words
     first, and "Safe to merge" only when a script check found nothing. The click approves and merges this exact version. */
  {id:'m1',kind:'link',kindLabel:'Merge',icon:'link',ticket:'ORCH-512',ticketId:'ORCH-512',ticketTitle:'Release builds upload the app',when:'today 11:40',title:'Merge the CI workflow change of ORCH-512?',

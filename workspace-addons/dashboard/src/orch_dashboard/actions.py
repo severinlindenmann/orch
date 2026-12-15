@@ -272,6 +272,18 @@ def _card_run(a):
     return ["review", "run", _tid(a.get("ticket")), key], flags, []
 
 
+def _card_term(a):
+    """Run in terminal on a card with a command orch did not check (ORCH-3600, draft A): `orch review run <ticket>
+    <q> --digest D --terminal --via dashboard`. The core opens the card's window in the plain terminal, the command
+    waiting for the person's Enter there. A person-grant op, the owner's own sign-in only (as Run once)."""
+    _only(a, ("ticket", "key", "digest"))
+    key = a.get("key")
+    if not (isinstance(key, str) and REVIEW_KEY.fullmatch(key)) or key == "review":
+        raise BadRequest("That is not a card.")
+    return ["review", "run", _tid(a.get("ticket")), key], ["--digest", _question_digest(a), "--via", "dashboard",
+                                                           "--terminal"], []  # fmt: skip
+
+
 def _review_answer(a):
     """`orch review answer <ticket> <key> --verdict v [--picked ID] [--note JSON] --digest D --via dashboard`.
     The core re-checks the digest and the size of the note; this only keeps the argv plain."""
@@ -1179,16 +1191,29 @@ def _session_reopen(a):
 
 SESSION_KINDS = ("empty", "chat", "terminal", "manager")  # core sessions.KINDS (ORCH-364)
 SESSION_MODES = ("ask", "edits", "auto", "full")  # core sessionmode.MODES (ORCH-818)
+NUMBERED_KINDS = ("empty", "terminal")  # several of each, numbered (core sessions.NUMBERED, ORCH-3976)
 
 
 def _session_new(a):
     """The New menu of the live bar and the wall: a session without a ticket (empty helper, chat helper, plain
     terminal, Manager), through the core's one start path, on the tool and model picked (Runs on). A second New
     of the same kind goes to the one that is open."""
-    _only(a, ("kind", "permissions", "model", "agent"))
+    _only(a, ("kind", "permissions", "model", "agent", "another", "session"))
     if a.get("kind") not in SESSION_KINDS:
         raise BadRequest("Choose an empty helper, a chat helper, a plain terminal or the Manager.")
     flags: list[str] = []
+    target = [a["kind"]]
+    another, sid = a.get("another"), a.get("session")
+    if another is not None and not isinstance(another, bool):
+        raise BadRequest("another is yes or no.")
+    if another and sid is not None:
+        raise BadRequest("Open another one or go to this one, not both.")
+    if another:  # ORCH-3976: a new empty helper or plain terminal next to the open ones
+        if a["kind"] not in NUMBERED_KINDS:
+            raise BadRequest("There is only one of this session.")
+        flags.append("--another")
+    elif sid is not None:  # ORCH-3976: this one (its id), e.g. Plain terminal 2
+        target = [_tid(sid)]
     model, agent = a.get("model"), a.get("agent")
     if (model is not None or agent is not None) and a["kind"] == "terminal":
         raise BadRequest("A plain terminal runs no helper: start it without a tool or model.")
@@ -1207,7 +1232,7 @@ def _session_new(a):
         if mode not in SESSION_MODES or a["kind"] == "terminal":
             raise BadRequest("Choose a permission mode the helper knows.")
         flags += ["--permission-mode", mode]
-    return ["session", "new", a["kind"]], flags, []
+    return ["session", "new", *target], flags, []
 
 
 def _run_send(a):
@@ -1319,11 +1344,27 @@ def _run_interrupt(a):
 
 def _session_end(a):
     """End session in the live layer for a session without a ticket (ORCH-817): `orch session end <kind>`; a helper's
-    conversation stays in History, the plain terminal closes."""
-    _only(a, ("kind",))
+    conversation stays in History, the plain terminal closes. session: its id, which names one of several
+    (ORCH-3976: Plain terminal 2)."""
+    _only(a, ("kind", "session"))
     if a.get("kind") not in SESSION_KINDS:
         raise BadRequest("Choose an empty helper, a chat helper, a plain terminal or the Manager.")
+    if a.get("session") is not None:
+        return ["session", "end", _tid(a["session"])], [], []
     return ["session", "end", a["kind"]], [], []
+
+
+def _session_bind(a):
+    """Bind an open empty helper or plain terminal (its id) to a ticket by a click (ORCH-3976): `orch session bind
+    <ticket> --session <id>`. The core refuses a ticket another helper works on, or a finished one."""
+    _only(a, ("session", "ticket"))
+    return ["session", "bind", _tid(a.get("ticket"))], ["--session", _tid(a.get("session"))], []
+
+
+def _session_unbind(a):
+    """End a session's binding to a ticket (ORCH-3976): `orch session unbind <id>`."""
+    _only(a, ("session",))
+    return ["session", "unbind", _tid(a.get("session"))], [], []
 
 
 def _addon_start(a):
@@ -1401,7 +1442,8 @@ def _addon_act(a):
             value = a["value"]
             if value not in ("on", "off"):
                 raise BadRequest("Quick check is on or off.")
-        elif verb == "edit":  # one line of plain text (Lessons: edit a lesson), 1 to 200 characters
+        elif verb in ("edit", "link"):  # one line of plain text, 1 to 200 characters (Lessons: edit a lesson;
+            # Context: the ticket keys an item goes to)
             value = _text(a["value"], "text").strip()
             if HIDDEN_CHARS.search(value):
                 raise BadRequest("Use plain text on one line.")
@@ -1855,6 +1897,7 @@ OPS = {
     "question.discard": _discard,
     "review.answer": _review_answer,
     "card.run": _card_run,
+    "card.term": _card_term,
     "ticket.new": _ticket_new,
     "ticket.paste": _ticket_paste,
     "ticket.attach": _ticket_attach,
@@ -1882,6 +1925,8 @@ OPS = {
     "run.stop": _run_stop,
     "run.interrupt": _run_interrupt,
     "session.end": _session_end,
+    "session.bind": _session_bind,
+    "session.unbind": _session_unbind,
     "run.send": _run_send,
     "run.take_back": _run_take_back,
     "run.continue": _run_continue,
@@ -1966,7 +2011,9 @@ TERMINAL_OWNER_ONLY = "Only the owner can turn typing into the plain terminal on
 # plain terminal: only the sign-in link's session (orch login) runs these ops, never a token-login browser or an
 # add-on page's pass (security review ORCH-3279).
 # ORCH-3274: Run once and the list of commands allowed without asking are the same kind of power
-LOCAL_RUN_OPS = frozenset({"run.local", "run.local.stop", "card.once", "run.allow", "run.allow.remove"})
+LOCAL_RUN_OPS = frozenset(
+    {"run.local", "run.local.stop", "card.once", "card.term", "run.allow", "run.allow.remove"}
+)
 LOCAL_RUN_OWNER_ONLY = (
     'Only the owner can run a "!" command, from their own sign-in (orch login). Ask the owner to run it.'
 )
@@ -2497,7 +2544,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     except ValueError:
         pass
     if (
-        op == "card.run"
+        op in ("card.run", "card.term")
         and r.returncode in (0, 1)
         and isinstance(out, dict)
         and isinstance(out.get("ok"), bool)
@@ -2702,6 +2749,7 @@ PERSON_GRANT_OPS = frozenset(
         "logins.code",
         "logins.replace",
         "card.run",
+        "card.term",  # ORCH-3600: Run in terminal on a card (the person's click only)
         "contact.accept",  # ORCH-1203: accepting a contact and Stop trusting are a signed-in person's own clicks
         "contact.withdraw",
         "contact.take_back",  # ORCH-2538: Take back an Always is the signed-in person's own click too

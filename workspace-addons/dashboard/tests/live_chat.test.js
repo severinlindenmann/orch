@@ -364,3 +364,88 @@ test('a pending message with the same words as an older one still shows', () => 
   assert.equal(mine.length, 2);
   assert.equal(mine[1].pending, true);
 });
+
+// ORCH-3977: after the terminal, Chat shows the newest messages at once: the conversation is read on in the background
+// while the pane shows the terminal, and a read that hangs on a bad connection is given up so the next one can go.
+const pageOf = (over = {}) => {
+  const page = {document: {querySelectorAll: () => []}, AbortController, setTimeout, clearTimeout, ...over};
+  vm.createContext(page);
+  vm.runInContext((over.src || source).slice(0, (over.src || source).indexOf('if (typeof window === \'object\' && typeof document')), page);
+  return page;
+};
+test('ORCH-3977: the Terminal view keeps reading the conversation, so Chat draws the newest at once', async () => {
+  const asked = [], timers = [];
+  const page = pageOf({setTimeout: (f, ms) => (timers.push([f, ms]), timers.length), clearTimeout: () => {},
+    fetch: (url, o) => { asked.push([url, o?.cache]); return Promise.resolve({ok: true, json: () => ({available: true, turns: [{w: 'h', text: 'new', at: '2026-12-14T10:00:00Z'}]})}); }});
+  const filled = [];
+  page.liveChatFill = b => filled.push(b);
+  vm.runInContext("liveViews = {t_abc123: 'term'}", page);
+  const box = {dataset: {liveChat: 't_abc123'}, hidden: false, isConnected: true};
+  const body = {dataset: {}, querySelector: sel => sel === '[data-live-chat]' ? box : null};
+  page.liveViewApply(body);
+  assert.equal(box.hidden, true);
+  assert.deepEqual(asked, [['/api/talk/t_abc123', 'no-cache']], 'read while the terminal shows, asking with its tag');
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(filled, [], 'a hidden chat is not drawn');
+  assert.equal(vm.runInContext("liveTalk.get('t_abc123').data.turns[0].text", page), 'new', 'the newest conversation is at hand');
+  // the next read comes by itself while the chat is behind the terminal, with no redraw of the layer
+  const next = timers.filter(([, ms]) => ms > 4000 && ms < 5000);
+  assert.equal(next.length, 1, 'one next read is planned');
+  vm.runInContext("liveTalk.get('t_abc123').at = 0", page);
+  next[0][0]();
+  assert.equal(asked.length, 2, 'the planned read went out while the terminal shows');
+  box.isConnected = false;  // the pane closed: no more reads
+  const before = timers.length;
+  await new Promise(r => setTimeout(r, 0));
+  timers.slice(before).filter(([, ms]) => ms > 4000 && ms < 5000).forEach(([f]) => f());
+  assert.equal(asked.length, 2);
+});
+test('ORCH-3977: a read that hangs is given up, the chat keeps what it shows and the next read goes', async () => {
+  let n = 0;
+  const src = source.replace('const LIVE_TALK_WAIT = 15000;', 'const LIVE_TALK_WAIT = 20;');
+  const page = pageOf({src, fetch: (url, o) => { n += 1; return new Promise((_, no) => o.signal.addEventListener('abort', () => no(new Error('aborted')))); }});
+  page.liveChatFill = () => {};
+  vm.runInContext("liveTalk.set('t_abc123', {at: 0, data: {available: true, turns: [{w: 'h', text: 'kept'}]}, busy: false})", page);
+  page.liveTalkLoad('t_abc123', null);
+  assert.equal(vm.runInContext("liveTalk.get('t_abc123').busy", page), true);
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(vm.runInContext("liveTalk.get('t_abc123').busy", page), false, 'the hung read ended');
+  assert.equal(vm.runInContext("liveTalk.get('t_abc123').data.turns[0].text", page), 'kept');
+  vm.runInContext("liveTalk.get('t_abc123').at = 0", page);
+  page.liveTalkLoad('t_abc123', null);
+  assert.equal(n, 2, 'the next read went out');
+});
+test('ORCH-3977: a send says Sending, Still sending on a slow connection, then Sent until orch lists it', () => {
+  const now = Date.now(), at = ms => new Date(now - ms).toISOString();
+  const rows = sent => plain(C.liveChatModel(ticket(), 'human:lume', C.liveChatMine({}, sent))).filter(r => r.w === 'y' && r.text === 'Ship it');
+  assert.deepEqual([rows([{text: 'Ship it', at: at(1000), pending: true}])[0].pending, rows([{text: 'Ship it', at: at(1000), pending: true}])[0].slow], [true, undefined]);
+  assert.equal(rows([{text: 'Ship it', at: at(9000), pending: true}])[0].slow, true, 'a send past six seconds says the connection is slow');
+  const done = rows([{text: 'Ship it', at: at(1000), done: true}]);
+  assert.equal(done[0].done, true);
+  assert.equal(done[0].pending, undefined);
+  const listed = C.liveChatMine({sent_input: [{text: 'Ship it', at: at(500)}]}, [{text: 'Ship it', at: at(1000), done: true}]);
+  assert.equal(listed.length, 1, 'once orch lists it, its own line takes over');
+  assert.equal(listed[0].done, undefined);
+});
+test('ORCH-3977: the Sending, Still sending and Sent words are on the chat row', () => {
+  assert.match(source, /'You · Still sending, the connection is slow' : 'You · Sending'/);
+  assert.match(source, /'meta msg-state sent'[^\n]*'You · Sent'/);
+  const groups = fs.readFileSync(path.join(web, 'pages/livegroups.js'), 'utf8');
+  assert.match(groups, /liveChatNote\(sess\.id, r\.said \|\| message\.text, \{done:true\}\)/, 'a send that went through is marked Sent');
+});
+test('ORCH-3977: while text in the chat is selected a redraw waits, so copy works; it catches up when the selection ends', () => {
+  let sel = {isCollapsed: false, rangeCount: 1, anchorNode: 'inside', focusNode: 'inside'};
+  const listeners = {};
+  const page = pageOf({document: {querySelectorAll: () => [], getSelection: () => sel, addEventListener: (t, f) => { listeners[t] = f; }}});
+  const box = {isConnected: true, hidden: false, contains: n => n === 'inside'};
+  assert.equal(page.liveChatSelecting(box), true);
+  const filled = [];
+  page.liveChatFill = b => filled.push(b);
+  page.liveChatLater(box);
+  listeners.selectionchange();
+  assert.deepEqual(filled, [], 'still selected: no redraw');
+  sel = {isCollapsed: true, rangeCount: 0};
+  listeners.selectionchange();
+  assert.deepEqual(filled, [box], 'the selection ended: the chat is drawn at once');
+  assert.equal(page.liveChatSelecting({contains: () => false}), false);
+});

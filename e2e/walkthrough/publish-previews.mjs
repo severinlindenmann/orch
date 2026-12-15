@@ -105,6 +105,8 @@ try {
   // internet libraries: a chart lib from a CDN, a Google Font, an https JSON API
   const cdn = '<!doctype html><html><head><link rel="preconnect" href="https://fonts.gstatic.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600&display=swap"><script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script><style>body{margin:32px;background:#fff;font:15px system-ui}h1{font-family:Fraunces,serif;font-size:34px}</style></head><body><h1>Visitors by month</h1><p id="lib">lib missing</p><p id="font">font missing</p><p id="api">api missing</p><div style="width:640px;height:300px"><canvas id="c"></canvas></div><script>document.getElementById("lib").textContent=window.Chart?"chart lib "+Chart.version:"lib missing";new Chart(document.getElementById("c"),{type:"bar",data:{labels:["Jan","Feb","Mar","Apr","May","Jun"],datasets:[{label:"Visitors",data:[12,19,8,15,22,30],backgroundColor:"#60a5fa"}]},options:{animation:false,maintainAspectRatio:false}});document.fonts.load("600 20px Fraunces").then(f=>{document.getElementById("font").textContent=f.length?"font loaded":"font missing"});fetch("https://jsonplaceholder.typicode.com/todos/1").then(r=>r.json()).then(d=>{document.getElementById("api").textContent="api id "+d.id}).catch(e=>{document.getElementById("api").textContent="api failed "+e})</script></body></html>';
   const html = '<!doctype html><html><head><style>body{font:16px system-ui;margin:40px;background:#fff8e7}h1{color:#b45309}</style></head><body><h1>Single page report</h1><p id="js">script did not run</p><p id="parent"></p><p id="store"></p><script>document.getElementById("js").textContent="inline script ran";try{parent.location.href;document.getElementById("parent").textContent="parent readable"}catch(e){document.getElementById("parent").textContent="parent blocked"}try{localStorage.length;document.getElementById("store").textContent="storage open"}catch(e){document.getElementById("store").textContent="storage blocked"}</script></body></html>';
+  // outside links open in a new tab, embedded maps and videos show (ORCH-4145)
+  const linkpage = '<!doctype html><html><body style="font:16px system-ui;margin:32px"><h1>Trip plan</h1><p><a id="out" href="https://example.com/">Read the guide</a> · <a id="mail" href="mailto:team@example.com">Mail us</a> · <a id="top" href="#map">Jump to the map</a></p><p id="dyn"></p><p id="key"></p><iframe id="map" width="600" height="300" src="https://www.google.com/maps?q=Zurich+HB&output=embed" style="border:0"></iframe><script>var a=document.createElement("a");a.id="dynout";a.href="https://example.org/";a.textContent="Made by script";document.getElementById("dyn").appendChild(a);var w=document.createElement("button");w.id="win";w.textContent="Open by script";w.onclick=function(){window.open("about:blank")};document.getElementById("dyn").appendChild(w);var k="key hidden";try{if(String(parent.location.href).indexOf("#k=")>=0)k="key readable"}catch(e){}try{if(String(top.location.href).indexOf("#k=")>=0)k="key readable"}catch(e){}document.getElementById("key").textContent=k</script></body></html>';
   const md = '# Release notes\n\n![orch logo](https://raw.githubusercontent.com/severinlindenmann/orch/develop/brand/logo.svg)\n\nThis week we shipped **file previews** for `orch publish`.\n\n## What changed\n\n- Images, PDFs, video and audio open in the page\n- [x] Markdown is rendered\n- [ ] Office files still download\n\n> Raw HTML like <script>alert(1)</script> is shown as text.\n\n| Format | Preview |\n|---|---|\n| png | image |\n| md | rendered |\n\n```py\ndef hello(name):\n    return f"hi {name}"\n```\n';
   const code = '"""Small example."""\nimport json\n\n\ndef total(items: list[dict]) -> float:\n    # add up the prices\n    return sum(i["price"] * i.get("qty", 1) for i in items)\n\n\nif __name__ == "__main__":\n    print(json.dumps({"total": total([{"price": 9.5, "qty": 2}])}))\n';
   const csv = 'name,team,score\n"Ada, L.",core,98\nGrace,relay,95\nLinus,publish,91\n';
@@ -113,6 +115,7 @@ try {
     folder: await share(py.stdout, 'site', 'application/vnd.orch.bundle'),
     nested: await share(bundle(web), 'web', 'application/vnd.orch.bundle'),
     cdn: await share(Buffer.from(cdn), 'visitors.html', 'text/html'),
+    links: await share(Buffer.from(linkpage), 'trip.html', 'text/html'),
     fakepdf: await share(Buffer.from('<html><script>alert(1)</script></html>'), 'not-really.pdf', 'application/pdf'),
     png: await share(png, 'chart.png', 'image/png'),
     pdf: await share(pdf('Invoice 2026-11'), 'invoice.pdf', 'application/pdf'),
@@ -126,13 +129,40 @@ try {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: 'dark' })).newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  const open = async (k) => { await page.goto(links[k]); await page.waitForSelector('.file-page'); };
+  const open = async (k) => { await page.goto(links[k]); await page.waitForSelector('#download'); };
   const save = (k) => page.screenshot({ path: path.join(OUT, `${k}.png`) });
+
+  await open('links');
+  const lf = page.frameLocator('#preview iframe');
+  await lf.locator('#key').filter({ hasText: /key / }).waitFor({ timeout: 10000 });
+  check((await lf.locator('#key').textContent()) === 'key hidden', 'links: page code cannot read the #k= key');
+  check((await lf.locator('#out').getAttribute('target')) === '_blank' && (await lf.locator('#out').getAttribute('rel')) === 'noopener noreferrer', 'links: outside link gets target=_blank rel=noopener noreferrer');
+  check((await lf.locator('#top').getAttribute('target')) === null, 'links: in-page #anchor link stays in the page');
+  const fileUrl = page.url();
+  const [tab] = await Promise.all([page.context().waitForEvent('page', { timeout: 10000 }), lf.locator('#out').click()]);
+  await tab.waitForLoadState('domcontentloaded').catch(() => {});
+  check(tab.url().startsWith('https://example.com'), 'links: outside link opens in a new tab (' + tab.url() + ')');
+  check(await tab.evaluate(() => window.opener === null), 'links: the new tab has no handle on the file page');
+  await tab.close();
+  check(page.url() === fileUrl, 'links: the file page stays where it was');
+  const [tab2] = await Promise.all([page.context().waitForEvent('page', { timeout: 10000 }), lf.locator('#dynout').click()]);
+  check(tab2.url().startsWith('https://example.org'), 'links: a link the page script made opens in a new tab too');
+  await tab2.close();
+  const [tab3] = await Promise.all([page.context().waitForEvent('page', { timeout: 10000 }), lf.locator('#win').click()]);
+  check(await tab3.evaluate(() => window.opener === null), 'links: a tab the page script opens (window.open) has no handle on the file page');
+  await tab3.close();
+  await page.waitForTimeout(6000);
+  const map = page.frames().find((f) => f.url().startsWith('https://www.google.com/maps'));
+  const mapText = map ? await map.evaluate(() => document.body.innerText).catch(() => '') : '';
+  check(/Map data/.test(mapText), 'links: embedded Google Map shows inside the page');
+  // Video players (YouTube, Vimeo) stay blank: an embed inherits the frame's opaque origin and the players need
+  // their own (ORCH-4145; a separate preview host name would fix it). Not checked here.
+  await save('links');
 
   await open('html');
   const frame = page.frameLocator('#preview iframe');
   await frame.locator('#js').filter({ hasText: 'inline script ran' }).waitFor({ timeout: 10000 });
-  check(await page.getAttribute('#preview iframe', 'sandbox') === 'allow-scripts', 'html: iframe sandbox is exactly allow-scripts');
+  check(await page.getAttribute('#preview iframe', 'sandbox') === 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals', 'html: iframe sandbox: scripts, popups, downloads, modals; never same origin');
   check((await frame.locator('#parent').textContent()) === 'parent blocked', 'html: page cannot read the parent (key stays safe)');
   check((await frame.locator('#store').textContent()) === 'storage blocked', 'html: no storage/cookies in the frame');
   check(await page.isVisible('#fullscreen'), 'html: Full screen button');

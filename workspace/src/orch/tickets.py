@@ -1151,44 +1151,71 @@ def _make_manager(root: Path, by: str, harness) -> str:
     return ticket["id"]
 
 
-# Sessions without a ticket (ORCH-364, draft D): the empty helper and the plain terminal, one of each per
-# workspace, each a hidden ticket like the Manager's (flag session: <kind>, no display key, kept out of git).
+# Sessions without a ticket (ORCH-364, draft D): the empty helper and the plain terminal, each a hidden ticket
+# like the Manager's (flag session: <kind>, no display key, kept out of git). ORCH-3976: several of each, told
+# apart by their number (flag number; absent = 1, the one every older workspace has).
 SESSION_KINDS = ("empty", "terminal")
 SESSION_TITLES = {"empty": "Empty helper", "terminal": "Plain terminal"}
 SESSION_NOTES = {
     "empty": "A helper with no ticket and no task yet: it waits for the person's first message.",
     "terminal": "A plain terminal in this workspace, no helper.",
 }
+SESSION_MAX = 9  # sessions of one kind per workspace (ORCH-3976)
 
 
-def session_id(root: Path, kind: str) -> str | None:
-    """The id of this workspace's hidden ticket of a session without a ticket of this kind, or None."""
+def session_number(ticket: dict) -> int:
+    """The number of a session without a ticket (1 when the ticket has none: made before ORCH-3976)."""
+    n = ticket.get("number")
+    return n if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= SESSION_MAX else 1
+
+
+def session_title(kind: str, number: int = 1) -> str:
+    """'Plain terminal', 'Plain terminal 2', ...: the first keeps its old name."""
+    return SESSION_TITLES[kind] + (f" {number}" if number > 1 else "")
+
+
+def sessions_of(root: Path, kind: str) -> list[dict]:
+    """Every hidden ticket of a session without a ticket of this kind, by number (one per number: the
+    oldest wins when a number was made twice)."""
+    out: dict[int, dict] = {}
     for t in list_all(root, include_general=True):
         if isinstance(t, dict) and t.get("session") == kind and hidden_kind(t) == kind:
+            out.setdefault(session_number(t), t)
+    return [out[n] for n in sorted(out)]
+
+
+def session_id(root: Path, kind: str, number: int = 1) -> str | None:
+    """The id of this workspace's hidden ticket of a session without a ticket of this kind and number, or
+    None."""
+    for t in sessions_of(root, kind):
+        if session_number(t) == number:
             return t["id"]
     return None
 
 
-def ensure_session(root: Path, kind: str, by: str) -> str:
-    """The hidden ticket of a session without a ticket (empty helper or plain terminal), made once."""
+def ensure_session(root: Path, kind: str, by: str, number: int = 1) -> str:
+    """The hidden ticket of a session without a ticket (empty helper or plain terminal) of this number, made
+    once."""
     from orch import harness
 
     if kind not in SESSION_KINDS:
         raise Refused(f"No such session without a ticket: {kind}.")
-    if tid := session_id(root, kind):
+    if not (isinstance(number, int) and 1 <= number <= SESSION_MAX):
+        raise Refused(f"Sessions are numbered 1 to {SESSION_MAX}.")
+    if tid := session_id(root, kind, number):
         return tid
     with _locked(root, f"once-{kind}"):  # two first calls at once make one ticket (ORCH-3725)
-        if tid := session_id(root, kind):
+        if tid := session_id(root, kind, number):
             return tid
-        return _make_session(root, kind, by, harness)
+        return _make_session(root, kind, by, harness, number)
 
 
-def _make_session(root: Path, kind: str, by: str, harness) -> str:
+def _make_session(root: Path, kind: str, by: str, harness, number: int = 1) -> str:
     t = now()
     ticket = {
         "schema": "orch.ticket/1",
         "id": new_id(root),
-        "title": SESSION_TITLES[kind],
+        "title": session_title(kind, number),
         "session": kind,
         "status": "open",
         "note": SESSION_NOTES[kind],
@@ -1199,6 +1226,8 @@ def _make_session(root: Path, kind: str, by: str, harness) -> str:
         "questions": [],
         "history": [],
     }
+    if number > 1:
+        ticket["number"] = number
     add_history(ticket, by, "Created", "cli", at=t)
     save(root, ticket)
     harness.protect_local(root)
@@ -1547,6 +1576,11 @@ def create(
     save(
         root, ticket
     )  # under the ticket lock; it also refuses an id that appeared meanwhile (revision differs)
+    # ORCH-3554: the files folder exists from the start, so a helper's first look at it never fails
+    try:
+        artifacts_dir(root, ticket["id"])
+    except (Refused, OSError):
+        pass  # the ticket is made; the folder comes with the first file (artifacts-dir) instead
     return ticket
 
 
@@ -1757,8 +1791,9 @@ def _check_can_finish(ticket: dict, root: Path | None = None) -> None:
     if no_summary and ticket.get("status") not in ("review", "done"):
         # a ticket already in Review is accepted as it is: the summary was due when it got there
         raise Refused(
-            "Not done: the ticket has no summary yet. Write it first (at most 200 characters): "
-            'orch ticket summary <ticket> "<what was done and what is left>"'
+            "Not done: the ticket has no summary yet. Write it and finish in one command "
+            "(at most 200 characters): "
+            'orch ticket status <ticket> done --summary "<what was done and what is left>"'
         )
 
 
@@ -2689,7 +2724,8 @@ def clean_field(key: str, value):
     if key == "summary" and len(v) > 200:
         raise Refused(
             f"A summary is at most 200 characters; this one has {len(v)}. Nothing was changed. "
-            "Shorten it to one or two plain sentences."
+            "Shorten it to one or two plain sentences; put the details in a step note "
+            '(orch check note <ticket> <step> "<details>") or a file on the ticket.'
         )
     if key == "due":
         v = clean_due(v)
@@ -3568,6 +3604,9 @@ PREPARE_FIELDS = {"asked_by": "Asked by", "maybe_same": "Maybe the same as", "ne
 PREPARED_PREFIX = "Prepared:"
 FOUND_MAX_SOURCES = 20
 FOUND_MAX_FACTS = 10
+# One limit each for the fields of What I found; orch.limits names them next to the command (ORCH-3557)
+EVIDENCE_SUMMARY_MAX = 200  # one line on a finished step (`orch check done --summary`)
+FOUND_NAME_MAX, FOUND_LINK_MAX, FOUND_LINES_MAX, FOUND_WHY_MAX, FOUND_FACT_MAX = 120, 500, 300, 200, 300
 
 
 def _plain(value: object, what: str, limit: int) -> str:
@@ -3647,12 +3686,14 @@ def clean_found(data: object) -> dict:
         bad = sorted(set(src) - {"name", "link", "lines", "could_not_open"})
         if bad:
             raise Refused(f"Source {i} takes name, link, lines or could_not_open, not {', '.join(bad)}.")
-        rec: dict = {"name": _plain(src.get("name"), f"Source {i} name", 120)}
-        link = _found_text(src.get("link"), f"Source {i} link", 500, optional=True)
+        rec: dict = {"name": _plain(src.get("name"), f"Source {i} name", FOUND_NAME_MAX)}
+        link = _found_text(src.get("link"), f"Source {i} link", FOUND_LINK_MAX, optional=True)
         if link:
             rec["link"] = link
-        why = _found_text(src.get("could_not_open"), f"Source {i} could_not_open", 200, optional=True)
-        lines = _found_text(src.get("lines"), f"Source {i} lines", 300, optional=True)
+        why = _found_text(
+            src.get("could_not_open"), f"Source {i} could_not_open", FOUND_WHY_MAX, optional=True
+        )
+        lines = _found_text(src.get("lines"), f"Source {i} lines", FOUND_LINES_MAX, optional=True)
         if why and lines:
             raise Refused(f"Source {i}: give lines (it was read) or could_not_open (it was not), not both.")
         if why:
@@ -3664,7 +3705,7 @@ def clean_found(data: object) -> dict:
                 f"Source {i} needs lines (one or two lines of what it says) or could_not_open (why not)."
             )
         out_sources.append(rec)
-    out_facts = [_plain(f, f"Fact {i}", 300) for i, f in enumerate(facts, 1)]
+    out_facts = [_plain(f, f"Fact {i}", FOUND_FACT_MAX) for i, f in enumerate(facts, 1)]
     return {"sources": out_sources, "facts": out_facts}
 
 
@@ -4089,8 +4130,13 @@ def parse_evidence(raw: str) -> dict:
     if "summary" in ev:
         raw = ev["summary"]
         line = " ".join(raw.split()) if isinstance(raw, str) else ""
-        if not 1 <= len(line) <= 200 or not line.isprintable():
-            raise Refused("An evidence summary is one line of 1 to 200 printable characters.")
+        if not 1 <= len(line) <= EVIDENCE_SUMMARY_MAX or not line.isprintable():
+            raise Refused(
+                f"A step summary (--summary) is one line of 1 to {EVIDENCE_SUMMARY_MAX} printable "
+                f"characters; this one has {len(line)}"
+                + ("" if line.isprintable() else " and a control character")
+                + ". Shorten it and put the details in --note."
+            )
         ev["summary"] = line
     _check_record_fields(ev)
     return ev
@@ -4295,6 +4341,20 @@ def _guard_question(
             "A question about skipping a step must say where it would run if the answer is no. "
             'Use options such as yes and "No, run it in CI", not a bare yes and no.'
         )
+    if (
+        check is not None
+        and _WONT_WORDS_RE.search(text)
+        and any(isinstance(o, str) and _YES.fullmatch(o.strip()) for o in options or [])
+        and not _wont_do_canon(check).fullmatch(text.strip())
+    ):
+        # ORCH-3942: only these exact words mark the step on a yes (_wont_do_yes); any other wording was taken
+        # and its yes then left the step open without a word.
+        raise Refused(
+            f"A yes marks {check} as won't do only when the question is exactly "
+            f'"Mark step {check} as won\'t do?". '
+            f"Ask it in those words; give the reason in the no option or first in a note on the step "
+            f'(orch check note <ticket> {check} "<why>").'
+        )
 
 
 def _refuse_if_wont_do(item: dict, tid: str, cid: str) -> None:
@@ -4347,6 +4407,18 @@ def _mark_wont_do(t: dict, cid: str, by: str, why: str = "") -> dict:
 _YES = re.compile(r"yes(?:\s*:.*)?", re.IGNORECASE | re.DOTALL)  # "yes", or "Yes: <why>" (#2309)
 
 
+# a question that asks to leave a step out, in any of the usual words (the guard in _guard_question)
+_WONT_WORDS_RE = re.compile(
+    r"\b(?:won['\u2019]?t[ _-](?:be )?do(?:ne)?|will not (?:be )?do(?:ne)?|skip(?:ped|ping)?)\b",
+    re.IGNORECASE,
+)
+
+
+def _wont_do_canon(cid: str) -> re.Pattern:
+    """The one won't-do question a yes counts for (WONT_DO_AGENT's words)."""
+    return re.compile(rf"Mark step {re.escape(cid)} as won['\u2019]t do\??", re.IGNORECASE)
+
+
 def _wont_do_yes(q: dict, ans: str) -> bool:
     """A person's yes to exactly the question WONT_DO_AGENT tells helpers to ask ("Mark step c2 as won't do?",
     tied to that step, with a yes option). ORCH-267: the yes marks the step; no second click. Only that exact
@@ -4355,7 +4427,7 @@ def _wont_do_yes(q: dict, ans: str) -> bool:
     cid, text = q.get("check"), q.get("text")
     if not isinstance(cid, str) or not isinstance(text, str):
         return False
-    canon = re.compile(rf"Mark step {re.escape(cid)} as won['\u2019]t do\??", re.IGNORECASE)
+    canon = _wont_do_canon(cid)
     yeses = [
         o.strip().casefold()
         for o in q.get("options") or []

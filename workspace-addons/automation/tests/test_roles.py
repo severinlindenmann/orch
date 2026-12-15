@@ -204,7 +204,23 @@ def test_the_role_prompt_names_the_run_and_both_commands(ws):
         "run 7" in text
         and "orch automation result t_role01" in text
         and "orch automation finding t_role01" in text
+        and text.count("--run 7") == 2  # ORCH-3555: the commands work without a stored current run
     )
+
+
+def test_result_and_finding_fall_back_to_the_newest_run_when_its_start_was_not_stored(ws):
+    """ORCH-3555: the run's start (current_run) was lost; the brief's commands still land on that run."""
+    t = _role(ws)
+    history(ws, t["id"], "2026-11-01T00:00:00Z", 60, 0)
+    history(ws, t["id"], "2026-11-01T06:00:00Z", 60, 0)
+    assert "current_run" not in (load_state(ws).get(t["id"]) or {})
+    assert cli.main(["--dir", str(ws), "result", t["id"], "all fine", "--outcome", "ok"]) == 0
+    assert _lines(ws, "outcomes.jsonl")[-1]["run"] == 2
+    assert cli.main(["--dir", str(ws), "finding", t["id"], "Usage page cut off"]) == 0
+    assert _lines(ws, "findings.jsonl")[-1]["run"] == 2
+    # what the brief says, word for word, also works with no stored start
+    assert cli.main(["--dir", str(ws), "result", t["id"], "again", "--run", "3", "--outcome", "ok"]) == 0
+    assert _lines(ws, "outcomes.jsonl")[-1]["run"] == 3
 
 
 def test_role_command_json(ws, capsys):

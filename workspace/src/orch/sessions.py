@@ -11,11 +11,19 @@ ticket, so runs, slots, the idle close and `orch run attach` treat it like any h
   On Windows it runs PowerShell in orch's own terminal host (ORCH-2483, ORCH-2503). No helper and no slot;
   it shows open until it is ended (`orch session end terminal`), which ends the shell. Without a terminal
   host (tmux not installed, a Windows before 1809) it stays a placeholder.
-One of each per workspace: a second New of the same kind goes to the one that is there."""
+Several empty helpers and plain terminals (ORCH-3976): each is numbered (1, 2, ... up to
+tickets.SESSION_MAX), one hidden ticket per number. A New without a number goes to number 1 as before;
+another=True opens the lowest number that is not open. The Chat helper and the Manager stay one each.
+Binding (ORCH-3976): an open empty helper or plain terminal can be bound to a ticket (`orch session bind`, a
+click on the dashboard, or `orch ticket new --bind` from inside the helper). A bound helper holds the ticket's
+claim with its own process (so no second helper starts on it, and the claim ends with the session) and is told
+to track the work there; a plain terminal only carries the link. Ending the session, or starting it fresh,
+ends the binding."""
 
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 from orch import adapters, manager, runs, runs_live, sessionmode, tickets
@@ -23,6 +31,8 @@ from orch.errors import Refused
 
 KINDS = ("empty", "chat", "terminal", "manager")
 TITLES = {"empty": "Empty helper", "chat": "Chat helper", "terminal": "Plain terminal", "manager": "Manager"}
+NUMBERED = tickets.SESSION_KINDS  # the kinds that come several times (ORCH-3976)
+OPENING_SECONDS = 120  # a number picked for a New counts as taken this long while its helper starts
 
 
 def empty_prompt(ticket: dict, news: str = "") -> str:
@@ -34,7 +44,9 @@ def empty_prompt(ticket: dict, news: str = "") -> str:
         "Read .agents/skills/orch/SKILL.md first. The person talks to you here, in Focus or in a terminal "
         "joined to this session. Answer short and in plain words, in the person's language.",
         "Wait for the person's first message and do what they ask. When it becomes a piece of work, find or "
-        "make its ticket first (orch ticket list, orch ticket new) and track the steps there.",
+        "make its ticket first and bind this session to it, then track the steps there: a new one with "
+        'orch ticket new "<title>" --bind, one that exists with orch session bind <ticket>. When the person '
+        "asks you to make a ticket for this, that is the same: orch ticket new --bind.",
         "Ask before anything the orch skill's ask list names (cannot be undone, costs money, production, "
         "deletes real data, visible outside).",
         f"You start on a small model. When the person's work turns hard here (design, security, several "
@@ -45,12 +57,65 @@ def empty_prompt(ticket: dict, news: str = "") -> str:
     return "\n\n".join(out)[:12000]
 
 
-def _id(root: Path, kind: str) -> str | None:
+def _id(root: Path, kind: str, number: int = 1) -> str | None:
     if kind == "chat":
         return tickets.general_id(root)
     if kind == "manager":
         return tickets.manager_id(root)
-    return tickets.session_id(root, kind)
+    return tickets.session_id(root, kind, number)
+
+
+def _check(kind: str, number: int | None = None) -> None:
+    if kind not in KINDS:
+        raise Refused(f"No such session without a ticket: {kind}. Choose one of: {', '.join(KINDS)}.")
+    if number is not None and number != 1 and kind not in NUMBERED:
+        raise Refused(f"There is only one {TITLES[kind]}: start it without a number.")
+    if number is not None and not (isinstance(number, int) and 1 <= number <= tickets.SESSION_MAX):
+        raise Refused(f"Sessions are numbered 1 to {tickets.SESSION_MAX}.")
+
+
+def _title(kind: str, number: int) -> str:
+    return tickets.session_title(kind, number) if kind in NUMBERED else TITLES[kind]
+
+
+def find(root: Path, ref: str, number: int | None = None) -> tuple[str, int]:
+    """(kind, number) of a session named by its kind (and number) or by its hidden ticket's id. Refused when
+    the id is no session without a ticket."""
+    if ref in KINDS:
+        _check(ref, number)
+        return ref, number or 1
+    try:
+        t = tickets.load(root, ref)
+    except Exception:  # noqa: BLE001 - not a ticket here
+        t = None
+    kind = tickets.hidden_kind(t) if isinstance(t, dict) else None
+    if kind is None:
+        raise Refused(f"No such session without a ticket: {ref}. See them with: orch session list")
+    kind = "chat" if kind == "general" else kind
+    return kind, (tickets.session_number(t) if kind in NUMBERED else 1)
+
+
+def _is_open(root: Path, kind: str, tid: str) -> bool:
+    return (not _closed(root, tid)) if kind == "terminal" else runs.running(root, tid)
+
+
+def free_number(root: Path, kind: str) -> int:
+    """The lowest number of this kind whose session is not open and not being opened (another New, ORCH-3976).
+    Refused when all are taken."""
+    taken: set[int] = set()
+    at = time.time()
+    for t in tickets.sessions_of(root, kind):
+        n = tickets.session_number(t)
+        opening = runs._ts(t.get("opening_at"))
+        if _is_open(root, kind, t["id"]) or (opening is not None and at - opening < OPENING_SECONDS):
+            taken.add(n)
+    for n in range(1, tickets.SESSION_MAX + 1):
+        if n not in taken:
+            return n
+    raise Refused(
+        f"All {tickets.SESSION_MAX} of the {TITLES[kind].lower()}s are open. End one first: "
+        f"orch session end {kind} <number>"
+    )
 
 
 def _closed(root: Path, tid: str) -> bool:
@@ -117,6 +182,7 @@ def start_shell(root: Path, tid: str) -> bool:
 
 
 SIGNIN_WINDOW = "sign-in"  # the window name runcard gives a sign-in card's window
+CARDRUN_WINDOW = "card-run"  # the window of a card's command run in the terminal (ORCH-3600)
 SIGNIN_TITLE = "Sign-in"
 
 
@@ -138,17 +204,28 @@ def stop_shell(root: Path, tid: str) -> bool:
     return runs_live.tmux(root, "kill-session", "-t", runs_live.target(tid)).returncode == 0
 
 
-def one(root: Path, kind: str) -> dict | None:
-    """{id, kind, title, running, open} of a session without a ticket, None when it was never made.
+def one(root: Path, kind: str, number: int = 1) -> dict | None:
+    """{id, kind, number, title, running, open, bound} of a session without a ticket, None when it was never
+    made. bound: {id, key, title} of the ticket it is bound to while it is open (ORCH-3976), else None.
     open: a helper whose session is on, or the plain terminal until it is closed. The plain terminal also
     says whether its shell runs (shell) and, when it does, its tmux session (tmux: {socket, session}, as a
     live run's claim names it)."""
-    tid = _id(root, kind)
+    tid = _id(root, kind, number)
     if tid is None:
         return None
     on = runs.running(root, tid) if kind != "terminal" else False
     is_open = on if kind != "terminal" else not _closed(root, tid)
-    out = {"id": tid, "kind": kind, "title": TITLES[kind], "running": on, "open": is_open}
+    out = {
+        "id": tid,
+        "kind": kind,
+        "number": number,
+        "title": _title(kind, number),
+        "running": on,
+        "open": is_open,
+        "bound": bound(root, tid) if kind in NUMBERED and is_open else None,
+    }
+    if on:  # the tool it runs on (ORCH-3976: each helper may run on its own)
+        out["agent"] = (runs.read(root, tid) or {}).get("agent")
     if kind == "terminal":
         sh = is_open and shell_on(root, tid)
         out["shell"] = sh
@@ -159,7 +236,7 @@ def one(root: Path, kind: str) -> dict | None:
     if kind != "terminal":  # the model it starts on (or runs on): the New menu's Runs on row (ORCH-1660)
         out["model"] = start_model(root, tid)
     if kind in sessionmode.KINDS:
-        out["permissions"] = _mode_row(root, kind, tid if on else None)
+        out["permissions"] = _mode_row(root, kind, tid if on else None, out.get("agent"))
     return out
 
 
@@ -169,11 +246,12 @@ def _running_mode(root: Path, tid: str) -> str | None:
     return v if v in sessionmode.RANK else None
 
 
-def _mode_row(root: Path, kind: str, running_tid: str | None) -> dict:
+def _mode_row(root: Path, kind: str, running_tid: str | None, agent: str | None = None) -> dict:
     """ORCH-818: the Start choice's modes for this kind, and the mode the running session has (the pane
-    header shows it in words). Never fails a listing: a tool orch cannot load shows no choices."""
+    header shows it in words), in the words of the tool it runs on. Never fails a listing: a tool orch cannot
+    load shows no choices."""
     try:
-        name = adapters.chosen(root)
+        name = agent or adapters.chosen(root)
         row = sessionmode.offer(root, kind, name)
     except Exception:  # noqa: BLE001 - no tool here: nothing to choose
         return {"current": None, "label": None, "choices": [], "full_warned": False, "running": None}
@@ -193,8 +271,12 @@ def start_model(root: Path, tid: str) -> str | None:
 
 
 def listing(root: Path) -> list[dict]:
-    """Every session without a ticket that was made, in the New menu's order."""
-    return [s for k in KINDS if (s := one(root, k)) is not None]
+    """Every session without a ticket that was made, in the New menu's order, numbered ones by number."""
+    out = []
+    for k in KINDS:
+        nums = [tickets.session_number(t) for t in tickets.sessions_of(root, k)] if k in NUMBERED else [1]
+        out += [s for n in nums if (s := one(root, k, n)) is not None]
+    return out
 
 
 def new(
@@ -205,16 +287,23 @@ def new(
     mode: str | None = None,
     person: bool = False,
     agent: str | None = None,
+    number: int | None = None,
+    another: bool = False,
 ) -> dict:
-    """Start (or go to) the session without a ticket of this kind: {id, kind, title, running, open, started,
-    notes}. Already on: nothing new starts (started False). model: the person's pick (haiku, sonnet, opus,
-    fable), set before it starts (ORCH-710); agent: the tool it starts on (a name from `orch agents`) instead
-    of the workspace's usual one (ORCH-1660). One already running keeps its tool and model.
+    """Start (or go to) the session without a ticket of this kind: {id, kind, number, title, running, open,
+    started, notes}. Already on: nothing new starts (started False). model: the person's pick (haiku, sonnet,
+    opus, fable), set before it starts (ORCH-710); agent: the tool it starts on (a name from `orch agents`)
+    instead of the workspace's usual one (ORCH-1660). One already running keeps its tool and model.
+    number: which empty helper or plain terminal (1 when not given); another: a new one, the lowest number
+    that is not open (ORCH-3976).
     mode (ORCH-818): the permission mode to start in (sessionmode.MODES), remembered for this kind; refused
     above what the workspace allows, and above the kind's current mode unless person (the signed-in grant).
     A session that is on in another mode ends and continues the same conversation in the new one."""
-    if kind not in KINDS:
-        raise Refused(f"No such session without a ticket: {kind}. Choose one of: {', '.join(KINDS)}.")
+    _check(kind, number)
+    if another and kind not in NUMBERED:
+        raise Refused(f"There is only one {TITLES[kind]}: start it without --another.")
+    if another and number is not None:
+        raise Refused("Give a number or ask for another one, not both.")
     if (model or agent) and kind == "terminal":
         raise Refused("A plain terminal runs no helper, so it has no tool or model. Start it without them.")
     if agent:
@@ -223,16 +312,21 @@ def new(
         raise Refused(f"The {TITLES[kind]} runs no helper, so it has no permission mode.")
     notes: list[str] = []
     started = False
-    if mode is not None:
-        chosen = sessionmode.resolve(root, kind, mode, person)
+    # a mode the workspace refuses is refused before a number is held for this New
+    chosen = sessionmode.resolve(root, kind, mode, person) if mode is not None else None
+    fresh = False  # a terminal made or opened again by this New
+    if kind in NUMBERED:
+        number, tid, fresh = _reserve(root, kind, by, number, another)
+    else:
+        number, tid = 1, _id(root, kind)
+    if chosen is not None:
         sessionmode.remember(root, kind, chosen)
-        tid = _id(root, kind)
         if tid and runs.running(root, tid):
-            name = adapters.chosen(root)
+            name = (runs.read(root, tid) or {}).get("agent") or adapters.chosen(root)
             want = sessionmode.tool_mode(name, chosen, root)
             if _running_mode(root, tid) != want:  # restart in the new mode, same conversation
                 runs_live.stop(root, tid)
-                notes.append(f"The {TITLES[kind]} goes on in {sessionmode.label(name, want, root)}.")
+                notes.append(f"The {_title(kind, number)} goes on in {sessionmode.label(name, want, root)}.")
     if kind == "manager":
         tid = tickets.ensure_manager(root, by)
         if model and not runs.running(root, tid) and model != start_model(root, tid):
@@ -240,35 +334,74 @@ def new(
         d = manager.start(root, by, agent=agent)
         started, notes = bool(d.get("started")), notes + list(d.get("notes") or [])
     elif kind == "terminal":
-        made = tickets.session_id(root, "terminal") is None
-        tid = tickets.ensure_session(root, "terminal", by)
-        started = made or _closed(root, tid)
-        if not made and started:
-            tickets.apply_op(root, tid, lambda t: t.pop("closed_at", None), by=by)
+        assert tid is not None
+        started = fresh or _closed(root, tid)
+        if _closed(root, tid):
+            tickets.apply_op(root, tid, _reopen, by=by)
         if not shell_on(root, tid):  # also after a restart of this computer: the shell comes back
             started = start_shell(root, tid) or started
     else:
-        tid = (
-            tickets.ensure_general(root, by) if kind == "chat" else tickets.ensure_session(root, "empty", by)
-        )
+        tid = tickets.ensure_general(root, by) if kind == "chat" else tid
+        assert tid is not None
         on = runs.running(root, tid)
         # the pick is for the start; a running one keeps its model (its pane's model line switches it)
         if model and not on and model != start_model(root, tid):
             tickets.set_model(root, tid, model, by)
         if not on:
-            r = runs.start(root, tid, by, mode="live", agent=agent)
+            try:
+                r = runs.start(root, tid, by, mode="live", agent=agent)
+            finally:
+                if kind == "empty":
+                    _opened(root, tid, by)
             started, notes = True, notes + list(r.get("notes") or [])
-    return {**(one(root, kind) or {}), "started": started, "notes": notes}
+            if kind == "empty":
+                notes += _rebind(root, tid, by)
+    return {**(one(root, kind, number) or {}), "started": started, "notes": notes}
 
 
-def close(root: Path, kind: str, by: str) -> dict:
+def _reopen(t: dict) -> None:
+    t.pop("closed_at", None)
+    t.pop("opening_at", None)
+    t.pop("bound_to", None)  # a terminal opened again starts without a ticket
+
+
+def _opened(root: Path, tid: str, by: str) -> None:
+    """The start is over (it runs, or it failed): the number is no longer held for it."""
+    try:
+        tickets.apply_op(root, tid, lambda t: t.pop("opening_at", None), by=by)
+    except Exception:  # noqa: BLE001 - the hold ends by itself after OPENING_SECONDS
+        pass
+
+
+def _reserve(root: Path, kind: str, by: str, number: int | None, another: bool) -> tuple[int, str, bool]:
+    """(number, hidden id, fresh) of the empty helper or plain terminal this New is for, made when needed.
+    another: the lowest free number, picked and held under one lock so two News at once get two numbers (a
+    terminal is open from here on; an empty helper's number is held while it starts). fresh: a terminal this
+    call made or opened again."""
+    if not another:
+        n = number or 1
+        made = tickets.session_id(root, kind, n) is None
+        return n, tickets.ensure_session(root, kind, by, n), made
+    with tickets._locked(root, f"pick-{kind}"):
+        n = free_number(root, kind)
+        tid = tickets.ensure_session(root, kind, by, n)
+        if kind == "terminal":
+            tickets.apply_op(root, tid, _reopen, by=by)
+        else:
+            tickets.apply_op(root, tid, lambda t: t.__setitem__("opening_at", tickets.now()), by=by)
+    return n, tid, True
+
+
+def close(root: Path, kind: str, by: str, number: int | None = None) -> dict:
     """End the session without a ticket of this kind: a helper's session stops (its conversation is kept,
-    the next New resumes it); the plain terminal closes and its shell ends. Not there or not on: nothing
-    happens."""
-    if kind not in KINDS:
-        raise Refused(f"No such session without a ticket: {kind}. Choose one of: {', '.join(KINDS)}.")
-    tid = _id(root, kind)
+    the next New resumes it); the plain terminal closes and its shell ends. Its binding to a ticket ends
+    (ORCH-3976). Not there or not on: nothing happens."""
+    _check(kind, number)
+    number = number or 1
+    tid = _id(root, kind, number)
     closed = False
+    if tid and kind in NUMBERED:
+        unbind(root, tid, by)
     if tid and kind == "terminal":
         if not _closed(root, tid):
             tickets.apply_op(root, tid, lambda t: t.__setitem__("closed_at", tickets.now()), by=by)
@@ -276,16 +409,181 @@ def close(root: Path, kind: str, by: str) -> dict:
         closed = stop_shell(root, tid) or closed
     elif tid and runs.running(root, tid):
         closed = bool(runs_live.stop(root, tid, hold=True))
-    return {**(one(root, kind) or {"kind": kind, "title": TITLES[kind]}), "closed": closed}
+    gone = {"kind": kind, "number": number, "title": _title(kind, number)}
+    return {**(one(root, kind, number) or gone), "closed": closed}
 
 
-def interrupt(root: Path, kind: str) -> dict:
+def interrupt(root: Path, kind: str, number: int | None = None) -> dict:
     """Stop only the current step of the session without a ticket of this kind (`orch session stop`,
     ORCH-817): the session stays open. A plain terminal has no step to stop."""
-    if kind not in KINDS:
-        raise Refused(f"No such session without a ticket: {kind}. Choose one of: {', '.join(KINDS)}.")
+    _check(kind, number)
     if kind == "terminal":
         raise Refused("A plain terminal has no step to stop. End it with: orch session end terminal")
-    tid = _id(root, kind)
+    number = number or 1
+    tid = _id(root, kind, number)
     done = bool(tid and runs.running(root, tid) and runs_live.interrupt(root, tid))
-    return {**(one(root, kind) or {"kind": kind, "title": TITLES[kind]}), "interrupted": done}
+    gone = {"kind": kind, "number": number, "title": _title(kind, number)}
+    return {**(one(root, kind, number) or gone), "interrupted": done}
+
+
+# ---------------------------------------------------------------- binding to a ticket (ORCH-3976)
+
+
+def _claim_of(root: Path, tid: str, hidden: str) -> dict | None:
+    """The claim on ticket tid that the session on hidden holds, alive; None otherwise."""
+    rec = runs.read(root, tid)
+    if rec and rec.get("via_session") == hidden and runs.state(rec) == "alive":
+        return rec
+    return None
+
+
+def bound(root: Path, hidden: str) -> dict | None:
+    """{id, key, title} of the ticket the session on this hidden ticket is bound to, None when it is not. A
+    helper's binding holds only while its claim on the ticket does (a session that died is bound to nothing);
+    a plain terminal's while the terminal is open."""
+    try:
+        h = tickets.load(root, hidden)
+        tid = h.get("bound_to")
+        if not isinstance(tid, str):
+            return None
+        if h.get("session") == "empty" and _claim_of(root, tid, hidden) is None:
+            return None
+        t = tickets.load(root, tid)
+    except Exception:  # noqa: BLE001 - a ticket that is gone binds nothing
+        return None
+    return {"id": tid, "key": t.get("key") or "", "title": t.get("title") or ""}
+
+
+def _bind_text(t: dict, hidden: str) -> str:
+    ref = t.get("key") or t["id"]
+    return (
+        f"This session is now bound to ticket {ref}: {t.get('title') or ''}. Work on it there: read it "
+        f"(orch ticket show {ref}), add its steps and record evidence on {ref} as the orch skill says "
+        f"(orch check add {ref} ..., orch check done {ref} ...), and end with orch ticket summary {ref} and "
+        f"orch ticket status {ref} done. Always name {ref} in orch commands. This hidden ticket ({hidden}) "
+        "stays only your conversation."
+    )
+
+
+def bind(root: Path, kind: str, number: int | None, ticket: str, by: str) -> dict:
+    """Bind the open empty helper or plain terminal (kind, number) to a ticket. A helper takes the ticket's
+    claim with its own process (refused while another helper works on it; it ends with the session), the
+    ticket keeps its conversation for later, and the helper is told to work there. A plain terminal only
+    carries the link. Bound to another ticket before: that binding ends. {session..., bound, changed}."""
+    _check(kind, number)
+    if kind not in NUMBERED:
+        raise Refused(
+            f"The {TITLES[kind]} is not bound to a ticket. Bind an empty helper or a plain terminal."
+        )
+    number = number or 1
+    hidden = _id(root, kind, number)
+    name = _title(kind, number)
+    if hidden is None or not _is_open(root, kind, hidden):
+        raise Refused(f"The {name} is not open. Open it first: orch session new {kind}")
+    tid = tickets.resolve(root, ticket)
+    t = tickets.load(root, tid)
+    if tickets.is_hidden(t):
+        raise Refused("A session can only be bound to a ticket, not to the Chat, the Manager or a session.")
+    if t.get("status") in ("done", "dropped"):
+        raise Refused(f"{t.get('key') or tid} is finished. Bind the session to an open ticket.")
+    cur = bound(root, hidden)
+    if cur and cur["id"] == tid:
+        return {**(one(root, kind, number) or {}), "changed": False}
+    if kind == "empty":
+        rec = runs.read(root, hidden) or {}
+        if not isinstance(rec.get("pid"), int) or runs.state(rec) != "alive":
+            raise Refused(f"The {name} is still starting. Bind it once it runs.")
+        agent = str(rec.get("agent") or adapters.chosen(root))
+        # one atomic claim: refused (Busy) while another helper works on the ticket
+        try:
+            claim = runs.claim(
+                root, tid, by, agent, "oneshot", pid=rec["pid"], hand=True, reason=f"bound to the {name}"
+            )
+        except runs.Busy:
+            raise Refused(
+                f"A helper works on {t.get('key') or tid} already, so the {name} cannot be bound to it."
+            ) from None
+        try:
+            runs.set_process_fields(
+                root, tid, claim["run"], via_session=hidden,
+                agent_pid=rec.get("agent_pid"), agent_pid_started=rec.get("agent_pid_started"),
+            )  # fmt: skip
+        except BaseException:  # never a claim nobody can name as this session's
+            runs.release(root, tid, claim["run"])
+            raise
+        if isinstance(rec.get("session"), str):  # the ticket keeps the conversation to continue it later
+            try:
+                tickets.record_session(root, tid, agent, rec["session"], runs.host())
+            except Exception:  # noqa: BLE001 - an extra; the binding stands without it
+                pass
+    if cur:
+        _end_binding(root, hidden, cur["id"], by)
+    tickets.apply_op(root, hidden, lambda h: h.__setitem__("bound_to", tid), by=by)
+    key = t.get("key") or tid
+
+    def line(x: dict) -> None:
+        tickets.add_history(x, by, f"The {name} is bound to this ticket")
+
+    tickets.apply_op(root, tid, line, by=by)
+    notes = []
+    if kind == "empty":
+        try:
+            runs_live.send(root, hidden, by, _bind_text(t, hidden), kind="event")
+        except Exception:  # noqa: BLE001 - bound all the same; the person tells the helper
+            notes.append(f"The {name} could not be told; tell it to work on {key}.")
+    return {**(one(root, kind, number) or {}), "changed": True, "notes": notes}
+
+
+def _end_binding(root: Path, hidden: str, tid: str, by: str) -> None:
+    """The session on hidden lets go of ticket tid: its claim there ends (only its own)."""
+    rec = runs.read(root, tid)
+    if rec and rec.get("via_session") == hidden:
+        runs.release(root, tid, rec["run"])
+
+
+def unbind(root: Path, hidden: str, by: str) -> str | None:
+    """End the binding of the session on this hidden ticket (its end, or `orch session unbind`): the claim it
+    holds on the ticket ends. The id of the ticket it was bound to, None when it was not."""
+    try:
+        tid = tickets.load(root, hidden).get("bound_to")
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(tid, str):
+        return None
+    _end_binding(root, hidden, tid, by)
+    tickets.apply_op(root, hidden, lambda h: h.pop("bound_to", None), by=by)
+    return tid
+
+
+def _rebind(root: Path, hidden: str, by: str) -> list[str]:
+    """After a new start of the empty helper on hidden (a new permission mode, or after it ended by itself):
+    still bound to an open ticket whose claim it lost, it takes the claim again with its new process; when
+    another helper took the ticket meanwhile, the binding ends."""
+    try:
+        h = tickets.load(root, hidden)
+    except Exception:  # noqa: BLE001
+        return []
+    tid = h.get("bound_to")
+    if not isinstance(tid, str) or _claim_of(root, tid, hidden) is not None:
+        return []
+    try:  # its old claim is dead, so bind() sees no binding and takes the claim again
+        bind(root, "empty", tickets.session_number(h), tid, by)
+    except Exception as e:  # noqa: BLE001 - busy, finished or gone: it starts without a ticket
+        tickets.apply_op(root, hidden, lambda x: x.pop("bound_to", None), by=by)
+        return [f"It starts without a ticket: {e}"]
+    return []
+
+
+def binding_of_caller(root: Path) -> tuple[str, int] | None:
+    """(kind, number) of the empty helper this command runs inside (its ORCH_TICKET is that session's hidden
+    ticket), None elsewhere: `orch ticket new --bind` and `orch session bind` with no session given."""
+    hidden = os.environ.get("ORCH_TICKET") or ""
+    if not hidden.startswith("t_"):
+        return None
+    try:
+        t = tickets.load(root, hidden)
+    except Exception:  # noqa: BLE001
+        return None
+    if t.get("session") != "empty" or tickets.hidden_kind(t) != "empty":
+        return None
+    return "empty", tickets.session_number(t)

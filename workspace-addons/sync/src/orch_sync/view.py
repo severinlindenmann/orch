@@ -7,7 +7,8 @@ left out). Reads the same facts as the Sync card (`act.status`); changes nothing
 import re
 from datetime import UTC, datetime
 
-from . import act, repo
+from . import act
+from . import problems as storage
 
 STATE = {
     "off": ("Sync is off", "neutral"),
@@ -15,7 +16,7 @@ STATE = {
     "synced": ("Everything is synced", "good"),
     "syncing": ("Syncing now", "neutral"),
     "paused": ("Sync is paused, something needs you", "needs-you"),
-    "offline": ("Sync can't reach the other place right now", "warn"),
+    "offline": (storage.LIST[storage.OFFLINE].status.split(". ")[0], "warn"),  # the one list's words
     "problem": (
         "Sync can't send the backup, something needs you",
         "needs-you",
@@ -170,6 +171,6 @@ def build(root, settings, now=None):
         )
     elif s["shown"] in ("paused", "offline", "problem"):
         view.update(notice=clean(text), notice_tone=tone)
-    elif s["last_error"] and s["last_error"] not in repo.REMOTE_PROBLEMS:
+    elif s["last_error"] and not storage.of(s["last_error"]):
         view.update(notice=clean(f"{text}. Last problem: {s['last_error']}"), notice_tone="warn")
     return view

@@ -144,7 +144,7 @@ def test_wrong_status_filter_is_a_value_not_a_command(proj, run, capsys, new_tic
     from orch import tickets
 
     t = new_ticket()
-    before = {p.name: p.read_bytes() for p in (proj / ".orch" / "tickets").iterdir()}
+    before = {p.name: p.read_bytes() for p in (proj / ".orch" / "tickets").iterdir() if p.is_file()}
     names = ", ".join(tickets.STATUSES)
     for argv in (["--status", "working"], ["--status", "Working", "--json"]):  # ORCH-2772: shown name works
         code, _, err = run("ticket", "list", *argv)
@@ -153,7 +153,7 @@ def test_wrong_status_filter_is_a_value_not_a_command(proj, run, capsys, new_tic
     assert code == 2 and err == f'"nonsense" is not a status to filter by. Choose one of: {names}.\n'
     code, _, err = run("ticket", "list", "--status", "won't do")  # ORCH-2772: Won't do is dropped
     assert code == 0, err
-    assert {p.name: p.read_bytes() for p in (proj / ".orch" / "tickets").iterdir()} == before
+    assert {p.name: p.read_bytes() for p in (proj / ".orch" / "tickets").iterdir() if p.is_file()} == before
 
     code, out, _ = run("ticket", "list", "--status", "active", "--json")
     assert code == 0 and json.loads(out) == []

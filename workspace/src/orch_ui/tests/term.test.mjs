@@ -173,6 +173,25 @@ test('typing stays off when the workspace setting is off, and a refused request 
   assert.equal(byKey(ui.el, 'term-type').hidden, true, 'no keyboard icon once the server said no');
 });
 
+test('ORCH-3977: off a Mac Ctrl+V and Ctrl+Shift+V paste (left to the browser); Ctrl+Shift+C is never a stop; on a Mac Ctrl+V stays the helper\'s', () => {
+  const {ui, xt} = live();
+  ui.setTyping(true);
+  xt.sel = '';
+  const key = (k, o = {}) => xt.keys({type: 'keydown', key: k, ctrlKey: true, preventDefault() { throw new Error('the browser paste must not be stopped'); }, ...o});
+  navigator.platform = 'Win32';
+  try {
+    assert.equal(key('v'), false, 'Ctrl+V goes to the browser, which pastes');
+    assert.equal(key('V', {shiftKey: true}), false, 'Ctrl+Shift+V too');
+    assert.equal(key('C', {shiftKey: true}), false, 'Ctrl+Shift+C with nothing selected is not sent as Ctrl+C');
+    assert.equal(key('c'), true, 'plain Ctrl+C still stops the helper');
+    navigator.platform = 'MacIntel';
+    assert.equal(key('v'), true, 'on a Mac Cmd+V pastes; Ctrl+V is a key for the program');
+  } finally { delete navigator.platform; }
+  // the paste the browser then fires goes in as one block
+  const p = ui.el.fire('paste', {target: xt.textarea, clipboardData: {getData: () => 'git status'}});
+  assert.ok(p.defaultPrevented);
+});
+
 test('ORCH-2199: a paste goes in as one block without a question and never presses Enter by itself', async () => {
   const {ui, sent, xt} = live();
   const p = ui.el.fire('paste', {target: xt.textarea, clipboardData: {getData: () => 'echo hi\nrm x\n'}});

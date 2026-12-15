@@ -788,6 +788,30 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             body = packed
         return self._send(200, body, ctype, hdr, csp=csp)
 
+    def _send_json_tagged(self, body: bytes):
+        """JSON the page reads again and again (ORCH-3977): tagged by its content hash, so an unchanged answer is a 304
+        with no body; gzip-compressed when accepted (its own tag, as _send_static). Never kept without asking."""
+        import gzip
+
+        tag = content_tag(body)
+        packed = (
+            gzip.compress(body, compresslevel=5)
+            if len(body) > GZIP_MIN and _accepts_gzip(self.headers.get("Accept-Encoding"))
+            else None
+        )
+        hdr = {
+            "ETag": f'"{tag}-gz"' if packed is not None else f'"{tag}"',
+            "Cache-Control": "private, no-cache",
+            "Vary": "Accept-Encoding",
+        }
+        asked = {t.strip().removeprefix("W/") for t in (self.headers.get("If-None-Match") or "").split(",")}
+        if hdr["ETag"] in asked:
+            return self._send(304, b"", "application/json", hdr)
+        if packed is not None:
+            hdr["Content-Encoding"] = "gzip"
+            body = packed
+        return self._send(200, body, "application/json", hdr)
+
     def _send(self, code, body: bytes, ctype: str, extra: dict | None = None, csp: str | None = None):
         self._answer_log(code)
         act = getattr(self, "_act", None)
@@ -1395,6 +1419,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self._frame or self._same_origin()
         ):  # no foreign page triggers pulls
             return self._send(403, b"forbidden", "text/plain")
+        if path.startswith("/api/") and selfupdate.answer_data(self):  # new page, old server (ORCH-3967)
+            return
         if (
             path == "/ready" and self.nonce
         ):  # challenge-response for start/stop; the nonce itself is never sent
@@ -1730,9 +1756,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                     json.dumps(sessiontalk.turn_text(self.root, m.group(1), turn)).encode(),
                     "application/json",
                 )
-            return self._send(
-                200, json.dumps(sessiontalk.talk(self.root, m.group(1))).encode(), "application/json"
-            )
+            # ORCH-3977: read every few seconds, also while the pane shows the terminal, so an unchanged conversation
+            # answers 304 with no body and a changed one comes gzip-compressed (a slow connection stays usable)
+            return self._send_json_tagged(json.dumps(sessiontalk.talk(self.root, m.group(1))).encode())
         m = re.fullmatch(r"/api/jobs/(t_[a-z0-9]{6,16})", path)
         if m:  # the "!" commands of a stopped helper's chat with their last lines (ORCH-3272), read only
             from orch import localrun
@@ -2858,7 +2884,11 @@ def act_reply(body: dict, extra) -> dict:
                 "addon": str((body.get("args") or {}).get("addon"))[:32],
                 "answer": extra,
             }
-    if body.get("op") == "card.run" and isinstance(extra, dict) and isinstance(extra.get("ok"), bool):
+    if (
+        body.get("op") in ("card.run", "card.term")
+        and isinstance(extra, dict)
+        and isinstance(extra.get("ok"), bool)
+    ):
         # Run it now (ORCH-848): what the command printed, for the card to show (plain text, capped)
         reply["run_result"] = {
             "ok": extra["ok"],

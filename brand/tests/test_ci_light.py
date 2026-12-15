@@ -326,6 +326,8 @@ def test_the_browser_version_is_the_page_jobs_one():
     assert relay.index("uses: actions/setup-node@v4") < relay.index("uses: ./.github/actions/playwright-chromium")
     action = (ROOT / ".github" / "actions" / "playwright-chromium" / "action.yml").read_text(encoding="utf-8")
     assert f'default: "{light.PLAYWRIGHT}"' in action
+    # a machine that reads no Ubuntu package list gets two more tries with a fresh apt-get update (ORCH-3900)
+    assert "for try in 1 2 3; do" in action and "sudo apt-get update" in action
     # the dashboard pictures install through the action on Linux too, not with their own --with-deps line (ORCH-3900)
     shots = (ROOT / ".github" / "workflows" / "dash-shots.yml").read_text(encoding="utf-8")
     assert shots.count("uses: ./.github/actions/playwright-chromium") == 1
