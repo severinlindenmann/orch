@@ -53,7 +53,7 @@ echo "$made"; winvm start "$NAME"; stamp clone-up $t
 t=$SECONDS
 git -C "$REPO" archive --format=zip -o "$OUT/src.zip" "$COMMIT"
 # The golden image reads the VM's hardware clock (UTC) as local time (W. Europe) and its time service is stopped,
-# so a clone runs 1 h behind: a certificate issued in that hour is "not valid yet" and uv cannot reach PyPI
+# so a clone runs 1 h behind and https to PyPI fails ("not valid yet") when its key changed in that hour
 # (ORCH-4198). Set the clone's clock from this Mac's before anything downloads.
 winvm ssh "$NAME" "Set-Date -Date ([DateTime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc).AddSeconds($(date -u +%s)).ToLocalTime()) | Out-Null"
 winvm ssh "$NAME" 'New-Item -ItemType Directory -Force C:\ci | Out-Null'

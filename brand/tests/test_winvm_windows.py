@@ -138,7 +138,7 @@ def test_a_dropped_ssh_connection_keeps_waiting_for_the_tests(tmp_path):
     log = (out / "tests.log").read_text()
     assert "42 passed" in log and "connection drops while waiting for the tests: 2" in log
     # ORCH-4198: the clone boots 1 h behind (hardware clock read as local time); its clock is set from the Mac's
-    # before setup downloads anything, or a fresh certificate is "not valid yet".
+    # before setup downloads anything, or https to PyPI can fail as "not valid yet".
     calls = (tmp_path / "calls").read_text().splitlines()
     clock = next(i for i, c in enumerate(calls) if c.startswith("ssh ") and "Set-Date" in c)
     setup = next(i for i, c in enumerate(calls) if c.startswith("run ") and "setup.ps1" in c)
