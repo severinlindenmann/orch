@@ -1061,7 +1061,7 @@ function settingsPage() {
   const current = settingsTab === 'addons' ? 'home' : settingsTab;
   const tabLabel = id => id === 'home' ? 'Add-ons' : id === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[id];
   const tabHref = id => id === 'home' ? '#settings' : '#settings/' + (SETTINGS_TAB_ADDRESS[id] || id);
-  const nav = h('nav', {className:'settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs'}, tabs.map(id =>
+  const nav = h('nav', {className:'tabs settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs'}, tabs.map(id =>
     h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id}, tabLabel(id))));
   return fragment(h('div', {className:'settings stack settings-wide', 'data-key':'settings-root', 'data-page':settingsTab},
     heading('Settings', typeof settingsHomeLine === 'function' ? settingsHomeLine(settings) : ''),
