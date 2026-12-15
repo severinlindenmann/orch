@@ -463,6 +463,7 @@
     let ok;
     try { ok = await compute(); } catch (e) { ok = true; S.rows = []; UI.toast('That could not be read. Try again in a moment.', 'error'); }
     if (ok === false) return;
+    $('#files').removeAttribute('aria-busy');  // the skeleton of the first paint is gone now
     $('#files').dataset.mode = gallery() ? 'gallery' : 'list'; $('#files-mid').classList.toggle('searching', !!S.q.trim());
     drawTree(); drawWhere(); drawHead(); drawList(); drawPreview();
     document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === S.view)));

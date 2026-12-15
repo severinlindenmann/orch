@@ -105,6 +105,9 @@ def build(root, page: int = 1) -> dict:
     notes = []
     if data["shown"] < total:
         notes.append("The list is too long: helpers see only the newest lessons. Shorten or delete old ones.")
+        # E2E r12 #22: the notice's one button says what it does and opens the oldest lessons (a link to this page
+        # becomes the notice's page button on the dashboard), never "← Add-ons"
+        view["header"]["link"] = {"label": "Review old lessons", "to": "app:addon/lessons"}
     n = data["unreadable"]
     if n:
         what = (

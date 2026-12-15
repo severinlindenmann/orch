@@ -120,11 +120,13 @@
     // The row follows the gallery (.sw-item): the name gets the whole row width and wraps to a second line when long
     // (manager review 17 Nov: a cut name cannot tell two workspaces apart). Under it one grey line holds the state
     // ("Current", "Not running" or the type) and who waits ("1 needs you"); the right side only has the tick on the current one.
+    // E2E r12 #20: the workspace's name as the header says it ("ORCH Development"); its folder lower down, in the grey line
     const label = w.here && typeof L.name === 'function' && L.name() ? L.name() : w.name;
+    const folder = typeof w.folder === 'string' && w.folder && w.folder !== label ? w.folder : null;
     const state = w.here ? 'Current' : !w.url ? 'Not running' : typeof w.type === 'string' && w.type.trim() ? w.type : null;
     const needs = Number.isInteger(w.needs) && w.needs > 0
       ? n('span', {className: 'sw-needs'}, w.needs + (w.needs === 1 ? ' needs you' : ' need you')) : null;
-    const sub = state || needs ? n('span', {className: 'meta'}, state, state && needs ? ' · ' : null, needs) : null;
+    const sub = state || needs || folder ? n('span', {className: 'meta'}, [folder, state].filter(Boolean).join(' · '), (folder || state) && needs ? ' · ' : null, needs) : null;
     const details = n('span', {className: 'grow sw-item-details'}, n('span', {className: 'ws-item-name'}, label), sub);
     const status = w.here ? n('span', {className: 'sw-item-status'}, n('span', {className: 'sw-tick', 'aria-hidden': 'true'}, '✓')) : null;
     // Running workspaces on this computer are links (switching = opening their dashboard); the current one and stopped ones are not.

@@ -3,6 +3,12 @@
 (()=>{'use strict';const UI=window.UI=window.UI||{};
 const NS='http://www.w3.org/2000/svg';
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
+/* E2E r12 #21: a long question (a relay request quotes the whole request) is no heading of 8 lines: its first
+   paragraph, at most LEAD_MAX characters (about 3 lines), is the heading; the rest follows lower down at text size */
+const LEAD_MAX=180,leadSplit=q=>{q=String(q||'');const para=q.split(/\n\s*\n/)[0];let lead=para;
+ if(lead.length>LEAD_MAX){const cut=lead.slice(0,LEAD_MAX),end=Math.max(cut.lastIndexOf('. '),cut.lastIndexOf('? '),cut.lastIndexOf('! '));lead=end>40?cut.slice(0,end+1):cut.slice(0,Math.max(cut.lastIndexOf(' '),40))}
+ const rest=q.slice(lead.length).trim();return [lead.trim(),rest]};
+UI.leadSplit=leadSplit;
 const svg=(cls,inner)=>{const s=document.createElementNS(NS,'svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');s.setAttribute('class',cls);s.innerHTML=inner;return s};
 const ST={
  todo:'<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/>',
@@ -653,11 +659,11 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   const t0=String(it.title||'').replace(/[\s….]+$/,''),cut=!!(it.text&&t0&&it.text.startsWith(t0));/* the title is only a cut copy of the question: show the question once, in the title's place */
   /* ORCH-2182 (Focused review A, behind o.decisionFirst): the decision first ("You decide:" the question, else the
      title), then "If you wait:" when the helper gave it; the title stays as one quiet line when it says more */
-  if(df){const d=el('h3','swipe-decide'),q=it.text||it.title||'';d.append(el('span','swipe-lead-word','You decide: '),q);d.title=q;h.append(m,d);
+  if(df){const d=el('h3','swipe-decide'),q=it.text||it.title||'',[ql,qr]=leadSplit(q);d.append(el('span','swipe-lead-word','You decide: '),ql);d.title=q;h.append(m,d);if(qr)h.append(el('p','swipe-text',qr));
    if(it.text&&it.title&&!cut&&it.text!==it.title)h.append(el('p','swipe-ticket',it.title));
    if(it.ifWait){const w=el('p','swipe-wait');w.append(el('span','swipe-lead-word','If you wait: '),it.ifWait);h.append(w)}}
   else if(!cut){const t3=el('h3','',it.title);t3.title=it.title;h.append(t3,m);if(it.text&&it.text!==it.title)h.append(el('p','swipe-text',it.text))}
-  else h.append(el('p','swipe-text swipe-lead',it.text),m);
+  else{const [tl,tr]=leadSplit(it.text);h.append(el('p','swipe-text swipe-lead',tl),m);if(tr)h.append(el('p','swipe-text',tr))}
   /* a one-tap question answers without opening the ticket: say which ticket, as Home does (ORCH-1847); a result card
      whose title is what changed or the Reviewer's words keeps the ticket's name in this quiet line (R6 A, ORCH-3597) */
   if((oneTap(it)||it.kind==='check')&&it.ticketTitle&&it.ticketTitle!==it.title)h.append(el('p','swipe-ticket',it.ticketTitle));

@@ -177,6 +177,14 @@
     window.orchFirstState = window.fetch("/api/state", { cache: "no-store" });
     window.orchFirstState.catch(function () { /* app.js reads again */ });
   } catch (e) { window.orchFirstState = null; }
+  // E2E r12 #25: on a ticket's page the whole ticket is read side by side with the state too (a finished ticket is
+  // not in the state: the page asked for it only once the state was in, and the two waits added up, 4.4 s warm).
+  // app.js takes it once (loadFullTicket) when it is the ticket it asks for, else it reads again.
+  try {
+    var m = /^#ticket\/([A-Za-z0-9_-]{1,40})(?:[/?]|$)/.exec(location.hash || "");
+    window.orchFirstTicket = m ? window.fetch("/api/ticket/" + m[1], { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }) : null;
+  } catch (e) { window.orchFirstTicket = null; }
 })();
 // A page loaded while an add-on change reinstalls orch can get its scripts missing or empty (the old server still
 // answers while the files are replaced) and then stays on the loading skeleton (ORCH-1034, seen in the walk). A

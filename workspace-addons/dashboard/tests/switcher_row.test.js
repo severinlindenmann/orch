@@ -79,3 +79,16 @@ test('the current workspace shows the tick on the right, others nothing', () => 
   assert.equal(cur[2].children[0].className, 'sw-tick');
   assert.equal(other.length > 2 && other[2] ? text(other[2]) : '', '');
 });
+
+test('E2E r12 #20: a row shows the workspace name, its folder lower down in the grey line', () => {
+  const rows = load([
+    {name: 'ORCH Development', folder: 'workspace-orch', here: true, needs: 4, url: 'http://127.0.0.1:8788/'},
+    {name: 'Fernscout', folder: 'workspace-fernscout', needs: 7, url: 'http://127.0.0.1:8790/'},
+    {name: 'relay-a', folder: 'relay-a'},
+  ]);
+  const name = r => text(r[1].children[0]), line = r => text(r[1].children[1]);
+  assert.deepEqual(rows.map(name), ['ORCH Development', 'Fernscout', 'relay-a']);
+  assert.equal(line(rows[0]), 'workspace-orch · Current · 4 need you');
+  assert.equal(line(rows[1]), 'workspace-fernscout · 7 need you');
+  assert.equal(line(rows[2]), 'Not running', 'a folder that is the name is not said twice');
+});
