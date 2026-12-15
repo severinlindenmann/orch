@@ -32,7 +32,14 @@ async function wsSend(ws, msg) {
   const r = await fetch(PUB + '/v1/messages', { method: 'POST', headers: wsH(ws), body: JSON.stringify(m) });
   if (r.status >= 300) throw new Error('send ' + r.status + ' ' + (await r.text()));
 }
-const inboxOf = async (ws) => { const x = await (await fetch(PUB + '/v1/inbox', { headers: wsH(ws) })).json(); return (x.items || x).map((i) => i.message || i); };
+// the workspace reads its inbox and takes what it read, as orch does: only then does the person's text say Sent
+async function inboxOf(ws) {
+  const x = await (await fetch(PUB + '/v1/inbox', { headers: wsH(ws) })).json();
+  const ms = (x.items || x).map((i) => i.message || i);
+  ws.seen = [...(ws.seen || []), ...ms.filter((m) => !(ws.seen || []).some((s) => s.id === m.id))];
+  if (ms.length) await fetch(PUB + '/v1/inbox/ack', { method: 'POST', headers: wsH(ws), body: JSON.stringify({ ids: ms.map((m) => m.id) }) });
+  return ws.seen;
+}
 async function workspace(name) {
   const a = await admin('POST', '/admin/api/workspaces', { name, description: 'd', tags: ['x'] });
   const ws = { id: a.j.id || a.j.workspace?.id, token: a.j.token, name };
@@ -102,6 +109,9 @@ await step('write and read', async () => {
   await wsSend(garden, { to: 'phones', type: 'text', body: { text: 'Tulips are on the list now.' } });
   check(await waitFor(async () => (await pp.getByText('Tulips are on the list now.').count()) > 0, 20000), 'the helper\'s reply shows without reloading');
   check(await fits(pp), 'the chat fits the phone');
+  const mine = pp.locator('.msg-row.mine', { hasText: 'Add tulips too, please.' }).first();
+  const settled = await waitFor(async () => /Sent/.test(await mine.innerText()), 10000);
+  check(settled, 'her text says Sent once the workspace took it: ' + (await mine.innerText()).replace(/\s+/g, ' '));
   await shot(pp, 'android-chat');
   await pp.locator('[data-back]').first().tap();
   check(await pp.locator('#tabbar').isVisible(), 'Back returns to the list with the bottom bar');
