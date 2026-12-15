@@ -1149,11 +1149,14 @@ def _check_files(ticket: dict, root: Path | None) -> list[dict]:
         except (Refused, OSError, ValueError):
             rows = []
         options = _pick_option_files(ticket, root)
+        shows_picture = any(f["type"] == "img" for f in out)  # never leave the card without the result
         for a in rows:
             if a["name"].startswith(tickets.FEEDBACK_DIR + "/"):
                 continue  # the person's feedback files are not the result: the card stays the same
-            if a["name"] in proved or (a["name"].rsplit("/", 1)[-1], a["size"]) in options:
-                continue  # shown above from the evidence, or a draft the person picked from: not the result
+            if a["name"] in proved:
+                continue  # shown above from the evidence, with the helper's title
+            if shows_picture and (a["name"].rsplit("/", 1)[-1], a["size"]) in options:
+                continue  # a draft the person picked from, not the result the evidence shows
             add("artifacts", a["name"], a["name"].rsplit("/", 1)[-1], f"{a['size']} {a['mtime']}")
     return out
 

@@ -113,6 +113,9 @@ test('ORCH-3599: a heading has no # and two lines of a paragraph stay two lines'
   assert.equal(md.all('p').length, 1);
   assert.equal(md.all('br').length, 1);
   assert.ok(!md.textContent.includes('#'));
+  const wrapped = markdownDom().renderMd('This paragraph was wrapped at a width by an editor, so its lines are\nlong and **one sentence** reads on.');
+  assert.equal(wrapped.all('br').length, 0);
+  assert.equal(wrapped.all('strong').length, 1);
 });
 
 test('ORCH-2512: dynamically appended helper replies link URLs inside emphasis too', () => {

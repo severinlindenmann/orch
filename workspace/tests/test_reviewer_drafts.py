@@ -175,6 +175,8 @@ def test_the_result_card_shows_each_picture_once_and_not_the_options(proj, run, 
     assert code == 0, out + err
     review.decide(proj, tid, json.loads(out)["id"], "ok", "A", by=ME, via="dashboard", person=True)
     assert run("check", "add", tid, "Build it", "--by", "agent:x")[0] == 0
+    before = review.check_card(tickets.load(proj, tid), proj)["files"]  # no result picture yet: kept
+    assert [f["name"] for f in before] == ["plakat-a.png", "plakat-b.png"]
     (art / "plakat-blau-druck.png").write_bytes(PNG + b"druck")
     (art / "notes.png").write_bytes(PNG + b"other")
     code, out, err = run(

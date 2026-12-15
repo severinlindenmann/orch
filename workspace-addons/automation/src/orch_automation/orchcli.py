@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 from pathlib import Path
@@ -305,8 +306,14 @@ def end_waits() -> None:
     with _WAITS_LOCK:
         running = list(_WAITS)
     for p in running:
-        with contextlib.suppress(OSError):
-            p.terminate()
+        _end(p)
+
+
+def _end(p: subprocess.Popen) -> None:
+    with contextlib.suppress(OSError):
+        os.killpg(p.pid, signal.SIGTERM)
+    with contextlib.suppress(OSError):
+        p.terminate()
 
 
 def relay_since(root: Path, cursor: int, wait: int = 30):
@@ -322,9 +329,13 @@ def relay_since(root: Path, cursor: int, wait: int = 30):
         p = subprocess.Popen(
             [*_orch_cmd(), *args, "--json"],
             cwd=root,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,  # its own group: a stop ends a launcher and what it started
         )
     except OSError:
         return None
@@ -332,10 +343,11 @@ def relay_since(root: Path, cursor: int, wait: int = 30):
         _WAITS.add(p)
     try:
         if STOPPING.is_set():  # the stop came while it started
-            p.terminate()
+            _end(p)
         try:
             out, _ = p.communicate(timeout=wait + 90)
         except subprocess.TimeoutExpired:
+            _end(p)
             p.kill()
             p.communicate()
             return None

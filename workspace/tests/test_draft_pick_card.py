@@ -121,6 +121,8 @@ def test_draft_without_card_reads_the_questions():
         ("Soll ich den Tippfehler in der Datei beheben?", ["Ja", "Nein"], False),
         ("Shall I update the readme?", ["Update README.md", "Leave it"], False),
         ("Which source?", ["https://example.com/a.md", "None"], False),
+        ("Which file should I edit?", ["docs/a.md", "docs/b.md"], False),
+        ("Soll ich es ändern?", ["Ja, im Dokument ändern", "Nein"], False),
     ],
 )
 def test_options_in_a_file_are_spotted(text, options, want):
