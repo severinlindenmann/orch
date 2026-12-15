@@ -17,6 +17,7 @@ from pathlib import Path
 
 SCAN = 32 * 1024 * 1024  # never read more than this of one file (the Inbox allows 25 MB)
 ENTRIES = 512  # entries per directory: more is not a picture's Exif block
+TRIES = 8  # "Exif" markers looked at before giving up
 TEXT_MAX = 64
 CACHE = ".meta.json"  # beside the item's files: a name the Inbox never lists or serves (it starts with a dot)
 _EXIF = b"Exif\x00\x00"
@@ -33,12 +34,16 @@ _SIZE = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8}
 def _tiff(data: bytes) -> tuple[bytes, str] | None:
     """The TIFF block after the first "Exif\\0\\0" with a valid header, and its byte order."""
     pos = 0
-    while (i := data.find(_EXIF, pos)) >= 0:
-        t = data[i + len(_EXIF) :]
-        if t[:4] == b"II*\x00":
-            return t, "<"
-        if t[:4] == b"MM\x00*":
-            return t, ">"
+    for _ in range(TRIES):  # a file full of "Exif" markers costs a few looks, never one copy per marker
+        i = data.find(_EXIF, pos)
+        if i < 0:
+            return None
+        start = i + len(_EXIF)
+        head = data[start : start + 4]  # looked at in place: only a real header is copied out
+        if head == b"II*\x00":
+            return data[start:], "<"
+        if head == b"MM\x00*":
+            return data[start:], ">"
         pos = i + 1
     return None
 

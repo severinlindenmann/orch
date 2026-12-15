@@ -96,6 +96,15 @@ def test_odd_or_missing_exif_gives_no_fields_never_an_error():
         filemeta.read(bytes(raw[:cut]))
 
 
+def test_many_false_markers_are_cheap():
+    import time
+
+    junk = b"Exif\x00\x00XXXX" * 2_000_000  # 20 MB of markers without a header
+    t0 = time.monotonic()
+    assert filemeta.read(junk) == {}
+    assert time.monotonic() - t0 < 2
+
+
 def test_the_list_shows_file_details_and_keeps_the_file_byte_for_byte(proj):
     raw = _exif_jpeg()
     d = inbox_drop.drop(proj, [("kitchen.jpg", raw)], by=ME)
