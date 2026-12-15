@@ -199,11 +199,12 @@ await step('sign-in as shared', async () => {
 await step('nothing kept', async () => {
   await sp.waitForTimeout(1500);
   const kept = await sp.evaluate(async () => ({
-    dbs: (await indexedDB.databases()).map((d) => d.name).filter((n) => /orch/.test(n || '')),
+    dbs: (await indexedDB.databases()).map((d) => d.name).filter(Boolean),
     caches: await caches.keys(),
     local: Object.keys(localStorage).filter((k) => /orch/.test(k)),
   }));
   check(kept.caches.length === 0, 'no cached app files on the shared computer: ' + JSON.stringify(kept.caches));
+  check(kept.local.length === 0, 'nothing of orch in this browser\'s local storage: ' + JSON.stringify(kept.local));
   // the browser key and the push store live in memory only; an empty store opened by the page counts as nothing
   const withData = await sp.evaluate(async (names) => {
     const out = [];
@@ -221,7 +222,11 @@ await step('nothing kept', async () => {
   await sp.locator('#signout').getByRole('button', { name: 'Sign out' }).click();
   await sp.getByRole('heading', { name: 'You are signed out' }).waitFor();
   await sp.goBack().catch(() => {});
+  await sp.waitForLoadState();
+  await sp.waitForTimeout(1000);
   check((await sp.getByText('Looks good, thanks.').count()) === 0, 'Back after sign-out shows none of her texts');
+  await sp.goto(PUB + '/app');
+  check(await waitFor(async () => (await sp.getByRole('heading', { name: 'Sign in' }).count()) > 0, 15000), 'opening the app again asks for the sign-in');
 });
 await shared.close();
 await browser.close();
