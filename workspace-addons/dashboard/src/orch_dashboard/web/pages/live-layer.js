@@ -481,6 +481,12 @@ function liveLayerPin(key) {
   window.LiveSessions?.pin(key, on);  // shows at once ('orch:live-pins'), saved in the workspace
   return on;
 }
+// e2e r12 #5: at phone width the Live sheet covers the page, so a page change (also Back) puts it away behind the bar.
+window.addEventListener('hashchange', () => {
+  if (!document.getElementById('live-dock') || !liveLayerPhone()) return;
+  const m = liveLayerModel().mode;
+  if (m === 'bottom' || m === 'full') liveLayerDo({type:'min'});
+});
 // A pin or unpin (here, on the wall, after a failed save): a pinned session moves first, in the bar and here.
 window.addEventListener('orch:live-pins', () => {
   if (!document.getElementById('live-dock')) return;
