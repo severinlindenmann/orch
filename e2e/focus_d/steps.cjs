@@ -2955,7 +2955,14 @@ async function reviewReach(page, dash, width) {
   if (!r || r.y + r.height > top + 1 || r.y < 0) throw new Error(`the card's answer button is not in reach above the layer (button ${r && Math.round(r.y)}-${r && Math.round(r.y + r.height)}, layer from ${Math.round(top)})`);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(200);
-  const card = await page.locator(btn).first().evaluate(b => Math.round((b.closest('.swipe-card, .card-row, .card') || b).getBoundingClientRect().top));
+  // a deck's answer bar sits under its stage, outside the card: the card is the deck's front card (ORCH-4255: the
+  // fixture reads the Review list since ORCH-4161, so a deck card is there, not only the stand-in question)
+  const card = await page.locator(btn).first().evaluate(b => {
+    let deck = b.closest('.swipe-actions');
+    while (deck && !deck.querySelector('.swipe-stage')) deck = deck.parentElement;
+    const front = deck && deck.querySelector('.swipe-stage .swipe-card:not([aria-hidden="true"])');
+    return Math.round((front || b.closest('.swipe-card, .card-row, .card') || b).getBoundingClientRect().top);
+  });
   if (card > top - 120) throw new Error(`the first card starts at ${card} px, the layer at ${Math.round(top)}: no room to read it`);
   await noSideways(page);
 }
