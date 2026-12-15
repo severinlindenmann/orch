@@ -205,9 +205,10 @@ function diagCard(settings, titled = true) {
       settingsText('p', {className:'meta'}, 'On by default. Keeps the last 7 days. Off stops new notes.')),
       h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Problem log', 'aria-checked':on, 'data-key':'settings-switch-diag', 'data-action':'diag-set', disabled:off})),
     h('div', {className:'card-row name-row'}, h('span', {className:'set-label'}, 'Saved reports'),
-      h('p', {className:'grow set-ctl', 'data-key':'settings-diag-reports'}, n === 1 ? '1 report' : n + ' reports', reports.last ? h('span', {className:'meta'}, ' · last ' + time(reports.last)) : null),
-      snapshot ? null : h('button', {type:'button', className:'btn ghost sm', 'data-action':'diag-delete-reports', 'data-key':'settings-diag-delete-reports', disabled:off || !n}, 'Delete all')),
-    settingsText('p', {className:'card-row meta', 'data-key':'settings-diag-delete-help'}, 'Deletes the saved problem reports on this computer. Your tickets and files stay.')));
+      h('div', {className:'grow set-ctl'}, h('p', {'data-key':'settings-diag-reports'}, n === 1 ? '1 report' : n + ' reports', reports.last ? h('span', {className:'meta'}, ' · last ' + time(reports.last)) : null),
+        // what Delete all does, under the count it deletes (one row, not a loose line below the card's rows)
+        settingsText('p', {className:'meta', 'data-key':'settings-diag-delete-help'}, 'Deletes the saved problem reports on this computer. Your tickets and files stay.')),
+      snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'diag-delete-reports', 'data-key':'settings-diag-delete-reports', disabled:off || !n}, 'Delete all'))));
 }
 async function diagSwitch() {
   const on = state.settings?.diag_enabled === false;
@@ -292,6 +293,7 @@ function terminalTypingCard(settings) {
   return h('div', {className:'stack', 'data-key':'settings-terminal-typing'}, h('h2', {className:'set-sub'}, 'Plain terminal'),
     h('div', {className:'card'}, h('div', {className:'card-row name-row', 'data-key':'settings-terminal-typing-row'},
       h('div', {className:'grow'}, settingsText('p', {}, 'Let me type into the plain terminal'), settingsText('p', {className:'meta'}, 'A plain terminal is a shell on this computer. When on, anyone signed in to this dashboard can type commands into it. Only the owner can change this.')),
+      h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'),
       h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':on, 'aria-label':'Let me type into the plain terminal', 'data-action':'terminal-typing', 'data-key':'settings-terminal-typing-switch', disabled:snapshot || settingsBusy.has('terminal-typing')}, on ? 'On' : 'Off'))));
 }
 function peoplePanel(settings) {
@@ -446,9 +448,9 @@ function releaseMergeButton(settings, key = 'settings-switch-release-merge') {
   return h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Put new versions live without my click', 'aria-checked':!!settings?.release_merge_on, 'data-key':key, 'data-action':'release-merge-set', disabled:snapshot || settingsBusy.has('release_merge')});
 }
 // The same switch as a row of the pull-requests add-on's own settings page (#1228), same words, same release_merge.set.
-function releaseMergeRow(row, settings) {
-  return row('Releases', h('div', {}, settingsText('p', {}, 'Put new versions live without my click'), settingsText('p', {className:'meta'}, RELEASE_MERGE_WORDS)),
-    releaseMergeButton(settings, 'addon-detail-release-merge'), 'addon-detail-release-merge-row');
+function releaseMergeRow(item, settings) {
+  return item('Put new versions live without my click', RELEASE_MERGE_WORDS,
+    fragment(h('span', {className:'switch-text', 'aria-hidden':'true'}, settings.release_merge_on ? 'On' : 'Off'), releaseMergeButton(settings, 'addon-detail-release-merge')), 'addon-detail-release-merge-row');
 }
 // Prepare tickets when I save (ORCH-741, draft ORCH-730 section 4): on by default; off = Save without starting
 // keeps the ticket as written until Start. Only a person turns it on (it starts helpers).
@@ -877,7 +879,7 @@ function phonePanel(phoneAddon, settings) {
   const {connected, address, workspaces} = relayInfo(phoneAddon);
   const rowOf = (label, value, action, key) => h('div', {className:'card-row name-row', 'data-key':key}, h('span', {className:'set-label'}, label), h('div', {className:'grow set-ctl'}, ...asList(value)), action);
   const btn = (label, cls, name, extra = {}) => snapshot ? null : h('button', {type:'button', className:'btn sm ' + cls, 'data-action':name, 'data-key':'phone-' + name, ...extra}, label);
-  const note = snapshot ? null : h('button', {type:'button', className:'btn ghost sm', 'data-action':'relay-note', 'data-key':'phone-relay-note'}, 'Copy a note for my admin');
+  const note = snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'relay-note', 'data-key':'phone-relay-note'}, 'Copy a note for my admin');
   const step = (n, done, title, ...rest) => h('div', {className:'card-row', 'data-key':'phone-step-' + n}, h('div', {className:'grow stack-sm'}, h('strong', {}, (done ? '✓ ' : n + '. ') + title), ...rest));
   const relay = h('div', {className:'stack', 'data-key':'phone-relay'}, h('h2', {className:'set-sub'}, 'Connection'), h('div', {className:'card'},
     step(1, connected, connected ? 'Connect this workspace' : 'Connect this workspace',
@@ -906,7 +908,7 @@ function phonePanel(phoneAddon, settings) {
   const row = array(settings.addons).find(a => a.name === phoneAddon.name);
   const own = row ? h('div', {className:'stack', 'data-key':'phone-addon'}, h('h2', {className:'set-sub'}, 'The add-on'), h('div', {className:'card'}, addonDetailRows(row, false))) : null;
   return h('div', {className:'stack', 'data-key':'settings-phone'}, relay, pair, allowed, own,
-    h('div', {className:'row'}, h('a', {className:'btn ghost sm', href:'#addon/' + encodeURIComponent(phoneAddon.name), 'data-key':'phone-open-messages'}, 'Open Relay →')));
+    h('div', {className:'row'}, h('a', {className:'btn outline sm', href:'#addon/' + encodeURIComponent(phoneAddon.name), 'data-key':'phone-open-messages'}, 'Open Relay →')));
 }
 // Not connected: the line from the phone link's admin page is pasted here and Connect runs it (ORCH-1693).
 const relayUi = {line:'', busy:false, error:''};
@@ -959,11 +961,11 @@ function addonDetailRows(addon, connection = true) {
   const item = (title, line, control, key) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, settingsText('h3', {}, title), line ? settingsText('p', {className:'meta'}, line) : null), control);
   const settingsRows = [
     item(label + (addon.active ? ' is on' : ' is off'), addon.description || '',
-      fragment(switchBusy(addon), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':!!addon.active, 'aria-label':label + ' on or off', 'data-key':'settings-switch-' + addon.name, 'data-action':'settings-addon', 'data-name':addon.name, disabled:snapshot || settingsBusy.has('addon-' + addon.name)}, addon.active ? 'On' : 'Off')), 'addon-detail-switch'),
-    addon.page?.live_session === true && addon.active && typeof state.settings?.typing_on === 'boolean' ? row('Typing', h('div', {}, settingsText('p', {}, 'Let me type into the helper\u2019s screen'), settingsText('p', {className:'meta'}, 'When on, you can click the helper\u2019s live screen and type into it.')),
-      h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':state.settings.typing_on, 'aria-label':'Let me type into the helper\u2019s screen', 'data-action':'session-typing', 'data-key':'addon-detail-typing', disabled:snapshot || settingsBusy.has('session-typing')}, state.settings.typing_on ? 'On' : 'Off'), 'addon-detail-typing-row') : null,
+      fragment(switchBusy(addon), h('span', {className:'switch-text', 'aria-hidden':'true'}, addon.active ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':!!addon.active, 'aria-label':label + ' on or off', 'data-key':'settings-switch-' + addon.name, 'data-action':'settings-addon', 'data-name':addon.name, disabled:snapshot || settingsBusy.has('addon-' + addon.name)}, addon.active ? 'On' : 'Off')), 'addon-detail-switch'),
+    addon.page?.live_session === true && addon.active && typeof state.settings?.typing_on === 'boolean' ? item('Let me type into the helper\u2019s screen', 'When on, you can click the helper\u2019s live screen and type into it.',
+      fragment(h('span', {className:'switch-text', 'aria-hidden':'true'}, state.settings.typing_on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':state.settings.typing_on, 'aria-label':'Let me type into the helper\u2019s screen', 'data-action':'session-typing', 'data-key':'addon-detail-typing', disabled:snapshot || settingsBusy.has('session-typing')}, state.settings.typing_on ? 'On' : 'Off')), 'addon-detail-typing-row') : null,
     connection && addon.active && d ? item('Connection', connected && d.address ? 'Connection address: ' + d.address : '', connected ? h('span', {className:'on-dot', 'data-key':'addon-detail-status'}, 'Connected') : h('span', {className:'off-dot', 'data-key':'addon-detail-status'}, 'Not connected yet'), 'addon-detail-connection') : null,
-    addon.name === 'pull-requests' && addon.active && state.settings ? releaseMergeRow(row, state.settings) : null,
+    addon.name === 'pull-requests' && addon.active && state.settings ? releaseMergeRow(item, state.settings) : null,
   ];
   // Typing is technical: it sits after the connection, as a plain row (W-059: no "More settings").
   settingsRows.push(...settingsRows.splice(1, 1));
@@ -983,7 +985,7 @@ function addonDetailPage(addon) {
   // W-011, W-059 (owner 28 Nov): the add-on's own options live here and nowhere else; other places link to this page.
   const own = addonOwnOptions(addon);
   return h('div', {className:'stack', 'data-key':'settings-addon-detail'}, backLink,
-    settingsText('h2', {className:'set-sub addon-detail-name'}, label),
+    settingsText('h2', {className:'set-page-h addon-detail-name', 'data-key':'settings-page-name'}, label),
     h('div', {className:'card'}, settingsRows),
     own.length ? h('div', {className:'stack', 'data-key':'addon-detail-own'}, own) : null);
 }
@@ -1061,7 +1063,8 @@ function settingsPage() {
   const current = settingsTab === 'addons' ? 'home' : settingsTab;
   const tabLabel = id => id === 'home' ? 'Add-ons' : id === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[id];
   const tabHref = id => id === 'home' ? '#settings' : '#settings/' + (SETTINGS_TAB_ADDRESS[id] || id);
-  const nav = h('nav', {className:'tabs settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs'}, tabs.map(id =>
+  // keyed by the open tab: a new row per tab, so the master tab row brings the open tab into view on a phone
+  const nav = h('nav', {className:'tabs settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs-' + current}, tabs.map(id =>
     h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id}, tabLabel(id))));
   return fragment(h('div', {className:'settings stack settings-wide', 'data-key':'settings-root', 'data-page':settingsTab},
     heading('Settings', typeof settingsHomeLine === 'function' ? settingsHomeLine(settings) : ''),

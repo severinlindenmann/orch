@@ -116,7 +116,7 @@ function settingsHomePage(settings) {
   return h('div', {className:'stack set-home', 'data-key':'settings-home'},
     snapshot ? null : shJobs(settings, list),
     h('div', {className:'set-tools'}, h('div', {className:'row', role:'group', 'aria-label':'Show'}, pills),
-      h('a', {className:'btn ghost sm', href:'#settings/addons', 'data-key':'settings-addon-switches'}, 'Every add-on and its switch ›')),
+      h('a', {className:'set-more', href:'#settings/addons', 'data-key':'settings-addon-switches'}, 'Every add-on and its switch ›')),
     settingsText('p', {className:'meta set-explain'}, SH_EXPLAIN),
     groups);
 }
