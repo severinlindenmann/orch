@@ -167,11 +167,16 @@ function reviewAnswered() { return array(state?.review?.answered); }
 // never keeps the page loading.
 const REVIEW_TRUST_MS = 15000;
 let reviewOddSince = 0, reviewMain = null;  // reviewMain: the page the deck is mounted in (mountReview)
+// A list that keeps failing past that time is said as an error (the kit's Can't reach state), never as up to date.
+// A snapshot carries no card list: it is never waited for.
 function reviewStackReady(cards, total, now) {
-  if (!state || !state.review || state.review.failed === true) return false;
-  if (cards.length || !(total > 0)) { reviewOddSince = 0; return true; }
+  if (snapshot) return true;
+  const failed = !state || !state.review || state.review.failed === true;
+  if (!failed && (cards.length || !(total > 0))) { reviewOddSince = 0; return true; }
   if (!reviewOddSince) reviewOddSince = now;
-  return now - reviewOddSince >= REVIEW_TRUST_MS;
+  if (now - reviewOddSince < REVIEW_TRUST_MS) return false;
+  if (failed) throw Object.assign(new Error('The Review list could not be read.'), {code:'error'});
+  return true;
 }
 function reviewStack() {
   const cards = reviewCards(), total = typeof needsYouTotal === 'function' ? needsYouTotal() || 0 : 0;
@@ -1133,6 +1138,7 @@ function reviewSetWaiting(main, deck) {
 }
 // Mount the kit page once per host (render() calls this after every reconcile; the mounted host is left alone).
 function mountReview(main) {
+  if (reviewMain !== main) reviewOddSince = 0;  // a new visit starts its wait afresh
   reviewMain = main;
   // the list's place and the place of the Waiting / Answered switch are filled once and left alone by the paint
   main.querySelectorAll('[data-review-side],[data-review-nav]').forEach(s => { if (!mounts.has(s)) mounts.set(s, {destroy() {}}); });

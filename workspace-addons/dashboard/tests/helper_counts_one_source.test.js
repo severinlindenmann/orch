@@ -68,7 +68,11 @@ const CARD = {id:'core:q:t_abcdef:q3', ticket:'t_abcdef', ticket_key:'DT-41', ke
 
 test('Review keeps loading while its card list is not read or failed', () => {
   assert.equal(reviewCtx({}, 0).reviewStackReady([], 0, 1000), false, 'no review data yet');
-  assert.equal(reviewCtx({review:{cards:[], failed:true}}, 5).reviewStackReady([], 5, 1000), false, 'the list timed out');
+  const f = reviewCtx({review:{cards:[], failed:true}}, 5);
+  assert.equal(f.reviewStackReady([], 5, 1000), false, 'the list timed out');
+  assert.throws(() => f.reviewStackReady([], 5, 1000 + 15000), /could not be read/, 'failing on: an error, never up to date');
+  const snap = reviewCtx({}, 0); snap.snapshot = true;
+  assert.equal(snap.reviewStackReady([], 0, 1000), true, 'a snapshot has no card list to wait for');
   assert.equal(reviewCtx({review:{cards:[]}}, 0).reviewStackReady([], 0, 1000), true, 'nothing waits: up to date');
   assert.equal(reviewCtx({review:{cards:[CARD]}}, 1).reviewStackReady([CARD], 1, 1000), true);
 });
