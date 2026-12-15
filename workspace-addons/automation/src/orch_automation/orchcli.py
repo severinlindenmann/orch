@@ -320,7 +320,11 @@ def relay_since(root: Path, cursor: int, wait: int = 30):
         return data if isinstance(data, dict) else None
     try:
         p = subprocess.Popen(
-            [*_orch_cmd(), *args, "--json"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            [*_orch_cmd(), *args, "--json"],
+            cwd=root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
         )
     except OSError:
         return None
