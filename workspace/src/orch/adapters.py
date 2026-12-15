@@ -636,6 +636,13 @@ def permission_env(name: str, root: Path | None = None, mode: str | None = None)
     return {str(k): str(v) for k, v in env.items()}
 
 
+def permission_env_keys(name: str, root: Path | None = None) -> set[str]:
+    """Every name the adapter's `permission_env` may set, in any mode: a helper's process gets none of them
+    from orch's own environment, only the ones of the mode its turn was planned in."""
+    table = load(name, root).get("permission_env") or {}
+    return {str(k) for env in table.values() if isinstance(env, dict) for k in env}
+
+
 def hooks_doc(name: str, run_id: str, root: Path | None = None) -> dict | None:
     """The tool's hook settings for one live run (for .orch/run/hooks-<run>.json)."""
     hooks = load(name, root).get("hooks")

@@ -523,6 +523,27 @@ def test_only_bypass_mode_switches_off_claudes_removal_question(proj, run, monke
     assert REMOVAL_SWITCH not in os.environ
 
 
+def test_the_removal_switch_follows_each_turns_planned_mode(proj, run, monkeypatch):
+    """ORCH-4209: the switch is never inherited from orch's own environment, and a turn planned in another
+    mode (the person lowered it during the run) drops it again."""
+    from orch import config
+
+    monkeypatch.setenv(REMOVAL_SWITCH, "1")  # orch itself was started with it: the helper must not inherit it
+    config.set_permissions(proj, "auto")
+    tid = _ticket_with_check(proj, run)
+    base = {"PATH": "/bin", REMOVAL_SWITCH: "1"}
+    assert REMOVAL_SWITCH not in runs._permission_env(proj, tid, "claude", base)
+    assert runs._permission_env(proj, tid, "claude", base, "full")[REMOVAL_SWITCH] == "1"
+    assert REMOVAL_SWITCH not in runs._permission_env(proj, tid, "claude", base, "auto")
+    assert runs._permission_env(proj, tid, "claude", base, "auto")["PATH"] == "/bin"
+    rec = runs.claim(proj, tid, "x", "claude")
+    seen: list[dict] = []
+    monkeypatch.setattr(runs, "_on_term", lambda *a: None)
+    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
+    assert runs.wrap(proj, rec["run"], tid, "claude", ["claude"]) == 0
+    assert seen and all(REMOVAL_SWITCH not in e for e in seen)
+
+
 @pytest.mark.parametrize("where", ["plan", "record_session", "release"])
 def test_a_wrapper_crash_mid_loop_leaves_no_claim_and_no_working(proj, run, monkeypatch, where):
     """ORCH-3979: plan, record_session or release raising inside the turn loop must not leave the claim on
