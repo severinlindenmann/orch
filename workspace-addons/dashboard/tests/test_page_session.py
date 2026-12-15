@@ -599,6 +599,10 @@ ACT_ARGS = {
     "chat.read": {"ticket": TID},
     "chat.make_ticket": {"id": "m_abcdefghijkl"},
     "chat.move": {"id": "m_abcdefghijkl", "to": "chat"},  # ORCH-3060: Move / Undo in Chat
+    "inbox.put": {"items": ["m_0123456789abcdef"], "ticket": TID},  # ORCH-4001: the Inbox
+    "inbox.new": {"items": ["b_0123456789abcdef"]},
+    "inbox.delete": {"items": ["m_0123456789abcdef"]},
+    "inbox.restore": {"items": ["m_0123456789abcdef"]},
     "check.set": {"ticket": TID, "check": "c1", "done": True},
     "check.wont_do": {"ticket": TID, "check": "c1"},
     "ticket.model": {"ticket": TID, "model": "opus"},

@@ -42,13 +42,22 @@ REASONS = {
     "put": "put here by hand",
     # ORCH-3062: one point of a call transcript (inbox_points), not on a ticket yet: it stays with the call
     "point": "a point from a call",
+    # ORCH-4001: the Inbox. A drop waits there (no ticket, no helper); Delete moves it to the bin for 7 days;
+    # an outside item nobody touched for 14 days goes to the bin by itself
+    "drop": "waits in the Inbox",
+    "deleted": "deleted (in the bin for 7 days)",
+    "expired": "nobody touched it for 14 days (in the bin for 7 days)",
 }
-SOURCES = ("phone", "workspace", "webhook", "call", "other")  # later sources add their own word
+# ORCH-4001: computer = a person at this computer (CLI, dashboard); tool and mail = outside ways in
+SOURCES = ("phone", "workspace", "webhook", "call", "computer", "tool", "mail", "other")
 DECISIONS = ("route", "place")  # how: the router on arrival, or put on a ticket later (ORCH-3061)
 # ORCH-3059: lines ABOUT an item that never move it: a guess where it belongs (a small model, or the program
 # when it already knows) and a person's "right" / "wrong" for that guess. items() reads them as `guess`.
 GUESS_LINES = ("suggest", "mark")
 GUESS_WHY_MAX = 120
+
+# ORCH-4001: a Delete, its Undo or the 14-day clean-up says nothing about whether a guess was right
+NOT_A_VERDICT = ("drop", "deleted", "expired")
 
 SUMMARY_MAX = 200  # orch.msg/2 §4.1
 NOTE_MAX = 200
@@ -231,10 +240,32 @@ def place(root: Path, item: dict, ticket: dict | None, reason: str, *, by: str) 
         "sent_at",
         "point",
         "text",
+        "batch",
+        "secret",
     ):
         if k in item:
             entry[k] = item[k]
     return _append(root, entry, ("decision", "ticket", "reason"))
+
+
+def add_drop(root: Path, entry: dict) -> dict | None:
+    """ORCH-4001: one item dropped into the Inbox arrives (reason "drop", no ticket). `entry` holds its
+    fields, already cleaned by inbox_drop. The same item again (a retry: same content hash) writes nothing."""
+    if not re.fullmatch(r"m_[a-z0-9]{16}", str(entry.get("id") or "")):
+        raise ValueError("a drop needs an item id")
+    line = {
+        "schema": SCHEMA,
+        "id": entry["id"],
+        "at": tickets.now(),
+        "decision": "route",
+        "ticket": None,
+        "reason": "drop",
+        "by": _line(entry.get("by") or "orch", 80),
+    }
+    for k in ("source", "from", "from_name", "summary", "summary_source", "type", "files", "batch", "secret"):
+        if k in entry:
+            line[k] = entry[k]
+    return _append(root, line, ("decision", "ticket", "reason"))
 
 
 def add_point(root: Path, item: dict) -> dict | None:
@@ -334,7 +365,13 @@ def _guess_of(lines: list[dict]) -> dict | None:
         out["cost_usd"] = g["cost_usd"]
     after = [e for e in lines if e["at"] >= g["at"] and e is not g]
     marks = [e for e in after if e.get("decision") == "mark" and isinstance(e.get("right"), bool)]
-    moved = [e for e in after if e.get("decision") not in GUESS_LINES and history.is_person_line(e)]
+    moved = [
+        e
+        for e in after
+        if e.get("decision") not in GUESS_LINES
+        and history.is_person_line(e)
+        and e.get("reason") not in NOT_A_VERDICT
+    ]
     if marks:
         out["right"] = marks[-1]["right"]
         out["checked_by"] = marks[-1].get("by", "")
@@ -471,7 +508,13 @@ def where(e: dict) -> str:
     t = e.get("ticket") or {}
     if t.get("key") or t.get("id"):
         return t.get("key") or t.get("id")
-    return {"refused": "nowhere", "point": "the call"}.get(e.get("reason"), "Chat")
+    return {
+        "refused": "nowhere",
+        "point": "the call",
+        "drop": "the Inbox",
+        "deleted": "the bin",
+        "expired": "the bin",
+    }.get(e.get("reason"), "Chat")
 
 
 def line(e: dict) -> str:

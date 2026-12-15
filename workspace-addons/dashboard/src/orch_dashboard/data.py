@@ -1328,6 +1328,15 @@ def load_chat_days(root: Path, orch_bin: str | None) -> list | None:
     return d if isinstance(d, list) else None
 
 
+def load_inbox(root: Path, orch_bin: str | None, view: str = "waiting") -> dict | None:
+    """ORCH-4001: the Inbox (`orch inbox list --json`), one view: waiting, put, bin or all."""
+    flag = {"waiting": [], "put": ["--put"], "bin": ["--bin"], "all": ["--all"]}.get(view)
+    if flag is None:
+        return None
+    d = run_orch(orch_bin, ["inbox", "list", *flag, "--json"], root)
+    return d if isinstance(d, dict) else None
+
+
 def load_chat_day(root: Path, orch_bin: str | None, day: str) -> dict | None:
     """One day of History, read only (`orch chat day <day> --json`)."""
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
