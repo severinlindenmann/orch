@@ -3030,6 +3030,7 @@ button.status-row-none{color:var(--text-muted)}
 .files-row>:last-child{display:none}
 
 .files-list{min-height:0;overflow:auto;outline:none}
+.files[aria-busy=true] :is(.files-tree,.files-list){display:grid;gap:var(--s2);align-content:start;padding:var(--s4)}
 .files-list:focus-visible{box-shadow:inset var(--focus-ring)}
 .files-row{min-height:var(--row-height);padding-block:var(--s2);cursor:pointer;color:var(--text-muted);font-size:var(--fs-meta);line-height:16px}
 .files-row+.files-row{border-top:1px solid var(--border)}
