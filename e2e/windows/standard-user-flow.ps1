@@ -48,8 +48,8 @@ function Results($out) {
 }
 function WaitFinish($out, $what, $since) {
     if (-not [regex]::IsMatch("$out", 'Log: (\S+)')) { return $true }  # finished in the command itself
-    $t0 = Get-Date
-    while (((Get-Date) - $t0).TotalSeconds -lt 600) {
+    $t0 = [Diagnostics.Stopwatch]::StartNew()  # not the clock: a fresh clone's clock can jump when it syncs (ORCH-4185)
+    while ($t0.Elapsed.TotalSeconds -lt 600) {
         $last = Results $out | Select -Skip $since | Select -Last 1
         if ($last) { L "finisher ($what): $last"; return ("$last" -match 'RESULT ok') }
         Start-Sleep 3
