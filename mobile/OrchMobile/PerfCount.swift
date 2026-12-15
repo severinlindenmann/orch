@@ -1,0 +1,44 @@
+import Foundation
+
+/// Counted work (ORCH-4234, step 0 of the smoothness plan): how often the costly things run. The CI perf tests read
+/// these counts instead of milliseconds (a shared CI Mac makes timings flaky), and the phone's smoothness report
+/// carries them too. A count is one lock and one add: cheap enough to stay on in every build.
+enum PerfCount {
+    enum Kind: String, CaseIterable, Sendable {
+        /// An Ed25519 check of a message's or question's envelope (unsigned rows are not counted).
+        case signatureCheck = "signature_checks"
+        /// The shared derived-data cache was emptied (a change anywhere, or the minute rolled over).
+        case cacheDrop = "cache_drops"
+        /// One derived value (tickets, summaries, a chat's items, ...) was built again after a drop.
+        case derivedBuild = "derived_builds"
+        /// One markdown parse of a message (blocks or inline text with links).
+        case markdownParse = "markdown_parses"
+        /// One body run of a chat bubble.
+        case bubbleBody = "bubble_bodies"
+        /// A file read or write of the picture and file cache.
+        case diskRead = "disk_reads"
+        case diskWrite = "disk_writes"
+    }
+
+    private final class Store: @unchecked Sendable {
+        let lock = NSLock()
+        var counts: [Kind: Int] = [:]
+    }
+    private static let store = Store()
+
+    static func add(_ kind: Kind, _ n: Int = 1) {
+        store.lock.lock(); store.counts[kind, default: 0] += n; store.lock.unlock()
+    }
+    static func value(_ kind: Kind) -> Int {
+        store.lock.lock(); defer { store.lock.unlock() }
+        return store.counts[kind] ?? 0
+    }
+    /// Every kind, zero included, keyed by its report name.
+    static func snapshot() -> [String: Int] {
+        store.lock.lock(); defer { store.lock.unlock() }
+        return Dictionary(uniqueKeysWithValues: Kind.allCases.map { ($0.rawValue, store.counts[$0] ?? 0) })
+    }
+    static func reset() {
+        store.lock.lock(); store.counts = [:]; store.lock.unlock()
+    }
+}
