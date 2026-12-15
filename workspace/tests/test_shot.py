@@ -162,11 +162,50 @@ def _hanging_browser(monkeypatch, hangs):
     return pipes
 
 
-def test_one_unanswered_browser_call_is_tried_once_more(tmp_path, monkeypatch):
+def _profile(cmd):
+    return next(a for a in cmd if a.startswith("--user-data-dir="))
+
+
+def test_one_unanswered_browser_call_is_tried_once_more_in_a_fresh_browser(tmp_path, monkeypatch):
+    # ORCH-4260: a browser that left a call unanswered stayed stuck, so a retry in it failed too (CI).
     pipes = _hanging_browser(monkeypatch, 1)
+    out = cli_shot.shoot("http://h/", [390, 1280], tmp_path, "n", None, 1)
+    assert [p.read_bytes() for p in out] == [b"png", b"png"]
+    assert len(pipes) == 2
+    (cmd1, stuck), (cmd2, fresh) = pipes
+    assert _profile(cmd1) == _profile(cmd2)  # the same profile: a sign-in cookie stays
+    assert [m for m, _, _ in stuck.calls][-1] == "Browser.close"
+    assert [m for m, _, _ in fresh.calls].count("Page.navigate") == 2  # this width again, then the next
+
+
+def test_a_browser_that_quits_mid_picture_is_started_again_once(tmp_path, monkeypatch):
+    # ORCH-4176: on a busy Windows VM the browser closed its end of the pipe mid-picture.
+    pipes = fake_browser(monkeypatch)
+    plain = cli_shot._launch
+
+    def launch(cmd):
+        proc, pipe = plain(cmd)
+        if len(pipes) == 1:
+
+            def gone(method, params=None, session=None, timeout=30):
+                raise EOFError
+
+            pipe.call = gone
+        return proc, pipe
+
+    monkeypatch.setattr(cli_shot, "_launch", launch)
     out = cli_shot.shoot("http://h/", [390], tmp_path, "n", None, 1)
-    assert out[0].read_bytes() == b"png"
-    assert [m for m, _, _ in pipes[0][1].calls].count("Page.navigate") == 2
+    assert out[0].read_bytes() == b"png" and len(pipes) == 2
+
+
+def test_no_fresh_browser_while_the_stuck_one_holds_the_profile(tmp_path, monkeypatch):
+    pipes = _hanging_browser(monkeypatch, 1)
+    hanging = cli_shot._launch
+    monkeypatch.setattr(cli_shot, "_launch", lambda cmd: (object(), hanging(cmd)[1]))
+    monkeypatch.setattr(cli_shot, "_end", lambda proc: False)  # outlives its kill
+    with pytest.raises(Refused, match="did not answer in time"):
+        cli_shot.shoot("http://h/", [390], tmp_path, "n", None, 1)
+    assert len(pipes) == 1
 
 
 def test_a_second_unanswered_call_says_why_no_picture(tmp_path, monkeypatch):
@@ -479,12 +518,7 @@ def test_waits_for_a_busy_sandboxed_iframe(tmp_path, monkeypatch):
         "<!doctype html><body style='margin:0'><iframe sandbox='allow-scripts' style='border:0;width:390px'"
         f' srcdoc="{inner}"></iframe>'
     )
-    try:
-        png = cli_shot.shoot(str(f), [390], tmp_path, "s", 200, 15)[0].read_bytes()
-    except Refused as e:
-        # "(...)" empty: the browser closed its end mid-picture (a busy Windows VM, ORCH-4176). That is the
-        # machine, not the wait for aria-busy this test is about: one more try with a fresh browser.
-        if "wide ()." not in str(e):
-            raise
-        png = cli_shot.shoot(str(f), [390], tmp_path, "s", 200, 15)[0].read_bytes()
+    # A browser that quits or gets stuck mid-picture on a busy Windows machine (ORCH-4176, ORCH-4260) is
+    # started again by orch shot itself, so this test needs no retry of its own.
+    png = cli_shot.shoot(str(f), [390], tmp_path, "s", 200, 15)[0].read_bytes()
     assert _bar_width(png) == 100

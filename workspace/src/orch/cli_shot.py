@@ -461,8 +461,9 @@ def shoot(
     done: list[Path] = []
     proc = None
     pipe = None
+    cmd = command(browser, profile, max(widths), _height(max(widths), height))
     try:
-        proc, pipe = _launch(command(browser, profile, max(widths), _height(max(widths), height)))
+        proc, pipe = _launch(cmd)
         if pages and "#launch=" in url:  # sign in once; the cookie carries every page after it
             try:
                 capture(pipe, url, widths[0], _height(widths[0], height), wait)
@@ -481,11 +482,19 @@ def shoot(
                 try:
                     try:
                         data = capture(pipe, page, w, _height(w, height), wait)
-                    except TimeoutError as e:
-                        # A slow machine can leave one browser call unanswered (CI, ORCH-796): try that
-                        # picture once more. Never for a page still loading, never with a sign-in link.
+                    except (TimeoutError, EOFError) as e:
+                        # A loaded machine can leave a browser stuck (a call unanswered, CI, ORCH-796) or end
+                        # it mid-picture (a Windows VM, ORCH-4176). The same browser stays stuck, so its retry
+                        # failed too (ORCH-4260): try that picture once more in a fresh browser on the same
+                        # profile (a sign-in cookie stays). Never for a page still loading, never with a
+                        # sign-in link, never while the old browser still holds the profile.
                         if str(e) == STILL_LOADING or "#launch=" in page:
                             raise
+                        gone = _stop(proc, pipe)
+                        proc = pipe = None
+                        if not gone:
+                            raise
+                        proc, pipe = _launch(cmd)
                         data = capture(pipe, page, w, _height(w, height), wait)
                 except (TimeoutError, EOFError, RuntimeError, KeyError, ValueError) as e:
                     hint = ""
@@ -497,19 +506,25 @@ def shoot(
                 out.write_bytes(data)
                 done.append(out)
     finally:
-        if pipe is not None:
-            try:
-                pipe.call("Browser.close", timeout=10)
-            except Exception:
-                pass
-            _close(pipe.w)
-        gone = proc is None or _end(proc)
-        # The read end only after the browser is gone: on Windows a close waits for the reader thread's read
-        # (a browser that outlives its kill keeps that end; the thread ends with this command).
-        if pipe is not None and (gone or os.name != "nt"):
-            _close(pipe.r)
+        _stop(proc, pipe)
         _remove_profile(profile)
     return done
+
+
+def _stop(proc: subprocess.Popen | None, pipe: _Pipe | None) -> bool:
+    """Close the browser this run started and its pipe. True once it is gone."""
+    if pipe is not None:
+        try:
+            pipe.call("Browser.close", timeout=10)
+        except Exception:
+            pass
+        _close(pipe.w)
+    gone = proc is None or _end(proc)
+    # The read end only after the browser is gone: on Windows a close waits for the reader thread's read
+    # (a browser that outlives its kill keeps that end; the thread ends with this command).
+    if pipe is not None and (gone or os.name != "nt"):
+        _close(pipe.r)
+    return gone
 
 
 def _end(proc: subprocess.Popen) -> bool:
