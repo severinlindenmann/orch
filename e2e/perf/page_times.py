@@ -39,7 +39,7 @@ import baseline  # noqa: E402
 import check_limits  # noqa: E402
 
 # Every add-on with a page a person opens from the menu (a frame of its own or drawn by the dashboard). Left out:
-# browse (needs a browser of its own), sync (needs a second place to sync with), sheets (no menu entry).
+# browse (needs a browser of its own), sync (needs a second place to sync with).
 PAGE_ADDONS = (
     "factory", "files", "focus", "insights", "personal", "skills", "usage",
     "lessons", "pull-requests", "services", "automation",
@@ -67,11 +67,26 @@ def turn_on(ws: Path, orch: str, names: tuple[str, ...]) -> None:
             raise SystemExit(f"Could not turn on {name}.")
 
 
+def finished_ticket(ws: Path) -> str:
+    """The ticket "One ticket" opens (E2E r12 #25): a finished one, by its key, as a person opens it from a link. A
+    finished ticket is not in the live state, so the page reads it alone (GET /api/ticket/<key>); its warm reload
+    took 4.4 s while the cold one took 0.6 s. Without one: the first ticket by id."""
+    files = sorted((ws / ".orch" / "tickets").glob("t_*.json"))
+    for f in files:
+        try:
+            t = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(t, dict) and t.get("status") == "done" and isinstance(t.get("key"), str) and t["key"]:
+            return t["key"]
+    return files[0].stem
+
+
 def measure(ws: Path, orch: str, out: Path) -> dict:
     """One run of every page, cold and warm, on a new browser with a new sign-in link."""
     r = baseline.sh([orch, "start", "--print-launch-url", "--no-open", "--json"], ws, timeout=300)
     launch = next(x["url"] for x in json.loads(r.stdout)["launch"] if x.get("addon") == "dashboard")
-    tid = sorted((ws / ".orch" / "tickets").glob("t_*.json"))[0].stem
+    tid = finished_ticket(ws)
     try:
         baseline.sh(["node", str(HERE / "measure_dash.cjs"), launch, tid, "--idle-seconds", "0",
                      "--timeout-ms", "60000", "--addons", ",".join(PAGE_ADDONS), "--warm", "--out", str(out)],

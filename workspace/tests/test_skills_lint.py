@@ -241,7 +241,7 @@ def _check_line(line: str, core) -> str | None:
         return None  # `orch <add-on> ...`: the add-on is a placeholder
     first = words[0]
     if first in ADDON_SRC:
-        # the add-on's parser may sit in cli.py or in a module next to it (sheets: commands.py)
+        # the add-on's parser may sit in cli.py or in a module next to it
         src = "\n".join(f.read_text(encoding="utf-8") for f in sorted(ADDON_SRC[first].parent.glob("*.py")))
         for w in words[1:2]:  # the add-on's own command; what follows may be a verb, not a command
             if f'"{w}"' not in src:

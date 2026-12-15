@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {addonsList, addonsHit, addonsSentence} = require('../src/orch_dashboard/web/pages/addons.js');
+const {addonsList, addonsHit, addonsSentence, addonsCountWords} = require('../src/orch_dashboard/web/pages/addons.js');
 const WEB = path.join(__dirname, '..', 'src', 'orch_dashboard', 'web');
 
 const installed = [
@@ -106,4 +106,13 @@ test('the Live tile says the same number as the menu and follows the Live bar li
   working = 0;
   handlers['orch:live-sessions']();
   assert.equal(line.textContent, 'Nobody working now');
+});
+
+test('E2E r12 #20: the menu count means the same in every workspace: on of all, the total alone when all are on', () => {
+  assert.equal(addonsCountWords(addonsList({installed, available, pages})), '2 of 4');
+  const all = addonsList({installed:installed.map(r => ({...r, active:true})), available:[]});
+  assert.equal(addonsCountWords(all), '3');
+  assert.equal(addonsCountWords(addonsList({})), '');
+  const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
+  assert.match(app, /DashAddons\?\.countWords\?\.\(\)/, 'the menu row reads the words, not the bare total');
 });

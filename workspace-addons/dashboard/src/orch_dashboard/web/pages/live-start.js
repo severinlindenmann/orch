@@ -11,13 +11,16 @@
 const LIVE_START_MODELS = [['sonnet', 'Sonnet'], ['opus', 'Opus'], ['haiku', 'Haiku'], ['fable', 'Fable']];
 const liveStartPlural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 // Helper places: how many are in use (live and one-step helpers), the most allowed (null = no limit), who waits in line.
-function liveStartPlaces(runs, settings, line) {
+// ORCH-4161: counts (state.counts) is the core's one count: places.held is what the limit is checked against (an idle
+// session on a ticket in Review holds none) and working the "N working" of every page; the runs only without it.
+function liveStartPlaces(runs, settings, line, counts) {
   const rows = runs && typeof runs === 'object' ? Object.values(runs) : [];
-  const used = rows.filter(r => r && r.running === true).length; // one-step helpers hold a place too (ORCH-1677)
+  const held = counts?.places?.held, core = Number.isInteger(counts?.working) ? counts.working : null;
+  const used = Number.isInteger(held) && held >= 0 ? held : rows.filter(r => r && r.running === true).length; // one-step helpers hold a place too (ORCH-1677)
   const max = Number.isInteger(settings?.live_max) && settings.live_max > 0 ? settings.live_max : null;
   const waiting = Array.isArray(line?.waiting) ? line.waiting.filter(x => typeof x === 'string') : [];
   // ORCH-2314: an idle, stuck or waiting helper holds a place but is not "working" (as kit/start-choice-state.js)
-  const working = rows.filter(r => r && r.running === true && (!r.helper || typeof r.helper.state !== 'string' || ['working', 'starting'].includes(r.helper.state))).length;
+  const working = core !== null ? core : rows.filter(r => r && r.running === true && (!r.helper || typeof r.helper.state !== 'string' || ['working', 'starting'].includes(r.helper.state))).length;
   return {used, working, max, waiting, full:max !== null && used >= max};
 }
 // The places line above the choices, in plain words with the right singular and plural.
@@ -85,7 +88,7 @@ if (typeof module === 'object' && module.exports) {
   // ORCH-475: the pane shows the kit's Start choice itself (UI.startButton inline, kit/start-choice.js; facts from
   // pages/start.js), the same one every Start button's caret opens: Starting… until the helper runs, one run for a double
   // click, greyed choices say why. The functions above stay the plain model the tests check.
-  const placesNow = () => liveStartPlaces(state?.runs, state?.settings, state?.start_line);
+  const placesNow = () => liveStartPlaces(state?.runs, state?.settings, state?.start_line, state?.counts);
   const ticketOfId = id => (Array.isArray(state?.tickets) ? state.tickets : []).find(t => t.id === id) || null;
   const built = new WeakMap();  // pane host -> the kit's Start choice
   // the layer draws its panes again when the line changes (the choice says where the ticket waits)

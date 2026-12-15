@@ -34,7 +34,7 @@ test('a cut copy of the question is not shown above the full question', () => {
   // the title shows only when the question is not cut (ORCH-421: it also carries the whole title on hover)
   // round 2 (ORCH-477): title first, then the one meta line; a cut title gives its place to the whole question
   assert.match(js, /if\(!cut\)\{const t3=el\('h3','',it\.title\);t3\.title=it\.title;h\.append\(t3,m\);if\(it\.text&&it\.text!==it\.title\)/);
-  assert.match(js, /else h\.append\(el\('p','swipe-text swipe-lead',it\.text\),m\)/);
+  assert.match(js, /else\{const \[tl,tr\]=leadSplit\(it\.text\);h\.append\(el\('p','swipe-text swipe-lead',tl\),m\);if\(tr\)h\.append\(el\('p','swipe-text',tr\)\)\}/);
 });
 
 // ORCH-329: a doc box leads with a headline, bar, chips, flow, chart or diff; long text sits behind Details.
@@ -58,4 +58,21 @@ test('no green frame: a programmatic focus of the deck shows no ring, the curren
   assert.match(css, /\.swipe\.quiet-focus:focus-visible\{box-shadow:none\}/);
   assert.match(css, /\.review-row\.is-current\{background:var\(--brand-soft\);box-shadow:inset 3px 0 0 var\(--brand\)\}/);
   assert.match(css, /prefers-reduced-motion:reduce\)\{\.review-row,\.swipe-files \.swipe-file-thumb\{transition:none\}\}/);
+});
+
+// E2E r12 #21: a relay request quoted the whole request at heading size (about 8 lines). The heading is the first
+// paragraph, at most about 3 lines; the rest follows at text size.
+test('a long question keeps a short heading and puts the rest lower down', async () => {
+  globalThis.window = {}; globalThis.document = {};
+  await import(new URL('../static/widgets.js', import.meta.url) + '?lead');
+  const split = window.UI.leadSplit;
+  const req = 'New request from ORCH Development:\n\n"Live mode redesign: please list what was missing in your Chat."\n\nIf you say Work on it, a helper here works on it.';
+  assert.deepEqual(split(req), ['New request from ORCH Development:', '"Live mode redesign: please list what was missing in your Chat."\n\nIf you say Work on it, a helper here works on it.']);
+  assert.deepEqual(split('Which look do you want?'), ['Which look do you want?', '']);
+  const long = 'This first sentence is fine and quite long, it goes on and on for a while. ' + 'Then more words follow here '.repeat(12);
+  const [lead, rest] = split(long);
+  assert.ok(lead.length <= 180 && lead.endsWith('.'), lead);
+  assert.equal(lead + ' ' + rest, long.trim(), 'nothing is lost');
+  const js = readFileSync(new URL('../static/widgets.js', import.meta.url), 'utf8');
+  assert.match(js, /\[ql,qr\]=leadSplit\(q\)/, 'the decision-first head splits the same way');
 });
