@@ -56,6 +56,7 @@ KEYS = (
     "workflow.reviewer_look",
     "workflow.sort",
     "workflow.sort_on",
+    "workflow.sort_sure",
     "workflow.release_merge",
     "workflow.decision_first",
     "workflow.prepare_on_save",
@@ -340,6 +341,7 @@ def _config(args, root: Path) -> None:
             "workflow.reviewer_look": lambda: config.reviewer_look_on(root),
             "workflow.sort": lambda: config.sort_mode(root),
             "workflow.sort_on": lambda: ",".join(config.sort_on(root)) or "none",
+            "workflow.sort_sure": lambda: config.sort_sure_text(config.sort_sure_all(root)),
             "workflow.release_merge": lambda: config.release_merge_on(root),
             "workflow.decision_first": lambda: config.decision_first_on(root),
             "workflow.prepare_on_save": lambda: config.prepare_on_save_on(root),
@@ -544,6 +546,28 @@ def _config(args, root: Path) -> None:
             if config.sort_mode(root) != "suggest":
                 text += " It works once guessing is on: orch config set workflow.sort suggest"
         _out(args, {"workflow.sort_on": value}, text)
+    elif args.sub == "set" and args.key == "workflow.sort_sure":
+        # ORCH-4001: how sure a guess must be to go on its ticket by itself, per source (default 80). Only a
+        # person lowers a level (more items move by themselves); anyone may raise one.
+        who = _actor(args)
+        want, have = config._parse_sort_sure(args.value), config.sort_sure_all(root)
+        lower = any(
+            want["by_source"].get(s, want["default"]) < have["by_source"].get(s, have["default"])
+            for s in config.SORT_ON_SOURCES
+        )
+        if lower and not who.startswith("human:"):
+            raise Refused(
+                "Only a person lowers the level: orch config set in their own terminal or Settings."
+            )
+        d = config.set_sort_sure(root, args.value, who)
+        extra = ", ".join(f"{s} {n}%" for s, n in d["by_source"].items())
+        _out(
+            args,
+            {"workflow.sort_sure": d},
+            f"Saved: a guess goes on its ticket by itself when it is at least {d['default']}% sure"
+            + (f" ({extra})" if extra else "")
+            + ", for the sources in workflow.sort_on.",
+        )
     elif args.sub == "set" and args.key == "workflow.prepare_on_save":
         if args.value not in ("on", "off"):
             raise Refused("Choose on or off.")
