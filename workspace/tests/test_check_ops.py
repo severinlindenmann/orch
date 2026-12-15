@@ -281,7 +281,7 @@ def test_proof_state_changed_and_failed(repo, run, new_ticket, validate):
 
 
 def test_proof_state_a_newer_run_without_sig_is_not_changed(repo, run, new_ticket, monkeypatch):
-    """A slow git (Windows CI) gives no signature: the fresh run must not be judged by an older run's one."""
+    """A slow git (Windows CI) gives no fingerprint: the fresh run must not be judged by an older run's one."""
     tid = new_ticket("Export")
     run("check", "add", tid, "tests pass")
     _done_with_record(repo, run, tid, 0)

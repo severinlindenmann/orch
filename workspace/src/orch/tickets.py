@@ -1687,8 +1687,8 @@ def proof_state(ticket: dict, root: Path | None = None, cache: bool = False) -> 
 
     for c in items:
         evs = [e for e in c.get("evidence") or [] if isinstance(e, dict)]
-        # the newest recorded run decides; one without a signature (git slow or missing) is unknown, so an
-        # older run's signature never makes a fresh run look "changed"
+        # the newest recorded run decides; one without a fingerprint (git slow or missing) is unknown, so an
+        # older run's fingerprint never makes a fresh run look "changed"
         sig_ev = _latest(evs, "ran_at")
         if _ev_failed(evs):
             per[c["id"]] = "failed"
