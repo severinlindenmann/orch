@@ -189,7 +189,7 @@ def test_cards_order_limit_and_honest_units(answer):
     ]
     cards = build_overview(answer)["needs"]
     assert [card["kind"] for card in cards] == ["skill", "connection", "key"]
-    assert cards[0]["text"] == "2 of 5 uses failed; 0 refused."
+    assert cards[0]["text"] == "2 of 5 uses failed."
     assert cards[1]["title"] == "Stripe said “not allowed” 3 times"
     assert cards[1]["text"] == "Check what this service is allowed to do."
     assert cards[2]["title"] == "1 key not used in 30 days"
@@ -237,7 +237,7 @@ def test_every_action_of_a_name_adds_up(answer):
     cards = build_overview(answer)["needs"]
     titles = [card["title"] for card in cards]
     assert "GitHub said “not allowed” 3 times" in titles
-    assert any(card["text"] == "3 of 6 uses failed; 0 refused." for card in cards)
+    assert any(card["text"] == "3 of 6 uses failed." for card in cards)
     github = next(row for row in build_list(answer, "connections")["rows"] if row["key"] == "github")
     assert github["uses"] == 8 and github["health"] == "look"
     assert github["numbers"] == "4 of the 10 times helpers worked"
@@ -519,15 +519,20 @@ def test_retries_banner_says_what_was_run_again_and_when_a_check_keeps_failing()
     assert retries_view(None) is None and retries_view({"total": 0, "checks": []}) is None
     assert retries_view({"total": "x", "checks": []}) is None
     one = retries_view({"total": 1, "checks": [{"check": "mac test", "count": 1}]})
-    assert one["tone"] == "info" and one["title"] == "1 check was run again this month"
+    assert one["tone"] == "info" and one["title"] == "Checks were run again 1 time this month"
+    assert one["text"] == "All of them: the check “mac test”, after a timeout or network error."
     many = retries_view(
         {"total": 4, "checks": [{"check": "win test", "count": 3}, {"check": "x", "count": 1}]}
     )
     assert (
         many["tone"] == "warn"
-        and "win test was run again 3 times" in many["text"]
+        and many["title"] == "Checks were run again 4 times this month"
+        and "Most of them: the check “win test”" in many["text"]
+        and "3" not in many["text"]  # E2E r12 #23: one count per card
         and "keeps failing" in many["text"]
     )
+    spread = retries_view({"total": 10, "checks": [{"check": "a", "count": 2}, {"check": "b", "count": 1}]})
+    assert spread["text"].startswith("Most often the check “a”")  # 2 of 10 is not most of them
 
 
 def test_overview_route_carries_the_retries(server, fake_orch, answer):
@@ -540,7 +545,7 @@ def test_overview_route_carries_the_retries(server, fake_orch, answer):
     port = server.server_address[1]
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/overview", timeout=5) as r:
         data = json.loads(r.read())
-    assert data["retries"]["tone"] == "info" and "t was run again 2 times" in data["retries"]["text"]
+    assert data["retries"]["tone"] == "info" and "the check “t”" in data["retries"]["text"]
 
 
 def test_overview_carries_days_for_the_chart(answer):
@@ -582,7 +587,10 @@ def test_names_keep_their_own_casing():
     item = {"kind": "skill", "name": "openai-api-credit"}
     assert _name(item, {}) == "OpenAI API credit"
     assert _name({**item, "name": "github-links"}, {}) == "GitHub links"
-    assert _name({**item, "name": "orch-ux-checklist"}, {}) == "Orch UX checklist"
+    assert _name({**item, "name": "orch-ux-checklist"}, {}) == "orch UX checklist"
+    # E2E r12 #23: orch's own skills by plain names, never "Orch diagnose"
+    assert _name({**item, "name": "orch-diagnose"}, {}) == "Finding problems"
+    assert _name({**item, "name": "orch-relay"}, {}) == "Relay"
 
 
 def test_a_bad_lost_day_falls_back_to_the_window(answer):

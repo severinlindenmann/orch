@@ -77,7 +77,8 @@ $pyRequest = "cpython-3.13-windows-x86_64-none"
 # and a Python reached through the link cannot start. orch is therefore pointed at the real 3.13.x folder.
 # This exit code is not checked: uv may stop at the link after the Python itself is in place; the folder check
 # below names the real failure.
-uv python install $pyRequest
+# uv's lines are held back: when the Python is in place anyway, the link error is not shown as an "error:" line.
+$pyOut = & uv python install $pyRequest 2>&1
 $pyExit = $LASTEXITCODE
 $pyRoot = (uv python dir)
 $pyHome = $null
@@ -86,11 +87,12 @@ if ($pyRoot -and (Test-Path -LiteralPath $pyRoot)) {
         Where-Object { $_.Name -match '^cpython-3\.13\.(\d+)-windows-x86_64-none$' -and -not $_.LinkType -and (Test-Path -LiteralPath (Join-Path $_.FullName "python.exe")) } |
         Sort-Object { [int]($_.Name -replace '^cpython-3\.13\.(\d+)-.*$', '$1') } -Descending | Select-Object -First 1
 }
+if (-not $pyHome -or $pyExit -eq 0) { $pyOut | ForEach-Object { Write-Host $_ } }
 if (-not $pyHome) {
     throw "orch install stopped while installing Python with uv (exit code $pyExit; its details are above). Next: check the internet connection, then run the install line again."
 }
 if ($pyExit -ne 0) {
-    Write-Host "Python is in place; the uv error above is only about its shortcut folder, which orch does not need. The install goes on."
+    Write-Host "Python is in place (uv could not make its shortcut folder over SSH, which orch does not need). The install goes on."
 }
 $pyLink = Join-Path $pyRoot $pyRequest
 $link = Get-Item -LiteralPath $pyLink -Force -ErrorAction SilentlyContinue

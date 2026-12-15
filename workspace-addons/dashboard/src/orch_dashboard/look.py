@@ -167,6 +167,7 @@ def _workspaces(root: Path, orch_bin: str | None) -> list[dict]:
         out.append(
             {
                 "name": w["name"][:60],
+                "folder": Path(w["workspace"]).name[:60],  # E2E r12 #20: under the name in the switcher
                 "needs": needs,
                 "here": w["workspace"] == here,
                 "url": url[:200] if url else None,

@@ -144,6 +144,14 @@ def _helper_tool() -> str | None:
     return agent_tool() or ("unknown" if os.environ.get("ORCH_RUN") else None)
 
 
+def current_actor_login() -> str:
+    try:
+        user = getpass.getuser()
+    except Exception:
+        user = "user"
+    return unicodedata.normalize("NFC", personid.login_actor(user))
+
+
 def attended() -> bool:
     """A person at an interactive terminal runs this command (stdin is a terminal). Not an identity check:
     only the default label for a caller that names nobody (R4.3)."""
@@ -1539,6 +1547,11 @@ def create(
         "history": [],
     }
     under = f" under {_parent_words(parent_ticket)}" if parent_ticket else ""
+    if by == "agent:unknown" and not os.environ.get("ORCH_RUN"):
+        # r12 #34: no terminal (plain SSH, a script) and no helper detected: the person who made the
+        # ticket is shown as themselves, not as a helper. Making a ticket needs no human proof; the
+        # human-only steps still use acting_actor, which keeps agent:unknown.
+        by = current_actor_login()
     add_history(ticket, by, "Created" + under, at=t)
     if parent is not None:
         ticket["parent"] = parent
@@ -1610,6 +1623,9 @@ def progress_text(ticket: dict) -> str:
 def _latest(evs: list[dict], key: str) -> dict | None:
     """The newest command evidence that carries `key` (a recorded run; later ones replace earlier ones)."""
     return next((e for e in reversed(evs) if e.get("type") == "command" and e.get(key) is not None), None)
+
+
+_RUN_KEYS = frozenset({"exit", "ran_at", "files_sig"})  # what marks command evidence as a recorded run
 
 
 def _ev_failed(evs: list[dict]) -> bool:
@@ -1687,12 +1703,14 @@ def proof_state(ticket: dict, root: Path | None = None, cache: bool = False) -> 
 
     for c in items:
         evs = [e for e in c.get("evidence") or [] if isinstance(e, dict)]
-        sig_ev = _latest(evs, "files_sig")
+        # the newest recorded run decides; one without a fingerprint (git slow or missing) is unknown, so an
+        # older run's fingerprint never makes a fresh run look "changed"
+        sig_ev = next((e for e in reversed(evs) if e.get("type") == "command" and _RUN_KEYS & e.keys()), None)
         if _ev_failed(evs):
             per[c["id"]] = "failed"
         elif not c.get("done"):
             per[c["id"]] = "missing"
-        elif sig_ev is not None and isinstance(sig_ev["files_sig"], str) and moved(sig_ev):
+        elif sig_ev is not None and isinstance(sig_ev.get("files_sig"), str) and moved(sig_ev):
             per[c["id"]] = "changed"
         elif any(e.get("type") != "note" for e in evs):
             per[c["id"]] = "passed"

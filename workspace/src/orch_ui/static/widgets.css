@@ -3031,6 +3031,7 @@ button.status-row-none{color:var(--text-muted)}
 .files-row>:last-child{display:none}
 
 .files-list{min-height:0;overflow:auto;outline:none}
+.files[aria-busy=true] :is(.files-tree,.files-list){display:grid;gap:var(--s2);align-content:start;padding:var(--s4)}
 .files-list:focus-visible{box-shadow:inset var(--focus-ring)}
 .files-row{min-height:var(--row-height);padding-block:var(--s2);cursor:pointer;color:var(--text-muted);font-size:var(--fs-meta);line-height:16px}
 .files-row+.files-row{border-top:1px solid var(--border)}
@@ -3405,57 +3406,6 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .swipe-later-pick:not([hidden]){display:flex;align-items:center}
 .swipe-later-pick>summary{min-height:var(--touch)}
 .swipe-later-pick>.menu{top:auto;right:auto;left:0;bottom:calc(100% + 4px);min-width:200px}
-/* ---- Sheets page (ORCH-3172, owner approved draft ORCH-3163): the Sheets tab (stat tiles, the sheet list, recent
-   changes) and one sheet (sheet tabs, formula bar, the grid you type into, the changes beside it, its ticket).
-   Used by the Sheets add-on page and mockup/sheets. */
-.sheet-split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:var(--s4);align-items:start}
-.sheet-split>*{min-width:0}
-.sheet-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
-.sheet-list{width:100%;border-collapse:collapse;font-size:13px}
-.sheet-list th{text-align:left;font-weight:500;color:var(--text-faint);font-size:12px;padding:var(--s2) var(--s3);border-bottom:1px solid var(--border)}
-.sheet-list td{padding:10px var(--s3);border-bottom:1px solid var(--border);vertical-align:middle}
-.sheet-list tr:last-child td{border-bottom:0}.sheet-list th,.sheet-list td:not(:first-child){white-space:nowrap;word-break:normal}.sheet-list td:first-child{overflow-wrap:anywhere}  /* only the name may wrap; a word never breaks in the middle at 320 */
-.sheet-list a{color:var(--text);text-decoration:none;font-weight:500}
-.sheet-list a:hover{text-decoration:underline}
-.sheet-list .sheet-name{display:flex;align-items:center;gap:var(--s2);min-width:0}
-.file-badge{flex:none;display:inline-grid;place-items:center;width:26px;height:26px;border-radius:5px;background:var(--success-soft);color:var(--success);font-size:10px;font-weight:700}
-.change-list{list-style:none;margin:0;padding:0;display:grid}
-.change-list li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:var(--s2);padding:var(--s2) 0;border-top:1px solid var(--border);font-size:13px}
-.change-list li:first-child{border-top:0}
-.change-list .meta{font-size:12px;margin:0}
-.change-who{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:600;background:var(--surface-2);color:var(--text-muted)}
-.change-who.helper{background:var(--brand-soft);color:var(--brand)}
-.sheet-legend{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted)}
-.sheet-legend i{width:10px;height:10px;border-radius:2px;background:var(--brand-soft);box-shadow:inset 3px 0 0 var(--brand)}
-.sheet-fbar{display:flex;align-items:center;gap:var(--s2);border:1px solid var(--border);border-radius:6px;padding:2px var(--s2);background:var(--bg);font-family:var(--font-mono);font-size:12px;min-width:0}
-.sheet-fbar:focus-within{border-color:var(--brand)}
-.sheet-fbar .sheet-ref{color:var(--text-faint);min-width:40px;border-right:1px solid var(--border);padding-right:var(--s2)}
-.sheet-fbar input{flex:1;min-width:0;min-height:28px;background:transparent;border:0;color:var(--text);font:inherit;padding:0}
-.sheet-fbar input:focus{outline:none}
-.sheet-gridwrap{overflow:auto;max-height:min(70vh,720px);border:1px solid var(--border);border-radius:6px;background:var(--bg)}
-.sheet-grid{border-collapse:separate;border-spacing:0;font-size:12px;min-width:100%;font-variant-numeric:tabular-nums}
-.sheet-grid th,.sheet-grid td{border-right:1px solid var(--border);border-bottom:1px solid var(--border);padding:0 var(--s2);height:26px;white-space:nowrap;max-width:280px;overflow:hidden;text-overflow:ellipsis}
-.sheet-grid thead th{position:sticky;top:0;z-index:2}
-.sheet-grid thead th,.sheet-grid .sheet-rn{background:var(--surface-2);color:var(--text-faint);font-weight:500;text-align:center}
-.sheet-grid .sheet-rn{position:sticky;left:0;z-index:1;width:36px;min-width:36px}
-.sheet-grid thead .sheet-rn{z-index:3}
-.sheet-grid td{cursor:cell;color:var(--text);background:var(--bg)}
-.sheet-grid td.num{text-align:right}
-.sheet-grid td.is-bold{font-weight:600}
-.sheet-grid td.is-err{color:var(--danger)}
-.sheet-grid td.is-changed{box-shadow:inset 3px 0 0 var(--brand);background:var(--brand-soft)}
-.sheet-grid td.is-sel{outline:2px solid var(--brand);outline-offset:-2px}
-.sheet-grid td.is-saving{color:var(--text-muted)}
-.sheet-grid td.is-editing{padding:0;overflow:visible}
-.sheet-grid td.is-editing input{width:100%;min-width:120px;height:26px;border:0;padding:0 var(--s2);background:var(--surface);color:var(--text);font:inherit;outline:2px solid var(--brand);outline-offset:-2px}
-.sheet-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4)}
-.sheet-charts img{display:block;width:100%;height:auto}
-/* by the room the page really has (W-001): the dashboard frame and the mockup page break at the same width */
-.sheets-page{container-type:inline-size}
-@container (max-width:1150px){.sheet-split.wide{grid-template-columns:minmax(0,1fr)}}
-@container (max-width:800px){.sheet-split{grid-template-columns:minmax(0,1fr)}.sheet-charts{grid-template-columns:minmax(0,1fr)}}
-@container (max-width:560px){.sheet-list .hide-s{display:none}.stat-row.sheet-stats{grid-template-columns:minmax(0,1fr)}.sheet-list th,.sheet-list td{padding-left:var(--s2);padding-right:var(--s2)}}
-.sheets-page .card h2{font-size:16px;line-height:24px;margin:0}
 
 
 /* Usage, overview first and one Save (ORCH-83, owner picked draft C, 6 Dec). The overview: every account as a short tile
@@ -3620,7 +3570,7 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 
 /* Monitor (ORCH-3562, owner picked page C on 9 Dec, Lean numbers): one plain sentence first (`.mon-say`), the four
    numbers of a computer as meters with a trend line (`.mon-quiet` of `.mon-num`, `.mon-meter`; the bar's colour says
-   how near the limit it is: `.is-near` warning, `.is-full` danger), the rest behind Details (`.mon-details`, `.mon-facts`),
+   how near the limit it is: `.is-near` warning, `.is-full` danger), the rest plainly under them (`.mon-details`, `.mon-facts`; no Details toggle, E2E r12 #23),
    helpers by ticket (`.mon-ticket` with `.mon-bars`), what happened (`.mon-feed`, `.mon-when`), the rules with their last
    action (`.mon-rule`, `.mon-then`), the every-computer overview (`.mon-hosts` of `.mon-host`, `.is-off` when down) and
    the phone notice (`.mon-lock`, `.mon-phone`). Built by the monitor add-on's `monitor.js`. Gallery: Monitor. */
@@ -3640,6 +3590,7 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 .mon-details{border-top:1px solid var(--border)}
 .mon-details>summary{cursor:pointer;padding:var(--s3) var(--s4);font-size:var(--fs-meta);color:var(--text-muted);min-height:var(--s7);display:flex;align-items:center}
 .mon-details>summary:hover{color:var(--text)}
+.mon-details>.mon-facts:first-child{padding-top:var(--s3)}
 .mon-facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:var(--s2) var(--s4);margin:0;padding:0 var(--s4) var(--s4)}
 .mon-facts>div{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-0);min-width:0;padding:0;border-bottom:0}
 .mon-facts dt{font-size:var(--fs-meta);color:var(--text-muted)}

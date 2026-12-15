@@ -783,15 +783,15 @@ def test_the_file_pass_only_reads_its_own_addon_and_the_pass_never_rides_in_an_a
     assert call(base + result, headers=img)[0] == 200
     bad = f"/addon/focus/api/order/t_abcdef/result/t_bcdefg/sub/a.png?orch-frame={got['file']}"
     assert call(base + bad, headers=img)[0] == 401
-    # a sheet's chart picture in the Sheets view (ORCH-3468); the add-on gets the address without the pass
-    chart = f"/addon/focus/api/chart?s=kampagnen&c=c1&orch-frame={got['file']}"
-    assert call(base + chart, headers=img)[0] == 200
-    assert SEEN[-1][1] == "/api/chart?s=kampagnen&c=c1"
+    assert (
+        SEEN[-1][1] == "/api/order/t_abcdef/result/t_bcdefg/home-1280.png"
+    )  # the add-on never sees the pass
     n = len(SEEN)
     assert (
         call(base + f"/addon/focus/api/tickets?orch-frame={got['file']}", headers=img)[0] == 401
     )  # files only
     for other in (
+        "/api/chart?s=kampagnen&c=c1",  # the Sheets add-on's chart pictures, gone with it (ORCH-4130)
         "/api/sheet?s=kampagnen",
         "/api/download?s=kampagnen",
         "/api/charts",
@@ -999,9 +999,9 @@ def test_orch1055_an_addon_not_answering_yet_gets_the_page_that_loads_again(stac
 def test_orch_3709_an_addon_redirect_keeps_its_place_under_the_dashboard():
     from orch_dashboard.server import _proxy_location as loc
 
-    assert loc("/files/x", "sheets", 9000) == "/addon/sheets/files/x"
-    assert loc("/addon/sheets/files/x", "sheets", 9000) == "/addon/sheets/files/x"  # it knew its prefix
-    assert loc("http://127.0.0.1:9000/s?a=1", "sheets", 9000) == "/addon/sheets/s?a=1"
+    assert loc("/files/x", "files", 9000) == "/addon/files/files/x"
+    assert loc("/addon/files/files/x", "files", 9000) == "/addon/files/files/x"  # it knew its prefix
+    assert loc("http://127.0.0.1:9000/s?a=1", "files", 9000) == "/addon/files/s?a=1"
     for bad in (
         None,
         "",
@@ -1011,7 +1011,7 @@ def test_orch_3709_an_addon_redirect_keeps_its_place_under_the_dashboard():
         "/a\r\nX: y",
         "/\\evil",
     ):
-        assert loc(bad, "sheets", 9000) is None, bad
+        assert loc(bad, "files", 9000) is None, bad
 
 
 def _relay_session(monkeypatch, right):

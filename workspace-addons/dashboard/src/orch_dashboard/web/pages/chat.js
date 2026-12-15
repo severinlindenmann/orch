@@ -68,7 +68,7 @@ function chatExcerpt(text) {
   const cut = one.slice(0, CHAT_EXCERPT), at = cut.lastIndexOf(' ');
   return (at > CHAT_EXCERPT / 2 ? cut.slice(0, at) : cut).replace(/[\s,;:.]+$/, '') + '…';
 }
-const chatShort = new Map();   // message key -> the message its Details row shows
+const chatShort = new Map();   // message key -> the message its "Show the whole message" row shows (E2E r12 #23: no "Details")
 // About how long a message reads (the draft's "1 min read"): 200 words a minute, at least one.
 const chatReadTime = text => Math.max(1, Math.round(String(text ?? '').split(/\s+/).filter(Boolean).length / 200)) + ' min read';
 // Details: in the right pane when the open ticket chat has one wide enough (chatUi.reader), else in place.
@@ -97,7 +97,7 @@ function chatBody(text, o = {}) {
     short ? h('div', {className:'msg-summary'}, short) : null,
     h('div', {className:'thread-line-text chat-message-text msg-fold' + (open ? ' open' : ''), 'data-key':key + '-fold'}, words(full)),
     h('button', {type:'button', className:'msg-fold-more', 'data-key':key + '-open', 'data-chat-open':key, 'aria-expanded':String(open || inPane)},
-      h('span', {}, open ? 'Show less' : inPane ? 'Shown on the right' : 'Details'), chatText('span', 'meta', chatReadTime(full))));
+      h('span', {}, open ? 'Show less' : inPane ? 'Shown on the right' : 'Show the whole message'), chatText('span', 'meta', chatReadTime(full))));
 }
 // The whole message, as it was written: the master's Markdown view in a dialog that scrolls inside. Close or Esc
 // goes back to where you were (the conversation, or the Relay page's list).

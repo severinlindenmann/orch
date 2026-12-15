@@ -130,3 +130,19 @@ def test_the_queue_job_compares_with_develops_three_newest_runs():
     pages = wf[wf.index("\n  pages:") :]
     assert "-n page-times" in pages and '[ "$n" -ge 3 ] && break' in pages
     assert 'also+=(--also "$f")' in pages
+
+
+def test_one_ticket_is_a_finished_ticket_opened_by_its_key(tmp_path):
+    # E2E r12 #25: the slow warm reload was a finished ticket opened by its key; the nightly opens such a one
+    pt = _page_times()
+    d = tmp_path / ".orch" / "tickets"
+    d.mkdir(parents=True)
+    (d / "t_aaaaaa.json").write_text(json.dumps({"id": "t_aaaaaa", "key": "PF-1", "status": "active"}))
+    (d / "t_bbbbbb.json").write_text("not json")
+    (d / "t_cccccc.json").write_text(json.dumps({"id": "t_cccccc", "key": "PF-3", "status": "done"}))
+    assert pt.finished_ticket(tmp_path) == "PF-3"
+    (d / "t_cccccc.json").write_text(json.dumps({"id": "t_cccccc", "key": "PF-3", "status": "review"}))
+    assert pt.finished_ticket(tmp_path) == "t_aaaaaa"
+    pages = (PERF / "measure_dash.cjs").read_text(encoding="utf-8")
+    assert "['One ticket', '#ticket/' + ticketId]" in pages and "['Factory', '#addon/factory']" in pages
+    assert "factory" in pt.PAGE_ADDONS
