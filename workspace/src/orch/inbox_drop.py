@@ -618,7 +618,7 @@ def restore(root: Path, refs: list[str], *, by: str) -> dict:
     return {"restored": out}
 
 
-def take_back(root: Path, refs: list[str], *, by: str) -> dict:
+def back_to_inbox(root: Path, refs: list[str], *, by: str) -> dict:
     """ORCH-4002: Undo of a put (the "put by themselves today - Undo" strip, the Undo after Put on): items
     put on a ticket go back to waiting in the Inbox while their Inbox copy is still there (7 days). They leave
     the ticket's list of items, so a helper no longer reads them as part of it; one history line on the ticket

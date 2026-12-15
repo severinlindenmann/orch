@@ -59,7 +59,7 @@ function inboxGroupTitle(g) {
 const INBOX_OUTSIDE = {mail:['Mail', 'mail'], webhook:['Website form', 'form'], tool:['Other apps', 'apps'], workspace:['Other workspace', 'workspace']};
 function inboxFrom(g) {
   if (g.source === 'phone') return ['from your phone', null];
-  if (g.source === 'computer') return [g.from && g.from !== 'you' ? 'from ' + clean(g.from) : 'from this computer', null];
+  if (g.source === 'computer') return [g.from && g.from !== 'you' ? 'from ' + clean(g.from) : 'dropped by you', null];
   const o = INBOX_OUTSIDE[g.source] || ['Outside', 'page'];
   const who = clean(g.from_name || g.from || '');
   return ['From outside: ' + o[0] + (who && who.toLowerCase() !== String(g.source) ? ' · ' + who : ''), o[1]];
@@ -179,7 +179,7 @@ function inboxStrip(counts) {
     h('a', {className:'inbox-strip-end', href:'#settings/inbox', 'data-key':'inbox-strip-settings'}, 'Settings › Inbox'));
 }
 // today's items put by themselves (the strip's Undo takes them all back)
-// what the strip's Undo takes back: every guess put today (this computer's day), whatever the search box says
+// what the strip's Undo takes back: every guess put today (the day here), whatever the search box says
 function inboxPutToday() {
   const day = new Date().toDateString();
   const groups = inboxArr(inboxUi.data.get('put')?.groups);
@@ -384,7 +384,7 @@ document.addEventListener('input', e => {
   render();
 });
 
-// ---- drag and drop onto the page: the files (and dropped words) become one drop from this computer
+// ---- drag and drop onto the page: the files (and dropped words) become one drop of the person's
 const inboxDragHas = e => !snapshot && route().kind === 'inbox' && [...(e.dataTransfer?.types || [])].some(t => t === 'Files' || t === 'text/plain');
 document.addEventListener('dragover', e => {
   if (!inboxDragHas(e)) return;

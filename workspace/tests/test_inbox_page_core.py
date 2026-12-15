@@ -121,12 +121,12 @@ def test_the_list_shows_file_details_and_keeps_the_file_byte_for_byte(proj):
     assert r["files"] == ["kitchen.jpg"]
 
 
-def test_take_back_undoes_a_put_and_the_item_can_go_again(proj):
+def test_back_to_inbox_undoes_a_put_and_the_item_can_go_again(proj):
     tid = tickets.create(proj, "Kitchen", ME)["id"]
     d = inbox_drop.drop(proj, [("a.txt", b"one")], text="kitchen", by=ME)
     inbox_drop.put(proj, [d["batch"]], tid, how="person", by=ME)
     assert inbox_drop.waiting_count(proj) == 0
-    r = inbox_drop.take_back(proj, [d["batch"]], by=ME)
+    r = inbox_drop.back_to_inbox(proj, [d["batch"]], by=ME)
     assert len(r["back"]) == 2 and inbox_drop.waiting_count(proj) == 2
     hist = [h["text"] for h in tickets.load(proj, tid)["history"]]
     assert any("taken back into the Inbox" in x for x in hist)
@@ -137,9 +137,9 @@ def test_take_back_undoes_a_put_and_the_item_can_go_again(proj):
 def test_only_a_person_takes_back_and_only_what_is_on_a_ticket(proj):
     d = inbox_drop.drop(proj, text="waiting", by=ME)
     with pytest.raises(Refused, match="is on a ticket|not on a ticket"):
-        inbox_drop.take_back(proj, [d["batch"]], by=ME)
+        inbox_drop.back_to_inbox(proj, [d["batch"]], by=ME)
     with pytest.raises(Refused, match="Only a person"):
-        inbox_drop.take_back(proj, [d["batch"]], by="agent:claude")
+        inbox_drop.back_to_inbox(proj, [d["batch"]], by="agent:claude")
 
 
 def _guess_put(proj, monkeypatch, tid, text):
@@ -160,7 +160,7 @@ def test_taking_back_a_guess_counts_as_not_accepted(proj, monkeypatch):
     e = next(x for x in inbox_sorted.items(proj) if x["id"] == mid)
     assert e["reason"] == "guess"
     assert inbox_drop.listing(proj, "put")["counts"]["put_by_itself_today"] == 1
-    inbox_drop.take_back(proj, [mid], by=ME)
+    inbox_drop.back_to_inbox(proj, [mid], by=ME)
     dec = inbox_drop.listing(proj)["decisions"]
     assert dec["computer"] == {"decided": 1, "accepted": 0}
 

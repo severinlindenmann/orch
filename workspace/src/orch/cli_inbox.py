@@ -137,7 +137,7 @@ def dispatch(args, root: Path) -> bool:
         n = len(r["restored"])
         _out(args, r, f"{n} item{'s' if n != 1 else ''} back in the Inbox.")
     elif args.sub == "back":
-        r = inbox_drop.take_back(root, args.items, by=who)
+        r = inbox_drop.back_to_inbox(root, args.items, by=who)
         n = len(r["back"])
         _out(args, r, f"{n} item{'s' if n != 1 else ''} back in the Inbox, waiting.")
     elif args.sub == "sort":

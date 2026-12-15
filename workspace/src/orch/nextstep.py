@@ -469,6 +469,8 @@ HINTS = {
     "inbox new": _inbox_put,
     "inbox delete": lambda data, args: "take them back while they are in the bin: orch inbox restore <item>",
     "inbox restore": lambda data, args: "orch inbox list",
+    "inbox back": lambda data, args: "they wait in the Inbox again: orch inbox list",  # ORCH-4002
+    "inbox sort": "orch inbox list",  # ORCH-4002: Settings > Inbox
     "init": _init,
     "update": _update,
     "start": "keep working; the dashboard link is above. orch ticket list",

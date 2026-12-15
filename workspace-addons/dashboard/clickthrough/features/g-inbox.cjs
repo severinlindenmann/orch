@@ -77,7 +77,7 @@ module.exports = {
     await page.locator('[data-key=inbox-views]').getByRole('link', { name: /^Waiting/ }).click();
     await page.locator(`article[data-drop="${seeded.bin}"]`).waitFor();
 
-    // a file dropped onto the page becomes a drop from this computer
+    // a file dropped onto the page becomes a drop of its own
     await act('inbox.drop', () => page.evaluate(() => {
       const dt = new DataTransfer();
       dt.items.add(new File(['Prices: oak 214, walnut 260'], 'prices.txt', { type: 'text/plain' }));
