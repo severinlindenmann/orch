@@ -214,7 +214,7 @@ SHOWN = {
     (
         "workspace-addons/monitor/src/orch_monitor/trycard.py",
         "_answer",
-    ): "shown = history.shown_ticket(root, raw) first; `raw` only for the proof (history.answer_proven), ORCH-3577",
+    ): "shown = history.shown_ticket(root, raw) first; `raw` only for the proof (history.answer_proven)",
     (
         "workspace/src/orch/releasekeeper.py",
         "deploy_answer",
