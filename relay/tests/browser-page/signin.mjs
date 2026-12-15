@@ -61,7 +61,7 @@ export async function webSignIn(page, p, { shared = false, land = true } = {}) {
   await page.getByLabel('Code from your authenticator app').fill(nextCode(p));
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.waitForURL(PUB + '/app');
-  if (land) await page.getByRole('button', { name: 'New message' }).first().waitFor({ timeout: 20000 });
+  if (land) await page.getByRole('heading', { name: 'Chats' }).waitFor({ timeout: 20000 });
   return page;
 }
 

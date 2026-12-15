@@ -64,7 +64,7 @@ def test_the_filter_names_the_relay_path():
     hit = [_glob_re(g) for g in _globs()]
     for f in (
         "relay/src/main.rs",
-        "relay/web/app.js",
+        "relay/web/app/core.js",
         "workspace/src/orch/relay.py",
         "workspace/src/orch/relay_view.py",
         "workspace/src/orch/builtin/relay/skills/orch-relay/SKILL.md",
