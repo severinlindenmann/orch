@@ -120,6 +120,15 @@ const one = (at, of, from, n, count) => [{type: 'list', title: 'Saved lessons', 
   items: Array.from({length: n}, (_, i) => lesson(count - from - i))}];
 const asks = nav => nav.find('button').map(b => [b.textContent, b.dataset.addonPage, !!b.disabled]);
 
+test('E2E r12 #22: with pages the add-on keeps, the notice button says what it does and opens the oldest page', () => {
+  const first = settings(one(1, 23, 0, 50, 1121));
+  assert.equal(first.links.length, 0, 'never "← Add-ons"');
+  assert.equal(first.buttons.length, 1);
+  assert.equal(first.buttons[0].attrs['data-addon-page'], '23', 'the oldest lessons are on the last page');
+  const last = settings(one(23, 23, 1100, 21, 1121));
+  assert.equal(last.buttons.length + last.links.length, 0, 'on the last page there is nothing older');
+});
+
 test('ORCH-3614: one page sent by the add-on shows where you are and asks the add-on for the page before or after', () => {
   let d = drawn(one(1, 21, 0, 50, 1005));
   assert.equal(d.lists.length, 1);

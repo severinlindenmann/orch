@@ -18,10 +18,17 @@ QUOTES = str.maketrans({"“": "'", "”": "'", "‘": "'", "’": "'"})
 
 def clean(value, cap=120):
     text = str(value).translate(QUOTES)
-    text = "".join(
-        " " if unicodedata.category(c) in ("Cc", "Zl", "Zp") else "" if unicodedata.category(c) == "Cf" else c
-        for c in text
-    )
+    # E2E r12 #25: printable text has no Cc, Cf, Zl or Zp character, so the walk below would change nothing (it was a
+    # third of the Factory page's answer)
+    if not text.isprintable():
+        text = "".join(
+            " "
+            if unicodedata.category(c) in ("Cc", "Zl", "Zp")
+            else ""
+            if unicodedata.category(c) == "Cf"
+            else c
+            for c in text
+        )
     text = " ".join(text.split())
     return text if cap is None or len(text) <= cap else text[: cap - 1].rstrip() + "…"
 

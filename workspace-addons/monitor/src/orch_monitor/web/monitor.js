@@ -166,7 +166,8 @@
         h('span', {className: 'meta', text: 'Updated ' + stamp(model.generated_at)}), switcher),
       h('div', {className: 'pad'}, h('div', {className: 'mon-live'}, v.numbers.map(n => tile(n, r))), axis(r)));
     if (v.details.length) {
-      card.append(h('details', {className: 'mon-details'}, h('summary', {text: 'Details'}),
+      // E2E r12 #23: the facts show plainly under the numbers, no "Details" toggle (owner rule)
+      card.append(h('div', {className: 'mon-details'},
         h('dl', {className: 'mon-facts'}, v.details.map(f => h('div', null, h('dt', {text: f.label}), h('dd', {text: f.value}))))));
     }
     return card;

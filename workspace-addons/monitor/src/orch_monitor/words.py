@@ -203,7 +203,8 @@ def sentence(status: dict[str, Any], computer: dict[str, Any]) -> dict[str, Any]
         more.append("orch pause is on: Monitor tells and suggests; it stops and removes nothing.")
     if tone == CALM and not more:
         h = computer.get("helpers") or {}
-        run = int(h.get("running") or 0)
+        # ORCH-4161: the helpers working, the number of Live and the menu (an older Monitor doc: the programs it sees)
+        run = h["working"] if isinstance(h.get("working"), int) else int(h.get("running") or 0)
         more.append(f"{count_word(run, 'helper')} at work. Monitor says here and on Home when something needs you.")
     return {"say": say, "more": " ".join(more), "tone": tone, "actions": actions[:2]}
 

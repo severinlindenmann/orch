@@ -142,6 +142,9 @@ def restart(port: int, root: Path | None = None, delay: float = 0.3) -> bool:
 
 
 UPDATED_HEADER = "X-Orch-Updated"  # on a 503 for a data request: the page reloads (ORCH-3967)
+# E2E r12 #27: a page's own repeating read (Home's live sessions every 3 s) says so with this header. It gets the same
+# answer with 200: the browser logs every 503 as an error in the console, even one the page handles.
+POLL_HEADER = "X-Orch-Poll"
 
 
 def answer_data(handler) -> bool:
@@ -155,7 +158,9 @@ def answer_data(handler) -> bool:
     if not (restart(port, getattr(handler, "root", None)) or _state["restarting"]):
         return False
     body = b'{"error": "orch was updated; the dashboard restarts", "updated": true}'
-    handler._send(503, body, "application/json", {UPDATED_HEADER: "1", "Retry-After": "2"})
+    headers = getattr(handler, "headers", None)
+    poll = headers is not None and headers.get(POLL_HEADER) == "1"
+    handler._send(200 if poll else 503, body, "application/json", {UPDATED_HEADER: "1", "Retry-After": "2"})
     return True
 
 
