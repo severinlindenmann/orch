@@ -433,6 +433,7 @@ def _run(args, root: Path) -> int:
     if args.cmd == "run":
 
         def _stopped(*_):  # ORCH-2740: every end of the loop leaves one line in automation.log
+            orchcli.end_waits()  # ORCH-3599: no relay long poll is left behind without its loop
             with contextlib.suppress(OSError, ValueError):
                 print(
                     f"orch automation stopped {datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}: stop signal", flush=True

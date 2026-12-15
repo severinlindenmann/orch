@@ -1131,6 +1131,8 @@ def _check_files(ticket: dict, root: Path | None) -> list[dict]:
         out.append({"name": _clip(label, 80), "type": kind, "ref": ref, "stamp": _clip(stamp, 60)})
 
     head = f".orch/tickets/{ticket['id']}/evidence/"
+    art = f".orch/tickets/{ticket['id']}/artifacts/"
+    proved: set[str] = set()  # ORCH-3599: artifacts a step's evidence already shows (with its title)
     for c in ticket.get("checklist") or []:
         for ev in (c.get("evidence") if isinstance(c, dict) else None) or []:
             ref = ev.get("ref") if isinstance(ev, dict) else None
@@ -1138,15 +1140,46 @@ def _check_files(ticket: dict, root: Path | None) -> list[dict]:
                 name = ref[len(head) :]
                 title = ev.get("title") if isinstance(ev.get("title"), str) and ev["title"].strip() else name
                 add("evidence", name, title.strip(), str(ev.get("text") or ""))
+                src = ev.get("source")
+                if isinstance(src, str) and src.startswith(art):
+                    proved.add(src[len(art) :])
     if root is not None:
         try:
             rows = tickets.artifacts_list(root, ticket["id"])
         except (Refused, OSError, ValueError):
             rows = []
+        options = _pick_option_files(ticket, root)
+        shows_picture = any(f["type"] == "img" for f in out)  # never leave the card without the result
         for a in rows:
             if a["name"].startswith(tickets.FEEDBACK_DIR + "/"):
                 continue  # the person's feedback files are not the result: the card stays the same
+            if a["name"] in proved:
+                continue  # shown above from the evidence, with the helper's title
+            if shows_picture and (a["name"].rsplit("/", 1)[-1], a["size"]) in options:
+                continue  # a draft the person picked from, not the result the evidence shows
             add("artifacts", a["name"], a["name"].rsplit("/", 1)[-1], f"{a['size']} {a['mtime']}")
+    return out
+
+
+def _pick_option_files(ticket: dict, root: Path) -> set[tuple[str, int]]:
+    """(name, size) of the files the options of the ticket's choice cards showed (ORCH-3599): the drafts
+    the person picked from, kept in reviewed/, are not the built result. Only stat, never read."""
+    out: set[tuple[str, int]] = set()
+    base = Path(root) / ".orch" / "tickets" / ticket["id"]
+    for q in ownerpick.draft_questions(ticket):
+        card = q.get("card") if isinstance(q.get("card"), dict) else {}
+        pv = card.get("preview") if isinstance(card.get("preview"), dict) else {}
+        if card.get("kind") != "choice" or not isinstance(pv.get("options"), list):
+            continue
+        for o in pv["options"]:
+            opv = o.get("preview") if isinstance(o, dict) else None
+            src = opv.get("src") if isinstance(opv, dict) else None
+            if not isinstance(src, str) or not src.startswith(REVIEWED + "/") or ".." in src.split("/"):
+                continue
+            try:
+                out.add((src.rsplit("/", 1)[-1], (base / src).stat().st_size))
+            except OSError:
+                continue
     return out
 
 
