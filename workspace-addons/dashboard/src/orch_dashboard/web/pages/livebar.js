@@ -253,7 +253,7 @@ if (typeof module === 'object' && module.exports) {
     }
     // The helpers working (of how many may), under the choices (draft D): a new helper takes one, or waits in line when all are taken.
     function placesLine() {
-      const p = typeof liveStartPlaces === 'function' ? liveStartPlaces(state?.runs, state?.settings, state?.start_line) : null;
+      const p = typeof liveStartPlaces === 'function' ? liveStartPlaces(state?.runs, state?.settings, state?.start_line, state?.counts) : null;
       if (!p || typeof liveWallPlaces !== 'function') return null;
       return h('p', {className:'meta', 'data-key':'lbar-new-places'}, liveWallPlaces(p));
     }
