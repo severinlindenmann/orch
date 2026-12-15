@@ -783,7 +783,9 @@ def test_the_file_pass_only_reads_its_own_addon_and_the_pass_never_rides_in_an_a
     assert call(base + result, headers=img)[0] == 200
     bad = f"/addon/focus/api/order/t_abcdef/result/t_bcdefg/sub/a.png?orch-frame={got['file']}"
     assert call(base + bad, headers=img)[0] == 401
-    assert SEEN[-1][1] == "/api/order/t_abcdef/result/t_bcdefg/home-1280.png"  # the add-on never sees the pass
+    assert (
+        SEEN[-1][1] == "/api/order/t_abcdef/result/t_bcdefg/home-1280.png"
+    )  # the add-on never sees the pass
     n = len(SEEN)
     assert (
         call(base + f"/addon/focus/api/tickets?orch-frame={got['file']}", headers=img)[0] == 401
