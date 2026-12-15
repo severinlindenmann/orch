@@ -479,5 +479,12 @@ def test_waits_for_a_busy_sandboxed_iframe(tmp_path, monkeypatch):
         "<!doctype html><body style='margin:0'><iframe sandbox='allow-scripts' style='border:0;width:390px'"
         f' srcdoc="{inner}"></iframe>'
     )
-    png = cli_shot.shoot(str(f), [390], tmp_path, "s", 200, 15)[0].read_bytes()
+    try:
+        png = cli_shot.shoot(str(f), [390], tmp_path, "s", 200, 15)[0].read_bytes()
+    except Refused as e:
+        # "(...)" empty: the browser closed its end mid-picture (a busy Windows VM, ORCH-4176). That is the
+        # machine, not the wait for aria-busy this test is about: one more try with a fresh browser.
+        if "wide ()." not in str(e):
+            raise
+        png = cli_shot.shoot(str(f), [390], tmp_path, "s", 200, 15)[0].read_bytes()
     assert _bar_width(png) == 100
