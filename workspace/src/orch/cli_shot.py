@@ -461,8 +461,8 @@ def shoot(
     done: list[Path] = []
     proc = None
     pipe = None
-    cmd = command(browser, profile, max(widths), _height(max(widths), height))
     try:
+        cmd = command(browser, profile, max(widths), _height(max(widths), height))
         proc, pipe = _launch(cmd)
         if pages and "#launch=" in url:  # sign in once; the cookie carries every page after it
             try:
@@ -482,21 +482,26 @@ def shoot(
                 try:
                     try:
                         data = capture(pipe, page, w, _height(w, height), wait)
-                    except (TimeoutError, EOFError) as e:
-                        # A loaded machine can leave a browser stuck (a call unanswered, CI, ORCH-796) or end
-                        # it mid-picture (a Windows VM, ORCH-4176). The same browser stays stuck, so its retry
-                        # failed too (ORCH-4260): try that picture once more in a fresh browser on the same
-                        # profile (a sign-in cookie stays). Never for a page still loading, never with a
-                        # sign-in link, never while the old browser still holds the profile.
+                    except (TimeoutError, EOFError, BrokenPipeError) as e:
+                        # A loaded machine can leave a browser stuck (a call unanswered, CI, ORCH-796) or
+                        # end it mid-picture (a Windows VM, ORCH-4176). A stuck browser stays stuck, so a
+                        # retry in it failed too (ORCH-4260): try that picture once more in a fresh browser.
+                        # Never for a page still loading, never with a sign-in link, never while the old
+                        # browser still holds the profile. A run signed in by a link tries once more in the
+                        # same browser: a fresh one may lack the sign-in cookie (a killed one never saved it).
                         if str(e) == STILL_LOADING or "#launch=" in page:
                             raise
-                        gone = _stop(proc, pipe)
-                        proc = pipe = None
-                        if not gone:
-                            raise
-                        proc, pipe = _launch(cmd)
+                        if "#launch=" in url:
+                            if not isinstance(e, TimeoutError):
+                                raise
+                        else:
+                            gone = _stop(proc, pipe)
+                            proc = pipe = None
+                            if not gone:
+                                raise
+                            proc, pipe = _launch(cmd)
                         data = capture(pipe, page, w, _height(w, height), wait)
-                except (TimeoutError, EOFError, RuntimeError, KeyError, ValueError) as e:
+                except (TimeoutError, EOFError, OSError, RuntimeError, KeyError, ValueError) as e:
                     hint = ""
                     if str(e) == STILL_LOADING and "#launch=" not in url and url.startswith("http"):
                         hint = " If it waits for a sign-in, pass a link made in Settings > Sign-in."

@@ -173,7 +173,7 @@ def test_one_unanswered_browser_call_is_tried_once_more_in_a_fresh_browser(tmp_p
     assert [p.read_bytes() for p in out] == [b"png", b"png"]
     assert len(pipes) == 2
     (cmd1, stuck), (cmd2, fresh) = pipes
-    assert _profile(cmd1) == _profile(cmd2)  # the same profile: a sign-in cookie stays
+    assert _profile(cmd1) == _profile(cmd2)
     assert [m for m, _, _ in stuck.calls][-1] == "Browser.close"
     assert [m for m, _, _ in fresh.calls].count("Page.navigate") == 2  # this width again, then the next
 
@@ -196,6 +196,23 @@ def test_a_browser_that_quits_mid_picture_is_started_again_once(tmp_path, monkey
     monkeypatch.setattr(cli_shot, "_launch", launch)
     out = cli_shot.shoot("http://h/", [390], tmp_path, "n", None, 1)
     assert out[0].read_bytes() == b"png" and len(pipes) == 2
+
+
+def test_a_run_signed_in_by_a_link_tries_again_in_the_same_browser(tmp_path, monkeypatch):
+    # The sign-in cookie lives in this browser; a fresh one may not have it (a killed browser never saved it).
+    pipes = _hanging_browser(monkeypatch, 0)
+    calls = {"n": 0}
+    plain = cli_shot.capture
+
+    def capture(pipe, url, *a):
+        calls["n"] += 1
+        if calls["n"] == 2:  # the first page after the sign-in
+            raise TimeoutError("the browser did not answer in time")
+        return plain(pipe, url, *a)
+
+    monkeypatch.setattr(cli_shot, "capture", capture)
+    out = cli_shot.shoot("http://h/#launch=tok", [390], tmp_path, "n", None, 1, pages=[("home", "")])
+    assert out[0].read_bytes() == b"png" and len(pipes) == 1 and calls["n"] == 3
 
 
 def test_no_fresh_browser_while_the_stuck_one_holds_the_profile(tmp_path, monkeypatch):
