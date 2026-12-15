@@ -57,7 +57,7 @@
     const hl = V.kind && !matchMedia('(max-width:720px)').matches ? 'h2' : 'h1';
     let h = `<div class="x-list-h"><${hl} class="x-h">${heading}</${hl}>${D.ws.length ? `<button type="button" class="btn outline sm" data-go="new">${ic('pencil', 16)}New topic</button>` : ''}</div>
       <div class="segmented wide-only x-filter" role="group" aria-label="Show">${['chats', 'tickets', 'needs'].map((k) => `<button type="button" class="btn" data-tab="${k}" aria-pressed="${tab === k}">${{ chats: 'Chats', tickets: 'Tickets', needs: 'Needs you' }[k]}${k === 'needs' && needN ? ` <span class="count">${needN}</span>` : ''}</button>`).join('')}</div>`;
-    if (tab === 'chats') h += installRow();
+    if (tab === 'chats') { const row = installRow(); h += row || notifyRow(); }
     if (!D.loaded) return h + LOADING;
     if (!D.ws.length) return h + `<div class="empty-state"><span class="ico">${ic('chat', 20)}</span><strong>No workspace is open for the web app yet</strong><p>Your relay admin turns it on for a workspace.</p></div>`;
     if (F.filling && !F.kept) h += `<span class="badge" role="status" data-feed-loading><span class="dot working" aria-hidden="true"></span> Loading messages…</span>`;
@@ -98,7 +98,7 @@
   function installRow() {
     const mode = R.installMode({ ua: navigator.userAgent, touch: navigator.maxTouchPoints > 1, standalone: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true, prompt: !!V.installPrompt, dismissed: installDismissed() });
     if (mode === 'none') return '';
-    return `<div class="banner x-install" data-install="${mode}"><div class="grow"><p><strong>Install orch on this device:</strong> ${mode === 'share' ? 'a home screen icon. Tap Share, then Add to Home Screen.' : 'its own window and a home screen icon.'}</p></div>
+    return `<div class="banner x-install" data-install="${mode}"><div class="grow"><p><strong>Install orch on this device:</strong> notifications and a home screen icon.${mode === 'share' ? ' Tap Share, then Add to Home Screen.' : ''}</p></div>
       <div class="actions">${mode === 'button' ? '<button type="button" class="btn outline sm" data-install-go>Install</button>' : ''}<button type="button" class="btn ghost sm" data-install-no>Not now</button></div></div>`;
   }
   const INSTALL_NO = 'orch.app.install-no';
@@ -109,7 +109,7 @@
   function bubble(it) {
     const mine = it.k === 'me';
     const files = (it.files || []).map((f) => fileChip(f)).join('');
-    const state = mine ? (it.delivered ? '<span class="msg-state sent">Sent</span>' : `<span class="msg-state x-wait">${ic('clock', 12)} Waiting to send</span>`) : '';
+    const state = !mine ? '' : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} Waits for the connection</span>` : it.delivered ? '<span class="msg-state sent">Sent</span>' : `<span class="msg-state x-wait">${ic('clock', 12)} Waiting to send</span>`;
     return `<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${mine ? '' : `<span class="msg-from">${it.result ? 'Result' : 'Helper'}</span>`}
       ${it.text ? `<span class="thread-line-text">${esc(it.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot">${state}<span class="msg-time">${esc(when(it.at))}</span></div></div></div>`;
   }
@@ -137,6 +137,8 @@
         else if (m.from === ws) out.push({ k: 'helper', at: m.created_at, text: (m.body && m.body.text) || '', id: m.id });
       }
     }
+    // texts written offline (ORCH-4142): shown until they went out
+    for (const o of P.out) if (o.to === (t ? t.ws : ws) && (o.ticket || null) === (t ? t.ticket : null)) out.push({ k: 'me', at: new Date(o.at).toISOString(), text: o.text, id: 'out:' + o.cid, queued: true });
     for (const m of v2Of(ws, t ? t.ticket : null)) {
       if (m.kind === 'message' && ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // shown as the card's label
       out.push({ k: 'v2', at: m.created_at, id: m.id, m });
@@ -270,7 +272,8 @@
     const fp = DKEY && DKEY.kid ? DKEY.kid.toUpperCase().match(/.{1,4}/g) : null;
     return `<header class="b-thread-h"><div class="grow"><h1>Settings</h1><span class="meta truncate">${esc(me)}</span></div></header>
       <div class="b-scroll"><div class="x-col">
-      <section class="card" aria-labelledby="se-n"><div class="card-h"><h2 id="se-n">Mute</h2></div>
+      <section class="card" aria-labelledby="se-n"><div class="card-h"><h2 id="se-n">Notifications</h2></div>
+        ${DEV.web ? notifySetting() : ''}
         <div class="card-row x-set"><span class="grow"><span class="title">Mute all</span><p class="meta">Nothing rings for this browser until you turn this off.</p></span>${sw(s && s.mute_all_until, 'data-set="mute_all"', 'Mute all')}</div>
         ${D.ws.map((w) => { const u = w.muted_until, val = muteValue(u); return `<div class="card-row x-set"><label class="grow" for="mu-${esc(w.id)}"><span class="title">${esc(w.name)}</span>${val === 'set' ? `<p class="meta">Muted until ${esc(when(u))}</p>` : ''}</label><select class="input x-select" id="mu-${esc(w.id)}" data-mute="${esc(w.id)}">${MUTES.map(([k, t]) => `<option value="${k}"${(val === 'forever' && k === 'forever') || (!val && !k) ? ' selected' : ''}>${esc(t)}</option>`).join('')}${val === 'set' ? `<option value="keep" selected>Muted until ${esc(when(u))}</option>` : ''}</select></div>`; }).join('')}
       </section>
@@ -306,6 +309,7 @@
     const tab = R.tabOf(V.kind === 'ticket' ? 'ticket' : V.kind === 'settings' ? 'settings' : V.tab);
     $$('#tabbar [data-tab]').forEach((b) => { if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     const nc = $('[data-needs-count]'); if (nc) { nc.hidden = !needN; nc.textContent = needN; nc.setAttribute('aria-label', needN + ' waiting'); }
+    if (D.loaded && DEV && DEV.web) badgeSet(needN);
 
     // the list keeps an answer being typed and the scroll while it is drawn again
     const list = $('#b-list'), lscroll = list.scrollTop, lfocus = document.activeElement && list.contains(document.activeElement) ? keepFocus() : null;

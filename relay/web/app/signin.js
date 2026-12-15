@@ -13,7 +13,7 @@
   const hadWeb = () => { try { return localStorage.getItem(WEBMARK) === '1'; } catch (_) { return false; } };
   // signed out or cut: the keys, the kept feed, the pictures and what the page shows all go
   function endSession(state) {
-    webMark(false); feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop();
+    webMark(false); feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop(); offlineForget();
     DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer);
     Object.assign(D, { ws: [], tickets: [], questions: [], messages: [], thread: [], loaded: false });
     for (const id of ['b-list', 'b-thread']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
@@ -29,6 +29,7 @@
     try {
       if (F.conn !== 'live' && !F.filling) await feedCatchUp().catch((e) => { if (e instanceof Cut) throw e; }); // the stream is down: read the feed here
       await loadAll(); if (withThread !== false) await loadThread(); render();
+      snapSave(); pushStateSave(); if (P.out.length) outboxFlush();
     } catch (e) { if (e instanceof Cut) cut(); } finally { busy = false; }
   }
   async function startApp(welcome) {
@@ -46,6 +47,8 @@
     if (kept) feedRestore(kept);
     feedFill(dev);
     try { await loadAll(); render(); await loadThread(); render(); } catch (e) { if (e instanceof Cut) return cut(); toast('The relay could not be reached. Trying again.', true); }
+    if (P.open) openItem(P.open);
+    snapSave(); pushStateSave(); outboxFlush();
     if (welcome) toast('You are signed in. This browser is called ' + (DEV.name || 'This browser') + '.');
     timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
     if (!startApp.seen) { startApp.seen = true; document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); }); }
@@ -64,8 +67,9 @@
   async function meWeb() {
     try {
       const r = await fetch('/app/me', { headers: webHeaders(), credentials: 'same-origin', cache: 'no-store' });
+      if (r.status >= 500) return OFFLINE; // the relay is down or restarting: not signed out
       return r.ok ? await r.json() : null;
-    } catch (_) { return null; }
+    } catch (_) { return OFFLINE; } // no connection
   }
   async function signIn() {
     setState('joining');
@@ -103,8 +107,12 @@
     DEV = { id: me.device, name: me.person ? me.person + ' · ' + me.name : me.name, web: true };
     SHARED = !!me.shared;
     webMark(!SHARED);
-    if (SHARED) { await feedForget(); await keysDrop(); }
+    if (SHARED) { await feedForget(); await keysDrop(); await offlineForget(); }
     try { DKEY = await ensureKey(me); } catch (x) { if (x instanceof Cut) return cut(); DKEY = null; }
+    P.offline = false;
+    if (!SHARED) await swStart();
+    try { await notifyCheck(me); } catch (x) { if (x instanceof Cut) return cut(); }
+    await outboxRead();
     await startApp(false);
     if (welcome) toast('You are signed in' + (SHARED ? '. Nothing is kept on this computer.' : '.'));
   }
