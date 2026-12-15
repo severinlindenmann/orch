@@ -364,16 +364,25 @@ async fn preview_frame_is_sandboxed_and_has_its_own_csp() {
     let js = call(&t.public, "GET", "/_/file.js", &[], vec![])
         .await
         .text();
-    // HTML previews: scripts, popups, downloads, modals yes; same origin / top navigation / forms never
-    assert!(js.contains(r#"f.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals")"#));
-    for bad in ["allow-same-origin", "allow-top-navigation", "allow-forms"] {
+    // HTML previews: scripts, popups, downloads, modals yes; top navigation / forms never; same origin only
+    // on the frame's own address (ORCH-4147, see frame_on_its_own_address_*)
+    assert!(js.contains(r#"const FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals""#));
+    assert!(js.contains(r#"own ? FRAME_SANDBOX.replace("allow-scripts", "allow-scripts allow-same-origin") : FRAME_SANDBOX"#));
+    // only pages that embed something go to the frame address
+    assert!(js.contains("const own = FRAME_ORIGIN && embeds(pkg) ? FRAME_ORIGIN : \"\";"));
+    assert_eq!(js.matches("allow-same-origin\")").count(), 1);
+    for bad in ["allow-top-navigation", "allow-forms"] {
         assert!(!js.contains(bad), "{bad} in file.js");
+    }
+    for bad in ["allow-same-origin", "allow-top-navigation", "allow-forms"] {
         assert!(!csp.contains(bad), "{bad} in the frame CSP");
     }
     let fj = call(&t.public, "GET", "/_/frame.js", &[], vec![]).await;
     assert_eq!(fj.status, 200);
     let fj = fj.text();
     assert!(fj.contains("e.source !== window.parent"));
+    // on the public URL the frame takes the files from its parent window, whatever its origin
+    assert!(fj.contains(r#"const PARENT = "";"#));
     // links that leave the folder open in a new tab with no opener
     assert!(fj.contains(r#"a.setAttribute("rel", "noopener noreferrer")"#));
 }
@@ -666,4 +675,143 @@ async fn files_link_key_never_reaches_storage_or_responses() {
             assert!(!has(&data, f), "{} holds the key", p.display());
         }
     }
+}
+
+fn frame_cfg(c: &mut orch_publish::Config) {
+    c.frame_url = Some("https://view.frames.test".into());
+}
+
+#[tokio::test]
+async fn frame_on_its_own_address_has_its_own_origin_and_nothing_else() {
+    let t = setup_with(frame_cfg);
+    let h = [("host", "view.frames.test")];
+    let f = call(&t.public, "GET", "/_/frame.html", &h, vec![]).await;
+    assert_eq!(f.status, 200);
+    let body = f.text();
+    // the frame script is inline (no script file a page could register as a service worker) and takes the files
+    // only from the file page's origin
+    assert!(!body.contains("src=\"/_/frame.js\""));
+    assert!(body.contains(r#"const PARENT = "https://publish.test";"#));
+    assert!(body.contains("e.origin !== PARENT"));
+    let csp = f.headers["content-security-policy"].to_str().unwrap();
+    assert!(csp.contains("frame-ancestors https://publish.test;"));
+    assert!(csp.ends_with(
+        "; sandbox allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
+    ));
+    assert!(csp.contains("form-action 'none'") && csp.contains("frame-src https:;"));
+    assert!(
+        !csp.contains("'self' 'unsafe-inline'"),
+        "no same-origin scripts on the frame address: {csp}"
+    );
+    for bad in ["allow-top-navigation", "allow-forms"] {
+        assert!(!csp.contains(bad));
+    }
+    // embedded players see only the frame address as referrer (YouTube refuses embeds without one)
+    assert_eq!(
+        f.headers["referrer-policy"],
+        "strict-origin-when-cross-origin"
+    );
+    // each load clears what the page before left on the frame address
+    assert_eq!(
+        f.headers["clear-site-data"],
+        "\"cache\", \"cookies\", \"storage\""
+    );
+    // a frame address on the public address's domain never clears that domain's cookies
+    let t2 = setup_with(|c| c.frame_url = Some("https://view.publish.test".into()));
+    let f2 = call(
+        &t2.public,
+        "GET",
+        "/_/frame.html",
+        &[("host", "view.publish.test")],
+        vec![],
+    )
+    .await;
+    assert_eq!(f2.status, 200);
+    assert_eq!(f2.headers["clear-site-data"], "\"cache\", \"storage\"");
+    assert_eq!(f.headers["cache-control"], "no-store");
+    // a port and a trailing dot in Host are the same name
+    let p = call(
+        &t.public,
+        "GET",
+        "/_/frame.html",
+        &[("host", "VIEW.frames.test.:443")],
+        vec![],
+    )
+    .await;
+    assert_eq!(p.status, 200);
+}
+
+#[tokio::test]
+async fn frame_address_answers_nothing_but_the_frame_page() {
+    let t = setup_with(frame_cfg);
+    let h = [("host", "view.frames.test")];
+    for path in [
+        "/",
+        "/_/frame.js",
+        "/_/file.js",
+        "/_/style.css",
+        "/f/abc",
+        "/f/abc/blob",
+        "/v1/files",
+        "/health",
+        "/a/x/",
+        "/_/data.json",
+    ] {
+        let r = call(&t.public, "GET", path, &h, vec![]).await;
+        assert_eq!(r.status, 404, "{path} answered on the frame address");
+    }
+    // names below the frame address answer nothing at all
+    for host in ["x.view.frames.test", "a.b.view.frames.test"] {
+        for path in ["/", "/_/frame.html", "/f/abc"] {
+            let r = call(&t.public, "GET", path, &[("host", host)], vec![]).await;
+            assert_eq!(r.status, 404, "{host}{path} answered");
+        }
+    }
+    let r = call(&t.public, "POST", "/_/frame.html", &h, vec![]).await;
+    assert_eq!(r.status, 404);
+    // a service worker's fetch of its script is refused, so no page can install one on the frame address
+    let r = call(
+        &t.public,
+        "GET",
+        "/_/frame.html",
+        &[("host", "view.frames.test"), ("service-worker", "script")],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 404);
+}
+
+#[tokio::test]
+async fn file_page_loads_html_from_the_frame_address() {
+    let t = setup_with(frame_cfg);
+    let p = call(&t.public, "GET", "/f/nope", &[], vec![]).await;
+    assert!(p
+        .text()
+        .contains(r#"<meta name="orch-frame" content="https://view.frames.test">"#));
+    let csp = p.headers["content-security-policy"].to_str().unwrap();
+    assert!(
+        csp.contains("frame-src 'self' blob: https://view.frames.test;"),
+        "{csp}"
+    );
+    // without the setting: no frame address, the frame stays on the public URL
+    let t = setup();
+    let p = call(&t.public, "GET", "/f/nope", &[], vec![]).await;
+    assert!(p.text().contains(r#"<meta name="orch-frame" content="">"#));
+    assert!(p.headers["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("frame-src 'self' blob:;"));
+    // and nothing answers as a frame address
+    let r = call(
+        &t.public,
+        "GET",
+        "/_/frame.html",
+        &[("host", "view.frames.test")],
+        vec![],
+    )
+    .await;
+    assert!(r.headers["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("frame-ancestors 'self'"));
 }
