@@ -384,3 +384,56 @@ def test_a_message_to_a_helper_answers_from_the_cached_state(act_server, act_orc
     code, text, _ = post(act_server, body)
     assert code == 200, text
     assert {"urgent": True} in kicks  # the ticket and its run follow at once in the background
+
+
+def test_inbox_list_and_files_are_read_only_and_previews_are_safe(ws, orch, monkeypatch):
+    """ORCH-4001: GET /api/inbox (one view, through orch); GET /api/inbox/file/<item>/<name>: a picture orch
+    recognised inline, any other file only as a sandboxed download; nothing outside the item's folder."""
+    from orch_dashboard import data
+
+    seen = []
+
+    def fake(root, orch_bin, view="waiting"):
+        seen.append(view)
+        return None if view not in ("waiting", "bin") else {"view": view, "groups": [], "counts": {}}
+
+    monkeypatch.setattr(data, "load_inbox", fake)
+    from orch import inbox_drop
+
+    pic = b"\xff\xd8\xff\xe1Exif GPS 47.37N\xff\xd9"
+    r = inbox_drop.drop(ws, [("IMG 1.jpg", pic), ("x.html", b"<script>alert(1)</script>")], by="human:t")
+    pic_id, page_id = (x["id"] for x in r["items"])
+    (inbox_drop.files_dir(ws, pic_id) / ".x.part").write_bytes(b"half")
+    (inbox_drop.files_dir(ws, pic_id) / "extra.jpg").write_bytes(pic)
+    (ws / ".orch" / "secret.txt").write_text("no")
+    srv = make_server(ws, 0, orch_bin=orch)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert json.loads(urllib.request.urlopen(base + "/api/inbox").read())["view"] == "waiting"
+        assert json.loads(urllib.request.urlopen(base + "/api/inbox?view=bin").read())["view"] == "bin"
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(base + "/api/inbox?view=../x")
+        r = urllib.request.urlopen(base + f"/api/inbox/file/{pic_id}/IMG%201.jpg")
+        assert r.read() == pic, "byte for byte, metadata kept"
+        assert r.headers["Content-Type"] == "image/jpeg" and r.headers["Content-Disposition"].startswith(
+            "inline"
+        )
+        r = urllib.request.urlopen(base + f"/api/inbox/file/{page_id}/x.html")
+        assert r.headers["Content-Type"] == "application/octet-stream"
+        assert (
+            r.headers["Content-Disposition"].startswith("attachment")
+            and "sandbox" in r.headers["Content-Security-Policy"]
+        )
+        for bad in (
+            f"/api/inbox/file/{pic_id}/..%2F..%2Fsecret.txt",
+            f"/api/inbox/file/{pic_id}/nope.jpg",
+            f"/api/inbox/file/{pic_id}/.x.part",
+            f"/api/inbox/file/{pic_id}/extra.jpg",  # a file the item does not list
+            "/api/inbox/file/m_short/IMG%201.jpg",
+        ):
+            with pytest.raises(urllib.error.HTTPError):
+                urllib.request.urlopen(base + bad)
+    finally:
+        srv.shutdown()
+        srv.server_close()

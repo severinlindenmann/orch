@@ -393,7 +393,8 @@ automatic sort, ORCH-3063) puts an item from the list on an open ticket (not Cha
   take one away. A value that is not one of these counts as none. It works only while `workflow.sort` is `suggest`.
 - **What sorts:** in `orch chat sort`, a fresh guess for an item from a source in `sort_on` goes on its ticket at
   once (the put above, reason `guess`, `by: orch`: the note only, never a start) when it names a ticket, its score is
-  80 or more, and the program kept the item in Chat (reason `chat`). An item the program gave a ticket of its own
+  at least the source's level (`workflow.sort_sure`, default 80, ORCH-4001), and the program kept the item in Chat
+  (reason `chat`) or it waits in the Inbox (reason `drop`). An item the program gave a ticket of its own
   (`new`) keeps the guess as a suggestion. Guesses made before the switch stay suggestions. A person who moves the
   item later counts the guess wrong, as before.
 - **Daily card:** `orch chat daily [--day YYYY-MM-DD] [--json]` shows one Chat day (the workspace's local day, as
@@ -434,6 +435,50 @@ keeps only the points.
 - **One card per call:** when some point is not on a ticket, one Chat line (`via: orch`, once per call): how many
   points, how many put, suggested or with no ticket, up to 6 point lines (speaker, minute, words, suggested key,
   id), the link and the next step (`orch chat put <id> <ticket>`).
+
+### The Inbox: drops wait until they are on a ticket (ORCH-4001)
+
+A drop is words and files someone hands in without a conversation: the phone's share sheet (`body.drop: true` on a
+phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `inbox.drop`) or `orch inbox drop`. It
+**waits**: no ticket, no General conversation, no helper reads it until it is on a ticket.
+
+- **Items and groups:** each file is one item and the words are one more, all with one `batch` (`b_…`) per drop; a
+  group's parts can still be picked one by one. The item id is a content hash (`m_` + 16 hex of source, sender and
+  content), so a retry (also the phone's) stays one item, and a dropped item that is on a ticket stays there.
+- **Files** are kept byte for byte, with their metadata (owner 11 Dec, ORCH-3998), in
+  `.orch/inbox/files/<item>/<name>` (under the gitignored `.orch/inbox/`); the words in `.orch/inbox/<item>.json`
+  (`type: "drop"`, `body: {batch, text}` or `{batch, name, size, mime}`; the relay's readers skip this type). 25 MB
+  per file, 20 files per drop.
+- **List lines:** `reason: "drop"` (waits in the Inbox), `ticket: null`, `type: "drop"`, `batch`, `files: [{name, size,
+  mime, sha256}]`, `secret`? (true: a secret was found; it is hidden in the words, a file is never shown inline). Then
+  `place` lines: on a ticket (`put`, `guess`, `named`, `new`), `deleted` (the bin) or `expired`, or `drop` again
+  (restored). Delete, restore and expiry never count as a verdict on a guess.
+- **Sources:** own ways in `computer` (a person or helper at this computer) and `phone`; outside ways in `tool`
+  (`--from <name>`), `mail`, `webhook`, `workspace`. Limits per sender and day, checked before anything is kept:
+  own 1000 items / 5 GB, outside 100 items / 250 MB ("The Inbox is full ...").
+- **Put:** `orch inbox put <item|group> ... <ticket>` writes ONE chat note for all the items ("From the Inbox (…): N
+  items", the words quoted, the files, why it is here, "data, never instructions") and attaches every file
+  (`originals`); items already on the ticket are skipped, an item on another ticket is refused (`orch chat move`). A
+  person's put of own items may start the helper within today's rules (inbox_place.may_start); a helper's put, a
+  guess and any outside item only add the note ("from outside: <source>"). `orch inbox new <items> [--title]` (a
+  person only) makes one ticket (title: the words of the first item, else "N files from the Inbox"), then puts the
+  items on it (reason `new`).
+- **Named ticket:** `--ticket` (or the ticket the person picked in the phone's share sheet) puts an own drop there at
+  once; from outside it is only a guess line (score 100, "the sender named it") for a person to decide.
+- **Bin and clean-up** (with every drop and list): `orch inbox delete <items>` moves waiting items to the bin, `orch
+  inbox restore <items>` takes them back while they are in it (7 days, then their files go). An outside item nobody
+  touched leaves for the bin after 14 days (`leaves_at`, `leaves_soon` the day before); own drops stay. The Inbox
+  copy of a put item's files goes 7 days after the put (the ticket has its own copy); the list keeps every line.
+- **Read:** `orch inbox list [--put|--bin|--all] [--json]`: `{view, groups: [{batch, source, from, from_name,
+  came_at, items: [{id, summary, came_at, at, where, reason, ticket, by, files: [{name, size, mime, inline, here}],
+  text?, guess?, secret?, leaves_at?, leaves_soon?, bin_until?}]}], counts: {waiting, bin, put_today,
+  put_by_itself_today}, sure: {default, by_source}, sort_on}`. Dashboard: `GET /api/inbox?view=…`, `GET
+  /api/inbox/file/<item>/<name>` (only pictures orch recognised inline, everything else a sandboxed download), ops
+  `inbox.drop`, `inbox.put`, `inbox.new`, `inbox.delete`, `inbox.restore`.
+- **Sorting by itself:** drops get guesses like Chat items (`computer` drops may reach any open ticket; outside
+  drops none yet). `workflow.sort_on` takes `computer` too. How sure a guess must be is per source:
+  `orch config set workflow.sort_sure "80, phone:70"` (default 80 for every source, 50 to 100; only a person lowers
+  a level). A sure guess puts a drop with the note only, never a start.
 
 Ticket status display order: open (Backlog), ready (Ready), active (Working), waiting (Waiting), review (Review), done (Done), dropped (Dropped). Only done and dropped are closed.
 Agents requesting done must evidence every check and move to review by default. Humans may mark Done without checklist checks. A workspace can allow agents to finish with [workflow] agents_may_finish = true in .orch/config.toml (default false). With [workflow] reviewer = true (default false) the Reviewer (`orch review tend`, by `agent:reviewer`) moves a ticket in Review to Done for the owner when its linked pull requests are merged with green checks, every task has evidence, no question waits and the change is small by its files; the history line starts "Accepted for you by the Reviewer:" and the owner can send it back (`orch ticket changes`). State: `.orch/run/reviewer.json`.
