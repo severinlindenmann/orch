@@ -1191,16 +1191,29 @@ def _session_reopen(a):
 
 SESSION_KINDS = ("empty", "chat", "terminal", "manager")  # core sessions.KINDS (ORCH-364)
 SESSION_MODES = ("ask", "edits", "auto", "full")  # core sessionmode.MODES (ORCH-818)
+NUMBERED_KINDS = ("empty", "terminal")  # several of each, numbered (core sessions.NUMBERED, ORCH-3976)
 
 
 def _session_new(a):
     """The New menu of the live bar and the wall: a session without a ticket (empty helper, chat helper, plain
     terminal, Manager), through the core's one start path, on the tool and model picked (Runs on). A second New
     of the same kind goes to the one that is open."""
-    _only(a, ("kind", "permissions", "model", "agent"))
+    _only(a, ("kind", "permissions", "model", "agent", "another", "session"))
     if a.get("kind") not in SESSION_KINDS:
         raise BadRequest("Choose an empty helper, a chat helper, a plain terminal or the Manager.")
     flags: list[str] = []
+    target = [a["kind"]]
+    another, sid = a.get("another"), a.get("session")
+    if another is not None and not isinstance(another, bool):
+        raise BadRequest("another is yes or no.")
+    if another and sid is not None:
+        raise BadRequest("Open another one or go to this one, not both.")
+    if another:  # ORCH-3976: a new empty helper or plain terminal next to the open ones
+        if a["kind"] not in NUMBERED_KINDS:
+            raise BadRequest("There is only one of this session.")
+        flags.append("--another")
+    elif sid is not None:  # ORCH-3976: this one (its id), e.g. Plain terminal 2
+        target = [_tid(sid)]
     model, agent = a.get("model"), a.get("agent")
     if (model is not None or agent is not None) and a["kind"] == "terminal":
         raise BadRequest("A plain terminal runs no helper: start it without a tool or model.")
@@ -1219,7 +1232,7 @@ def _session_new(a):
         if mode not in SESSION_MODES or a["kind"] == "terminal":
             raise BadRequest("Choose a permission mode the helper knows.")
         flags += ["--permission-mode", mode]
-    return ["session", "new", a["kind"]], flags, []
+    return ["session", "new", *target], flags, []
 
 
 def _run_send(a):
@@ -1331,11 +1344,27 @@ def _run_interrupt(a):
 
 def _session_end(a):
     """End session in the live layer for a session without a ticket (ORCH-817): `orch session end <kind>`; a helper's
-    conversation stays in History, the plain terminal closes."""
-    _only(a, ("kind",))
+    conversation stays in History, the plain terminal closes. session: its id, which names one of several
+    (ORCH-3976: Plain terminal 2)."""
+    _only(a, ("kind", "session"))
     if a.get("kind") not in SESSION_KINDS:
         raise BadRequest("Choose an empty helper, a chat helper, a plain terminal or the Manager.")
+    if a.get("session") is not None:
+        return ["session", "end", _tid(a["session"])], [], []
     return ["session", "end", a["kind"]], [], []
+
+
+def _session_bind(a):
+    """Bind an open empty helper or plain terminal (its id) to a ticket by a click (ORCH-3976): `orch session bind
+    <ticket> --session <id>`. The core refuses a ticket another helper works on, or a finished one."""
+    _only(a, ("session", "ticket"))
+    return ["session", "bind", _tid(a.get("ticket"))], ["--session", _tid(a.get("session"))], []
+
+
+def _session_unbind(a):
+    """End a session's binding to a ticket (ORCH-3976): `orch session unbind <id>`."""
+    _only(a, ("session",))
+    return ["session", "unbind", _tid(a.get("session"))], [], []
 
 
 def _addon_start(a):
@@ -1413,7 +1442,8 @@ def _addon_act(a):
             value = a["value"]
             if value not in ("on", "off"):
                 raise BadRequest("Quick check is on or off.")
-        elif verb == "edit":  # one line of plain text (Lessons: edit a lesson), 1 to 200 characters
+        elif verb in ("edit", "link"):  # one line of plain text, 1 to 200 characters (Lessons: edit a lesson;
+            # Context: the ticket keys an item goes to)
             value = _text(a["value"], "text").strip()
             if HIDDEN_CHARS.search(value):
                 raise BadRequest("Use plain text on one line.")
@@ -1895,6 +1925,8 @@ OPS = {
     "run.stop": _run_stop,
     "run.interrupt": _run_interrupt,
     "session.end": _session_end,
+    "session.bind": _session_bind,
+    "session.unbind": _session_unbind,
     "run.send": _run_send,
     "run.take_back": _run_take_back,
     "run.continue": _run_continue,

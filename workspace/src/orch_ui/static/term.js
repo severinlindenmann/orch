@@ -302,6 +302,10 @@
     /* keys xterm must leave alone: Esc twice stops typing (a single Esc goes to the helper a moment later); Enter on the
        screen while not typing starts it; Ctrl+C or Cmd+C with a selection copies it; other Cmd keys. Shift+Tab is the
        helper's (ORCH-2199: it switches the helper's mode) and goes in like any key. */
+    function macKeys() {
+      const n = typeof navigator === 'object' && navigator ? navigator : {};
+      return /Mac|iPhone|iPad|iPod/.test(String((n.userAgentData && n.userAgentData.platform) || n.platform || ''));
+    }
     function keyFilter(e) {
       if (e.type !== 'keydown') return true;
       if (!typing && e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); setTyping(true); return false; }
@@ -317,6 +321,10 @@
       const k = String(e.key || '').toLowerCase();
       if ((e.ctrlKey || e.metaKey) && !e.altKey && k === 'c' && xt && xt.hasSelection()) { copyText(cleanSelection(xt.getSelection())); e.preventDefault(); return false; }
       if (e.metaKey) return false;
+      /* ORCH-3977: paste always works: off a Mac, Ctrl+V and Ctrl+Shift+V are the paste keys; xterm would turn them into
+         a key for the program and no paste came. Left to the browser, its paste lands in the paste handler below.
+         Ctrl+Shift+C with nothing selected copies nothing and is never a stop (Ctrl+C) for the helper. */
+      if (e.ctrlKey && !e.altKey && !macKeys() && (k === 'v' || (k === 'c' && e.shiftKey))) return false;
       return true;
     }
     function words() {

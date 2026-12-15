@@ -28,8 +28,15 @@ function liveEndModel(s) {
     // update) or whose login changed gets the slim line; a quiet session shows its pill and nothing else
     stuck:on && !terminal && (login || (!kind && s.word === 'Blocked')),
     stopOp:['run.interrupt', {ticket:s.id}],
-    endOp:kind ? ['session.end', {kind}] : ['run.stop', {ticket:s.id}],
-    startOp:kind ? ['session.new', {kind}] : ['run.start', {ticket:s.id}]};
+    // ORCH-3976: several empty helpers and plain terminals: End and Start name number 2 and up by its id
+    endOp:kind ? ['session.end', liveEndSessionArgs(kind, s)] : ['run.stop', {ticket:s.id}],
+    startOp:kind ? ['session.new', liveEndSessionArgs(kind, s)] : ['run.start', {ticket:s.id}]};
+}
+// {kind} for the first (or only) one; {kind, session:id} for Plain terminal 2, Empty helper 3 ... (GET /api/sessions
+// gives number), so End never reaches number 1 by mistake.
+function liveEndSessionArgs(kind, s) {
+  const numbered = (kind === 'empty' || kind === 'terminal') && Number.isInteger(s.number) && s.number > 1;
+  return numbered && /^t_[a-z0-9]{6,16}$/.test(String(s.id || '')) ? {kind, session:s.id} : {kind};
 }
 // The words of the one question before End, and what a person reads after it.
 function liveEndWords(name, kind) {

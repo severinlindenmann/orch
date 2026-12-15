@@ -86,7 +86,7 @@ def work_on(t: dict | None, fallback: str = "<ticket>", root=None) -> str:
         c = open_[0]["id"]
         return f'do {c}, then record its evidence: orch check done {n} {c} --note "<evidence>"'
     if not t.get("summary"):
-        return f'orch ticket summary {n} "<where things stand>"'
+        return f'orch ticket summary {n} "<where things stand>"  (at most 200 characters)'
     from orch import config, ownerpick
 
     if config.agents_may_finish(root) and not ownerpick.carries_draft(t):
@@ -461,6 +461,8 @@ HINTS = {
     "session close": "start it again any time: orch session new <kind>",
     "session end": "start it again any time: orch session new <kind>",
     "session stop": "send it a message to go on, or end it: orch session end <kind>",
+    "session bind": "the session works on that ticket now; see it: orch session list",
+    "session unbind": "bind it again any time: orch session bind <ticket> --session <kind> [number]",
     "run start": _run_start,
     "run status": _run_status,
     "run list": "look at one: orch run status <ticket>",
@@ -653,6 +655,16 @@ HINTS = {
         else "carry on; orch updates at the next quiet moment and replies to the sender by itself"
     ),
     "relay pickups": "orch relay inbox",
+    "relay move": lambda d, a: (
+        f"orch run status {d.get('key') or d.get('ticket')}  (its helper gets the message)"
+        if isinstance(d, dict) and d.get("ticket")
+        else None
+    ),
+    "relay link": lambda d, a: (
+        f"orch ticket show {d.get('key') or d.get('ticket')}  (their answers land there)"
+        if isinstance(d, dict) and d.get("ticket")
+        else None
+    ),
     "relay outbox": lambda d, a: (
         "orch relay outbox --resend  (try the waiting messages now)"
         if isinstance(d, dict) and d.get("waiting")

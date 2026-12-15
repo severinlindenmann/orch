@@ -67,9 +67,8 @@ def test_session_stop_not_open_is_refused_with_a_next_step(proj, run):
 
 
 def test_session_unknown_kind_is_rejected(proj, run, capsys):
-    with pytest.raises(SystemExit) as e:
-        run("session", "new", "nonsense")
-    assert e.value.code == 2
+    code, out, err = run("session", "new", "nonsense")  # a kind, or a session's id (ORCH-3976)
+    assert code == 2 and "No such session without a ticket" in out + err
 
 
 @pytest.mark.parametrize(

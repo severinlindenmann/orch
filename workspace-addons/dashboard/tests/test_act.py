@@ -680,6 +680,12 @@ def test_addon_act_edit_takes_one_line_of_plain_text(act_orch, ws):
         assert post(base, {"op": "addon.act", "args": {**args, "verb": "rm", "value": "x"}})[0] == 400
         assert len(acts(act_orch)) == n
         assert post(base, {"op": "addon.act", "args": {**args, "value": "x" * 200}})[0] == 200
+        # Context's Add to ticket…: the same one plain line (the ticket keys), on a cx_ item
+        link = {"addon": "alpha", "verb": "link", "target": "cx_7k3f9q2m4a", "value": " ALTY-12, ALTY-14 "}
+        assert post(base, {"op": "addon.act", "args": link})[0] == 200
+        assert acts(act_orch)[-1][:4] == ["alpha", "act", "link", "--value=ALTY-12, ALTY-14"]
+        assert acts(act_orch)[-1][-2:] == ["--", "cx_7k3f9q2m4a"]
+        assert post(base, {"op": "addon.act", "args": {**link, "value": "two\nlines"}})[0] == 400
     finally:
         srv.shutdown()
         srv.server_close()
@@ -2505,3 +2511,40 @@ def test_orch_3705_a_big_body_has_a_total_deadline_and_a_bounded_wait(monkeypatc
         assert h._read_body(10) is None  # the slot stays taken: busy, never a wait for hours
     finally:
         server._BIG_READS.release()
+
+
+def test_session_numbers_and_bind_argv_and_refusals():
+    """ORCH-3976: another empty helper or plain terminal, one of several by its id, and binding one to a ticket."""
+    common = ["--by", actions.actor(), "--json"]
+    b = actions.build_argv
+    assert b("session.new", {"kind": "terminal", "another": True}) == [
+        "session", "new", "terminal", "--another", *common,
+    ]  # fmt: skip
+    assert b("session.new", {"kind": "empty", "another": True, "model": "opus", "agent": "codex"}) == [
+        "session", "new", "empty", "--another", "--model", "opus", "--agent", "codex", *common,
+    ]  # fmt: skip
+    assert b("session.new", {"kind": "terminal", "session": "t_abcdef"}) == [
+        "session", "new", "t_abcdef", *common,
+    ]  # fmt: skip
+    assert b("session.end", {"kind": "terminal", "session": "t_abcdef"}) == [
+        "session", "end", "t_abcdef", *common,
+    ]  # fmt: skip
+    assert b("session.bind", {"session": "t_abcdef", "ticket": "t_bcdefg"}) == [
+        "session", "bind", "t_bcdefg", "--session", "t_abcdef", *common,
+    ]  # fmt: skip
+    assert b("session.unbind", {"session": "t_abcdef"}) == ["session", "unbind", "t_abcdef", *common]
+    for op, bad in (
+        ("session.new", {"kind": "chat", "another": True}),
+        ("session.new", {"kind": "terminal", "another": "yes"}),
+        ("session.new", {"kind": "terminal", "another": True, "session": "t_abcdef"}),
+        ("session.new", {"kind": "terminal", "session": "--all"}),
+        ("session.end", {"kind": "terminal", "session": "-rf"}),
+        ("session.bind", {"session": "t_abcdef", "ticket": "--all"}),
+        ("session.bind", {"session": "--x", "ticket": "t_bcdefg"}),
+        ("session.bind", {"session": "t_abcdef"}),
+        ("session.bind", {"session": "t_abcdef", "ticket": "t_bcdefg", "extra": 1}),
+        ("session.unbind", {}),
+    ):
+        with pytest.raises(actions.BadRequest):
+            b(op, bad)
+    assert actions.needs_session("session.bind") and actions.needs_session("session.unbind")

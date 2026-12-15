@@ -9,6 +9,9 @@ the status 'windows (winvm)' (bot rights only; no runner, no admin key on this M
   2. the nightly run: the develop head once per day after 01:00 UTC (the time of ci.yml's schedule),
   3. the newest develop commit without a status (commits pushed while the clone was busy are skipped).
 The scripts that run on this Mac are the dispatcher's own copy; only the tested source goes into the VM.
+That copy keeps itself on develop (ORCH-4185): before each pick a detached, clean checkout moves to the newest
+develop and the dispatcher starts itself again on it. A copy left on an old commit ran without
+a merged fix and turned develop red (WINVM_SELF_UPDATE=0 turns it off; a branch or local changes are left alone).
 Only release pull requests develop -> main of this repository count (public repository: never a fork).
 The release keeper reads a failed status on develop like a red develop run (releasekeeper.winvm_red).
 
@@ -107,6 +110,54 @@ def post(sha: str, state: str, text: str) -> None:
         raise RuntimeError(f"could not write the status {state} on {sha[:10]}: {r.stderr.strip()[:200]}")
 
 
+def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    """git without a prompt and with a time limit: a stalled network never holds the loop."""
+    try:
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=120,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(["git", *args], 124, stdout="", stderr="timed out")
+
+
+_STAY_SAID: set[str] = set()
+
+
+def _stays(why: str) -> bool:
+    if why not in _STAY_SAID:  # once per reason, not every minute
+        _STAY_SAID.add(why)
+        print(f"the dispatcher's own copy stays where it is: {why}", flush=True)
+    return False
+
+
+def keep_current(repo: Path) -> bool:
+    """Move the dispatcher's own checkout to the newest develop; True when it moved. Only a detached checkout with
+    no local changes moves (a deploy copy, never someone's branch); any git failure leaves it as it is. A develop
+    whose dispatch.py does not compile is not taken (the copy goes back): a broken commit never ends the service.
+    Trust: develop only takes commits through the merge queue on green checks; a deploy by hand ran the same code."""
+    if os.environ.get("WINVM_SELF_UPDATE") == "0":
+        return False
+    if git(repo, "symbolic-ref", "-q", "HEAD").returncode == 0:
+        return _stays("it is on a branch, not a deploy copy")
+    if git(repo, "status", "--porcelain").stdout.strip():
+        return _stays("it has local changes")
+    if git(repo, "fetch", "-q", "origin", "develop").returncode != 0:
+        print("could not fetch develop for the dispatcher's own copy; keeping it as it is", flush=True)
+        return False
+    head, new = (git(repo, "rev-parse", ref).stdout.strip() for ref in ("HEAD", "FETCH_HEAD^{commit}"))
+    if not new or head == new:
+        return False
+    if git(repo, "checkout", "-q", "--detach", new).returncode != 0:
+        print(f"could not move the dispatcher's own copy to develop {new[:10]}", flush=True)
+        return False
+    me = repo / "e2e" / "winvm" / "dispatch.py"
+    ok = subprocess.run([sys.executable, "-m", "py_compile", str(me)], capture_output=True).returncode == 0
+    if not ok:
+        git(repo, "checkout", "-q", "--detach", head)
+        return _stays(f"dispatch.py of develop {new[:10]} does not compile")
+    print(f"dispatcher's own copy moved from {head[:10]} to develop {new[:10]}", flush=True)
+    return True
+
+
 def run(sha: str, why: str, repo_dir: Path, out_root: Path) -> tuple[bool, str]:
     """Run e2e/winvm/run.sh on commit sha in a fresh clone; (passed, one-line text). The scripts that run on this
     Mac are this dispatcher's own (its checkout, updated by deploying develop), never the tested commit's: the
@@ -141,6 +192,8 @@ def main() -> int:
     state_file = out_root / "dispatch-state.json"
     out_root.mkdir(parents=True, exist_ok=True)
     while True:
+        if not (a.once or a.dry_run) and keep_current(HERE.parents[1]):  # the new dispatcher, on the new copy
+            os.execv(sys.executable, [sys.executable, "-u", str(Path(__file__).resolve()), *sys.argv[1:]])
         st = json.loads(state_file.read_text()) if state_file.exists() else {}
         mode = runner_mode()
         heads = release_heads() if mode == "winvm" else []

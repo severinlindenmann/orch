@@ -105,6 +105,37 @@ def helpers_own(r: dict) -> bool:
     return bool(mine) and r.get("ticket") == mine
 
 
+def own_run_only(r: dict) -> bool:
+    """Owner pick C (ORCH-3562 q10, ORCH-3577): a rule that only touches what the calling helper's own run made acts at
+    once: a stop of programs its own ticket's helper started (launch records), or one of the cleans a helper may run
+    itself, on this computer, never allowed wider. Everything else is a wider rule: a try run and a person's yes."""
+    if not helpers_own(r) or r.get("builtin") or r.get("wide") or r.get("computer", "this") != "this":
+        return False
+    if r.get("ends", "ticket_done") != "ticket_done":  # an own-run rule ends with its run's ticket
+        return False
+    w, do = r["watch"], r["then"]["do"]
+    if do == "stop":
+        return w.get("started_by", "orch") == "orch" and w.get("ticket") == own_ticket()
+    if do == "clean":
+        return r["then"].get("entry") in HELPER_CLEANS
+    return False
+
+
+def held(r: dict) -> bool:
+    """A rule that waits for the person: they turned it off, or it braked itself (acted too often)."""
+    return str(r.get("off_by", "")).startswith("human:") or bool(r.get("braked"))
+
+
+def ticket_held(root: Path, ticket: str | None) -> bool:
+    """Does a rule of this ticket wait for the person? Then the ticket's new stop and clean rules wait too: a helper
+    can not get round the person's off by adding the rule again (security review, ORCH-3577)."""
+    return bool(ticket) and any(x.get("ticket") == ticket and held(x) for x in store.own_rules(root)[0])
+
+
+def _own_run_mark(who: str) -> dict:
+    return {"allowed_by": f"own run: {who} {api.iso(time.time())}"}
+
+
 # ---------------------------------------------------------------- output
 
 
@@ -287,13 +318,18 @@ def cmd_rule(args, root: Path) -> int:
             raise Refused("A built-in rule can not be removed; switch it off: orch monitor rule off " + r["id"])
         if not is_person(who) and not helpers_own(r):
             raise Refused(WHO_PERSON)
+        if not is_person(who) and held(r):
+            raise Refused(
+                f"Rule {r['id']} waits for the person (they turned it off, or it acted too often). {WHO_PERSON}"
+            )
         store.remove_rule(root, r["id"])
         store.audit(root, {"rule": r["id"], "do": "removed", "by": who})
         return emit(args, {"removed": r["id"]}, f"Removed rule {r['id']}. Next: orch monitor rules")
     if sub == "off":
         if not is_person(who) and (r.get("builtin") or not helpers_own(r)):
             raise Refused(WHO_PERSON)
-        act.set_state(root, r, "off")
+        # a person's off holds: the helper can not switch it back on (ORCH-3577)
+        act.set_state(root, r, "off", {"off_by": who} if is_person(who) and not r.get("builtin") else None)
         store.audit(root, {"rule": r["id"], "do": "off", "by": who})
         return emit(
             args, {"id": r["id"], "state": "off"}, f"Rule {r['id']} is off. Turn it on: orch monitor rule on {r['id']}"
@@ -319,34 +355,34 @@ def cmd_rule(args, root: Path) -> int:
 
 
 def rule_on(args, root: Path, r: dict, who: str) -> int:
-    rs = store.state(root)["rules"].get(r["id"], {})
     if is_person(who):
         extra = {"allowed_by": f"{who} {api.iso(time.time())}"}
         if not r.get("builtin"):
             extra["allowed_hash"] = rules.content_hash(r)
+        if not r.get("builtin"):
+            r = {k: v for k, v in r.items() if k not in ("off_by", "braked")}
         act.set_state(root, r, "on", extra if not r.get("builtin") else {"allowed_by": extra["allowed_by"]})
     else:
-        # option C (owner q10): a helper may turn on its own run's rule, after it saw a try run; nothing wider
+        # option C (owner q10): a helper may turn on its own run's rule; nothing wider (ORCH-3577)
         if r.get("builtin") or not helpers_own(r) or r.get("wide") or r["watch"].get("started_by", "orch") != "orch":
             raise Refused(WHO_PERSON)
+        if str(r.get("off_by", "")).startswith("human:"):
+            raise Refused(f"The person turned rule {r['id']} off. Only they turn it on again.")
+        if not held(r) and r.get("state") != "on" and ticket_held(root, r.get("ticket")):
+            raise Refused(f"Another rule of this ticket waits for the person. {WHO_PERSON}")
+        if r.get("braked"):
+            raise Refused(
+                f"Rule {r['id']} acted too often and went back to a try run. Only the person turns it on again."
+            )
         # ORCH-3990: its own run's programs only, and only the cleans a helper may run by hand
         if r["then"]["do"] == "stop" and r["watch"].get("ticket") != own_ticket():
             raise Refused(
-                f"Rule {r['id']} would stop other tickets' programs too. Add one with --only-ticket, "
-                "or ask the person to turn this one on."
+                f"Rule {r['id']} would stop other tickets' programs too. Add one without --any-ticket, "
+                "or ask the person to turn this one on (its try run puts a card on your ticket)."
             )
-        if r["then"]["do"] == "clean" and r["then"].get("entry") not in HELPER_CLEANS:
+        if r["then"]["do"] in ("stop", "clean") and not own_run_only(r):
             raise Refused(WHO_PERSON)
-        if r["then"]["do"] in ("stop", "clean") and not rs.get("tries"):
-            raise Refused(
-                f"Rule {r['id']} has not had a try run yet. See what it would do first: orch monitor dry-run {r['id']}"
-            )
-        act.set_state(
-            root,
-            r,
-            "on",
-            {"allowed_by": f"own run: {who} {api.iso(time.time())}", "allowed_hash": rules.content_hash(r)},
-        )
+        act.set_state(root, r, "on", {**_own_run_mark(who), "allowed_hash": rules.content_hash(r)})
     store.audit(root, {"rule": r["id"], "do": "on", "by": who})
     return emit(
         args,
@@ -378,8 +414,10 @@ def rule_add(args, root: Path, who: str) -> int:
             ticket = tickets.resolve(root, ticket)
         except Exception:  # noqa: BLE001
             raise Refused(f"There is no ticket {ticket}. See your tickets: orch ticket list") from None
-    # ORCH-3990: the resolved id (t_...), also for the own ticket a helper gets by default
-    if ticket and "programs" in watch and args.only_ticket:
+    # ORCH-3990: the resolved id (t_...), also for the own ticket a helper gets by default. A helper's stop rule
+    # watches its own run's programs unless it asks for more (--any-ticket: then a try run and a person's yes).
+    helper_stop = not is_person(who) and args.then == "stop" and not args.any_ticket
+    if ticket and "programs" in watch and (args.only_ticket or helper_stop):
         watch["ticket"] = ticket
     raw = {
         "schema": rules.SCHEMA,
@@ -406,15 +444,35 @@ def rule_add(args, root: Path, who: str) -> int:
         r = rules.validate(raw)
     except RuleError as e:
         raise Refused(str(e)) from None
-    if r["then"]["do"] in ("stop", "clean"):
-        r["state"] = "trying"  # dry-run first, always
-    store.save_rule(root, r)
-    store.audit(root, {"rule": r["id"], "do": "added", "by": who, "ticket": ticket})
-    nxt = (
-        f"It starts as a try run: orch monitor dry-run {r['id']}, then orch monitor rule on {r['id']}"
-        if r["state"] == "trying"
-        else f"It is on. See it: orch monitor rule show {r['id']}"
+    own = (
+        r["then"]["do"] in ("stop", "clean")
+        and not is_person(who)
+        and own_run_only(r)
+        and not ticket_held(root, r.get("ticket"))
     )
+    if own:  # owner pick C: the helper's own run's things, inside the guard rails, at once; told on the ticket
+        r["state"] = "on"
+        r.update(_own_run_mark(who))
+        r["allowed_hash"] = rules.content_hash(r)
+    elif r["then"]["do"] in ("stop", "clean"):
+        r["state"] = "trying"  # a wider rule (or a person's): a try run first
+    store.save_rule(root, r)
+    store.audit(root, {"rule": r["id"], "do": "added", "by": who, "ticket": ticket, "state": r["state"]})
+    per = r["limits"]["per_hour"]
+    if own:
+        nxt = (
+            f"It is on for your own run: at most {per} times an hour, each one written on your ticket. "
+            f"What it would do now: orch monitor dry-run {r['id']}"
+        )
+    elif r["state"] == "trying" and not is_person(who) and ticket:
+        nxt = (
+            f"It reaches beyond your own run, so it starts as a try run: it only records what it would do, then a "
+            f"card on your ticket asks the person to turn it on. See it now: orch monitor dry-run {r['id']}"
+        )
+    elif r["state"] == "trying":
+        nxt = f"It starts as a try run: orch monitor dry-run {r['id']}, then orch monitor rule on {r['id']}"
+    else:
+        nxt = f"It is on. See it: orch monitor rule show {r['id']}"
     return emit(args, r, f"Added rule {r['id']}: {rules.describe(r)}\n{nxt}")
 
 
@@ -467,12 +525,15 @@ def cmd_dry_run(args, root: Path) -> int:
             )
     if args.id and not any(r["id"] == args.id for r in all_rules):
         raise Refused(f"There is no rule {args.id}. See the rules: orch monitor rules")
-    if args.id and any(x["hit"] for x in out):
+    r_named = next((r for r in all_rules if r["id"] == args.id), None)
+    if args.id and r_named and any(x["hit"] for x in out):
         # a dry run someone looked at counts as the rule's try run (the only thing this command writes)
         with _state_locked(root):
             st2 = store.state(root)
             rs = st2["rules"].setdefault(args.id, {})
-            rs["tries"] = rs.get("tries", 0) + 1
+            from . import trycard
+
+            trycard.count_try(rs, r_named, smp.t)
             rs["last_try"] = {"at": smp.t, "count": sum(1 for x in out if x["hit"]), "dry_run": True}
             store.save_state(root, st2)
     lines = []
@@ -979,6 +1040,11 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--title")
     r.add_argument("--ticket", help="the ticket the rule belongs to (a helper's own ticket by default)")
     r.add_argument("--only-ticket", action="store_true", help="watch only programs this ticket's helper started")
+    r.add_argument(
+        "--any-ticket",
+        action="store_true",
+        help="a helper's stop rule for every helper's programs, not only its own run's (a try run, then the person's yes)",
+    )
     r.add_argument("--started-by", choices=["orch", "anyone"])
     r.add_argument("--ends", help="ticket_done | never | YYYY-MM-DD")
     r.add_argument("--per-hour", type=int)

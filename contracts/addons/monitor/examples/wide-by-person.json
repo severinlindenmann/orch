@@ -1,0 +1,12 @@
+{
+  "schema": "orch.monitor.rule/1",
+  "id": "r_a1de0002",
+  "title": "Stop any left-over chromedriver",
+  "watch": { "programs": "chromedriver", "started_by": "anyone" },
+  "when": { "metric": "oldest_min", "over": 180, "for": "10m" },
+  "then": { "do": "stop", "pick": "oldest" },
+  "wide": true,
+  "state": "trying",
+  "made_by": "agent:claude",
+  "ticket": "t_ln5tbn"
+}

@@ -218,8 +218,11 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
 Text on stdin, at most 1 MB. Looks for token and key patterns, `name=value` secrets, secret flag values and the values
 of this workspace's own stored keys: the same detection as the phone view (`workspace/src/orch/secretscan.py`, one list).
 - Clean: exit 0; `No secrets found.` (`--json`: `{"found": []}`).
-- Found: exit 2, `The text has a GitHub token on line 3. Remove it and try again.`; `--json`:
-  `{"error", "code": "refused", "found": [{"kind", "line"}]}`. Too large: exit 2, `code: "too_large"`.
+- Found: exit 2, `The text has a GitHub token on line 3 at column 5. Remove it and try again.`; `--json`:
+  `{"error", "code": "refused", "found": [{"kind", "line"}]}`. Too large: exit 2, `code: "too_large"`. Every refusal
+  (this command, sends, ticket writes, evidence) names the kind of match, the line and, when it can be told from the
+  line as written, the column and for a `name=value` hit the secret name the value stands after (`a password or secret
+  value on line 2 at column 17, after the name password`, ORCH-3556); never the value.
 - Strict: if the stored keys cannot be read, exit 2, `code: "stored_keys_unreadable"`. Sends (relay, publish, resend) instead
   skip only the stored-key comparison and print `Couldn't read your saved keys, so this check skipped them. Every other
   secret check ran.` on stderr, followed by a line `Why: <reason and way out>` (also in the debug log); all other detectors
@@ -232,7 +235,12 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   (ORCH-2710, ORCH-2806): a printf conversion (`n_tokens=%d`, `tokens: %d (max %d)`, `token='%s'`; a compiled
   program is full of such log strings), a list of ticket ids after a label that is no password or one-time-code
   word (`tmux sessions: ORCH-2700, ORCH-2701`), and one letter in a line of arithmetic after a label that is no
-  password word (`n_seq_tokens = T / B;`). Each must be the whole value: `token = %s<more>`,
+  password word (`n_seq_tokens = T / B;`), and a count of at most six digits after a plural name (`sessions=87%`,
+  `"sessions": 12,`, `max_tokens: 4096`; sessions, keys, tokens, cookies or sigs, alone or after max, min, n, num,
+  total, active, open, used or count; ORCH-3556: `session=12`, `sessions=1234567`, `sessions=12ab`, `secrets=1234`,
+  `wifi_keys=123456`, `sessions=12,<more>` and after `:` a count with a word after it (`tokens: 4096 <value>`) stay
+  refused, and the scan goes on after the count). Each must
+  be the whole value: `token = %s<more>`,
   `token: %d <value>`, `sessions: ORCH-2700 <value>`, `password: ADMIN-2024` and `pw: x` stay refused. After `=`
   only what closes a format string may follow the conversion up to the next blank (`n_ctx=%d\n");`,
   `api_key=%s&page=%d`): `password=%s-<more>` and `token=%s;<more>` stay refused (ORCH-3084). A compiled

@@ -130,18 +130,20 @@ def test_a_found_refusal_names_the_source_or_fact_and_never_the_value(proj):
     }
     with pytest.raises(Refused) as e:
         tickets.set_found(proj, t["id"], {**FOUND, **bad_source}, "agent:claude")
-    assert "in source 2 (its lines)," in str(e.value) and value not in str(e.value)
+    assert "in source 2 (its lines) at column 10, after the name password," in str(e.value)
+    assert value not in str(e.value)
     facts = ["Asked by Anna", "Needed before the release", f"password={value}"]
     with pytest.raises(Refused) as e:
         tickets.set_found(proj, t["id"], {**FOUND, "facts": facts}, "agent:claude")
-    assert "in fact 3," in str(e.value) and value not in str(e.value)
+    assert "in fact 3 at column 10, after the name password," in str(e.value) and value not in str(e.value)
     assert "found" not in tickets.load(proj, t["id"])
 
 
 def test_a_refusal_outside_a_list_keeps_its_words():
-    with pytest.raises(Refused, match="has a password or secret value in its note, so nothing was saved"):
+    words = "has a password or secret value in its note at column 10, after the name password, so nothing was"
+    with pytest.raises(Refused, match=words):
         secretscan.refuse_if_secret_in(None, {"note": "password=hunter2hunter2"}, "ticket", verb="saved")
-    with pytest.raises(Refused, match="in item 2 of its checklist \\(its text\\),"):
+    with pytest.raises(Refused, match="in item 2 of its checklist \\(its text\\) at column 10,"):
         secretscan.refuse_if_secret_in(
             None, {"checklist": [{"text": "a"}, {"text": "password=hunter2hunter2"}]}, "ticket", verb="saved"
         )
@@ -346,7 +348,7 @@ def test_a_long_what_i_found_says_it_was_shortened(proj):
 
 
 def test_a_list_of_one_says_no_position():
-    with pytest.raises(Refused, match="in its lines,"):
+    with pytest.raises(Refused, match="in its lines at column 10,"):
         secretscan.refuse_if_secret_in(
             None, {"sources": [{"lines": "password=hunter2hunter2"}]}, "What I found part", verb="saved"
         )
