@@ -64,7 +64,41 @@ SECRETISH = (
     "id_ed25519*",
     "id_ecdsa*",
 )
-_NO = "The output file must be a plain log file inside this workspace or this ticket's own working copy."
+# ORCH-3557: every refusal says why, and where a log may go instead
+_WHERE = " Write the log to a plain file in the workspace, e.g. logs/test.log, and pass that."
+_NO_FOUND = (
+    "The output file was not found inside this workspace or this ticket's own working copy (orch reads no"
+    " file outside them)." + _WHERE
+)
+_NO_ORCH = (
+    "The output file is under .orch (also a ticket's files folder): orch keeps its own data there and reads"
+    " no output from it." + _WHERE
+)
+_NO_DOT = (
+    "The output file is in a folder or has a name that starts with a dot: those often hold settings or keys,"
+    " so orch does not read them." + _WHERE
+)
+_NO_SECRET = (
+    "The output file's name looks like a key, secret, token or credential, so orch does not read it." + _WHERE
+)
+_NO_PLAIN = (
+    "The output file is not a plain file: a link, a folder, a device or a file with a second name (hard"
+    " link) is not read." + _WHERE
+)
+
+
+def _why_not(parts: tuple[str, ...]) -> str:
+    """Which name rule of _name_ok a path breaks, in plain words (the first one wins)."""
+    if not parts:  # the workspace folder itself
+        return _NO_PLAIN
+    for part in parts:
+        if part in (".git", ".orch"):
+            return _NO_ORCH if part == ".orch" else _NO_DOT
+        if part.startswith("."):
+            return _NO_DOT
+        if any(fnmatch.fnmatch(part.lower(), g) for g in SECRETISH):
+            return _NO_SECRET
+    return _NO_FOUND
 
 
 _DIRFD = os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY")
@@ -385,7 +419,7 @@ def safe_read_tail(root: Path, path: str, limit: int) -> bytes:
         real = p.resolve(strict=True)
         inside = real.relative_to(base).parts
     except (OSError, ValueError):
-        raise Refused(_NO) from None
+        raise Refused(_NO_FOUND) from None
     given = Path(os.path.abspath(p))  # the name as typed counts too, not only where a link leads
     for b in (base, Path(root).absolute()):
         try:
@@ -394,18 +428,18 @@ def safe_read_tail(root: Path, path: str, limit: int) -> bytes:
         except ValueError:
             asked = inside
     if not (_name_ok(inside) and _name_ok(asked)):
-        raise Refused(_NO)
+        raise Refused(_why_not(asked if not _name_ok(asked) else inside))
     try:
         name, kw, dfd = _anchor(base, inside)
     except OSError:
-        raise Refused(_NO) from None
+        raise Refused(_NO_PLAIN) from None
     try:
         opened = _open_checked(name, kw, str(base.joinpath(*inside)))
     finally:
         if dfd is not None:
             os.close(dfd)
     if opened is None:
-        raise Refused(_NO)
+        raise Refused(_NO_PLAIN)
     fd, st = opened
     try:
         want = min(limit, st.st_size)

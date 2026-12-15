@@ -73,6 +73,9 @@ ask; its list replaces the one above.
                                         [--needs-ok "<what>"]   # the last two only when the text gives a reason
     orch ticket prepared <id>             # after the suggested plan (tasks): one "Prepared" line on the ticket
 
+Limits of `orch ticket found`:
+- At most 20 sources and 10 facts. Characters at most: name 120, link 500, lines 300, could_not_open 200, each fact 300.
+
 Started by hand (not by orch)? Tell orch which ticket you work on so nobody starts a second agent on it:
 `orch run claim <id> --session <your session id>`. Finishing a piece of work in a live session: `orch run done <id>`.
 When you see `New input on orch ticket <id>` or `Your task for orch ticket <id> is ready` (at your prompt in a live session, or after a tool step in a one-step run), run `orch run input <id>` and act on what it prints (orch never types a person's words into your session).
@@ -96,6 +99,10 @@ Security review (you were started as one by the release keeper, ticket "Security
 After you ran a check command (tests, a build, a linter), record it: `orch check record <id> c1 --cmd "<what ran>" --exit $?`
 (`--output <file in the project>` adds the last lines of its output). orch only writes it down and never runs it; the
 person then sees whether files changed since the check.
+
+Limits of `orch check record`:
+- --output is a plain file in this workspace or this ticket's working copy; not under .orch (so not the ticket's files folder), not in a folder or with a name starting with a dot, not named like a key, secret or token, and not a link.
+
 A step that is not finished can hold a note (a hand-over, what is left): `orch check note <id> c1 "<note>"`. The step
 stays open.
 
@@ -109,14 +116,18 @@ A step that shows a part of Done when in other words than its title: add `--prov
 
     orch check done <id> c1 --summary "Connected as Dev Team; all 3 workspaces answered." --file out/check.md --title "Connection check"
 
+Limits of `orch check done`:
+- --summary is one line of 1 to 200 printable characters; details go in --note.
+
 **A step that should not be done**
 
 Only the person marks a step "Won't do"; you cannot. Ask instead, with the step on the question:
 
     orch ask <id> "Mark step c2 as won't do?" --option yes --option "No, run it in CI" --check c2
 
-Say in the no option where the step would run; a bare yes and no is refused. Never offer a protected machine (a
-production machine the owner listed, `orch config get workspace.protected_machines`) for a test: offer CI or a
+Ask in exactly these words (other words are refused: their yes would not mark the step); give the reason in a step
+note first. Say in the no option where the step would run; a bare yes and no is refused. Never offer a protected
+machine (a production machine the owner listed, `orch config get workspace.protected_machines`) for a test: offer CI or a
 throwaway server. Wait for the answer. A yes marks the step won't do by itself; never tick or reopen it yourself.
 
 **iOS builds**
@@ -203,6 +214,11 @@ switches when its turn ends.
     orch ask <id> --take-back <q> "<why>"          # the question no longer matters: take it back (it leaves the person's list)
     orch ask <id> --in-conversation <q> "<their words>"  # the person answered you in your window, not on the card: write their words on it, it closes
 
+Limits of `orch ask`:
+- The question is one short sentence of at most 40 words; the rest goes in --fact, --because or a card.
+- A card (--draft, --link, --plan or --choose) needs --then; it takes --option only with --choose, and --choose needs at least two --option "ID=Title[:file]".
+- --before and --after go together (with --choose: --before alone).
+
 Every question for the person goes on the ticket this way, never only in your reply: a question in the reply alone is not seen (the ticket keeps saying Working), and orch sends you back once when a turn ends that way.
 
 Write the question for a person who has not seen your work, in plain words:
@@ -244,7 +260,8 @@ rules hold for any work: taxes, a campaign, a trip, a website. Ask yourself what
 | them to do something in person | `--run "<a sign-in or a command only they can run>"` | Try it yourself |
 | nothing: you only report | nothing | no card: `orch ticket summary` |
 
-- The question is one short sentence (at most 40 words). Steps and details go in the ticket summary or a file on a card.
+- The question is one short sentence (at most 40 words). Steps and details go in a step note or a file on a card (the
+  ticket summary is at most 200 characters).
 - Finished work is never asked about: set the ticket to Review. The Reviewer looks first; only what it leaves reaches
   the person (in Reviewer mode "propose" it proposes and the person clicks).
 - `orch ask` refuses a question longer than 40 words and a report of a state ("the helper is offline", "for your
@@ -377,13 +394,17 @@ person updates a tool (Settings > About & updates); a check file may add an `upd
 
 **End of every run**
 
-    orch ticket summary <id> "<what was done and what is left>"      # at most 200 characters
+    orch ticket summary <id> "<what was done and what is left>"      # at most 200 characters; details in a step note or a file
     orch ticket outcome <id> --changed "<what changed>" --why "<why>" [--not-included "<what was left out>"]   # each at most 300 characters; shown on the Notes page
     orch ticket status <id> done                         # only when every step has evidence and the summary is written (refused without one)
+    orch ticket status <id> done --summary "<what was done and what is left>"   # or write the summary and finish in one command
 
 When the ticket reaches Review, orch sends its summary and files to the person by itself: add no task for that and don't write that it was sent. Answering a person's message is still your job.
 
 To tell the person something on the ticket (it shows in the ticket's history): `orch chat reply --ticket <id> "<one or two sentences>"`. Longer than 200 characters needs `--summary "<what the person must know or do, at most 200 characters>"` (orch refuses it without one): the chat shows your line first and opens the whole text under Details.
+
+Limits of `orch chat reply`:
+- A helper's text longer than 200 characters needs --summary: one or two lines of at most 200 characters, no table or code.
 
 If work remains, leave it visible (open steps, a log line).
 

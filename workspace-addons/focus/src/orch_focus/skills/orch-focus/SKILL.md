@@ -55,6 +55,11 @@ Manager; one of each, a second New goes to the open one. Only when the person as
     orch session list                                # which ones exist and are open
     orch session stop <kind>                         # stops the current step; the session stays open
     orch session end <kind>                          # ends it; a helper's conversation stays in History, the terminal closes
+    orch session bind <ticket> --session empty 2     # that open session works on the ticket from now
+    orch session unbind empty 2                      # ends that binding; the session stays open
+
+Inside an empty helper, `orch session bind <ticket>` (no `--session`) binds the helper it runs in, and
+`orch ticket new "<title>" --bind` makes the ticket and binds this helper to it ("make a ticket for this").
 
 `orch session close <kind>` is the older name of `orch session end <kind>` and does the same.
 On a ticket's helper the same two are `orch run interrupt <ticket>` (stop the current step) and `orch run stop <ticket>` (end the session).

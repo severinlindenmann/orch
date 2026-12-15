@@ -178,12 +178,13 @@ def test_the_tool_gets_only_the_notice_and_the_agent_reads_the_input(proj, run, 
     _until(lambda: _got(out, "submit"), "submitted")
     assert _got(out) == [runs_live.notice_line(tid, False)]  # exactly once, typed, never pasted
     assert [i["id"] for i in runs.undelivered(proj, tid)] == [item["id"]]  # not delivered until read
-    peek = run("run", "input", tid)[1]  # a person only looks: nothing is marked
+    peek = run("run", "input", tid, "--by", "human:lume")[1]  # a person only looks: nothing is marked
     assert "Please add a rain plan." in peek and len(runs.undelivered(proj, tid)) == 1
     text, n = runs_live.read_input(proj, tid, rec["run"], True)  # the agent's read
     assert n == 1 and "Please add a rain plan." in text and "Second line." in text
     assert runs.undelivered(proj, tid) == [] and "submit" not in runs.read(proj, tid)
-    assert run("run", "input", tid)[1].strip() == f"Nothing new on {tickets.load(proj, tid)['key']}."
+    key = tickets.load(proj, tid)["key"]
+    assert run("run", "input", tid, "--by", "human:lume")[1].strip() == f"Nothing new on {key}."
     time.sleep(0.3)
     assert len(_got(out)) == 1 and "rain" not in _pane(proj, tid)
 

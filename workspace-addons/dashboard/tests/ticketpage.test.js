@@ -465,6 +465,15 @@ test("O-12 improved: the quiet … holds Edit, Move up / down, Won't do (its rea
   box.listeners.keydown({key:'Enter', preventDefault(){}});
   await new Promise(r => setImmediate(r));
   assert.equal(JSON.stringify(calls.pop()), JSON.stringify(['check.wont_do', {ticket:'t_test', check:'c2', reason:'Changed plans'}]));
+  // ORCH-3942: a phone often has no Enter; the field's own Won't do button marks it, and its press keeps the keyboard
+  items('c2').find(n => word(n) === "Won't do…").onclick({});
+  const row = c.taskRows(t).flatMap(nodes), wont = row.find(n => n.tag === 'button' && n.attrs['data-key'] === 'task-edit-t_test-c2-wont');
+  assert.ok(wont && wont.attrs.className === 'btn outline sm' && word(wont) === "Won't do");
+  let kept = false; wont.listeners.mousedown({preventDefault(){ kept = true; }});
+  assert.ok(kept, 'pressing the button does not take the keyboard from the field first');
+  row.find(n => n.tag === 'input').listeners.blur({relatedTarget:{dataset:{key:'task-edit-t_test-c2-wont'}}});  // stays open
+  await wont.onclick();
+  assert.equal(JSON.stringify(calls.pop()), JSON.stringify(['check.wont_do', {ticket:'t_test', check:'c2', reason:''}]));
   // a left-out task: its reason shows plainly, Open again and the tick bring it back
   const all = c.taskRows(t).flatMap(nodes);
   assert.ok(all.some(n => n.tag === 'li' && n.attrs.className === 'task-row skipped'));

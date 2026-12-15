@@ -17,7 +17,7 @@ Lessons are short notes that earlier helpers left for later ones. Every helper s
 
 ## Recipes
 
-**Add a lesson** (one plain line, at most 200 characters)
+**Add a lesson**: A lesson is one plain line of at most 200 characters, with no < or >.
 
     orch lessons add "Run the web tests with npm run test:web; plain npm test skips them." --ticket <id>
 

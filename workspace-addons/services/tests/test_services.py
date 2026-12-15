@@ -1079,3 +1079,71 @@ def test_a_removed_services_older_log_part_goes_aside_too(cli, ws):
     assert not (logs / "web.log.1").exists()
     [kept] = (logs / "removed").glob("web-*.log.1")
     assert kept.read_text(encoding="utf-8") == "older\n"
+
+
+# ORCH-4160 (e2e r12 finding 17): a service that logs the sign-in mails it would send showed the one-time code
+# and the ?signin= link on the Services page. Fake values only.
+FAKE_CODE = "424242"
+FAKE_LINK_TOKEN = "fa4e0000" * 6  # 48 hex, the shape of a mailed sign-in link token
+FAKE_SIGNIN_MAIL = [
+    "mail to dora@example.test: Dein Anmeldecode: " + FAKE_CODE,
+    "Hallo Dora",
+    "",
+    "Dein Code für Reise nach Rom: " + FAKE_CODE,
+    "",
+    "Oder öffne diesen Link:",
+    "https://mini.example.test/a/travel/?signin=" + FAKE_LINK_TOKEN,
+    "",
+    "Code und Link gelten einmal und 15 Minuten.",
+    "Falls du das nicht angefordert hast, ignoriere diese Mail.",
+    "listening on http://127.0.0.1:8080/app",
+]
+
+
+def test_log_hides_one_time_sign_in_codes_and_links(cli, ws, stored_keys):
+    _add(cli)
+    log = ws / ".orch/addons/services/logs/web.log"
+    log.write_text("\n".join(FAKE_SIGNIN_MAIL) + "\n", encoding="utf-8")
+    for args in (("log", "web"), ("log", "web", "--lines", "3")):
+        code, out = jrun(cli, *args)
+        assert code == 0
+        text = "\n".join(out["lines"])
+        assert FAKE_CODE not in text and FAKE_LINK_TOKEN not in text, out["lines"]
+    code, out = jrun(cli, "log", "web")
+    assert out["lines"] == [
+        "mail to dora@example.test: Dein Anmeldecode: ••••••",
+        "Hallo Dora",
+        "",
+        "Dein Code für Reise nach Rom: ••••••",
+        "",
+        "Oder öffne diesen Link:",
+        "https://mini.example.test/a/travel/?signin=••••••",
+        "",
+        "Code und Link gelten einmal und 15 Minuten.",
+        "Falls du das nicht angefordert hast, ignoriere diese Mail.",
+        "listening on http://127.0.0.1:8080/app",
+    ], out["lines"]
+    code, out, _ = cli("log", "web")  # the plain text output too
+    assert code == 0 and FAKE_CODE not in out and FAKE_LINK_TOKEN not in out
+
+
+def test_masked_tail_hides_one_time_codes_for_every_reader(ws, stored_keys):
+    """tail_masked and mask_lines feed the page, Open log, orch services log, the start-failure notice and
+    adopted launchd/systemd logs: each one hides the fake code."""
+    from orch_services.cli import mask_lines, tail_masked
+
+    log = ws / "fake-mail.log"
+    log.write_text("\n".join(FAKE_SIGNIN_MAIL) + "\n", encoding="utf-8")
+    for got in (tail_masked(ws, log, 50), mask_lines(ws, list(FAKE_SIGNIN_MAIL))):
+        text = "\n".join(got)
+        assert FAKE_CODE not in text and FAKE_LINK_TOKEN not in text, got
+
+
+def test_a_code_alone_on_the_first_shown_line_is_still_hidden(cli, ws, stored_keys):
+    """Security review: --lines 1 cut off the `Your code:` line before the code, so the code was shown."""
+    _add(cli)
+    log = ws / ".orch/addons/services/logs/web.log"
+    log.write_text("Your code:\n\n" + FAKE_CODE + "\n", encoding="utf-8")
+    for n in ("1", "2"):
+        code, out = jrun(cli, "log", "web", "--lines", n)
+        assert code == 0 and FAKE_CODE not in "\n".join(out["lines"]) and out["lines"][-1] == "••••••", out

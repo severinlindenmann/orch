@@ -124,3 +124,13 @@ test('every Focus page error goes through liveFail with a button, not a bare err
     assert.match(src, f === 'livebar.js' ? /liveFailText\(r\.text, 'It did not start\.'\)/ : /window\.liveFail/, f);
   }
 });
+
+test('ORCH-3976: Plain terminal 2 and Empty helper 3 end and start only themselves, named by their id', () => {
+  const t2 = liveEndModel({id:'t_ter222', kind:'terminal', number:2, status:'idle', lines:[]});
+  assert.deepEqual(plain(t2.endOp), ['session.end', {kind:'terminal', session:'t_ter222'}]);
+  const e3 = liveEndModel({id:'t_emp333', kind:'empty', number:3, status:'idle', lines:[]});
+  assert.deepEqual(plain(e3.endOp), ['session.end', {kind:'empty', session:'t_emp333'}]);
+  assert.deepEqual(plain(e3.startOp), ['session.new', {kind:'empty', session:'t_emp333'}]);
+  const one = liveEndModel({id:'t_ter111', kind:'terminal', number:1, status:'idle', lines:[]});
+  assert.deepEqual(plain(one.endOp), ['session.end', {kind:'terminal'}]);
+});
