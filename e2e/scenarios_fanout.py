@@ -212,11 +212,56 @@ class Dashboard:
 # ---- the browser app -------------------------------------------------------------------------------------------
 
 
+def _totp(secret: bytes, step: int) -> str:
+    """RFC 6238 (SHA-1, 6 digits, 30 s): the code an authenticator app shows for `step`."""
+    import hmac
+
+    h = hmac.new(secret, step.to_bytes(8, "big"), "sha1").digest()
+    o = h[-1] & 15
+    return f"{(int.from_bytes(h[o:o + 4], 'big') & 0x7FFFFFFF) % 1_000_000:06d}"
+
+
+class WebPerson:
+    """A person the admin adds and who sets up a password and an authenticator through the relay's setup API, as
+    relay/tests/browser-page/signin.mjs does (ORCH-4140). `cred` is the file the browser half signs in with."""
+
+    PASSWORD = "correct horse battery staple"
+
+    def __init__(self, e, name: str, rights: dict):
+        self.e, self.name = e, name
+        r = e.rel.admin.call("POST", "/admin/api/people", {"name": name, "workspaces": rights})
+        check(r.status == 201, f"the admin adds {name}: {r}")
+        self.id = r.json()["id"]
+        e.cleanup.append(lambda i=self.id: e.rel.admin.call("DELETE", f"/admin/api/people/{i}"))
+        token = r.json()["setup_url"].split("#", 1)[1]
+        h = {"Origin": e.rel.url}
+        st = http("POST", e.rel.url + "/signin/setup/start", h, {"token": token})
+        check(st.status == 200, f"{name}'s setup start: {st}")
+        key = st.json()["key"].replace(" ", "").upper()
+        secret = base64.b32decode(key + "=" * (-len(key) % 8))
+        step = int(time.time() // 30) - 1
+        fin = http("POST", e.rel.url + "/signin/setup/finish", h,
+                   {"token": token, "password": self.PASSWORD, "code": _totp(secret, step)})
+        check(fin.status == 200, f"{name}'s setup finish: {fin}")
+        self.cred = e.tmp / f"web-person-{secrets.token_hex(4)}.json"
+        self.cred.write_text(json.dumps({"name": name, "password": self.PASSWORD, "secret": secret.hex(), "used": step,
+                                         "recovery": list(fin.json().get("recovery_codes") or [])}))
+        self.cred.chmod(0o600)
+
+    def browser_id(self) -> str:
+        """The web device the person signed in with (the admin's People page)."""
+        r = self.e.rel.admin.call("GET", f"/admin/api/people/{self.id}")
+        got = (r.json() or {}).get("browsers") or [] if r.status == 200 else []
+        check(got and got[0].get("id"), f"{self.name} has no browser on People: {r}")
+        return got[0]["id"]
+
+
 class Browser:
     """One Playwright browser on the relay app (relay_app_fanout.cjs). It prints one JSON line per step; the
-    scenario waits for a step and drops a file into its control folder to let it go on. Skip without a browser."""
+    scenario waits for a step and drops a file into its control folder to let it go on. Skip without a browser.
+    `link` is the relay's public address and `cred` the WebPerson file it signs in with (ORCH-4140)."""
 
-    def __init__(self, e, done: list, mode: str, link: str, *args: str):
+    def __init__(self, e, done: list, mode: str, link: str, cred: Path, *args: str):
         from scenarios_look import _real_home, find_node, find_pw_dir
 
         pw, node = find_pw_dir(), find_node(e.path)
@@ -228,7 +273,7 @@ class Browser:
         self.ctl.mkdir()
         shots = os.environ.get("E2E_SHOTS", "")
         env = {**e.env, "PW_DIR": pw, **({"PLAYWRIGHT_BROWSERS_PATH": cache} if cache else {})}
-        self.p = subprocess.Popen([node, str(HERE / "relay_app_fanout.cjs"), mode, link, str(self.ctl), shots, *args],
+        self.p = subprocess.Popen([node, str(HERE / "relay_app_fanout.cjs"), mode, link, str(cred), str(self.ctl), shots, *args],
                                   env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         e.pids.append(self.p.pid)
         done.append(self.stop)
@@ -344,13 +389,13 @@ class Fan:
     def subscriber(self) -> Subscriber:
         return Subscriber(self.e, [self.ids[self.P]], f"{self.tag} bot")
 
-    def invite_browser(self, name: str) -> tuple[str, str]:
-        r = self.e.rel.admin.call("POST", "/admin/api/phones", {"name": f"{self.tag} {name}", "kind": "browser",
-                                                                 "workspaces": [self.ids[self.P]]})
-        check(r.status == 201 and "/app#code=" in r.json()["link"], f"browser invitation: {r}")
-        j = r.json()
-        self.e.cleanup.append(lambda i=j["phone_id"]: self.e.rel.admin.call("DELETE", f"/admin/api/phones/{i}"))
-        return j["phone_id"], j["link"]
+    def web_person(self, name: str) -> WebPerson:
+        """ORCH-4140: a browser no longer gets an invitation link. A person with a relay account (password and
+        authenticator code) and a right on P signs in at /app, where the admin turned the Web app on for P."""
+        p = WebPerson(self.e, f"{self.tag} {name} {secrets.token_hex(2)}", {self.ids[self.P]: "owner"})
+        r = self.e.rel.admin.call("PUT", f"/admin/api/workspaces/{self.ids[self.P]}/web-app", {"on": True})
+        check(r.status == 200, f"the admin turns the Web app on for {self.P}: {r}")
+        return p
 
     def ticket(self, title: str) -> str:
         return self.e.orchj(self.P, "ticket", "new", title, by="agent:e2e")["id"]
@@ -419,14 +464,14 @@ class Fan:
 @fan_scenario("MSG-I")
 def msg_i(e, f: Fan):
     """I. One item from a workspace to person: the helper asks on a ticket; the workspace sends it once, to `person`.
-    The phone's feed, the browser app (signed in by its invitation, the ticket opened by a click), the subscriber
+    The phone's feed, the browser app (signed in with a relay account, ORCH-4140; the ticket opened by a click), the subscriber
     and the dashboard show the same item; it went out once (one id, no copy per device)."""
     ph = f.phone("phone")
     sub = f.subscriber()
     dash = Dashboard(e, f.P, f.done)
-    _, link = f.invite_browser("browser")
+    person = f.web_person("browser")
     title = "I1 order seed trays"
-    b = Browser(e, f.done, "see", link, title, "which tray size", "Large trays")
+    b = Browser(e, f.done, "see", e.rel.url, person.cred, title, "which tray size", "Large trays")
     b.step("signed_in", 120)  # a device sees what was stored since it paired (§12.2)
     tid = f.ticket(title)
     text = "I1: which tray size should I order?"
@@ -485,15 +530,16 @@ def msg_j(e, f: Fan):
     ph = f.phone("phone")
     sub = f.subscriber()
     dash = Dashboard(e, P, f.done)
-    bid, link = f.invite_browser("browser")
+    person = f.web_person("browser")
     host = f.ticket("J0 plant care with Management")
     chat = "c_" + hashlib.sha256(f"{f.ids[P]}/{host}".encode()).hexdigest()[:16]
     r = e.rapi(P, "PUT", f"/v1/chats/{chat}", {"ticket": host, "members": [f.ids[P], f.ids[M]]})
     check(r.status == 200, f"Personal registers its group chat with Management: {r}")
     title = "J1 repot the fern"
     cmd = _command(ph, f.ids[P], chat, title, "Repot the big fern into the blue pot.")
-    b = Browser(e, f.done, "allow", link, title, cmd["id"])
+    b = Browser(e, f.done, "allow", e.rel.url, person.cred, title, cmd["id"])
     b.step("signed_in", 120)
+    bid = person.browser_id()
     # a NEW browser: nobody accepts it by hand and Personal has not refreshed since it paired. Its signed Allow
     # must count with the key from the admin's pairing (ORCH-2949: it was thrown away as unknown_key)
     check(not any(x.get("id") == bid and x.get("state") == "accepted"
