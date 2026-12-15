@@ -20,7 +20,8 @@ pub const ICON_LINKS: &str = "<link rel=\"icon\" href=\"/_/favicon.svg\" type=\"
 /// CSP of the sandboxed preview frame (docs/publish.md "Previews"). The frame has an opaque origin
 /// (sandbox="allow-scripts" without allow-same-origin), so the page's own scripts run but cannot reach the file
 /// page, its #k= key, cookies or storage. https: is allowed so pages that use a CDN script, style or font work,
-/// and frame-src https: so embedded maps and videos show (ORCH-4145). The sandbox flags equal the iframe's in
+/// and frame-src https: so embedded maps and videos show (ORCH-4145; video players need the frame's own address,
+/// `frame_host_csp`, ORCH-4147). The sandbox flags equal the iframe's in
 /// web/file.js: popups (outside links open in a new tab), downloads and alert(); never same origin or top navigation.
 pub const FRAME_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:; style-src 'unsafe-inline' blob: https:; img-src blob: data: https:; font-src blob: data: https:; media-src blob: data:; connect-src blob: data: https:; frame-src https:; form-action 'none'; base-uri 'self'; frame-ancestors 'self'; sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
 const STYLE_CSS: &str = concat!(
@@ -56,31 +57,90 @@ pub async fn look_data_js() -> impl IntoResponse {
     )
 }
 
+/// The frame script with the origin it takes the files from: "" on the public URL (the sandbox keeps the frame
+/// opaque there; the frame checks only that the message comes from its parent window), the public origin on the
+/// frame's own address (ORCH-4147). As a JSON string, `<` escaped, so it cannot end the inline script.
+fn frame_script(parent: &str) -> String {
+    let lit = serde_json::to_string(parent)
+        .unwrap_or_else(|_| "\"\"".into())
+        .replace('<', "\\u003c");
+    FRAME_JS.replace("\"__PARENT_ORIGIN__\"", &lit)
+}
+
+fn frame_headers(r: &mut Response, csp: &str, referrer: &'static str) {
+    let h = r.headers_mut();
+    // a policy the header cannot carry blocks everything rather than nothing
+    h.insert(
+        "content-security-policy",
+        HeaderValue::from_str(csp)
+            .unwrap_or(HeaderValue::from_static("default-src 'none'; sandbox")),
+    );
+    h.insert("referrer-policy", HeaderValue::from_static(referrer));
+    h.insert("cache-control", HeaderValue::from_static("no-store"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+}
+
 pub async fn frame_html() -> Response {
     let mut r = (
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
         FRAME_HTML,
     )
         .into_response();
-    let h = r.headers_mut();
-    h.insert(
-        "content-security-policy",
-        HeaderValue::from_static(FRAME_CSP),
-    );
-    h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    h.insert("cache-control", HeaderValue::from_static("no-store"));
-    h.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
+    frame_headers(&mut r, FRAME_CSP, "no-referrer");
     r
 }
 
 pub async fn frame_js() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        FRAME_JS,
+        frame_script(""),
     )
+}
+
+/// CSP of the frame on its own address (ORCH-4147). Like `FRAME_CSP`, but the sandbox adds allow-same-origin: the
+/// frame's origin is the frame address, another origin than the file page, so embedded players get a real origin
+/// while page code still cannot reach the file page, its #k= key, its cookies or storage. No 'self' in script-src
+/// (the frame script is inline; the address serves no script a page could register as a service worker), and
+/// only the public origin may frame it.
+pub fn frame_host_csp(public_origin: &str) -> String {
+    format!(
+        "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: https:; style-src 'unsafe-inline' blob: https:; img-src blob: data: https:; font-src blob: data: https:; media-src blob: data: https:; connect-src blob: data: https:; frame-src https:; form-action 'none'; base-uri 'self'; frame-ancestors {public_origin}; sandbox allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
+    )
+}
+
+/// Everything the frame's own address answers (ORCH-4147): GET or HEAD of /_/frame.html with the frame script
+/// inline, and a 404 for every other path, method or a service worker's fetch of its script. Each load clears what
+/// the page before left there (cookies, storage, cache, service workers): one shared page cannot read another's.
+/// None: the caller answers 404.
+pub fn frame_host(st: &State, req: &axum::extract::Request) -> Option<Response> {
+    let get = req.method() == axum::http::Method::GET || req.method() == axum::http::Method::HEAD;
+    if !get || req.uri().path() != "/_/frame.html" || req.headers().contains_key("service-worker") {
+        return None;
+    }
+    let origin = st.cfg.public_origin();
+    let html = FRAME_HTML.replace(
+        "<script src=\"/_/frame.js\"></script>",
+        &format!("<script>{}</script>", frame_script(&origin)),
+    );
+    let mut r = ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response();
+    frame_headers(
+        &mut r,
+        &frame_host_csp(&origin),
+        "strict-origin-when-cross-origin",
+    );
+    // "cookies" clears the cookies of the frame's whole domain: only when that domain is the frame's alone, never
+    // when the frame is a sub-domain of the public address's domain (it would clear the cookies of every sibling name)
+    let clear = if st.cfg.frame_shares_domain() {
+        "\"cache\", \"storage\""
+    } else {
+        "\"cache\", \"cookies\", \"storage\""
+    };
+    r.headers_mut()
+        .insert("clear-site-data", HeaderValue::from_static(clear));
+    Some(r)
 }
 
 pub async fn favicon_svg() -> impl IntoResponse {

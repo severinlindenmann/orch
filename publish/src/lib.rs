@@ -228,6 +228,19 @@ async fn app_host_route(
         Some(h) => h.to_str().unwrap_or("_"),
         None => req.uri().host().unwrap_or(""),
     };
+    // the preview frame's own address answers only the frame page (ORCH-4147)
+    if st.cfg.is_frame_host(host) {
+        let page = web::frame_host(&st, &req);
+        drop(req);
+        return match page {
+            Some(r) => r,
+            None => web::not_found().await,
+        };
+    }
+    // a name below the frame address (also a workspace's own domain set before the frame address) answers nothing
+    if st.cfg.is_near_frame_host(host) {
+        return apps::not_here();
+    }
     if let Some(ah) = st.cfg.app_host(host).cloned() {
         return apps::serve_host(st, ah, req).await;
     }

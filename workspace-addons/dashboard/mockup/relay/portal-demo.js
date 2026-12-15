@@ -4,10 +4,10 @@
  if(options.has('peer'))document.querySelector('meta[name="publish-admin-url"]').content=new URL('../publish/portal.html',location.href).href;
  const stamp='2026-11-28T12:00:00Z';
  const state={
-  workspaces:[{id:'ws_demo_a',name:'Marketing',group:'g_work',online:true,unread:0,last_seen:stamp,last_contact:stamp,days_left:30,idle_warning:false,unlinked_at:null,tags:[],orch_version:'33',dashboard_url:'https://marketing.example.com'},{id:'ws_demo_b',name:'Studio',group:'g_private',online:false,unread:1,last_seen:stamp,last_contact:stamp,days_left:2,idle_warning:true,unlinked_at:null,tags:[]}],
+  workspaces:[{id:'ws_demo_a',name:'Marketing',group:'g_work',online:true,unread:0,last_seen:stamp,last_contact:stamp,days_left:30,idle_warning:false,unlinked_at:null,tags:[],orch_version:'33',dashboard_url:'https://marketing.example.com',web_app:{on:true,by:'admin',at:stamp,off_here:false,url:'https://relay.example/app'},people_with_right:2},{id:'ws_demo_b',name:'Studio',group:'g_private',online:false,unread:1,last_seen:stamp,last_contact:stamp,days_left:2,idle_warning:true,unlinked_at:null,tags:[],web_app:{on:false,by:null,at:null,off_here:false,url:'https://relay.example/app'},people_with_right:1}],
   phones:[{id:'ph_demo',name:'Demo phone',kind:'phone',paired:true,online:true,workspaces:['ws_demo_a'],last_seen:stamp,last_contact:stamp,days_left:7,idle_warning:false,orch_version:'iOS 1.4 (212)',person:'rp_anna'}],
   // People who sign in to workspaces with the relay (ORCH-3033, contracts/relay-signin.md)
-  people:[{id:'rp_anna',name:'Anna',email:'anna@example.com',created:stamp,set_up:true,workspaces:{ws_demo_a:'owner',ws_demo_b:'member'},links:[],phones:['ph_demo']},{id:'rp_ben',name:'Ben',email:null,created:stamp,set_up:false,workspaces:{ws_demo_a:'member'},links:[],phones:[]}],
+  people:[{id:'rp_anna',name:'Anna',email:'anna@example.com',created:stamp,set_up:true,workspaces:{ws_demo_a:'owner',ws_demo_b:'member'},links:[],phones:['ph_demo'],browsers:[{id:'ph_demo_web',name:'Chrome on Mac',last_seen:stamp,online:true}]},{id:'rp_ben',name:'Ben',email:null,created:stamp,set_up:false,workspaces:{ws_demo_a:'member'},links:[],phones:[],browsers:[]}],
   groups:[{id:'g_work',name:'Work',colour:'teal',defaults:{skills:true,credentials:true,mcp:true},gives:{},talk:true},{id:'g_private',name:'Private',colour:'violet',defaults:{skills:true,credentials:true,mcp:true},gives:{},talk:false}],
   messages:[{id:'m_phone',to:'ph_demo',acked:false},{id:'m_wait',to:'ws_demo_b',acked:false},{id:'m_pickup',to:'ws_demo_b',acked:true}].map(m=>({...m,from:'ws_demo_a',type:'text',body:{text:'Please review the demo report.'},created_at:stamp})),
   problems:[{id:'pb_demo',from_name:'Marketing',status:'new',note:'The report could not be opened. Please check the attachment and let us know when it is ready.',shared_at:stamp,files:0,problems:[],summary:'Demo report',expected:'Open the report'}],
@@ -45,6 +45,8 @@
   if(!u.pathname.startsWith('/admin/api/'))throw Error('This preview only uses demo data.');
   if(method==='GET'){
    if(path==='/workspaces')value={items:state.workspaces};
+   else if(path==='/old-browser-links')value={count:0,url:'https://relay.example/app',ends:null,ended:true};
+   else if(path==='/history')value={items:[]};
    else if(path==='/version')value=state.version||{version:'0.2.0',commit:'1a2b3c4d',latest:'0.3.0',newer:true,checked_at:1796400000,command:'sudo /opt/orch/bin/orch-server-update relay'};
    // ORCH-3440: with limit the relay answers one page, searched and filtered (contracts/relay-signin.md, relay-api.md)
    else if(path==='/phones'){const sp=u.searchParams,named=p=>({...p,person_name:state.people.find(x=>x.id===p.person)?.name||null});if(!sp.has('limit'))value={items:state.phones.map(named),next:null};else{const word=(sp.get('q')||'').toLowerCase(),st=p=>p.paired===false?'waiting':p.online?'online':Date.parse(p.last_seen||0)<Date.now()-7*864e5?'away':'offline';
@@ -90,6 +92,8 @@
   else if(method==='DELETE'&&path==='/voice/service'){state.shared.credentials=state.shared.credentials.filter(n=>n!=='orch-transcription');for(const a of Object.values(state.shared.assign))a.credentials=(a.credentials||[]).filter(x=>x!=='orch-transcription');state.shared.meeting_service=null;value={}}
   else if(method==='POST'&&path==='/people'){value={id:'rp_demo'+state.people.length,name:body.name,email:body.email,created:stamp,set_up:false,workspaces:body.workspaces||{},links:[],phones:[],setup_url:'https://relay.example/signin/setup#demo-setup-link'};state.people.push(value)}
   else if(method==='POST'&&/^\/people\/[^/]+\/reset$/.test(path)){const p=state.people.find(p=>p.id===path.split('/')[2]);if(p){p.set_up=false;value={...p,setup_url:'https://relay.example/signin/setup#demo-setup-link'}}}
+  else if(method==='PUT'&&/^\/workspaces\/[^/]+\/web-app$/.test(path)){const w=state.workspaces.find(w=>w.id===path.split('/')[2]);if(w){w.web_app={...w.web_app,on:!!body.on,by:'admin',at:stamp};value=w.web_app}}
+  else if(method==='POST'&&/^\/browsers\/[^/]+\/signout$/.test(path)){const id=path.split('/')[2];state.people.forEach(p=>{p.browsers=(p.browsers||[]).filter(b=>b.id!==id)});value={}}
   else if(method==='PATCH'&&path.startsWith('/people/')){value=state.people.find(p=>p.id===path.split('/').pop());if(value)Object.assign(value,body)}
   else if(method==='DELETE'&&path.startsWith('/people/')){state.people=state.people.filter(p=>p.id!==path.split('/').pop());value={}}
   else if(method==='PUT'&&/^\/phones\/[^/]+\/person$/.test(path)){value=state.phones.find(p=>p.id===path.split('/')[2]);if(value)value.person=body.person}

@@ -40,3 +40,11 @@ __PUBLIC_ORIGIN__ {
 # 	}
 # 	reverse_proxy 127.0.0.1:8102
 # }
+
+# The frame address for HTML pages (ORCH_PUBLISH_FRAME_URL in /etc/orch-publish/env, docs/publish.md "Frame address
+# for HTML pages"): its own host name (a sub-domain such as publish-view.example.com, or a domain kept for it), same backend. Caddy keeps the Host header, so
+# the server answers only its frame page there.
+# view.example.net {
+# 	header Strict-Transport-Security "max-age=31536000"
+# 	reverse_proxy 127.0.0.1:8102
+# }
