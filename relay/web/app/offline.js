@@ -121,7 +121,9 @@
     const m = /^#open=([^&]+)/.exec(location.hash || '');
     if (!m) return;
     history.replaceState(null, '', location.pathname);
-    const [kind, ...rest] = decodeURIComponent(m[1]).split(':');
+    let words = '';
+    try { words = decodeURIComponent(m[1]); } catch (_) { return; } // a broken link opens the app as it is
+    const [kind, ...rest] = words.split(':');
     if (['ticket', 'chat'].includes(kind)) P.open = { kind, id: rest.join(':') };
   }
   if (swOk()) navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.open) openItem(e.data.open); });

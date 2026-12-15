@@ -1824,13 +1824,25 @@ fn web_targets(
     is_text: bool,
 ) -> Vec<(String, crate::webpush::Sub)> {
     let c = app.db.lock().unwrap();
+    // only a browser with a live session that is not on a shared computer: one whose session ran out (or ended
+    // by an admin Reset) is not reached until it signs in again, even while its row waits for the idle sweep
     let Ok(mut st) = c.prepare(
-        "SELECT id,workspaces,web_push FROM phones WHERE kind='web' AND web_push IS NOT NULL",
+        "SELECT d.id,d.workspaces,d.web_push FROM phones d WHERE d.kind='web' AND d.web_push IS NOT NULL
+         AND EXISTS (SELECT 1 FROM web_sessions s JOIN people p ON p.id=s.person
+            WHERE s.device=d.id AND s.gen=p.gen AND s.created_at>?1 AND s.last_used>?2)
+         AND NOT EXISTS (SELECT 1 FROM web_sessions s WHERE s.device=d.id AND s.shared=1)",
     ) else {
         return vec![];
     };
+    let t = crate::util::now();
     let rows: Vec<(String, String, String)> = st
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_map(
+            rusqlite::params![
+                t - crate::webapp::SESSION_MAX,
+                t - crate::webapp::SESSION_IDLE
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
         .map(|r| r.flatten().collect())
         .unwrap_or_default();
     let mut budget = app.push_budget.lock().unwrap();

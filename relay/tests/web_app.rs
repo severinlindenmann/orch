@@ -1208,6 +1208,34 @@ async fn a_new_question_rings_the_browser_with_an_encrypted_push_only_at_a_known
         .await
         .unwrap();
     assert_eq!(me["push_on"], true);
+    // a session that ran out (unused for longer than the idle time): nothing goes to that browser
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE web_sessions SET last_used=?2 WHERE device=?1",
+            rusqlite::params![dev, now() - orch_relay::webapp::SESSION_IDLE - 10],
+        )
+        .unwrap();
+    let m = json!({"schema": "orch.msg/1", "id": common::mid(), "from": a.id, "to": "phones", "type": "question",
+        "ticket": "t_7k3f9q", "created_at": "2026-11-04T10:00:00Z",
+        "body": {"question_id": "q3", "text": "Hello?", "options": ["A", "B"], "recommended": null}});
+    assert_eq!(t.call(&a, "POST", "/v1/messages", Some(m)).await.0, 201);
+    assert_eq!(
+        fake.sent.lock().unwrap().len(),
+        1,
+        "no push to a browser whose session ran out"
+    );
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE web_sessions SET last_used=?2 WHERE device=?1",
+            rusqlite::params![dev, now()],
+        )
+        .unwrap();
     *fake.status.lock().unwrap() = 410;
     let m = json!({"schema": "orch.msg/1", "id": common::mid(), "from": a.id, "to": "phones", "type": "question",
         "ticket": "t_7k3f9q", "created_at": "2026-11-04T10:00:00Z",
