@@ -1204,6 +1204,7 @@ function setMenu(open) {
   document.querySelector('.sidebar').dataset.open = String(open);
   const more = document.querySelector('#tabbar [data-tab="more"]');
   if (more) more.setAttribute('aria-expanded', String(open));
+  window.repaintTabbar?.();  // E2E r12 #24: the page's own tab is not marked while the menu is open
   if (open && more) window.scrollTo(0, 0);
   fitTopbar();  // the page name and Chat show only beside the open phone menu (ORCH-3904): measure the bar again
 }
@@ -1250,9 +1251,10 @@ function paintTabbar(here, needCount, needsWords) {
   tabbarArgs = [here, needCount, needsWords];
   const open = document.querySelector('.sidebar')?.dataset.open === 'true';
   const live = snapshot ? null : window.LiveBar?.tab?.(here) || null;
-  const items = [{key:'home', label:'Home', href:'#home', current:here === '#home'}, {key:'tickets', label:'Tickets', href:'#tickets', current:here === '#tickets'},
-    snapshot ? null : {key:'review', label:'Review', href:'#review', current:here === '#review', count:needCount, countLabel:needsWords}, live,
-    {key:'more', label:'More', expanded:open, current:!!here && !live?.current && !['#home', '#tickets', '#review'].includes(here), controls:'side-menu', testid:'tabbar-more', onClick:() => setMenu(document.querySelector('.sidebar').dataset.open !== 'true')}].filter(Boolean);
+  const mark = window.DashHelpers.phoneTabMarks(here, open, live);  // E2E r12 #24: one marked tab
+  const items = [{key:'home', label:'Home', href:'#home', current:mark.home}, {key:'tickets', label:'Tickets', href:'#tickets', current:mark.tickets},
+    snapshot ? null : {key:'review', label:'Review', href:'#review', current:mark.review, count:needCount, countLabel:needsWords}, live ? {...live, current:mark.live, expanded:mark.live && live.expanded} : null,
+    {key:'more', label:'More', expanded:open, current:mark.more && !open, controls:'side-menu', testid:'tabbar-more', onClick:() => setMenu(document.querySelector('.sidebar').dataset.open !== 'true')}].filter(Boolean);
   let bar = document.getElementById('tabbar');
   if (!bar || [...bar.children].map(c => c.dataset.tab).join() !== items.map(it => it.key).join()) {
     bar?.remove();

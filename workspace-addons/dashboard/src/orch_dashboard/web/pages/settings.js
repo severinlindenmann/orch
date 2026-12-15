@@ -1788,7 +1788,7 @@ function addonNotice(view) {
   if (!view.notice) return null;
   if (noticeOlder(view) && !snapshot) {
     const tone = view.notice_tone === 'bad' ? 'error' : 'attn';
-    // E2E r12 #22: a list the add-on keeps in pages (Lessons): the button opens its oldest page, where the old rows are
+    // E2E r12 #22: a list the add-on keeps in pages: the button opens its oldest page, where the old rows are
     const kept = array(view.blocks).find(b => b && b.type === 'list' && Number.isInteger(b.page?.at) && Number.isInteger(b.page?.of) && b.page.at < b.page.of);
     if (kept) return pageNotice({tone, ...noticeParts(view.notice), action:h('button', {type:'button', className:'btn primary sm', 'data-key':'notice-older', 'data-addon-page':String(kept.page.of)}, clean(view.header.link.label))});
     if (!OrchBlocks.listHasOlder(view.blocks)) return pageNotice({tone, ...noticeParts(view.notice)});

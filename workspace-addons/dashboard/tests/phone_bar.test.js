@@ -132,7 +132,7 @@ test('the table is wide-only with the phone list beside it; the List/Board switc
 
 test('the shell paints the bottom bar with the needs-you number on Review and More opening the side menu', () => {
   assert.match(appSrc, /paintTabbar\(here, needCount, needsWords\)/);
-  assert.match(appSrc, /key:'review', label:'Review', href:'#review', current:here === '#review', count:needCount/);
+  assert.match(appSrc, /key:'review', label:'Review', href:'#review', current:mark\.review, count:needCount/);
   assert.match(appSrc, /key:'more', label:'More'.*onClick:\(\) => setMenu\(/);
   assert.match(appSrc, /document\.body\.append\(bar\)/, 'the bar is a direct child of body (the master CSS keys on body:has(>.tabbar))');
 });
@@ -148,4 +148,25 @@ test('the look is in the master, not in a page stylesheet', () => {
   const gallery = fs.readFileSync(path.join(STATIC, 'gallery.html'), 'utf8');
   assert.match(gallery, /id="w-tabbar"/);
   assert.match(gallery, /id="w-short"/);
+});
+
+test('E2E r12 #24: exactly one tab is marked, also with More or the Live sheet open', () => {
+  const {phoneTabMarks} = require('../src/orch_dashboard/web/helpers.js');
+  const on = m => Object.keys(m).filter(k => m[k]);
+  const live = (o = {}) => ({key:'live', current:false, expanded:false, ...o});
+  assert.deepEqual(on(phoneTabMarks('#home', false, null)), ['home']);
+  assert.deepEqual(on(phoneTabMarks('#home', true, null)), ['more'], 'More open over Home: only More');
+  assert.deepEqual(on(phoneTabMarks('#home', false, live({expanded:true}))), ['live'], 'the Live sheet open over Home: only Live');
+  assert.deepEqual(on(phoneTabMarks('#addon/focus', false, live({current:true}))), ['live']);
+  assert.deepEqual(on(phoneTabMarks('#settings', false, live())), ['more']);
+  assert.deepEqual(on(phoneTabMarks('#review', true, live({expanded:true}))), ['more'], 'both open: the menu is on top');
+  for (const here of ['#home', '#tickets', '#review', '#chat', '#addon/focus', ''])
+    for (const menu of [false, true]) for (const l of [null, live(), live({expanded:true}), live({current:true})])
+      assert.ok(on(phoneTabMarks(here, menu, l)).length <= 1, here + ' ' + menu + ' ' + JSON.stringify(l));
+  assert.match(appSrc, /window\.repaintTabbar\?\.\(\);  \/\/ E2E r12 #24/, 'opening the menu paints the bar again');
+});
+
+test('E2E r12 #24: a workspace thread header wraps its description above the tags on a phone', () => {
+  const chatCss = fs.readFileSync(path.join(WEB, 'pages', 'chat.css'), 'utf8');
+  assert.match(chatCss, /@media\(max-width:899px\)\{[\s\S]*\.chat-page \.chat-head-meta\{flex-direction:column;align-items:flex-start;white-space:normal\}/);
 });
