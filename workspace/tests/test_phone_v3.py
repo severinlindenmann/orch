@@ -958,3 +958,51 @@ def test_phone_free_text_answer_to_a_question_with_options_is_applied(proj, run,
     qq = t["questions"][0]
     assert qq["answer"] == "Neither, use a UNIX epoch" and qq["via"] == "phone"
     assert t["status"] == "ready" and t["waiting_on"] is None
+
+
+def test_a_share_into_the_inbox_waits_and_reaches_no_helper(proj, run, conn):
+    """ORCH-4001: body.drop: the words and files become Inbox items (one group), never a text in Chat: no
+    ticket, no General, no queued input; the phone hears "In the Inbox". A retry stays one group."""
+    from orch import inbox_drop, tickets
+
+    pic = b"\xff\xd8\xff\xe1Exif GPS 47.05N\xff\xd9"
+    conn.blobs["b_ph0ne1mage000001"] = pic
+    body = {
+        "text": "Kitchen Meier",
+        "drop": True,
+        "general": True,
+        "attachments": [
+            {
+                "blob_id": "b_ph0ne1mage000001",
+                "kind": "image",
+                "name": "IMG_1.jpg",
+                "size": len(pic),
+                "mime": "image/jpeg",
+            }
+        ],
+    }
+    conn.inbox.append(msg(GEN, body))
+    run("relay", "inbox")
+    assert tickets_listed(run) == [] and not tickets.general_id(proj), "no ticket, no General"
+    d = inbox_drop.listing(proj)
+    assert d["counts"]["waiting"] == 2 and d["groups"][0]["source"] == "phone"
+    item = next(i for i in d["groups"][0]["items"] if i["files"])
+    assert (inbox_drop.files_dir(proj, item["id"]) / "IMG_1.jpg").read_bytes() == pic, "metadata kept"
+    (a,) = acks(conn)
+    assert a["body"]["general"] is True and "In the Inbox: 2 items" in a["body"]["text"]
+    check_sent_valid(conn)
+    conn.inbox.append(msg(GEN, body))
+    run("relay", "inbox")
+    assert inbox_drop.listing(proj)["counts"]["waiting"] == 2
+
+
+def test_a_share_with_a_picked_ticket_goes_there_as_one_note(proj, run, new_ticket, conn):
+    from orch import inbox_drop
+
+    tid = new_ticket("Kitchen")
+    conn.inbox.append(msg(M1, {"text": "for this one", "drop": True}, ticket=tid))
+    run("relay", "inbox")
+    t = json.loads(run("ticket", "show", tid, "--json")[1])
+    notes = [h for h in t["history"] if h["text"].startswith("From the Inbox (phone")]
+    assert len(notes) == 1 and "> for this one" in notes[0]["text"]
+    assert inbox_drop.listing(proj)["counts"]["waiting"] == 0
