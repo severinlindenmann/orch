@@ -650,10 +650,10 @@ async fn oidc_back(
         return ended();
     };
     // a sign-in has its own cookie, a link from setup the setup's
-    let name = if pending.kind == "link" {
-        LINK_COOKIE.to_string()
-    } else {
-        flow_cookie(&pending.target)
+    let name = match pending.kind.as_str() {
+        "link" => LINK_COOKIE.to_string(),
+        "signin" => flow_cookie(&pending.target),
+        _ => return ended(),
     };
     if !ct_eq(
         &cookie_named(&h, &name)

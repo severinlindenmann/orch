@@ -1559,6 +1559,19 @@ async fn outside_account_link_during_setup_then_sign_in() {
         .unwrap()
         .contains(r#""amr":["oidc:test","otp"]"#));
 
+    // ORCH-3785: two outside sign-ins started in two tabs of one browser both come back and finish
+    let (f1, f2) = (start_flow(&t, &w).await, start_flow(&t, &w).await);
+    let r1 = page_get(&t, &format!("/signin/{}/with/test", f1.flow), None).await;
+    let r2 = page_get(&t, &format!("/signin/{}/with/test", f2.flow), None).await;
+    let jar = format!("{}; {}", set_cookie(&r1).unwrap(), set_cookie(&r2).unwrap());
+    for (f, r) in [(&f1, &r1), (&f2, &r2)] {
+        let back = via_provider(&t, r, &jar).await;
+        assert_eq!(back.status(), 303);
+        assert_eq!(location(&back), format!("/signin/{}", f.flow));
+        let c = code(&t, f, &jar, &fresh_code(&t, &anna)).await;
+        assert_eq!(exchange(&t, &w, &c, &f.verifier).await.0, 200);
+    }
+
     // the provider's state works once, and only in the browser that started it
     let f = start_flow(&t, &w).await;
     let r = page_get(&t, &format!("/signin/{}/with/test", f.flow), None).await;
@@ -2128,9 +2141,23 @@ async fn two_sign_ins_in_two_tabs_of_one_browser_both_finish() {
     assert_eq!(exchange(&t, &w, &c1, &one.verifier).await.0, 200);
     assert_eq!(exchange(&t, &w, &c2, &two.verifier).await.0, 200);
 
-    // one sign-in's cookie never opens another's code step
+    // one sign-in's cookie never opens another's code step, by its name or by its value under the other's name
     let three = start_flow(&t, &w).await;
-    let _ck3 = password(&t, &three, "Anna", PW).await;
+    let ck3 = password(&t, &three, "Anna", PW).await;
+    let swapped = format!(
+        "{}={}",
+        ck3.split('=').next().unwrap(),
+        ck1.split_once('=').unwrap().1
+    );
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/code", three.flow),
+        &[("code", &fresh_code(&t, &anna))],
+        Some(&swapped),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 403);
     let r = page_post(
         &t,
         &format!("/signin/{}/code", three.flow),
