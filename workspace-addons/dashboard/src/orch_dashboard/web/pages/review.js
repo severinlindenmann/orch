@@ -174,7 +174,7 @@ function reviewSubtitle() {
   // that part instead of saying "Nothing waits" above cards (ORCH-420), and never another number than the badge
   if (!n) return 'Nothing new needs you. ' + shown + (shown === 1 ? ' card you put off is still here.' : ' cards you put off are still here.');
   // ORCH-2316 (R2 A, draft r2-a): "10 things need you. 2 hold up work now." (the second sentence only when any does)
-  const laneOf = window.UI?.review?.laneOf || (c => c?.card_kind?.lane), held = reviewCards().filter(c => laneOf(c) === 'holds_up').length;
+  const laneOf = window.UI?.review?.laneOf || (c => c?.card_kind?.lane), held = reviewCards().filter(c => laneOf(c) === 'holds_up' && !c.new_request).length;  // E2E r12 #21: a new request holds up nothing yet
   return n + (n === 1 ? ' thing needs you.' : ' things need you.') + (held ? ' ' + held + (held === 1 ? ' holds up work now.' : ' hold up work now.') : '');
 }
 // The words the "All cards" list shows for an answered card (the same as the deck's own summary).

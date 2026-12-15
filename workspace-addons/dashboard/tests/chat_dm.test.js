@@ -291,7 +291,7 @@ test('Draft A (ORCH-2538): a long helper message shows its own short line, about
   const c = context();
   const own = JSON.stringify(vm.runInContext(`chatBody(${JSON.stringify(LONG)}, {helper:true, summary:'Numbers are in; two are off.', key:'message-1'})`, c));
   assert.match(own, /"msg-summary"[^\]]*Numbers are in; two are off\./); assert.match(own, /"data-chat-short":"summary"/);
-  assert.match(own, /"msg-fold"|msg-fold"/); assert.match(own, /"msg-fold-more"/); assert.match(own, /Details/); assert.match(own, /1 min read/);
+  assert.match(own, /"msg-fold"|msg-fold"/); assert.match(own, /"msg-fold-more"/); assert.match(own, /Show the whole message/); assert.doesNotMatch(own, /Details/); assert.match(own, /1 min read/);  // E2E r12 #23: no "Details" toggle
   assert.match(own, /line 11/);                                    // the message itself is there, cut by the fold
   assert.doesNotMatch(own, /Open message|Excerpt/);
   const plain = JSON.stringify(vm.runInContext(`chatBody(${JSON.stringify(LONG)}, {helper:true, key:'message-2'})`, c));
@@ -302,9 +302,9 @@ test('Draft A (ORCH-2538): a long helper message shows its own short line, about
   assert.match(opened, /msg-fold open/); assert.match(opened, /Show less/); assert.match(opened, /"aria-expanded":"true"/);
   // a person's message stays as written, however long; a short helper message too (a short line never replaces it)
   const person = JSON.stringify(vm.runInContext(`chatBody(${JSON.stringify(LONG)}, {helper:false})`, c));
-  assert.match(person, /line 11/); assert.doesNotMatch(person, /Details|msg-fold/);
+  assert.match(person, /line 11/); assert.doesNotMatch(person, /Show the whole message|msg-fold/);
   const brief = JSON.stringify(vm.runInContext("chatBody('Done.', {helper:true, summary:'ignored'})", c));
-  assert.match(brief, /Done\./); assert.doesNotMatch(brief, /Details|ignored/);
+  assert.match(brief, /Done\./); assert.doesNotMatch(brief, /Show the whole message|ignored/);
   assert.equal(vm.runInContext("chatExcerpt('word '.repeat(100)).length <= 161", c), true);
 });
 test('O-19: Open message shows the original text, when, and its delivery; a picture link is only its words', () => {

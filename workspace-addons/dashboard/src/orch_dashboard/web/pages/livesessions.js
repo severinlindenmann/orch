@@ -152,8 +152,11 @@ if (typeof module === 'object' && module.exports) {
         // The page keeps the list's tag and sends it back itself: the browser's own cache never did (ORCH-1620:
         // an idle Home tab got the full ~33 KB list every 3 s, 660 KB a minute). 304 = unchanged: nothing to do.
         const r = await fetch('api/sessions?lines=' + LIVE_SESSIONS_LINES, {
-          cache:'no-store', credentials:'same-origin', headers: store.etag ? {'If-None-Match': store.etag} : {},
+          // X-Orch-Poll (E2E r12 #27): during `orch update` the old server answers this repeating read with 200 and
+          // X-Orch-Updated instead of a 503 the browser logs as an error; the page reloads as the state read does
+          cache:'no-store', credentials:'same-origin', headers: {'X-Orch-Poll':'1', ...(store.etag ? {'If-None-Match': store.etag} : {})},
         });
+        if (r.headers?.get?.('X-Orch-Updated') === '1') { location.reload(); return; }
         if (r.status === 304) return;
         const body = r.ok ? await r.json() : null;
         store.etag = (r.ok && body && r.headers?.get?.('ETag')) || '';
