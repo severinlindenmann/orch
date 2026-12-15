@@ -874,8 +874,10 @@ def set_sort_mode(root: Path, value: str, by: str | None = None) -> str:
     return value
 
 
-# ORCH-3063: the sources that get a guess (inbox_suggest.reachable); ORCH-3062: call = points of calls
-SORT_ON_SOURCES = ("phone", "workspace", "call")
+# ORCH-3063: the sources that get a guess (inbox_suggest.reachable); ORCH-3062: call = points of calls;
+# ORCH-4001: computer = drops into the Inbox by a person at this computer (CLI, dashboard)
+# ORCH-4002: mail, webhook and tool (outside ways into the Inbox; their guesses reach only linked tickets)
+SORT_ON_SOURCES = ("phone", "workspace", "call", "computer", "mail", "webhook", "tool")
 
 
 def _parse_sort_on(value: str) -> list[str]:
@@ -914,6 +916,71 @@ def set_sort_on(root: Path, value: str, by: str | None = None) -> list[str]:
     sources = _parse_sort_on(value)
     set_key(root, "workflow", "sort_on", ",".join(sources))
     return sources
+
+
+SORT_SURE = 80  # ORCH-4001 (owner 11 Dec, ORCH-3997 q3): 80% at first for every source
+SORT_SURE_MIN, SORT_SURE_MAX = 50, 100
+
+
+def _parse_sort_sure(value) -> dict:
+    """ "80" or "80, phone:70, computer:90" (commas or spaces): {"default": n, "by_source": {source: n}}.
+    A bare number is the level for every source; source:number overrides it for one source."""
+    out: dict = {"default": SORT_SURE, "by_source": {}}
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str):
+        raise Refused("Give a number from 50 to 100, e.g. 80 or 80, phone:70.")
+    for w in (x for x in re.split(r"[,\s]+", value.strip().casefold()) if x):
+        src, _, num = w.rpartition(":")
+        if not num.isdigit() or not SORT_SURE_MIN <= int(num) <= SORT_SURE_MAX:
+            raise Refused(
+                f"'{w}': give a number from {SORT_SURE_MIN} to {SORT_SURE_MAX}, e.g. 80 or phone:70."
+            )
+        if not src:
+            out["default"] = int(num)
+        elif src in SORT_ON_SOURCES:
+            out["by_source"][src] = int(num)
+        else:
+            raise Refused(f"'{src}' is no source orch sorts. Choose " + ", ".join(SORT_ON_SOURCES) + ".")
+    return out
+
+
+def sort_sure_all(root: Path | None) -> dict:
+    """[workflow] sort_sure (ORCH-4001): how sure a guess must be (0-100) before it goes on its ticket by
+    itself, for a source in workflow.sort_on. Default 80 for every source. A bad hand-edited value = 80 for
+    every source (never lower by mistake)."""
+    if root is None:
+        return {"default": SORT_SURE, "by_source": {}}
+    try:
+        table = read(root).get("workflow") or {}
+    except (Refused, OSError):
+        table = {}
+    v = table.get("sort_sure", "") if isinstance(table, dict) else ""
+    if v in ("", None):
+        return {"default": SORT_SURE, "by_source": {}}
+    try:
+        return _parse_sort_sure(v)
+    except Refused:
+        return {"default": SORT_SURE, "by_source": {}}
+
+
+def sort_sure(root: Path | None, source: str | None = None) -> int:
+    """The level for one source (its own, else the workspace's, else 80)."""
+    d = sort_sure_all(root)
+    return int(d["by_source"].get(source or "", d["default"]))
+
+
+def sort_sure_text(d: dict) -> str:
+    """The stored form: the default first, then source:number in a fixed order."""
+    parts = [str(d["default"])]
+    parts += [f"{s}:{d['by_source'][s]}" for s in SORT_ON_SOURCES if s in d["by_source"]]
+    return ", ".join(parts)
+
+
+def set_sort_sure(root: Path, value: str, by: str | None = None) -> dict:
+    d = _parse_sort_sure(value)
+    set_key(root, "workflow", "sort_sure", sort_sure_text(d))
+    return d
 
 
 def release_merge_on(root: Path | None) -> bool:
