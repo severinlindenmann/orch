@@ -128,3 +128,4 @@ brand/tests/test_tf_certs.py         # its fake of that API (ORCH-4121)
 relay/src/webapp.rs                  # web app (ORCH-4140): Ed25519 key proofs and the fresh code for approvals; no UI text
 relay/tests/web_app.rs               # its tests
 relay/tests/browser-page/webapp.mjs  # its click-through (sign in, sign out and key proofs)
+mobile/OrchMobileTests/PerfWorkTests.swift  # names CryptoKit's Curve25519.Signing key type once, for its fixture keys (ORCH-4234)
