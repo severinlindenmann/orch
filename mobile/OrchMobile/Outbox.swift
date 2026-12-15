@@ -792,6 +792,7 @@ final class Outbox {
     /// client id as a duplicate before it looks at the signature, so a retry never makes a second message.
     /// Throws `PhoneKey.Locked` while the key cannot be read (ORCH-3697): the item waits, it never goes unsigned then.
     private func signature(for r: SendRequest, item: OutboxItem) throws -> SignedEnvelope? {
+        let sp = PerfSignpost.begin("Outbox.signature"); defer { PerfSignpost.end(sp) }
         guard let key = try PhoneKey.forSigning() else { return nil }
         var local: [String: URL] = [:]
         for f in item.files { if let b = f.blobId { local[b] = fileURL(item, f) } }
