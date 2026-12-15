@@ -8,7 +8,7 @@ from pathlib import Path
 
 import jsonschema
 import pytest
-from conftest import CONTRACTS
+from conftest import CONTRACTS, executable, needs_links, posix_only
 
 from orch_factory import authority, commands
 from orch_factory.store import Refused, Store, digest
@@ -185,6 +185,7 @@ def test_manifest_and_schema_copies():
     )
 
 
+@needs_links
 def test_storage_refuses_links_and_invalid_journal(ws, tmp_path):
     store = Store(ws)
     with store.locked():
@@ -244,6 +245,7 @@ def test_file_input_and_argument_refusals(ws, run, tmp_path):
     run("propose", result["order"], "--file", "-", data=b"not json", code=2)
 
 
+@needs_links
 def test_storage_journal_symlink_and_partial_line(ws, tmp_path):
     store = Store(ws)
     with store.locked():
@@ -437,6 +439,7 @@ def test_act_idea_refuses_without_a_person_or_text(ws):
     assert not (ws / "fake-tickets").exists() or not list((ws / "fake-tickets").iterdir())
 
 
+@needs_links
 def test_store_opens_every_step_below_the_store_without_following_links(ws, tmp_path):
     """#681: read and write walk the folders with directory fds (O_NOFOLLOW at each step), so a link put in place of a
     folder or a file is refused; a missing file stays FileNotFoundError (callers rely on it)."""
@@ -465,6 +468,7 @@ def test_store_opens_every_step_below_the_store_without_following_links(ws, tmp_
     assert not [p for p in (store.base / "drafts" / "t_000001").iterdir() if p.name.startswith(".new-")]
 
 
+@posix_only
 def test_store_read_of_a_fifo_is_refused_without_hanging(ws):
     store = Store(ws)
     store.write("drafts/t_000001/v1.md", b"one")
@@ -579,11 +583,9 @@ def test_a_title_with_spaces_quotes_and_umlauts_reaches_orch_as_one_word(tmp_pat
 
 
 def _orch_bin(tmp_path, monkeypatch, body):
-    script = tmp_path / "orch bin ü" / "orch"
-    script.parent.mkdir()
-    script.write_text(f"#!{sys.executable}\nimport sys\n{body}\n")
-    script.chmod(0o755)
-    monkeypatch.setenv("ORCH_BIN", str(script))
+    folder = tmp_path / "orch bin ü"
+    folder.mkdir()
+    monkeypatch.setenv("ORCH_BIN", str(executable(folder / "orch", f"import sys\n{body}\n")))
 
 
 def test_core_that_cannot_be_reached_or_read_is_refused_plainly(ws, tmp_path, monkeypatch):
@@ -647,6 +649,7 @@ def test_a_person_name_with_a_space_fits_the_schemas(schema):
         validate({**row, "by": "human:<b>"}, "journal_line")
 
 
+@needs_links
 @pytest.mark.parametrize("openat", [True, False], ids=["posix-openat", "windows-plain"])
 def test_storage_works_without_openat_and_still_refuses_links(ws, tmp_path, monkeypatch, openat):
     """ORCH-3787: Windows has no O_DIRECTORY, O_NOFOLLOW, dir_fd or fcntl. The plain-path store reads, writes,
