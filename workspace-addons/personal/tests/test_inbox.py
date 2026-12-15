@@ -749,3 +749,45 @@ def test_send_a_mail_to_the_inbox_copies_it_read_only_and_from_outside(cli, outl
     as_helper(monkeypatch)
     code, d = jrun(cli, "mail", "inbox", "outlook~m3")
     assert code == 2 and "Only the person" in d["error"]
+
+
+def test_the_mail_page_shows_in_your_inbox_and_undo_takes_the_copy_back(cli, outlook):
+    """ORCH-4006 (owner, card q2): after Send to Inbox the mail page says 'In your Inbox' (the one mail and its
+    row in the list) instead of the button; Undo moves the copy to the Inbox bin; a copy put on a ticket or
+    thrown away in the Inbox no longer counts."""
+    from orch import inbox_drop, inbox_sorted
+
+    from orch_personal import api
+
+    me = api.Who(helper=False, by="human:me")
+    assert api.inbox_show(outlook, me, "mail", "outlook~m1")["in_inbox"] is False
+    sent = api.to_orch_inbox(outlook, me, "outlook~m1")
+    assert api.inbox_show(outlook, me, "mail", "outlook~m1")["in_inbox"] is True
+    assert api.inbox_page(outlook, me, "mail")["in_inbox"] == ["outlook~m1"]
+    undone = api.undo_orch_inbox(outlook, me, "outlook~m1")
+    assert sorted(undone["deleted"]) == sorted(i["id"] for i in sent["items"])
+    assert api.inbox_show(outlook, me, "mail", "outlook~m1")["in_inbox"] is False
+    assert inbox_drop.listing(outlook)["counts"]["waiting"] == 0
+    with pytest.raises(api.Refused, match="not waiting in the Inbox"):
+        api.undo_orch_inbox(outlook, me, "outlook~m1")
+    # sent again, then thrown away in the Inbox itself: the page offers the button again
+    again = api.to_orch_inbox(outlook, me, "outlook~m3")
+    inbox_drop.delete(outlook, [again["batch"]], by="human:me")
+    assert api.inbox_show(outlook, me, "mail", "outlook~m3")["in_inbox"] is False
+    assert all(e.get("reason") != "drop" for e in inbox_sorted.items(outlook))
+    with pytest.raises(api.Refused, match="Only the person"):
+        api.undo_orch_inbox(outlook, api.Who(helper=True, by="agent:x", ticket="t_abc123"), "outlook~m1")
+
+
+def test_a_helper_never_sees_the_inbox_state_of_a_mail(cli, outlook, monkeypatch, fake_orch):
+    from orch_personal import api
+
+    api.to_orch_inbox(outlook, api.Who(helper=False, by="human:me"), "outlook~m1")
+    assert api.inbox_page(outlook, api.Who(helper=False, by="human:me"), "mail")["in_inbox"] == ["outlook~m1"]
+    jrun(cli, "mail", "rules", "--read", "all")
+    jrun(cli, "mail", "source", "outlook", "--helpers", "on")
+    as_helper(monkeypatch)
+    code, d = jrun(cli, "mail", "show", "outlook~m1")
+    assert code == 0 and "in_inbox" not in d
+    helper = api.Who(helper=True, by="agent:x", ticket="t_abc123")
+    assert not any("in_inbox" in r for r in api.inbox_list(outlook, helper, "mail")["items"])
