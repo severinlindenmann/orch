@@ -43,8 +43,9 @@ def executable(path: Path, body: str) -> Path:
     script = path.with_name(path.name + ".py")
     script.write_text(body, encoding="utf-8")
     cmd = path.with_name(path.name + ".cmd")
-    # %~dp0 = the .cmd's own folder, read from Windows: a folder name with an umlaut never passes cmd's code page
-    cmd.write_text(f'@"{sys.executable}" "%~dp0{script.name}" %*\r\n', encoding="utf-8")
+    # %~dp0 = the .cmd's own folder, read from Windows: a folder name with an umlaut never passes cmd's code page;
+    # text mode turns the \n into \r\n
+    cmd.write_text(f'@"{sys.executable}" "%~dp0{script.name}" %*\n', encoding="utf-8")
     return cmd
 
 
