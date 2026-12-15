@@ -3844,6 +3844,8 @@ body[data-live-narrow] .drop-wall{grid-template-columns:minmax(0,1fr)}
 .drop-tile-foot strong{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .drop-tile-foot small{color:var(--text-muted);font-size:var(--fs-meta);overflow-wrap:anywhere}
 .drop-tile-foot .drop-warn{color:var(--warning)}
+.drop-tile-wrap{position:relative;display:flex;min-width:0}
+.drop-tile-wrap>.drop-tile{flex:1;width:100%}
 .drop-tile-open{position:absolute;top:var(--s2);right:var(--s2);z-index:1;background:var(--surface);border:1px solid var(--border-strong)}
 .drop-tile-check{position:absolute;right:var(--s3);bottom:var(--s3);display:none;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--brand);color:var(--on-brand)}
 .drop-tile-check .ic{width:14px;height:14px}

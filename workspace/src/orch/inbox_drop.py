@@ -620,9 +620,9 @@ def restore(root: Path, refs: list[str], *, by: str) -> dict:
 
 def take_back(root: Path, refs: list[str], *, by: str) -> dict:
     """ORCH-4002: Undo of a put (the "put by themselves today - Undo" strip, the Undo after Put on): items
-    put on a ticket go back to waiting in the Inbox while their Inbox copy is still there (7 days). The note
-    on the ticket stays (its history is never rewritten); one line on the ticket says they went back. A
-    guess taken back counts as a proposal not accepted."""
+    put on a ticket go back to waiting in the Inbox while their Inbox copy is still there (7 days). They leave
+    the ticket's list of items, so a helper no longer reads them as part of it; one history line on the ticket
+    says they went back. A guess taken back counts as a proposal not accepted."""
     if not str(by).startswith("human:"):
         raise Refused("Only a person takes items back into the Inbox.")
     rows = _rows(root)

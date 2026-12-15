@@ -9,7 +9,7 @@
 // Settings › Inbox (inboxSettingsPanel, drawn by pages/settings.js): one switch and level per source (op inbox.sort).
 const INBOX_VIEWS = [['waiting', 'Waiting'], ['mine', 'Put by themselves'], ['bin', 'Bin']];
 const INBOX_DROP_MAX = 20 * 1024 * 1024;  // one dropped file; the server allows 25 MB (sent as base64)
-const inboxUi = {view:'waiting', data:new Map(), loading:new Set(), failed:new Set(), q:'', picked:new Set(), busy:new Set(), seen:-1, dragging:false};
+const inboxUi = {view:'waiting', data:new Map(), loading:new Set(), failed:new Set(), q:'', picked:new Set(), busy:new Set(), seen:-1, dragging:false, again:new Set()};
 const INBOX_ITEM = /^m_[a-z0-9]{16}$/, INBOX_GROUP = /^b_[a-z0-9]{6,32}$/;
 
 const inboxArr = v => Array.isArray(v) ? v : [];
@@ -17,7 +17,10 @@ const inboxArr = v => Array.isArray(v) ? v : [];
 const inboxServerView = view => view === 'mine' ? 'put' : view;
 async function inboxLoad(view, force = false) {
   const v = inboxServerView(view);
-  if (inboxUi.loading.has(v) || (!force && inboxUi.data.has(v))) return;
+  // one read at a time per view; a forced read asked during one runs after it (an action's result is never lost),
+  // and a view that failed waits for Try again instead of asking again on every draw
+  if (inboxUi.loading.has(v)) { if (force) inboxUi.again.add(v); return; }
+  if (!force && (inboxUi.data.has(v) || inboxUi.failed.has(v))) return;
   inboxUi.loading.add(v);
   try {
     const res = await fetch('/api/inbox?view=' + encodeURIComponent(v), {cache:'no-store'});
@@ -26,6 +29,7 @@ async function inboxLoad(view, force = false) {
     inboxUi.failed.delete(v);
   } catch (_) { inboxUi.failed.add(v); }
   finally { inboxUi.loading.delete(v); }
+  if (inboxUi.again.delete(v)) { inboxLoad(view, true); return; }
   if (route().kind === 'inbox' || (route().kind === 'settings' && settingsTab === 'inbox')) render();
 }
 function inboxReload() { for (const v of [...inboxUi.data.keys()]) inboxLoad(v, true); }
@@ -175,9 +179,11 @@ function inboxStrip(counts) {
     h('a', {className:'inbox-strip-end', href:'#settings/inbox', 'data-key':'inbox-strip-settings'}, 'Settings › Inbox'));
 }
 // today's items put by themselves (the strip's Undo takes them all back)
+// what the strip's Undo takes back: every guess put today (this computer's day), whatever the search box says
 function inboxPutToday() {
-  const day = new Date().toISOString().slice(0, 10);
-  return inboxGroups('mine').flatMap(g => g.items).filter(it => String(it.at || '').slice(0, 10) === day).map(it => it.id);
+  const day = new Date().toDateString();
+  const groups = inboxArr(inboxUi.data.get('put')?.groups);
+  return groups.flatMap(g => inboxArr(g.items)).filter(it => it.reason === 'guess' && it.at && new Date(it.at).toDateString() === day).map(it => it.id);
 }
 
 function inboxCard(g, view) {
@@ -192,6 +198,7 @@ function inboxCard(g, view) {
     h('div', {className:'drop-tiles', role:'group', 'aria-label':'Items'}, g.items.map(it => inboxTile(g, it, view))),
     view === 'waiting' ? inboxDecide(g, inboxTargets(g), busy, false) : view === 'mine' ? inboxPutLine(g, busy) : inboxBinLine(g, busy));
 }
+// the tile picks (a button of its own); Open sits beside it, never inside it
 function inboxTile(g, it, view) {
   const f = inboxArr(it.files)[0], on = inboxUi.picked.has(it.id), name = inboxItemName(it);
   let media;
@@ -200,12 +207,14 @@ function inboxTile(g, it, view) {
   else media = h('span', {className:'drop-tile-media drop-tile-file'}, iconEl(inboxKind(it) === 'voice' ? 'mic' : 'file'));
   const warn = it.secret ? 'A secret in it is hidden' : it.leaves_soon ? 'Leaves the Inbox tomorrow' : '';
   const pickable = view === 'waiting';
-  return h('div', {className:'drop-tile', role:pickable ? 'button' : null, tabindex:pickable ? '0' : null, 'aria-pressed':pickable ? String(on) : null,
-    'aria-label':pickable ? (on ? 'Selected: ' : 'Select ') + name : null, 'data-inbox-act':pickable ? 'pick' : null, 'data-item':it.id, 'data-key':'tile-' + it.id},
-    media,
-    h('button', {type:'button', className:'btn icon sm drop-tile-open', 'aria-label':'Open ' + name, 'data-inbox-act':'open', 'data-item':it.id, 'data-drop':g.batch, 'data-key':'open-' + it.id}, iconEl('expand')),
+  const body = [media,
     h('span', {className:'drop-tile-foot'}, h('strong', {}, name), h('small', {}, inboxItemMeta(it)), warn ? h('small', {className:'drop-warn'}, warn) : null),
-    pickable ? h('span', {className:'drop-tile-check', 'aria-hidden':'true'}, iconEl('check')) : null);
+    pickable ? h('span', {className:'drop-tile-check', 'aria-hidden':'true'}, iconEl('check')) : null];
+  return h('div', {className:'drop-tile-wrap', 'data-key':'tile-' + it.id},
+    pickable
+      ? h('button', {type:'button', className:'drop-tile', 'aria-pressed':String(on), 'aria-label':(on ? 'Selected: ' : 'Select ') + name, 'data-inbox-act':'pick', 'data-item':it.id}, ...body)
+      : h('div', {className:'drop-tile', 'data-item':it.id}, ...body),
+    h('button', {type:'button', className:'btn icon sm drop-tile-open', 'aria-label':'Open ' + name, 'data-inbox-act':'open', 'data-item':it.id, 'data-drop':g.batch, 'data-key':'open-' + it.id}, iconEl('expand')));
 }
 // the proposal line and the buttons, for a whole drop (or the picked part of it), or for one item (the item window)
 function inboxDecide(g, items, busy, one) {
@@ -260,7 +269,10 @@ function inboxBar() {
   if (inboxUi.view !== 'waiting' || !inboxUi.picked.size || !window.UI?.bulkBar) return null;
   const items = inboxGroups('waiting').flatMap(g => g.items).filter(it => inboxUi.picked.has(it.id));
   if (!items.length) return null;
-  const ids = items.map(it => it.id).join(' '), p = inboxProposal(items), n = items.length;
+  // picks from drops that propose different tickets get no main ticket: one guess must not carry the others along
+  const byDrop = inboxGroups('waiting').map(g => g.items.filter(it => inboxUi.picked.has(it.id))).filter(l => l.length);
+  const aims = new Set(byDrop.map(l => { const q = inboxProposal(l); return q.kind === 'ticket' ? q.id : q.kind; }));
+  const ids = items.map(it => it.id).join(' '), p = aims.size > 1 ? {kind:'mixed'} : inboxProposal(items), n = items.length;
   const actions = [
     p.kind === 'ticket' ? h('button', {type:'button', className:'btn primary sm', 'data-inbox-act':'put', 'data-items':ids, 'data-ticket':p.id, 'data-label':p.key, 'data-key':'bar-put'}, 'Put ' + n + ' on ' + p.key) : null,
     h('button', {type:'button', className:'btn ' + (p.kind === 'ticket' ? 'outline bar-wide' : 'primary') + ' sm', 'data-inbox-act':'other', 'data-items':ids, 'data-key':'bar-other'}, p.kind === 'ticket' ? 'Other ticket' : 'Put on…'),
@@ -278,7 +290,7 @@ function inboxBar() {
 
 // ---- clicks
 const inboxIds = node => String(node?.dataset?.items || '').split(' ').filter(x => INBOX_ITEM.test(x));
-const inboxBatchOf = id => inboxArr(inboxUi.data.get('waiting')?.groups).find(g => inboxArr(g.items).some(it => it.id === id))?.batch;
+const inboxBatchOf = id => [...inboxUi.data.values()].flatMap(d => inboxArr(d?.groups)).find(g => inboxArr(g.items).some(it => it.id === id))?.batch;
 async function inboxDo(op, args, ids, said, undo) {
   const batches = new Set(ids.map(inboxBatchOf).filter(Boolean));
   for (const b of batches) inboxUi.busy.add(b);
@@ -292,7 +304,9 @@ async function inboxDo(op, args, ids, said, undo) {
   return true;
 }
 const inboxPut = (ids, ticket, label) => inboxDo('inbox.put', {items:ids, ticket}, ids, (ids.length > 1 ? ids.length + ' items put on ' : 'Put on ') + (label || 'the ticket'), () => inboxDo('inbox.back', {items:ids}, ids, 'Back in the Inbox'));
-const inboxNew = ids => inboxDo('inbox.new', {items:ids}, ids, 'Made a new ticket from ' + (ids.length > 1 ? ids.length + ' items' : 'it'), () => inboxDo('inbox.back', {items:ids}, ids, 'Back in the Inbox'));
+// the new ticket stays when its items go back, so the toast offers "Take back", not "Undo"
+const inboxNew = ids => inboxDo('inbox.new', {items:ids}, ids, 'Made a new ticket from ' + (ids.length > 1 ? ids.length + ' items' : 'it'),
+  Object.assign(() => inboxDo('inbox.back', {items:ids}, ids, 'Back in the Inbox. The new ticket stays.'), {label:'Take back'}));
 const inboxDelete = ids => inboxDo('inbox.delete', {items:ids}, ids, (ids.length > 1 ? ids.length + ' items' : 'It') + ' moved to the bin for 7 days', () => inboxDo('inbox.restore', {items:ids}, ids, 'Back in the Inbox'));
 // Other ticket / Put on…: the open tickets, the proposed ones first (pages/chat.js chatPickTickets)
 function inboxPick(ids) {
@@ -363,9 +377,6 @@ document.addEventListener('click', e => {
   if (a === 'back') { inboxDo('inbox.back', {items:ids}, ids, 'Back in the Inbox, waiting'); return; }
   if (a === 'undo-today') { const t = inboxPutToday(); if (t.length) inboxDo('inbox.back', {items:t}, t, t.length + ' back in the Inbox'); return; }
   if (a === 'sort') { inboxSortSet(c); return; }
-});
-document.addEventListener('keydown', e => {
-  if ((e.key === ' ' || e.key === 'Enter') && e.target?.matches?.('.drop-tile[data-inbox-act=pick]')) { e.preventDefault(); e.target.click(); }
 });
 document.addEventListener('input', e => {
   if (!e.target?.matches?.('[data-inbox-search]')) return;

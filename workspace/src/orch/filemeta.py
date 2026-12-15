@@ -11,6 +11,7 @@ place is two numbers (latitude, longitude): orch never asks an outside service f
 from __future__ import annotations
 
 import json
+import os
 import re
 import struct
 from pathlib import Path
@@ -175,9 +176,12 @@ def cached(folder: Path, name: str, size: int) -> dict:
     p = folder / name
     meta = of_file(p) if p.is_file() and not p.is_symlink() else {}
     have[name] = {"size": size, "meta": meta}
+    # whole or not at all: two lists at once never leave half a file (a stored name never starts with a dot)
     try:
         if not cache.is_symlink():
-            cache.write_text(json.dumps(have), encoding="utf-8")
+            tmp = folder / f".meta.{os.getpid()}.tmp"
+            tmp.write_text(json.dumps(have), encoding="utf-8")
+            os.replace(tmp, cache)
     except OSError:
         pass
     return meta
