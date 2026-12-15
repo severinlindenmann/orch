@@ -2629,6 +2629,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 /* Device page (ORCH-1197): the page the relay serves to a browser signed in like a phone. Body class .device-app;
    sign-in screen (.b-signin) before sign-in, two panes (.b-list | .b-thread) after; on a phone one pane at a time (data-pane). */
 .device-app [hidden]{display:none!important}
+.device-app .toasts{top:max(16px,env(safe-area-inset-top));bottom:auto;left:50%;right:auto;transform:translateX(-50%);width:min(400px,calc(100vw - 32px))}
 .device-app .x-me{color:var(--info);background:var(--info-soft)}
 .device-app .msgs .msg{display:grid;gap:var(--s2);justify-self:start;max-width:min(60ch,88%)}
 .device-app .msgs .msg.me{justify-self:end}
