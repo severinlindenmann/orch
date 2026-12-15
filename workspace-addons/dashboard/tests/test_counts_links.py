@@ -42,3 +42,20 @@ def test_a_result_with_no_pull_request_in_the_queue_still_counts(ws, monkeypatch
     monkeypatch.setattr(mergequeue.Queue, "waiting", property(lambda self: set()))
     got = data.load_counts([data.slim_row(t)], {}, ws)
     assert got["needs_you"]["queue"] == [] and got["needs_you"]["count"] == 1
+
+
+def test_counts_carry_the_places_the_limit_counts(monkeypatch, tmp_path):
+    # ORCH-4161: Live's "n of max" reads counts.places, the very count the helper limit is checked against
+    from orch import runs_live
+
+    from orch_dashboard.data import load_counts, load_places
+
+    monkeypatch.setattr(runs_live, "places", lambda root: {"held": 3, "max": 4})
+    assert load_counts([], {}, tmp_path)["places"] == {"held": 3, "max": 4}
+    assert "places" not in load_counts([], {})
+
+    def broken(root):
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(runs_live, "places", broken)
+    assert load_places(tmp_path) is None
