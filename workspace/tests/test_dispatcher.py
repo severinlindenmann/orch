@@ -132,7 +132,7 @@ def test_cap_and_active_account_only_ahead_of_a_96_pace_falls(proj, calm):
     assert dispatcher.target(proj, NOW)["target"] == round(4 * (13 + 59) / (2 * want))
 
 
-def test_budget_cap_setting_bounds_and_who_raises(proj):
+def test_budget_cap_setting_default_and_bounds(proj):
     assert config.budget_cap_percent(proj) == 100
     with pytest.raises(Refused):
         config.set_budget_cap_percent(proj, "49")

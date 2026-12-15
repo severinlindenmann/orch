@@ -6,7 +6,9 @@ Off until the owner turns it on (`orch config set workflow.dispatcher on`). Each
    is exactly on pace. The pace is the budget left divided by the share of the week left, over the
    subscription helpers use now (the row marked active; every row an add-on reports when none is marked),
    aiming at `workflow.budget_cap_percent` (default 100 %) at each reset (ORCH-4211): behind pace (budget to spare) the target
-   rises, at most to 2 H; ahead of pace it falls; a used-up week or 5-hour window makes it 0. Unknown
+   rises, at most to 2 H; ahead of pace it falls; the active account's week used up to the cap makes it 0,
+   and so do every account's 5-hour window full or every account at a limit (helpers may switch to any
+   account, so these look at all rows at their own caps). Unknown
    budget: H. Never more than the helper limit (`workspace.live_max`), orch's own limit for the helpers it
    starts by itself (`workspace.auto_max`, default 2: ORCH-2502) or 10.
 2. Holds every new start while automation is paused, a usage-limit stop is noted, the computer is busy
