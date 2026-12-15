@@ -240,7 +240,11 @@ fn start_page(
     error: Option<&str>,
     status: StatusCode,
 ) -> Response {
-    let ws = store::ws_name(c, &f.workspace).unwrap_or_else(|| "your workspace".into());
+    let ws = if f.workspace == crate::webapp::APP_FLOW {
+        "the orch web app".to_string()
+    } else {
+        store::ws_name(c, &f.workspace).unwrap_or_else(|| "your workspace".into())
+    };
     let err = error.map_or(String::new(), |e| {
         format!(
             "<p class=\"door-error\" id=\"si-err\" role=\"alert\">{}</p>",
