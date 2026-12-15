@@ -433,4 +433,6 @@ table.sheet .rownum{color:var(--text-faint);width:45px}
 .pf-meta{overflow:hidden;text-overflow:ellipsis}
 .pf .pf-btn.pf-info-btn{display:inline-flex}
 .pf.info-open .pf-info-btn{background:var(--surface-2)}
+.pf:not(.info-open) .pf-viewer>.viewer-bar .bar-text{display:none}
 }
+@media(max-width:380px){.pf-word{display:none}.pf-logo{padding-right:6px}}

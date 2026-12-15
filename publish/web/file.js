@@ -675,6 +675,7 @@ if (typeof document !== "undefined") {
       info.id = "file-info";
       info.setAttribute("aria-label", "File info");
       info.setAttribute("aria-expanded", "false");
+      info.setAttribute("aria-controls", "pf-detail");
       info.addEventListener("click", function () {
         const on = page.classList.toggle("info-open");
         info.setAttribute("aria-expanded", String(on));
@@ -684,6 +685,7 @@ if (typeof document !== "undefined") {
       page.appendChild(head);
       // phones, with File info open: the whole name, size and expiry (the header line cuts them short)
       const detail = el("div", "pf-detail");
+      detail.id = "pf-detail";
       detail.append(el("strong", "", name), el("span", "", [size(r.content.length), expiryLabel(expires)].filter(Boolean).join(" · ")));
       page.appendChild(detail);
 
