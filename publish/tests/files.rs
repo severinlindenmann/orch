@@ -716,6 +716,18 @@ async fn frame_on_its_own_address_has_its_own_origin_and_nothing_else() {
         f.headers["clear-site-data"],
         "\"cache\", \"cookies\", \"storage\""
     );
+    // a frame address on the public address's domain never clears that domain's cookies
+    let t2 = setup_with(|c| c.frame_url = Some("https://view.publish.test".into()));
+    let f2 = call(
+        &t2.public,
+        "GET",
+        "/_/frame.html",
+        &[("host", "view.publish.test")],
+        vec![],
+    )
+    .await;
+    assert_eq!(f2.status, 200);
+    assert_eq!(f2.headers["clear-site-data"], "\"cache\", \"storage\"");
     assert_eq!(f.headers["cache-control"], "no-store");
     // a port and a trailing dot in Host are the same name
     let p = call(
@@ -748,8 +760,8 @@ async fn frame_address_answers_nothing_but_the_frame_page() {
         let r = call(&t.public, "GET", path, &h, vec![]).await;
         assert_eq!(r.status, 404, "{path} answered on the frame address");
     }
-    // other names on the frame's domain answer nothing at all
-    for host in ["frames.test", "x.view.frames.test", "app.frames.test"] {
+    // names below the frame address answer nothing at all
+    for host in ["x.view.frames.test", "a.b.view.frames.test"] {
         for path in ["/", "/_/frame.html", "/f/abc"] {
             let r = call(&t.public, "GET", path, &[("host", host)], vec![]).await;
             assert_eq!(r.status, 404, "{host}{path} answered");

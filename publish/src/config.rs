@@ -69,7 +69,7 @@ pub struct Config {
     /// A refused ORCH_PUBLISH_S3_* setting: `validate` stops the start with it (fail closed).
     pub s3_error: Option<String>,
     /// The origin the safe preview frame of HTML pages runs on (ORCH_PUBLISH_FRAME_URL, ORCH-4147), e.g.
-    /// `https://view.example.net`: on another site than the public URL, so the frame may have an origin of its own
+    /// `https://view.example.net`: another host name than the public URL, so the frame may have an origin of its own
     /// (embedded YouTube and Vimeo players need one) and still cannot reach the file page or its key. None: the
     /// frame stays on the public URL with an opaque origin (embedded video players stay blank).
     pub frame_url: Option<String>,
@@ -353,16 +353,13 @@ impl Config {
             return Err(e.clone());
         }
         if let Some(f) = self.frame_host() {
-            let taken = self
-                .app_hosts
-                .iter()
-                .any(|a| site_of(&a.host) == site_of(&f))
+            let taken = self.app_hosts.iter().any(|a| a.host == f)
                 || self
                     .private_url
                     .as_deref()
-                    .is_some_and(|u| site_of(&url_host(u)) == site_of(&f));
+                    .is_some_and(|u| url_host(u) == f);
             if taken {
-                return Err(format!("ORCH_PUBLISH_FRAME_URL: '{f}' is on the same site as an app host name or the private address; give the preview frame a domain of its own."));
+                return Err(format!("ORCH_PUBLISH_FRAME_URL: '{f}' is already an app host name or the private address; give the preview frame a name of its own."));
             }
         }
         if self.private_listen.is_some() != self.private_url.is_some() {
@@ -407,16 +404,19 @@ impl Config {
         let (h, _) = split_authority(host_header, 443);
         h.trim_end_matches('.') == f
     }
-    /// True when a Host header is on the preview frame's domain but is not the frame address itself: such a name
-    /// answers nothing (a page in the frame can set cookies for its whole domain; ORCH-4147).
+    /// True when a Host header names something below the frame address (`x.view.example.com`): such a name
+    /// answers nothing, so nothing of publish answers next to the frame (ORCH-4147).
     pub fn is_near_frame_host(&self, host_header: &str) -> bool {
         let Some(f) = self.frame_host() else {
             return false;
         };
         let (h, _) = split_authority(host_header, 443);
-        let h = h.trim_end_matches('.');
-        let site = site_of(&f);
-        h != f && (h == site || h.ends_with(&format!(".{site}")))
+        h.trim_end_matches('.').ends_with(&format!(".{f}"))
+    }
+    /// True when the frame address is on the same domain as the public address (a sub-domain of it, ORCH-4147).
+    pub fn frame_shares_domain(&self) -> bool {
+        self.frame_host()
+            .is_some_and(|f| site_of(&f) == site_of(&self.public_host()))
     }
     /// Origin of the public URL (`https://publish.example.com`, no path, no default port).
     pub fn public_origin(&self) -> String {
@@ -512,7 +512,7 @@ pub fn origin_of(url: &str) -> String {
 }
 
 /// The site of a host name as a browser groups it, simplified to its last two labels (`a.b.example.com` ->
-/// `example.com`). Under a two-part public suffix (`x.co.uk`) this is too wide, which only refuses more (closed).
+/// `example.com`). Under a two-part public suffix (`x.co.uk`) this is too wide: it then says "same site" more often.
 pub fn site_of(host: &str) -> String {
     let h = host.trim_end_matches('.').to_ascii_lowercase();
     let labels: Vec<&str> = h.split('.').collect();
@@ -523,8 +523,10 @@ pub fn site_of(host: &str) -> String {
 }
 
 /// `ORCH_PUBLISH_FRAME_URL` (ORCH-4147): the preview frame's own address, as its origin. Empty: none. It must be
-/// a bare https address (http only when the public URL is http too, for a test server) on ANOTHER site than the
-/// public URL: a sub-domain of the same site shares its cookies and its browser process with the file page.
+/// a bare https address (http only when the public URL is http too, for a test server) with another host name
+/// than the public URL. Another domain is safer; a sub-domain of the same domain works too (owner, 15 Dec: no new
+/// domain): the frame then shares the browser process and same-site cookies with that domain, but it still cannot
+/// read the file page, its key or its storage (another origin).
 pub fn parse_frame_url(spec: &str, public_url: &str) -> Result<Option<String>, String> {
     let u = spec.trim();
     if u.is_empty() {
@@ -532,7 +534,7 @@ pub fn parse_frame_url(spec: &str, public_url: &str) -> Result<Option<String>, S
     }
     let bad = |why: &str| {
         Err(format!(
-            "ORCH_PUBLISH_FRAME_URL '{u}' {why} (form: https://view.example.net, on another domain than the public address)."
+            "ORCH_PUBLISH_FRAME_URL '{u}' {why} (form: https://view.example.net, a host name other than the public address)."
         ))
     };
     let Some((scheme, rest)) = u.split_once("://") else {
@@ -560,10 +562,8 @@ pub fn parse_frame_url(spec: &str, public_url: &str) -> Result<Option<String>, S
     if !name_ok {
         return bad("needs a host name (letters, digits, dots and hyphens; not an IP address)");
     }
-    if site_of(&host) == site_of(&url_host(public_url)) {
-        return bad(
-            "is on the same domain as the public address; a sub-domain is not separate enough",
-        );
+    if host == url_host(public_url) {
+        return bad("is the public address itself; the frame needs a host name of its own");
     }
     Ok(Some(origin_of(&format!("{scheme}://{auth}"))))
 }

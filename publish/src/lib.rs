@@ -237,8 +237,7 @@ async fn app_host_route(
             None => web::not_found().await,
         };
     }
-    // any other name on the frame's domain (also a workspace's own domain set before the frame address) answers
-    // nothing: a page in the frame could set cookies for it
+    // a name below the frame address (also a workspace's own domain set before the frame address) answers nothing
     if st.cfg.is_near_frame_host(host) {
         return apps::not_here();
     }

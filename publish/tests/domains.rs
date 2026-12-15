@@ -495,10 +495,9 @@ async fn names_of_the_server_and_addresses_are_refused() {
         "a.b.corp.test",
         "operator.example.test", // a name the operator gave to an app
         "view.frames.test",      // the preview frame's address (ORCH-4147)
-        "frames.test",           // and its whole domain
-        "other.frames.test",
-        "203.0.113.10", // an address
-        "localhost",    // one label
+        "x.view.frames.test",    // and below it
+        "203.0.113.10",          // an address
+        "localhost",             // one label
         "https://travel.example.test",
         "travel.example.test/path",
         "travel.example.test:8443",

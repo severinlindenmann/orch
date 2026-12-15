@@ -101,7 +101,7 @@ pub async fn frame_js() -> impl IntoResponse {
 }
 
 /// CSP of the frame on its own address (ORCH-4147). Like `FRAME_CSP`, but the sandbox adds allow-same-origin: the
-/// frame's origin is the frame address, another site than the file page, so embedded players get a real origin
+/// frame's origin is the frame address, another origin than the file page, so embedded players get a real origin
 /// while page code still cannot reach the file page, its #k= key, its cookies or storage. No 'self' in script-src
 /// (the frame script is inline; the address serves no script a page could register as a service worker), and
 /// only the public origin may frame it.
@@ -131,10 +131,15 @@ pub fn frame_host(st: &State, req: &axum::extract::Request) -> Option<Response> 
         &frame_host_csp(&origin),
         "strict-origin-when-cross-origin",
     );
-    r.headers_mut().insert(
-        "clear-site-data",
-        HeaderValue::from_static("\"cache\", \"cookies\", \"storage\""),
-    );
+    // "cookies" clears the cookies of the frame's whole domain: only when that domain is the frame's alone, never
+    // when the frame is a sub-domain of the public address's domain (it would clear the cookies of every sibling name)
+    let clear = if st.cfg.frame_shares_domain() {
+        "\"cache\", \"storage\""
+    } else {
+        "\"cache\", \"cookies\", \"storage\""
+    };
+    r.headers_mut()
+        .insert("clear-site-data", HeaderValue::from_static(clear));
     Some(r)
 }
 

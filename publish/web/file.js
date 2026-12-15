@@ -428,7 +428,7 @@ if (typeof document !== "undefined") {
     // HTML and folder pages run in a sandboxed frame (opaque origin: no access to this page, the #k= key,
     // cookies or storage). It gets the decrypted files by postMessage; see web/frame.js. Popups (outside links open
     // in a new tab), downloads and alert() are allowed; top navigation and forms never (ORCH-4145).
-    // With a frame address of its own (meta orch-frame, ORCH-4147) the frame runs on another site and gets its own
+    // With a frame address of its own (meta orch-frame, ORCH-4147) the frame runs on another origin and gets its own
     // origin (allow-same-origin), so embedded YouTube and Vimeo players play; the files go to that origin only.
     const FRAME_ORIGIN = (function () {
       const m = document.querySelector('meta[name="orch-frame"]');

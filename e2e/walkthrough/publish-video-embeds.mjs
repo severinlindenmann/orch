@@ -23,7 +23,7 @@ const ADMIN = 'video-admin-' + Math.random().toString(36).slice(2);
 const port = 18000 + Math.floor(Math.random() * 900);
 const aport = port + 50;
 const pub = `http://publish.localhost:${port}`;
-const frameUrl = `http://view.frames.localhost:${port}`;
+const frameUrl = `http://view.publish.localhost:${port}`; // a name below the public one, as on a sub-domain
 const fails = [];
 const check = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) fails.push(what); };
 

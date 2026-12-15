@@ -244,22 +244,28 @@ strangers a separate apps domain on the Public Suffix List is the later fix.
 
 ## Frame address for HTML pages (embedded videos)
 Shared HTML pages run in a safe frame. On the public address that frame has no origin of its own, so embedded
-YouTube and Vimeo players stay blank (ORCH-4147). With a frame address on ANOTHER domain they play
+YouTube and Vimeo players stay blank (ORCH-4147). With a frame address of its own they play
 (in `/etc/orch-publish/env`):
 
-    ORCH_PUBLISH_FRAME_URL=https://view.example.net
+    ORCH_PUBLISH_FRAME_URL=https://publish-view.example.com
 
 It must be a bare https address (http only when the public address is http too, for a test server), not an IP
-address, and on another domain than the public address, its private-network name and every app host name: a
-sub-domain of the same domain shares cookies and the browser process with the file page and is refused at start.
-The frame address's whole domain is kept from workspaces' own domains, and every other name on that domain answers
-nothing (a page in the frame can set cookies for the whole domain): use a domain for the frame only. Caddy gets one block
+address, and a host name other than the public address, its private-network name and every app host name (else the
+server does not start). The frame address and every name below it are kept from workspaces' own domains, and names
+below it answer nothing.
+
+A sub-domain of the public address's domain (as above) is the simple choice (owner, 15 Dec: no new domain). It is
+less separate than a domain of its own: the frame shares the browser process with the file page, requests from it to
+that domain carry the domain's same-site cookies, and a page in it can set cookies for the whole domain. It still
+cannot read the file page, its key, its cookies or its storage (another origin). For the strongest separation use a
+domain kept only for the frame (`https://view.example.net`). Caddy gets one block
 for it (see `deploy/publish.caddy`), and the DNS name points at the server. Unset: the frame stays on the public
 address as before. The private-network listener never uses it.
 
 On the frame address the server answers only `GET /_/frame.html` (the frame script inline); every other path, and a
-service worker's fetch of its script, is a 404. Each load sends `Clear-Site-Data: "cache", "cookies", "storage"`, so a
-shared page finds nothing another one left there. Only pages that embed something (an `iframe` in their HTML or
+service worker's fetch of its script, is a 404. Each load sends `Clear-Site-Data: "cache", "storage"` (plus `"cookies"` only when the
+frame has a domain of its own: that part clears the whole domain's cookies), so a shared page finds no storage another
+one left there; on a sub-domain, cookies a page sets stay until they expire. Only pages that embed something (an `iframe` in their HTML or
 script) use the frame address; all others stay in the opaque frame. Two embedding pages open at the same moment
 (or one in Safari, which does not clear) could still see each other's storage; a fresh name per view (wildcard
 name) would close that. Limits: age-restricted or sign-in videos, Vimeo videos with a password (needs a form) and Vimeo
@@ -521,7 +527,7 @@ How HTML stays safe (for security review):
 - With a frame address (`ORCH_PUBLISH_FRAME_URL`, see "Frame address for HTML pages") a page that embeds something
   (`iframe` in one of its HTML or script files) loads
   `<frame address>/_/frame.html` and gets `allow-same-origin` in addition: its origin is the frame address, another
-  site than the file page, so it still cannot read the file page, its key, cookies or storage, but embedded players
+  origin than the file page, so it still cannot read the file page, its key, cookies or storage, but embedded players
   get a real origin. The file page reads the address from `<meta name="orch-frame">`, adds it to its `frame-src`,
   takes one "ready" only from that window and origin and posts the files only to that origin; the frame takes the
   files only from the public origin, once, and drops its listener before the page's own code runs. The iframe hands

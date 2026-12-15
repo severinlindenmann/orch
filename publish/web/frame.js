@@ -1,6 +1,6 @@
 // /_/frame.html: runs inside <iframe sandbox="allow-scripts"> on the file page (opaque origin, so it cannot
 // reach the parent page, its #k= key, cookies or storage). When the server has a frame address of its own
-// (ORCH_PUBLISH_FRAME_URL, ORCH-4147) it runs there instead, inline, with allow-same-origin: another site than the
+// (ORCH_PUBLISH_FRAME_URL, ORCH-4147) it runs there instead, inline, with allow-same-origin: another origin than the
 // file page, so embedded video players get a real origin and the page still cannot reach the file page. The parent posts the decrypted files once:
 // {entry, files: [{path, type, bytes}]}. Relative URLs in the page, its CSS and fetch()/XHR calls are
 // served from those files via blob: URLs. Links to other .html files of the folder open them in place; links to
