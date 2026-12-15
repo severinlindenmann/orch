@@ -39,7 +39,7 @@ final class PerfWorkTests: XCTestCase {
 
     // MARK: fixture
 
-    private func wsId(_ i: Int) -> String { "ws_perfwork\(i)" }
+    private func wsId(_ i: Int) -> String { "ws_perfwork0\(i)" }
 
     /// Real text: some plain lines, some helper answers with a list, bold, code and a link (what the markdown parser sees).
     private func text(_ n: Int) -> String {
@@ -66,7 +66,7 @@ final class PerfWorkTests: XCTestCase {
     private func sealedQuestion(_ i: Int) throws -> Question {
         let ws = wsId(i % Self.workspaceCount)
         let body: [String: Any] = ["question_id": "q\(i)", "text": "Ship part \(i)?", "options": ["yes", "no"], "recommended": "yes"]
-        let d = MessageSigner.Draft(from: ws, to: "phones", type: "question", body: body, ticket: "t_pw\(i % Self.workspaceCount)_\(i % 5)")
+        let d = MessageSigner.Draft(from: ws, to: "phones", type: "question", body: body, ticket: "t_pwork\(i % Self.workspaceCount)x\(i % 5)")
         let e = try MessageSigner.envelope(d, key: keys[ws]!)
         let outer: [String: Any] = ["message": ["schema": "orch.msg/1", "id": d.id, "from": ws, "to": "phones", "type": "question",
                                                 "created_at": SignedCheck.iso(d.createdMs), "ticket": d.ticket!, "body": body,
@@ -75,7 +75,7 @@ final class PerfWorkTests: XCTestCase {
         return try JSONCoding.decoder.decode(Question.self, from: JSONSerialization.data(withJSONObject: outer))
     }
 
-    private var bigTicket: String { "t_pw0_big" }
+    private var bigTicket: String { "t_pworkbig0" }
 
     /// Six workspaces, each with its own key, all accepted on this phone; 600 messages with envelopes (300 in one ticket
     /// chat) and 20 such questions behind a stub relay that pages like the real one.
@@ -98,7 +98,7 @@ final class PerfWorkTests: XCTestCase {
                 msgs.append(try sealedMessage(n, workspace: 0, ticket: bigTicket, minutesAgo: total - n))
             } else {
                 let w = n % Self.workspaceCount
-                msgs.append(try sealedMessage(n, workspace: w, ticket: "t_pw\(w)_\(n % 5)", minutesAgo: total - n))
+                msgs.append(try sealedMessage(n, workspace: w, ticket: "t_pwork\(w)x\(n % 5)", minutesAgo: total - n))
             }
         }
         let qs = try (0..<Self.questionCount).map(sealedQuestion)
@@ -208,7 +208,7 @@ final class PerfWorkTests: XCTestCase {
         XCTAssertEqual(m.messages.count, Self.bigChat + Self.spread + 1)
 
         // A read mark in another chat.
-        try await work("d_read_mark") { m.markRead(.topic(workspace: wsId(1), ticket: "t_pw1_1")); _ = m.workspaceSummaries }
+        try await work("d_read_mark") { m.markRead(.topic(workspace: wsId(1), ticket: "t_pwork1x1")); _ = m.workspaceSummaries }
 
         // Opening the 300-message chat: the list is built and the visible bubbles drawn.
         let chat = ConversationID.topic(workspace: wsId(0), ticket: bigTicket)
@@ -227,7 +227,7 @@ final class PerfWorkTests: XCTestCase {
         box!.insert(try newMessage(2))
         try await work("g_new_message_chat_open") { await m.refresh(retry: false, quiet: true); try await settle() }
         try await work("h_read_mark_elsewhere_chat_open") {
-            m.markRead(.topic(workspace: wsId(2), ticket: "t_pw2_2")); try await settle()
+            m.markRead(.topic(workspace: wsId(2), ticket: "t_pwork2x2")); try await settle()
         }
         // Nothing changes at all: what one idle second with the chat open costs.
         try await work("i_idle_chat_open") { try await settle() }
