@@ -158,3 +158,29 @@ def test_negated_or_unrelated_words_are_no_promise_and_utf_8_is_no_ticket(proj, 
     tid = _ticket(proj, run, new_ticket)
     _built(proj, run, tid, "Built pick B. No follow-up ticket is needed. Files are saved as UTF-8 now.")
     assert _row(proj, tid).get("ready")
+
+
+def test_the_result_card_shows_each_picture_once_and_not_the_options(proj, run, new_ticket, facts):
+    """ORCH-3599 (validation r6): the result picture showed twice (its evidence with the title, then the same
+    file in artifacts/) and the two option pictures of the pick came along."""
+    assert run("config", "set", "workflow.reviewer", "on", "--by", "human:tester")[0] == 0
+    tid = new_ticket("Poster")
+    art = proj / ".orch" / "tickets" / tid / "artifacts"
+    art.mkdir(parents=True, exist_ok=True)
+    (art / "plakat-a.png").write_bytes(PNG)
+    (art / "plakat-b.png").write_bytes(PNG + b"b")
+    args = ["ask", tid, "Which poster?", "--choose", "Poster", "--then", "I build it."]
+    args += ["--option", f"A=Blue:{art / 'plakat-a.png'}", "--option", f"B=Red:{art / 'plakat-b.png'}"]
+    code, out, err = run(*args, "--json", "--by", "agent:x")
+    assert code == 0, out + err
+    review.decide(proj, tid, json.loads(out)["id"], "ok", "A", by=ME, via="dashboard", person=True)
+    assert run("check", "add", tid, "Build it", "--by", "agent:x")[0] == 0
+    (art / "plakat-blau-druck.png").write_bytes(PNG + b"druck")
+    (art / "notes.png").write_bytes(PNG + b"other")
+    code, out, err = run(
+        "check", "done", tid, "c1", "--file", str(art / "plakat-blau-druck.png"),
+        "--title", "Plakat blau in Druckgrösse", "--by", "agent:x",
+    )  # fmt: skip
+    assert code == 0, out + err
+    files = review.check_card(tickets.load(proj, tid), proj)["files"]
+    assert [f["name"] for f in files] == ["Plakat blau in Druckgrösse", "notes.png"]
