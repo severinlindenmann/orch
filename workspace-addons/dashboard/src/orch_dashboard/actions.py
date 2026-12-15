@@ -874,6 +874,8 @@ def _setting_set(a):
     """Settings > Limits, Safety rules, Finishing and review (ORCH-4150): `orch config set <key> -- <value>`."""
     _only(a, ("key", "value"))
     key, v = a.get("key"), a.get("value")
+    if not isinstance(key, str):
+        raise BadRequest("This setting cannot be changed here.")
     if key in SETTING_NUMBERS:
         lo, hi = SETTING_NUMBERS[key]
         if type(v) is not int or not lo <= v <= hi:

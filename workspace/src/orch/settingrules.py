@@ -13,6 +13,7 @@ Each setting has one rule, the words on the page in brackets:
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Callable
 from pathlib import Path
 
@@ -56,6 +57,24 @@ RULES: dict[str, tuple[str, str, str]] = {
 }
 
 
+# Settings whose `orch config set` branch already refused a helper before ORCH-4150, with its own words
+# (tests and docs quote them): guard leaves them to that branch. test_settingrules checks every rule holds.
+CHECKED_BEFORE = frozenset(
+    {
+        "workspace.protected_machines",
+        "workspace.ios_builds",
+        "github.accounts",
+        "workflow.prepare_daily_limit",
+        "workflow.prepare_on_save",
+        "workflow.dispatcher",
+        "workflow.dispatcher_helpers",
+        "workflow.reviewer_answers",
+        "workflow.reviewer_look",
+        "workflow.sort",
+    }
+)
+
+
 def _current(root: Path, key: str):
     """The value in force now (defaults included), as the reader of that setting sees it."""
     from orch import config, ghlimit, procs, report_tickets
@@ -95,21 +114,21 @@ def _number(text: str) -> float | None:
 
 
 def wider(root: Path, key: str, value: str) -> bool:
-    """Would this value let helpers do more than the value in force now? Only for `stricter` settings."""
+    """Would this value let helpers do more than the value in force now? Only for `stricter` settings.
+    Fails closed: only an explicit off word, or a plain number at most the value now, counts as not wider."""
     rule, _name, kind = RULES[key]
     if rule != STRICTER:
         return False
     v = str(value).strip().lower()
     if kind == "on":
-        return v not in ("off", "none", "false", "0", "") and not _current(root, key)
+        return v != "off" and not _current(root, key)
     old = _current(root, key)
-    if kind == "none-more":  # None = no limit, the widest
-        new = _number(v)
-        if new is None or new <= 0:
-            return old is not None
-        return old is not None and new > float(old)
     new = _number(v)
-    return new is not None and old is not None and new > float(old)
+    if kind == "none-more" and old is None:  # no limit now: any number is stricter
+        return new is None or new <= 0
+    if new is None or new < 0 or old is None or (kind == "none-more" and new == 0):
+        return True  # 0 is "no limit" for helpers at once, but "none at all" for a daily limit
+    return new > float(old)
 
 
 def is_person(who: str) -> bool:
@@ -118,7 +137,7 @@ def is_person(who: str) -> bool:
 
 def guard(root: Path, key: str, value: str, who: str) -> None:
     """Refuse a helper's change that its rule does not allow. A person is never refused here."""
-    if key not in RULES or is_person(who):
+    if key not in RULES or key in CHECKED_BEFORE or is_person(who):
         return
     rule, name, kind = RULES[key]
     if rule == PERSON:
@@ -126,8 +145,9 @@ def guard(root: Path, key: str, value: str, who: str) -> None:
     if rule == STRICTER and wider(root, key, value):
         verb = "turns on" if kind == "on" else "raises"
         raise Refused(
-            f"Only the owner {verb} {name}; making it stricter is fine. Ask with a card they apply in one "
-            f'click: orch ask <ticket> "Change {name}?" --run "orch config set {key} {value}"'
+            f"Only a person {verb} {name}; making it stricter is fine. Ask with a card they apply in one "
+            f'click: orch ask <ticket> "Change {name}?" --run '
+            + shlex.quote(f"orch config set {key} -- {shlex.quote(str(value))}")
         )
 
 

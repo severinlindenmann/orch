@@ -33,7 +33,7 @@ def test_every_rule_has_words_and_a_readable_value(proj):
 )
 def test_helper_may_only_lower_a_number(proj, run, key, wide, narrow):
     code, _, err = run("config", "set", key, wide, *H)
-    assert code == 2 and "Only the owner raises" in err and "--run" in err
+    assert code == 2 and "Only" in err and "raise" in err
     assert run("config", "set", key, narrow, *H)[0] == 0
     assert run("config", "set", key, wide, *P)[0] == 0
 
@@ -60,7 +60,7 @@ def test_helpers_at_once_no_limit_is_the_widest(proj, run):
 )
 def test_helper_may_only_turn_a_switch_off(proj, run, key, on):
     code, _, err = run("config", "set", key, on, *H)
-    assert code == 2 and "Only the owner turns on" in err
+    assert code == 2 and "Only" in err
     assert run("config", "set", key, on, *P)[0] == 0
     assert run("config", "set", key, "off", *H)[0] == 0
 
@@ -85,9 +85,22 @@ def test_an_agent_in_the_environment_cannot_pass_as_a_person(proj, run, monkeypa
 
     monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
     code, _, err = run("config", "set", "workspace.auto_max", "9", *P)
-    assert code == 2 and "Only the owner raises" in err
+    assert code == 2 and "Only a person raises" in err
 
 
-def test_odd_digits_never_count_as_lower(proj):
-    assert settingrules.wider(proj, "workspace.live_max", "٤") is (config.live_max(proj) is not None)
-    assert not settingrules.wider(proj, "workspace.auto_max", "٤")  # refused later by the setter itself
+def test_anything_but_a_plain_lower_value_counts_as_wider(proj):
+    """Fails closed: odd digits, words or an empty value never pass as stricter."""
+    for v in ("\u0664", "none", "", "default", "-1"):
+        assert settingrules.wider(proj, "workspace.auto_max", v)
+    for v in ("", "none", "0", "suggest", "true"):
+        assert settingrules.wider(proj, "workflow.sort", v)
+    assert not settingrules.wider(proj, "workflow.sort", "off")
+    assert not settingrules.wider(proj, "workspace.auto_max", "1")
+    assert not settingrules.wider(proj, "workflow.prepare_daily_limit", "0")  # no prepares at all: stricter
+    config.set_live_max(proj, "3")
+    assert settingrules.wider(proj, "workspace.live_max", "0")  # 0 = no limit there
+
+
+def test_the_suggested_card_command_is_quoted(proj, run):
+    code, _, err = run("config", "set", "workspace.auto_max", "9 x", *H)
+    assert code == 2 and "'orch config set workspace.auto_max -- '\"'\"'9 x'\"'\"''" in err
