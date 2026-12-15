@@ -201,7 +201,7 @@ function needsRows(){
  oldLinksRow(rows);
  return rows;
 }
-function oldLinksRow(rows){if(oldLinks.count&&!oldLinks.ended)rows.push([oldLinks.count+(oldLinks.count===1?' old browser link stops':' old browser links stop')+' on '+dayLabel(oldLinks.ends),'People sign in with their relay account instead',button('Stop all old browser links now',stopOldLinks,'outline sm'))]}
+function oldLinksRow(rows){if(oldLinks.count&&!oldLinks.ended)rows.push([oldLinks.count+(oldLinks.count===1?' old browser link stops':' old browser links stop')+' on '+dayLabel(oldLinks.ends),'People sign in with their relay account instead',button('Stop all old browser links now',stopOldLinks,'outline sm')])}
 function updateBanner(){const b=refreshDraft?refreshDraft.root.querySelector('#needs'):$('#needs');if(!b)return;const rows=needsRows();
  b.replaceChildren(el('div',{class:'card-h'},el('h2',{},'Needs you'),el('span',{class:'count'},String(rows.length))),...(rows.length?rows.map(([t,line,act])=>el('div',{class:'card-row needs-row'},el('div',{class:'grow'},el('h3',{},t),line?el('p',{class:'meta muted'},line):null),act)):[el('div',{class:'card-row'},el('p',{class:'meta muted'},'Nothing needs you.'))]))}
 function hasChange(w){const p=w.pending;if(!p)return false;const dd=p.description!==null&&p.description!==undefined&&p.description!==w.description,tt=p.tags&&JSON.stringify(p.tags)!==JSON.stringify(w.tags||[]);return !!(dd||tt)}
@@ -846,7 +846,7 @@ function phoneState(p){if(p.paired===false)return p.kind==='browser'?'Waiting fo
 function daysWord(n){return n===1?'1 day':n+' days'}
 function idleLine(x,gone){if(x.unlinked_at)return el('div',{class:'sub'},el('span',{class:'chip warning'},'Unlinked'),' No contact for a long time. Replace its access key to link it again.');if(x.days_left==null)return null;const t='Last contact '+(x.last_contact?ago(x.last_contact):'never')+' · '+gone+' in '+daysWord(x.days_left)+' without contact';return x.idle_warning?el('div',{class:'sub'},el('span',{class:'chip warning'},gone+' soon'),' '+t):sub(t)}
 // ORCH-3440 (phones A): a table the relay fills a page at a time, with filters, kind, search and pages; a row opens
-// the phone's panel. New code or link is the top button.
+// the phone's panel. New phone code is the top button (browsers sign in with an account, ORCH-4140).
 // ORCH-3747: Online, Offline and Not set up hold every phone once; Seen long ago is the part of Offline the relay
 // removes first. The relay counts the same way (state in admin.rs list_phones).
 const PHONE_FILTERS=[['','All'],['online','Online'],['offline','Offline'],['waiting','Not set up'],['away','Seen long ago']];
@@ -856,14 +856,14 @@ function reachText(ids){const k=(ids||[]).filter(id=>workspaces.some(w=>w.id===i
 function newPhoneSheet(){const reach=accessPicker([],false,'Can reach'),result=el('div',{class:'stack'});let d;
  const f=form(async f=>{const nm=f.elements.name.value.trim();if(!nm)throw new FieldError('Give it a name.','name');const ws=reach.value();if(!ws.length)throw new Error(workspaces.length?'Add at least one workspace it can reach.':'Add a workspace first. A phone or browser needs one to reach.');const kind='phone';const r=await api('/phones','POST',{name:nm,workspaces:ws,kind});f.hidden=true;result.replaceChildren(el('h3',{},kind==='browser'?'Send this link':'Scan with your phone'),sub(kind==='browser'?'Send it to the person. They open it in their browser and press Sign in. It works once, for 24 hours.':'Open the orch app and scan this code. It works once, for 24 hours.'),el('pre',{class:'copy-box'},r.link),el('div',{class:'actions'},button('Copy link',()=>copy(r.link),'primary'),button('Done',()=>route())));if(kind==='phone')try{result.prepend(qr(r.qr_svg))}catch(e){showError(null,e)}},
   sub('A browser needs no code: the person signs in with their relay account where the workspace has the Web app on.'),field('Name',chk(input('name','',{maxLength:100,placeholder:'e.g. My phone or Max laptop',autocomplete:'off'}),needs('Give it a name.'))),reach.node,submit('Show code'));
- d=sheet('New code or link',f,result);f.elements.name.focus()}
+ d=sheet('New phone code',f,result);f.elements.name.focus()}
 async function phones(v){
  const kind=el('select',{'aria-label':'Kind'},el('option',{value:''},'Phones and browsers'),el('option',{value:'phone'},'Phones'),el('option',{value:'browser'},'Browsers'));
  const lv=listView({label:'Phones and browsers',search:'phoneSearch',find:'Find by name or person',server:true,filters:PHONE_FILTERS,extras:[{param:'kind',node:kind}],noun:['phone or browser','phones and browsers'],
   cols:[['Name','title-cell'],['Belongs to'],['Can reach'],['Status']],id:p=>p.id,
   load:async(s,offset,limit)=>{const q=new URLSearchParams({limit,offset});if(s.q)q.set('q',s.q);if(s.f)q.set('state',s.f);if(s.kind)q.set('kind',s.kind);const r=await api('/phones?'+q);return {items:r.items||[],total:Number(r.total)||0,counts:{...(r.counts||{}),'':r.counts?.all}}},
   cells:p=>[el('span',{class:'row'},el('span',{class:'dot '+(p.paired===false?'idle':p.online?'live':'needs'),'aria-hidden':'true'}),el('strong',{},p.name),el('span',{class:'meta muted'},kindWord(p))),p.person_name||'Nobody yet',reachText(p.workspaces),p.idle_warning?el('span',{class:'chip warning'},'Removed soon'):phoneStatus(p)],
-  none:()=>empty('No phones or browsers yet','Connect a phone: it scans its code with the orch app. A browser signs in with the person’s relay account.',button('New code or link',()=>newPhoneSheet(),'primary'))});
+  none:()=>empty('No phones or browsers yet','Connect a phone: it scans its code with the orch app. A browser signs in with the person’s relay account.',button('New phone code',()=>newPhoneSheet(),'primary'))});
  const [,lim]=await Promise.all([lv.draw(),api('/idle-limits').catch(()=>null)]);if(v!==epoch)return;
  const limCard=lim?panel('When unused',el('div',{class:'form-body'},sub('A phone or browser with no contact for this long is removed and must be paired again; a workspace is unlinked and needs a new access key. A warning comes a few days before.'),form(async f=>{const n=k=>{const x=Number(f.elements[k].value);if(!Number.isInteger(x)||x<1||x>365)throw new FieldError('A whole number of days from 1 to 365.',k);return x};await api('/idle-limits','PUT',{phone_days:n('phone_days'),workspace_days:n('workspace_days')});toast('Saved');await route();focusMain()},field('Phones and browsers (days)',input('phone_days',String(lim.phone_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),field('Workspaces (days)',input('workspace_days',String(lim.workspace_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),el('div',{class:'actions'},submit('Save','outline'))))):null; // B2: the page's main action stays the one filled button
  const on=phoneList.filter(p=>p.online).length;
@@ -1152,7 +1152,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshVis
 setInterval(refreshVisible,60000);
 let lastRoute=null,loadingTimer;
 // The one main action of a page sits in the top bar (ORCH-3440): a link, or a panel that opens on the page.
-const TOP_ACTIONS={overview:['Add workspace','#add'],subscribers:['Add subscriber',()=>subscriberDialog()],people:['Add person',()=>addPersonSheet()],phones:['New code or link',()=>newPhoneSheet()],rules:['Add connection',()=>edgeSheet()],groups:['New group',()=>newGroupSheet()],partners:['Add partner',()=>addPartnerSheet()]};TOP_ACTIONS.workspaces=TOP_ACTIONS.overview; // ORCH-3501: Workspaces has Add workspace on top, like Overview
+const TOP_ACTIONS={overview:['Add workspace','#add'],subscribers:['Add subscriber',()=>subscriberDialog()],people:['Add person',()=>addPersonSheet()],phones:['New phone code',()=>newPhoneSheet()],rules:['Add connection',()=>edgeSheet()],groups:['New group',()=>newGroupSheet()],partners:['Add partner',()=>addPartnerSheet()]};TOP_ACTIONS.workspaces=TOP_ACTIONS.overview; // ORCH-3501: Workspaces has Add workspace on top, like Overview
 // B2 (ORCH-3776): one filled button per screen. When the page itself shows a filled button (an empty state's own
 // Add workspace / Add person / Add partner, or a form's main button), the top bar's copy steps aside. It waits for the
 // page to load, so it does not flash on and off.

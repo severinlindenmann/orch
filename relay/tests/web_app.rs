@@ -696,8 +696,29 @@ async fn an_always_answer_from_the_web_app_needs_a_fresh_code() {
         let plain = json!({"question_id": "q1", "text": "Lunch?", "options": ["Yes", "No"]});
         let perm = json!({"question_id": "q2", "text": "May it run tests?", "options": ["Allow once", "Always", "No"]});
         let scoped = json!({"question_id": "q3", "text": "Run it?", "options": ["Yes", "No"], "scope": "ticket"});
-        let check =
-            |q: &Value, a: &str| orch_relay::webapp::check_step_up_v1(&c, &dev, q, a).is_ok();
+        let check = |q: &Value, a: &str| {
+            orch_relay::webapp::check_step_up_v1(&c, &dev, q, a, &Value::Null).is_ok()
+        };
+        let swipe = |v: &str| {
+            orch_relay::webapp::check_step_up_v1(
+                &c,
+                &dev,
+                &plain,
+                "Use it",
+                &json!({"verdict": v, "digest": "d"}),
+            )
+            .is_ok()
+        };
+        assert!(!swipe("ok"), "an approving swipe needs it");
+        assert!(swipe("no") && swipe("talk"));
+        assert!(!check(&plain, "Yes, and merge it"), "a risky word anywhere");
+        assert!(
+            !check(&perm, "no, allow it"),
+            "only an exact refusal counts"
+        );
+        let review = json!({"question_id": "review-1", "text": "Check it", "options": ["accept", "changes"], "review": {}});
+        assert!(!check(&review, "accept"));
+        assert!(check(&review, "changes"));
         assert!(!check(&plain, "Always"));
         assert!(!check(&plain, "Merge"));
         assert!(check(&plain, "Yes"));
@@ -839,7 +860,7 @@ async fn old_browser_links_obey_the_switch_and_rights_and_stop_by_the_admins_but
         .await;
     assert_eq!(ol["count"], 1);
     assert_eq!(ol["ended"], false);
-    // no new browser links: New code or link refuses the browser kind, and an unused one cannot be paired
+    // no new browser links: New phone code refuses the browser kind, and an unused one cannot be paired
     let (s, _) = t
         .admin_json(
             "POST",

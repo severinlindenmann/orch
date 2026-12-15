@@ -770,7 +770,7 @@ async fn answer(
         // ORCH-4140: a web browser needs a fresh code to approve (Always, a permission, Merge)
         if crate::webapp::is_web(&c, &pid) {
             let (qb, _) = store::open_payload(&app.key, &q);
-            crate::webapp::check_step_up_v1(&c, &pid, &qb, text)?;
+            crate::webapp::check_step_up_v1(&c, &pid, &qb, text, &v["verdict"])?;
         }
         // The database lock makes check + insert one step: the first answer wins.
         let prev = c

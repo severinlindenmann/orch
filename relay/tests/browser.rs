@@ -244,8 +244,11 @@ async fn relay_serves_the_browser_page_with_strict_headers() {
             assert!(body.contains("src=\"/app/app.js\""));
         }
         if path == "/app/app.js" {
-            // The code is read from after `#` and sent only by the Sign in press (a POST).
-            assert!(body.contains("location.hash") && body.contains("/v1/phone/pair"));
+            // ORCH-4140: the sign-in is the relay account's (PKCE, finished by a same-origin POST); every write
+            // carries X-Orch-App and a proof of the browser's key, and the key never leaves the browser.
+            assert!(body.contains("/app/signin/start") && body.contains("/app/signin/finish"));
+            assert!(body.contains("X-Orch-App") && body.contains("X-Orch-Proof"));
+            assert!(!body.contains("/v1/phone/pair") && !body.contains("exportKey('pkcs8'"));
             assert!(body.contains("function icon") || body.contains("window.icon"));
         }
     }

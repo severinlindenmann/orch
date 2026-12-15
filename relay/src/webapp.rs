@@ -884,16 +884,21 @@ async fn finish(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<R
     let (person, pid, name, pname, sv) = {
         let c = app.db.lock().unwrap();
         // spent on the first try, whatever goes wrong after
-        let row: Option<(String, String, String, String, i64)> = c
+        let row: Option<(String, String, String, String, i64, String)> = c
         .query_row(
-            "DELETE FROM signin_codes WHERE hash=?1 RETURNING flow,workspace,person,challenge,expires_at",
+            "DELETE FROM signin_codes WHERE hash=?1 RETURNING flow,workspace,person,challenge,expires_at,amr",
             [token_hash(code)],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
         .optional()?;
-        let Some((flow, ws, person, challenge, exp)) = row else {
+        let Some((flow, ws, person, challenge, exp, amr)) = row else {
             return Err(invalid_grant());
         };
+        // the sign-in's own code counts as fresh for the first 10 minutes (an outside account alone does not)
+        let typed_code = serde_json::from_str::<Vec<String>>(&amr)
+            .unwrap_or_default()
+            .iter()
+            .any(|a| a == "otp");
         let flow_row: Option<(String, Option<String>)> = c
             .query_row(
                 "SELECT state, app_bind FROM signin_flows WHERE id=?1",
@@ -934,8 +939,8 @@ async fn finish(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<R
     )?;
         let sv = rand_token("", 32);
         c.execute(
-        "INSERT INTO web_sessions(hash,device,person,gen,shared,created_at,last_used,stepup_at) VALUES(?1,?2,?3,?4,?5,?6,?6,?6)",
-        params![token_hash(&sv), pid, person, gen, shared as i64, t],
+        "INSERT INTO web_sessions(hash,device,person,gen,shared,created_at,last_used,stepup_at) VALUES(?1,?2,?3,?4,?5,?6,?6,?7)",
+        params![token_hash(&sv), pid, person, gen, shared as i64, t, typed_code.then_some(t)],
     )?;
         history(
             &c,
@@ -1193,32 +1198,61 @@ pub fn check_step_up(c: &Connection, key: &crate::crypto::Key, pid: &str, msg: &
     Ok(())
 }
 
-/// The same rule on an answer of the old path (a text answer to a v1 question, `question` its body). The words
-/// of the answer alone are not enough: a question that asks for a permission (it has a `scope`) or offers Always,
-/// Allow, Approve or Merge needs a fresh code for every answer except a plain refusal.
-pub fn check_step_up_v1(c: &Connection, pid: &str, question: &Value, answer: &str) -> Res<()> {
+/// Does a text hold a word that approves something lasting or live (any word, not only the first)?
+fn risky_text(t: &str) -> bool {
+    let t = t.trim().to_lowercase().replace(['_', '-'], " ");
+    let words: Vec<&str> = t
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.iter().any(|w| {
+        matches!(*w, "always" | "accept" | "merge" | "publish")
+            || w.starts_with("allow")
+            || w.starts_with("approv")
+    }) || t.contains("put it live")
+        || t.contains("put live")
+        || t.contains("go live")
+}
+
+/// What a workspace sees as a device's kind: a web app browser is a "browser", as the old browser links were, so a
+/// workspace of any version words it right ("in the browser") and never takes it for a phone.
+pub fn outward_kind(kind: &str) -> &str {
+    if kind == "web" {
+        "browser"
+    } else {
+        kind
+    }
+}
+
+/// The same rule on an answer of the old path (a text answer to a v1 question, `question` its body, `verdict` the
+/// swipe of a review card). The words alone are not enough: a swipe that approves (`ok`), and any answer that is
+/// not exactly a refusal to a question that asks for a permission (`scope`), a review, or offers Always, Allow,
+/// Approve, Accept or Merge, need a fresh code. Any risky word in the answer needs one too.
+pub fn check_step_up_v1(
+    c: &Connection,
+    pid: &str,
+    question: &Value,
+    answer: &str,
+    verdict: &Value,
+) -> Res<()> {
     if !is_web(c, pid) || stepped_up(c, pid) {
         return Ok(());
     }
+    if !verdict.is_null() && verdict["verdict"] != "no" && verdict["verdict"] != "talk" {
+        return Err(step_up_needed());
+    }
     let a = answer.trim().to_lowercase();
-    let risky_word = |w: &str| {
-        let w = w.trim().to_lowercase();
-        w == "always"
-            || w.starts_with("always ")
-            || w.starts_with("allow")
-            || w.starts_with("approve")
-            || is_live_words(&w)
-    };
     let asks = question.get("scope").is_some_and(|s| !s.is_null())
+        || question.get("review").is_some_and(|s| !s.is_null())
         || question["options"]
             .as_array()
-            .is_some_and(|o| o.iter().filter_map(|x| x.as_str()).any(risky_word));
+            .is_some_and(|o| o.iter().filter_map(|x| x.as_str()).any(risky_text));
+    // only an exact refusal word counts as one ("no, merge it" is not a refusal)
     let refusal = [
-        "no", "deny", "not now", "not_now", "cancel", "stop", "refuse", "changes",
+        "no", "deny", "not now", "not_now", "cancel", "stop", "refuse", "changes", "don't", "none",
     ]
-    .iter()
-    .any(|r| a == *r || a.starts_with(&format!("{r} ")));
-    if risky_word(&a) || (asks && !refusal) {
+    .contains(&a.as_str());
+    if risky_text(&a) || (asks && !refusal) {
         return Err(step_up_needed());
     }
     Ok(())

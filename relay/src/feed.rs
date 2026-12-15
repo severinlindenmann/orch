@@ -725,8 +725,12 @@ fn check_device_sig(c: &Connection, pid: &str, m: &Value, env: Option<&Value>) -
     Ok(sha256_hex(&v.signed))
 }
 
+/// The device's kind as workspaces see it (a web app browser is a "browser" to them, ORCH-4140).
 fn device_kind(c: &Connection, pid: &str) -> rusqlite::Result<String> {
-    c.query_row("SELECT kind FROM phones WHERE id=?1", [pid], |r| r.get(0))
+    c.query_row("SELECT kind FROM phones WHERE id=?1", [pid], |r| {
+        r.get::<_, String>(0)
+    })
+    .map(|k| crate::webapp::outward_kind(&k).to_string())
 }
 
 fn conflict_with(code: &'static str, msg: &str, settled: Value) -> Response {
