@@ -148,7 +148,7 @@ def test_install_script_puts_addons_back():
 # Every add-on that once shipped in workspace-addons/ and was removed. Removing another one from the
 # repository: add its name here (test_every_removed_addon_is_listed fails until then); the tests below then
 # prove an install that still lists it updates and can remove it.
-REMOVED_ADDONS = ("dashboard-tester", "scheduler")
+REMOVED_ADDONS = ("dashboard-tester", "scheduler", "sheets")
 # Of those, the ones a release still ships: they keep a placeholder package in workspace-addons/<name>.
 PLACEHOLDERS = ("dashboard-tester",)
 
@@ -339,3 +339,74 @@ def test_a_local_source_placeholder_is_not_an_add_on(proj, run, tmp_path, monkey
     assert code == 0, err
     assert "Add-on dashboard-tester removed: it no longer ships with orch." in out
     assert [e["name"] for e in json.loads(p.read_text(encoding="utf-8"))] == ["dashboard"]
+
+
+# ---------------------------------------------------------------- a removed add-on still on in a workspace
+# ORCH-4130: Sheets left orch (owner, 14 Dec). A workspace that had it on loses it on update; the person's own
+# sheet files and the add-on's folder under .orch/addons stay.
+
+
+def _sheets_was_on(proj, tmp_path):
+    from orch import skills
+
+    src = tmp_path / "old-skill" / "orch-sheets"
+    src.mkdir(parents=True)
+    (src / "SKILL.md").write_text("---\nname: orch-sheets\ndescription: d\n---\nbody\n", encoding="utf-8")
+    skills.install_skill(proj, "orch-sheets", src)
+    skills.set_block(proj, "sheets", "## orch-sheets\nRead the skill.\n", addon=True)
+    addons._save_active(proj, {"sheets": {"version": "0.1.0"}})
+    addons.record_consent(proj, "sheets")
+    (proj / "sheets").mkdir()
+    (proj / "sheets" / "budget.xlsx").write_bytes(b"PK the person's own sheet")
+    state = proj / ".orch" / "addons" / "sheets"
+    state.mkdir(parents=True)
+    (state / "changes.jsonl").write_text("{}\n", encoding="utf-8")
+    shares = {
+        "budget": {"app": "sheet-budget-a1b2c3", "keys": {"edit": "x", "view": "y"}, "link": "https://p/x"},
+        "odd": {"app": "Not A Name; rm -rf", "keys": {"edit": "x"}},
+    }
+    (state / "shares.json").write_text(json.dumps(shares), encoding="utf-8")
+    return state
+
+
+def test_update_turns_off_a_removed_addon_and_keeps_the_persons_files(proj, tmp_path, monkeypatch):
+    from orch import harness
+
+    state = _sheets_was_on(proj, tmp_path)
+    monkeypatch.setattr(addons, "discover", lambda *a, **k: {})
+    lines = addons._retire_removed(proj)
+    assert lines[0] == (
+        "The sheets add-on is no longer part of orch and was turned off here. Your files stay as they are."
+    )
+    # a shared sheet stays online until the person stops it: named with the command, never a key or a link
+    assert lines[1] == (
+        "Links you shared with it still open until you stop them: orch publish delete sheet-budget-a1b2c3"
+    )
+    assert "https://" not in "\n".join(lines) and "rm -rf" not in "\n".join(lines) and len(lines) == 2
+    assert "sheets" not in addons.listed(proj) and not addons.consented(proj, "sheets")
+    assert not (proj / ".orch" / "harness" / "skills" / "orch-sheets").exists()
+    assert not harness.block_file(proj, "sheets", True).exists()
+    assert "orch-sheets" not in harness.combined(proj)
+    assert (proj / "sheets" / "budget.xlsx").read_bytes() == b"PK the person's own sheet"
+    assert (state / "changes.jsonl").is_file() and (state / "shares.json").is_file()
+    assert addons._retire_removed(proj) == []  # once
+
+
+def test_a_removed_addon_that_is_still_installed_here_is_left_alone(proj, tmp_path, monkeypatch):
+    """A test or dev install that still has the package keeps it until the person turns it off."""
+    _sheets_was_on(proj, tmp_path)
+    monkeypatch.setattr(addons, "discover", lambda *a, **k: {"sheets": {"name": "sheets"}})
+    assert addons._retire_removed(proj) == []
+    assert "sheets" in addons.listed(proj)
+
+
+def test_the_project_step_turns_it_off(proj, run, github, uv_calls, tmp_path, monkeypatch):  # noqa: F811
+    _sheets_was_on(proj, tmp_path)
+    monkeypatch.setattr(addons, "_entry_points", lambda: {})
+    _write_registry([OLD[0]])
+    code, out, err = run("update", "--project-only")
+    assert code == 0, err
+    assert "The sheets add-on is no longer part of orch and was turned off here." in out
+    assert "orch publish delete sheet-budget-a1b2c3" in out
+    assert "sheets" not in addons.listed(proj)
+    assert (proj / "sheets" / "budget.xlsx").is_file()

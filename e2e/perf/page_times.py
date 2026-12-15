@@ -37,7 +37,7 @@ import baseline  # noqa: E402
 import check_limits  # noqa: E402
 
 # Every add-on with a page a person opens from the menu (a frame of its own or drawn by the dashboard). Left out:
-# browse (needs a browser of its own), sync (needs a second place to sync with), sheets (no menu entry).
+# browse (needs a browser of its own), sync (needs a second place to sync with).
 PAGE_ADDONS = (
     "factory", "files", "focus", "insights", "personal", "skills", "usage",
     "lessons", "pull-requests", "services", "automation",
