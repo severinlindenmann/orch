@@ -246,7 +246,9 @@
       }
       const para = [];
       while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|\s*[-*]\s|\s*\d+\.\s|>)/.test(lines[i])) para.push(lines[i++]);
-      const p = el('p'); p.append(inlineMd(para.join(' '), f)); root.append(p);
+      // ORCH-3599: a line break inside a paragraph stays a line break ("Position 1 ...", "Position 2 ..." on
+      // their own lines), as people read the text they wrote; it is not joined into one line
+      const p = el('p'); para.forEach((l, n) => { if (n) p.append(el('br')); p.append(inlineMd(l.trim(), f)); }); root.append(p);
     }
     return root;
   }

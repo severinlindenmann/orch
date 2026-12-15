@@ -107,6 +107,14 @@ test('ORCH-2508: lists, code blocks and raw HTML render as safe nodes', () => {
   assert.equal(md.all('script').length, 0);
 });
 
+test('ORCH-3599: a heading has no # and two lines of a paragraph stay two lines', () => {
+  const md = markdownDom().renderMd('# Angebot Müller & Söhne\n\nPosition 1: Standbau Zürich, 4.200 CHF\nPosition 2: Grafik, 1.150 CHF');
+  assert.equal(md.all('h2')[0].textContent, 'Angebot Müller & Söhne');
+  assert.equal(md.all('p').length, 1);
+  assert.equal(md.all('br').length, 1);
+  assert.ok(!md.textContent.includes('#'));
+});
+
 test('ORCH-2512: dynamically appended helper replies link URLs inside emphasis too', () => {
   const md = markdownDom().renderMd('**https://example.org/bold** and *https://example.org/italic*');
   assert.deepEqual(md.all('a').map(a => a.href), ['https://example.org/bold', 'https://example.org/italic']);
