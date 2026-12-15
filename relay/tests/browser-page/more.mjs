@@ -120,7 +120,7 @@ try {
   await page.goto(PUB + '/app');
   await webSignIn(page, max);
 
-  // texts come after the sign-in (a device sees what came after it signed in)
+  // texts come after the sign-in (a device sees what came after its sign-in)
   const png = await (async () => { const pg = await ctx.newPage(); await pg.setContent('<body style="margin:0;background:#1e2a3a"><div style="width:640px;height:400px;display:grid;place-items:center;font:600 48px system-ui;color:#fff;background:linear-gradient(135deg,#0b6,#246)">Price list</div></body>'); const b = await pg.screenshot({ clip: { x: 0, y: 0, width: 640, height: 400 } }); await pg.close(); return b; })();
   const bImg = await wsBlob(dev, png);
   const pageHtml = Buffer.from('<!doctype html><html><head><style>body{font:16px system-ui;margin:24px;background:#fff;color:#111}h1{color:#246}</style></head><body><h1>Prices for the office</h1><p id="intro">We compared three laptops.</p><p>The cheapest is the MacBook Air 13.</p><button onclick="alert(1)">Buy</button></body></html>');
@@ -166,7 +166,7 @@ try {
   // ---- location after a click ----
   await page.getByRole('button', { name: 'Share my location' }).click();
   const locMsg = await waitFor(async () => (await inbox(dev)).find((m) => m.body && m.body.location), 'the location reaches the workspace');
-  must(locMsg.body.location.lat_e6 === 47376900 && locMsg.body.location.lon_e6 === 8541700 && !!locMsg.envelope, 'location sent once, in millionths, signed by the browser');
+  must(locMsg.body.location.lat_e6 === 47376900 && locMsg.body.location.lon_e6 === 8541700 && !!locMsg.envelope, 'location sent once, in millionths, with the browser key proof');
   await page.locator('.x-loc').last().waitFor();
   must((await page.locator('.x-loc').last().getAttribute('href')).startsWith('https://www.openstreetmap.org/?mlat=47.376900'), 'the sent location shows as a map link');
   await shot('location-1280');
@@ -186,7 +186,7 @@ try {
   await page.locator('#b-thread [data-composer] [name=text]').fill('Monday works for me.');
   await page.locator('#b-thread [data-composer] [type=submit]').click();
   const gAns = await waitFor(async () => (await inbox(dev)).find((m) => m.body && m.body.text === 'Monday works for me.'), 'the group answer reaches the host');
-  must(gAns.ticket === 't_launch1' && !!gAns.reply_to && !!gAns.envelope, 'the answer goes to the host\'s ticket, names its text and is signed');
+  must(gAns.ticket === 't_launch1' && !!gAns.reply_to && !!gAns.envelope, 'the answer goes to the host\'s ticket, names its text and carries the key proof');
   await page.locator('[data-group-mute]').selectOption('1h');
   await waitFor(() => page.evaluate(async () => { const s = await (await fetch('/v1/phone/settings', { headers: { 'X-Orch-App': '1' }, credentials: 'same-origin' })).json(); return (s.group_mutes || []).some((x) => x.id === 'grp_t_launch1'); }), 'the group is muted on the relay');
   log('ok  muting a group reaches the relay');
@@ -216,7 +216,7 @@ try {
   must((await box.inputValue()) === '@Altyca office please check the dates.', 'the picked name stands in the text');
   await page.locator('#b-thread [data-composer] [type=submit]').click();
   const at = await waitFor(async () => (await inbox(dev)).find((m) => m.body && m.body.team && m.body.team.mentions), 'the @ reaches the ticket\'s workspace');
-  must(JSON.stringify(at.body.team.mentions) === JSON.stringify([office.id]) && !!at.envelope, '@ sends the member picked, signed');
+  must(JSON.stringify(at.body.team.mentions) === JSON.stringify([office.id]) && !!at.envelope, '@ sends the member picked, with the browser key proof');
   await narrow();
   await page.locator('[data-team]').waitFor();
   await shot('team-390');
@@ -238,7 +238,7 @@ try {
   await page.getByRole('button', { name: /Send comments \(1\)/ }).click();
   const fb = await waitFor(async () => (await inbox(dev)).find((m) => m.body && m.body.feedback && m.body.feedback.artifact_id === 'a_00000000c0de'), 'the picture comments reach the ticket');
   const p1 = fb.body.feedback.pins[0];
-  must(fb.body.feedback.verdict === 'changes' && fb.body.feedback.artifact_rev === bImg.sha256 && p1.anchor.type === 'image' && Math.abs(p1.anchor.x_e6 - 250000) < 20000 && Math.abs(p1.anchor.y_e6 - 500000) < 20000 && p1.text === 'Make the logo bigger' && !!fb.envelope, 'a picture pin goes out as feedback with its spot, signed');
+  must(fb.body.feedback.verdict === 'changes' && fb.body.feedback.artifact_rev === bImg.sha256 && p1.anchor.type === 'image' && Math.abs(p1.anchor.x_e6 - 250000) < 20000 && Math.abs(p1.anchor.y_e6 - 500000) < 20000 && p1.text === 'Make the logo bigger' && !!fb.envelope, 'a picture pin goes out as feedback with its spot and the key proof');
 
   // ---- the viewer: a page in the sandboxed frame, with a pin ----
   await page.locator('[data-open-ticket$="/t_price1"]').click().catch(() => {});

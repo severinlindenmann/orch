@@ -170,9 +170,11 @@
       default: return '';
     }
   }
-  // A task's state as words (GroupRoomRules.taskLabel).
+  // A task's state as words (GroupRoomRules.taskLabel); the host's waiting state (waiting_ + the person's yes) reads
+  // as waiting for a yes.
   function taskLabel(status, name) {
-    return { waiting_approval: 'Waiting for approval', queued: 'Queued', working: 'Working', done: 'Done', failed: 'Failed', denied: 'No' }[status] || 'Waiting for ' + name + ' to start';
+    if (/^waiting_/.test(String(status || ''))) return 'Waiting for a yes';
+    return { queued: 'Queued', working: 'Working', done: 'Done', failed: 'Failed', denied: 'No' }[status] || 'Waiting for ' + name + ' to start';
   }
   // A reply in a group goes to the host's newest text to the person's devices (GroupStore.replyTarget).
   function groupReplyTo(group) {
