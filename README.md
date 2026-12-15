@@ -39,7 +39,7 @@ Five parts. Use one or all of them. The first part works fully on its own, with 
 
 ## How it fits together
 
-<p align="center"><img src="docs/architecture.svg" alt="Architecture: workspaces connect outward to publish and relay on a VPS; browser, other workspaces and the iPhone app reach them; admin portals are private-network only" width="1000"></p>
+<p align="center"><img src="docs/images/orch-architecture.png" alt="Architecture: agents, the orch command, tickets and the dashboard stay on your computer; it connects outward only to relay and publish on your own server; phones, other workspaces, partner companies, webhooks and browsers reach the server; admin pages are private-network only" width="1000"></p>
 
 The same picture as a diagram GitHub draws itself:
 
@@ -67,6 +67,10 @@ flowchart LR
 ```
 
 Your workspace only ever connects **outward**. Nothing connects in to your laptop.
+
+<p align="center"><img src="docs/images/orch-relay-publish.png" alt="Relay and publish on your own server: relay carries messages between workspaces, phones, webhooks and partner companies under rules the admin sets; publish shares end-to-end encrypted files and small apps by link" width="1000"></p>
+
+<p align="center"><img src="docs/images/orch-governance.png" alt="Any model provider (Claude Code, Codex, GitHub Copilot, any command) works through the same tickets, proof and questions; governance through Skills, Usage, Insights, secrets kept out of tickets, self-hosted data and open source" width="1000"></p>
 
 ## Install
 
