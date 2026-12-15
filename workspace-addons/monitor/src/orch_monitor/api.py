@@ -119,6 +119,16 @@ def sentence(doc: dict) -> tuple[str, str]:
     return "All fine" + (f": {', '.join(bits)}." if bits else "."), "good"
 
 
+def _working(root: Path) -> int | None:
+    """The core's one count of helpers working (ORCH-4161); None with an older core or unreadable runs."""
+    try:
+        from orch import counts
+
+        return counts.working_now(root)
+    except Exception:  # noqa: BLE001 - an older core: Monitor says the programs it sees
+        return None
+
+
 def status_doc(
     root: Path, smp, ctx, st: dict, live: bool, folders: dict | None = None, services: dict | None = None
 ) -> dict:
@@ -147,6 +157,9 @@ def status_doc(
             "disk_free_gb": round(od.free_gb, 1) if od else None,
             "days_to_full": od_row["days_to_full"] if od_row else None,
             "helpers": ctx.helpers,
+            # ORCH-4161: the helpers working (core counts.working_now), the "N working" of Live and the menu; helpers
+            # above counts every helper program open (a quiet one too), for the chart
+            "working": _working(root),
         },
         "details": {
             "cores": smp.cores,

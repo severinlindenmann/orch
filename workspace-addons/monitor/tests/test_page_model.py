@@ -98,6 +98,10 @@ def test_calm_computer_says_all_fine_and_offers_nothing(busy):
     s = page.build(calm)["views"]["this"]["sentence"]
     assert s["say"] == "All fine: nothing needs you." and s["tone"] == "calm" and s["actions"] == []
     assert s["more"].startswith("1 helper at work.")
+    # ORCH-4161: with the core's working count the sentence says it (the number of Live and the menu), not the
+    # helper programs open
+    c["helpers"] = {"running": 5, "waiting": 0, "working": 4}
+    assert page.build(calm)["views"]["this"]["sentence"]["more"].startswith("4 helpers at work.")
 
 
 def test_overview_only_with_more_than_one_computer_and_down_computers_go_quiet(busy):

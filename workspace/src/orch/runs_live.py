@@ -389,6 +389,13 @@ def helpers_alive(root: Path) -> list[dict]:
     return live_alive(root) + oneshot_alive(root)
 
 
+def places(root: Path) -> dict:
+    """ORCH-4161: {"held": helpers holding a place against the limit (helpers_alive), "max": the limit or
+    None}. The one count a page shows as "n of max": the very number the limit is checked against, so a page
+    never counts an idle session on a ticket in Review that the limit leaves out."""
+    return {"held": len(helpers_alive(root)), "max": max_live(root)}
+
+
 def max_live(root: Path) -> int | None:
     """How many helpers may work at once (Settings > Helper): None is no limit, the default."""
     from orch import config
