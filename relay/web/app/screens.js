@@ -2,7 +2,7 @@
    open chat, ticket, new topic or settings at the right; on a phone one pane at a time with the bottom bar Chats /
    Tickets / Needs you / Settings, and an open chat, ticket or new topic takes the whole screen. */
   const wsb = (w) => `<span class="presence"><span class="wsb s32" data-c="${esc(w.c)}" aria-hidden="true"><b>${esc(R.initials(w.name))}</b></span><span class="presence-dot${reachable(w) ? ' ready' : ''}"></span></span>`;
-  const presenceWord = (w) => { const p = R.presence(w.last_seen, Date.now()); return p.at ? p.word + ' ' + when(p.at) : p.word; };
+  const presenceWord = (w) => { const p = P.offline && w.last_seen ? { word: 'Last seen', at: w.last_seen } : R.presence(w.last_seen, Date.now()); return p.at ? p.word + ' ' + when(p.at) : p.word; };
   const badge = (st) => `<span class="badge ${st === 'review' ? 'review' : st}">${esc(STATUS[st])}</span>`;
   const fileChip = (f) => `<span class="file-chip"><span class="file-type">${esc(((f.name || '').split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><span><strong>${esc(f.name)}</strong><br><span class="meta">${esc(size(f.size))}</span></span></span>`;
   const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round((n || 0) / 1024)) + ' KB');

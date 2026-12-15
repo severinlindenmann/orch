@@ -178,6 +178,8 @@ await box.fill('Written without a connection');
 await page.getByRole('button', { name: 'Send' }).click();
 await page.locator('[data-queued]').first().waitFor();
 must(true, 'the text shows as "Waits for the connection"');
+const hdr = await page.locator('#b-thread header .meta').first().textContent();
+must(/^Last seen/.test(hdr.trim()), 'without a connection the chat says when the workspace was last seen, not Online: ' + hdr.trim());
 await page.screenshot({ path: OUT + '/offline-waits-1280.png' });
 await page.locator('[data-composer] [type=submit]:not([aria-busy=true]):not([disabled])').waitFor({ timeout: 5000 });
 must(true, 'Send is ready again: a second text may wait too');
