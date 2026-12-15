@@ -78,7 +78,7 @@ await new Promise((ok) => server.listen(Number(process.env.WEBPUSH_PORT), '127.0
 const waitFor = async (fn, what, ms = 15000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 200)); } if (what.startsWith('sign-out')) throw new Error(what); must(false, what); };
 
 const dev = await newWs('orch development');
-const p = await makePerson('Severin', { [dev.id]: 'owner' });
+const p = await makePerson('Ines', { [dev.id]: 'owner' }); // a name of its own: run.sh's earlier parts added others
 // the full Chromium in its new headless mode: the old headless shell refuses notifications outright
 const browser = await headless.launch(chromium, { channel: 'chromium' });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
