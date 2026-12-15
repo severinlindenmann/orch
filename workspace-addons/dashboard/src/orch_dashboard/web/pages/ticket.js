@@ -1143,9 +1143,19 @@ function taskEditBox(t, task) {
     if (e.key === 'Enter') { e.preventDefault(); taskEditSave(tid, cid); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); taskEditEnd(); }
   });
-  // a click elsewhere saves what was typed (a reason only counts with Enter: elsewhere goes back)
-  box.addEventListener('blur', () => { if (taskEdit.cid !== cid || taskEdit.busy) return; if (taskEdit.mode === 'text') taskEditSave(tid, cid); else taskEditEnd(false); });
-  return box;
+  // a click elsewhere saves what was typed (a reason only counts with Enter or its button: elsewhere goes back)
+  box.addEventListener('blur', e => {
+    if (taskEdit.cid !== cid || taskEdit.busy || e?.relatedTarget?.dataset?.key === key + '-wont') return;
+    if (taskEdit.mode === 'text') taskEditSave(tid, cid); else taskEditEnd(false);
+  });
+  if (!reason) return box;
+  // ORCH-3942: on a phone there is often no Enter (the keyboard's Done only leaves the field), so the reason field
+  // has its own Won't do button. Pressing it keeps the field from losing the keyboard first, so the press still
+  // lands on the button before the row is drawn again.
+  const wont = h('button', {type:'button', className:'btn outline sm', 'data-key':key + '-wont'}, "Won't do");
+  wont.addEventListener('mousedown', e => e.preventDefault());
+  wont.onclick = () => taskEditSave(tid, cid);
+  return [box, wont];
 }
 async function taskMove(tid, cid, dir) {
   const {list, i, task} = taskNow(tid, cid), j = i + dir;
