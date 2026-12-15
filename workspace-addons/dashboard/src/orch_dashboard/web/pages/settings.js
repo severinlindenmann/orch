@@ -886,10 +886,35 @@ function everydayCard(settings, phoneAddon) {
 // then the workspaces this one may talk to. Everything comes from the relay add-on's saved connection (no network).
 function relayInfo(phoneAddon) {
   const row = array(state.settings?.addons).find(a => a.name === phoneAddon.name), d = row?.detail;
-  return {connected:!!(row?.active && d?.connected), address:d?.address || '', workspaces:array(d?.workspaces)};
+  return {connected:!!(row?.active && d?.connected), address:d?.address || '', workspaces:array(d?.workspaces), webApp:d?.web_app || null};
+}
+// Web app (ORCH-4190): one row, only when the relay admin turned the Web app on here (or this workspace turned it off).
+// One click turns it off for this workspace alone, or on again. Nothing is shown for a relay without a Web app.
+const webAppUi = {busy:false};
+function webAppRow(w) {
+  if (!w || !(w.on || w.off_here)) return null;
+  const when = Number.isFinite(Date.parse(w.at || '')) ? new Date(w.at).toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric'}) : '';
+  const value = w.off_here ? 'Off for this workspace' : 'On: turned on by the relay admin' + (when ? ', ' + when : '');
+  const meta = w.address ? 'People with a right on this workspace can open it in a browser at ' + w.address + '.' : 'People with a right on this workspace can open it in a browser.';
+  const action = snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'relay-web-app', 'data-off':w.off_here ? 'false' : 'true', 'data-key':'phone-web-app-action', disabled:webAppUi.busy}, w.off_here ? 'Turn on again' : 'Turn off for this workspace');
+  return h('div', {className:'setting-row', 'data-key':'phone-web-app'},
+    h('div', {className:'row-label'}, 'Web app'),
+    h('div', {className:'row-value', 'data-key':'phone-web-app-value'}, value, settingsText('div', {className:'meta', 'data-key':'phone-web-app-meta'}, meta)),
+    h('div', {className:'row-action'}, action));
+}
+async function relayWebApp(control) {
+  if (webAppUi.busy) return;
+  const off = control.dataset.off === 'true';
+  webAppUi.busy = true; render();
+  const result = await act('relay.web_app', {off});
+  webAppUi.busy = false;
+  if (!result.ok) { window.orch.toast(result.text || 'That did not work. The relay can’t be reached.', 'error'); render(); return; }
+  await refresh();
+  render();
+  window.orch.toast(off ? 'Web app is off for this workspace.' : 'Web app is on again.', 'ok');
 }
 function phonePanel(phoneAddon, settings) {
-  const {connected, address, workspaces} = relayInfo(phoneAddon);
+  const {connected, address, workspaces, webApp} = relayInfo(phoneAddon);
   const rowOf = (label, value, action, key) => h('div', {className:'card-row name-row', 'data-key':key}, h('span', {className:'set-label'}, label), h('div', {className:'grow set-ctl'}, ...asList(value)), action);
   const btn = (label, cls, name, extra = {}) => snapshot ? null : h('button', {type:'button', className:'btn sm ' + cls, 'data-action':name, 'data-key':'phone-' + name, ...extra}, label);
   const note = snapshot ? null : h('button', {type:'button', className:'btn ghost sm', 'data-action':'relay-note', 'data-key':'phone-relay-note'}, 'Copy a note for my admin');
@@ -901,7 +926,8 @@ function phonePanel(phoneAddon, settings) {
       connected ? null : relayPaste(), connected ? null : note),
     step(2, connected && workspaces.length > 0, 'Your admin chooses who you can write to',
       settingsText('p', {className:'meta', 'data-key':'phone-step2-line'}, !connected ? 'This is your admin’s step. Nothing for you to do.' : workspaces.length ? workspaces.length + (workspaces.length === 1 ? ' workspace is' : ' workspaces are') + ' connected to you.' : 'Nobody yet. This is your admin’s step, not yours. This page checks by itself; a new workspace shows up here without a click.'),
-      connected && !workspaces.length ? note : null)));
+      connected && !workspaces.length ? note : null),
+    connected ? webAppRow(webApp) : null));
   const adminHref = connected && /^https?:\/\//.test(address) ? address.replace(/\/+$/, '') + '/admin' : '';
   const phones = array(state.settings?.people_list?.phones);
   const phoneRows = phones.length ? h('div', {className:'card', 'data-key':'phone-list'}, phones.map(ph => h('div', {className:'card-row', 'data-key':'phone-row-' + ph.id}, h('div', {className:'grow'}, settingsText('h3', {}, String(ph.name)), settingsText('p', {className:'meta'}, ph.cut ? 'Removed.' : 'Paired.')),

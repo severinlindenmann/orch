@@ -188,8 +188,58 @@ def _relay_connect(root, orch_bin, args, session):
     return _actions().paste_connect(root, orch_bin, args, session, "relay", "line")
 
 
+def web_app_detail(root: Path, name: str) -> dict | None:
+    """Settings > Relay, the Web app row (ORCH-4190): what the relay last said, read from the saved answer (no
+    network). None until the relay says the Web app is on here or this workspace turned it off: invisible otherwise."""
+    if name != "relay":
+        return None
+    try:
+        from orch import relay
+
+        state = relay.web_app_state(root)
+    except Exception:  # noqa: BLE001 - an older orch core: no row
+        return None
+    if not state or not (state["on"] or state["off_here"]):
+        return None
+    url = state.get("url") if isinstance(state.get("url"), str) else ""
+    return {
+        "on": state["on"],
+        "off_here": state["off_here"],
+        "at": (state.get("at") or "")[:10],
+        "address": re.sub(r"^https?://", "", url)[:200],
+    }
+
+
+def _web_app(root, orch_bin, args, session):
+    """One click on the Web app row: turn it off for this workspace alone, or on again (`off`: true or false).
+    The relay answers; the answer is kept for the row. Only a click with a page session counts."""
+    acts = _actions()
+    if not isinstance(args, dict):
+        raise _bad("The arguments must be an object.")
+    acts._only(args, ("off",))
+    if not session:
+        raise acts.NeedsPerson(acts.SIGNIN)
+    if not isinstance(args.get("off"), bool):
+        raise _bad("Choose to turn the Web app off or on again.")
+    try:
+        from orch import relay
+        from orch.errors import Refused
+
+        try:
+            relay.web_app_off(root, args["off"])
+        except Refused as e:
+            return 422, str(e)[:500], None
+        except OSError:
+            return 422, "The relay can’t be reached. Try again in a moment.", None
+    except ImportError:
+        raise acts.Unavailable("The orch command is not available here.") from None
+    acts.forget_static()  # the settings read the saved answer again
+    return 200, "", web_app_detail(root, "relay") or {"on": False, "off_here": False, "at": "", "address": ""}
+
+
 MOBILE_STDIN_OPS = {
     "relay.connect": _relay_connect,
+    "relay.web_app": _web_app,
 }
 
 

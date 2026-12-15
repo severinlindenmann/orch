@@ -149,7 +149,60 @@ def whoami(root: Path) -> dict:
     from orch import onesend
 
     onesend.note_serves(root, who)  # what the relay serves (§12: send once to person, a chat or a workspace)
+    note_web_app(root, who)
     return who
+
+
+# Web app (ORCH-4190): the relay admin turns the browser app on per workspace; whoami says so. The answer is
+# kept in a small file so the dashboard shows it without a network call. An older relay has no `web_app`.
+def _web_app_path(root: Path) -> Path:
+    return root / ".orch" / "run" / "relay" / "web-app.json"
+
+
+def _web_app_clean(raw) -> dict | None:
+    """The web_app object of the relay, field by field (short strings, booleans), or None."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("on"), bool):
+        return None
+
+    def text(v, n):
+        return v[:n] if isinstance(v, str) else None
+
+    return {
+        "on": raw["on"],
+        "by": text(raw.get("by"), 40),
+        "at": text(raw.get("at"), 40),
+        "off_here": raw.get("off_here") is True,
+        "url": text(raw.get("url"), 300),
+    }
+
+
+def note_web_app(root: Path, doc) -> dict | None:
+    """Keep the `web_app` of a whoami answer for the dashboard. Never fails the caller."""
+    state = _web_app_clean(doc.get("web_app") if isinstance(doc, dict) else None)
+    with contextlib.suppress(OSError, Refused):
+        p = _web_app_path(root)
+        if state is None:
+            p.unlink(missing_ok=True)
+        elif net.read_json(p, None) != state:
+            net.write_json(p, state)
+    return state
+
+
+def web_app_state(root: Path) -> dict | None:
+    """What whoami last said about the Web app, or None (an older relay, or not read yet)."""
+    return _web_app_clean(net.read_json(_web_app_path(root), None))
+
+
+def web_app_off(root: Path, off: bool) -> dict:
+    """Turn the Web app off (or on again) for this workspace alone: `PUT /v1/me/web-app {"off": bool}`.
+    Returns the relay's web_app object."""
+    if not isinstance(off, bool):
+        raise Refused("Choose to turn the Web app off or on again.")
+    ans = _api(root, "PUT", "/v1/me/web-app", {"off": off})[1]
+    state = note_web_app(root, {"web_app": ans.get("web_app", ans) if isinstance(ans, dict) else None})
+    if state is None:
+        raise Refused("The relay did not say whether the Web app is on. Try again later.")
+    return state
 
 
 # After a relay upgrade (ORCH-3266) the workspace notices the new release by itself: at most every

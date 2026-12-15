@@ -1595,6 +1595,9 @@ def _addon_detail(root: Path, name: str) -> dict | None:
     )[:50]:
         if isinstance(w, dict) and isinstance(w.get("name"), str):
             out["workspaces"].append({"name": w["name"][:60], "online": w.get("online") is True})
+    web_app = mobile.web_app_detail(root, name) if url else None
+    if web_app:
+        out["web_app"] = web_app
     return out
 
 
