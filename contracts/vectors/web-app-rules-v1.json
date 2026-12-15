@@ -1,0 +1,463 @@
+{
+ "name": "web-app-rules-v1",
+ "description": "The web app's screen rules (ORCH-4141, relay/web/app/rules.js): what a screen decides from data alone. The same cases are meant for the phone app's own tests. Each case: fn, args, want.",
+ "cases": [
+  {
+   "why": "an open question wins over every status",
+   "fn": "ticketStatus",
+   "args": [
+    {
+     "status": "done"
+    },
+    1
+   ],
+   "want": "needs"
+  },
+  {
+   "why": "a ticket in review waits for the person's look",
+   "fn": "ticketStatus",
+   "args": [
+    {
+     "status": "review"
+    },
+    0
+   ],
+   "want": "review"
+  },
+  {
+   "why": "done",
+   "fn": "ticketStatus",
+   "args": [
+    {
+     "status": "done"
+    },
+    0
+   ],
+   "want": "done"
+  },
+  {
+   "why": "dropped counts as done",
+   "fn": "ticketStatus",
+   "args": [
+    {
+     "status": "dropped"
+    },
+    0
+   ],
+   "want": "done"
+  },
+  {
+   "why": "anything else is working",
+   "fn": "ticketStatus",
+   "args": [
+    {
+     "status": "active"
+    },
+    0
+   ],
+   "want": "working"
+  },
+  {
+   "why": "no view yet is working",
+   "fn": "ticketStatus",
+   "args": [
+    null,
+    0
+   ],
+   "want": "working"
+  },
+  {
+   "why": "groups: review sits under Needs you, newest first, empty groups left out",
+   "fn": "ticketGroups",
+   "args": [
+    [
+     {
+      "id": "a",
+      "status": "working",
+      "at": "2026-12-14T09:00:00Z"
+     },
+     {
+      "id": "b",
+      "status": "review",
+      "at": "2026-12-14T08:00:00Z"
+     },
+     {
+      "id": "c",
+      "status": "needs",
+      "at": "2026-12-14T10:00:00Z"
+     }
+    ]
+   ],
+   "want": [
+    {
+     "key": "needs",
+     "title": "Needs you",
+     "items": [
+      {
+       "id": "c",
+       "status": "needs",
+       "at": "2026-12-14T10:00:00Z"
+      },
+      {
+       "id": "b",
+       "status": "review",
+       "at": "2026-12-14T08:00:00Z"
+      }
+     ]
+    },
+    {
+     "key": "working",
+     "title": "Working",
+     "items": [
+      {
+       "id": "a",
+       "status": "working",
+       "at": "2026-12-14T09:00:00Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "why": "a question",
+   "fn": "ticketFact",
+   "args": [
+    {
+     "status": "needs"
+    }
+   ],
+   "want": "a question for you"
+  },
+  {
+   "why": "a draft to look at",
+   "fn": "ticketFact",
+   "args": [
+    {
+     "status": "needs",
+     "review": true
+    }
+   ],
+   "want": "a draft to look at"
+  },
+  {
+   "why": "the step that runs now",
+   "fn": "ticketFact",
+   "args": [
+    {
+     "status": "working",
+     "view": {
+      "done": 3,
+      "total": 5
+     }
+    }
+   ],
+   "want": "step 4 of 5"
+  },
+  {
+   "why": "never past the last step",
+   "fn": "ticketFact",
+   "args": [
+    {
+     "status": "working",
+     "view": {
+      "done": 5,
+      "total": 5
+     }
+    }
+   ],
+   "want": "step 5 of 5"
+  },
+  {
+   "why": "no steps",
+   "fn": "ticketFact",
+   "args": [
+    {
+     "status": "working",
+     "view": {}
+    }
+   ],
+   "want": "working"
+  },
+  {
+   "why": "Chrome on a computer that offered its install prompt",
+   "fn": "installMode",
+   "args": [
+    {
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+     "prompt": true
+    }
+   ],
+   "want": "button"
+  },
+  {
+   "why": "Chrome on a computer before (or without) the prompt",
+   "fn": "installMode",
+   "args": [
+    {
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+    }
+   ],
+   "want": "none"
+  },
+  {
+   "why": "Android Chrome with the prompt",
+   "fn": "installMode",
+   "args": [
+    {
+     "ua": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+     "prompt": true,
+     "touch": true
+    }
+   ],
+   "want": "button"
+  },
+  {
+   "why": "Android never gets the iPhone Share line",
+   "fn": "installMode",
+   "args": [
+    {
+     "ua": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+     "touch": true
+    }
+   ],
+   "want": "none"
+  },
+  {
+   "why": "iPhone Safari: the Share line",
+   "fn": "installMode",
+   "args": [
+    {
+     "ua": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+     "touch": true
+    }
+   ],
+   "want": "share"
+  },
+  {
+   "why": "iPad that says Macintosh, with touch: the Share line",
+   "fn": "installMode",
+   "args": [
+    {
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+     "touch": true
+    }
+   ],
+   "want": "share"
+  },
+  {
+   "why": "Safari on a Mac: nothing",
+   "fn": "installMode",
+   "args": [
+    {
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+     "touch": false
+    }
+   ],
+   "want": "none"
+  },
+  {
+   "why": "Chrome on iPhone cannot add to the home screen the Safari way",
+   "fn": "installMode",
+   "args": [
+    {
+     "ua": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1",
+     "touch": true
+    }
+   ],
+   "want": "none"
+  },
+  {
+   "why": "already installed",
+   "fn": "installMode",
+   "args": [
+    {
+     "ua": "iPhone Safari/604.1",
+     "standalone": true,
+     "prompt": true
+    }
+   ],
+   "want": "none"
+  },
+  {
+   "why": "Not now was pressed",
+   "fn": "installMode",
+   "args": [
+    {
+     "ua": "x",
+     "prompt": true,
+     "dismissed": true
+    }
+   ],
+   "want": "none"
+  },
+  {
+   "why": "a ticket lights Tickets",
+   "fn": "tabOf",
+   "args": [
+    "ticket"
+   ],
+   "want": "tickets"
+  },
+  {
+   "why": "a chat lights Chats",
+   "fn": "tabOf",
+   "args": [
+    "chat"
+   ],
+   "want": "chats"
+  },
+  {
+   "why": "a new topic lights Chats",
+   "fn": "tabOf",
+   "args": [
+    "new"
+   ],
+   "want": "chats"
+  },
+  {
+   "why": "Needs you",
+   "fn": "tabOf",
+   "args": [
+    "needs"
+   ],
+   "want": "needs"
+  },
+  {
+   "why": "Settings",
+   "fn": "tabOf",
+   "args": [
+    "settings"
+   ],
+   "want": "settings"
+  },
+  {
+   "why": "a plain review question",
+   "fn": "reviewButtons",
+   "args": [
+    null
+   ],
+   "want": [
+    {
+     "verdict": "ok",
+     "label": "Looks good",
+     "primary": true
+    },
+    {
+     "verdict": "talk",
+     "label": "Ask for changes",
+     "note": true
+    }
+   ]
+  },
+  {
+   "why": "a draft card with its own yes word",
+   "fn": "reviewButtons",
+   "args": [
+    {
+     "kind": "choice",
+     "ok_label": "Use this one"
+    }
+   ],
+   "want": [
+    {
+     "verdict": "ok",
+     "label": "Use this one",
+     "primary": true
+    },
+    {
+     "verdict": "talk",
+     "label": "Ask for changes",
+     "note": true
+    }
+   ]
+  },
+  {
+   "why": "a run card has its no word",
+   "fn": "reviewButtons",
+   "args": [
+    {
+     "kind": "run",
+     "ok_label": "Start",
+     "no_label": "Not now"
+    }
+   ],
+   "want": [
+    {
+     "verdict": "ok",
+     "label": "Start",
+     "primary": true
+    },
+    {
+     "verdict": "no",
+     "label": "Not now"
+    },
+    {
+     "verdict": "talk",
+     "label": "Ask for changes",
+     "note": true
+    }
+   ]
+  },
+  {
+   "why": "seen 4 minutes ago is online",
+   "fn": "presence",
+   "args": [
+    "2026-12-14T09:00:00Z",
+    1797239040000
+   ],
+   "want": {
+    "online": true,
+    "word": "Online"
+   }
+  },
+  {
+   "why": "seen 6 minutes ago: Last seen",
+   "fn": "presence",
+   "args": [
+    "2026-12-14T09:00:00Z",
+    1797239160000
+   ],
+   "want": {
+    "online": false,
+    "word": "Last seen",
+    "at": "2026-12-14T09:00:00Z"
+   }
+  },
+  {
+   "why": "never seen",
+   "fn": "presence",
+   "args": [
+    null,
+    1797238800000
+   ],
+   "want": {
+    "online": false,
+    "word": "Not seen yet"
+   }
+  },
+  {
+   "why": "initials of two words",
+   "fn": "initials",
+   "args": [
+    "orch development"
+   ],
+   "want": "OD"
+  },
+  {
+   "why": "initials of one word",
+   "fn": "initials",
+   "args": [
+    "Home"
+   ],
+   "want": "H"
+  },
+  {
+   "why": "no name",
+   "fn": "initials",
+   "args": [
+    ""
+   ],
+   "want": "?"
+  }
+ ]
+}

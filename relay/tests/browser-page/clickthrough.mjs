@@ -7,6 +7,10 @@ import crypto from 'crypto';
 import { makePerson, webSignIn, browserOf } from './signin.mjs'; // browsers sign in with a relay account (ORCH-4140)
 const PUB = process.env.PUB, ADM = process.env.ADM, TOK = process.env.ADMIN_TOKEN, OUT = process.env.OUT;
 const log = (...a) => console.log(...a);
+// ORCH-4141 (draft A): tickets are listed under the Tickets tab, each workspace's own chat under Chats.
+const TAB = (pg, k) => pg.locator(`.x-filter [data-tab=${k}]:visible, #tabbar [data-tab=${k}]:visible`).first().click();
+async function openT(pg, text) { await TAB(pg, 'tickets'); const r = pg.locator('.short-row', { hasText: text }).first(); await r.waitFor({ timeout: 20000 }); await r.click(); await pg.locator('.b-thread-h h1').first().waitFor(); }
+async function openW(pg, wsId) { await TAB(pg, 'chats'); const r = pg.locator(`.x-chat[data-open-chat="${wsId}"]`); await r.waitFor({ timeout: 20000 }); await r.click(); }
 const must = (c, m) => { if (!c) { console.error('FAIL: ' + m); process.exit(1); } else log('ok  ' + m); };
 async function admin(method, path, body) {
   const r = await fetch(ADM + path, { method, headers: { 'X-Orch-Admin': TOK, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -124,9 +128,10 @@ async function oneFilledPerPage(browser, stage) {
   await wsSend(ws, { to: 'phones', type: 'text', ticket: 't_bbbbbb', key: 'ORCH-38', body: { text: 'Applying the new prices to 42 lines.', update: { kind: 'working', title: 'Price list 2027' }, ticket_view: view('Price list 2027', 'active', 1, 3) } });
   await wsSend(ws, { to: 'phones', type: 'question', ticket: 't_aaaaaa', key: 'ORCH-41', body: { question_id: 'q1', text: 'Which subject line?', options: ['Spring is here: three new things to try', 'Your April update'], recommended: 'Spring is here: three new things to try' } });
 
-  await page.getByText('Spring newsletter').first().waitFor({ timeout: 20000 });
+  await TAB(page, 'tickets');
+  await page.locator('.short-row', { hasText: 'Spring newsletter' }).first().waitFor({ timeout: 20000 });
   must(true, 'tickets listed (shown by the 10 s refresh)');
-  await page.getByText('Spring newsletter').first().click();
+  await openT(page, 'Spring newsletter');
   await page.getByRole('button', { name: /Spring is here/ }).waitFor();
   await page.screenshot({ path: OUT + '/app-1280.png' });
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -135,7 +140,7 @@ async function oneFilledPerPage(browser, stage) {
   await page.getByRole('button', { name: /Spring is here/ }).click();
   await page.getByText('Answered from this browser').waitFor();
   must(true, 'question answered from the browser');
-  await page.getByPlaceholder(/Message your helper/).fill('Please keep it short.');
+  await page.getByPlaceholder(/^Write /).fill('Please keep it short.');
   await page.getByRole('button', { name: 'Send' }).click();
   await page.getByText('Please keep it short.').waitFor();
   must(true, 'text sent on the ticket');
@@ -148,19 +153,19 @@ async function oneFilledPerPage(browser, stage) {
   must(txt && txt.from === d.j.phone_id && txt.ticket === 't_aaaaaa', 'workspace got the text from the browser id on the ticket');
   // ORCH-3623: with the relay's "signed only" switch on, a text still goes out, carrying the browser's envelope.
   must((await admin('PUT', '/admin/api/signing-keys/settings', { require_signed: true })).s === 200, 'signed only turned on');
-  await page.getByPlaceholder(/Message your helper/).fill('Sent while signed only is on');
+  await page.getByPlaceholder(/^Write /).fill('Sent while signed only is on');
   await page.getByRole('button', { name: 'Send' }).click();
-  await page.locator('.msg.me p', { hasText: 'Sent while signed only is on' }).first().waitFor();
+  await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Sent while signed only is on' }).first().waitFor();
   const sinbox = (await inboxOf(ws)).find((m) => m.type === 'text' && m.body.text === 'Sent while signed only is on');
   must(sinbox && sinbox.from === d.j.phone_id && sinbox.envelope && sinbox.envelope.key_id, 'a text from the browser passes signed only, with its envelope');
   // A browser without a key that the relay refuses says what to do instead of the relay's code.
   await page.route('**/v1/phone/send', (r) => r.fulfill({ status: 422, contentType: 'application/json', body: '{"error":"missing_signature","message":"The message signature was refused (missing_signature)."}' }));
-  await page.getByPlaceholder(/Message your helper/).fill('Refused text');
+  await page.getByPlaceholder(/^Write /).fill('Refused text');
   await page.getByRole('button', { name: 'Send' }).click();
   await page.getByText('This browser cannot send here.', { exact: false }).waitFor();
   must(true, 'a refused unsigned text says how to send');
   await page.unroute('**/v1/phone/send');
-  await page.getByPlaceholder(/Message your helper/).fill('');
+  await page.getByPlaceholder(/^Write /).fill('');
   must((await admin('PUT', '/admin/api/signing-keys/settings', { require_signed: false })).s === 200, 'signed only turned off again');
   const ref = await wsCall(ws, 'GET', '/v1/refresh');
   const me = ((ref.workspaces && ref.workspaces.phones) || []).find((p) => p.id === d.j.phone_id);
@@ -172,31 +177,31 @@ async function oneFilledPerPage(browser, stage) {
   // A question with no ticket in the list (proposal-like) must still be answerable from the workspace conversation.
   await wsSend(ws, { to: 'phones', type: 'question', ticket: 't_zzzzzz', key: 'ORCH-9', body: { question_id: 'q1', text: 'Old ticket question?', options: ['Yes', 'No'], recommended: 'Yes' } });
   await page.reload();
-  await page.getByText('T <img').first().waitFor({ timeout: 20000 });
-  await page.getByText('T <img').first().click();
-  await page.locator('.msg p', { hasText: 'Body <img' }).waitFor();
+  await openT(page, 'T <img');
+  await page.locator('.msg-row .thread-line-text', { hasText: 'Body <img' }).waitFor();
   await page.getByRole('button', { name: /A <img/ }).waitFor();
   must(!(await page.evaluate(() => window.__pwned)) && (await page.locator('.b-thread img, .b-list img').count()) === 0, 'hostile workspace text shown as text, nothing ran');
   // Draft stays with its conversation.
-  await page.getByPlaceholder(/Message your helper/).fill('secret draft for ORCH-50');
-  await page.getByRole('button', { name: /New message/ }).first().click();
+  await page.getByPlaceholder(/^Write /).fill('secret draft for ORCH-50');
+  await openW(page, ws.id);
   await page.getByRole('button', { name: 'Old ticket question?' }).count(); // render
   must((await page.locator('[data-composer] [name=text]').inputValue()) === '', 'draft did not follow into another conversation');
   await page.getByText('Old ticket question?').waitFor();
   must(true, 'question without a listed ticket shown in the workspace conversation');
   // Opening a long chat from another chat starts at its newest message; a redraw of the same chat keeps the scroll (ORCH-3424).
   for (let i = 1; i <= 30; i++) await wsSend(ws, { to: 'phones', type: 'text', ticket: 't_dddddd', key: 'ORCH-60', body: { text: 'Long chat line ' + i + ': ' + 'a note with enough words to take up a line or two in the thread. '.repeat(3), update: { kind: 'note', title: 'Long chat' }, ticket_view: view('Long chat', 'active', 1, 2) } });
-  await page.getByText('Long chat', { exact: true }).first().waitFor({ timeout: 20000 });
-  await page.getByText('Spring newsletter').first().click();
+  await TAB(page, 'tickets');
+  await page.locator('.short-row', { hasText: 'Long chat' }).first().waitFor({ timeout: 20000 });
+  await openT(page, 'Spring newsletter');
   await page.locator('.b-thread-h h1', { hasText: 'Spring newsletter' }).waitFor();
-  await page.getByText('Long chat', { exact: true }).first().click();
-  await page.locator('.b-thread .msg p', { hasText: 'Long chat line 30:' }).waitFor();
+  await openT(page, 'Long chat');
+  await page.locator('.b-thread .msg-row .thread-line-text', { hasText: 'Long chat line 30:' }).waitFor();
   const atEnd = () => page.locator('.b-scroll').evaluate((e) => ({ top: Math.round(e.scrollTop), max: e.scrollHeight - e.clientHeight }));
   const sw = await atEnd();
-  must(sw.max > 500 && sw.top >= sw.max - 2, 'a chat opened from another chat shows its newest message (top ' + sw.top + ' of ' + sw.max + ')');
+  must(sw.max > 500 && sw.top === 0, 'a ticket opens at its top: its cards and steps first (top ' + sw.top + ' of ' + sw.max + ')');
   await page.locator('.b-scroll').evaluate((e) => { e.scrollTop = 100; });
   await wsSend(ws, { to: 'phones', type: 'text', ticket: 't_eeeeee', key: 'ORCH-61', body: { text: 'Another chat moved.', update: { kind: 'note', title: 'Redraw marker' }, ticket_view: view('Redraw marker', 'active', 0, 1) } });
-  await page.getByText('Redraw marker', { exact: true }).first().waitFor({ timeout: 20000 });
+  await page.locator('.short-row', { hasText: 'Redraw marker' }).first().waitFor({ timeout: 20000 });
   const rd = await atEnd();
   must((await page.locator('.b-thread-h h1').innerText()) === 'Long chat' && Math.abs(rd.top - 100) <= 2, 'a redraw of the same chat keeps the scroll (top ' + rd.top + ')');
   // A right on a second workspace with the web app on adds it to the signed-in browser.
@@ -207,25 +212,27 @@ async function oneFilledPerPage(browser, stage) {
   must((await admin('PATCH', '/admin/api/people/' + max.id, { workspaces: { [ws.id]: 'member', [ws2.id]: 'member' } })).s === 200, 'Max got a right on Marketing');
   await wsSend(ws2, { to: 'phones', type: 'text', ticket: 't_mmmmmm', key: 'M-1', body: { text: 'Hello from Marketing', update: { kind: 'note', title: 'Campaign' }, ticket_view: view('Campaign', 'active', 0, 1) } });
   await page.reload();
-  await page.locator('.b-group-h', { hasText: 'Marketing' }).waitFor({ timeout: 20000 });
+  await TAB(page, 'chats');
+  await page.locator('.x-chat', { hasText: 'Marketing' }).waitFor({ timeout: 20000 });
   must(true, 'a right on Marketing with the web app on added it to the signed-in browser');
   // A late thread answer never shows under another title (outside review 2).
-  await page.locator('.b-group-h', { hasText: "Severin's workspace" }).waitFor();
+  await page.locator('.x-chat', { hasText: "Severin's workspace" }).waitFor();
   await page.route(/\/v1\/phone\/updates\?workspace=.*ticket=t_aaaaaa/, async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue().catch(() => {}); });
-  await page.getByText('Spring newsletter').first().click();
-  await page.getByText('Price list 2027').first().click();
+  await openT(page, 'Spring newsletter');
+  await TAB(page, 'tickets');
+  await page.locator('.short-row', { hasText: 'Price list 2027' }).first().click();
   await page.waitForTimeout(2500);
-  must((await page.locator('.b-thread-h h1').innerText()) === 'Price list 2027' && (await page.locator('.b-thread .msg p', { hasText: 'I read your notes' }).count()) === 0, 'a late answer for another ticket is dropped, not shown under Price list 2027');
+  must((await page.locator('.b-thread-h h1').innerText()) === 'Price list 2027' && (await page.locator('.b-thread .msg-row .thread-line-text', { hasText: 'I read your notes' }).count()) === 0, 'a late answer for another ticket is dropped, not shown under Price list 2027');
   await page.unroute(/\/v1\/phone\/updates\?workspace=.*ticket=t_aaaaaa/);
   // A send whose answer is lost is sent again with the same id: the workspace gets it once (outside review 7).
   let lost = true;
   await page.route('**/v1/phone/send', async (r) => { if (!lost) return r.continue(); lost = false; await r.fetch(); await r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"The relay is busy. Try again."}' }); });
-  await page.getByPlaceholder(/Message your helper/).fill('Only once please');
+  await page.getByPlaceholder(/^Write /).fill('Only once please');
   await page.getByRole('button', { name: 'Send' }).click();
   await page.waitForTimeout(800);
   must((await page.locator('[data-composer] [name=text]').inputValue()) === 'Only once please', 'a send that failed keeps the text');
   await page.getByRole('button', { name: 'Send' }).click();
-  await page.locator('.msg.me p', { hasText: 'Only once please' }).first().waitFor();
+  await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Only once please' }).first().waitFor();
   await page.unroute('**/v1/phone/send');
   const inbox2 = await wsCall(ws, 'GET', '/v1/inbox');
   const once = (inbox2.items || inbox2).map((x) => x.message || x).filter((m) => m.type === 'text' && m.body.text === 'Only once please');
@@ -240,11 +247,11 @@ async function oneFilledPerPage(browser, stage) {
   await page.unroute('**/app/signout');
   // While a message sends, its text box is locked: nothing typed meanwhile is lost or sent under the old id.
   await page.route('**/v1/phone/send', async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue().catch(() => {}); });
-  await page.getByPlaceholder(/Message your helper/).fill('Locked while sending');
+  await page.getByPlaceholder(/^Write /).fill('Locked while sending');
   await page.getByRole('button', { name: 'Send' }).click();
   await page.waitForTimeout(300);
   must(await page.locator('[data-composer] [name=text]').evaluate((e) => e.readOnly), 'the text box is locked while it sends');
-  await page.locator('.msg.me p', { hasText: 'Locked while sending' }).first().waitFor();
+  await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Locked while sending' }).first().waitFor();
   await page.waitForTimeout(300);
   must(!(await page.locator('[data-composer] [name=text]').evaluate((e) => e.readOnly)), 'the text box is open again after sending');
   await page.unroute('**/v1/phone/send');
@@ -286,8 +293,8 @@ async function oneFilledPerPage(browser, stage) {
   dv.j.phone_id = (await browserOf(kim)).id;
   await pv.locator('#b-conn[data-conn=retry]').waitFor();
   must(await pv.locator('#b-conn').getByText('Offline').isVisible() && await pv.getByRole('button', { name: 'Try now' }).isVisible(), 'a dropped live connection shows Offline with Try now');
-  await pv.getByText('ORCH-77').first().click();
-  await pv.locator('.msg p', { hasText: 'I set up the second server.' }).waitFor();
+  await openT(pv, 'ORCH-77');
+  await pv.locator('.msg-row .thread-line-text', { hasText: 'I set up the second server.' }).waitFor();
   must(true, 'an orch.msg/2 note that came over the stream shows in its ticket');
   await pv.getByRole('button', { name: 'Try now' }).click();
   await pv.locator('#b-conn[data-conn=live]').waitFor();
@@ -295,7 +302,9 @@ async function oneFilledPerPage(browser, stage) {
   // ORCH-3183: a note in the workspace's own chat (no ticket, as `orch relay send <device>` sends it) shows its line in
   // the list, as the phone's list does, without opening the chat
   await wsV2(ws3, { to: 'person', chat: chatOf(ws3.id, 'general'), kind: 'message', subtype: 'note', summary: 'The backup finished.' });
-  await pv.locator('.b-row[data-open="' + ws3.id + '"]', { hasText: 'The backup finished.' }).waitFor();
+  await TAB(pv, 'chats');
+  await pv.locator('.x-chat[data-open-chat="' + ws3.id + '"]', { hasText: 'The backup finished.' }).waitFor();
+  await openT(pv, 'ORCH-77');
   must(true, 'a note in the workspace chat shows its line in the list');
   // live: the ticket's title (a state ticket) and a request card arrive without a reload
   await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, kind: 'state', subtype: 'ticket', state: { ticket_view: view('Second server test', 'active', 1, 3), rev: 1, at: nowZ() } });
@@ -342,7 +351,7 @@ async function oneFilledPerPage(browser, stage) {
   // a command from another workspace: Allow once / No / More… with the scope spelled out
   const cmd = (title, task) => { const m = { to: ws3.id, chat: chatOf(mgmt.id, 't_cmdcmd'), kind: 'command', subtype: 'start_ticket', summary: 'Management asks to start: ' + title, command: { target: ws3.id, title, task, limits: { money: false } } }; m.command.params_sha256 = sha(canon({ subtype: m.subtype, target: ws3.id, chat: m.chat, title, task, limits: m.command.limits })); return m; };
   const k1 = await wsV2(mgmt, cmd('Test the second server', 'Run the switch-over test on Friday.'));
-  await pv.locator('.b-row', { hasText: 'New message' }).click();
+  await openW(pv, ws3.id);
   const kc = pv.locator(`.qcard[data-item="${k1.id}"]`);
   await kc.getByRole('button', { name: 'Allow once' }).waitFor();
   must(await kc.getByText('Run the switch-over test on Friday.').isVisible() && !(await kc.getByText('Spending money always asks you.').count()), 'command card shows the full task and no money line');
@@ -372,9 +381,9 @@ async function oneFilledPerPage(browser, stage) {
   must(true, 'No: not allowed, from the relay');
   // nothing only in this tab: a reload shows the same labels from the relay
   await pv.reload();
-  await pv.locator('.b-row', { hasText: 'New message' }).click();
+  await openW(pv, ws3.id);
   await pv.locator(`.qcard[data-item="${k2.id}"] [data-settled=refused]`).waitFor();
-  await pv.getByText('Second server test').first().click();
+  await openT(pv, 'Second server test');
   await pv.locator(`.qcard[data-item="${rq2.id}"] [data-settled]`, { hasText: 'Answered on the phone' }).waitFor();
   must(true, 'after a reload every label comes back from the relay');
   await pv.setViewportSize({ width: 390, height: 844 });
@@ -382,7 +391,8 @@ async function oneFilledPerPage(browser, stage) {
   await pv.locator('[data-back]').click();
   await pv.screenshot({ path: OUT + '/feed-list-390.png' });
   must(await pv.locator('#b-conn').getByText('Live').isVisible(), 'the connection state is in words at phone width too');
-  must(await pv.locator('.b-row', { hasText: 'Second server test' }).getByText('Answered on the phone').isVisible(), 'the list says the last question was answered, not the question again');
+  await TAB(pv, 'tickets');
+  must(await pv.locator('.short-group[aria-label=Working] .short-row', { hasText: 'Second server test' }).isVisible(), 'the answered ticket moved from Needs you to Working in the list');
   await pv.setViewportSize({ width: 1280, height: 800 });
   // sign out: the stream closes, the key is gone
   await pv.locator('.b-me > summary').click();
@@ -429,14 +439,14 @@ async function oneFilledPerPage(browser, stage) {
   await pl.reload();
   await pl.locator('#b-list .b-row').first().waitFor({ timeout: 2000 });
   must(await pl.locator('[data-feed-loading]').isVisible(), 'a reload halfway through still says Loading messages');
-  await pl.locator('.b-row[data-open="' + ws3.id + '"]', { hasText: 'The last item of the long feed.' }).waitFor({ timeout: 60000 });
+  await pl.locator('.x-chat[data-open-chat="' + ws3.id + '"]', { hasText: 'The last item of the long feed.' }).waitFor({ timeout: 60000 });
   await pl.locator('[data-feed-loading]').waitFor({ state: 'detached' });
   must(before >= 2 && feedAsks[0] !== '' && feedAsks.length < LONG / PAGE, 'after the reload the feed went on from the saved place ' + feedAsks[0] + ' (' + before + ' + ' + feedAsks.length + ' pages), up to its last item');
   await pl.waitForTimeout(3500); // the kept place is written a moment after the last page
   feedAsks.length = 0;
   const t1 = Date.now();
   await pl.reload();
-  await pl.locator('.b-row[data-open="' + ws3.id + '"]', { hasText: 'The last item of the long feed.' }).waitFor({ timeout: 2000 });
+  await pl.locator('.x-chat[data-open-chat="' + ws3.id + '"]', { hasText: 'The last item of the long feed.' }).waitFor({ timeout: 2000 });
   const againMs = Date.now() - t1;
   must(againMs <= 2000, 'the next open shows the list and the last line from the kept feed in ' + againMs + ' ms');
   await pl.waitForTimeout(800);
@@ -461,10 +471,11 @@ async function oneFilledPerPage(browser, stage) {
   // phone width
   const p2 = await (await browser.newContext({ viewport: { width: 390, height: 844 }, storageState: await ctx.storageState() })).newPage();
   await p2.goto(PUB + '/app');
-  await p2.getByText('Spring newsletter').first().waitFor();
+  await TAB(p2, 'tickets');
+  await p2.locator('.short-row', { hasText: 'Spring newsletter' }).first().waitFor();
   await p2.screenshot({ path: OUT + '/list-390.png' });
-  await p2.getByText('Spring newsletter').first().click();
-  await p2.locator('.msg p', { hasText: 'I read your notes' }).waitFor();
+  await openT(p2, 'Spring newsletter');
+  await p2.locator('.msg-row .thread-line-text', { hasText: 'I read your notes' }).waitFor();
   await p2.screenshot({ path: OUT + '/thread-390.png' });
   // Cut by the admin: the next request shows the signed-out page.
   must((await admin('POST', '/admin/api/browsers/' + d.j.phone_id + '/signout')).s === 204, 'admin signed the browser out');
