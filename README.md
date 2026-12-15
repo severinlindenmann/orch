@@ -4,11 +4,13 @@
 
 <p align="center"><b>Give your AI agents a shared to-do list that shows its proof, and an easy way to reach you and each other.</b></p>
 
-<p align="center"><img src="docs/images/dashboard-home.png" alt="The orch dashboard: what needs you, your tickets, which agents are working" width="900"></p>
+<p align="center"><img src="docs/images/orch-banner.png" alt="orch: your agents do the work, you keep every decision. The dashboard Home shows what needs you: a result to check and two questions with one-click answers" width="900"></p>
 
 orch works with the agent tool you already use: Claude, Codex, GitHub Copilot, or any command you can type. Your agent keeps its work in
 simple **tickets**. Every task needs **proof** before it counts as done. When the agent needs a decision, it
 asks you a **question**, and you can answer from your browser or your iPhone.
+
+<p align="center"><img src="docs/images/orch-questions.png" alt="When an agent needs you, it asks: the same question on the dashboard Home and on a phone, with a suggested answer" width="900"></p>
 
 > Status: **prototype**. It runs and is tested, but expect rough edges.
 
@@ -26,7 +28,7 @@ Five parts. Use one or all of them. The first part works fully on its own, with 
 
 <table>
 <tr>
-<td width="50%" valign="top"><b>Dashboard: one ticket</b><br><img src="docs/images/dashboard-ticket.png" alt="A ticket in the dashboard with its agent, owner and due day"></td>
+<td width="50%" valign="top"><b>Dashboard: one ticket</b><br><img src="docs/images/dashboard-ticket.png" alt="A ticket in the dashboard with its question, tasks done and what was asked"></td>
 <td width="50%" valign="top"><b>Publish: encrypted files</b><br><img src="docs/images/publish-files.png" alt="Publish admin page listing encrypted file shares"></td>
 </tr>
 <tr>
