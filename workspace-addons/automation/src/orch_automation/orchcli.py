@@ -310,8 +310,9 @@ def end_waits() -> None:
 
 
 def _end(p: subprocess.Popen) -> None:
-    with contextlib.suppress(OSError):
-        os.killpg(p.pid, signal.SIGTERM)
+    if os.name != "nt":  # Windows has no os.killpg (and relay_since starts no group there)
+        with contextlib.suppress(OSError):
+            os.killpg(p.pid, signal.SIGTERM)
     with contextlib.suppress(OSError):
         p.terminate()
 
