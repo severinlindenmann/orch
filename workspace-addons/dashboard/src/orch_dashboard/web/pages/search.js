@@ -90,7 +90,9 @@ if (typeof module === 'object' && module.exports) {
         items:q => searchGroups(q, {needs:needs(), helpers:helpers(), pages:pages(), actions:actions(), tickets:q ? ticketRows() : []})});
       palette.open();
     }
-    window.DashSearch = {open:searchOpen, working:() => searchWorking(window.LiveSessions?.list, typeof state === 'object' ? state?.counts : null)};
+    // app.js's state, read when asked (no typeof on it: that would keep app.js out of the page's bundle)
+    const searchCounts = () => { try { return state?.counts ?? null; } catch { return null; } };
+    window.DashSearch = {open:searchOpen, working:() => searchWorking(window.LiveSessions?.list, searchCounts())};
     // Ctrl/Cmd K on any page, also while typing in a field (it is the one way to search from everywhere); a window
     // that is open already keeps the keys, except the palette itself, which K closes again.
     document.addEventListener('keydown', e => {
