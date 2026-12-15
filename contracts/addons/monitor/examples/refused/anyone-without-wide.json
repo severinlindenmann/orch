@@ -1,0 +1,1 @@
+{"id": "r_bad00004", "title": "Any node", "watch": {"programs": "node", "started_by": "anyone"}, "when": {"metric": "count", "over": 5}, "then": {"do": "stop"}, "_refused": "a person allows it wider"}

@@ -1,0 +1,11 @@
+{
+  "schema": "orch.monitor.rule/1",
+  "id": "r_d15c0001",
+  "title": "Backup disk getting full",
+  "computer": "this",
+  "watch": { "disk": "external" },
+  "when": { "metric": "free_pct", "under": 10, "for": "5m", "clear": 12 },
+  "then": { "do": "tell" },
+  "tell": "home",
+  "made_by": "human:severin"
+}

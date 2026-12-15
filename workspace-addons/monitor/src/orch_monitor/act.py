@@ -32,7 +32,7 @@ import signal
 import subprocess
 from pathlib import Path
 
-from . import catalogue, owned, store
+from . import catalogue, owned, store, words
 from .judge import pick, worse
 from .rules import kind_of
 
@@ -127,7 +127,8 @@ def note_limit(root: Path, rule: dict, rs: dict, ep: dict) -> str | None:
     ep["limit_counted"] = True
     rs["limit_hits"] = rs.get("limit_hits", 0) + 1
     if rs["limit_hits"] >= 2 and rule["state"] == "on":
-        set_state(root, rule, "trying")
+        # only a person turns a braked rule on again (ORCH-3577)
+        set_state(root, rule, "trying", None if rule.get("builtin") else {"braked": True})
         rs["limit_hits"] = 0
         return "trying"
     return None
@@ -194,7 +195,7 @@ def stop_programs(members: list[dict], table, helper_pids: set, now: float) -> l
                 "ticket": m.get("ticket"),  # whose helper started it: the notice counts what was stopped
             }
             for c in owned.below([m["pid"]], table)
-            if not owned.protected(c, helper_pids)
+            if not owned.protected(c, helper_pids) and (m.get("ticket") or not owned.open_app(c))
         ]
         for g in reversed(group):  # children first
             p = by_pid.get(g["pid"])
@@ -358,11 +359,25 @@ def carry_out(
         _write(root, [{"rule": rule["id"], "target": target, "do": do, "intent": True, **what}])
         with store.busy(root):
             res, tickets = _act(root, do, what, things, table, helper_pids, st, now, why)
+        own = rule.get("ticket")
+        if own and own not in tickets and (res.get("stopped") or res.get("cleaned")):
+            # every action is told on a ticket (ORCH-3577): a clean, or a wider stop of programs no ticket started,
+            # goes on the ticket of the rule's helper
+            notice(root, own, _rule_line(rule, do, res))
+            tickets = [*tickets, own]
         if do != "stop" or res["stopped"]:  # a stop that stopped nothing is no action of the rule (ORCH-3825)
             rs = st["rules"].setdefault(rule["id"], {})
             rs.setdefault("actions", []).append(now)
             rs["actions"] = _recent(rs["actions"], now)
     return res, tickets
+
+
+def _rule_line(rule: dict, do: str, res: dict) -> str:
+    if do == "stop":
+        names = ", ".join(res.get("names") or [])[:120]
+        return f"Monitor stopped {res['stopped']} program(s) ({names}, {res.get('memory_gb', 0)} GB): rule '{rule['title']}'."
+    what = words.ENTRY_WORDS.get(rule["then"].get("entry") or "", "orch folders")
+    return f"Monitor removed {res['cleaned']} {what} ({res.get('freed_gb', 0)} GB): rule '{rule['title']}'. Never your own files."
 
 
 def _act(
@@ -397,11 +412,8 @@ def _act(
                 continue
             n = len(mine)
             names = ", ".join(sorted({d["name"] for d in mine}))[:120]
-            notice(
-                root,
-                t,
-                f"Monitor stopped {n} program(s) this ticket's helper started ({names}, {res['memory_gb']} GB): {why}.",
-            )
+            gb = round(sum(d.get("memory_gb") or 0 for d in mine), 2)  # this ticket's programs, not every ticket's
+            notice(root, t, f"Monitor stopped {n} program(s) this ticket's helper started ({names}, {gb} GB): {why}.")
     else:
         results = catalogue.clean(what["entry"], things, root)
         res = {
@@ -538,7 +550,9 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
         return _write(root, out)
     if rule["state"] == "trying":
         if event == "fire":
-            rs["tries"] = rs.get("tries", 0) + 1
+            from . import trycard
+
+            trycard.count_try(rs, rule, now)  # the try-run card waits for 3 tries or a day
             rs["last_try"] = {"at": now, **what}
             out.append(
                 {
