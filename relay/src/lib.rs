@@ -37,6 +37,7 @@ pub mod subs_push;
 pub mod transcribe;
 pub mod update;
 pub mod util;
+pub mod webapp;
 pub mod webhook_proof;
 pub mod webhooks;
 pub mod wipe;
