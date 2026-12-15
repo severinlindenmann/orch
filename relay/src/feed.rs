@@ -946,6 +946,13 @@ fn settle(
             "An answer or decision from a device needs its client_id.",
         ));
     };
+    // ORCH-4140: Always, a command approval and Merge from a web browser need a fresh authenticator code
+    if crate::webapp::is_web(c, pid)
+        && !crate::webapp::stepped_up(c, pid)
+        && crate::webapp::answer_needs_step_up(&item, &msg)
+    {
+        return Err(crate::webapp::step_up_needed());
+    }
     let (cur, _) = item_state(c, &rt)?;
     let settled_now = |cur: &Value| json!({"value": cur["value"], "rev": cur["rev"], "where": cur["where"], "at": cur["at"]});
     // the same client_id again: identical = the first result again, anything else = conflict (§3.1)

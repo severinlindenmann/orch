@@ -50,23 +50,53 @@ pub fn workspace(c: &Connection, h: &HeaderMap) -> Res<String> {
 
 /// (phone id, name, workspaces it may reach) of an authenticated phone call.
 pub fn phone(c: &Connection, h: &HeaderMap) -> Res<(String, String, Vec<String>)> {
+    // A browser signed in to the web app: the session layer checked its cookie (and the proof of a write).
+    if let Some(id) = crate::webapp::vouched_device(h) {
+        let name: Option<String> = c
+            .query_row(
+                "SELECT name FROM phones WHERE id=?1 AND kind='web'",
+                [&id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(name) = name else {
+            return Err(unauthorized());
+        };
+        c.execute(
+            "UPDATE phones SET last_seen=?2, idle_warned_at=NULL WHERE id=?1",
+            rusqlite::params![id, now()],
+        )?;
+        let ws = crate::webapp::reach_of(c, &id)?.unwrap_or_default();
+        return Ok((id, name, ws));
+    }
     let (Some(id), Some(tok)) = (header(h, "x-orch-phone"), bearer(h)) else {
         return Err(unauthorized());
     };
-    let row: Option<(Option<String>, String, String)> = c
+    let row: Option<(Option<String>, String, String, String)> = c
         .query_row(
-            "SELECT token_hash,name,workspaces FROM phones WHERE id=?1",
+            "SELECT token_hash,name,workspaces,kind FROM phones WHERE id=?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
     match row {
-        Some((Some(hh), name, ws)) if ct_eq(&hh, &token_hash(tok)) => {
+        // a web device has no token: only its session gets in
+        Some((Some(hh), name, ws, kind)) if kind != "web" && ct_eq(&hh, &token_hash(tok)) => {
+            // an old browser link stops at the end of its grace time (ORCH-4140)
+            if kind == "browser" && crate::webapp::old_links_ended(c) {
+                return Err(gone(
+                    "This browser link has stopped. Sign in with your relay account on this relay's /app page instead.",
+                ));
+            }
             c.execute(
                 "UPDATE phones SET last_seen=?2, idle_warned_at=NULL, orch_version=COALESCE(?3, orch_version) WHERE id=?1",
                 rusqlite::params![id, now(), client_version(h)],
             )?;
-            Ok((id.to_string(), name, store::parse_ws_list(&ws)))
+            let ws = match crate::webapp::reach_of(c, id)? {
+                Some(reach) => reach,
+                None => store::parse_ws_list(&ws),
+            };
+            Ok((id.to_string(), name, ws))
         }
         _ => Err(unauthorized()),
     }

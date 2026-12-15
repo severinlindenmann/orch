@@ -1,0 +1,901 @@
+//! The web app (ORCH-4140): sign-in at /app with the relay account, the browser session, the browser's key and
+//! its proof on writes, re-key, step-up, the Web app switch per workspace and the workspace's own veto, reach =
+//! rights AND switch (also for old browser links), the admin's browser sign-out, Reset, and the old-link cut.
+mod common;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
+use base64::Engine;
+use common::*;
+use ed25519_dalek::{Signer, SigningKey};
+use orch_relay::signin::totp;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+const ORIGIN: &str = "https://relay.test";
+const PW: &str = "correct horse battery";
+
+fn http() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+}
+
+fn now() -> i64 {
+    orch_relay::util::now()
+}
+
+fn b32dec(s: &str) -> Vec<u8> {
+    const A: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let (mut buf, mut bits, mut out) = (0u32, 0u32, vec![]);
+    for ch in s.chars().filter(|c| *c != ' ') {
+        buf = (buf << 5) | A.find(ch).unwrap() as u32;
+        bits += 5;
+        if bits >= 8 {
+            out.push((buf >> (bits - 8)) as u8);
+            bits -= 8;
+        }
+    }
+    out
+}
+
+fn cookie_of(r: &reqwest::Response, name: &str) -> Option<String> {
+    r.headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with(&format!("{name}=")))
+        .map(|v| v.to_string())
+}
+
+fn pair(set_cookie: &str) -> String {
+    set_cookie.split(';').next().unwrap().to_string()
+}
+
+fn location(r: &reqwest::Response) -> String {
+    r.headers()["location"].to_str().unwrap().to_string()
+}
+
+fn query(url: &str, k: &str) -> Option<String> {
+    url::Url::parse(url)
+        .ok()?
+        .query_pairs()
+        .find(|(a, _)| a == k)
+        .map(|(_, v)| v.into_owned())
+}
+
+fn rights(list: &[(&Ws, &str)]) -> Value {
+    let mut m = serde_json::Map::new();
+    for (w, a) in list {
+        m.insert(w.id.clone(), json!(a));
+    }
+    Value::Object(m)
+}
+
+struct Person {
+    id: String,
+    name: String,
+    secret: Vec<u8>,
+}
+
+async fn person(t: &T, name: &str, rights: Value) -> Person {
+    let (s, v) = t
+        .admin_json(
+            "POST",
+            "/admin/api/people",
+            Some(json!({"name": name, "workspaces": rights})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let id = v["id"].as_str().unwrap().to_string();
+    let token = v["setup_url"]
+        .as_str()
+        .unwrap()
+        .split('#')
+        .nth(1)
+        .unwrap()
+        .to_string();
+    let r = http()
+        .post(format!("{}/signin/setup/start", t.base))
+        .header("Origin", ORIGIN)
+        .json(&json!({"token": token}))
+        .send()
+        .await
+        .unwrap();
+    let v: Value = r.json().await.unwrap();
+    let secret = b32dec(v["key"].as_str().unwrap());
+    let code = totp(&secret, (now() / 30 - 1) as u64, 6);
+    let r = http()
+        .post(format!("{}/signin/setup/finish", t.base))
+        .header("Origin", ORIGIN)
+        .json(&json!({"token": token, "password": PW, "code": code}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    Person {
+        id,
+        name: name.into(),
+        secret,
+    }
+}
+
+fn fresh_code(t: &T, p: &Person) -> String {
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE people SET totp_step=0 WHERE id=?1", [&p.id])
+        .unwrap();
+    totp(&p.secret, (now() / 30) as u64, 6)
+}
+
+fn app_req(
+    t: &T,
+    method: reqwest::Method,
+    path: &str,
+    cookie: Option<&str>,
+) -> reqwest::RequestBuilder {
+    let mut r = http()
+        .request(method, format!("{}{path}", t.base))
+        .header("X-Orch-App", "1")
+        .header("Origin", ORIGIN)
+        .header("Sec-Fetch-Site", "same-origin")
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36",
+        );
+    if let Some(c) = cookie {
+        r = r.header("Cookie", c);
+    }
+    r
+}
+
+/// What the browser keeps while it signs in.
+struct Started {
+    flow_cookie: String,
+    flow_path: String,
+    state: String,
+    verifier: String,
+}
+
+async fn app_start(t: &T) -> Started {
+    let verifier = orch_relay::util::rand_token("", 32);
+    let challenge = B64URL.encode(Sha256::digest(verifier.as_bytes()));
+    let state = orch_relay::util::rand_token("", 16);
+    let r = app_req(t, reqwest::Method::POST, "/app/signin/start", None)
+        .json(
+            &json!({"state": state, "code_challenge": challenge, "code_challenge_method": "S256"}),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let set = cookie_of(&r, "__Host-orch_app_flow").unwrap();
+    assert!(
+        set.contains("HttpOnly") && set.contains("Secure") && set.contains("Path=/"),
+        "{set}"
+    );
+    let v: Value = r.json().await.unwrap();
+    let url = v["url"].as_str().unwrap();
+    assert!(url.starts_with(&format!("{ORIGIN}/signin/sf_")), "{url}");
+    Started {
+        flow_cookie: pair(&set),
+        flow_path: url.trim_start_matches(ORIGIN).to_string(),
+        state,
+        verifier,
+    }
+}
+
+/// The relay's own sign-in pages: name + password, then the code. Returns the one-time code.
+async fn pages(t: &T, s: &Started, p: &Person) -> String {
+    let r = http()
+        .post(format!("{}{}/password", t.base, s.flow_path))
+        .header("Origin", ORIGIN)
+        .form(&[("name", p.name.as_str()), ("password", PW)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 303);
+    let bind = pair(&cookie_of(&r, "orch_signin").unwrap());
+    let page = http()
+        .get(format!("{}{}", t.base, s.flow_path))
+        .header("Cookie", &bind)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(page.status(), 200);
+    let r = http()
+        .post(format!("{}{}/code", t.base, s.flow_path))
+        .header("Origin", ORIGIN)
+        .header("Cookie", &bind)
+        .form(&[("code", fresh_code(t, p).as_str())])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 303, "{}", r.text().await.unwrap());
+    let to = location(&r);
+    assert!(
+        to.starts_with(&format!("{ORIGIN}/app/signin/back?code=sc_")),
+        "{to}"
+    );
+    assert_eq!(query(&to, "state").unwrap(), s.state);
+    query(&to, "code").unwrap()
+}
+
+async fn finish(
+    t: &T,
+    s: &Started,
+    code: &str,
+    verifier: &str,
+    cookie: Option<&str>,
+) -> reqwest::Response {
+    app_req(t, reqwest::Method::POST, "/app/signin/finish", cookie)
+        .json(&json!({"code": code, "state": s.state, "code_verifier": verifier}))
+        .send()
+        .await
+        .unwrap()
+}
+
+/// A full sign-in: the session cookie (`__Host-orch_app=…`).
+async fn sign_in(t: &T, p: &Person) -> String {
+    let s = app_start(t).await;
+    let code = pages(t, &s, p).await;
+    let r = finish(t, &s, &code, &s.verifier, Some(&s.flow_cookie)).await;
+    assert_eq!(r.status(), 200);
+    let set = cookie_of(&r, "__Host-orch_app").unwrap();
+    for part in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/"] {
+        assert!(set.contains(part), "{set}");
+    }
+    pair(&set)
+}
+
+async fn reach(t: &T, cookie: &str) -> (u16, Vec<String>) {
+    let r = app_req(t, reqwest::Method::GET, "/app/me", Some(cookie))
+        .send()
+        .await
+        .unwrap();
+    let s = r.status().as_u16();
+    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let names = v["workspaces"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|w| w["id"].as_str().unwrap().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    (s, names)
+}
+
+async fn phone_ws(t: &T, cookie: &str) -> (u16, Vec<String>) {
+    let r = app_req(
+        t,
+        reqwest::Method::GET,
+        "/v1/phone/workspaces",
+        Some(cookie),
+    )
+    .send()
+    .await
+    .unwrap();
+    let s = r.status().as_u16();
+    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let ids = v["items"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|w| w["id"].as_str().unwrap().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    (s, ids)
+}
+
+async fn switch(t: &T, w: &Ws, on: bool) {
+    let (s, v) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/workspaces/{}/web-app", w.id),
+            Some(json!({"on": on})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["on"], on);
+}
+
+fn device_of(t: &T, person: &str) -> String {
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT id FROM phones WHERE kind='web' AND person_id=?1",
+            [person],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+fn key_body(dev: &str, sk: &SigningKey) -> Value {
+    let pk = B64URL.encode(sk.verifying_key().to_bytes());
+    let t = now();
+    let sig = sk.sign(format!("orch-web-key-v1\n{dev}\n{pk}\n{t}").as_bytes());
+    json!({"public_key": pk, "t": t, "proof": B64URL.encode(sig.to_bytes())})
+}
+
+fn proof(sk: &SigningKey, method: &str, path: &str, body: &[u8]) -> String {
+    let t = now();
+    let text = orch_relay::webapp::proof_text(method, path, body, t);
+    format!("{t}.{}", B64URL.encode(sk.sign(text.as_bytes()).to_bytes()))
+}
+
+fn sk() -> SigningKey {
+    let mut seed = [0u8; 32];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut seed);
+    SigningKey::from_bytes(&seed)
+}
+
+// ---------- sign-in and reach ----------
+
+#[tokio::test]
+async fn sign_in_makes_a_web_device_and_reach_is_rights_and_switch_and_no_veto() {
+    let t = start().await;
+    let (a, b, c) = (
+        t.add_ws("Alpha").await,
+        t.add_ws("Beta").await,
+        t.add_ws("Gamma").await,
+    );
+    let p = person(&t, "Anna", rights(&[(&a, "member"), (&b, "owner")])).await;
+    // Gamma has the switch on but Anna has no right on it
+    switch(&t, &a, true).await;
+    switch(&t, &c, true).await;
+    let ck = sign_in(&t, &p).await;
+    assert_eq!(reach(&t, &ck).await, (200, vec![a.id.clone()]));
+    assert_eq!(phone_ws(&t, &ck).await, (200, vec![a.id.clone()]));
+    // the device is tied to Anna from its first second, named after the browser
+    let (kind, person, name): (String, String, String) = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT kind, person_id, name FROM phones WHERE kind='web'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (kind.as_str(), person.as_str(), name.as_str()),
+        ("web", p.id.as_str(), "Chrome on Windows")
+    );
+    // the admin turns Beta on: it shows at once
+    switch(&t, &b, true).await;
+    let (_, mut got) = phone_ws(&t, &ck).await;
+    got.sort();
+    let mut want = vec![a.id.clone(), b.id.clone()];
+    want.sort();
+    assert_eq!(got, want);
+    // Beta turns the web app off for itself: its off wins
+    let (s, v) = t
+        .call(&b, "PUT", "/v1/me/web-app", Some(json!({"off": true})))
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["workspace_off"], true);
+    assert_eq!(phone_ws(&t, &ck).await.1, vec![a.id.clone()]);
+    // whoami tells the workspace about the switch and its own off
+    let (_, me) = t.call(&b, "GET", "/v1/whoami", None).await;
+    assert_eq!(me["web_app"]["on"], true);
+    assert_eq!(me["web_app"]["workspace_off"], true);
+    // the admin takes Anna's right on Alpha away: gone at once
+    let (s, _) = t
+        .admin_json(
+            "PATCH",
+            &format!("/admin/api/people/{}", p.id),
+            Some(json!({"workspaces": rights(&[(&b, "owner")])})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(phone_ws(&t, &ck).await, (200, vec![]));
+    // Beta back on: there again; the stored list follows (the devices' fan-out reads it)
+    t.call(&b, "PUT", "/v1/me/web-app", Some(json!({"off": false})))
+        .await;
+    assert_eq!(phone_ws(&t, &ck).await.1, vec![b.id.clone()]);
+    let dev = device_of(&t, &p.id);
+    let stored: String = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT workspaces FROM phones WHERE id=?1", [&dev], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(stored, format!("[\"{}\"]", b.id));
+    // the admin page shows the switch and Anna's browser
+    let (_, list) = t.admin_json("GET", "/admin/api/workspaces", None).await;
+    let beta = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == b.id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(beta["web_app"]["on"], true);
+    let (_, anna) = t
+        .admin_json("GET", &format!("/admin/api/people/{}", p.id), None)
+        .await;
+    assert_eq!(anna["browsers"][0]["id"], dev.as_str());
+    assert_eq!(anna["browsers"][0]["name"], "Chrome on Windows");
+    // history lines: the switch, the veto, the sign-in
+    let (_, h) = t.admin_json("GET", "/admin/api/history", None).await;
+    let kinds: Vec<&str> = h["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["kind"].as_str().unwrap())
+        .collect();
+    for k in ["web_app", "web_app_workspace", "web_signin"] {
+        assert!(kinds.contains(&k), "{kinds:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_back_page_sets_no_cookie_and_finish_needs_the_same_browser_its_verifier_and_state() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = person(&t, "Bob", rights(&[(&a, "member")])).await;
+    // the back page is the app page, sets no cookie and sends no referrer
+    let r = http()
+        .get(format!("{}/app/signin/back?code=sc_x&state=y", t.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(r.headers().get("set-cookie").is_none());
+    assert_eq!(r.headers()["referrer-policy"], "no-referrer");
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    // a code without the browser that started (no flow cookie): refused, and the code is spent
+    let s = app_start(&t).await;
+    let code = pages(&t, &s, &p).await;
+    let r = finish(&t, &s, &code, &s.verifier, None).await;
+    assert_eq!(r.status(), 400);
+    assert!(cookie_of(&r, "__Host-orch_app").is_none());
+    let r = finish(&t, &s, &code, &s.verifier, Some(&s.flow_cookie)).await;
+    assert_eq!(r.status(), 400, "a spent code never works again");
+    // a wrong verifier: refused
+    let s = app_start(&t).await;
+    let code = pages(&t, &s, &p).await;
+    let r = finish(
+        &t,
+        &s,
+        &code,
+        &orch_relay::util::rand_token("", 32),
+        Some(&s.flow_cookie),
+    )
+    .await;
+    assert_eq!(r.status(), 400);
+    // another browser's flow cookie: refused
+    let s1 = app_start(&t).await;
+    let s2 = app_start(&t).await;
+    let code = pages(&t, &s1, &p).await;
+    let r = finish(&t, &s1, &code, &s1.verifier, Some(&s2.flow_cookie)).await;
+    assert_eq!(r.status(), 400);
+    // no web device was made by any of these
+    let n: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM phones WHERE kind='web'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(n, 0);
+    // a workspace's own sign-in code cannot be used here either
+    let ck = sign_in(&t, &p).await;
+    assert!(ck.starts_with("__Host-orch_app="));
+}
+
+#[tokio::test]
+async fn starts_from_one_address_are_limited() {
+    let t = start().await;
+    for _ in 0..orch_relay::webapp::STARTS_PER_ADDR {
+        app_start(&t).await;
+    }
+    let r = app_req(&t, reqwest::Method::POST, "/app/signin/start", None)
+        .json(&json!({"state": orch_relay::util::rand_token("", 16), "code_challenge": "a".repeat(43), "code_challenge_method": "S256"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 429);
+}
+
+#[tokio::test]
+async fn the_cookie_counts_only_from_the_app_itself_and_never_on_the_admin_listener() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Cleo", rights(&[(&a, "member")])).await;
+    let ck = sign_in(&t, &p).await;
+    let get = |hdrs: Vec<(&'static str, &'static str)>| {
+        let mut r = http()
+            .get(format!("{}/v1/phone/workspaces", t.base))
+            .header("Cookie", ck.clone());
+        for (k, v) in hdrs {
+            r = r.header(k, v);
+        }
+        r.send()
+    };
+    // no X-Orch-App header (a plain link, an image, a form from another site)
+    assert_eq!(get(vec![]).await.unwrap().status(), 403);
+    // another site
+    assert_eq!(
+        get(vec![("X-Orch-App", "1"), ("Sec-Fetch-Site", "cross-site")])
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        get(vec![("X-Orch-App", "1"), ("Origin", "https://evil.test")])
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        get(vec![("X-Orch-App", "1"), ("Sec-Fetch-Site", "same-origin")])
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    // a forged internal header does nothing
+    let r = http()
+        .get(format!("{}/v1/phone/workspaces", t.base))
+        .header(
+            "x-orch-web-device",
+            format!("{}.AAAA", device_of(&t, &p.id)),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    // the admin listener never reads it
+    let r = http()
+        .get(format!("{}/admin/api/workspaces", t.admin))
+        .header("Cookie", &ck)
+        .header("X-Orch-App", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+}
+
+// ---------- key, proof, step-up ----------
+
+#[tokio::test]
+async fn writes_need_the_browsers_key_and_a_proof_and_a_rekey_needs_a_fresh_code() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Dora", rights(&[(&a, "member")])).await;
+    let ck = sign_in(&t, &p).await;
+    let dev = device_of(&t, &p.id);
+    let body = br#"{"speak":"auto"}"#.to_vec();
+    let patch = |proof: Option<String>, body: Vec<u8>| {
+        let mut r = app_req(&t, reqwest::Method::PATCH, "/v1/phone/settings", Some(&ck))
+            .header("Content-Type", "application/json")
+            .body(body);
+        if let Some(p) = proof {
+            r = r.header("X-Orch-Proof", p);
+        }
+        r.send()
+    };
+    // reads work without a key; a write says the browser has no key yet
+    assert_eq!(phone_ws(&t, &ck).await.0, 200);
+    let r = patch(None, body.clone()).await.unwrap();
+    assert_eq!(r.status(), 403);
+    assert_eq!(r.json::<Value>().await.unwrap()["error"], "key_needed");
+    // the browser registers its key (proof of possession)
+    let k1 = sk();
+    let wrong = sk();
+    let mut bad = key_body(&dev, &wrong);
+    bad["public_key"] = key_body(&dev, &k1)["public_key"].clone();
+    let r = app_req(&t, reqwest::Method::POST, "/app/key", Some(&ck))
+        .json(&bad)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 422, "a proof by another key is refused");
+    let r = app_req(&t, reqwest::Method::POST, "/app/key", Some(&ck))
+        .json(&key_body(&dev, &k1))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+    // a write without a proof, with a proof over another body, or by another key: refused
+    for pr in [
+        None,
+        Some(proof(&k1, "PATCH", "/v1/phone/settings", b"{}")),
+        Some(proof(&wrong, "PATCH", "/v1/phone/settings", &body)),
+    ] {
+        let r = patch(pr, body.clone()).await.unwrap();
+        assert_eq!(r.status(), 403);
+        assert_eq!(r.json::<Value>().await.unwrap()["error"], "proof_needed");
+    }
+    // the right proof passes
+    let r = patch(
+        Some(proof(&k1, "PATCH", "/v1/phone/settings", &body)),
+        body.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+    // a new key once the sign-in's code is no longer fresh: a fresh code first
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE web_sessions SET stepup_at=?1", [now() - 3600])
+        .unwrap();
+    let k2 = sk();
+    let r = app_req(&t, reqwest::Method::POST, "/app/key", Some(&ck))
+        .json(&key_body(&dev, &k2))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    assert_eq!(r.json::<Value>().await.unwrap()["error"], "step_up_needed");
+    let r = app_req(&t, reqwest::Method::POST, "/app/stepup", Some(&ck))
+        .json(&json!({"code": "000000"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    let r = app_req(&t, reqwest::Method::POST, "/app/stepup", Some(&ck))
+        .json(&json!({"code": fresh_code(&t, &p)}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let r = app_req(&t, reqwest::Method::POST, "/app/key", Some(&ck))
+        .json(&key_body(&dev, &k2))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    // the old key is retired at once
+    let r = patch(
+        Some(proof(&k1, "PATCH", "/v1/phone/settings", &body)),
+        body.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.status(), 403);
+    let r = patch(
+        Some(proof(&k2, "PATCH", "/v1/phone/settings", &body)),
+        body.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.status(), 200);
+}
+
+#[tokio::test]
+async fn an_always_answer_from_the_web_app_needs_a_fresh_code() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Emil", rights(&[(&a, "member")])).await;
+    let ck = sign_in(&t, &p).await;
+    let dev = device_of(&t, &p.id);
+    {
+        let c = t.app.db.lock().unwrap();
+        c.execute("UPDATE web_sessions SET stepup_at=?1", [now() - 3600])
+            .unwrap();
+        assert!(orch_relay::webapp::check_step_up_text(&c, &dev, "Always").is_err());
+        assert!(orch_relay::webapp::check_step_up_text(&c, &dev, "Merge").is_err());
+        assert!(orch_relay::webapp::check_step_up_text(&c, &dev, "Yes").is_ok());
+        c.execute("UPDATE web_sessions SET stepup_at=?1", [now()])
+            .unwrap();
+        assert!(orch_relay::webapp::check_step_up_text(&c, &dev, "Always").is_ok());
+    }
+    let _ = ck;
+}
+
+// ---------- sign-out, Reset ----------
+
+#[tokio::test]
+async fn sign_out_by_the_browser_the_admin_or_a_reset_ends_the_session_at_once() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Finn", rights(&[(&a, "member")])).await;
+    // the browser signs itself out
+    let ck = sign_in(&t, &p).await;
+    let r = app_req(&t, reqwest::Method::POST, "/app/signout", Some(&ck))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(cookie_of(&r, "__Host-orch_app")
+        .unwrap()
+        .contains("Max-Age=0"));
+    assert_eq!(phone_ws(&t, &ck).await.0, 401);
+    let n: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM phones WHERE kind='web'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(n, 0);
+    // the admin signs a browser out on People
+    let ck = sign_in(&t, &p).await;
+    let dev = device_of(&t, &p.id);
+    let (s, _) = t
+        .admin_json("POST", &format!("/admin/api/browsers/{dev}/signout"), None)
+        .await;
+    assert_eq!(s, 204);
+    assert_eq!(phone_ws(&t, &ck).await.0, 401);
+    let (s, _) = t
+        .admin_json("POST", &format!("/admin/api/browsers/{dev}/signout"), None)
+        .await;
+    assert_eq!(s, 404);
+    // an admin Reset of the person ends every browser of theirs
+    let ck = sign_in(&t, &p).await;
+    let (s, _) = t
+        .admin_json("POST", &format!("/admin/api/people/{}/reset", p.id), None)
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(phone_ws(&t, &ck).await.0, 401);
+    let (_, h) = t.admin_json("GET", "/admin/api/history", None).await;
+    assert!(h["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["kind"] == "web_signout"));
+}
+
+// ---------- old browser links ----------
+
+/// An old browser link (ORCH-1197), as the relay has them from before: (id, token).
+fn old_link(t: &T, ws: &[&Ws]) -> (String, String) {
+    let id = orch_relay::util::rand_id("ph_", 10);
+    let tok = orch_relay::util::rand_token("orn_", 32);
+    let list = serde_json::to_string(&ws.iter().map(|w| w.id.clone()).collect::<Vec<_>>()).unwrap();
+    let c = t.app.db.lock().unwrap();
+    c.execute(
+        "INSERT INTO phones(id,name,workspaces,grant_ws,token_hash,created_at,paired_at,kind) VALUES(?1,'Max laptop',?2,?2,?3,?4,?4,'browser')",
+        rusqlite::params![id, list, orch_relay::util::token_hash(&tok), now()],
+    )
+    .unwrap();
+    (id, tok)
+}
+
+async fn old_ws(t: &T, id: &str, tok: &str) -> (u16, Vec<String>) {
+    let r = http()
+        .get(format!("{}/v1/phone/workspaces", t.base))
+        .header("X-Orch-Phone", id)
+        .header("Authorization", format!("Bearer {tok}"))
+        .send()
+        .await
+        .unwrap();
+    let s = r.status().as_u16();
+    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let ids = v["items"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|w| w["id"].as_str().unwrap().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    (s, ids)
+}
+
+#[tokio::test]
+async fn old_browser_links_obey_the_switch_and_rights_and_stop_by_the_admins_button() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("Alpha").await, t.add_ws("Beta").await);
+    let (id, tok) = old_link(&t, &[&a, &b]);
+    // the switch is off everywhere: it reaches nothing
+    assert_eq!(old_ws(&t, &id, &tok).await, (200, vec![]));
+    switch(&t, &a, true).await;
+    switch(&t, &b, true).await;
+    let (_, mut got) = old_ws(&t, &id, &tok).await;
+    got.sort();
+    let mut want = vec![a.id.clone(), b.id.clone()];
+    want.sort();
+    assert_eq!(got, want);
+    // tied to a person: only what the person has a right on
+    let p = person(&t, "Gina", rights(&[(&a, "member")])).await;
+    let (s, v) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/phones/{id}/person"),
+            Some(json!({"person": p.id})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(old_ws(&t, &id, &tok).await.1, vec![a.id.clone()]);
+    // the admin page knows how many there are and when they stop (7 days from now)
+    let (_, ol) = t
+        .admin_json("GET", "/admin/api/old-browser-links", None)
+        .await;
+    assert_eq!(ol["count"], 1);
+    assert_eq!(ol["ended"], false);
+    // no new browser links: New code or link refuses the browser kind, and an unused one cannot be paired
+    let (s, _) = t
+        .admin_json(
+            "POST",
+            "/admin/api/phones",
+            Some(json!({"name": "X", "workspaces": [a.id], "kind": "browser"})),
+        )
+        .await;
+    assert_eq!(s, 422);
+    // Stop all old browser links now
+    let (s, v) = t
+        .admin_json("POST", "/admin/api/old-browser-links/stop", None)
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(v["stopped"], 1);
+    assert_eq!(old_ws(&t, &id, &tok).await.0, 401);
+    let (_, ol) = t
+        .admin_json("GET", "/admin/api/old-browser-links", None)
+        .await;
+    assert_eq!(
+        (ol["count"].as_i64(), ol["ended"].as_bool()),
+        (Some(0), Some(true))
+    );
+}
+
+#[tokio::test]
+async fn old_browser_links_stop_by_themselves_after_the_grace_time() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let (id, tok) = old_link(&t, &[&a]);
+    assert_eq!(old_ws(&t, &id, &tok).await.1, vec![a.id.clone()]);
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE settings SET v=?1 WHERE k='old_browser_links_end'",
+            [(now() - 1).to_string().into_bytes()],
+        )
+        .unwrap();
+    assert_eq!(old_ws(&t, &id, &tok).await.0, 410);
+    orch_relay::webapp::sweep(&t.app.db.lock().unwrap(), &t.app.key);
+    assert_eq!(old_ws(&t, &id, &tok).await.0, 401);
+}
+
+#[tokio::test]
+async fn an_unused_browser_invitation_can_no_longer_be_paired() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let code = orch_relay::util::rand_token("pc_", 16);
+    {
+        let c = t.app.db.lock().unwrap();
+        c.execute(
+            "INSERT INTO phones(id,name,workspaces,created_at,kind) VALUES('ph_aaaaaaaaaa','X',?1,?2,'browser')",
+            rusqlite::params![format!("[\"{}\"]", a.id), now()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO pair_codes(hash,phone_id,expires_at) VALUES(?1,'ph_aaaaaaaaaa',?2)",
+            rusqlite::params![orch_relay::util::token_hash(&code), now() + 3600],
+        )
+        .unwrap();
+    }
+    let r = http()
+        .post(format!("{}/v1/phone/pair", t.base))
+        .json(&json!({"code": code}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 410);
+}

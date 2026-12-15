@@ -102,6 +102,13 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
     if used || exp < now() {
         return Err(gone("This pairing code was already used or has expired."));
     }
+    // ORCH-4140: browsers sign in with the person's relay account; a browser link not used yet no longer works
+    let kind: String = c.query_row("SELECT kind FROM phones WHERE id=?1", [&pid], |r| r.get(0))?;
+    if kind != "phone" {
+        return Err(gone(
+            "Browser links are no longer used. Sign in with your relay account on this relay's /app page.",
+        ));
+    }
     let token = rand_token("orn_", 32);
     let tx = c.transaction()?;
     tx.execute(
@@ -754,6 +761,7 @@ async fn answer(
         check("answer_request", &v)?;
         let qid = v["question_message_id"].as_str().unwrap_or("");
         let text = v["answer"].as_str().unwrap_or("");
+        crate::webapp::check_step_up_text(&c, &pid, text)?;
         let cid = v["client_id"].as_str().map(String::from);
         let q = store::get_msg(&c, qid)?
             .filter(|q| {
