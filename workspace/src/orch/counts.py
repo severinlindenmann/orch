@@ -357,6 +357,12 @@ def live_runs(root) -> dict:
     return out
 
 
+def working_now(root) -> int:
+    """ORCH-4161: the "N working" of every page (Live, the menu, Monitor), from the live runs alone: the
+    helpers whose state is working or starting, as summary()["working"] counts them."""
+    return sum(1 for r in live_runs(root).values() if helper(r) in WORKING)
+
+
 def now(root) -> dict:
     """summary over every ticket (as shown) and every live run of this workspace: `orch counts`."""
     from orch import history, needs, stuck, tickets
