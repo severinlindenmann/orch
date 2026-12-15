@@ -734,7 +734,6 @@ final class AppModel {
     }
 
     private func load() async throws {
-        let sp = PerfSignpost.begin("AppModel.load"); defer { PerfSignpost.end(sp) }
         do {
             async let w = client.workspaces()
             async let q = client.questions()

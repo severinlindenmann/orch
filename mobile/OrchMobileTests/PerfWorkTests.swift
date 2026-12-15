@@ -126,12 +126,15 @@ final class PerfWorkTests: XCTestCase {
         return m
     }
 
+    /// The relay's message list; the test adds to it on the main thread while the URL loading thread reads it.
     private final class MessageBox: @unchecked Sendable {
-        var items: [PhoneMessage] { didSet { json = try! JSONCoding.encoder.encode(Page(items: items, next: nil)) } }
-        private(set) var json: Data
-        init(_ i: [PhoneMessage]) { items = i; json = try! JSONCoding.encoder.encode(Page(items: i, next: nil)) }
+        private let lock = NSLock()
+        private var all: [PhoneMessage]
+        init(_ i: [PhoneMessage]) { all = i }
+        func insert(_ m: PhoneMessage) { lock.lock(); all.insert(m, at: 0); lock.unlock() }
         /// Runs on the URL loading thread: no closure of the main-actor test may run here (Swift 6 traps).
         func page(for req: URLRequest) -> Data {
+            lock.lock(); let items = all; lock.unlock()
             let query = req.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
             var limit: Int?, after: Int?
             for q in query {
@@ -171,6 +174,12 @@ final class PerfWorkTests: XCTestCase {
         window?.layoutIfNeeded()
     }
 
+    /// Waits (at most 5 s, for a busy CI Mac) until the chat drew its first bubbles.
+    private func drawn() async throws {
+        for _ in 0..<50 where PerfCount.value(.bubbleBody) == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        try await settle()
+    }
+
     private func newMessage(_ n: Int) throws -> PhoneMessage {
         try signedMessage(10_000 + n, workspace: 0, ticket: bigTicket, minutesAgo: 0)
     }
@@ -191,7 +200,7 @@ final class PerfWorkTests: XCTestCase {
         try await work("b_quiet_poll") { await m.refresh(retry: false, quiet: true); _ = m.workspaceSummaries }
 
         // One new message arrives on the next poll.
-        box!.items.insert(try newMessage(1), at: 0)
+        box!.insert(try newMessage(1))
         try await work("c_one_new_message") { await m.refresh(retry: false, quiet: true); _ = m.workspaceSummaries }
         XCTAssertEqual(m.messages.count, Self.bigChat + Self.spread + 1)
 
@@ -206,13 +215,13 @@ final class PerfWorkTests: XCTestCase {
                 .environment(m).environment(HiddenQuestions()))
             w.makeKeyAndVisible()
             window = w
-            try await settle()
+            try await drawn()
         }
         XCTAssertGreaterThan(opened["bubble_bodies"] ?? 0, 0, "the open chat drew its bubbles (body runs are counted)")
 
         // While that chat is open: a quiet poll, one new message, a read mark elsewhere.
         try await work("f_quiet_poll_chat_open") { await m.refresh(retry: false, quiet: true); try await settle() }
-        box!.items.insert(try newMessage(2), at: 0)
+        box!.insert(try newMessage(2))
         try await work("g_new_message_chat_open") { await m.refresh(retry: false, quiet: true); try await settle() }
         try await work("h_read_mark_elsewhere_chat_open") {
             m.markRead(.topic(workspace: wsId(2), ticket: "t_pw2_2")); try await settle()

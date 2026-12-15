@@ -5,7 +5,7 @@ import Foundation
 /// carries them too. A count is one lock and one add: cheap enough to stay on in every build.
 enum PerfCount {
     enum Kind: String, CaseIterable, Sendable {
-        /// An Ed25519 check of a message's or question's envelope (unsigned rows are not counted).
+        /// A signed message or question went through the signature check (unsigned rows are not counted).
         case signatureCheck = "signature_checks"
         /// The shared derived-data cache was emptied (a change anywhere, or the minute rolled over).
         case cacheDrop = "cache_drops"
@@ -15,7 +15,7 @@ enum PerfCount {
         case markdownParse = "markdown_parses"
         /// One body run of a chat bubble.
         case bubbleBody = "bubble_bodies"
-        /// A file read or write of the picture and file cache.
+        /// A read (hit or miss) or write of the picture and file cache.
         case diskRead = "disk_reads"
         case diskWrite = "disk_writes"
     }

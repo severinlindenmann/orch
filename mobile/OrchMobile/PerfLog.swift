@@ -14,14 +14,15 @@ import os
 final class PerfLog: NSObject {
     static let shared = PerfLog()
 
-    /// On in TestFlight builds; a debug build turns it on with `-perfLog YES`. App Store builds record nothing.
-    nonisolated static var enabled: Bool {
+    /// On in TestFlight builds; a debug build turns it on with `-perfLog YES`. App Store builds record nothing
+    /// (also no named-work log: `PerfSignpost` checks this once per interval).
+    nonisolated static let enabled: Bool = {
         #if DEBUG
         return UserDefaults.standard.bool(forKey: "perfLog")
         #else
         return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
         #endif
-    }
+    }()
 
     // MARK: frame gaps
 
@@ -82,7 +83,12 @@ final class PerfLog: NSObject {
     /// Starts watching (once). Called at launch; does nothing when not `enabled`.
     func start() {
         guard Self.enabled, link == nil else { return }
-        if let old = Self.load(), old.build == Self.build { stored = old }   // one report per build, across launches
+        // One report per build, across launches: the last one is read off the main thread and taken over when it comes.
+        let build = Self.build
+        Self.io.async {
+            guard let old = Self.load(), old.build == build else { return }
+            Task { @MainActor in PerfLog.shared.takeOver(old) }
+        }
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
         l.add(to: .main, forMode: .common)
         link = l
@@ -90,7 +96,26 @@ final class PerfLog: NSObject {
         nc.addObserver(self, selector: #selector(pause), name: UIApplication.willResignActiveNotification, object: nil)
         nc.addObserver(self, selector: #selector(resume), name: UIApplication.didBecomeActiveNotification, object: nil)
         MXMetricManager.shared.add(MetricInbox.shared)
-        MetricInbox.shared.keepPast()
+        let past = (MXMetricManager.shared.pastPayloads.map { $0.jsonRepresentation() },
+                    MXMetricManager.shared.pastDiagnosticPayloads.map { $0.jsonRepresentation() })
+        Self.io.async {
+            for d in past.0 { MetricInbox.store(d, prefix: "metrics") }
+            for d in past.1 { MetricInbox.store(d, prefix: "diagnostics") }
+        }
+    }
+
+    /// Adds the stored report of earlier launches of this build to what this launch counted so far.
+    private func takeOver(_ old: Stored) {
+        var merged = old
+        for (k, v) in stored.screens {
+            var s = merged.screens[k] ?? ScreenStats()
+            s.activeSeconds += v.activeSeconds; s.frames += v.frames; s.hitchMs += v.hitchMs
+            s.hitches += v.hitches; s.freezes += v.freezes; s.hangs += v.hangs
+            merged.screens[k] = s
+        }
+        let mine = stored.worst
+        stored = merged
+        for e in mine { keep(e) }
     }
 
     @objc private func pause() { link?.isPaused = true; last = 0; save(force: true) }
@@ -116,7 +141,8 @@ final class PerfLog: NSObject {
         }
         stored.screens[screen] = s
         dirty = true
-        if now.timeIntervalSince(lastSave) > 60 { save(force: false) }
+        // A hang may end in the system killing the app: keep it at once; otherwise once a minute.
+        if late == .hang || now.timeIntervalSince(lastSave) > 60 { save(force: false) }
     }
 
     private func keep(_ e: Event) {
@@ -199,7 +225,8 @@ final class PerfLog: NSObject {
             ["at": iso.string(from: e.at), "ms": e.ms, "kind": e.late.rawValue, "screen": e.screen, "work": e.work]
         }
         let named = work.sorted { $0.value.mainMs > $1.value.mainMs }.prefix(60).map { k, t -> [String: Any] in
-            ["name": k, "runs": t.runs, "main_runs": t.mainRuns, "main_ms": Int(t.mainMs), "max_ms": (t.maxMs * 10).rounded() / 10]
+            // inclusive: a timed piece of work that runs inside another counts in both
+            ["name": k, "runs": t.runs, "main_runs": t.mainRuns, "main_ms_inclusive": Int(t.mainMs), "max_ms": (t.maxMs * 10).rounded() / 10]
         }
         return ["report": "orch iPhone smoothness", "build": s.build, "device": device, "ios": os,
                 "since": iso.string(from: s.since), "made": iso.string(from: now),
@@ -211,8 +238,8 @@ final class PerfLog: NSObject {
         let r = report(s, counts: counts, work: work, device: device, os: os,
                        metrics: MetricInbox.read(prefix: "metrics"), diagnostics: MetricInbox.read(prefix: "diagnostics"))
         guard let d = try? JSONSerialization.data(withJSONObject: r, options: [.prettyPrinted, .sortedKeys]) else { return nil }
-        let day = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate])
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("orch-smoothness-\(day).json")
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd-HHmmss"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("orch-smoothness-\(f.string(from: Date())).json")
         do { try d.write(to: url, options: .atomic); return url } catch { return nil }
     }
 
@@ -262,13 +289,6 @@ final class MetricInbox: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
 
     func didReceive(_ payloads: [MXMetricPayload]) { for p in payloads { Self.store(p.jsonRepresentation(), prefix: "metrics") } }
     func didReceive(_ payloads: [MXDiagnosticPayload]) { for p in payloads { Self.store(p.jsonRepresentation(), prefix: "diagnostics") } }
-
-    /// Reports MetricKit still holds from before this launch.
-    func keepPast() {
-        let m = MXMetricManager.shared
-        didReceive(m.pastPayloads)
-        didReceive(m.pastDiagnosticPayloads)
-    }
 
     static func store(_ data: Data, prefix: String) {
         let dir = PerfLog.folder
