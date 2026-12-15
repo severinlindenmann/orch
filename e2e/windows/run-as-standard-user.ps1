@@ -105,7 +105,7 @@ if (Test-Path $shots) {
 $results = @(Get-Content $logFile | Where-Object { $_ -match '^RESULT ' })
 if ($results.Count -ne $Flows.Count -or ($results | Where-Object { $_ -ne "RESULT ok" })) { exit 1 }
 if (-not $BlockExe -and -not $NoBlockedRun -and $Flows -contains "standard-user") {
-    "--- second pass: orch.exe blocked (ORCH-4107)"
+    "--- then with orch.exe blocked (ORCH-4107)"
     & $PSCommandPath -Ref $Ref -Installer $Installer -Repo $Repo -EnvFile $EnvFile -Flows blocked-exe -User orchblock -BlockExe -MaxSec 900
     exit $LASTEXITCODE
 }
