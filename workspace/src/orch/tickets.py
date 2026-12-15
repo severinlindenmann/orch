@@ -1612,6 +1612,9 @@ def _latest(evs: list[dict], key: str) -> dict | None:
     return next((e for e in reversed(evs) if e.get("type") == "command" and e.get(key) is not None), None)
 
 
+_RUN_KEYS = frozenset({"exit", "ran_at", "files_sig"})  # what marks command evidence as a recorded run
+
+
 def _ev_failed(evs: list[dict]) -> bool:
     """A recorded failure: the newest recorded run says exit != 0. No exit recorded = unknown, never
     failed."""
@@ -1687,12 +1690,14 @@ def proof_state(ticket: dict, root: Path | None = None, cache: bool = False) -> 
 
     for c in items:
         evs = [e for e in c.get("evidence") or [] if isinstance(e, dict)]
-        sig_ev = _latest(evs, "files_sig")
+        # the newest recorded run decides; one without a fingerprint (git slow or missing) is unknown, so an
+        # older run's fingerprint never makes a fresh run look "changed"
+        sig_ev = next((e for e in reversed(evs) if e.get("type") == "command" and _RUN_KEYS & e.keys()), None)
         if _ev_failed(evs):
             per[c["id"]] = "failed"
         elif not c.get("done"):
             per[c["id"]] = "missing"
-        elif sig_ev is not None and isinstance(sig_ev["files_sig"], str) and moved(sig_ev):
+        elif sig_ev is not None and isinstance(sig_ev.get("files_sig"), str) and moved(sig_ev):
             per[c["id"]] = "changed"
         elif any(e.get("type") != "note" for e in evs):
             per[c["id"]] = "passed"
