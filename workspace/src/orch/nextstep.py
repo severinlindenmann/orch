@@ -655,6 +655,16 @@ HINTS = {
         else "carry on; orch updates at the next quiet moment and replies to the sender by itself"
     ),
     "relay pickups": "orch relay inbox",
+    "relay move": lambda d, a: (
+        f"orch run status {d.get('key') or d.get('ticket')}  (its helper gets the message)"
+        if isinstance(d, dict) and d.get("ticket")
+        else None
+    ),
+    "relay link": lambda d, a: (
+        f"orch ticket show {d.get('key') or d.get('ticket')}  (their answers land there)"
+        if isinstance(d, dict) and d.get("ticket")
+        else None
+    ),
     "relay outbox": lambda d, a: (
         "orch relay outbox --resend  (try the waiting messages now)"
         if isinstance(d, dict) and d.get("waiting")

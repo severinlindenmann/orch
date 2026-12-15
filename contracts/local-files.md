@@ -289,6 +289,11 @@ Reject absolute paths, `..`, drive letters, and symlinks or hard links in archiv
    secret. The receiver cleans and caps each field and keeps the newest line per sender ticket (by `created_at`) in the
    receiving ticket's `ext.relay.peer_lines["<sender ws>/<their ticket id>"]` (at most 20). Its helper is told what the ticket
    is about and to ask that workspace, not its person; `orch ticket show <their key>` refuses with that copy.
+   ORCH-3932: `orch relay move <message> --ticket <id>` keeps `{from, peer_ticket?, peer_key?}` in the ticket's
+   `ext.relay.peers` (at most 20): that sender counts as linked to the ticket, and its later message naming the same
+   ticket of theirs lands there. `orch relay link <sent message> --ticket <id>` writes `ticket` and `linked_at` into
+   that line of `.orch/run/relay/sent.jsonl` (only a line with no ticket, or the Chat's). Each row of
+   `.orch/run/relay/pickups.json` keeps `rule`, the reason it landed there (inbox_sorted reasons, `put` for a move).
 4. `start` with key K runs the ticket whose `ext.relay.start_key` is K **and** `ext.relay.from` is the sender, while it is open/active/waiting; if there is none, a new ticket is made with that key.
 5. `answer` → written into the ticket's question (`via: relay` or `phone`); `refresh-hint` → the workspace runs the refresh by itself (inbox pull and Relay tab); `orch relay refresh` still works by hand.
 
