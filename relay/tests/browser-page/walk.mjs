@@ -169,7 +169,7 @@ await step('Always right after the sign-in', async () => {
   check(ans, 'Always went through with the fresh sign-in code, no second code asked');
   check((await dp.getByRole('heading', { name: 'Type a fresh code' }).count()) === 0, 'no code dialog within 10 minutes of the sign-in');
 });
-await step('the admin signs the desktop out', async () => {
+await step('the admin ends the desktop session', async () => {
   const dev = await browserOf(tom);
   must200(await admin('POST', `/admin/api/browsers/${dev.id}/signout`));
   await dp.reload();
