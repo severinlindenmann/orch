@@ -50,5 +50,5 @@ def test_the_installer_never_needs_admin():
 
 
 def test_the_blocked_message_says_it_is_safe_in_plain_words():
-    assert "That is fine: plain orch now starts orch through its own Python instead." in INSTALL
+    assert "orch does not need it: plain orch now starts the same orch through its own Python" in INSTALL
     assert "This way is safe: it needs no admin rights" in INSTALL

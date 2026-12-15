@@ -1564,8 +1564,9 @@ def _launcher_plan() -> list[str]:
     return [
         f"On this computer the orch command (orch.exe) does not start. Type every orch command as {cmd} "
         f"instead of orch, for example {cmd} ticket show. It is the same orch, started through its own "
-        "Python: safe, no admin rights, nothing on the computer changes. When the person must allow such a "
-        "command, say that in those plain words."
+        "Python, which this computer allows: it needs no admin rights and changes nothing on the computer. "
+        "When the person must allow such a command, tell them plainly what it is: orch.exe is blocked here, "
+        "and this starts the same orch through Python instead."
     ]
 
 

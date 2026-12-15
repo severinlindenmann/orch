@@ -116,7 +116,7 @@ if ($exeBlocked) {
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
     if (-not (& $onPath $userPath $shimDir)) { [Environment]::SetEnvironmentVariable("Path", "$shimDir;$userPath".TrimEnd(";"), "User") }
     if (-not (& $onPath $env:Path $shimDir)) { $env:Path = "$shimDir;$env:Path" }
-    Write-Host "This computer does not let orch.exe start (a company rule for .exe files). That is fine: plain orch now starts orch through its own Python instead. It is the same orch with nothing left out."
+    Write-Host "This computer does not let orch.exe start (a company rule for .exe files). orch does not need it: plain orch now starts the same orch through its own Python, which this computer allows."
     Write-Host "This way is safe: it needs no admin rights and changes no settings of the computer. Only your own Path got one orch folder in front: $shimDir"
 }
 $orchRun = if ($exeBlocked) { $shim } else { $orchExe }

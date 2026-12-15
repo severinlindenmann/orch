@@ -202,4 +202,4 @@ def test_python_fallback_says_it_is_safe(monkeypatch, problem):
     with monkeypatch.context() as m:
         m.setattr(runs.os, "name", "nt")
         (line,) = runs._launcher_plan()
-    assert "safe" in line and "no admin rights" in line and "plain words" in line
+    assert "no admin rights" in line and "changes nothing" in line and "orch.exe is blocked here" in line
