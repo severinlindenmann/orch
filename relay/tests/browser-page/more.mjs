@@ -49,10 +49,10 @@ async function newWs(name) {
   return ws;
 }
 
-// ---- a fake voice service: POST /v1/speak answers one second of silent MP3 (MPEG-1 layer III frames) ----
+// ---- a fake voice service: POST /v1/speak answers half a minute of silent MP3 (MPEG-1 layer III frames) ----
 function silentMp3() {
   const frame = Buffer.alloc(417); frame.writeUInt32BE(0xfffb9064, 0); // 128 kbit/s, 44.1 kHz, no padding
-  return Buffer.concat(Array.from({ length: 40 }, () => frame));
+  return Buffer.concat(Array.from({ length: 1200 }, () => frame)); // about 30 s: long enough for the pictures
 }
 const spoken = [];
 const voice = http.createServer((req, res) => {
@@ -114,6 +114,15 @@ try {
     const u = await uxOf(page);
     must(!u.sideways && u.primaries.length <= 1 && !u.small.length && u.h1 === 1, `UX ${name}: no sideways scroll, ${u.primaries.length} filled button (${u.primaries.join(', ')}), small targets: ${u.small.join(' | ') || 'none'}, h1 ${u.h1}`);
   };
+  // the main screens at 1920 too (UX checklist)
+  const BIG = ['read-aloud-1280', 'group-1280', 'team-mention-1280', 'viewer-page-1280', 'start-1280'];
+  const shotAll = async (name) => {
+    await shot(name);
+    if (!BIG.includes(name)) return;
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await shot(name.replace('-1280', '-1920'));
+    await page.setViewportSize({ width: 1280, height: 800 });
+  };
   const narrow = () => page.setViewportSize({ width: 390, height: 844 });
   const wide = () => page.setViewportSize({ width: 1280, height: 800 });
 
@@ -155,7 +164,7 @@ try {
   must(spoken.length === 1 && spoken[0].auth === 'Token dg_test_key_0000000000' && /cheapest laptop/.test(spoken[0].body), 'the relay asked the voice service for the text');
   const ms = await page.evaluate(() => navigator.mediaSession && navigator.mediaSession.metadata && { title: navigator.mediaSession.metadata.title, artist: navigator.mediaSession.metadata.artist });
   must(ms && /prices are ready/.test(ms.title) && ms.artist === 'orch development', 'the media controls name the text and the workspace: ' + JSON.stringify(ms));
-  await shot('read-aloud-1280');
+  await shotAll('read-aloud-1280');
   await narrow(); await shot('read-aloud-390'); await wide();
   await page.getByRole('button', { name: 'Stop reading' }).click();
   must(await page.locator('#b-player').isHidden(), 'Stop closes the player');
@@ -190,7 +199,7 @@ try {
   await page.locator('[data-group-mute]').selectOption('1h');
   await waitFor(() => page.evaluate(async () => { const s = await (await fetch('/v1/phone/settings', { headers: { 'X-Orch-App': '1' }, credentials: 'same-origin' })).json(); return (s.group_mutes || []).some((x) => x.id === 'grp_t_launch1'); }), 'the group is muted on the relay');
   log('ok  muting a group reaches the relay');
-  await shot('group-1280');
+  await shotAll('group-1280');
   await narrow(); await shot('group-390'); await wide();
 
   // ---- team chat: Add and @ ----
@@ -210,7 +219,7 @@ try {
   const box = page.locator('#b-thread [data-composer] [name=text]');
   await box.pressSequentially('@Al');
   await page.locator('[data-mention-list]:not([hidden]) [data-mention]').first().waitFor();
-  await shot('team-mention-1280');
+  await shotAll('team-mention-1280');
   await page.locator('[data-mention="' + office.id + '"]').click();
   await box.pressSequentially('please check the dates.');
   must((await box.inputValue()) === '@Altyca office please check the dates.', 'the picked name stands in the text');
@@ -254,7 +263,7 @@ try {
   await frame.locator('#intro').click();
   await page.locator('[data-pin-text="1"]').fill('Say which one we take');
   await page.locator('[data-pin-save="1"]').click();
-  await shot('viewer-page-1280');
+  await shotAll('viewer-page-1280');
   await narrow(); await shot('viewer-page-390'); await wide();
   await page.getByRole('button', { name: /Send comments \(1\)/ }).click();
   const fb2 = await waitFor(async () => (await inbox(dev)).find((m) => m.body && m.body.feedback && m.body.feedback.artifact_id === 'a_00000000beef'), 'the page comments reach the ticket');
@@ -268,7 +277,7 @@ try {
   must((await dash.getAttribute('href')) === 'https://dash.example.org' && (await dash.getAttribute('target')) === '_blank' && /noopener/.test(await dash.getAttribute('rel')), 'the dashboard opens in a new tab, alone');
   const app = page.locator('a.x-tile', { hasText: 'Price board' });
   must((await app.getAttribute('target')) === '_blank' && (await app.getAttribute('href')) === 'https://apps.example.org/a/prices', 'a pinned app opens in a new tab');
-  await shot('start-1280');
+  await shotAll('start-1280');
   await narrow();
   if (await page.locator('#b-thread [data-back]').isVisible()) await page.locator('#b-thread [data-back]').click();
   await page.locator('#tabbar [data-tab=start]').click();
