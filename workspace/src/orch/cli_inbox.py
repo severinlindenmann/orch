@@ -61,7 +61,7 @@ def add_parsers(sub, common) -> None:
         "words",
         nargs="+",
         metavar="SOURCE|on|off",
-        help="one or more sources (" + ", ".join(inbox_drop.SORT_SOURCES) + "), then on or off",
+        help="one or more sources as Settings > Inbox names them, then on or off",
     )
     x.add_argument("--sure", type=int, default=None, help="how sure orch must be, 50 to 100 (default 80)")
 
@@ -143,7 +143,7 @@ def dispatch(args, root: Path) -> bool:
     elif args.sub == "sort":
         *sources, word = args.words
         if word not in ("on", "off") or not sources:
-            raise Refused("Name the sources, then on or off: orch inbox sort phone on --sure 80")
+            raise Refused("Name the sources, then on or off: orch inbox sort workspace on --sure 80")
         r = inbox_drop.set_sort(root, sources, word == "on", args.sure, by=who)
         state = "on" if r["on"] else "off"
         names = ", ".join(r["sources"])
