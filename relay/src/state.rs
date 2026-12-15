@@ -253,6 +253,18 @@ impl App {
         }
         let relay_card = Mutex::new(crate::relaycard::build_card(&conn, &key, &cfg.public_url));
         crate::transcribe::move_legacy_service(&conn, &key).map_err(|e| e.to_string())?;
+        // ORCH-4262: after an update the stored list of a web device or old browser link may still be the admin's
+        // full list (feed and fan-out read it); bring every one in line with its live reach once at start.
+        // One transaction: all lists and their refresh hints, or none (the next start tries again). A failure is
+        // logged and the relay still starts; the lists then stay as they were until the next switch change.
+        let synced = conn
+            .transaction()
+            .and_then(|tx| crate::webapp::sync(&tx, &key).and_then(|_| tx.commit()));
+        if let Err(e) = synced {
+            tracing::warn!(
+                "could not bring the web devices' workspace lists in line at start: {e}"
+            );
+        }
         let limits = upload_limits_from_env();
         Ok(Arc::new(App {
             cfg,
