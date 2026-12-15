@@ -129,8 +129,19 @@ def test_a_secret_in_the_words_is_hidden_and_marked(proj):
     r = inbox_drop.drop(proj, text=f"the key is {key}", by=ME)
     e = _row(proj, r["items"][0]["id"])
     assert e.get("secret") is True and key not in json.dumps(e)
-    msg = json.loads((proj / ".orch" / "inbox" / f"{e['id']}.json").read_text())
+    msg = json.loads((proj / ".orch" / "inbox" / "drops" / f"{e['id']}.json").read_text())
     assert key not in json.dumps(msg) and msg["type"] == "drop"
+
+
+def test_a_waiting_drop_is_not_in_the_relays_folder(proj):
+    """ORCH-4172 M1: the relay's readers list .orch/inbox/m_*.json for every helper; a waiting drop's words
+    live in a folder of their own."""
+    r = _drop3(proj)
+    assert not list((proj / ".orch" / "inbox").glob("m_*.json"))
+    for x in r["items"]:
+        assert (proj / ".orch" / "inbox" / "drops" / f"{x['id']}.json").is_file()
+    words = next(x["id"] for x in r["items"] if "name" not in x)
+    assert inbox_place._message(proj, words)["body"]["text"] == "Meier kitchen"
 
 
 # ------------------------------------------------------------------ put and new
@@ -331,6 +342,18 @@ def test_cli_inbox_commands(proj, run):
     assert run("inbox", "restore", mid)[0] == 0 and mid in run("inbox", "list")[1]
 
 
+def test_cli_drop_reads_the_words_from_stdin(proj, run, monkeypatch):
+    import io
+    import sys
+
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO("Küche Meier".encode())))
+    code, out, _ = run("inbox", "drop", "--text-stdin", "--json")
+    assert code == 0
+    mid = json.loads(out)["items"][0]["id"]
+    assert inbox_place._message(proj, mid)["body"]["text"] == "Küche Meier"
+    assert run("inbox", "drop", "--text-stdin", "--text", "x")[0] != 0
+
+
 def test_an_item_whose_file_cannot_go_on_the_ticket_stays_waiting(proj, monkeypatch):
     """Review: a file the ticket refuses is never lost: its item stays in the Inbox with the file."""
     tid = _ticket(proj, "Kitchen")
@@ -364,3 +387,43 @@ def test_a_helpers_drop_gets_no_guess_and_a_sure_guess_puts_the_whole_group(proj
     assert all((_row(proj, x["id"])["ticket"] or {}).get("id") == tid for x in mine["items"])
     assert len(_chat(proj, tid)) == 1, "one note for the group"
     assert _row(proj, helper["items"][0]["id"])["reason"] == "drop"
+
+
+def test_a_file_with_a_secret_is_never_put_by_a_guess_and_its_note_names_it(proj, monkeypatch):
+    """ORCH-4172 L2: a sure guess leaves an item with a secret for a person; a person's put warns by name."""
+    key = "sk-" + "live0123456789abcdefghij0123456789"  # key-shaped, never a real one
+    tid = _ticket(proj, "Kitchen offer Meier")
+    r = inbox_drop.drop(proj, [("keys.txt", f"key {key}\n".encode())], text="kitchen offer meier", by=ME)
+    f = next(x["id"] for x in r["items"] if x.get("name") == "keys.txt")
+    assert _row(proj, f).get("secret") is True
+    monkeypatch.setattr(inbox_suggest, "reachable", lambda root, e, *a, **k: [{"id": tid}])
+    with pytest.raises(Refused, match="holds a secret"):
+        inbox_drop.put(proj, [r["batch"]], tid, how="guess", by="orch")
+    assert all(_row(proj, x["id"])["reason"] == "drop" for x in r["items"]), "the whole group still waits"
+    config.set_sort_mode(proj, "suggest")
+    config.set_sort_on(proj, "computer")
+    key_t = tickets.load(proj, tid)["key"]
+    monkeypatch.setattr(
+        inbox_suggest, "ask", lambda root, text: (json.dumps({"ticket": key_t, "score": 99, "why": "x"}), 0.0)
+    )
+    inbox_suggest.run(proj)
+    assert _row(proj, f)["reason"] == "drop" and _row(proj, f)["ticket"] is None
+    inbox_drop.put(proj, [r["batch"]], tid, how="person", by=ME)
+    (note,) = [h["text"] for h in _chat(proj, tid) if h["text"].startswith("From the Inbox")]
+    assert "A secret was found in keys.txt" in note and key not in note
+
+
+def test_a_phone_drop_stops_fetching_at_20_files(proj):
+    """ORCH-4172 L3: the cap holds before the fetch."""
+    fetched = []
+
+    def fetch(att):
+        fetched.append(att["name"])
+        return att["name"].encode()
+
+    atts = [{"name": f"p{i}.txt", "blob_id": f"b_{i:016d}"} for i in range(30)]
+    msg = {"id": "m_ph0nedr0p0000001", "from": "phone", "body": {"drop": True, "attachments": atts}}
+    r = inbox_drop.from_phone(proj, msg, "Tester", fetch)
+    assert len(fetched) == inbox_drop.PARTS_MAX and len(r["items"]) == inbox_drop.PARTS_MAX + 1
+    words = next(x["id"] for x in r["items"] if "name" not in x)
+    assert "10 more files were not taken" in inbox_drop._message(proj, words)["body"]["text"]

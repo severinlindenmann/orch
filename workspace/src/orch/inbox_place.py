@@ -54,14 +54,15 @@ def _item(root: Path, mid: str) -> dict:
 
 
 def _message(root: Path, mid: str) -> dict:
-    """The received message itself (.orch/inbox/<id>.json), or {} when gone (the summary is used)."""
-    from orch import relay
+    """The received message itself (.orch/inbox/<id>.json, or a drop's words in .orch/inbox/drops/), or {}
+    when gone (the summary is used)."""
+    from orch import inbox_drop, relay
 
     with contextlib.suppress(Refused, OSError, ValueError):
         m = relay.load_message(root, mid)
         if isinstance(m, dict):
             return m
-    return {}
+    return inbox_drop._message(root, mid)
 
 
 def _words(item: dict, msg: dict) -> str:

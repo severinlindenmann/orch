@@ -2610,8 +2610,10 @@ def test_inbox_drop_sends_each_file_through_orch_on_stdin(tmp_path, monkeypatch)
         session=True,
     )
     assert code == 200 and len(calls) == 2, "the words, then each file"
-    (words, _), (argv, stdin) = calls
-    assert "--text=Kitchen" in words and stdin == pic, "the bytes as they are"
+    (words, said), (argv, stdin) = calls
+    assert "--text-stdin" in words and said == b"Kitchen", "the words on stdin, never in the argv (ORCH-4172)"
+    assert not any("Kitchen" in a for a in words)
+    assert stdin == pic, "the bytes as they are"
     assert "--stdin=a.jpg" in argv and not any(a.startswith("--text") for a in argv)
     groups = {a for c, _ in calls for a in c if a.startswith("--group=b_")}
     assert len(groups) == 1, "one group for the whole drop"

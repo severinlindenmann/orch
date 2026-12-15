@@ -27,6 +27,9 @@ def add_parsers(sub, common) -> None:
     x.add_argument("files", nargs="*", help="files to drop (kept as they are, with their metadata)")
     x.add_argument("--text", default="", help="words that go with the files (or alone)")
     x.add_argument("--stdin", metavar="NAME", help="read one file's bytes from stdin, under this name")
+    x.add_argument(
+        "--text-stdin", action="store_true", help="read the words from stdin (they stay off the command line)"
+    )
     x.add_argument("--ticket", help="the ticket it belongs to (from outside: a proposal only)")
     x.add_argument(
         "--from",
@@ -80,6 +83,14 @@ def dispatch(args, root: Path) -> bool:
         _out(args, d, inbox_drop.text_list(d))
     elif args.sub == "drop":
         files = [_read(f) for f in args.files]
+        text = args.text
+        if args.text_stdin:  # ORCH-4172 L1: words that may hold a secret never sit in the process list
+            if args.stdin or text:
+                raise Refused("--text-stdin goes alone: not with --stdin or --text.")
+            raw = sys.stdin.buffer.read(inbox_drop.FILE_MAX + 1)
+            if len(raw) > inbox_drop.FILE_MAX:
+                raise Refused("The words are over 25 MB. Make them shorter.")
+            text = raw.decode("utf-8", "replace")
         if args.stdin:
             raw = sys.stdin.buffer.read(inbox_drop.FILE_MAX + 1)
             if len(raw) > inbox_drop.FILE_MAX:
@@ -92,7 +103,7 @@ def dispatch(args, root: Path) -> bool:
         r = inbox_drop.drop(
             root,
             files,
-            text=args.text,
+            text=text,
             source=source,
             frm=args.sender,
             batch=args.group,

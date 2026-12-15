@@ -441,8 +441,9 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
   group's parts can still be picked one by one. The item id is a content hash (`m_` + 16 hex of source, sender and
   content), so a retry (also the phone's) stays one item, and a dropped item that is on a ticket stays there.
 - **Files** are kept byte for byte, with their metadata (owner 11 Dec, ORCH-3998), in
-  `.orch/inbox/files/<item>/<name>` (under the gitignored `.orch/inbox/`); the words in `.orch/inbox/<item>.json`
-  (`type: "drop"`, `body: {batch, text}` or `{batch, name, size, mime}`; the relay's readers skip this type). 25 MB
+  `.orch/inbox/files/<item>/<name>` (under the gitignored `.orch/inbox/`); the words in `.orch/inbox/drops/<item>.json`
+  (`type: "drop"`, `body: {batch, text}` or `{batch, name, size, mime}`; a folder of its own, so the relay's
+  readers, which list `.orch/inbox/m_*.json`, never show a waiting drop to a helper). 25 MB
   per file, 20 files per drop.
 - **List lines:** `reason: "drop"` (waits in the Inbox), `ticket: null`, `type: "drop"`, `batch`, `files: [{name, size,
   mime, sha256}]`, `secret`? (true: a secret was found; it is hidden in the words, a file is never shown inline). Then

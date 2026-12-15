@@ -1006,3 +1006,14 @@ def test_a_share_with_a_picked_ticket_goes_there_as_one_note(proj, run, new_tick
     notes = [h for h in t["history"] if h["text"].startswith("From the Inbox (phone")]
     assert len(notes) == 1 and "> for this one" in notes[0]["text"]
     assert inbox_drop.listing(proj)["counts"]["waiting"] == 0
+
+
+def test_a_waiting_drop_is_not_listed_by_relay_inbox(proj, run, conn):
+    """ORCH-4172 M1: every helper runs orch relay inbox; a waiting drop (own or phone) is not in it."""
+    conn.inbox.append(msg(GEN, {"text": "private phone share", "drop": True, "general": True}))
+    run("relay", "inbox")
+    code, out, _ = run("inbox", "drop", "--text", "private desk note", "--json")
+    assert code == 0
+    code, out, err = run("relay", "inbox", "--json")
+    assert code == 0, err
+    assert "private desk note" not in out and "private phone share" not in out
