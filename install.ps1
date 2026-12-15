@@ -11,6 +11,39 @@ if ($InstallKind -notin @("normal","dev","test")) { throw "InstallKind must be n
 # Not "Stop": Windows PowerShell turns a native tool's stderr (uv's progress lines) into errors when the output is
 # redirected, which would abort the install. Every native call is checked by its exit code instead.
 $ErrorActionPreference = "Continue"
+# One install at a time per user (ORCH-4182): two installs at once swapped orch's files under each other and left an
+# orch.exe that printed a traceback. The lock is a file this user holds open exclusively (any window, any session,
+# also over SSH); Windows frees it when this install ends or dies. A second install waits for the first.
+$lockBase = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { [IO.Path]::GetTempPath() }
+$lockDir = Join-Path $lockBase "orch"
+$lockFile = Join-Path $lockDir "install.lock"
+$installLock = $null
+$lockEnd = (Get-Date).AddMinutes(10)
+$lockTold = $false
+while (-not $installLock) {
+    try {
+        New-Item -ItemType Directory -Force -Path $lockDir | Out-Null
+        $installLock = [IO.File]::Open($lockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    } catch [System.IO.IOException] {
+        if ((Get-Date) -gt $lockEnd) {
+            throw "Another orch install is still running for this user, and it did not end in 10 minutes. Next: wait for it to end (or close its window), then run the install line again."
+        }
+        if (-not $lockTold) { Write-Host "Another orch install is running for this user. Waiting for it to end (up to 10 minutes) ..."; $lockTold = $true }
+        Start-Sleep -Seconds 2
+    }
+}
+try {
+# A background finish of orch (after an update) replaces the same files: not while it runs. Same marker as orch_entry.py.
+$finishHome = if ($env:ORCH_HOME) { $env:ORCH_HOME } else { Join-Path $env:USERPROFILE ".orch-tool" }
+$finishMark = Join-Path $finishHome "finish.updating"
+if (Test-Path -LiteralPath $finishMark -PathType Leaf) {
+    $markFile = Get-Item -LiteralPath $finishMark -Force
+    $markPid = 0
+    try { $markPid = [int](Get-Content -LiteralPath $finishMark -TotalCount 1 -ErrorAction Stop) } catch { $markPid = 0 }
+    if ($markPid -gt 1 -and ((Get-Date) - $markFile.LastWriteTime).TotalSeconds -lt 2100 -and (Get-Process -Id $markPid -ErrorAction SilentlyContinue)) {
+        throw "orch is still updating in the background (progress: $(Join-Path $finishHome 'finish.log')). Next: wait a few minutes for it to end, then run the install line again."
+    }
+}
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     Write-Host "Installing uv ..."
     # A fresh Windows refuses scripts (execution policy Restricted); allow them for this one process only.
@@ -151,6 +184,15 @@ $orchRun = if ($exeBlocked -and $shim) { $shim } else { $orchExe }
 # Put back the add-ons this machine had (the reinstall above drops them); nothing happens on a first install.
 & $orchRun update --after-install
 $restoreFailed = $LASTEXITCODE -ne 0
+# The last word is a real start: orch --version must run and answer. A half-replaced install (the console script
+# present, orch's files missing) prints a traceback there; it is caught here, not found by the person later.
+$versionText = ""
+$versionOk = $false
+try { $versionText = (& $orchRun --version 2>&1 | Out-String).Trim(); $versionOk = ($LASTEXITCODE -eq 0 -and $versionText -ne "" -and $versionText -notmatch 'Traceback|ModuleNotFoundError') } catch { $versionOk = $false }
+if (-not $versionOk) {
+    $shown = ($versionText -split "`r?`n" | Select-Object -Last 3) -join " "
+    throw "orch is not installed completely: '$orchRun --version' did not start orch ($shown). Next: close other PowerShell windows that are installing orch, then run the install line again."
+}
 if ($restoreFailed) {
     # orch itself is in place; only putting the add-ons back stopped (orch's own reason is above, on stderr).
     Write-Host "orch is installed, but putting your add-ons back did not finish (the reason is above)."
@@ -182,4 +224,7 @@ if ($restoreFailed) {
     Write-Host "$go one of these:"
     Write-Host "  $run init                  local tickets: enough to start"
     Write-Host "  $run init --recommended    the same, plus the dashboard (optional; asks first)"
+}
+} finally {
+    $installLock.Dispose()
 }
