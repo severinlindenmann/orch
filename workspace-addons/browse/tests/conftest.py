@@ -1,6 +1,9 @@
+import contextlib
 import json
 import os
+import signal
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -44,3 +47,43 @@ def ws(tmp_path, monkeypatch):
     for k in ("ORCH_RUN", "ORCH_AGENT", "ORCH_TICKET"):
         monkeypatch.delenv(k, raising=False)
     return root
+
+
+def close_broker(ws, tid: str = "t_abc123") -> None:
+    """Close the ticket's broker and wait until it has ended: `close` answers before the broker is gone, and the
+    session's leftover check fails the run when that was the worker's last test (develop runs 49335953363,
+    49519511460; ORCH-4138, ORCH-4218)."""
+    from orch_browse import cli, paths
+
+    st = paths.read_state(paths.run_dir(ws, tid))
+    pid = st.get("pid") if st.get("state") == "ready" else None  # an ended broker's pid may be reused
+    cli.main(["close", "--ticket", tid])
+    _wait_gone(pid)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:  # our own child (a CLI start): reap it
+            return False
+    except ChildProcessError:
+        pass
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _wait_gone(pid, wait_s: float = 30) -> None:
+    """Wait for the broker to end, else kill it. POSIX only, like the leftover check."""
+    if not isinstance(pid, int) or pid <= 0 or sys.platform == "win32":
+        return
+    end = time.monotonic() + wait_s
+    while _alive(pid) and time.monotonic() < end:
+        time.sleep(0.1)
+    if _alive(pid):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+        _alive(pid)
