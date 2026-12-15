@@ -48,7 +48,7 @@ unicode-normalization = "0.1"
 argon2 = "0.5"
 hmac = "0.12"
 # Web Push to browsers (ORCH-4142): the VAPID key (ES256) and the RFC 8291 key agreement
-p256 = { version = "0.13", default-features = false, features = ["ecdh", "ecdsa", "std"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdh", "pkcs8", "std"] }
 sha1 = "0.10"
 openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls"] }
 

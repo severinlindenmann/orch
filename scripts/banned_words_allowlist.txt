@@ -131,3 +131,4 @@ relay/tests/browser-page/webapp.mjs  # its click-through (sign in, sign out and 
 relay/web/sw.js                      # the web app's worker checks the workspace's msgsig envelope before a push shows words (ORCH-4142)
 relay/web/sw.test.js                 # its tests build that envelope
 relay/tests/browser-page/install.mjs # its click-through: a workspace with its registered key sends a question
+relay/web/app/offline.js             # reads the workspace's existing key field (signing_key) for the worker

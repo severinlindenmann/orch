@@ -69,20 +69,18 @@ pub fn vapid_public(master: &Key) -> String {
 
 /// The `Authorization` header for one push service (`aud` = its origin), valid `JWT_SECS`.
 pub fn vapid_header(master: &Key, endpoint: &url::Url, contact: &str, now: i64) -> String {
+    use p256::pkcs8::EncodePrivateKey;
     let aud = endpoint.origin().ascii_serialization();
-    let head = B64URL.encode(br#"{"typ":"JWT","alg":"ES256"}"#);
-    let claims =
-        B64URL.encode(json!({"aud": aud, "exp": now + JWT_SECS, "sub": contact}).to_string());
-    let input = format!("{head}.{claims}");
-    let key = p256::ecdsa::SigningKey::from(vapid_secret(master));
-    let (mac, _) = key
-        .sign_recoverable(input.as_bytes())
-        .expect("ES256 over a short text");
-    format!(
-        "vapid t={input}.{}, k={}",
-        B64URL.encode(mac.to_bytes()),
-        vapid_public(master)
+    let der = vapid_secret(master)
+        .to_pkcs8_der()
+        .expect("a P-256 key as PKCS#8");
+    let token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::ES256),
+        &json!({"aud": aud, "exp": now + JWT_SECS, "sub": contact}),
+        &jsonwebtoken::EncodingKey::from_ec_der(der.as_bytes()),
     )
+    .expect("ES256 over a short text");
+    format!("vapid t={token}, k={}", vapid_public(master))
 }
 
 /// The `sub` claim: an https address of this relay (Apple refuses a token without one).
