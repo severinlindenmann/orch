@@ -272,12 +272,27 @@ def test_proof_state_changed_and_failed(repo, run, new_ticket, validate):
     assert state["per_item"]["c1"] == "changed" and state["line"] == "Changes haven't been checked yet"
     assert tickets.proof_state(t)["per_item"]["c1"] == "passed"  # no root, no staleness
     # recording again at the new state clears it; a failed run says so
-    run("check", "record", tid, "c1", "--cmd", "uv run pytest -q", "--exit", "0")
+    assert run("check", "record", tid, "c1", "--cmd", "uv run pytest -q", "--exit", "0")[0] == 0
     t = tickets.load(repo, tid)
     assert tickets.proof_state(t, repo)["per_item"]["c1"] == "passed"
     run("check", "record", tid, "c1", "--cmd", "uv run pytest -q", "--exit", "1")
     t = tickets.load(repo, tid)
     assert tickets.proof_state(t, repo)["line"] == "1 task failed"
+
+
+def test_proof_state_a_newer_run_without_sig_is_not_changed(repo, run, new_ticket, monkeypatch):
+    """A slow git (Windows CI) gives no fingerprint: the fresh run is not judged by an older run's one."""
+    tid = new_ticket("Export")
+    run("check", "add", tid, "tests pass")
+    _done_with_record(repo, run, tid, 0)
+    (repo / "a.txt").write_text("edited\n", encoding="utf-8")
+    assert tickets.proof_state(tickets.load(repo, tid), repo)["per_item"]["c1"] == "changed"
+    monkeypatch.setattr(filesig, "files_sig", lambda root: None)  # the deadline ran out while recording
+    assert run("check", "record", tid, "c1", "--cmd", "uv run pytest -q", "--exit", "0")[0] == 0
+    monkeypatch.undo()
+    t = tickets.load(repo, tid)
+    assert "files_sig" not in t["checklist"][0]["evidence"][-1]
+    assert tickets.proof_state(t, repo)["per_item"]["c1"] == "passed"
 
 
 def test_proof_state_computes_sig_once(repo, run, new_ticket, monkeypatch):
