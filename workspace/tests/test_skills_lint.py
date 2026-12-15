@@ -37,6 +37,8 @@ HUMAN_ONLY = {
     "run once",  # ORCH-3274: Run once on a run card (the signed-in dashboard's grant)
     "run allow",  # ORCH-3274: Allow without asking next time (the person's click only)
     "run allow-remove",  # ORCH-3274: Remove in Settings, Allowed without asking (the person's click only)
+    "inbox back",  # ORCH-4002: Undo of a put on the Inbox page (helpers are refused)
+    "inbox sort",  # ORCH-4002: Settings > Inbox switch per source (helpers are refused)
     "relay always",  # a person's Always list: give and Take back are refused for helpers (ORCH-2536)
     "ref merge",  # a person's Merge on a pull request a helper left open (agents are refused)
     "check wont-do",  # a person decides a step will not be done (agents ask with orch ask)

@@ -231,16 +231,30 @@ pub async fn page(St(st): St<State>, Path(id): Path<String>) -> Response {
         Ok(_) => StatusCode::OK,
         Err(e) => e.status,
     };
+    // the preview frame's own address, when the server has one (ORCH-4147): file.js loads HTML pages from there
+    let frame = st.cfg.frame_url.clone().unwrap_or_default();
     let mut r = (
         status,
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        web::FILE_HTML,
+        web::FILE_HTML.replace("__FRAME_URL__", &crate::util::esc(&frame)),
     )
         .into_response();
+    let csp = if frame.is_empty() {
+        CSP.to_string()
+    } else {
+        CSP.replace(
+            "frame-src 'self' blob:",
+            &format!("frame-src 'self' blob: {frame}"),
+        )
+    };
     let h = r.headers_mut();
     h.insert("x-frame-options", HeaderValue::from_static("DENY"));
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    h.insert("content-security-policy", HeaderValue::from_static(CSP));
+    // a frame address the header cannot carry falls back to the plain policy (closed: no frame from elsewhere)
+    h.insert(
+        "content-security-policy",
+        HeaderValue::from_str(&csp).unwrap_or(HeaderValue::from_static(CSP)),
+    );
     h.insert("cache-control", HeaderValue::from_static("no-store"));
     // A tab the preview frame opens (an outside link, window.open) gets no handle on this page, so it can never
     // send this tab to another site (ORCH-4145: the frame may open popups now).

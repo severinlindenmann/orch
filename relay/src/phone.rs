@@ -102,6 +102,13 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
     if used || exp < now() {
         return Err(gone("This pairing code was already used or has expired."));
     }
+    // ORCH-4140: browsers sign in with the person's relay account; a browser link not used yet no longer works
+    let kind: String = c.query_row("SELECT kind FROM phones WHERE id=?1", [&pid], |r| r.get(0))?;
+    if kind != "phone" {
+        return Err(gone(
+            "Browser links are no longer used. Sign in with your relay account on this relay's /app page.",
+        ));
+    }
     let token = rand_token("orn_", 32);
     let tx = c.transaction()?;
     tx.execute(
@@ -760,6 +767,11 @@ async fn answer(
                 q.typ == "question" && (q.to == "phones" || q.to == pid) && ws.contains(&q.from)
             })
             .ok_or_else(|| not_found("No such question."))?;
+        // ORCH-4140: a web browser needs a fresh code to approve (Always, a permission, Merge)
+        if crate::webapp::is_web(&c, &pid) {
+            let (qb, _) = store::open_payload(&app.key, &q);
+            crate::webapp::check_step_up_v1(&c, &pid, &qb, text, &v["verdict"])?;
+        }
         // The database lock makes check + insert one step: the first answer wins.
         let prev = c
             .query_row(
