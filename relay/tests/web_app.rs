@@ -1439,3 +1439,98 @@ async fn the_installed_app_has_its_manifest_worker_and_icons() {
         .unwrap()
         .contains(r#"<link rel="manifest" href="/app/manifest.webmanifest">"#));
 }
+
+/// Read aloud in the web app (ORCH-4143): the month's limit counts what all of the person's devices used (a second
+/// browser brings no second budget), settings show that sum, and one browser may ask only so often.
+#[tokio::test]
+async fn read_aloud_counts_the_persons_month_and_limits_each_browser() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = person(&t, "Anna", rights(&[(&a, "member")])).await;
+    switch(&t, &a, true).await;
+    // two browsers of hers, in this order: the first (devs[0]) used the month, the second (ck2, devs[1]) reads
+    sign_in(&t, &p).await;
+    let ck2 = sign_in(&t, &p).await;
+    let devs: Vec<String> = {
+        let c = t.app.db.lock().unwrap();
+        let mut st = c
+            .prepare("SELECT id FROM phones WHERE kind='web' AND person_id=?1 ORDER BY rowid")
+            .unwrap();
+        let v = st
+            .query_map([&p.id], |r| r.get(0))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect();
+        v
+    };
+    assert_eq!(devs.len(), 2);
+    *t.app.speaker.lock().unwrap() =
+        std::sync::Arc::new(orch_relay::speech::FakeSpeaker::default());
+    let msg = |to: &str| {
+        let id = orch_relay::util::rand_id("m_", 16);
+        let m = json!({"schema": "orch.msg/1", "id": id, "from": a.id, "to": to, "type": "text",
+            "created_at": "2026-12-15T10:00:00Z", "body": {"text": "Hello there.", "speak": {"lang": "en"}}});
+        orch_relay::store::insert_message(&t.app.db.lock().unwrap(), &t.app.key, &m, "d").unwrap();
+        id
+    };
+    {
+        let c = t.app.db.lock().unwrap();
+        orch_relay::transcribe::set_key(&c, &t.app.key, "dg_secret_key_ABCD1234").unwrap();
+        for d in &devs {
+            c.execute(
+                "INSERT INTO phone_settings(phone,tts_cap_usd) VALUES(?1,1) ON CONFLICT(phone) DO UPDATE SET tts_cap_usd=1",
+                [d],
+            )
+            .unwrap();
+        }
+        // the first browser used the whole dollar this month
+        orch_relay::speech::add_usage(&c, &devs[0], now(), 1.0).unwrap();
+    }
+    let tt = &t;
+    let second = ck2.clone();
+    let get = |path: String, ck: String| async move {
+        app_req(tt, reqwest::Method::GET, &path, Some(&ck))
+            .send()
+            .await
+            .unwrap()
+    };
+    // the second browser shares the person's month: over the limit
+    let id = msg("phones");
+    let r = get(format!("/v1/phone/speech/{id}"), second.clone()).await;
+    assert_eq!(r.status(), 402);
+    let v: Value = get("/v1/phone/settings".into(), second.clone())
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        (v["tts_used_usd_month"].as_f64().unwrap() - 1.0).abs() < 1e-9,
+        "{v}"
+    );
+    // a higher limit: it reads, then the cached audio again until this browser's rate limit
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE phone_settings SET tts_cap_usd=50", [])
+        .unwrap();
+    let mut codes = vec![];
+    for _ in 0..orch_relay::speech::WEB_READS_PER_WINDOW {
+        codes.push(
+            get(format!("/v1/phone/speech/{id}"), second.clone())
+                .await
+                .status()
+                .as_u16(),
+        );
+    }
+    // the 402 above counted too
+    assert!(
+        codes[..codes.len() - 1].iter().all(|c| *c == 200),
+        "{codes:?}"
+    );
+    assert_eq!(*codes.last().unwrap(), 429);
+    let r = get(format!("/v1/phone/speech/{id}"), second.clone()).await;
+    assert_eq!(r.status(), 429);
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v["error"], "rate_limited", "{v}");
+}

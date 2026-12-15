@@ -6,7 +6,7 @@ use crate::util::*;
 use crate::{auth, crypto, rules};
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -43,6 +43,8 @@ pub fn router(app: AppState) -> Router {
         .route(crate::relaycard::CARD_PATH, get(crate::relaycard::serve))
         .merge(crate::partners::router(app.clone()))
         .merge(app_routes())
+        .route("/app/frame", get(app_frame))
+        .route("/app/frame.js", get(app_frame_js))
         .route("/v1/whoami", get(whoami))
         .route("/v1/me", axum::routing::patch(patch_me))
         .route(
@@ -282,8 +284,46 @@ pub fn not_available() -> &'static str {
 /// no address leaves it as a referrer. Inline scripts and style attributes are blocked, so a text a workspace sends
 /// can never run even if a bug put it on the page as HTML.
 const APP_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; \
-     connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; \
-     frame-ancestors 'none'; base-uri 'none'";
+     connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; media-src blob:; frame-src 'self'; \
+     form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
+
+/// The page frame of the web app (ORCH-4143, proposal section 6): a page, a folder of pages or a published file is
+/// drawn inside `/app` in this document, which has its own rules. `sandbox allow-scripts` without allow-same-origin
+/// gives it an origin of its own (none of the app's cookies or storage); only `/app/frame.js` runs, never the page's
+/// own scripts; it may fetch only a published file (https, or this computer for local tests); no forms, no base,
+/// no other frames; only the relay's own page may frame it.
+fn frame_csp(origin: &str) -> String {
+    format!(
+        "default-src 'none'; script-src {origin}/app/frame.js; style-src 'unsafe-inline' blob: data:; \
+         img-src data: blob:; font-src data: blob:; media-src data: blob:; \
+         connect-src https: http://127.0.0.1:* http://localhost:*; form-action 'none'; base-uri 'none'; \
+         frame-src 'none'; frame-ancestors {origin}; sandbox allow-scripts"
+    )
+}
+
+async fn app_frame(State(app): State<AppState>) -> Response {
+    let origin = app.cfg.public_url.trim_end_matches('/').to_string();
+    let csp = HeaderValue::from_str(&frame_csp(&origin))
+        .unwrap_or_else(|_| HeaderValue::from_static("default-src 'none'; sandbox"));
+    let mut r = app_file(
+        "text/html; charset=utf-8",
+        include_str!("../web/frame.html"),
+    );
+    let h = r.headers_mut();
+    h.insert(header::CONTENT_SECURITY_POLICY, csp);
+    h.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+    r
+}
+
+async fn app_frame_js() -> Response {
+    app_file(
+        "text/javascript; charset=utf-8",
+        include_str!("../web/frame.js"),
+    )
+}
 
 /// The installed web app (ORCH-4142): name, start and scope `/app`, standalone, the relay's icons, the dark theme.
 const APP_MANIFEST: &str = r##"{
@@ -316,6 +356,7 @@ fn app_js() -> &'static str {
             include_str!("../web/app/cards.js"),
             include_str!("../web/app/signin.js"),
             include_str!("../web/app/screens.js"),
+            include_str!("../web/app/more.js"),
             include_str!("../web/app/offline.js"),
             include_str!("../web/app/main.js"),
         ];
