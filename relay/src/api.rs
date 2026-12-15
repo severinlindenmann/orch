@@ -635,7 +635,7 @@ const UPLOAD_TOTAL: std::time::Duration = std::time::Duration::from_secs(900);
 static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(UPLOADS_AT_ONCE);
 /// Inbox webhook uploads (outside callers) held in memory at the same time, for the whole relay: their own
 /// small semaphore, so outside callers can never hold the slots of workspace uploads.
-pub const INBOX_UPLOADS_AT_ONCE: usize = 2;
+pub const INBOX_UPLOADS_AT_ONCE: usize = 6; // more than one workspace's share (2): one cannot hold them all
 pub static INBOX_UPLOADS: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(INBOX_UPLOADS_AT_ONCE);
 // ORCH-4009: uploads one workspace may have in flight (more are refused with 429 before the body is read) and
