@@ -436,9 +436,21 @@ def fill_missing(data: dict) -> dict:
     for item in data["checklist"] if isinstance(data["checklist"], list) else ():
         if isinstance(item, dict):
             item.setdefault("evidence", [])
+            item.setdefault("text", "")
+            item.setdefault("done", False)
     for q in data["questions"] if isinstance(data["questions"], list) else ():
         if isinstance(q, dict):
             q.setdefault("answer", None)
+            q.setdefault("text", "")
+            q.setdefault("options", [])
+            q.setdefault("recommended", None)
+    # ... and its id (ORCH-3855): show, answer and check looked items up by id and stopped with KeyError 'id'.
+    # The next free number, in file order, so every read gives the same id until a save writes it.
+    for key, prefix in (("checklist", "c"), ("questions", "q")):
+        items = [x for x in data[key] if isinstance(x, dict)] if isinstance(data[key], list) else []
+        for item in items:
+            if not isinstance(item.get("id"), str) or not item["id"].strip():
+                item["id"] = _next_id(items, prefix)
     return data
 
 

@@ -418,6 +418,47 @@ def test_an_unreadable_permissions_file_is_never_wiped(proj, tmp_path):
     assert config._copies_get(other, "copies") == "always" and config._copies_get(proj, "copies") == "off"
 
 
+def _yes_file():
+    from orch import addons
+
+    return next(addons.home().glob("agent-*.json"))
+
+
+def test_two_agent_yeses_at_once_keep_both(proj):
+    """ORCH-3855: approve_agent read, changed and replaced the agent yes file with no lock, so two answers
+    at once could drop one (the ORCH-3719 race). Four writers at once keep all 60."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def approve(i):  # threads (the faked home lives in this process); each opens the lock file itself
+        for n in range(15):
+            config.approve_agent(proj, f"a{i}-{n}", {"adapter": "claude", "command": f"run {i} {n}"})
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(approve, range(4)))
+    lock = _yes_file().with_name(f".{_yes_file().stem}.lock")
+    assert lock.is_file()  # a name the helpers' deny rule for the yes file covers (agents/base.json)
+    assert len(json.loads(_yes_file().read_text(encoding="utf-8"))) == 60  # every one of the 60 stays
+    for i in range(4):
+        for n in range(15):
+            assert config.agent_approved(proj, f"a{i}-{n}", {"adapter": "claude", "command": f"run {i} {n}"})
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="chmod 000 does not stop this reader")
+def test_an_unreadable_agent_yes_file_is_never_wiped(proj):
+    """ORCH-3855: an agent yes file that can't be read right now refuses; before, it was read as
+    empty and the write dropped every other entry."""
+    e = {"adapter": "claude", "command": "x"}
+    config.approve_agent(proj, "first", e)
+    p = _yes_file()
+    p.chmod(0)
+    try:
+        with pytest.raises(config.Refused, match="could not read"):
+            config.approve_agent(proj, "second", e)
+    finally:
+        p.chmod(0o600)
+    assert config.agent_approved(proj, "first", e)
+
+
 def test_a_config_saved_with_a_byte_order_mark_reads(proj):
     """ORCH-3724: Notepad and Set-Content -Encoding utf8 write a BOM; config.toml then read as 'not valid
     TOML' and about ten getters silently used their defaults."""
