@@ -303,6 +303,12 @@ async function liveBarState(page, tweak = null) {
       st.runs['t_bar' + key.slice(5)] = s === 'queue' ? { running: false, hold: 'Waits for a free place' }
         : { running: true, helper: { state: HELPER[s] }, claim: { agent: 'agent:claude' } };
     });
+    // ORCH-4161: the core's one count goes with the runs it fakes (Focus's "N working", the menu and Monitor read it)
+    if (st.counts && typeof st.counts === 'object') {
+      const on = BAR_SESSIONS.filter(([s, key]) => s !== 'queue' && !barEnded.has('t_bar' + key.slice(5)));
+      st.counts = { ...st.counts, working: on.filter(([s]) => s === 'run').length };
+      if (st.counts.places && typeof st.counts.places === 'object') st.counts.places = { ...st.counts.places, held: on.length };
+    }
     st.addons = [...(st.addons || []).filter(a => a.name !== live.name), live];
     st.settings = { ...(st.settings || {}), 
       addons: [...((st.settings || {}).addons || []).filter(a => a.name !== live.name), live] };
