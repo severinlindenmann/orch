@@ -1,0 +1,259 @@
+/* main: what a click, a typed answer, a file or the voice button does, and the start. */
+  // V (data.js) holds the view; these are the parts the screens added.
+  Object.assign(V, { tab: 'chats', kind: null, lastList: 'chats', own: {}, answering: {}, picked: {}, staged: [], settings: null, installPrompt: null, rec: null, recBusy: false, newWs: null });
+
+  function go(kind, id) {
+    if (V.sending) return;
+    if (kind !== V.kind || id !== V.id) { V.staged = []; V.sendId = null; stopRec(true); }
+    V.kind = kind; V.id = id || null; V.gen += 1;
+    if (kind === 'ticket') { D.thread = []; render(); loadThread().then(render).catch((x) => { if (x instanceof Cut) cut(); }); return; }
+    if (kind === 'settings') loadSettings();
+    render();
+    const h = $('#b-thread h1'); if (h && matchMedia('(max-width:720px)').matches) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); }
+  }
+  // the tab stays across a reload of this tab (sessionStorage ends with the tab)
+  const TABKEY = 'orch.app.tab';
+  try { const k = sessionStorage.getItem(TABKEY); if (['chats', 'tickets', 'needs'].includes(k)) { V.tab = k; V.lastList = k; } } catch (_) { /* private window */ }
+  function setTab(tab) {
+    V.tab = tab;
+    try { if (tab !== 'settings') sessionStorage.setItem(TABKEY, tab); } catch (_) { /* private window */ }
+    if (tab !== 'settings') V.lastList = tab;
+    if (tab === 'settings') return go('settings');
+    // on a phone a tab shows its list; on a computer the open pane stays
+    if (matchMedia('(max-width:720px)').matches || V.kind === 'settings') { V.kind = null; V.picked0 = true; }
+    render();
+  }
+
+  // ---- sending: a text with files (up to 25 MB each), to a workspace's chat, a ticket, or as a new topic ----
+  async function upload(staged) {
+    const out = [], files = [];
+    for (const s of staged) {
+      if (!s.blob) s.blob = await api('POST', '/v1/phone/blobs', undefined, s.file);
+      const mime = /^[a-z]+\/[a-z0-9.+-]+$/i.test(s.file.type) ? s.file.type : 'application/octet-stream';
+      out.push({ blob_id: s.blob.blob_id, kind: mime.startsWith('image/') ? 'image' : 'file', name: s.name.slice(0, 255) || 'file', size: s.blob.size, mime });
+      files.push({ blob_id: s.blob.blob_id, size: s.blob.size, sha256: s.blob.sha256 });
+    }
+    return { attachments: out, files };
+  }
+  async function sendText(to, fields, staged) {
+    V.sendId = V.sendId || cid(); // kept for a retry of this same message, so a lost answer never makes a second one
+    const body = { to, client_id: V.sendId, ...fields };
+    const up = staged.length ? await upload(staged) : { attachments: [], files: [] };
+    if (up.attachments.length) body.attachments = up.attachments;
+    // signed with this browser's key; without one the relay takes it only while it still takes unsigned texts
+    await api('POST', '/v1/phone/send', DKEY ? await signedText(body, up.files) : body);
+    V.sendId = null;
+  }
+  function sendError(x) {
+    V.sending = false;
+    if (x instanceof Cut) return cut();
+    toast(x.code === 'missing_signature' ? NOKEY_SEND : x.message || 'The relay could not be reached. Press Send again.', true);
+    redraw();
+  }
+
+  // ---- voice: recorded here, written down by the relay, put in the box to read before it is sent ----
+  let rec = null;
+  async function startRec(where) {
+    if (V.rec) return stopRec(false);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const type = ['audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+      const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined), parts = [];
+      rec = { mr, stream, parts, where, drop: false, timer: setTimeout(() => stopRec(false), 115000) };
+      mr.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
+      mr.onstop = () => finishRec(rec);
+      mr.start();
+      V.rec = where; V.recBusy = false; render();
+    } catch (_) { toast('This browser may not use the microphone. Allow it in the browser, or type instead.', true); }
+  }
+  function stopRec(drop) {
+    if (!rec) return;
+    rec.drop = drop; clearTimeout(rec.timer);
+    try { rec.mr.stop(); } catch (_) { finishRec(rec); }
+    rec.stream.getTracks().forEach((t) => t.stop());
+    if (drop) { rec = null; V.rec = null; V.recBusy = false; render(); }
+  }
+  async function finishRec(r) {
+    if (!r || r.drop) return;
+    rec = null; V.recBusy = true; render();
+    try {
+      const blob = new Blob(r.parts, { type: (r.mr.mimeType || 'audio/webm').split(';')[0] });
+      const out = await api('POST', '/v1/phone/transcribe', undefined, blob);
+      const box = r.where === 'new' ? $('#new-text') : $('[data-composer] [name=text]');
+      if (box && out && out.text) { box.value = (box.value ? box.value + ' ' : '') + out.text; box.focus(); }
+      else if (out && !out.text) toast('Nothing could be understood. Try again or type it.', true);
+    } catch (x) {
+      if (x instanceof Cut) return cut();
+      toast(x.code === 'transcription_off' ? 'Voice is not set up on this relay yet. Type it instead.' : x.message, true);
+    } finally { V.rec = null; V.recBusy = false; render(); }
+  }
+
+  // ---- settings ----
+  function muteUntil(k) {
+    const d = new Date();
+    if (k === '1h') return new Date(Date.now() + 3600e3).toISOString();
+    if (k === 'eve') { d.setHours(18, 0, 0, 0); if (d <= new Date()) d.setDate(d.getDate() + 1); return d.toISOString(); }
+    if (k === 'morning') { d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0); return d.toISOString(); }
+    if (k === 'forever') return 'forever';
+    return null;
+  }
+  async function patchSettings(p) {
+    try { V.settings = await api('PATCH', '/v1/phone/settings', p); toast('Saved.'); } catch (x) { if (x instanceof Cut) return cut(); toast(x.message, true); }
+    render();
+  }
+  async function setShared(on) {
+    try {
+      await api('POST', '/app/shared', { on });
+    } catch (x) { if (x instanceof Cut) return cut(); toast(x.message, true); return render(); }
+    SHARED = on;
+    if (on) { MEMKEY = DKEY; webMark(false); feedForget(); keysDrop(); try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
+    else { webMark(true); if (DKEY) await keyPut(DEV.id, DKEY).catch(() => {}); MEMKEY = null; feedSave(); toast('This browser keeps your messages again, so the next start is quick.'); }
+    render();
+  }
+
+  // ---- events ----
+  document.addEventListener('click', async (e) => {
+    const el = e.target.closest('button,a,[data-pick]');
+    if (!el) return;
+    const d = el.dataset;
+    if (d.signin !== undefined) return signIn();
+    if (d.connRetry !== undefined) { F.tries = 0; return feedLive(); }
+    if (d.tab) return setTab(d.tab);
+    if (d.go) { $$('details[open]').forEach((x) => { x.open = false; }); if (d.go === 'settings' && matchMedia('(max-width:720px)').matches) return setTab('settings'); return go(d.go); }
+    if (d.openChat) return go('chat', d.openChat);
+    if (d.openTicket) { if (V.tab === 'settings') V.tab = 'tickets'; return go('ticket', d.openTicket); }
+    if (d.back !== undefined) { V.kind = null; V.picked0 = true; stopRec(true); return render(); }
+    if (d.v2Answer || d.v2Decide) {
+      const m = findRow(d.item); if (!m || el.disabled) return;
+      const det = el.closest('details'); if (det) det.open = false;
+      return d.v2Answer ? answer(m, d.v2Answer) : decide(m, d.v2Decide, d.scope);
+    }
+    if (d.verdict) return answerVerdict(d.q, d.verdict);
+    if (d.answer !== undefined && d.q) {
+      const q = D.questions.find((x) => x.message.id === d.q); const qb = q ? qbOf(q) : {};
+      const box = $(`[data-comment="${CSS.escape(d.q)}"]`), note = box ? box.value.trim() : '';
+      const shown = QWORD[d.answer] || d.answer;
+      await answerQ(d.q, { answer: d.answer }, shown);
+      // an old review question has no place for words: the comment goes to the ticket's chat, so it is not lost
+      if (note && q && q.message.ticket && V.answered[d.q]) sendText(q.message.from, { text: note, ticket: q.message.ticket }, []).catch(sendError);
+      return qb;
+    }
+    if (d.ownOpen) { V.own[d.ownOpen] = true; render(); const t = $(`#own-${CSS.escape(d.ownOpen)}`); if (t) t.focus(); return; }
+    if (d.ownBack) { delete V.own[d.ownBack]; return render(); }
+    if (d.pick && d.q) { V.picked[d.q] = d.pick; return render(); }
+    if (d.unstage !== undefined) { V.staged.splice(Number(d.unstage), 1); V.sendId = null; return render(); }
+    if (d.mic) { e.preventDefault(); return V.rec ? stopRec(false) : startRec(d.mic); }
+    if (d.recCancel !== undefined) return stopRec(true);
+    if (d.installGo !== undefined && V.installPrompt) { const p = V.installPrompt; V.installPrompt = null; try { await p.prompt(); const c = await p.userChoice; if (c && c.outcome === 'dismissed') installDismiss(); } catch (_) { /* the browser said no */ } return render(); }
+    if (d.installNo !== undefined) { installDismiss(); return render(); }
+    if (d.set === 'mute_all') return patchSettings({ mute_all_until: el.getAttribute('aria-checked') === 'true' ? null : 'forever' });
+    if (d.set === 'swiss_german') return patchSettings({ swiss_german: el.getAttribute('aria-checked') !== 'true' });
+    if (d.sharedSet !== undefined) return setShared(el.getAttribute('aria-checked') !== 'true');
+    if (d.download) {
+      try {
+        const h = DEV.web ? webHeaders() : { 'X-Orch-Phone': DEV.id, Authorization: 'Bearer ' + DEV.token };
+        const r = await fetch('/v1/phone/blobs/' + encodeURIComponent(d.download), { headers: h, credentials: DEV.web ? 'same-origin' : 'omit', cache: 'no-store' });
+        if (!r.ok) throw new Error();
+        const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = d.name || 'file'; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      } catch (_) { toast('This file could not be fetched. Open it on the computer.', true); }
+      return;
+    }
+    if (d.signout !== undefined) { $$('details[open]').forEach((x) => { x.open = false; }); $('[data-signout-text]').textContent = SHARED ? 'Nothing stays on this computer.' : 'You can sign in again with your relay account.'; return $('#signout').showModal(); }
+    if (d.closeDialog !== undefined) return el.closest('dialog').close();
+    if (d.signoutYes !== undefined) {
+      $$('dialog[open]').forEach((x) => x.close());
+      try { await api('POST', DEV.web ? '/app/signout' : '/v1/phone/signout'); } catch (x) {
+        // 401 = the relay already cut it off. Anything else: the token still works, so stay and say it.
+        if (!(x instanceof Cut)) { toast('Sign-out did not work. Check the connection and try again.', true); return; }
+      }
+      webMark(false); feedReset(); feedForget(); dropDev(); keysDrop(); DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer); setState('left');
+    }
+  });
+  // an open More… stays open while new items redraw the page
+  document.addEventListener('toggle', (e) => { const det = e.target; if (!det.matches || !det.matches('[data-more]')) return; if (det.open) F.moreOpen = det.dataset.more; else if (F.moreOpen === det.dataset.more) F.moreOpen = null; }, true);
+  document.addEventListener('input', (e) => { if (e.target.matches('[data-composer] [name=text], [data-new] [name=text]') && !V.sending) V.sendId = null; if (e.target.matches('[data-comment]')) e.target.removeAttribute('aria-invalid'); });
+  document.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.matches('[data-attach]')) {
+      if (V.sending) { t.value = ''; return; }
+      V.sendId = null;
+      for (const f of t.files) {
+        if (f.size > 25 * 1024 * 1024) { toast(f.name + ' is bigger than 25 MB.', true); continue; }
+        if (V.staged.length >= 10) { toast('At most 10 files in one message.', true); break; }
+        V.staged.push({ file: f, name: f.name, size: f.size });
+      }
+      t.value = '';
+      return render();
+    }
+    if (t.matches('[data-new] [name=ws]')) { V.newWs = t.value; return; }
+    if (t.matches('[data-mute]')) {
+      if (t.value === 'keep') return;
+      const id = t.dataset.mute, until = muteUntil(t.value);
+      api('PATCH', '/v1/phone/workspaces/' + encodeURIComponent(id), { muted_until: until })
+        .then(() => { const w = wsById(id); if (w) w.muted_until = until; toast(until ? 'Muted.' : 'Turned on again.'); render(); })
+        .catch((x) => { if (x instanceof Cut) return cut(); toast(x.message, true); render(); });
+      return;
+    }
+    if (t.matches('[data-set=speak]')) return patchSettings({ speak: t.value });
+    if (t.matches('[data-set=tts_cap_usd]')) return patchSettings({ tts_cap_usd: Number(t.value) });
+  });
+  document.addEventListener('submit', async (e) => {
+    const f = e.target;
+    if (f.matches('[data-own]')) {
+      e.preventDefault();
+      const text = f.elements.text.value.trim(); if (!text) return;
+      return answerQ(f.dataset.own, { answer: text }, text);
+    }
+    if (f.matches('[data-new]')) {
+      e.preventDefault();
+      const text = f.elements.text.value.trim(), to = (f.querySelector('[name=ws]:checked') || {}).value;
+      if ((!text && !V.staged.length) || V.sending || !to) { if (!text) f.elements.text.focus(); return; }
+      const review = (f.querySelector('[name=review]:checked') || {}).value !== '0';
+      V.sending = true; refreshNew();
+      try {
+        await sendText(to, { ...(text ? { text } : {}), human_review: review }, V.staged.slice());
+        V.sending = false; V.staged = [];
+        toast('Sent to ' + ((wsById(to) || {}).name || 'the workspace') + '. A helper starts with it.');
+        await refresh();
+        go('chat', to);
+      } catch (x) { sendError(x); refreshNew(); }
+      return;
+    }
+    if (!f.matches('[data-composer]')) return;
+    e.preventDefault();
+    const text = f.elements.text.value.trim();
+    if ((!text && !V.staged.length) || V.sending) return;
+    // Everything is read once here: switching the conversation or picking another file while it sends changes nothing.
+    const t = V.kind === 'ticket' ? tById(V.id) : null, to = t ? t.ws : V.id, staged = V.staged.slice(), convo = V.kind + ':' + V.id;
+    V.sending = true; f.querySelector('[type=submit]').disabled = true;
+    f.elements.text.readOnly = true; // the text sent and a retry of it stay the same; nothing typed meanwhile is lost
+    try {
+      await sendText(to, { ...(text ? { text } : {}), ...(t ? { ticket: t.ticket } : {}) }, staged);
+      V.staged = V.staged.filter((x) => !staged.includes(x));
+      const box = V.kind + ':' + V.id === convo ? $('[data-composer] [name=text]') : null; if (box) { box.value = ''; box.readOnly = false; }
+      V.sending = false;
+      await refresh();
+      const inp = $('[data-composer] [name=text]'); if (inp) inp.focus();
+    } catch (x) {
+      for (const form of new Set([f, $('[data-composer]')])) if (form) { form.querySelector('[type=submit]').disabled = false; form.elements.text.readOnly = false; }
+      sendError(x);
+    }
+  });
+  // the install prompt of Chrome, Edge and Android: kept for the Install button (the row shows only once it came)
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); V.installPrompt = e; redraw(); });
+  window.addEventListener('appinstalled', () => { V.installPrompt = null; installDismiss(); redraw(); });
+  // a phone turned into a computer-wide window (or back): the panes are drawn again for the new width
+  matchMedia('(max-width:720px)').addEventListener('change', () => redraw());
+
+  // ---- start ----
+  (async () => {
+    const host = $('[data-host]'); if (host) host.innerHTML = ic('lock', 14) + ' ' + esc(location.host);
+    $$('#tabbar [data-ic]').forEach((el) => { el.innerHTML = ic(el.dataset.ic, 20); });
+    if (location.pathname === '/app/signin/back') return finishSignIn();
+    const me = await meWeb();
+    if (me && me.kind === 'web') return startWeb(me, false);
+    if (DEV && !DEV.web) { await startApp(false); return oldLinkNote(); }
+    if (hadWeb()) return cut();
+    setState(hadInvite ? 'used' : 'signin');
+  })();

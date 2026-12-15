@@ -800,6 +800,7 @@ pub fn router() -> Router<AppState> {
         .route("/app/key", post(register_key))
         .route("/app/stepup", post(step_up))
         .route("/app/signout", post(signout))
+        .route("/app/shared", post(set_shared))
 }
 
 fn json_with_cookies(status: StatusCode, v: Value, cookies: &[String]) -> Response {
@@ -1132,6 +1133,65 @@ async fn step_up(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<
         params![dev, now()],
     )?;
     Ok(Json(json!({"until": fmt_time(now() + STEP_UP_SECS)})))
+}
+
+/// POST /app/shared `{on}`: the person changes "This is a shared computer" in Settings (ORCH-4141). On: this
+/// browser's sessions end when the browser closes (a cookie without Max-Age) and at most `SHARED_MAX` after they
+/// began; a session already older than that is not turned into one (the browser signs in again instead). Off: the
+/// cookie lasts the normal time again. The page keeps or drops its own copies to match.
+async fn set_shared(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Response> {
+    let v = parse_body(&body)?;
+    let on = v["on"]
+        .as_bool()
+        .ok_or_else(|| invalid("on must be true or false"))?;
+    let c = app.db.lock().unwrap();
+    let (dev, person) = device_of(&c, &h)?;
+    let value = cookie_named(&h, SESSION_COOKIE).ok_or_else(unauthorized)?;
+    let hash = token_hash(&value);
+    if on {
+        let created: i64 = c.query_row(
+            "SELECT created_at FROM web_sessions WHERE hash=?1 AND device=?2",
+            params![hash, dev],
+            |r| r.get(0),
+        )?;
+        if created + SHARED_MAX <= now() + 60 {
+            return Err(ApiError {
+                status: StatusCode::CONFLICT,
+                code: "too_old",
+                message: "This sign-in is too old for that. Sign out, then sign in again with This is a shared computer ticked.".into(),
+            });
+        }
+    }
+    c.execute(
+        "UPDATE web_sessions SET shared=?3 WHERE hash=?1 AND device=?2",
+        params![hash, dev, on as i64],
+    )?;
+    let dname: String = c
+        .query_row("SELECT name FROM phones WHERE id=?1", [&dev], |r| r.get(0))
+        .unwrap_or_default();
+    let pname: String = c
+        .query_row("SELECT name FROM people WHERE id=?1", [&person], |r| {
+            r.get(0)
+        })
+        .unwrap_or_default();
+    history(
+        &c,
+        "web_shared",
+        &pname,
+        &format!(
+            "{pname} marked {dname} as {}",
+            if on {
+                "a shared computer"
+            } else {
+                "their own computer"
+            }
+        ),
+    );
+    Ok(json_with_cookies(
+        StatusCode::OK,
+        json!({"shared": on}),
+        &[session_cookie(&value, on)],
+    ))
 }
 
 /// POST /app/signout: this browser's session and device end.
