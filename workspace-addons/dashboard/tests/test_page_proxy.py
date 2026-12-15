@@ -790,6 +790,7 @@ def test_the_file_pass_only_reads_its_own_addon_and_the_pass_never_rides_in_an_a
     )  # files only
     for other in (
         "/api/chart?s=kampagnen&c=c1",  # the Sheets add-on's chart pictures, gone with it (ORCH-4130)
+        "/api/sheet?s=kampagnen",
         "/api/download?s=kampagnen",
         "/api/charts",
         "/api/chart/x",

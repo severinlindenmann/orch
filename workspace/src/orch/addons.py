@@ -3088,8 +3088,10 @@ def _shared_apps(root: Path, name: str) -> list[str]:
     """The publish apps a removed add-on left online for this workspace (Sheets: one per shared sheet, in
     .orch/addons/sheets/shares.json); only plain app names, never a key or a link."""
     try:
-        data = json.loads((root / ".orch" / "addons" / name / "shares.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        with open(root / ".orch" / "addons" / name / "shares.json", "rb") as f:
+            raw = f.read(1_000_001)
+        data = json.loads(raw) if len(raw) <= 1_000_000 else None
+    except (OSError, ValueError, RecursionError):  # a broken file must not stop the update
         return []
     entries = data.values() if isinstance(data, dict) else []
     apps = {e.get("app") for e in entries if isinstance(e, dict)}

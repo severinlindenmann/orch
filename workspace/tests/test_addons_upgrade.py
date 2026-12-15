@@ -392,6 +392,14 @@ def test_update_turns_off_a_removed_addon_and_keeps_the_persons_files(proj, tmp_
     assert addons._retire_removed(proj) == []  # once
 
 
+@pytest.mark.parametrize("raw", [b"{nope", b"[" * 100_000, b"[]", b'{"a": "x"}', b"x" * 1_000_001])
+def test_a_broken_shares_file_does_not_stop_the_update(proj, tmp_path, monkeypatch, raw):
+    state = _sheets_was_on(proj, tmp_path)
+    (state / "shares.json").write_bytes(raw)
+    monkeypatch.setattr(addons, "discover", lambda *a, **k: {})
+    assert len(addons._retire_removed(proj)) == 1 and "sheets" not in addons.listed(proj)
+
+
 def test_a_removed_addon_that_is_still_installed_here_is_left_alone(proj, tmp_path, monkeypatch):
     """A test or dev install that still has the package keeps it until the person turns it off."""
     _sheets_was_on(proj, tmp_path)
