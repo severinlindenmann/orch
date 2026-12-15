@@ -728,12 +728,12 @@ struct WorkspaceSummaryKey: Equatable {
 /// change a slice equal to its old one keeps the old storage, so a later `==` on it is a pointer check.
 struct SplitMemo<Source: Equatable, Slice: Equatable> {
     private var source: Source?
-    private var slices: [String: Slice] = [:]
+    private var kept: [String: Slice] = [:]
     mutating func slices(of new: Source, split: (Source) -> [String: Slice]) -> [String: Slice] {
-        if let source, source == new { return slices }
+        if let source, source == new { return kept }
         var fresh = split(new)
-        for (w, s) in fresh { if let old = slices[w], old == s { fresh[w] = old } }
-        source = new; slices = fresh
+        for (w, s) in fresh { if let old = kept[w], old == s { fresh[w] = old } }
+        source = new; kept = fresh
         return fresh
     }
 }

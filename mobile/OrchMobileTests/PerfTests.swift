@@ -337,6 +337,7 @@ final class PerfTests: XCTestCase {
         XCTAssertEqual(m.lastSummaryBuilds, 0, "nothing of a workspace changed: no workspace rebuilt")
         // ORCH-3460: a read mark reuses the tickets and the unchanged workspaces' keys (were 110 ms and ~255 ms)
         let ticketsBefore = m.tickets
+        XCTAssertFalse(ticketsBefore.isEmpty)
         let readBefore = m.readState
         let d3 = ms(ContinuousClock().measure {
             m.markRead(.topic(workspace: "ws_perf3", ticket: "t_ws_perf3_3")); _ = m.tickets; _ = m.workspaceSummaries
