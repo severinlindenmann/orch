@@ -89,7 +89,7 @@ def parse_jobs(text: str) -> dict[str, dict]:
             cur["uses"] = v or None
         elif v.isdigit():
             cur["timeout"] = int(v)
-        elif "${{" in v and (nums := re.findall(r"(?<![\w.])\d+(?![\w.])", v)):
+        elif "${{" in v and (nums := re.findall(r"(?<![\w.-])\d+(?![\w.-])", re.sub(r"'[^']*'", "", v))):
             cur["timeout"] = max(int(n) for n in nums)
     return out
 
