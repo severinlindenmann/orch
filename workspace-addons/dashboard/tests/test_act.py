@@ -1742,6 +1742,33 @@ def test_live_set_builds_the_helpers_at_once_argv_and_refuses_odd_values():
             build_argv("live.set", bad)
 
 
+def test_setting_set_builds_config_argv_for_terminal_only_settings_and_refuses_the_rest():
+    """ORCH-4150: one op for Limits, Safety rules and the review switches; the value travels after --."""
+    from orch_dashboard.actions import BadRequest, build_argv
+
+    argv = build_argv("setting.set", {"key": "workspace.auto_max", "value": 3})
+    assert argv[:3] == ["config", "set", "workspace.auto_max"] and argv[-2:] == ["--", "3"]
+    assert build_argv("setting.set", {"key": "workspace.ios_builds", "value": "ci"})[-1] == "ci"
+    argv = build_argv(
+        "setting.set", {"key": "workspace.protected_machines", "value": ["shop.example", "db1"]}
+    )
+    assert argv[-1] == "shop.example,db1"
+    assert build_argv("setting.set", {"key": "workspace.protected_machines", "value": []})[-1] == ""
+    assert "--by" in argv  # the core decides who may change it
+    for bad in (
+        {"key": "workspace.auto_max", "value": 11},
+        {"key": "workspace.auto_max", "value": "3"},
+        {"key": "workspace.auto_max", "value": True},
+        {"key": "workspace.ios_builds", "value": "both"},
+        {"key": "workspace.protected_machines", "value": ["-x"]},
+        {"key": "workspace.protected_machines", "value": "a,b"},
+        {"key": "workspace.agent", "value": "x"},
+        {"key": "workspace.auto_max", "value": 2, "extra": 1},
+    ):
+        with pytest.raises(BadRequest):
+            build_argv("setting.set", bad)
+
+
 def test_helpers_at_once_survives_load_settings(tmp_path):
     from orch import config
 
@@ -1752,6 +1779,22 @@ def test_helpers_at_once_survives_load_settings(tmp_path):
     assert load_settings(ws, None)["live_max"] is None  # no limit by default
     config.set_live_max(ws, "3")
     assert load_settings(ws, None)["live_max"] == 3
+
+
+def test_settings_carry_who_may_change_each_terminal_only_setting(tmp_path):
+    """ORCH-4150: the page reads each setting's rule and value from the core's one table."""
+    from orch import config
+
+    from orch_dashboard.data import load_settings
+
+    ws = tmp_path / "ws"
+    (ws / ".orch").mkdir(parents=True)
+    config.set_auto_max(ws, "4")
+    rows = {r["key"]: r for r in load_settings(ws, None)["setting_rules"]}
+    assert rows["workspace.auto_max"]["value"] == 4
+    assert rows["workspace.auto_max"]["who"] == "Helpers may only make it stricter"
+    assert rows["workspace.protected_machines"]["who"] == "Only you"
+    assert rows["workflow.decision_first"]["who"] == "Helpers may change it"
 
 
 def test_check_wont_do_argv():

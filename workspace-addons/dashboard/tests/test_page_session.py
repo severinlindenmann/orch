@@ -656,6 +656,7 @@ ACT_ARGS = {
     "review.undo": {"ticket": TID},
     "pause.resume": {},
     "live.set": {"max": 3},
+    "setting.set": {"key": "workflow.decision_first", "value": "on"},
     "copies.set": {"mode": "off"},
     "workspace.set": {"field": "name", "text": "Demo"},
     "workspace.propose": {},
