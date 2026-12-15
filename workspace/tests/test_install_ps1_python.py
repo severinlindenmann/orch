@@ -25,3 +25,38 @@ def test_only_a_link_this_window_cannot_use_is_taken_away():
 
 def test_a_448_failure_names_the_way_out():
     assert "os error 448" in PS and "instead of over SSH" in PS
+
+
+# ORCH-4107: a blocked orch.exe is found by the installer; plain orch then starts orch's own Python
+INSTALL = PS
+
+
+def test_a_blocked_exe_is_found_and_plain_orch_goes_through_python():
+    assert "try { $null = & $orchExe --version 2>&1" in INSTALL and "$exeBlocked = $true" in INSTALL
+    assert '$shim = if ($shimDir) { Join-Path $shimDir "orch.cmd" }' in INSTALL
+    assert "-I -P -m orch %*" in INSTALL  # no code from the current folder, every argument passed on
+    assert "$orchRun = if ($exeBlocked -and $shim) { $shim } else { $orchExe }" in INSTALL
+    assert "& $orchRun update --after-install" in INSTALL and "& $orchExe update" not in INSTALL
+    # the shim folder goes first on the person's own Path and in this window, and away once the exe starts
+    assert "Set-UserPath $shimDir -Front" in INSTALL and "Set-WindowPath $shimDir -Front" in INSTALL
+    assert "Set-UserPath $shimDir -Remove" in INSTALL and "Remove-Item -LiteralPath $shim -Force" in INSTALL
+    assert (
+        "$null = & $shim --version" in INSTALL
+    )  # the orch.cmd itself must start before anything says it works
+
+
+def test_the_users_path_keeps_its_variables():
+    assert "DoNotExpandEnvironmentNames" in INSTALL and "RegistryValueKind]::ExpandString" in INSTALL
+    assert '.Replace("%", "%%")' in INSTALL
+
+
+def test_the_installer_never_needs_admin():
+    for word in ("RunAs", "Set-ExecutionPolicy", "HKLM:", '"Machine")', "Start-Process", "LocalMachine"):
+        assert word not in INSTALL, word
+    assert INSTALL.count('.SetValue("Path"') == 1 and "[Microsoft.Win32.Registry]::CurrentUser" in INSTALL
+    assert all('"User")' in line for line in INSTALL.splitlines() if "SetEnvironmentVariable(" in line)
+
+
+def test_the_blocked_message_says_it_is_safe_in_plain_words():
+    assert "orch does not need it: plain orch now starts the same orch through its own Python" in INSTALL
+    assert "This way is safe: it needs no admin rights" in INSTALL

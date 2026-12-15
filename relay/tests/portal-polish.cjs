@@ -197,7 +197,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  await go('phones');
  check('ORCH-3440 phones: a table row per phone, filters with counts from the relay, the person it belongs to',()=>{
   const row=d.querySelector('tr[data-list-row=ph_demo]');assert.ok(row);assert.match(row.textContent,/Demo phone.*Anna.*Marketing.*Online/);
-  assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Online 1','Offline 0','Not set up 0','Seen long ago 0']);assert.equal(d.querySelector('#top-add').textContent,'New code or link');
+  assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Online 1','Offline 0','Not set up 0','Seen long ago 0']);assert.equal(d.querySelector('#top-add').textContent,'New phone code');
  });
  click(d.querySelector('tr[data-list-row=ph_demo] td'));await new Promise(r=>setTimeout(r,20));
  check('ORCH-2798 last contact, days left and the two limits',()=>{const t=dlg().textContent;assert.match(t,/Last contact .* Removed in 7 days without contact/);assert.equal(d.querySelector('[name=phone_days]').value,'7');assert.equal(d.querySelector('[name=workspace_days]').value,'30');

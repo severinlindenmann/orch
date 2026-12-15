@@ -9,7 +9,7 @@ from multiprocessing.connection import Client
 from pathlib import Path
 
 import pytest
-from conftest import browser_ready
+from conftest import browser_ready, close_broker
 from world import World
 
 from orch_browse import channel, cli, paths, takeover
@@ -28,7 +28,7 @@ def world(ws, monkeypatch):
     monkeypatch.setenv("ORCH_BROWSE_ASK_SECONDS", "4")
     paths.save_sites(ws, TID, ["site.test"])
     yield w
-    cli.main(["close", "--ticket", TID])
+    close_broker(ws, TID)
     w.stop()
 
 

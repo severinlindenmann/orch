@@ -122,6 +122,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::feed::init(c)?;
     crate::idle::init(c)?;
     crate::signin::init(c)?;
+    crate::webapp::init(c)?;
     Ok(())
 }
 
@@ -804,6 +805,7 @@ pub fn phones_of(c: &Connection, ws: &str) -> rusqlite::Result<Vec<Value>> {
     for row in rows {
         let (id, name, list, last, kind) = row?;
         if parse_list(&list).iter().any(|w| w == ws) {
+            let kind = crate::webapp::outward_kind(&kind);
             let mut p = json!({"id": id, "name": name, "kind": kind, "online": online(last), "last_seen": last.map(fmt_time)});
             p["msg"] = crate::msgv2::caps_or_v1(c, &id);
             crate::phonekeys::add_to_card(c, &mut p);
@@ -902,6 +904,10 @@ pub fn purge(c: &Connection, data_dir: &Path, at: i64) -> rusqlite::Result<(usiz
         [],
     )?;
     c.execute(
+        "DELETE FROM webhook_blobs WHERE msg_id NOT IN (SELECT id FROM messages)",
+        [],
+    )?;
+    c.execute(
         "DELETE FROM phone_client_ids WHERE msg_id NOT IN (SELECT id FROM messages)",
         [],
     )?;
@@ -934,7 +940,8 @@ pub fn purge(c: &Connection, data_dir: &Path, at: i64) -> rusqlite::Result<(usiz
            AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs)))
            AND id NOT IN (SELECT blob_id FROM problems)
            AND id NOT IN (SELECT blob_id FROM messages WHERE blob_id IS NOT NULL)
-           AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)",
+           AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)
+           AND id NOT IN (SELECT blob_id FROM webhook_blobs)",
     )?;
     let ids: Vec<String> = st
         .query_map([cutoff, at - 86400], |r| r.get(0))?

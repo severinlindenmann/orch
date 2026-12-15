@@ -31,6 +31,14 @@ pub fn router(app: AppState) -> Router {
                 .post(crate::webhooks::call)
                 .put(crate::webhooks::call),
         )
+        .route(
+            "/inbox/:id",
+            post(crate::webhooks::inbox_call)
+                .put(crate::webhooks::inbox_call)
+                .layer(DefaultBodyLimit::max(
+                    crate::webhooks::MAX_INBOX_FILE + 1024,
+                )),
+        )
         .route("/", get(root_page))
         .route(crate::relaycard::CARD_PATH, get(crate::relaycard::serve))
         .merge(crate::partners::router(app.clone()))
@@ -42,6 +50,7 @@ pub fn router(app: AppState) -> Router {
             axum::routing::put(crate::signkeys::put),
         )
         .route("/v1/me/pins", axum::routing::put(crate::pins::put))
+        .route("/v1/me/web-app", axum::routing::put(put_web_app_veto))
         .route("/v1/me/signing-key/change", post(crate::signgate::change))
         .route(
             "/v1/me/signing-key/withdraw",
@@ -77,9 +86,15 @@ pub fn router(app: AppState) -> Router {
         .merge(
             crate::phone::router()
                 .merge(crate::feed::device_router())
+                .merge(crate::webapp::router())
                 .route_layer(axum::middleware::from_fn_with_state(
                     app.clone(),
                     crate::phone::same_origin_only,
+                ))
+                // ORCH-4140: the web app's session cookie counts only on these routes
+                .route_layer(axum::middleware::from_fn_with_state(
+                    app.clone(),
+                    crate::webapp::session_layer,
                 )),
         )
         .merge(crate::subs::router())
@@ -128,6 +143,8 @@ fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
     o.insert("msg".into(), crate::msgv2::caps_or_v1(c, id));
     o.insert("serves".into(), crate::feed::serves(c)?);
     o.insert("signing_key".into(), crate::signkeys::info(c, id));
+    // ORCH-4140: whether the relay admin turned the web app on for it, and its own veto
+    o.insert("web_app".into(), crate::webapp::switch_json(c, id));
     o.insert(
         "signing_key_state".into(),
         crate::signgate::state_info(c, id),
@@ -144,6 +161,26 @@ async fn whoami(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
 
 /// `PATCH /v1/me`: a workspace proposes a new description and/or tags. Nothing changes until the owner approves
 /// in the admin panel; one pending change per workspace, a new one replaces it.
+/// PUT /v1/me/web-app `{off}` (ORCH-4140): the workspace turns the web app off for itself (or back on). Its off
+/// wins over the relay admin's switch: browsers no longer see it and cannot send to it.
+async fn put_web_app_veto(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    body: axum::body::Bytes,
+) -> Res<Json<Value>> {
+    let v = parse_body(&body)?;
+    let Some(off) = v["off"].as_bool() else {
+        return Err(invalid("`off` is true or false."));
+    };
+    let r = {
+        let c = app.db.lock().unwrap();
+        let ws = auth::workspace(&c, &h)?;
+        crate::webapp::set_veto(&c, &app.key, &ws, off)?
+    };
+    app.notify.notify_waiters();
+    Ok(Json(r))
+}
+
 async fn patch_me(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -247,7 +284,7 @@ pub fn not_available() -> &'static str {
 const APP_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; \
      connect-src 'self'; font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
 
-fn app_file(ct: &'static str, body: &'static str) -> Response {
+pub fn app_file(ct: &'static str, body: &'static str) -> Response {
     (
         [
             (header::CONTENT_TYPE, ct),
@@ -625,11 +662,18 @@ pub const UPLOADS_AT_ONCE: usize = 4;
 /// A whole workspace upload at most this long (100 MB at about 110 KB/s).
 const UPLOAD_TOTAL: std::time::Duration = std::time::Duration::from_secs(900);
 static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(UPLOADS_AT_ONCE);
+/// Inbox webhook uploads (outside callers) held in memory at the same time, for the whole relay: their own
+/// small semaphore, so outside callers can never hold the slots of workspace uploads.
+/// Inbox uploads held in memory at once, relay-wide. One workspace holds at most 2 (its share), so filling all needs
+/// the secret addresses of three workspaces; a slow upload loses its slot by the upload time limits.
+pub const INBOX_UPLOADS_AT_ONCE: usize = 6;
+pub static INBOX_UPLOADS: tokio::sync::Semaphore =
+    tokio::sync::Semaphore::const_new(INBOX_UPLOADS_AT_ONCE);
 // ORCH-4009: uploads one workspace may have in flight (more are refused with 429 before the body is read) and
 // the slowest average upload speed once past the grace time (else 408) are settings: `state::upload_limits_from_env`.
 
 /// One of a workspace's uploads in flight; given back when the request ends, however it ends.
-struct WsUpload {
+pub(crate) struct WsUpload {
     app: AppState,
     ws: String,
 }
@@ -650,29 +694,12 @@ impl Drop for WsUpload {
     }
 }
 
-async fn post_blob(
-    State(app): State<AppState>,
-    h: HeaderMap,
-    body: Body,
-) -> Res<(StatusCode, Json<Value>)> {
-    // Authenticate before reading a single body byte.
-    let me = {
-        let c = app.db.lock().unwrap();
-        auth::workspace(&c, &h)?
-    };
-    if let Some(n) = h
-        .get(header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<usize>().ok())
-    {
-        if n > MAX_BLOB {
-            return Err(too_large("Files can be at most 100 MB."));
-        }
-    }
-    // ORCH-4009: a workspace gets only a share of the slots, so one trickling workspace cannot block the others.
-    let _share = {
+/// ORCH-4009: a workspace gets only a share of the slots, so one trickling workspace cannot block the others.
+/// Refused with 429 before a body byte is read.
+pub(crate) fn take_share(app: &AppState, me: &str) -> Res<WsUpload> {
+    let share = {
         let mut live = app.ws_uploads.lock().unwrap_or_else(|e| e.into_inner());
-        let n = live.entry(me.clone()).or_insert(0);
+        let n = live.entry(me.to_string()).or_insert(0);
         if *n
             >= app
                 .ws_uploads_per_workspace
@@ -688,12 +715,24 @@ async fn post_blob(
         *n += 1;
         WsUpload {
             app: app.clone(),
-            ws: me.clone(),
+            ws: me.to_string(),
         }
     };
+    Ok(share)
+}
+
+/// Wait for an upload slot, then stream the body into memory with a hard stop at `max` bytes (also without a
+/// Content-Length), the idle, total and minimum-speed limits of a workspace upload. Returns the bytes and their sha256.
+pub(crate) async fn read_capped(
+    app: &AppState,
+    slots: &'static tokio::sync::Semaphore,
+    body: Body,
+    max: usize,
+    too_big: &str,
+) -> Res<(Vec<u8>, String)> {
     // ORCH-3729: at most UPLOADS_AT_ONCE uploads are held in memory at a time; the others wait their turn.
     // A slot is waited for only so long, and a slow or stalled upload gives its slot back (idle and total limits).
-    let _turn = tokio::time::timeout(app.upload_wait(), UPLOADS.acquire())
+    let _turn = tokio::time::timeout(app.upload_wait(), slots.acquire())
         .await
         .map_err(|_| ApiError {
             status: StatusCode::SERVICE_UNAVAILABLE,
@@ -743,14 +782,45 @@ async fn post_blob(
         {
             return Err(timeout());
         }
-        if buf.len() + chunk.len() > MAX_BLOB {
-            return Err(too_large("Files can be at most 100 MB."));
+        if buf.len() + chunk.len() > max {
+            return Err(too_large(too_big));
         }
         hasher.update(&chunk);
         buf.extend_from_slice(&chunk);
     }
+    Ok((buf, hex::encode(hasher.finalize())))
+}
+
+async fn post_blob(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    body: Body,
+) -> Res<(StatusCode, Json<Value>)> {
+    // Authenticate before reading a single body byte.
+    let me = {
+        let c = app.db.lock().unwrap();
+        auth::workspace(&c, &h)?
+    };
+    if let Some(n) = h
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        if n > MAX_BLOB {
+            return Err(too_large("Files can be at most 100 MB."));
+        }
+    }
+    let _share = take_share(&app, &me)?;
+    let (buf, sha) = read_capped(
+        &app,
+        &UPLOADS,
+        body,
+        MAX_BLOB,
+        "Files can be at most 100 MB.",
+    )
+    .await?;
+    let mut buf = buf;
     let size = buf.len();
-    let sha = hex::encode(hasher.finalize());
     let id = rand_id("b_", 16);
     crypto::seal_in_place(&app.key, &id, &mut buf);
     store_blob(&app.blob_path(&id), &buf)
@@ -774,7 +844,7 @@ async fn post_blob(
 
 /// Write a blob whole or not at all (ORCH-3988): into a `.part` file first, then renamed. A write that fails part-way
 /// (a full disk) removes its part file, since the purge lists blobs from the database and would never find it.
-async fn store_blob(path: &std::path::Path, buf: &[u8]) -> std::io::Result<()> {
+pub(crate) async fn store_blob(path: &std::path::Path, buf: &[u8]) -> std::io::Result<()> {
     let part = path.with_extension("part");
     let r = match tokio::fs::write(&part, buf).await {
         Ok(()) => tokio::fs::rename(&part, path).await,
@@ -799,6 +869,8 @@ async fn get_blob(
              OR EXISTS(SELECT 1 FROM messages WHERE blob_id=?1 AND type='file' AND to_addr=?2)
              OR EXISTS(SELECT 1 FROM phone_blobs pb JOIN messages m ON m.id=pb.msg_id JOIN blobs b ON b.id=pb.blob_id
                WHERE pb.blob_id=?1 AND m.type IN ('text','answer') AND m.to_addr=?2 AND b.uploader=m.from_addr)
+             OR EXISTS(SELECT 1 FROM webhook_blobs wb JOIN messages m ON m.id=wb.msg_id JOIN blobs b ON b.id=wb.blob_id
+               WHERE wb.blob_id=?1 AND m.type='webhook' AND m.to_addr=?2 AND b.uploader=m.from_addr)
              OR EXISTS(SELECT 1 FROM view_blobs v JOIN messages m ON m.id=v.msg_id JOIN blobs b ON b.id=v.blob_id
                WHERE v.blob_id=?1 AND m.type LIKE 'm2:%' AND b.uploader=m.from_addr
                  AND (m.to_addr=?2 OR EXISTS(SELECT 1 FROM fan_rows f WHERE f.seq=m.seq AND f.ws=?2 AND f.inbox=1)))",

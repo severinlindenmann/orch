@@ -390,6 +390,8 @@ pub async fn sweep(app: &AppState, at: i64) -> Swept {
         if let Err(e) = crate::partners::sweep(&c) {
             tracing::warn!("partner sweep failed: {e}");
         }
+        // ORCH-4140: old browser links after their grace time, ended web sessions and their browsers
+        crate::webapp::sweep(&c, &app.key);
         match sweep_db(&c, &app.key, at) {
             Ok(s) => s,
             Err(e) => {

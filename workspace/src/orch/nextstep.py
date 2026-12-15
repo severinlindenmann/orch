@@ -417,6 +417,29 @@ def _chat_put(data, args) -> str:
     return f"see it on the ticket: orch ticket show {key}" if key else "orch chat sorted"
 
 
+def _inbox_list(data, args) -> str:
+    """ORCH-4001: what waits goes on a ticket; nothing waits: keep working."""
+    groups = data.get("groups") if isinstance(data, dict) else None
+    if groups and data.get("view") == "waiting":
+        return f"put a group on its ticket: orch inbox put {groups[0].get('batch')} <ticket>"
+    if isinstance(data, dict) and data.get("view") == "bin" and groups:
+        return "take one back: orch inbox restore <item>"
+    return "keep working: orch ticket list"
+
+
+def _inbox_drop(data, args) -> str:
+    put = data.get("put") if isinstance(data, dict) else None
+    if isinstance(put, dict) and put.get("key"):
+        return f"see it on the ticket: orch ticket show {put['key']}"
+    batch = data.get("batch") if isinstance(data, dict) else None
+    return f"put it on a ticket: orch inbox put {batch} <ticket>" if batch else "orch inbox list"
+
+
+def _inbox_put(data, args) -> str:
+    key = data.get("key") if isinstance(data, dict) else None
+    return f"see it on the ticket: orch ticket show {key}" if key else "orch inbox list"
+
+
 def _chat_daily(data, args) -> str:
     """ORCH-3063: the card names its own next step (sorting on, the way back, or checking a guess)."""
     card = data.get("card") if isinstance(data, dict) and "card" in data else data
@@ -440,6 +463,14 @@ HINTS = {
     "chat sort": _chat_sort,
     "chat guess": "orch chat sorted",
     "chat put": _chat_put,
+    "inbox list": _inbox_list,
+    "inbox drop": _inbox_drop,
+    "inbox put": _inbox_put,
+    "inbox new": _inbox_put,
+    "inbox delete": lambda data, args: "take them back while they are in the bin: orch inbox restore <item>",
+    "inbox restore": lambda data, args: "orch inbox list",
+    "inbox back": lambda data, args: "they wait in the Inbox again: orch inbox list",  # ORCH-4002
+    "inbox sort": "orch inbox list",  # ORCH-4002: Settings > Inbox
     "init": _init,
     "update": _update,
     "start": "keep working; the dashboard link is above. orch ticket list",
@@ -655,6 +686,16 @@ HINTS = {
         else "carry on; orch updates at the next quiet moment and replies to the sender by itself"
     ),
     "relay pickups": "orch relay inbox",
+    "relay move": lambda d, a: (
+        f"orch run status {d.get('key') or d.get('ticket')}  (its helper gets the message)"
+        if isinstance(d, dict) and d.get("ticket")
+        else None
+    ),
+    "relay link": lambda d, a: (
+        f"orch ticket show {d.get('key') or d.get('ticket')}  (their answers land there)"
+        if isinstance(d, dict) and d.get("ticket")
+        else None
+    ),
     "relay outbox": lambda d, a: (
         "orch relay outbox --resend  (try the waiting messages now)"
         if isinstance(d, dict) and d.get("waiting")

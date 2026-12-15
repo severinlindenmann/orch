@@ -103,7 +103,7 @@ def test_the_flow_retries_only_the_timed_out_helper_start_and_only_once():
     body = script.split("function DoneWithin($tid, $sec) {", 1)[1].split("\n}\n", 1)[0]
     assert "orch could not be run \\(TimeoutExpired\\)" in body and "-not $retried" in body
     assert body.count("O answer $tid $q '\"Try again\"' --by human:owner") == 1
-    assert "$retried = $true" in body and "$t0 = Get-Date" in body.split("$retried = $true", 1)[1]
+    assert "$retried = $true" in body and "$t0.Restart()" in body.split("$retried = $true", 1)[1]  # Stopwatch (ORCH-4185)
 
 
 def test_the_helper_start_waits_longer_than_orch_waits_for_the_copies_lock():

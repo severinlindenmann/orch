@@ -51,7 +51,7 @@ rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| GET | `/v1/whoami` | – | `{id, name, description, tags, icon, color, look_by, phones: n, pending, signing_key, signing_key_state, msg}` (`msg`: what this workspace reads, see Message standard v2 below) (`signing_key`: see Signing key below, `null` = none registered yet; `signing_key_state`: see Signing keys: change and withdraw) (`icon`/`color`/`look_by`: look.md): the approved values, plus `pending` = `{description: string\|null, tags: [..]\|null, at}` (only the proposed fields are set; `rev` identifies this exact proposal) or `null` |
+| GET | `/v1/whoami` | – | `{id, name, description, tags, icon, color, look_by, phones: n, pending, signing_key, signing_key_state, msg, web_app}` (`web_app`: see Web app below) (`msg`: what this workspace reads, see Message standard v2 below) (`signing_key`: see Signing key below, `null` = none registered yet; `signing_key_state`: see Signing keys: change and withdraw) (`icon`/`color`/`look_by`: look.md): the approved values, plus `pending` = `{description: string\|null, tags: [..]\|null, at}` (only the proposed fields are set; `rev` identifies this exact proposal) or `null` |
 | PATCH | `/v1/me` | `{description?: string ≤ 280, tags?: [string ≤ 24, ≤ 8 items]}` (at least one) | `202 {…whoami, status: "pending"}`. The change is only a proposal: the owner must approve it in the admin panel, and until then the old values stay in effect everywhere (directory, refresh snapshot, phones). One pending change per workspace; a new one replaces it. `description` is one line of plain text, characters from Unicode categories L, M, N, P, S and Zs only (no control, newline, bidi or zero-width characters), NFC-normalised, no Default_Ignorable_Code_Point characters (variation selectors, U+034F, U+3164, ...) or U+2800, at most 2 combining marks in a row; tags are lowercase `[a-z0-9-]`, 1–24 characters. Admin-set values follow the same rules. Writes only the pending fields, only while the calling token is still current (else `401`). Bad input → `422 invalid` |
 | PATCH | `/v1/me` (look) | `{icon?: <id>\|null, color?: <token>\|null}` (at least one; look.schema.json `me_look_patch`) | `200 {…whoami}`. Applied at once, not pending; sets `look_by = workspace`. Left out = unchanged, `null` = default. One bad value → `422 invalid`, nothing stored. Look fields mixed with `description`/`tags` or any other field → `422` (send them on their own). Not part of `workspaces.json`: no version bump, no refresh-hint (look.md, vectors/look-v1.json `me_patch`) |
 | PATCH | `/v1/me` (message versions) | `{msg: {versions: [1, 2], actions?: [message, files, request, open_chat, make_ticket, start_ticket]}}` (no other field) | `200 {…whoami, msg}`. Applied at once. `versions` holds 1 and/or 2; `actions` left out = message, files, request. Handed out as `msg` on whoami, every directory item and every phone of the refresh snapshot (`{versions: [1], …}` when never told). See **Message standard v2** below |
@@ -63,8 +63,8 @@ rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors
 | POST | `/v1/inbox/ack` | `{ids: [m_…]}` (at most 500, else `422`) | `204`. Acked messages are no longer delivered (the admin can still read them). The relay keeps the ack time; for a phone's text it is that text's `delivered_at` (Phone API) |
 | POST | `/v1/blobs` | raw bytes, max 100 MB | `201 {blob_id, size, sha256}` |
 | GET | `/v1/blobs/<blob_id>` | – | raw bytes; only for the uploader, receivers of a `file` message with this blob, and the workspace a stored phone text names it in (`body.attachments[].blob_id`, `body.voice.blob_id`, `body.feedback.pins[].voice_blob_id` of a phone text whose `to` is exactly the calling workspace; never via `to: phones`), the workspace a phone answer names it in (`body.verdict.note.words.voice[].blob_id` or `body.verdict.note.files[].blob_id` of a stored phone `answer` whose `to` is exactly the calling workspace), else `404`. That access lasts as long as the phone text is stored: removing the workspace from the phone or signing the phone out does not take it back. Always served as `application/octet-stream` |
-| POST | `/v1/webhooks` | `{mode: "once"\|"permanent", ticket?, verify?: "github"\|"stripe", secret?}` | `201 {id, url, verify?, secret?}`; `url` = `https://relay.severin.io/webhook/<id>?token=whk_…` (shown once). `verify` makes a verified webhook (Message standard v2, Webhooks in): `github` without `secret` gets a `whs_…` secret made by the relay, returned once as `secret` (paste it into GitHub's Secret field); `stripe` needs the endpoint's secret from Stripe as `secret` (16 to 200 visible characters), never echoed. A `secret` without `verify` → `422` |
-| GET | `/v1/webhooks` | – | list of `{id, mode, ticket, created_at, last_call_at, verify}` (own only; `verify` null = plain; the secret is never listed) |
+| POST | `/v1/webhooks` | `{mode: "once"\|"permanent", ticket?, verify?: "github"\|"stripe", secret?, inbox?: true}` | `201 {id, url, verify?, secret?, inbox?}`; `url` = `https://relay.severin.io/webhook/<id>?token=whk_…` (shown once). `inbox: true` makes an Inbox address (see `/inbox/<id>` below): its `url` is `https://relay.severin.io/inbox/<id>?token=whk_…`; `inbox` that is not true or false, or together with `verify` → `422`; at most 20 Inbox addresses per workspace (more → `422`). `verify` makes a verified webhook (Message standard v2, Webhooks in): `github` without `secret` gets a `whs_…` secret made by the relay, returned once as `secret` (paste it into GitHub's Secret field); `stripe` needs the endpoint's secret from Stripe as `secret` (16 to 200 visible characters), never echoed. A `secret` without `verify` → `422` |
+| GET | `/v1/webhooks` | – | list of `{id, mode, ticket, created_at, last_call_at, verify, inbox}` (own only; `verify` null = plain; the secret is never listed) |
 | DELETE | `/v1/webhooks/<id>` | – | `204` |
 | POST | `/v1/transcribe` | Same as `/v1/phone/transcribe`, with workspace auth (agents transcribe audio files) | Same as `/v1/phone/transcribe` |
 | GET | `/v1/refresh` | – | Full snapshot of everything assigned to this workspace now: `{version, skills: [{name, version, files: {"<relative path>": "<base64>"}}], mcp: {"<name>": {…server config…}}, credentials: {"<NAME>": "<value>"} (the reserved `orch-transcription` is `{url, token}`, see below), workspaces: <workspaces.schema.json>}` (its `phones` = the paired phones that may reach this workspace). What is missing was unassigned and gets removed locally (local-files.md) |
@@ -933,7 +933,8 @@ that picks one up unpacks it into its own `.orch/diag/reports/` and reads it lik
 
 | Method | Path | What |
 |---|---|---|
-| GET, POST, PUT | `/webhook/<id>?token=whk_…` | Stored as a `webhook` message to the owning workspace → `202`. A `once` webhook is used up in the same database transaction that stores the message; later calls → `410`. Wrong token `401`. Body max 1 MB, stored as text. Per-webhook limit, counted only after the token is checked and before anything is stored or a `once` webhook is used up: at most 60 accepted calls per minute and 20 MB of payload per UTC day; over it → `429` `rate_limited` with `Retry-After` (seconds), nothing stored |
+| GET, POST, PUT | `/webhook/<id>?token=whk_…` | An Inbox address answers `404` here, as an unknown id does. Stored as a `webhook` message to the owning workspace → `202`. A `once` webhook is used up in the same database transaction that stores the message; later calls → `410`. Wrong token `401`. Body max 1 MB, stored as text. Per-webhook limit, counted only after the token is checked and before anything is stored or a `once` webhook is used up: at most 60 accepted calls per minute and 20 MB of payload per UTC day; over it → `429` `rate_limited` with `Retry-After` (seconds), nothing stored |
+| POST, PUT | `/inbox/<id>?token=whk_…&name=…&text=…` | Only for a webhook made with `inbox: true`; any other id (also a plain webhook) → `404 No such webhook.` The body is ONE file (raw bytes, any type, at most 25 MB; sent with a `Content-Length`: without one → `411` "Send the file with its length (Content-Length)." before anything is taken; larger → `413`; empty → `422`). Checks come before anything is read or stored, in this order: id, token (`401`), a used `once` webhook (`410`), size, an early look at the day's limits below (nothing counted, the announced size is used; over it → `429`), and of the workspace's room: at most 2 GB of live Inbox files (files of webhook messages to it that still exist), checked again before storing → `507` `insufficient_storage` "This workspace's Inbox is full on the relay. Try again once it has fetched its files.", an upload slot (the speed limits of a workspace upload, but an own bucket and its own 6 memory slots for the whole relay (one workspace holds at most 2 of them) (waiting for one longer than the upload wait → `503 busy`), so outside callers never hold the slots of workspace uploads: at most 1 Inbox upload at a time per address and 2 per workspace for all its addresses, more → `429`; the workspace's own uploads are never held up by it). Per webhook, counted after the body is read and before anything is stored: at most 60 calls a minute, 100 calls and 250 MB a UTC day; over it → `429` `rate_limited` with `Retry-After` (seconds), nothing stored. `name` is the file name (control, bidi, zero-width, line-separator, soft-hyphen and tag characters, `/` and `\` dropped, leading dots removed, at most 200 characters, `file` when empty); `text` is words that go with the file (control, bidi, zero-width, line-separator, soft-hyphen and tag characters dropped, newline kept, at most 2000 characters, optional); other query keys are ignored; the `Content-Type` header is kept as a label only (at most 100 characters). The file is stored sealed as a blob and a `webhook` message goes to the owning workspace with body `{webhook_id, inbox: true, verified: false, file: {blob_id, name, size, sha256, content_type}, text?}`, in one transaction (a `once` webhook is used up in it). Answer `202 {ok: true, size, sha256}`. Only the workspace the message went to may fetch the blob with `GET /v1/blobs/<blob_id>`; the blob is purged with its message after 90 days |
 | GET | `/onboarding.sh`, `/onboarding.ps1` | Small scripts: install orch if missing, then `orch addon add relay --yes` and `orch relay connect` |
 | GET | `/health` | `200 ok`, or `200 ok <release>` when the build named its release (e.g. `ok b3b88f76`, the commit; #1208). Readers check the first word only |
 | GET | `/`, any unknown non-`/v1` path | Dark HTML page "This page isn't available" (`200` for `/`, `404` otherwise; no product name). Unknown `/v1/…` paths answer JSON `404 not_found` |
@@ -1002,25 +1003,57 @@ they are:
   lists only the rules the owner set.
 So do pairing a phone (`POST /v1/phone/pair`), signing it out, and editing or deleting it: its workspaces refresh their `phones` list.
 
-## Browser sign-in (ORCH-1197)
+## Web app: sign-in with the relay account (ORCH-4140; replaces the browser invitations of ORCH-1197)
 
-A browser is a device like a phone: the admin makes it on the relay admin page (Phones, kind `browser`), it gets a
-`ph_…` id, signs in once with the invitation code and from then on uses the same `/v1/phone/*` API with its own token
-(`X-Orch-Phone` + `Authorization: Bearer`). Workspaces see it in the `phones` list of `GET /v1/refresh` with
-`kind: "browser"`; cutting it (admin delete, sign-out) works exactly as for a phone.
+A person with a relay account (`relay-signin.md`) signs in at `<public origin>/app` with their name, password and
+authenticator code. Each browser they sign in with is a device of kind `web` tied to that person (`ph_…` id). It reaches a
+workspace only while **all** hold: the person has a right on it, the admin turned **Web app** on for it, and the
+workspace has not turned it off for itself. The reach is worked out on every request (a copy is kept in the device
+row for the fan-out and rewritten on every change of rights, switch or veto). Workspaces see such a browser in the
+`phones` list of `GET /v1/refresh` and in `via.by` / `state.where` as `kind: "browser"`, so every workspace version
+names it right.
 
-- The invitation link is `<public origin>/app#code=pc_…`. The code is after `#`, so it is never sent to a server
-  and stays out of request logs; the relay's page sends it only when the person presses Sign in (`POST /v1/phone/pair`),
-  so a link preview cannot use it up. One use, 24 hours, like a phone's.
-- **Origin rule** for every `/v1/phone/*` route: a request with an `Origin` header other than the relay's own public
-  origin is refused with `403 forbidden` before any handler runs (the phone app sends no `Origin`). The relay never
-  sends CORS headers, so no other site can read a device answer.
-- A browser's name is the admin's label; the browser cannot rename itself at sign-in.
-- **New in §12** (message-standard.md §12.5, D4): a browser makes its own Ed25519 key with WebCrypto
-  (`extractable: false`, kept in IndexedDB) and sends `public_key` with `POST /v1/phone/pair` like a phone. The
-  relay stores it with the same checks and refusals as a phone key (a bad key → `422 invalid`, code unused). The
-  browser then signs its answers, decisions and read marks and may decide everything (Allow once, Always, No).
-  This replaces "a browser keeps no phone key" above at the same time.
+**Sign-in** (relay-own PKCE flow, workspace `relay:app`):
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| POST | `/app/signin/start` | `{state, code_challenge, code_challenge_method: "S256"}`, header `X-Orch-App: 1`, same origin | `200 {url}` = the relay's own sign-in page; sets `__Host-orch_app_flow` (binds the flow to this browser, SameSite=Lax, 10 min). 20 starts per address in 10 min (`429`), 500 open flows at most |
+| GET | `/app/signin/back?code=&state=` | – | the app page (`no-store`, `no-referrer`); it sets no cookie and spends nothing: the page itself posts the code |
+| POST | `/app/signin/finish` | `{code, state, code_verifier, shared?}`, `X-Orch-App: 1`, same origin, with the flow cookie | `200 {device, name, person}` and the session cookie `__Host-orch_app` (Secure, HttpOnly, SameSite=Strict, Path=/; only its hash is stored; no `Max-Age` on a shared computer). Code, state, binding cookie and PKCE must all fit, else `400 invalid_grant`; the code is spent on the first try. A history line and a "new browser" push to the person's phones |
+| GET | `/app/me` | session cookie | `{kind: "web", device, name, person, shared, has_key, stepped_up, workspaces: [{id, name}]}` (an old browser link: `kind: "browser"` with `old_link_ends`) or `401` |
+| POST | `/app/key` | `{public_key, t, proof}`: Ed25519 over `orch-web-key-v1\n{device}\n{public_key}\n{t}` with the new key | `200`. A first key needs nothing more; a new key for a device that has one (re-key, e.g. another profile copy) needs a fresh code (`403 step_up_needed`) |
+| POST | `/app/stepup` | `{code}` (authenticator or recovery code) | `200 {until}`: the session counts as fresh for 10 minutes. A wrong code → `403` |
+| POST | `/app/signout` | session cookie | `204`; ends the device, its sessions and its key |
+
+**Session.** The cookie counts only on `/app/*` and on the device routes (`/v1/phone/*`, `/v1/feed*`) and only with
+`X-Orch-App: 1` (a cross-site form cannot set it); `Sec-Fetch-Site` and `Origin` are checked when present. At most
+30 days, 14 days idle, 12 hours on a shared computer. A client-sent `x-orch-web-device` header is always dropped (the
+relay sets it itself, with a per-process MAC). A bearer token of a `web` device is refused.
+
+**Proof on every write.** Every `POST`/`PUT`/`PATCH`/`DELETE` of a web device carries `X-Orch-Proof: <t>.<sig>`:
+Ed25519 with the device's key over `orch-web-proof-v1\n{METHOD}\n{path and query}\n{sha256 hex of the body}\n{t}`,
+`t` within 300 s of the relay's clock. Missing or wrong → `403 proof_needed`; a device with no key yet → `403 key_needed`. The key is made with WebCrypto
+(`extractable: false`, IndexedDB) and never leaves the browser.
+
+**Fresh code (step-up).** Always, an approving answer to a permission or review question, a command approval and
+Merge need a session that typed a code in the last 10 minutes (the sign-in's own code counts when one was typed):
+`403 step_up_needed`; the app asks for a code (`/app/stepup`) and sends again. A plain answer, a refusal and a text
+need none.
+
+**Workspace side.** `GET /v1/whoami` carries `web_app: {on, by, at, off_here, url}`. `PUT /v1/me/web-app {off: bool}`
+turns the web app off (or on again) for this workspace alone; the admin's switch stays as it is.
+
+**Admin** (admin listener only): `PUT /admin/api/workspaces/<id>/web-app {on}` → `200 {on, by, at, off_here, url}`;
+`POST /admin/api/browsers/<id>/signout` → `204`; `GET /admin/api/old-browser-links` → `{count, url, ends, ended}`;
+`POST /admin/api/old-browser-links/stop` → `200`; `GET /admin/api/history` → `{items: [{seq, at, kind, who, what}]}`
+(switch, workspace off, sign-in, key, sign-out, old links). The workspace list carries `web_app` and
+`people_with_right`; a person carries `browsers: [{id, name, last_seen, online}]`. `POST /admin/api/phones` with
+kind `browser` → `422` (browsers no longer get a link).
+
+**Old browser links** (kind `browser`, ORCH-1197). They keep working for 7 days after this relay version first
+starts (`old_browser_links_end`), and only for workspaces of their old list that have Web app on (and the person's
+rights when tied to one). Then their token gets `401 gone`. The admin page offers "Stop all old browser links now".
+An unused invitation can no longer be paired (`410`).
 
 ## Sign in with the relay (Login 3, ORCH-3033)
 

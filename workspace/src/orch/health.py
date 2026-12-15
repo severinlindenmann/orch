@@ -907,6 +907,41 @@ def _go_on_after_signin(root: Path) -> None:
             diag.log("health.go_on_failed", "warn", root=root, error=e.__class__.__name__)
 
 
+def rechoose(root: Path) -> dict | None:
+    """ORCH-4156: the person picked another helper. The saved rows say at once which helper is chosen now (and
+    which tickets it stops); a helper tool's row this workspace no longer uses (_used_here) leaves. No tool
+    runs and no AI call: the fresh check starts in the background (soon). None when nothing was saved yet."""
+    doc = last(root)
+    if not doc:
+        soon(root, force=True)
+        return None
+    try:
+        chosen = adapters.load(adapters.chosen(root), root)["adapter"]
+    except Exception:  # noqa: BLE001  no agent chosen or found: nothing is "the helper here"
+        chosen = None
+    known = chosen if chosen in {r.get("helper") for r in recipes(root) if r.get("helper")} else None
+    rows = []
+    for x in doc["items"]:
+        helper = x.get("helper") if isinstance(x, dict) else None
+        if not helper or x.get("conn"):
+            rows.append(x)
+            continue
+        if not _used_here(root, {"helper": helper}, known):
+            continue
+        mine = helper == chosen
+        rows.append({**x, "chosen": mine, "stops": stops(root, helper, mine)})
+    out = {**doc, "items": rows}
+    try:
+        path = _path(root)
+    except Refused:
+        return out
+    net.write_json(path, out)
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o600)
+    soon(root, force=True)
+    return out
+
+
 SIGNIN_WAIT = "Waits for the sign-in: {label} is not signed in yet"  # ORCH-3774: the one waiting line
 
 

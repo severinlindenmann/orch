@@ -164,6 +164,16 @@ pub struct App {
     /// Limits for `webhook_admit` (fields so tests can lower them).
     pub webhook_calls_per_minute: std::sync::atomic::AtomicU32,
     pub webhook_bytes_per_day: std::sync::atomic::AtomicU64,
+    /// webhook id -> (UTC day number, accepted calls that day); only Inbox webhooks (see `webhook_admit_inbox`)
+    pub webhook_inbox_day_calls: Mutex<HashMap<String, (i64, u32)>>,
+    /// Inbox uploads in flight, by `wh:<webhook id>` (1 at a time) and `ws:<workspace id>` (2 at a time, all its
+    /// Inbox addresses together). Kept apart from `ws_uploads`: outside callers never use up the workspace's own share.
+    pub inbox_uploads: Mutex<HashMap<String, usize>>,
+    /// Limits of an Inbox webhook per day (fields so tests can lower them).
+    pub webhook_inbox_calls_per_day: std::sync::atomic::AtomicU32,
+    pub webhook_inbox_bytes_per_day: std::sync::atomic::AtomicU64,
+    /// Live Inbox files one workspace may hold on the relay (a field so tests can lower it).
+    pub inbox_store_max: std::sync::atomic::AtomicU64,
     /// "workspace|phone" -> text-push budget state
     pub push_budget: Mutex<HashMap<String, PushBudget>>,
     /// Subscribers: open streams, rate limits, push rounds (subs.rs).
@@ -208,6 +218,14 @@ pub type AppState = Arc<App>;
 pub const WEBHOOK_CALLS_PER_MINUTE: u32 = 60;
 /// Accepted payload bytes per webhook per UTC day (20 MB).
 pub const WEBHOOK_BYTES_PER_DAY: u64 = 20 * 1024 * 1024;
+/// Accepted calls per Inbox webhook per UTC day.
+pub const WEBHOOK_INBOX_CALLS_PER_DAY: u32 = 100;
+/// Accepted file bytes per Inbox webhook per UTC day (250 MB).
+pub const WEBHOOK_INBOX_BYTES_PER_DAY: u64 = 250 * 1024 * 1024;
+/// Live Inbox files per workspace on the relay (2 GB).
+pub const INBOX_STORE_MAX: u64 = 2 * 1024 * 1024 * 1024;
+/// Inbox addresses per workspace.
+pub const INBOX_ADDRESSES_MAX: i64 = 20;
 /// Above this many entries, the webhook rate maps drop entries of past windows/days.
 const WEBHOOK_RATE_PRUNE_AT: usize = 1024;
 
@@ -215,6 +233,8 @@ const WEBHOOK_RATE_PRUNE_AT: usize = 1024;
 #[derive(Debug, PartialEq)]
 pub enum WebhookLimit {
     Calls(i64),
+    /// An Inbox webhook's calls of the day are used up.
+    CallsToday(i64),
     Bytes(i64),
 }
 
@@ -257,6 +277,11 @@ impl App {
             webhook_bytes: Mutex::new(HashMap::new()),
             webhook_calls_per_minute: WEBHOOK_CALLS_PER_MINUTE.into(),
             webhook_bytes_per_day: WEBHOOK_BYTES_PER_DAY.into(),
+            inbox_uploads: Mutex::new(HashMap::new()),
+            webhook_inbox_day_calls: Mutex::new(HashMap::new()),
+            webhook_inbox_calls_per_day: WEBHOOK_INBOX_CALLS_PER_DAY.into(),
+            webhook_inbox_bytes_per_day: WEBHOOK_INBOX_BYTES_PER_DAY.into(),
+            inbox_store_max: INBOX_STORE_MAX.into(),
             subs: Default::default(),
             feed_streams: Mutex::new(HashMap::new()),
             signin: Default::default(),
@@ -288,17 +313,49 @@ impl App {
     /// Counts one call of `bytes` payload against webhook `id` at time `now`, or refuses it without counting.
     /// Call only after the token was verified, so a caller without the token cannot use up the limit.
     pub fn webhook_admit(&self, id: &str, bytes: u64, now: i64) -> Result<(), WebhookLimit> {
+        self.admit(id, bytes, now, false, true)
+    }
+
+    /// Like `webhook_admit` for an Inbox webhook: also at most `webhook_inbox_calls_per_day` calls a UTC day, and
+    /// the larger inbox byte cap. The check and the count happen in one lock section, so two calls at once cannot
+    /// both pass the cap.
+    pub fn webhook_admit_inbox(&self, id: &str, bytes: u64, now: i64) -> Result<(), WebhookLimit> {
+        self.admit(id, bytes, now, true, true)
+    }
+
+    /// The same checks as `webhook_admit_inbox`, counting nothing: refuses early, before a body is read.
+    pub fn webhook_peek_inbox(&self, id: &str, bytes: u64, now: i64) -> Result<(), WebhookLimit> {
+        self.admit(id, bytes, now, true, false)
+    }
+
+    fn admit(
+        &self,
+        id: &str,
+        bytes: u64,
+        now: i64,
+        inbox: bool,
+        count: bool,
+    ) -> Result<(), WebhookLimit> {
         use std::sync::atomic::Ordering::Relaxed;
         let per_min = self.webhook_calls_per_minute.load(Relaxed);
-        let per_day = self.webhook_bytes_per_day.load(Relaxed);
+        let per_day = if inbox {
+            self.webhook_inbox_bytes_per_day.load(Relaxed)
+        } else {
+            self.webhook_bytes_per_day.load(Relaxed)
+        };
+        let calls_day = self.webhook_inbox_calls_per_day.load(Relaxed);
         let day = now.div_euclid(86_400);
         let mut rate = self.webhook_rate.lock().unwrap();
         let mut used = self.webhook_bytes.lock().unwrap();
+        let mut days = self.webhook_inbox_day_calls.lock().unwrap();
         if rate.len() > WEBHOOK_RATE_PRUNE_AT {
             rate.retain(|_, e| now - e.0 < 60);
         }
         if used.len() > WEBHOOK_RATE_PRUNE_AT {
             used.retain(|_, e| e.0 == day);
+        }
+        if days.len() > WEBHOOK_RATE_PRUNE_AT {
+            days.retain(|_, e| e.0 == day);
         }
         let r = rate.entry(id.to_string()).or_insert((now, 0));
         if now - r.0 >= 60 {
@@ -308,14 +365,27 @@ impl App {
         if u.0 != day {
             *u = (day, 0);
         }
+        let d = days.entry(id.to_string()).or_insert((day, 0));
+        if d.0 != day {
+            *d = (day, 0);
+        }
         if r.1 >= per_min {
             return Err(WebhookLimit::Calls((r.0 + 60 - now).max(1)));
         }
-        if u.1.saturating_add(bytes) > per_day {
-            return Err(WebhookLimit::Bytes((day + 1) * 86_400 - now));
+        let to_midnight = (day + 1) * 86_400 - now;
+        if inbox && d.1 >= calls_day {
+            return Err(WebhookLimit::CallsToday(to_midnight));
         }
-        r.1 += 1;
-        u.1 += bytes;
+        if u.1.saturating_add(bytes) > per_day {
+            return Err(WebhookLimit::Bytes(to_midnight));
+        }
+        if count {
+            r.1 += 1;
+            u.1 += bytes;
+            if inbox {
+                d.1 += 1;
+            }
+        }
         Ok(())
     }
 

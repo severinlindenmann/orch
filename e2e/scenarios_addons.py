@@ -265,7 +265,9 @@ def a12(e):
         st = get("/api/state")[1]
         check(any(t["id"] == d1 for t in st["tickets"]), "a finished (dropped) ticket is missing from the dashboard")
         check(not [a for a in st["addons"] if a["dashboard"]], f"tabs with no add-on on: {st['addons']}")
-        check(not st.get("inbox"), "Inbox shown without relay")
+        # ORCH-4002: the Inbox is core (files dropped in wait there), so the menu reads its count with no add-on;
+        # it carries only that count, nothing of the relay
+        check(set(st.get("inbox") or {}) <= {"waiting"}, f"Inbox carries more than its count: {st.get('inbox')}")
     return t
 
 
