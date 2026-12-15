@@ -11,7 +11,7 @@ import re
 import socket
 from dataclasses import dataclass, field
 
-from .owned import LEFTOVER_AFTER_S, deleted_copy_programs, owner_of, protected, started_at
+from .owned import LEFTOVER_AFTER_S, deleted_copy_programs, open_app, owner_of, protected, started_at
 from .rules import kind_of
 from .sample import Disk, Sample
 
@@ -143,8 +143,8 @@ def program_members(rule: dict, ctx: Ctx) -> list[dict]:
         if protected(p, ctx.helper_pids):
             continue
         rec = owner_of(p, ctx.owned, ctx.now)
-        if w.get("started_by", "orch") == "orch" and rec is None:
-            continue
+        if rec is None and (w.get("started_by", "orch") == "orch" or open_app(p)):
+            continue  # a wider rule still never touches the person's open apps (owner's guard rails, ORCH-3577)
         if only_ticket and (rec or {}).get("ticket") != only_ticket:
             continue
         out.append(

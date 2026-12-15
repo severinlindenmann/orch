@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import act, api, catalogue, config, judge, owned, remote, sample, spikes, store, targets
+from . import act, api, catalogue, config, judge, owned, remote, sample, spikes, store, targets, trycard
 
 FOLDERS_EVERY_S = 900
 HEARTBEAT_S = 30
@@ -172,6 +172,7 @@ def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample 
     if len(episodes) > EPISODES_MAX:
         for k in sorted(episodes, key=lambda k: episodes[k].get("since") or 0)[:-EPISODES_MAX]:
             episodes.pop(k)
+    trycard.tend(root, st, all_rules, now)  # a wider rule's try run asks the person once; their yes turns it on
     lift_waits(root, st)
     act.drop_proposals(root, st, now)  # a rule that stopped firing, or a suggestion older than 24 h
     for f in act.force_pending(st, now):

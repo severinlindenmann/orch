@@ -275,8 +275,10 @@ def _scan(args, root: Path) -> None:
         raise err
     found: list[dict] = []
     inside = False
+    scanned = None  # the text the hits are in, for where on the line (ORCH-3556)
     for blob, labels in secretscan.passes(data):  # a PNG's proven pixel runs skip only the label rules
-        found = secretscan.find(blob.decode("utf-8", "replace"), root, labels=labels)
+        scanned = blob.decode("utf-8", "replace")
+        found = secretscan.find(scanned, root, labels=labels)
         if found:
             break
     if not found:
@@ -287,6 +289,7 @@ def _scan(args, root: Path) -> None:
             found, inside = secretscan.scan_file(
                 data, root, name=path.name if path is not None else None, strict=True
             )
+            scanned = None if inside else data.decode("utf-8", "replace")
         except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
             err = Refused("orch could not finish the scan, so nothing was found safe. Scan smaller parts.")
             err.extra = {"code": "scan_failed"}
@@ -294,7 +297,7 @@ def _scan(args, root: Path) -> None:
     if not found:
         print(json.dumps({"found": []}) if getattr(args, "json", False) else "No secrets found.")
         return
-    text = secretscan.refusal(found, root)
+    text = secretscan.refusal(found, root, scanned)
     if inside and found[0]["kind"] != "keys-unreadable" and " on line " in text:
         text = text.replace(" on line ", " in a file inside it on line ", 1)
     err = Refused(text)

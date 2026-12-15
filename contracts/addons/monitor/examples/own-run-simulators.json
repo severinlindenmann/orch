@@ -1,0 +1,18 @@
+{
+  "schema": "orch.monitor.rule/1",
+  "id": "r_5f2a91c0",
+  "title": "No more than 2 Simulators of my run",
+  "computer": "this",
+  "watch": { "programs": "Simulator", "started_by": "orch", "ticket": "t_ln5tbn" },
+  "when": { "metric": "count", "over": 2, "for": "10m" },
+  "then": { "do": "stop", "pick": "oldest", "keep": 2 },
+  "tell": "starter",
+  "limits": { "per_hour": 3 },
+  "state": "on",
+  "made_by": "agent:claude",
+  "allowed_by": "own run: agent:claude 2026-12-14T22:40:00Z",
+  "allowed_hash": "f2f2ceba52da9ef3",
+  "ticket": "t_ln5tbn",
+  "ends": "ticket_done",
+  "created_at": "2026-12-14T22:40:00Z"
+}

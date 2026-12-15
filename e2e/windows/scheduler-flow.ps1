@@ -28,8 +28,8 @@ function Results($out) {
 function WaitFinish($out, $from) {
     if (-not [regex]::IsMatch("$out", 'Log: (\S+)')) { return $true }
     $stamp = $from.ToString("yyyy-MM-dd HH:mm:ss")
-    $t0 = Get-Date
-    while (((Get-Date) - $t0).TotalSeconds -lt 600) {
+    $t0 = [Diagnostics.Stopwatch]::StartNew()  # not the clock: a fresh clone's clock can jump when it syncs (ORCH-4185)
+    while ($t0.Elapsed.TotalSeconds -lt 600) {
         $last = Results $out | Where-Object { "$_".Substring(0, 19) -ge $stamp } | Select -Last 1
         if ($last) { L "finisher: $last"; return ("$last" -match 'RESULT ok') }
         Start-Sleep 3
@@ -41,15 +41,15 @@ function WaitFinish($out, $from) {
 # not be run (TimeoutExpired). (Try again / Leave it)". The flow then answers Try again ONCE, as a person would, and
 # waits the same time again. A start that fails a second time, or any other reason, is a real failure.
 function DoneWithin($tid, $sec) {
-    $t0 = Get-Date; $retried = $false
-    while (((Get-Date) - $t0).TotalSeconds -lt $sec) {
+    $t0 = [Diagnostics.Stopwatch]::StartNew(); $retried = $false  # not the clock (ORCH-4185)
+    while ($t0.Elapsed.TotalSeconds -lt $sec) {
         $s = O ticket show $tid | Out-String
         if ($s -match '1 of 1 done') { return $true }
         if (-not $retried -and $s -match 'The helper could not start: orch could not be run \(TimeoutExpired\)[^\r\n]*\[(q\d+)\]') {
             $retried = $true; $q = $Matches[1]
             L "the helper start timed out once: answering Try again ($q), one retry"
             L (O answer $tid $q '"Try again"' --by human:owner | Out-String)
-            if ($LASTEXITCODE -eq 0) { $t0 = Get-Date } else { L "the answer was refused (exit $LASTEXITCODE): no retry" }
+            if ($LASTEXITCODE -eq 0) { $t0.Restart() } else { L "the answer was refused (exit $LASTEXITCODE): no retry" }
         }
         Start-Sleep 5
     }

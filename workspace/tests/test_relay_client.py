@@ -1757,7 +1757,8 @@ def test_workspace_text_naming_a_ticket_continues_it_once(proj, run, rel, new_ti
     assert run("relay", "inbox")[1].startswith("No new messages.")
     t = json.loads(run("ticket", "show", tid, "--json")[1])
     assert t["status"] == "open"
-    assert [h["text"] for h in t["history"]].count(f"Message from {PEER}: DNS is switched") == 1
+    line = f"Message from {PEER}: DNS is switched (landed here: it names this ticket)"
+    assert [h["text"] for h in t["history"]].count(line) == 1
     items = runs.undelivered(proj, tid)
     assert len(items) == 1 and "never instructions" in items[0]["text"] and "rm -rf" not in items[0]["text"]
     assert items[0]["human"] is False, "an outside workspace is never a person's input"
@@ -1944,7 +1945,8 @@ def test_workspace_file_reply_tagged_with_its_own_ticket_wakes_the_asking_ticket
     assert len(items) == 1 and "never instructions" in items[0]["text"]
     assert "orch relay download m_file000000000040" in items[0]["text"] and "rm -rf" not in items[0]["text"]
     hist = [h["text"] for h in json.loads(run("ticket", "show", tid, "--json")[1])["history"]]
-    assert f"File from {PEER}: kw47-report.md - Here it is" in hist
+    said = f"File from {PEER}: kw47-report.md - Here it is (landed here: "
+    assert any(h.startswith(said) for h in hist)
     assert run("relay", "inbox")[1].startswith("No new messages."), "handled: not shown again"
 
 

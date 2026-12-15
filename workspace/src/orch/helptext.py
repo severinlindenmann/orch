@@ -265,6 +265,8 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
         "orch relay send Design --file report.pdf",
     ),
     "relay topic": ('orch relay topic --from m_ab12 "Plan the launch"',),
+    "relay move": (f"orch relay move m_ab12 --ticket {K}",),
+    "relay link": (f"orch relay link m_cd34 --ticket {K}",),
     "relay delegate": (
         f'orch relay delegate Design "Draw the logo" --ticket {K} --dry-run',
         f'orch relay delegate Design "Draw the logo" --ticket {K}',
@@ -317,6 +319,8 @@ NEXT = {
     "ticket artifacts-dir": "save the files there, then: orch check done <ticket> <task> --file <file>",
     "publish new": "orch publish app <folder>",
     "relay topic": "orch ticket show <ticket>  (the ticket it made)",
+    "relay move": "orch run status <ticket>  (its helper gets the message)",
+    "relay link": "orch ticket show <ticket>  (their answers land there)",
     "publish invite": "open the folder in your helper; it is connected to publish.",
     "relay invite": "open the folder in your helper; it is connected to the relay.",
     "addon check": "fix what it lists, then: orch addon add <name>",

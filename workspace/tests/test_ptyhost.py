@@ -362,7 +362,15 @@ def test_ending_the_last_session_answers_before_the_host_leaves(monkeypatch):
     monkeypatch.setattr(ptyhost, "answer_challenge", lambda c, k: None)
     monkeypatch.setattr(ptyhost, "_recv", lambda c: {"argv": ["kill-session", "-t", "=t_abc123:"]})
     monkeypatch.setattr(ptyhost, "_send", send)
-    monkeypatch.setattr(ptyhost.os, "_exit", lambda rc: events.append("left"))
+    gone = threading.Lock()
+
+    def leave(rc):
+        # the real os._exit never returns: whoever comes second (the session's own end thread, once the
+        # answer is out, on a slow machine) never runs. The fake leaves once too (winvm ORCH-4176).
+        if gone.acquire(blocking=False):
+            events.append("left")
+
+    monkeypatch.setattr(ptyhost.os, "_exit", leave)
     monkeypatch.setattr(ptyhost, "_key_path", lambda name: Path(os.devnull + ".none"))
     monkeypatch.setattr(ptyhost, "address", lambda name: os.devnull + ".none")
     host._client(Conn())

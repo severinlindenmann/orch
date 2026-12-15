@@ -530,3 +530,17 @@ def test_no_on_a_wont_do_question_leaves_the_step_open(tk, monkeypatch):
     q = _wont_q(proj, tid, "c1")
     review.decide(proj, tid, q["id"], "ok", "No, run it in CI", None, by=ME, via="test")
     assert not tickets.load(proj, tid)["checklist"][0].get("wont_do")
+
+
+def test_a_yes_marks_the_step_once_even_when_the_server_runs_under_a_helper(tk, monkeypatch):
+    """ORCH-3942: tickets.answer marks the step on a person's click; decide then marked it a second time, or,
+    when the dashboard ran under a helper, wrote a false 'Could not mark c1' line. Now one mark, no alarm."""
+    proj, tid = tk
+    tickets.check_add(proj, tid, "Run on iOS", "agent:claude")
+    q = _wont_q(proj, tid, "c1")
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")  # the server was started from a helper
+    review.decide(proj, tid, q["id"], "ok", "yes", None, by=ME, via="dashboard")
+    t = tickets.load(proj, tid)
+    assert t["checklist"][0]["wont_do"] is True
+    lines = [h["text"] for h in t["history"]]
+    assert sum("as won't do" in x for x in lines) == 1, lines

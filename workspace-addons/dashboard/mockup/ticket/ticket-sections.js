@@ -81,6 +81,12 @@
       const menu=el('details','menu menu-layer task-menu'),sum=el('summary','btn ghost icon xs','…');sum.setAttribute('aria-label','More for '+taskNames[i]);
       const pop=el('div','menu-pop');pop.setAttribute('role','menu');['Edit',...(i>0?['Move up']:[]),...(i<rows.length-1?['Move down']:[]),states[i]==='done'||states[i]==='skipped'?'Open again':"Won't do…",'Remove'].forEach(w=>{const b=el('button','menu-item',w);b.type='button';b.setAttribute('role','menuitem');pop.append(b);});
       menu.append(sum,pop);
+      // ORCH-3942: Won't do… asks its reason in place, with its own Won't do button (a phone often has no Enter)
+      const wontAsk=()=>{const box=el('input','input task-edit grow');box.placeholder="Why not? (optional) · Enter: Won't do · Esc: back";box.maxLength=200;
+        const go=el('button','btn outline sm',"Won't do");go.type='button';const pair=el('div','row grow');pair.append(box,go);const back=()=>{pair.replaceWith(title);menu.hidden=false;};
+        go.onclick=back;box.onkeydown=e=>{if(e.key==='Enter'||e.key==='Escape')back();};title.replaceWith(pair);menu.hidden=true;menu.open=false;box.focus();};
+      pop.querySelectorAll('.menu-item').forEach(b=>{if(b.textContent==="Won't do…")b.onclick=wontAsk;});
+      if(new URLSearchParams(location.search).get('task')==='wont'&&states[i]!=='done'&&states[i]!=='skipped'&&!list.querySelector('.task-edit'))setTimeout(wontAsk,0);
       r.append(grip,tick,line);if(states[i]==='doing')r.append(el('span','meta task-word','Working'));if(kind!=='done')r.append(menu);list.append(r);});
       panels.Tasks.append(list);}
     panels.Tasks.append(addForm);
@@ -173,6 +179,7 @@
   });
 
   window.ticketRefresh(new URLSearchParams(location.search).get('state')||'loaded');
+  if(new URLSearchParams(location.search).get('task')==='wont')document.getElementById('tab-tasks')?.click();  // ORCH-3942 pictures
 
   // O-11: the same grouped Move to choices as the product. Only this demo's mark changes.
   const statePill = document.querySelector('.strip-kicker .pill');
