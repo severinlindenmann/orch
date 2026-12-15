@@ -110,7 +110,9 @@ def _wait(proj, tid, timeout=30):
     while time.monotonic() < end:
         if runs.read(proj, tid) is None:
             hist = _history(proj, tid)
-            if any(h.startswith(("Spent ", "Spend on ", "The agent stopped")) for h in hist):
+            if any(
+                h.startswith(("Spent ", "Spend on ", "The agent stopped", "The helper stopped")) for h in hist
+            ):
                 return
         time.sleep(0.05)
     raise AssertionError(f"run on {tid} did not end: {runs.read(proj, tid)} {_history(proj, tid)}")

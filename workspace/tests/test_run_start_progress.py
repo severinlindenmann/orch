@@ -538,6 +538,18 @@ def test_wait_for_start_moves_only_a_working_ticket(proj, run):
         assert tickets.load(proj, tid)["status"] == status
 
 
+def test_wait_for_start_keeps_the_helper_that_ran(proj, run):
+    """ORCH-4159 (e2e r12 #6): the card named the chosen helper, not the one that crashed."""
+    tid = _ticket(run)
+    run("ticket", "status", tid, "active", "--by", "human:t")
+    tickets.wait_for_start(proj, tid, "The agent stopped before it got going: exit code 3", "agent:r12crash")
+    w = tickets.load(proj, tid)["waiting_on"]
+    assert w["start"] is True and w["agent"] == "r12crash"
+    run("ticket", "status", tid, "active", "--by", "human:t")
+    tickets.wait_for_start(proj, tid, "x", "orch")
+    assert "agent" not in tickets.load(proj, tid)["waiting_on"]
+
+
 def test_a_hook_of_an_old_run_does_not_resume_and_a_person_choice_stays(proj, run, monkeypatch):
     tid, _ = _screens(proj, run, monkeypatch, [LOGIN_SCREEN], age=5)
     runs_live.check_starting(proj, runs.read(proj, tid), answered=[])

@@ -292,6 +292,26 @@ final class FeedTests: XCTestCase {
 
     // MARK: signature and live stream
 
+    func testAReviewRoundSaysAcceptAndAskForChangesAndSendsTheWireWords() {
+        // ORCH-4159 (e2e r12 #10): the round showed lowercase "accept" / "changes" with no main button
+        let from = MockRelay.pilatus
+        let m: JSONValue = .object([
+            "schema": .string(V2.schema), "id": .string("m_review0000000001"), "from": .string(from), "to": .string("person"),
+            "chat": .string(V2.generalChat(from)), "created_at": .string(V2.now()), "kind": .string("request"),
+            "subtype": .string("review"), "summary": .string("Is this done?"),
+            "request": .object(["options": .array([
+                .object(["id": .string("accept"), "label": .string("accept")]),
+                .object(["id": .string("changes"), "label": .string("changes")])]),
+                "respondents": .array([.string("human:owner")])])])
+        let card = RequestCard(message: V2Message(PhoneItem(message: m, workspaceName: "Pilatus Workspace"))!)
+        XCTAssertEqual(card.options.map(\.text), ["Accept", "Ask for changes"])
+        XCTAssertEqual(card.options.filter(\.recommended).map(\.label), ["accept"], "Accept is the one main button")
+        let msg = V2Build.answer(card, option: card.options[1], phone: "ph_iphone0001", clientId: "0b7c1f6e-1d2a-4c3b-9a8e-111111111112")
+        XCTAssertEqual(msg["answer"]?["label"]?.string, "changes", "the workspace still gets its wire word")
+        let plain = RequestCard(message: V2Message(MockV2.request())!)
+        XCTAssertEqual(plain.options.map(\.text), ["Start work", "Wait"])
+    }
+
     func testSignedBodySaysExactlyTheMessage() throws {
         let key = Curve25519.Signing.PrivateKey()
         let card = RequestCard(message: V2Message(MockV2.request())!)

@@ -240,7 +240,7 @@ final class W2WPhoneE2ETests: XCTestCase {
         func resultShown(_ secs: TimeInterval) -> Bool {
             let end = Date().addingTimeInterval(secs)
             while Date() < end {
-                for part in ["finished all 1 tasks", "Ready for your review", "result.md"] where text(app, part).exists { return true }
+                for part in ["finished 1 task", "Ready for your review", "result.md"] where text(app, part).exists { return true }
                 if app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'artifact-'")).firstMatch.exists { return true }
                 usleep(500_000)
             }
@@ -254,6 +254,11 @@ final class W2WPhoneE2ETests: XCTestCase {
             shot("fail-result")
             XCTFail("the ticket's result on the phone missing. Screen: " + String(app.debugDescription.prefix(3000)))
         }
+        // ORCH-4159 (e2e r12 #10): the review round reads Accept (the main button) / Ask for changes, never the wire words
+        let accept = app.buttons.matching(NSPredicate(format: "label == 'Accept'")).firstMatch
+        XCTAssertTrue(accept.waitForExistence(timeout: 30), "the review round's Accept button. Screen: " + String(app.debugDescription.prefix(2000)))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Ask for changes'")).firstMatch.exists, "the review round's Ask for changes")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == 'accept'")).firstMatch.exists, "no lowercase wire word")
         shot("06-result")
     }
 }

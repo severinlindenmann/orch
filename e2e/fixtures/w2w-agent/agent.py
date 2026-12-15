@@ -112,7 +112,7 @@ def work(log: Log, name: str, tid: str) -> None:
             how += ["--file", str(result), "--title", f"Result from {name}", "--role", "result"]
         d = orch("check", "done", tid, c["id"], *how)
         log("task", f"{d.returncode} {c['id']} {c.get('text', '')[:80]} {(d.stderr or '').strip()[-200:]}")
-    orch("ticket", "summary", tid, f"{name} finished all {len(todo)} tasks; the result file is result.md.")
+    orch("ticket", "summary", tid, f"{name} finished {len(todo)} task{'' if len(todo) == 1 else 's'}; the result file is result.md.")
     s = orch("ticket", "status", tid, "review")
     log("review", f"{s.returncode} {(s.stderr or s.stdout).strip()[-200:]}")
 

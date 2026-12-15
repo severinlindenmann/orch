@@ -536,15 +536,32 @@ def _hold_for(did: str) -> str:
 _SETTINGS_WRITE = re.compile(r"(Set|Removed) ext\.[a-z][a-z0-9-]*(\.[\w-]+)?")
 
 
-def last_activity(root: Path, ticket: dict | None) -> dict | None:
+def _since(at, start: float | None) -> bool:
+    """A history line written at or after the run's start (a line with no readable time counts as old)."""
+    if start is None:
+        return True
+    try:
+        return runs._parse(at) >= start - 1  # the run record and the history may round a second apart
+    except (TypeError, ValueError):
+        return False
+
+
+def last_activity(root: Path, ticket: dict | None, rec: dict | None = None) -> dict | None:
     """When a helper last wrote to the ticket and what (its newest history line, as shown), or None.
-    An add-on settings write (`Set ext.focus`) is bookkeeping, not work: it is skipped."""
+    An add-on settings write (`Set ext.focus`) is bookkeeping, not work: it is skipped. With the run record,
+    only lines of that run count (ORCH-4159: a new run showed the last run's "stopped with an error")."""
     from orch import history
 
+    start = None
+    if isinstance(rec, dict) and rec.get("started_at"):
+        with contextlib.suppress(TypeError, ValueError):
+            start = runs._parse(rec["started_at"])
     for h in reversed(history.lines(root, ticket)):
         if isinstance(h, dict) and str(h.get("by") or "").startswith("agent:") and h.get("at"):
             if _SETTINGS_WRITE.fullmatch(str(h.get("text") or "").strip()):
                 continue
+            if not _since(h["at"], start):
+                return None  # older than this run: this run has not written yet
             text = " ".join(str(h.get("text") or "").split())[:200]
             return {"at": h["at"], "text": text, "seconds": _age(h["at"])}
     return None
@@ -565,7 +582,7 @@ def describe(root: Path, tid: str, rec: dict | None = None, table: list | None =
     return {
         "signal": sig,
         "helper": helper,
-        "last_activity": last_activity(root, ticket),
+        "last_activity": last_activity(root, ticket, rec),
         "waiting_on": waits,
         "idle_since": since,
         "idle_seconds": _age(since),

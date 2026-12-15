@@ -575,6 +575,9 @@ def r18(e):
     check(not got["errors"], f"script errors on the admin page: {got['errors'][:3]}")
     wide = [r for r, h in got["narrow"].items() if h]
     check(not wide, f"admin pages scroll sideways at 390: {wide}")
+    # ORCH-4159 (e2e r12 #13, #14): the QR fits its white box at both widths; Groups was shot after its refresh
+    check(got.get("qrFits") == {"1440": True, "390": True}, f"the pairing QR leaves its box: {got.get('qrFits')}")
+    check(got.get("groupCount") == 2, f"Groups did not show the 2 new members: {got.get('groupCount')}")
     groups = (e.rel.admin.call("GET", "/admin/api/groups").json() or {}).get("items", [])
     mine = [g for g in groups if g.get("name") == group]
     check(len(mine) == 1, f"group {group} not in the admin API: {str(groups)[:300]}")

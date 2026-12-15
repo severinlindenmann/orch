@@ -53,7 +53,7 @@ struct RequestCardView: View {
     /// one tick when the relay has it, two when the workspace has it; "Not sent" with Try again when it did not go.
     private func answerLine(_ option: RequestCard.Option, _ receipt: Receipt) -> some View {
         VStack(alignment: .trailing, spacing: 4) {
-            Text(verbatim: option.label).themeFont(15, .semibold).foregroundStyle(Theme.text)
+            Text(verbatim: option.text).themeFont(15, .semibold).foregroundStyle(Theme.text)
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(Theme.mineFill, in: RoundedRectangle(cornerRadius: Theme.Radius.l, style: .continuous))
             ReceiptView(receipt: receipt, time: "", onRetry: { Task { await model.answerRequest(card, option: option) } },
@@ -64,7 +64,7 @@ struct RequestCardView: View {
 
     private var buttons: some View {
         let row = ForEach(card.options, id: \.id) { option in
-            Button(option.label) { Task { await model.answerRequest(card, option: option) } }
+            Button(option.text) { Task { await model.answerRequest(card, option: option) } }
                 .buttonStyle(ChoiceButtonStyle(primary: option.recommended)).accessibilityIdentifier("request-option-\(option.id)")
         }
         return ChoiceRow { row }

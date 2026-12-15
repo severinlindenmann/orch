@@ -12,14 +12,24 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
 (async () => {
   const b = await headless.launch(chromium);
   const out = { errors: [], narrow: {} };
-  const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+  // ORCH-4159 (e2e r12 #14): reduced motion, so no shot is taken during the page's 180 ms fade (dim or blank pictures)
+  const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const p = await ctx.newPage();
   p.on('pageerror', e => out.errors.push(e.message));
   p.on('console', m => { if (m.type() === 'error') out.errors.push(m.text()); });
   // A page's main action: the top bar's link, or the empty state's own button while the page is empty (one filled
   // button per screen, ORCH-3776).
   const mainAction = name => p.getByRole('link', { name, exact: true }).or(p.getByRole('button', { name, exact: true })).locator('visible=true').first();
-  const shot = async n => { if (shots) await p.screenshot({ path: `${shots}/r18-${n}-1440.png`, fullPage: true }); };
+  // every running animation (a sheet sliding in, a row fading) has ended before a picture is taken
+  const settled = () => p.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running'), null, { timeout: 5000 }).catch(() => {});
+  const shot = async n => { if (shots) { await settled(); await p.screenshot({ path: `${shots}/r18-${n}-1440.png`, fullPage: true }); } };
+  // ORCH-4159 (e2e r12 #13): the pairing QR sits inside its white box, the caption below it clear
+  const qrFits = () => p.evaluate(() => {
+    const box = document.querySelector('dialog.sheet .qr'), svg = box && box.querySelector('svg'), cap = box && box.parentElement.querySelector('h3');
+    if (!box || !svg) return false;
+    const o = box.getBoundingClientRect(), i = svg.getBoundingClientRect(), c = cap ? cap.getBoundingClientRect() : null;
+    return i.width > 0 && i.left >= o.left - 0.5 && i.right <= o.right + 0.5 && i.top >= o.top - 0.5 && i.bottom <= o.bottom + 0.5 && (!c || c.top >= o.bottom - 0.5);
+  });
 
   // sign in the way a person does: paste the admin token into the form
   await p.goto(admin + '/admin#overview');
@@ -47,6 +57,9 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
   }
   await gp.getByRole('button', { name: 'Close' }).first().click();
   out.groupDone = true;
+  // ORCH-4159: the Groups list counts the new members only after its refresh: shoot it once it says 2
+  out.groupCount = await p.locator('tr', { hasText: group }).locator('td[data-label="Workspaces"]').filter({ hasText: /^2$/ })
+    .first().waitFor({ timeout: 15000 }).then(() => 2, () => null);
   await shot('groups');
 
   // Who can do what: allow A -> B, save
@@ -78,7 +91,12 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
   await ph.getByRole('button', { name: 'Show code' }).click();
   await ph.getByText('orch://pair').first().waitFor({ timeout: 15000 });
   out.pairLink = ((await ph.innerText()).match(/orch:\/\/pair\S+/) || [''])[0];
+  out.qrFits = { 1440: await qrFits() };
   await shot('phones');
+  await p.setViewportSize({ width: 390, height: 844 });
+  await settled();
+  out.qrFits[390] = await qrFits();
+  if (shots) await p.screenshot({ path: `${shots}/r18-phones-code-390.png` });
 
   // the same pages at phone width: no sideways scrolling
   await p.setViewportSize({ width: 390, height: 844 });
@@ -89,6 +107,7 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
     await p.waitForFunction(c => document.getElementById('crumb')?.textContent.trim() === c, crumb, { timeout: 15000 });
     await p.locator('main h1, main h2').first().waitFor({ timeout: 15000 });
     out.narrow[r] = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    await settled();
     if (shots) await p.screenshot({ path: `${shots}/r18-${r}-390.png`, fullPage: true });
   }
   await b.close();

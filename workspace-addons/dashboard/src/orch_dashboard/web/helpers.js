@@ -519,7 +519,12 @@
     const agents = arr(settings && settings.agents).filter(Boolean);
     const match = agents.find(a => a.name === claim.agent);
     const chosen = agents.find(a => a.chosen);
-    return capital(noPrefix(claim.label || match?.label || claim.agent || chosen?.label || chosen?.name || agents[0]?.label || agents[0]?.name || 'Helper'));
+    return asWritten(noPrefix(claim.label || match?.label || claim.agent || chosen?.label || chosen?.name || agents[0]?.label || agents[0]?.name || 'Helper'));
+  }
+  /* ORCH-4159: a person's own helper keeps the name they gave it ("r12crash", never "R12crash"); only the built-in
+     tools' bare names get their capital. */
+  function asWritten(name) {
+    return /^(claude|codex|copilot|helper)$/.test(name) ? capital(name) : name;
   }
   /* ORCH-2023: who asked a question: the agent orch ask stored on it (asked_by "agent:copilot" -> "Copilot"), else the
      agent of the run on the ticket, else "Helper"; never the workspace's chosen agent as a guess. */
@@ -649,7 +654,9 @@
   function startFailure(ticket, run, settings) {
     const t = ticket || {}, w = t.waiting_on;
     if (t.status !== 'waiting' || !w || w.start !== true || (run && run.running === true)) return null;
-    const agent = agentLabel(settings, (run && run.claim) || {}), reason = plainStartReason(w.ref);
+    // ORCH-4159: the helper that ran and stopped (core keeps it on waiting_on), never the chosen one as a guess
+    const ran = typeof w.agent === 'string' && w.agent.trim() ? {agent: w.agent.trim()} : null;
+    const agent = agentLabel(settings, ran || (run && run.claim) || {}), reason = plainStartReason(w.ref);
     return {agent, reason, text: agent + ' could not start: ' + reason};
   }
 

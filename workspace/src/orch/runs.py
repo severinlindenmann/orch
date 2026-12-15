@@ -3256,7 +3256,7 @@ def _wrap(
                         root, tid, f"The agent stopped before it got going: {why}", f"agent:{name}"
                     )
             with contextlib.suppress(Exception):
-                tickets.log(root, tid, f"The agent stopped with an error: {why}", f"agent:{name}")
+                tickets.log(root, tid, f"The helper stopped with an error: {why}", f"agent:{name}")
             with contextlib.suppress(Exception):  # ORCH-179: the watcher starts it again after the reset
                 from orch import limitstop
 

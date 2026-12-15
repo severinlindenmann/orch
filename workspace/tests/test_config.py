@@ -122,6 +122,39 @@ def test_init_yes_takes_first_found(proj, run, fake_path):
     assert "Agent: Codex." in out and _toml(proj).count("agent =") == 1
 
 
+def _signed_out_claude(bindir):
+    """A Claude Code stub that answers its login check with "not signed in"."""
+    p = bindir / "claude"
+    p.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = auth ]; then echo \'{"loggedIn": false}\'; exit 1; fi\n'
+        "echo 'claude 2.0.0'\n"
+    )
+    p.chmod(p.stat().st_mode | stat.S_IEXEC)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="shell script stubs")
+def test_init_yes_prefers_a_signed_in_helper(proj, run, fake_path):
+    """ORCH-4159 (e2e r12 #3): init --yes took the first found helper even signed out; the first Home was
+    blocked. A signed-in one found later wins; nothing to say about logins then."""
+    _signed_out_claude(fake_path)
+    _stub(fake_path, "codex", "0.163.0")  # exits 0: its login check says signed in
+    code, out, err = run("init", "--yes")
+    assert code == 0 and "Agent: Codex (signed in)." in out, (code, out, err)
+    assert config.agent_name(proj) == "codex" and "not signed in yet" not in out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="shell script stubs")
+def test_init_yes_says_when_no_helper_is_signed_in(proj, run, fake_path):
+    """ORCH-4159: none signed in: init keeps the first found and ends with the one line that says so."""
+    _signed_out_claude(fake_path)
+    code, out, err = run("init", "--yes")
+    assert code == 0 and config.agent_name(proj) == "claude", (code, out, err)
+    line = "is not signed in yet: run claude auth login, or pick another helper in Settings > Helper."
+    body = [x for x in out.splitlines() if not x.startswith("Next:")]
+    assert body[-1].endswith(line), out
+
+
 def test_init_nothing_found(proj, run, fake_path):
     code, out, _ = run("init", "--yes")
     assert code == 0 and "No agent found yet. Optional: install one (orch agents lists them)" in out

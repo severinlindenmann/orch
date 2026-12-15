@@ -95,3 +95,10 @@ def test_login_words_follow_home():
         "The Wiki connection stopped working."
     )
     assert counts.stopped_logins({"items": [{"state": "works"}, {"state": "soon"}]}) == []
+
+
+def test_a_never_signed_in_login_is_not_signed_in_yet():
+    """ORCH-4159 (e2e r12 #4): counts says what Home says for a login that never worked here (ORCH-3402)."""
+    never = {**CODEX_STOPPED, "worked": False}
+    assert counts._login_words(never) == "Codex is not signed in yet."
+    assert counts._login_words({**never, "worked": True}) == "The Codex login stopped working."

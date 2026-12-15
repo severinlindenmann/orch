@@ -171,10 +171,11 @@ function mdInline(s) {
   // images and links become placeholders too, so emphasis never runs inside their attributes
   const tags = [];
   const keep = (html) => { tags.push(html); return "\u0001" + (tags.length - 1) + "\u0001"; };
-  // url and alt: no placeholder may sit inside an attribute; both are already HTML-escaped (esc above)
-  t = t.replace(/!\[([^\]\u0000\u0001]*)\]\(([^)\s\u0000\u0001]+)[^)]*\)/g, (_, alt, url) =>
+  // url and alt: no placeholder may sit inside an attribute; both are already HTML-escaped (esc above). A url may hold
+  // one pair of parentheses (ORCH-4159: a refused "javascript:alert(1)" left a stray ")" behind its label)
+  t = t.replace(/!\[([^\]\u0000\u0001]*)\]\(((?:[^()\s\u0000\u0001]|\([^()\s\u0000\u0001]*\))+)[^)]*\)/g, (_, alt, url) =>
     /^https:\/\//i.test(url) ? keep('<img src="' + url + '" alt="' + alt + '" loading="lazy" referrerpolicy="no-referrer">') : "[" + (alt || "image") + "]");
-  t = t.replace(/\[([^\]]+)\]\(([^)\s\u0000\u0001]+)[^)]*\)/g, (all, label, url) =>
+  t = t.replace(/\[([^\]]+)\]\(((?:[^()\s\u0000\u0001]|\([^()\s\u0000\u0001]*\))+)[^)]*\)/g, (all, label, url) =>
     /^(https?:|mailto:)/i.test(url) ? keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer nofollow">') + label + keep("</a>") : label);
   t = t.replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, (_, a, b) => "<strong>" + (a || b) + "</strong>");
   t = t.replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?!\*)/g, "$1<em>$2</em>").replace(/(^|\W)_([^_\s][^_]*)_(?!\w)/g, "$1<em>$2</em>");

@@ -426,6 +426,26 @@ def test_last_activity_skips_settings_writes(monkeypatch):
     assert runwatch.last_activity(None, {}) is None
 
 
+def test_last_activity_belongs_to_the_current_run(monkeypatch):
+    """ORCH-4159 (e2e r12 #7): a new working run showed the last run's "The agent stopped with an error"."""
+    from orch import history
+
+    rows = [
+        {
+            "at": "2026-11-18T08:00:00Z",
+            "by": "agent:r12crash",
+            "text": "The helper stopped with an error: exit 3",
+        },
+        {"at": "2026-11-18T09:05:00Z", "by": "agent:r12fake", "text": "Check c1 done"},
+    ]
+    monkeypatch.setattr(history, "lines", lambda root, ticket: rows[:1])
+    new_run = {"started_at": "2026-11-18T09:00:00Z"}
+    assert runwatch.last_activity(None, {}, new_run) is None, "the old run's line is not this run's activity"
+    assert runwatch.last_activity(None, {})["text"].startswith("The helper stopped"), "no run: as before"
+    monkeypatch.setattr(history, "lines", lambda root, ticket: rows)
+    assert runwatch.last_activity(None, {}, new_run)["text"] == "Check c1 done"
+
+
 def test_label_names_the_pull_request_wait_in_plain_words():
     assert runwatch.label("orch ref wait ORCH-46 --merge") == "the pull request checks"
     assert runwatch.label("/opt/bin/orch github wait merge --for a/b#1") == "the GitHub merge limit"

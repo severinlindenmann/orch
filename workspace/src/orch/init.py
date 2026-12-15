@@ -262,6 +262,50 @@ def recommended(root: Path, yes: bool = False, interactive: bool = False) -> lis
     return names
 
 
+_SIGNIN_NOTE: dict[str, str] = {}  # root -> the "not signed in yet" line init ends with (ORCH-4159)
+
+
+def _login_works(name: str) -> tuple[bool | None, str | None]:
+    """(signed in?, its sign-in command) for a built-in helper tool, by its own status command (health
+    recipe). None: the tool has no login check or gave no readable answer."""
+    import shutil
+
+    from orch import health
+
+    for r in health.helper_recipes():
+        if r["name"] != name:
+            continue
+        binary = shutil.which(r["command"][0])
+        if not binary:
+            return None, None
+        works, _ = health.ask(binary, {**r, "timeout": 5})
+        a = adapters.load(name)
+        renew = ((a.get("login") or {}).get("renew")) or []
+        how = r.get("sign_in") or (" ".join([r["command"][0], *renew]) if renew else None)
+        return works, how
+    return None, None
+
+
+def _signed_in_first(found: list[dict]) -> tuple[dict, str | None]:
+    """init --yes: the first found helper that is signed in (e2e r12: it took a signed-out Codex and the
+    first Home was blocked). The first found one stays when it is signed in or cannot tell; when none is
+    signed in it stays too, with the one line init ends with."""
+    works, how = _login_works(found[0]["name"])
+    if works is not False:
+        return found[0], None
+    for r in found[1:]:
+        if _login_works(r["name"])[0] is True:
+            return r, None
+    label = found[0]["label"]
+    run = f"run {how}" if how else "sign in to it"
+    return found[0], f"{label} is not signed in yet: {run}, or pick another helper in Settings > Helper."
+
+
+def signin_note(root: Path) -> str | None:
+    """The line init ends with when the helper it picked is not signed in, once."""
+    return _SIGNIN_NOTE.pop(str(root), None)
+
+
 def choose_agent(root: Path, yes: bool = False, interactive: bool = False) -> str:
     """Which agent does the work here: asked once (found agents + Other); --yes takes the first found.
     Returns one plain line to show."""
@@ -283,8 +327,12 @@ def choose_agent(root: Path, yes: bool = False, interactive: bool = False) -> st
                 return _other(root)
         return NO_AGENT
     if yes or not interactive:
-        _save(root, found[0]["name"])
-        return f"Agent: {found[0]['label']} (found first)."
+        pick, why = _signed_in_first(found)
+        _save(root, pick["name"])
+        if why:
+            _SIGNIN_NOTE[str(root)] = why
+        first = pick is found[0]
+        return f"Agent: {pick['label']} ({'found first' if first else 'signed in'})."
     print("Which agent does the work?")
     for i, r in enumerate(found, 1):
         print(f"  {i}) {r['label']}  (found{', ' + r['version'] if r['version'] else ''})")
