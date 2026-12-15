@@ -493,6 +493,7 @@ def from_api(
             ],
             "helpers": {
                 "running": four.get("helpers") or 0,
+                "working": four.get("working") if isinstance(four.get("working"), int) else None,
                 "waiting": int(status.get("waiting") or 0),
                 "trend": trend_c["helpers"],
             },

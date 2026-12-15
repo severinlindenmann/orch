@@ -168,8 +168,11 @@ def _step(ticket: dict) -> str:
     return ""
 
 
-def session(ticket: dict, run: dict | None, in_line: bool, tool: str | None) -> dict:
-    """One session from the state: the ticket, its `orch run status` row and whether it waits in line."""
+def session(
+    ticket: dict, run: dict | None, in_line: bool, tool: str | None, counted: set | None = None
+) -> dict:
+    """One session from the state: the ticket, its `orch run status` row and whether it waits in line. counted: the
+    tickets of the one needs-you number (state counts.needs_you.tickets, ORCH-4161); None: the ticket alone decides."""
     run = run if isinstance(run, dict) else {}
     claim = run.get("claim") if isinstance(run.get("claim"), dict) else {}
     helper = run.get("helper") if isinstance(run.get("helper"), dict) else {}
@@ -209,7 +212,9 @@ def session(ticket: dict, run: dict | None, in_line: bool, tool: str | None) -> 
         word = "Not started"
     # ORCH-790: a quiet or closed session whose ticket asks a question or waits for a result still needs the person;
     # the wall puts it in the Needs you band so the band and the "N need you" count agree.
-    needs = status in ("idle", "closed") and _needs_person(ticket)
+    # ORCH-4161: with the core's count, the very tickets of the Review badge (a result the merge queue holds is not one)
+    asks = _needs_person(ticket) if counted is None else ticket.get("id") in counted
+    needs = status in ("idle", "closed") and asks
     waits = [
         {"kind": str(w.get("kind") or ""), "what": " ".join(str(w.get("what") or "").split())[:200]}
         for w in run.get("waiting_on") or []
@@ -387,12 +392,20 @@ def _ever_ran(ticket: dict, run: dict | None) -> bool:
     return isinstance(run.get("claim"), dict) or any(isinstance(x, dict) for x in kept)
 
 
+def _counted(state: dict) -> set | None:
+    """The tickets the one needs-you number counts (state counts.needs_you.tickets), None when the state has no count."""
+    need = ((state.get("counts") or {}) if isinstance(state.get("counts"), dict) else {}).get("needs_you")
+    ids = need.get("tickets") if isinstance(need, dict) else None
+    return {x for x in ids if isinstance(x, str)} if isinstance(ids, list) else None
+
+
 def build(root: Path, orch_bin: str | None, state: dict, lines: int = LINES) -> list[dict]:
     """Every session of the state, with the last lines of the live ones."""
     n = max(1, min(int(lines), LINES_MAX))
     runs = state.get("runs") if isinstance(state.get("runs"), dict) else {}
     line = state.get("start_line") if isinstance(state.get("start_line"), dict) else {}
     waiting = {str(x) for x in line.get("waiting") or [] if isinstance(x, str)}
+    counted = _counted(state)
     out, live = [], []
     for t in state.get("tickets") or []:
         if not isinstance(t, dict) or not t.get("id") or t.get("status") == "dropped":
@@ -401,7 +414,7 @@ def build(root: Path, orch_bin: str | None, state: dict, lines: int = LINES) -> 
         if not isinstance(run, dict) and tid not in waiting:
             continue  # a done ticket with no session left
         claim = (run or {}).get("claim") if isinstance((run or {}).get("claim"), dict) else {}
-        s = session(t, run, tid in waiting, tool_label(root, claim.get("agent")))
+        s = session(t, run, tid in waiting, tool_label(root, claim.get("agent")), counted)
         if s["status"] == "closed" and t.get("status") == "done":
             continue
         if s["status"] == "closed" and not _ever_ran(t, run):
