@@ -19,11 +19,13 @@ ROOT = Path(__file__).resolve().parents[2]
 ALLOWLIST = Path(__file__).with_name("wording_allowlist.json")
 
 NEVER = [
-    "Request", "Requests", "Job", "Issue", "Todo", "Subtask", "Inbox", "Over to you", "Approval",
+    "Request", "Requests", "Job", "Issue", "Todo", "Subtask", "Over to you", "Approval",
     "Sign-off", "Recommended", "Proof", "Artifact", "Scheduler", "Cron", "Schedule", "Bot", "NetBird",
     "Peer", "Node", "Sign", "Signed", "Signature", "signed", "signature", "Agent", "Agents", "Projects", "Nudge",
     "Stuck",
 ]  # fmt: skip
+# "Inbox" is the drop place's word since the owner approved draft M (ORCH-3997 q7, ORCH-4001); "Needs you" stays
+# the word for what waits for the person.
 # "Issue" alone is banned; an outside item keeps its tool's own word ("GitHub issue", "Jira Issue"): see wording.md
 TOOLS = ("GitHub", "GitLab", "Jira", "Linear", "Trello")
 _ISSUE = "".join(f"(?<!{t} )" for t in TOOLS) + "Issue"

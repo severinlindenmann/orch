@@ -159,8 +159,9 @@ test('E2E r12 #24: exactly one tab is marked, also with More or the Live sheet o
   assert.deepEqual(on(phoneTabMarks('#home', false, live({expanded:true}))), ['live'], 'the Live sheet open over Home: only Live');
   assert.deepEqual(on(phoneTabMarks('#addon/focus', false, live({current:true}))), ['live']);
   assert.deepEqual(on(phoneTabMarks('#settings', false, live())), ['more']);
+  assert.deepEqual(on(phoneTabMarks('#inbox', false, null)), ['inbox'], 'the Inbox tab (ORCH-4002) is its own tab, not More');
   assert.deepEqual(on(phoneTabMarks('#review', true, live({expanded:true}))), ['more'], 'both open: the menu is on top');
-  for (const here of ['#home', '#tickets', '#review', '#chat', '#addon/focus', ''])
+  for (const here of ['#home', '#tickets', '#inbox', '#review', '#chat', '#addon/focus', ''])
     for (const menu of [false, true]) for (const l of [null, live(), live({expanded:true}), live({current:true})])
       assert.ok(on(phoneTabMarks(here, menu, l)).length <= 1, here + ' ' + menu + ' ' + JSON.stringify(l));
   assert.match(appSrc, /window\.repaintTabbar\?\.\(\);  \/\/ E2E r12 #24/, 'opening the menu paints the bar again');

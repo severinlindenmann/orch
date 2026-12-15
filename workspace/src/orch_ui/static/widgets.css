@@ -2629,6 +2629,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 /* Device page (ORCH-1197): the page the relay serves to a browser signed in like a phone. Body class .device-app;
    sign-in screen (.b-signin) before sign-in, two panes (.b-list | .b-thread) after; on a phone one pane at a time (data-pane). */
 .device-app [hidden]{display:none!important}
+.device-app .toasts{top:max(16px,env(safe-area-inset-top));bottom:auto;left:50%;right:auto;transform:translateX(-50%);width:min(400px,calc(100vw - 32px))}
 .device-app .x-me{color:var(--info);background:var(--info-soft)}
 .device-app .msgs .msg{display:grid;gap:var(--s2);justify-self:start;max-width:min(60ch,88%)}
 .device-app .msgs .msg.me{justify-self:end}
@@ -3806,3 +3807,98 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .msg-dots i:nth-child(2){animation-delay:.2s}.msg-dots i:nth-child(3){animation-delay:.4s}.msg-state:has(.msg-dots)::before{display:none}
 @keyframes msg-dot{from{opacity:.25;transform:translateY(0)}to{opacity:1;transform:translateY(-2px)}}
 @media(prefers-reduced-motion:reduce){.msg-pending,.msg-dots i{animation:none}}
+
+/* Inbox drop cards (ORCH-4002, the owner's look M on ORCH-3997): one card per drop with big tiles (a picture, the words
+   of a note or a voice note, a file), the proposal line (proposed ticket, how sure, one reason) and ONE main button
+   that names the ticket. A tile is a toggle (aria-pressed): tap picks it, a light outline shows what is picked; the
+   expand button opens the item. Cards of one item sit two side by side on a computer, a drop of several spans the row.
+   .drop-wall > .drop-card(.wide) > .drop-head, .drop-tiles > .drop-tile, .drop-proposal, .drop-actions
+   .inbox-strip: the slim "4 put by themselves today · See · Undo" line. */
+.drop-wall{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4);align-items:stretch}
+.drop-wall>.drop-card.wide{grid-column:1/-1}
+@media(max-width:899px){.drop-wall{grid-template-columns:minmax(0,1fr)}}
+body[data-live-narrow] .drop-wall{grid-template-columns:minmax(0,1fr)}
+.drop-card{display:flex;flex-direction:column;gap:var(--s3);padding:var(--card-padding)}
+.drop-card[aria-busy=true]{opacity:.6}
+.drop-head{display:flex;align-items:flex-start;gap:var(--s3)}
+.drop-head>.drop-title{flex:1;min-width:0;display:grid;gap:2px}
+.drop-head :is(h2,h3){margin:0;font-size:var(--fs-3);line-height:1.3}
+.drop-head .drop-from{display:block;color:var(--text-muted);font-size:var(--fs-meta)}
+.drop-head .drop-from .ic-wrap,.drop-head .drop-from>.ic{display:inline-block;vertical-align:-2px;margin-right:4px}
+.drop-head .drop-from .ic{width:14px;height:14px}
+.drop-head .drop-picked{color:var(--brand);font-weight:600;font-size:var(--fs-meta);white-space:nowrap;align-self:center}
+.drop-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(max(200px,calc((100% - 3 * var(--s3)) / 4)),1fr));gap:var(--s3)}
+.drop-card:not(.wide) .drop-tiles{grid-template-columns:minmax(0,1fr)}
+@media(max-width:720px){.drop-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.drop-card:not(.wide) .drop-tiles{grid-template-columns:minmax(0,1fr)}}
+.drop-tile{position:relative;display:flex;flex-direction:column;min-width:0;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2);overflow:hidden;cursor:pointer;text-align:left;color:inherit;font:inherit;padding:0;transition:border-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out)}
+.drop-tile:hover{border-color:var(--border-strong)}
+.drop-tile:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.drop-tile[aria-pressed=true]{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand)}
+.drop-tile-media{display:block;aspect-ratio:4/3;width:100%;background:var(--surface-3);overflow:hidden}
+.drop-tile-media img{display:block;width:100%;height:100%;object-fit:cover}
+.drop-tile-text{padding:var(--s3) var(--s9) var(--s3) var(--s3);color:var(--text);font-size:var(--fs-body);line-height:1.45;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line;overflow-wrap:anywhere}
+.drop-card:not(.wide) .drop-tile-media{aspect-ratio:auto;height:168px}
+.drop-card:not(.wide) .drop-tile-media.is-text{height:auto;min-height:0;background:none}
+.drop-card:not(.wide) .drop-tile-file{height:96px}
+.drop-card:not(.wide) .drop-tile-text{-webkit-line-clamp:4}
+.drop-tile-file{display:grid;place-items:center;color:var(--text-muted)}
+.drop-tile-file .ic{width:32px;height:32px}
+.drop-tile-foot{display:grid;gap:2px;padding:var(--s2) var(--s3) var(--s3);border-top:1px solid var(--border);min-width:0}
+.drop-tile-foot strong{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drop-tile-foot small{color:var(--text-muted);font-size:var(--fs-meta);overflow-wrap:anywhere}
+.drop-tile-foot .drop-warn{color:var(--warning)}
+.drop-tile-wrap{position:relative;display:flex;min-width:0}
+.drop-tile-wrap>.drop-tile{flex:1;width:100%}
+.drop-tile-open{position:absolute;top:var(--s2);right:var(--s2);z-index:1;background:var(--surface);border:1px solid var(--border-strong)}
+.drop-tile-check{position:absolute;right:var(--s3);bottom:var(--s3);display:none;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--brand);color:var(--on-brand)}
+.drop-tile-check .ic{width:14px;height:14px}
+.drop-tile[aria-pressed=true] .drop-tile-check{display:grid}
+.drop-decide{display:grid;gap:var(--s3);margin-top:auto}
+.drop-proposal{display:grid;gap:4px;padding-top:var(--s3);border-top:1px solid var(--border)}
+.drop-proposal-line{display:flex;align-items:center;flex-wrap:wrap;gap:4px var(--s2)}
+.drop-proposal-line .eyebrow{color:var(--text-muted);font-size:var(--fs-meta)}
+.drop-proposal-line .drop-target{flex:1;min-width:0;font-weight:600}
+.drop-proposal-line .drop-target .mono{font-size:var(--fs-meta);margin-right:4px}
+.drop-sure{display:inline-flex;align-items:center;gap:var(--s2);color:var(--text-muted);font-size:var(--fs-meta);white-space:nowrap}
+.drop-sure .progress{width:56px}
+.drop-why{margin:0;color:var(--text-muted);font-size:var(--fs-meta)}
+.drop-actions{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.drop-actions .btn{max-width:100%}
+.drop-actions .btn>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drop-state{margin:0;color:var(--text-muted);font-size:var(--fs-meta)}
+.inbox-strip{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s1) var(--s3);padding:var(--s2) var(--s4);border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+.inbox-strip>.ic{color:var(--success);width:16px;height:16px}
+.inbox-strip strong{font-weight:600}
+.inbox-strip .inbox-strip-end{margin-left:auto;min-height:24px;display:inline-flex;align-items:center}
+.inbox-tools{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s3)}
+.inbox-tools .inbox-search{margin-left:auto;width:min(240px,100%)}
+@media(max-width:720px){.inbox-tools .inbox-search{margin-left:0;width:100%}.inbox-tools .segmented{width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.inbox-tools .segmented .btn{flex:1;justify-content:center;padding-inline:var(--s2);gap:var(--s1);white-space:nowrap}.inbox-strip strong{flex:1 1 calc(100% - 32px)}.inbox-strip .inbox-strip-end{margin-left:auto}}
+.inbox-drop-hint{margin:0;color:var(--text-muted);font-size:var(--fs-meta)}
+/* The whole page takes files: while files are dragged over it a dashed frame says so. */
+.inbox-page:has(.bulk-bar){padding-bottom:calc(var(--touch) + var(--s9))}
+.inbox-page[data-dragging=true]{outline:2px dashed var(--brand);outline-offset:-8px;border-radius:var(--radius-card)}
+/* On a phone the bar of picked items sits above the bottom tab bar and never covers a card's last buttons. */
+.inbox-page .bulk-bar .bar-narrow{display:none}
+@media(max-width:720px){.inbox-page .bulk-bar{bottom:calc(var(--touch) + var(--s6) + env(safe-area-inset-bottom));flex-wrap:nowrap;gap:var(--s2)}.inbox-page .bulk-bar .bulk-actions{flex-wrap:nowrap;min-width:0}.inbox-page .bulk-bar .bar-wide{display:none}.inbox-page .bulk-bar .bar-narrow{display:block}.inbox-page .bulk-bar .bulk-actions>.btn{white-space:nowrap}.inbox-page:has(.bulk-bar) .drop-wall{padding-bottom:var(--s9)}}
+/* One item opened: the picture big, then Time, Place, Camera, From, File in one row of facts. */
+.item-facts{display:grid;gap:var(--s2);margin:0;padding-bottom:var(--s3);border-bottom:1px solid var(--border)}
+.item-facts>div{display:grid;grid-template-columns:96px minmax(0,1fr);gap:var(--s3);align-items:baseline;min-width:0}
+.item-facts dt{color:var(--text-muted);font-size:var(--fs-meta)}
+.item-facts dd{margin:0;overflow-wrap:break-word}
+dialog.item-dialog{width:min(720px,calc(100% - 32px))}
+.item-dialog .drop-decide{margin-top:0}
+.item-view{display:block;max-width:100%;max-height:60vh;margin:0 auto;border-radius:var(--radius);object-fit:contain;background:var(--surface-3)}
+.item-words{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
+/* Settings > Inbox: one row per source; its level choice and switch stay greyed until it unlocks. */
+.source-rows{display:grid;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
+.source-row{display:grid;grid-template-columns:24px minmax(0,1fr) auto auto;gap:var(--s2) var(--s3);align-items:center;padding:var(--s4)}
+.source-row+.source-row{border-top:1px solid var(--border)}
+.source-row>.ic{align-self:start;margin-top:2px;color:var(--text-muted)}
+.source-row .source-name{display:grid;gap:2px;min-width:0}
+.source-row .source-name small{color:var(--text-muted);font-size:var(--fs-meta)}
+.source-row .source-level{display:inline-flex;align-items:center;gap:var(--s2);color:var(--text-muted);font-size:var(--fs-meta)}
+.source-row .source-switch{display:inline-flex;align-items:center;gap:var(--s2);color:var(--text-muted);font-size:var(--fs-meta)}
+.source-row .source-more{grid-column:2/-1;display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2) var(--s3);color:var(--text-muted);font-size:var(--fs-meta)}
+.source-row .source-more .ic{width:14px;height:14px}
+.source-row .source-more .progress{width:56px}
+@media(max-width:720px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}}

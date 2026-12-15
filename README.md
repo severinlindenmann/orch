@@ -84,7 +84,9 @@ This installs [uv](https://docs.astral.sh/uv/) if you do not have it, then the `
 installs tmux when it is missing (a helper's live terminal runs in it): with Homebrew, apt or dnf, else it stops and
 says in one line how to get it (on Linux, installing tmux may ask for your password once). If it asks you to add a
 line to your shell file, do that and open a new terminal. On Windows, if typing `orch` would start another copy or none, it
-prints the first steps with the full path of the orch it installed instead. No admin rights and no git are needed (Windows too).
+prints the first steps with the full path of the orch it installed instead. If a company rule blocks `orch.exe`, the
+installer finds that itself and makes plain `orch` start the same orch through its own Python (an `orch.cmd` in your
+own user folder). No admin rights and no git are needed (Windows too).
 
 These lines install the released version, from the `main` branch: use them for a new setup. GitHub opens this
 repository on `develop`, where the next version is built and not yet released. To try that one instead, set
