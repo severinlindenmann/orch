@@ -1022,6 +1022,46 @@ async fn old_browser_links_stop_by_themselves_after_the_grace_time() {
     assert_eq!(old_ws(&t, &id, &tok).await.0, 401);
 }
 
+/// The stored list of a device, as feed and fan-out read it.
+fn stored_ws(t: &T, id: &str) -> Vec<String> {
+    let c = t.app.db.lock().unwrap();
+    let s: String = c
+        .query_row("SELECT workspaces FROM phones WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    serde_json::from_str(&s).unwrap()
+}
+
+#[tokio::test]
+async fn a_relay_start_brings_an_old_browser_links_stored_list_in_line_with_the_switch() {
+    // ORCH-4262: after an update the stored list was still the admin's full list until the first switch change.
+    let t = start().await;
+    let (a, b) = (t.add_ws("Alpha").await, t.add_ws("Beta").await);
+    let (id, _tok) = old_link(&t, &[&a, &b]);
+    // Alpha's switch is on in the database, Beta's is off; nothing has run sync yet
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE workspaces SET web_app=1 WHERE id=?1", [&a.id])
+        .unwrap();
+    assert_eq!(stored_ws(&t, &id).len(), 2);
+    let version = || orch_relay::store::version(&t.app.db.lock().unwrap());
+    let v0 = version();
+    // the relay starts again on the same data folder: the list is cut and the workspaces are told (version bump)
+    let again = orch_relay::state::App::new(t.app.cfg.clone(), [7u8; 32], t.push.clone()).unwrap();
+    drop(again);
+    assert_eq!(stored_ws(&t, &id), vec![a.id.clone()]);
+    let v1 = version();
+    assert!(v1 > v0);
+    // a start with nothing to change leaves it as it is and tells nobody
+    let again = orch_relay::state::App::new(t.app.cfg.clone(), [7u8; 32], t.push.clone()).unwrap();
+    drop(again);
+    assert_eq!(stored_ws(&t, &id), vec![a.id.clone()]);
+    assert_eq!(version(), v1);
+}
+
 #[tokio::test]
 async fn an_unused_browser_invitation_can_no_longer_be_paired() {
     let t = start().await;
