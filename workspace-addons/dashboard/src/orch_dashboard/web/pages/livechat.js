@@ -689,7 +689,7 @@ function liveChatSrc(id) {
 function liveChatFill(box) {
   // ORCH-4227: a space's lead helper has a hidden ticket the state does not list; the Space page hands it in
   const id = box.dataset.liveChat, t = (typeof ticketOf === 'function' ? ticketOf(id) : null)
-    || (typeof window === 'object' && typeof window.liveExtraTicket === 'function' ? window.liveExtraTicket(id) : null) || {id};
+    || (typeof window === 'object' && typeof window.liveExtraTicket === 'function' ? window.liveExtraTicket(id) : null);
   const st = typeof state === 'object' && state ? state : {};
   if (typeof fetch === 'function') liveTalkLoad(id, box);
   const talk = liveTalk.get(id)?.data || null;
@@ -700,7 +700,7 @@ function liveChatFill(box) {
     else if (s?.note?.kind === 'unqueued') queued.delete(livePrSame(s.note.url));
   }
   liveQueued.set(id, queued);
-  const base = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[id] || t.run, liveChatSent.get(id)), talk, liveChatServices(t));
+  const base = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[id] || t?.run, liveChatSent.get(id)), talk, liveChatServices(t));
   // ORCH-3272: a stopped helper's chat adds the "!" commands run here and the line where the helper stopped; what the
   // helper suggested before it stopped is greyed (no helper to type into)
   // (the commands stay in the chat after the helper goes on again)

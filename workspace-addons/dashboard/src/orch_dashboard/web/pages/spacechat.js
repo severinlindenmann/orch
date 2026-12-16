@@ -37,7 +37,7 @@ function scLead(d) { return d?.lead?.state || {id:null, running:false}; }
 // Every session of the space for the picker: the lead, then a helper per ticket with a run, then the open tickets
 // that have none yet (a click starts one there).
 function scSessions(d) {
-  const lead = scLead(d), out = [{s:'lead', tid:lead.id, name:'Lead helper', meta:'The space · ' + (lead.running ? 'Working' : lead.id ? 'Stopped' : 'Not started'), state:lead.running ? 'working' : 'off', group:''}];
+  const lead = scLead(d), out = [{s:'lead', tid:lead.id, name:'Lead helper', meta:'The space · ' + (lead.running ? 'Working' : lead.id ? 'Stopped' : 'Not started'), state:lead.running ? 'working' : lead.id ? 'stopped' : 'off', group:''}];
   const rows = scArr(d?.tickets).map(x => ticketOf(x.id) || x).filter(Boolean);
   const runs = typeof state === 'object' && state ? state.runs || {} : {};
   for (const t of rows) {
@@ -89,16 +89,17 @@ function mountSpaceChat(main) {
 }
 function scSig(d, L) {
   const n = scShown(L);
-  return [n, L.one, L.sizes.join(','), ...L.panes.slice(0, n).map(p => { const x = scSessOf(d, p.s); return [p.s, p.v, x?.tid || '', x?.state || '', x?.meta || ''].join(':'); }),
-    scSessions(d).map(x => x.s + x.state + x.meta).join('|')].join('/');
+  return [n, L.one, L.sizes.join(','), ...L.panes.slice(0, n).map(p => { const x = scSessOf(d, p.s); return [p.s, p.v, x?.tid || '', x?.state || ''].join(':'); }),
+    scSessions(d).map(x => x.s + x.state).join('|')].join('/');
 }
 function scDraw(host, d) {
   const sid = d.id, L = scRead(sid), n = scShown(L), sig = scSig(d, L);
   if (host.dataset.sig !== sig) {
     host.dataset.sig = sig;
     const panes = L.panes.slice(0, n).map((p, i) => scPane(d, p, i, n));
+    // the hidden slots take the average share, so a pane added later gets an even part
     const split = window.UI.paneSplit({panes, sizes:L.sizes.slice(0, n), label:'Helpers of this space',
-      onResize:z => { const M = scRead(sid); z.forEach((v, i) => { M.sizes[i] = v; }); scWrite(sid, M); host.dataset.sig = scSig(d, M); },
+      onResize:z => { const M = scRead(sid), avg = z.reduce((a, v) => a + v, 0) / (z.length || 1); M.sizes = M.sizes.map((v, i) => i < z.length ? z[i] : avg); scWrite(sid, M); host.dataset.sig = scSig(d, M); },
       onMove:n > 1 ? (from, to) => { const M = scRead(sid), [p] = M.panes.splice(from, 1); M.panes.splice(to, 0, p); scWrite(sid, M); scRedraw(sid); } : null});
     const open = [...host.querySelectorAll('.pane-pick[open]')].map(x => x.dataset.key);  // a picker the person opened stays open
     host.replaceChildren(split.el);
