@@ -1354,10 +1354,9 @@ async fn handle(st: State, name: String, rest: String, mut req: Request) -> Resp
         return r;
     }
     if cross_origin_cookie_write(&st, &req) {
-        // no cookie (nor a browser-cached sign-in) reaches the app or orch's private-app check: the write goes on
-        // signed out
+        // no cookie reaches the app or orch's private-app check: the write goes on signed out (an app's own key
+        // in Authorization stays: its script sends it, the frame cannot know it)
         req.headers_mut().remove(header::COOKIE);
-        req.headers_mut().remove(header::AUTHORIZATION);
     }
     let origin_null = req
         .headers()

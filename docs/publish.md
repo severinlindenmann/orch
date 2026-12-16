@@ -264,7 +264,8 @@ less separate than a domain of its own: the frame shares the browser process wit
 that domain carry the domain's same-site cookies, and a page in it can set cookies for the whole domain. It still
 cannot read the file page, its key, its cookies or its storage (another origin). Writes from the frame
 reach apps signed out (ORCH-4214): once a frame address is set, a POST, PUT, PATCH or DELETE to `/a/<name>/` loses its
-cookies unless it comes from the address it was sent to (public or private-network) (or from a client that sends no
+cookies unless it comes from the address it was sent to (public or private-network; on the private network
+open apps by their private address, not by an IP address or another name) (or from a client that sends no
 browser headers), so a private app answers 401 and a public app sees no cookie. This also covers a page that hides
 its origin. An app on `/a/<name>/` whose own sandboxed page sends a cookie with its writes (only a SameSite=None one reaches it
 from there) loses that cookie too:
