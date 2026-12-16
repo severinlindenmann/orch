@@ -227,17 +227,19 @@ const SC_EVENT = {asked:'Asks you', finished:'Done'};
 scHooks.liveReportRow = (r, tid) => {
   const c = scUi.cards.get(r.report?.id) || {id:r.report?.id, event:r.report?.event, text:r.text, ticket:ticketOf(r.report?.ticket) || null, question:null};
   const t = c.ticket, q = c.question, open = !!q && !q.answered, stamp = typeof time === 'function' ? time(r.at) : '';
-  const chip = open ? h('span', {className:'chip warn'}, SC_EVENT.asked) : t?.status === 'review' ? h('span', {className:'chip'}, 'In Review') : t?.status === 'done' ? h('span', {className:'chip ok'}, 'Done') : null;
+  const chip = open ? h('span', {className:'chip warning'}, SC_EVENT.asked) : t?.status === 'review' ? h('span', {className:'chip'}, 'In Review') : t?.status === 'done' ? h('span', {className:'chip success'}, 'Done') : null;
   const choose = open ? scArr(q.options).map(o => h('button', {type:'button', className:'btn sm ' + (o === q.recommended ? 'primary' : 'outline'),
     'data-sc-act':'answer', 'data-sc-ticket':t.id, 'data-sc-q':q.id, 'data-answer':o, 'data-space':c.space || ''}, o)) : [];
   return h('div', {className:'live-chat-msg', 'data-w':'h', 'data-key':'report-' + c.id},
-    h('span', {className:'meta'}, 'Helper reports back' + (stamp ? ' · ' + stamp : '')),
+    h('span', {className:'meta'}, 'Helper' + (t?.key ? ' on ' + t.key : '') + ' reports back' + (stamp ? ' · ' + stamp : '')),
     h('article', {className:'report-card', 'data-asks':open ? '' : null, 'data-key':'report-card-' + c.id},
       h('div', {className:'report-card-h'}, t?.key ? h('span', {className:'key'}, t.key) : null, h('strong', {}, t ? clean(t.title) : ''), chip),
-      h('p', {}, q ? clean(q.text) : c.text),
+      scSame(q ? q.text : c.text, t?.title) ? null : h('p', {className:'report-card-q'}, q ? clean(q.text) : c.text),
       q && q.answered ? h('p', {className:'meta'}, 'Answered: ' + String(q.answer)) : null,
       h('div', {className:'row'}, ...choose, h('span', {className:'grow'}), t ? h('a', {className:'btn ghost sm', href:href(t.id)}, 'Open') : null)));
 };
+// the question says nothing more than the title above it: it is left out (the card does not say it twice)
+const scSame = (a, b) => { const k = v => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); return !!k(a) && k(a) === k(b); };
 async function scAnswer(b) {
   const tid = b.dataset.scTicket, qid = b.dataset.scQ, q = scArr(ticketOf(tid)?.questions).find(x => x.id === qid);
   if (!q) { window.orch.toast('This question is no longer open. Open the ticket to see it.', 'error'); return; }
