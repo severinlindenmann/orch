@@ -428,6 +428,21 @@ impl Config {
                 .as_deref()
                 .is_some_and(|u| site_of(&url_host(u)) == site)
     }
+    /// The start warning for a frame address on the same site as a name this server answers on (ORCH-4214), else
+    /// None. Writes with cookies from the frame are refused (apps.rs), but shared HTML there can still set cookies
+    /// for the whole domain; only a separate domain stops that.
+    pub fn frame_same_site_warning(&self) -> Option<String> {
+        if !self.frame_shares_domain() {
+            return None;
+        }
+        let f = self.frame_host()?;
+        Some(format!(
+            "ORCH_PUBLISH_FRAME_URL: '{f}' is on the same domain as this server ({}). Shared pages in the preview \
+             frame can set cookies for that whole domain (every service on it). Writes to apps from the frame are \
+             refused. Safer: give the frame a domain of its own (https://view.other-domain.net).",
+            site_of(&f)
+        ))
+    }
     /// Origin of the public URL (`https://publish.example.com`, no path, no default port).
     pub fn public_origin(&self) -> String {
         origin_of(&self.public_url)

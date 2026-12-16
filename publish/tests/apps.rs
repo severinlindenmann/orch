@@ -1238,6 +1238,119 @@ async fn apps_private_proxy_strips_the_cap_before_forwarding() {
     assert_eq!(bad.status, 401);
 }
 
+/// ORCH-4214: a shared page in the frame address (`publish-view.<domain>`) is the same site as the public
+/// address, so the browser sends the private app's SameSite=Lax cookie with its writes. A write with the
+/// cookie is let through only from the public address itself (or from a client that names no origin).
+#[tokio::test]
+async fn apps_private_cookie_writes_only_from_the_public_address() {
+    let t = setup();
+    let ws = t.workspace("A", all_rights()).await;
+    let toml = py_toml("priv", "");
+    let r = deploy(
+        &t,
+        &ws,
+        "priv",
+        &[("app.toml", &toml), ("main.py", PATH_APP)],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let tok = r.json()["view_token"].as_str().unwrap().to_string();
+    let red = call(
+        &t.public,
+        "GET",
+        &format!("/a/priv/?token={tok}"),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(red.status, 302);
+    let set = red.headers["set-cookie"].to_str().unwrap().to_string();
+    let c = set.split(';').next().unwrap().to_string();
+    let frame = [
+        ("cookie", c.as_str()),
+        ("origin", "https://publish-view.test"),
+        ("sec-fetch-site", "same-site"),
+    ];
+    for m in ["POST", "PUT", "DELETE", "PATCH"] {
+        let r = call(&t.public, m, "/a/priv/x", &frame, b"a=1".to_vec()).await;
+        assert_eq!(r.status, 403, "{m}");
+    }
+    for (hdr, val, ok) in [
+        ("origin", "https://publish-view.test", false),
+        ("origin", "null", false),
+        ("sec-fetch-site", "same-site", false),
+        ("sec-fetch-site", "cross-site", false),
+        ("origin", "https://publish.test", true),
+        ("sec-fetch-site", "same-origin", true),
+    ] {
+        let r = call(
+            &t.public,
+            "POST",
+            "/a/priv/x",
+            &[("cookie", &c), (hdr, val)],
+            vec![],
+        )
+        .await;
+        assert_eq!(r.status == 403, !ok, "{hdr}: {val}");
+    }
+    // reading is unchanged: a GET with the cookie still moves to the app's secret address
+    let g = call(&t.public, "GET", "/a/priv/x", &frame, vec![]).await;
+    assert_eq!(g.status, 302);
+    // without a cookie it stays the plain private page
+    let n = call(
+        &t.public,
+        "POST",
+        "/a/priv/x",
+        &[("origin", "https://publish.test")],
+        vec![],
+    )
+    .await;
+    assert_eq!(n.status, 401);
+}
+
+/// ORCH-4214: with a frame address set, a write with cookies from it never reaches an app on the public
+/// address (orch's private-app cookie or the app's own cookies), public apps included; without cookies or
+/// from other origins nothing changes.
+#[tokio::test]
+async fn apps_refuse_cookie_writes_from_the_frame_address() {
+    let t = setup_with(|c| c.frame_url = Some("https://publish-view.test".into()));
+    let ws = t.workspace("A", all_rights()).await;
+    let toml = py_toml("echo", "public = true");
+    let r = deploy(
+        &t,
+        &ws,
+        "echo",
+        &[("app.toml", &toml), ("main.py", ECHO_APP)],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let frame = "https://publish-view.test";
+    let r = call(
+        &t.public,
+        "POST",
+        "/a/echo/x",
+        &[
+            ("origin", frame),
+            ("cookie", "session=1"),
+            ("sec-fetch-site", "same-site"),
+        ],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 403);
+    // reading from the frame, or a write without cookies, is unchanged
+    for (m, hdrs) in [
+        ("GET", vec![("origin", frame), ("cookie", "session=1")]),
+        ("POST", vec![("origin", frame)]),
+        ("POST", vec![("origin", "null"), ("cookie", "session=1")]),
+    ] {
+        let r = call(&t.public, m, "/a/echo/x", &hdrs, vec![]).await;
+        assert_ne!(r.status, 403, "{m} {hdrs:?}");
+    }
+}
+
 const COOKIE_APP: &str = r#"import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 class H(BaseHTTPRequestHandler):

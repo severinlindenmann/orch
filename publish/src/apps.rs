@@ -1337,6 +1337,15 @@ async fn handle(st: State, name: String, rest: String, req: Request) -> Response
     if let Some(r) = moved_to_own_host(&st, &name, &req) {
         return r;
     }
+    if from_frame_with_cookie(&st, &req) {
+        return crate::web::notice(
+            403,
+            "lock",
+            "Not allowed here",
+            "A shared page cannot send data to an app.",
+            false,
+        );
+    }
     let origin_null = req
         .headers()
         .get(header::ORIGIN)
@@ -1601,6 +1610,18 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
                     );
                     return (StatusCode::FOUND, [(header::LOCATION, loc)]).into_response();
                 }
+                // the cookie is SameSite=Lax, and a frame address on a sibling name (`publish-view.<domain>`)
+                // is the same site: a write with it comes only from this address itself (ORCH-4214)
+                let origin = crate::config::origin_of(listener_url(&st, &req));
+                if !same_origin_write(&req, &origin) {
+                    return crate::web::notice(
+                        403,
+                        "lock",
+                        "This app is private",
+                        "Open the app from its own link.",
+                        false,
+                    );
+                }
             }
             _ => return private_page(),
         }
@@ -1702,6 +1723,23 @@ fn same_origin_write(req: &Request, origin: &str) -> bool {
     }
     h.get("sec-fetch-site")
         .is_none_or(|v| v.as_bytes() == b"same-origin" || v.as_bytes() == b"none")
+}
+
+/// A write (anything but GET/HEAD/OPTIONS) with cookies from the preview frame's own address (ORCH-4214).
+/// The frame runs shared HTML; on a sibling name of the public address it is the same site, so the browser
+/// would send an app's SameSite=Lax cookies (orch's or the app's own) along. Such a write never reaches an app.
+fn from_frame_with_cookie(st: &State, req: &Request) -> bool {
+    use axum::http::Method;
+    let Some(frame) = st.cfg.frame_url.as_deref() else {
+        return false;
+    };
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+        return false;
+    }
+    let h = req.headers();
+    h.contains_key(header::COOKIE)
+        && h.get(header::ORIGIN)
+            .is_some_and(|o| o.as_bytes().eq_ignore_ascii_case(frame.as_bytes()))
 }
 
 /// `%XX` decoded; None for a broken escape or bytes that are not UTF-8.
