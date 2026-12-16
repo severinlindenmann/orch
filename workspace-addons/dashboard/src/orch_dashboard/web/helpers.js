@@ -1149,7 +1149,8 @@
   }
   /* ORCH-1081 (owner picked draft C): the Tickets calendar. Weeks as rows (Mon-Fri plus one Weekend cell), late
      tickets leave their day for one Late list, a day with 5 or more tickets shows 3 and "+N more". Days are local
-     "YYYY-MM-DD" strings: a due "2026-11-20T18:30" is local wall time and lands on the 20th. Only `due` counts. */
+     "YYYY-MM-DD" strings: a due "2026-11-20T18:30" is local wall time and lands on the 20th. `due` counts, and a
+     Waiting ticket without one sits on the day it waits until (never late: it has no due date). */
   const CAL_DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const CAL_DOW_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   const CAL_MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -1160,6 +1161,15 @@
   const calOkDay = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && dueKey(calDate(v)) === v ? v : '';
   const calDayOf = due => { const m = /^(\d{4}-\d{2}-\d{2})(?:T([01]\d|2[0-3]):[0-5]\d)?$/.exec(String(due || '')); return m && calOkDay(m[1]) ? m[1] : ''; };  // a broken time (T99:99) is not on the calendar
   const calTime = due => { const m = /T((?:[01]\d|2[0-3]):[0-5]\d)$/.exec(String(due || '')); return m ? m[1] : ''; };
+  /* ORCH-4346: where a ticket sits on the calendar: its due date, else the time a Waiting ticket waits until (its
+     wake time, as local "YYYY-MM-DDTHH:MM"). `status` is the status as shown. '' = not on the calendar. */
+  const calWake = (t, status) => {
+    const w = (t && t.waiting_on) || {};
+    if ((status || (t && t.status)) !== 'waiting' || w.kind !== 'time' || !w.until) return '';
+    const at = new Date(w.until);
+    return Number.isFinite(at.getTime()) ? dueKey(at) + 'T' + String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0') : '';
+  };
+  const calAt = (t, status) => calDayOf(t && t.due) ? t.due : calWake(t, status);
   const calNum = s => calDate(s).getDate();
   const calDayShort = s => CAL_DOW[calDow(s)] + ' ' + calNum(s) + ' ' + DUE_MONTHS[calDate(s).getMonth()];
   const calDayLong = s => CAL_DOW_LONG[calDow(s)] + ' ' + calNum(s) + ' ' + CAL_MONTHS_LONG[calDate(s).getMonth()];
@@ -1183,10 +1193,11 @@
     const now = o.now || new Date(), today = dueKey(now), thisMon = calMonday(today), mode = o.mode === 'week' ? 'week' : 'month';
     const day = calOkDay(o.day) || today, statusOf = o.statusOf || (t => t.status);
     const late = t => dueLate(t.due, statusOf(t), now), done = t => statusOf(t) === 'done';
-    const order = (a, b) => done(a) - done(b) || (calTime(a.due) || '99').localeCompare(calTime(b.due) || '99') ||
+    const at = t => calAt(t, statusOf(t));
+    const order = (a, b) => done(a) - done(b) || (calTime(at(a)) || '99').localeCompare(calTime(at(b)) || '99') ||
       String(a.key || a.id || '').localeCompare(String(b.key || b.id || ''), 'en', {numeric:true});
-    const dated = arr(items).filter(t => calDayOf(t.due)), byDay = new Map();
-    for (const t of dated) { const d = calDayOf(t.due); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(t); }
+    const dated = arr(items).filter(t => calDayOf(at(t))), byDay = new Map();
+    for (const t of dated) { const d = calDayOf(at(t)); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(t); }
     const name = mon => mon === thisMon ? 'This week' : mon === calAdd(thisMon, 7) ? 'Next week' : mon === calAdd(thisMon, -7) ? 'Last week' : calRange(mon);
     const when = mon => mon < thisMon ? 'past' : mon === thisMon ? 'now' : mon === calAdd(thisMon, 7) ? 'next' : 'later';
     const weeks = (mode === 'week' ? [calMonday(day)] : calMonthWeeks(day)).map(mon => {
@@ -1199,7 +1210,7 @@
     const lateList = dated.filter(late).sort((a, b) => String(a.due).localeCompare(String(b.due)) || order(a, b));
     return {mode, day, today, title:calTitle(mode, day), weeks, late:lateList, noDue:arr(items).length - dated.length};
   }
-  const calendar = {plan:calendarPlan, cut:calCut, step:calStep, title:calTitle, dayOf:calDayOf, time:calTime, okDay:calOkDay, monday:calMonday, add:calAdd,
+  const calendar = {plan:calendarPlan, at:calAt, wake:calWake, cut:calCut, step:calStep, title:calTitle, dayOf:calDayOf, time:calTime, okDay:calOkDay, monday:calMonday, add:calAdd,
     dow:calDow, num:calNum, dayShort:calDayShort, dayLong:calDayLong, range:calRange, DOW:CAL_DOW};
   // ORCH-517: a poll that held a recent revision gets only what changed (state_delta.py). Returns the new state,
   // or null when the delta does not fit the state held (the caller then fetches the whole state). Unchanged
