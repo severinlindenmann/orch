@@ -27,7 +27,9 @@ module.exports = {
     const tid = (/^#ticket\/([^/?]+)/.exec(hash) || [])[1];
     await open('#review?card=' + encodeURIComponent('core:review:' + tid));
     await page.getByText('Review walk: choose the song').first().waitFor();
-    await page.getByText(/Everything you asked for is done and tested\.|The helper says this is ready for your check\./).first().waitFor();  // R6 A (ORCH-2316)
+    await page.getByRole('button', { name: 'Close it' }).waitFor();
+    // ORCH-4241: no generic "ready for your check" line any more; the parts (or "Everything you asked for ...") say it
+    must(!(await page.getByText('The helper says this is ready for your check.').count()), 'the card still shows the generic line');
     await act('review.answer', () => page.getByRole('button', { name: 'Close it' }).click());
     await open(hash);
     must(/Done/.test(await page.locator('main').innerText()), 'the ticket is not Done after "Close it" and a reload');
