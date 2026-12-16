@@ -316,8 +316,8 @@ def test_same_file_name_at_once_gets_two_files(proj, run):
             spaces.todo(
                 proj, sp["id"], "human:tester", text=f"T{n}", files=[str(proj / f"dir{n}" / "visa.txt")]
             )
-        except Refused as e:
-            errors.append(str(e))
+        except Exception as e:  # any error, not only a refusal: a thread's crash would only be a warning
+            errors.append(repr(e))
 
     threads = [threading.Thread(target=add, args=(n,)) for n in range(4)]
     for th in threads:
@@ -423,3 +423,22 @@ def test_a_linked_files_folder_is_refused(proj, run, tmp_path_factory):
     (proj / "visa.txt").write_text("x", encoding="utf-8")
     assert "is a link" in refused(run, "space", "todo", sp["id"], "X", "--file", "visa.txt")
     assert not list(outside.iterdir())
+
+
+def test_files_folder_made_by_another_writer_at_the_same_moment(proj, run, monkeypatch):
+    """Two to-dos with files at once: both see no files folder, one makes it first; the other goes on
+    (it raised FileExistsError and lost its to-do on Windows)."""
+    sp = new_space(run)
+    (proj / "a.txt").write_text("a", encoding="utf-8")
+    real_mkdir = Path.mkdir
+
+    def raced(self, *a, **k):
+        real_mkdir(self, *a, **k)  # the other writer made it a moment before
+        if self.name == "files":
+            raise FileExistsError(17, "File exists", str(self))
+
+    monkeypatch.setattr(Path, "mkdir", raced)
+    spaces.todo(proj, sp["id"], "human:tester", text="T", files=[str(proj / "a.txt")])
+    monkeypatch.undo()
+    doc = space_file(proj, sp["id"])
+    assert [d["files"] for d in doc["todos"]] == [["a.txt"]]
