@@ -81,6 +81,7 @@
   }
   /* The font size that lets a screen of `cols` columns fit its box while watching (ORCH-1758): `fitCols` columns
      fit at font size `cur`; never larger than the page's font `base`, never under `min`, in half pixels. */
+  const LATE_MS = 6000;  // ms the grey loading lines may stay before a word replaces them (ORCH-4294)
   const MIN_FONT = 11;
   function fitFont(f) {
     const base = +f.base || 13, min = Math.min(base, +f.min || MIN_FONT), cur = +f.cur || base;
@@ -144,6 +145,9 @@
     taken: 'Another page is typing here',
     loading: 'Connecting to the helper’s screen…',
     error: 'The screen stopped updating. orch keeps trying; the helper keeps working.',
+    errorNone: 'The helper’s screen could not be opened. orch tries again; the chat view shows what the helper does.',
+    late: 'Still waiting for the helper’s screen. The chat view shows what the helper does.',
+    held: 'Too many screens are open in this browser. Close one and this one opens by itself.',
     ended: 'The helper’s screen has closed.',
     none: 'No helper screen right now.',
     endedPlain: 'This terminal has closed.',
@@ -227,6 +231,7 @@
     let out = '', timer = null, chain = Promise.resolve(), gen = 0, sizeTimer = null, sent = '', lastFocus = null;
     let xt = null, fit = null, tried = false, cols = 80, rows = 24, watcher = null, baseFont = 13;
     let fresh = false, sizeNo = false, baseCell = null;  // fresh: the first screen after a hello sizes the window; sizeNo: refused (403)
+    let late = false, lateTimer = null;  // late: the first screen took more than LATE_MS (the grey lines give way to a word)
     let noGL = false, unsheet = null;  // noGL: draw with the normal renderer (WebGL failed or its context was lost)
     const mouse = new Set();  // mouse modes the program asked for (ORCH-3594): kept here, never given to xterm
     let mouseOff = 0, wheelAcc = 0;  // mouseOff: our own "mouse off" lines still on their way to xterm
@@ -341,9 +346,14 @@
       root.dataset.typing = typing ? 'on' : 'off';
       root.dataset.state = live ? 'live' : state;
       screen.hidden = !(live || ((state === 'error' || state === 'loading') && xt));  // the last screen stays while it reconnects
-      loading.hidden = live || state !== 'loading' || !!xt;
-      note.hidden = live || state === 'loading' || state === 'error';
-      const said = o.plain && WORDS[state + 'Plain'] ? WORDS[state + 'Plain'] : WORDS[state] || WORDS.none;
+      /* ORCH-4294: never grey lines or an empty box for good: waiting too long and a refused screen say so in words */
+      const waiting = state === 'loading' && !xt;
+      if (waiting && !late && !lateTimer) lateTimer = setTimeout(() => { lateTimer = null; late = true; words(); }, LATE_MS);
+      if (!waiting) { clearTimeout(lateTimer); lateTimer = null; late = false; }
+      loading.hidden = live || state !== 'loading' || !!xt || late;
+      note.hidden = live || (state === 'loading' && !late) || (state === 'error' && !!xt);
+      const key = waiting && late ? 'late' : state === 'error' && !xt ? 'errorNone' : state;
+      const said = o.plain && WORDS[key + 'Plain'] ? WORDS[key + 'Plain'] : WORDS[key] || WORDS.none;
       note.textContent = note.hidden ? '' : said;
       if (bar) bar.hidden = !note.hidden;
       if (go) go.hidden = note.hidden;
@@ -632,6 +642,7 @@
       },
       dispose() {
         setTyping(false);
+        clearTimeout(lateTimer); lateTimer = null;
         if (typeof document === 'object' && typeof document.removeEventListener === 'function') document.removeEventListener('pointerdown', outside, true);
         if (watcher) watcher.disconnect();
         if (typeof window === 'object' && typeof window.removeEventListener === 'function') window.removeEventListener('focus', seen);
@@ -640,7 +651,7 @@
       }
     };
   }
-  term.followTop = followTop; term.MIN_FONT = MIN_FONT; term.plainText = plainText; term.cleanSelection = cleanSelection; term.mouseSplit = mouseSplit; term.wheelSeq = wheelSeq; term.fitFont = fitFont; term.domSheet = domSheet;
+  term.followTop = followTop; term.MIN_FONT = MIN_FONT; term.LATE_MS = LATE_MS; term.plainText = plainText; term.cleanSelection = cleanSelection; term.mouseSplit = mouseSplit; term.wheelSeq = wheelSeq; term.fitFont = fitFont; term.domSheet = domSheet;
   term.pasteText = pasteText; term.cleanPaste = cleanPaste; term.lineCount = lineCount; term.bytes = bytes; term.clamp = clamp; term.WORDS = WORDS;
   UI.term = term;
   if (typeof module === 'object' && module.exports) module.exports = term;
