@@ -1052,6 +1052,21 @@ def load_counts(
     return out
 
 
+def load_spaces(root: Path) -> list[dict]:
+    """ORCH-4223: the open spaces as the Tickets page needs them (id, name, icon): its Show menu hides their tickets
+    and each such ticket carries a small chip with the space's name. Finished spaces are left out, so their open
+    tickets show as every other ticket. [] with an older core or no spaces."""
+    try:
+        from orch import spaces
+    except ImportError:
+        return []
+    try:
+        rows = spaces.list_all(root, include_finished=False)
+    except Exception:  # noqa: BLE001 - an unreadable folder: no chips, nothing hidden
+        return []
+    return [{"id": s["id"], "name": s.get("name") or "", "icon": s.get("icon") or ""} for s in rows]
+
+
 def load_places(root: Path) -> dict | None:
     """{held, max}: the helpers holding a place against Settings > Helper > Helpers at once, as the core checks the
     limit (runs_live.places). None with an older core or an unreadable run folder: the page counts as before."""
@@ -2521,6 +2536,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "tickets": ticket_rows_view(tickets) if with_settings else tickets,
         # every ticket's count per status, finished ones too (the live rows above are open and recent only)
         "ticket_counts": counts,
+        "spaces": load_spaces(root),  # ORCH-4223: Show menu and Space chips on the Tickets page
         "skipped": skipped,
         "addons": addons,
         "general": general,  # snapshots carry no phone chat
