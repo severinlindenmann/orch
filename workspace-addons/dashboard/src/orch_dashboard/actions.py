@@ -25,7 +25,7 @@ from . import people, runfiles
 from .data import forget_static, publish_connected, run_orch
 from .look import LOOK_OPS
 from .look import forget as look_forget
-from .mobile import MOBILE_OPS, MOBILE_REQUIRED_ADDONS, MOBILE_STDIN_OPS
+from .mobile import MOBILE_OPS, MOBILE_REQUIRED_ADDONS, MOBILE_STDIN_OPS, OWNER_ONLY_OPS, WEB_APP_OWNER_ONLY
 
 _run = subprocess.run  # tests patch this name, never the global subprocess.run (other threads use that)
 try:
@@ -2538,6 +2538,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise NeedsPerson(TERMINAL_OWNER_ONLY)
     if op in LOCAL_RUN_OPS and REQUEST_PERSON.get():
         raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-3279)
+    if op in OWNER_ONLY_OPS and REQUEST_PERSON.get():
+        raise NeedsPerson(WEB_APP_OWNER_ONLY)
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
     if op == "inbox.drop":
