@@ -25,9 +25,10 @@ Words (docs/wording.md, plan Q4): "Sign in with <relay name>", "People", "authen
 | Method | Path | Request | Response |
 |---|---|---|---|
 | POST | `/v1/signin/flows` | `{state, nonce, code_challenge, code_challenge_method: "S256", return_to}`; `state`, `nonce`: 22–128 of `[A-Za-z0-9_-]`; `code_challenge`: 43 of base64url | `201 {flow: "sf_…", url: "<public origin>/signin/sf_…", expires}` (10 min). `422 invalid` bad field; `409 no_address` origin not allowed (message names the admin page field); `429 rate_limited` |
-| POST | `/v1/signin/exchange` | `{code, code_verifier}` | `200 {ticket: "<JSON text>", sig: "<base64url Ed25519 over the ticket bytes>", key: "<base64url public key>"}`. Any problem (unknown, used, expired, other workspace, wrong verifier): `400 invalid_grant`, and the code is spent |
+| POST | `/v1/signin/exchange` | `{code, code_verifier}` | `200 {ticket: "<JSON text>", sig: "<base64url Ed25519 over the ticket bytes>", key: "<base64url public key>", handover: "sh_…"}` (`handover`, additive, ORCH-4249: an opaque id of this sign-in for `places`; the workspace keeps it with the relay session and never shows it). Any problem (unknown, used, expired, other workspace, wrong verifier): `400 invalid_grant`, and the code is spent |
 | GET | `/v1/signin/key` | – | `{alg: "ed25519", public_key}` |
 | POST | `/v1/signin/check` | `{people: ["rp_…", …]}` (1–50) | `200 {people: {"rp_…": {name, right, gen} \| null}}` (`null`: removed, or no right on this workspace). The workspace ends a relay session whose ticket `gen` is lower than the answer's `gen` (after a Reset the person is signed out everywhere) |
+| POST | `/v1/signin/places` | `{handover: "sh_…"}` | `200 {items: [{id, name, icon, color, current, dashboard_url, online, last_seen, web_app}]}` (ORCH-4249): every workspace the person of that sign-in has a right on, sorted by name; `current: true` for the asking workspace; `dashboard_url` null when the admin set none; `online` = heard from in the last minutes. Never pins, local ports or rights of others. `403 handover_ended` when the hand-over is unknown, made for another workspace, older than 30 days, or its person was removed, reset (higher `gen`) or lost the right on the asking workspace: the workspace then drops its copy of the list. Ask at sign-in and with the 10-minute check, not per page view |
 
 Ticket (the signed text, compact JSON, keys in this order):
 `{"v":1,"iss":"<public origin>","aud":"ws_…","sub":"rp_…","name":"Anna","right":"owner"|"member","nonce":"…","iat":<unix>,"exp":<iat+60>,"amr":["pwd","otp"],"gen":<n>}`
@@ -39,6 +40,10 @@ there is no new key file. The workspace pins the key on its first exchange (next
 a ticket signed by another key; connecting the relay again (`orch relay connect …`) clears the pin.
 
 ## Browser pages (relay public listener)
+
+- `GET /login` (ORCH-4249): `303` to `/app`, the web app, whose home is "Your workspaces" (`GET /app/places`, web
+  session: every workspace the person has a right on, with its dashboard address, `online`, pins, `local_port` and
+  how many things need the person there when the web app may show it).
 
 - `GET /signin/<flow>`: "Sign in to <workspace name>" with the destination host shown, name + password, and one
   button per outside provider. `POST /signin/<flow>/password`, then `POST /signin/<flow>/code` (authenticator code
