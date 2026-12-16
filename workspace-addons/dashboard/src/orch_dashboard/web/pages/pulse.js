@@ -146,6 +146,7 @@ function pulseSay(x) {
     const name = e.who?.name || '', text = String(e.text || '');
     return name && text.startsWith(name + ' ') ? [{b:name}, text.slice(name.length)] : [text];
   };
+  if (!x.fold && pulseCls(x) === 'file' && x.data?.name) return [{b:x.who?.name || 'A helper'}, ' wrote ' + x.data.name];
   if (!x.fold) return one(x);
   const n = x.events.length, last = x.events[n - 1], name = x.who?.name || 'A helper';
   const rest = e => { const p = one(e); return String(p.length > 1 ? p[1] : p[0]).trim(); };
@@ -200,13 +201,15 @@ function pulseTickets(list, needsIds, now = Date.now()) {
 }
 
 // ---- the since-you-left line (C3's headline): what needs you first, then what moved to Done, to Review, then the rest
-function pulseSince(list, from, needsN, now = Date.now()) {
+function pulseSince(list, from, need, now = Date.now()) {
+  const asks = need?.questions || 0, checks = need?.results || 0;
   const away = now - from, mins = Math.round(away / PULSE_MIN);
   const when = !pulseUi.seen ? 'In the last hour' : 'Since you left ' + (mins < 2 ? 'a moment ago' : mins < 60 ? mins + ' min ago' : mins < 24 * 60 ? Math.round(mins / 60) + ' h ago' : 'yesterday');
   const win = list.filter(e => e.t >= from), key = e => e.ticket?.key || e.ticket?.title || 'a ticket';
   const moved = to => [...new Map(win.filter(e => e.kind === 'state' && e.data?.to === to).map(e => [e.ticket?.id, key(e)])).values()];
   const parts = [];
-  if (needsN) parts.push(needsN === 1 ? '1 question waits for you' : needsN + ' questions wait for you');
+  if (asks) parts.push(asks === 1 ? '1 question waits for you' : asks + ' questions wait for you');
+  if (checks) parts.push(checks === 1 ? '1 result is ready to check' : checks + ' results are ready to check');
   const done = moved('done'), review = moved('review');
   const names = l => l.length <= 2 ? l.join(' and ') : l.length + ' tickets';
   if (review.length) parts.push(names(review) + ' moved to Review');
@@ -218,7 +221,7 @@ function pulseSince(list, from, needsN, now = Date.now()) {
   }
   if (!parts.length) return {tone:'done', text:when + ': nothing happened.'};
   const s = parts.length === 1 ? parts[0] : parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1];
-  return {tone:needsN ? 'needs' : 'done', text:when + ': ' + s + '.'};
+  return {tone:asks || checks ? 'needs' : 'done', text:when + ': ' + s + '.'};
 }
 
 // ---- the page -------------------------------------------------------------------------------------------------
@@ -250,7 +253,7 @@ function pulseTools(counts) {
   const n = pulseUi.pending.length;
   const pause = h('button', {type:'button', className:'btn outline sm', 'aria-pressed':String(pulseUi.paused), 'data-pulse':'pause', 'data-key':'pulse-pause'},
     iconEl(pulseUi.paused ? 'play' : 'pause'), pulseUi.paused ? 'Go on' + (n ? ' · ' + n + ' new' : '') : 'Pause');
-  return h('div', {className:'list-tools', 'data-key':'pulse-tools'}, chips, h('span', {className:'grow'}), seg, pause);
+  return h('div', {className:'list-tools pulse-tools', 'data-key':'pulse-tools'}, chips, h('span', {className:'grow'}), seg, pause);
 }
 const pulsePill = s => {
   const w = {needs:['Needs you', 'needs', 'needs'], working:['Working', 'working', 'working'], review:['Review', 'check', ''], done:['Done', 'done', 'done'], quiet:['Quiet', 'todo', '']}[s] || ['Quiet', 'todo', ''];
@@ -311,7 +314,7 @@ function pulseMonitor(win, from, now, needsIds) {
     }
     const steps = cnt(t.id, 'step'), files = cnt(t.id, 'file'), lastLine = ev.filter(e => pulseCls(e) !== 'upkeep').pop();
     const need = t.state === 'needs';
-    const right = need ? h('span', {className:'pulse-r'}, h('button', {type:'button', className:'pulse-go', 'data-pulse':'goto-needs', 'data-key':'pulse-go-' + t.id}, 'Needs you, answer above'),
+    const right = need ? h('span', {className:'pulse-r'}, h('button', {type:'button', className:'pulse-go', 'data-pulse':'goto-needs', 'data-key':'pulse-go-' + t.id}, 'Needs you, see above'),
       lastLine ? h('span', {className:'pulse-last', title:pulsePlain(lastLine)}, pulsePlain(lastLine)) : null)
       : h('span', {className:'pulse-r'}, h('span', {className:'pulse-n'}, steps || files ? [pulseNum(steps, 'step'), ' · ', pulseNum(files, 'file')] : h('span', {className:'meta'}, 'No steps')),
         lastLine ? h('span', {className:'pulse-last', title:pulseExact(lastLine.t) + ' · ' + pulsePlain(lastLine)}, pulseRel(lastLine.t) + ': ' + pulsePlain(lastLine)) : null);
@@ -366,7 +369,7 @@ function pulsePage() {
   const notice = pulseUi.state === 'offline' ? window.UI.pageNotice({what:'Not live.', still:'Trying again… Your tickets and helpers keep working.',
     action:h('button', {type:'button', className:'btn primary sm', 'data-pulse':'retry', 'data-key':'pulse-retry'}, 'Try again')}) : null;
   if (pulseUi.state === 'loading' && !pulseUi.list.length) return fragment(head, notice, window.UI.state({kind:'loading'}));
-  const since = pulseSince(pulseUi.list, pulseSeen() || now - 60 * PULSE_MIN, needs.length, now);
+  const since = pulseSince(pulseUi.list, pulseSeen() || now - 60 * PULSE_MIN, {questions:needs.filter(i => i.question).length, results:needs.filter(i => !i.question).length}, now);
   const sinceLine = h('p', {className:'since-line', 'data-key':'pulse-since', role:'status'}, window.UI.statusIcon(since.tone), h('span', {}, since.text));
   if (!pulseUi.list.length && !needs.length && pulseUi.state !== 'offline') {
     return fragment(head, sinceLine, window.UI.pageEmpty({title:'All quiet', text:'No helper worked in the last 3 hours and nothing waits for you. New lines show up here by themselves.', dataKey:'pulse-empty'}));

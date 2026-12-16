@@ -4157,7 +4157,13 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 /* The "since you left" line on top of a live page: one sentence, a bit larger than body text. */
 .since-line{display:flex;align-items:flex-start;gap:var(--s3);margin:0;font-size:16px;line-height:24px}
 .since-line .st{flex:none;margin-top:4px}
+/* The tools above the traces (chips, time choice, Pause): on a phone the chips scroll in one line and the time choice
+   and Pause share the next line edge to edge. */
+.pulse-tools{align-items:center}
+/* A row of filter chips (.chip-btn with a count): one group, wraps on a wide screen. */
+.chip-row{display:flex;flex-wrap:wrap;gap:var(--s2);min-width:0}
 @media(max-width:1100px){.pulse{--pulse-l:184px;--pulse-r:184px}}
+@media(max-width:720px){.pulse-tools>.grow{display:none}.pulse-tools>.chip-row{flex:1 0 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:var(--s1)}.pulse-tools>.chip-row .chip-btn{flex:none;min-height:var(--touch)}.pulse-tools>.segmented{flex:1 1 0;min-width:0;flex-wrap:nowrap}.pulse-tools>.segmented .btn{flex:1 1 0;justify-content:center;min-height:var(--touch);padding-inline:var(--s2);white-space:nowrap}.pulse-tools>.btn{min-height:var(--touch)}}
 @media(max-width:720px){.pulse-row{grid-template-columns:minmax(0,1fr);padding-block:var(--s1)}.pulse-row.is-head{display:none}.pulse-l{border-right:0;padding:var(--s2) var(--s3) 0}.pulse-tr{height:var(--touch);margin-inline:var(--s3)}.pulse-r{border-left:0;padding:0 var(--s3) var(--s2)}.since-line{font-size:var(--fs-body);line-height:20px}}
 /* Activity line (ORCH-4232): time, kind icon, ticket with its short title, one sentence, an end mark. Tiers: a person
    is stronger, a helper plain, orch and small updates step back, needs you in the warning colour. .is-fold = several
