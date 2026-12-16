@@ -78,7 +78,8 @@ BEFORE_LIMIT = 5 * 60  # a stuck helper starts fresh this long before any `orch 
 GONE = ("done", "dropped")  # nothing is left: no reason to keep the session warm
 RESTART_EVERY = 6 * 3600  # at most one fresh start per ticket in this time
 FINISHED = runs_live.FINISHED
-WAIT_KINDS = ("person", "time", "ticket", "pr")  # something wakes these; "external" is only left alone
+# something wakes these ("tickets": an epic's sub-tickets, ORCH-4302); "external" is only left alone
+WAIT_KINDS = ("person", "time", "ticket", "pr", "tickets")
 STATE_MAX = 256 * 1024
 # ORCH-642: "working" this long with no hook: look whether it stopped on the limit
 STUCK_WORKING_SECONDS = 2 * 60
@@ -472,6 +473,9 @@ def _wakes(root: Path) -> list[dict]:
     out = []
     for t in tickets.list_all(root):
         w = t.get("waiting_on") if t.get("status") == "waiting" else None
+        if tickets.waits_for_kids(t) and tickets.children_wait(root, {**t, "status": "active"}) is None:
+            out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
+            continue
         if not isinstance(w, dict) or w.get("kind") not in ("ticket", "pr") or runs.read(root, t["id"]):
             continue
         if w["kind"] == "pr":
@@ -764,6 +768,10 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             continue
         elif action == "forget":
             state.pop(tid, None)
+        elif action == "kids":
+            if tickets.kids_finished(root, tid):  # its last sub-ticket was finished while it was set Waiting
+                done.append({**public, "done": True, "text": tickets.KIDS_DONE})
+            continue
         elif action in ("ask", "wake"):
             line = _wake(root, row)
             if line is None:
@@ -933,6 +941,7 @@ WORDS = {
     "restart": "started fresh",
     "leave": "left for a person",
     "wake": "started again (what it waited on is finished)",
+    "kids": "moved to Review (all its sub-tickets are finished)",
     "limit": "held until the usage limit resets",
     "resume": "started again (the usage limit reset)",
     "carry": "sent on (the account was switched at the usage limit)",

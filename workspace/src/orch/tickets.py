@@ -913,6 +913,9 @@ def apply_op(
         from orch import holders
 
         holders.touch(root, tid, by)
+    parent = out[0].get("parent") if isinstance(out[0], dict) else None
+    if isinstance(parent, str) and info.get("status") not in CLOSED and info.get("status_to") in CLOSED:
+        kids_finished(root, parent)  # ORCH-4302: the last sub-ticket sends a waiting epic to Review
     return out
 
 
@@ -1977,6 +1980,14 @@ def _finish_status(root: Path, ticket: dict, status: str, by: str, person: bool 
         ownerpick.refuse_ticket(ticket, person)
     if status in ("done", "review") and by.startswith("agent:") and ticket["status"] != status:
         _check_not_too_early(root, ticket)
+        if status == "done":
+            _check_can_finish(ticket, root)
+        kids = _kids_count(root, ticket["id"])
+        if kids["open"]:  # ORCH-4302: the epic stays in sight and waits; the last sub-ticket sends it on
+            if not waits_for_kids(ticket):  # asked again while it waits: no second line
+                ticket["waiting_on"] = {"kind": "tickets", "ref": ticket["id"]}
+                add_history(ticket, by, f"{by} sent it on; {KIDS_WAIT.format(**kids)}")
+            return "waiting", by
     if status == "waiting" and by.startswith("agent:") and not hidden_kind(ticket):
         _check_waits_on_something(ticket)
     if status == "done" and by.startswith("agent:"):
@@ -7184,3 +7195,64 @@ def children_counts(all_: list[dict], tid: str) -> dict:
 
 def open_children(root: Path, tid: str) -> list[dict]:
     return [k for k in children_of(list_all(root), tid) if k.get("status") not in CLOSED]
+
+
+KIDS_WAIT = (
+    "it waits for its sub-tickets ({closed} of {total} done) and moves to Review by itself when the last one "
+    "is finished"
+)
+KIDS_DONE = "All its sub-tickets are finished: moved to Review"
+KIDS_MESSAGE = (
+    "Waiting, not Review: its sub-tickets are still open. It moves to Review by itself when the last one is "
+    "finished; your run can end now."
+)
+
+
+def _kids_count(root: Path, tid: str) -> dict:
+    from orch import ticketindex
+
+    try:
+        return ticketindex.children_counts(ticketindex.rows(root)).get(tid) or ticketindex.no_children()
+    except (OSError, ValueError):
+        return ticketindex.no_children()
+
+
+def waits_for_kids(t: dict | None) -> bool:
+    w = (t or {}).get("waiting_on")
+    return (t or {}).get("status") == "waiting" and isinstance(w, dict) and w.get("kind") == "tickets"
+
+
+def kids_finished(root: Path, parent: str) -> dict | None:
+    """ORCH-4302: a sub-ticket was just finished. When its parent waits for its sub-tickets and none is open
+    any more, the parent moves to Review (a person accepts it there). Never raises; the parent or None."""
+    try:
+        if not waits_for_kids(load(root, parent)) or _kids_count(root, parent)["open"]:
+            return None
+
+        def op(ticket):
+            if not waits_for_kids(ticket) or _kids_count(root, parent)["open"]:
+                return  # counted again under the lock: a sub-ticket made or reopened meanwhile
+            ticket["status"], ticket["waiting_on"] = "review", None
+            add_history(ticket, SYSTEM, KIDS_DONE)
+
+        return apply_op(root, parent, op, by=SYSTEM)[0]
+    except Exception:  # noqa: BLE001 - a sub-ticket's own change never fails on its parent
+        return None
+
+
+def children_wait(root: Path, t: dict) -> dict | None:
+    """ORCH-4302: an open ticket whose own steps are finished and whose sub-tickets are still open (an epic
+    whose work goes on in them) waits for them: {"kind": "tickets", "what": "its sub-tickets (3 of 12 done)"},
+    else None. Its helper is then On hold, never Blocked or reminded. Counted from the ticket index."""
+    if t.get("status") in (*CLOSED, "review") or not t.get("id"):
+        return None
+    if any(not c.get("done") and not c.get("wont_do") for c in t.get("checklist") or []):
+        return None
+    c = _kids_count(root, t["id"])
+    if c["open"] <= 0:
+        return None
+    return {
+        "kind": "tickets",
+        "what": f"its sub-tickets ({c['closed']} of {c['total']} done)",
+        "ref": t["id"],
+    }
