@@ -4,7 +4,7 @@ use crate::err::{ApiError, ApiResult};
 use crate::{util, web, State};
 use axum::body::Bytes;
 use axum::extract::{Path, State as St};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
 
@@ -265,9 +265,14 @@ pub async fn page(St(st): St<State>, Path(id): Path<String>) -> Response {
     r
 }
 
-/// GET /f/<id>/blob
-pub async fn blob(St(st): St<State>, Path(id): Path<String>) -> ApiResult<Response> {
+/// GET /f/<id>/blob: the whole blob, or one byte range of it (`Range`, 206; ORCH-4245) so downloads can resume.
+pub async fn blob(
+    St(st): St<State>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
     let row = state_of(&st, &id)?;
+    let range = crate::ranges::range_header(&headers);
     // the local copy first; a big file the mover put in S3 streams from there (same link)
     let file = match tokio::fs::File::open(blob_path(&st, &id)).await {
         Ok(f) => f,
@@ -279,12 +284,12 @@ pub async fn blob(St(st): St<State>, Path(id): Path<String>) -> ApiResult<Respon
                 &st,
                 &o,
                 "application/octet-stream",
-                None,
+                range.as_deref(),
                 false,
                 true,
             )
             .await;
-            if r.status().is_success() {
+            if r.status().is_success() || r.status() == StatusCode::RANGE_NOT_SATISFIABLE {
                 r.headers_mut()
                     .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
                 if let Some(v) = row.expires_at.and_then(|e| HeaderValue::from_str(&e).ok()) {
@@ -298,19 +303,11 @@ pub async fn blob(St(st): St<State>, Path(id): Path<String>) -> ApiResult<Respon
             return Ok(r);
         }
     };
-    let len = file.metadata().await.map(|m| m.len()).ok();
-    let mut r = (
-        [
-            (header::CONTENT_TYPE, "application/octet-stream"),
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file)),
-    )
-        .into_response();
-    if let Some(n) = len {
-        r.headers_mut().insert(header::CONTENT_LENGTH, n.into());
-    }
+    let len = file.metadata().await.map(|m| m.len())?;
+    let mut r =
+        crate::ranges::file_response(file, len, range.as_deref(), "application/octet-stream").await;
+    r.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     // ORCH-4143: the relay web app shows a published file in its own page frame (an origin of its own) and fetches
     // the blob from there. The blob is the ciphertext anyone with the link can download; no credentials are allowed.
     r.headers_mut().insert(
