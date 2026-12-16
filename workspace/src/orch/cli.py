@@ -718,8 +718,9 @@ def _ticket_texts_stdin(edit: bool = False) -> dict:
         data = json.loads(raw.decode("utf-8")) if raw.strip() else None
     except (ValueError, RecursionError):  # RecursionError: `[[[[...` nested too deep
         raise Refused(f"--texts-stdin reads JSON from stdin: {shape}. This was not valid JSON.") from None
-    if edit and isinstance(data, dict) and data:
-        pass  # any of the three texts; checked below
+    if edit:
+        if not isinstance(data, dict) or not data:
+            raise Refused(f"--texts-stdin reads JSON with the texts to change from stdin: {shape}")
     elif not isinstance(data, dict) or not isinstance(data.get("title"), str):
         raise Refused(f"--texts-stdin reads JSON with a title from stdin: {shape}")
     extra = set(data) - {"title", "note", "done_when"}

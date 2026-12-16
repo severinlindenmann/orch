@@ -622,7 +622,6 @@ CLAIM_SECONDS = 300
 
 
 def _new_ticket(root: Path, title: str, note: str, due: str, by: str) -> str:
-
     opts = ["--texts-stdin", "--json"]
     if by:
         opts += ["--by", by]
