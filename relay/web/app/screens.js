@@ -52,13 +52,15 @@
   const LOADING = '<div class="stack" aria-busy="true" aria-label="Loading"><span class="skeleton line short"></span>' + '<span class="skeleton sk-row"></span>'.repeat(4) + '</div>';
   function listHtml(needN) {
     const tab = V.tab === 'settings' ? V.lastList || 'chats' : V.tab;
-    const heading = { chats: 'Chats', tickets: 'Tickets', needs: 'Needs you', start: 'Start' }[tab];
+    const heading = { chats: 'Chats', tickets: 'Tickets', needs: 'Needs you', start: 'Your workspaces' }[tab];
     // one h1 on the screen: next to an open pane (a computer) the list's heading is the second level
     const hl = V.kind && !matchMedia('(max-width:720px)').matches ? 'h2' : 'h1';
     let h = `<div class="x-list-h"><${hl} class="x-h">${heading}</${hl}>${D.ws.length ? `<button type="button" class="btn outline sm" data-go="new">${ic('pencil', 16)}New topic</button>` : ''}</div>
       <div class="segmented wide-only x-filter" role="group" aria-label="Show">${['chats', 'tickets', 'needs', 'start'].map((k) => `<button type="button" class="btn" data-tab="${k}" aria-pressed="${tab === k}">${{ chats: 'Chats', tickets: 'Tickets', needs: 'Needs you', start: 'Start' }[k]}${k === 'needs' && needN ? ` <span class="count">${needN}</span>` : ''}</button>`).join('')}</div>`;
     if (tab === 'chats') { const row = installRow(); h += row || notifyRow(); }
     if (!D.loaded) return h + LOADING;
+    // ORCH-4249: Your workspaces lists every right, also where the web app is off
+    if (tab === 'start' && Array.isArray(D.places)) return h + startHtml();
     if (!D.ws.length) return h + `<div class="empty-state"><span class="ico">${ic('chat', 20)}</span><strong>No workspace is open for the web app yet</strong><p>Your relay admin turns it on for a workspace.</p></div>`;
     if (F.filling && !F.kept) h += `<span class="badge" role="status" data-feed-loading><span class="dot working" aria-hidden="true"></span> Loading messages…</span>`;
     if (tab === 'chats') return h + chatsHtml() + groupsListHtml();
@@ -294,6 +296,7 @@
         ${fp ? `<div class="card-row x-set"><span class="grow"><span class="title">This browser's key</span><p class="meta">Your relay admin sees the same letters next to this browser.</p></span><span class="fingerprint sm" aria-label="Key letters">${fp.map((x) => `<span>${esc(x)}</span>`).join('')}</span></div>` : ''}
         ${DEV.web ? `<div class="card-row x-set"><span class="grow"><span class="title">This is a shared computer</span><p class="meta">Keep nothing here: no messages, no files, no key. You are signed out when the browser closes.</p></span>${`<button type="button" role="switch" class="switch" aria-checked="${SHARED}" data-shared-set aria-label="This is a shared computer"></button>`}</div>` : ''}
         <div class="card-row x-set"><span class="grow"><span class="title">Sign out</span><p class="meta">You sign in again with your name, password and code.</p></span><button type="button" class="btn outline" data-signout>Sign out</button></div>
+        ${DEV && DEV.web ? `<div class="card-row x-set"><span class="grow"><span class="title">Sign out on every browser</span><p class="meta">This browser, your other browsers and the dashboards you opened with your relay account sign out. Your phone stays signed in.</p></span><button type="button" class="btn danger" data-signout-all>Sign out all browsers</button></div>` : ''}
       </section>
       </div></div>`;
   }
@@ -311,7 +314,7 @@
     if (V.kind === 'group' && !groupByKey(V.id)) V.kind = null;
     if (V.kind === 'view' && !V.view) V.kind = null;
     const wide = !matchMedia('(max-width:720px)').matches;
-    if (!V.kind && wide && D.loaded && !V.picked0 && D.ws.length) { V.picked0 = true; V.kind = 'chat'; V.id = chatOrder()[0].w.id; }
+    if (!V.kind && wide && D.loaded && !V.picked0 && D.ws.length && V.tab !== 'start') { V.picked0 = true; V.kind = 'chat'; V.id = chatOrder()[0].w.id; }
     document.body.dataset.view = V.kind || 'list';
     document.body.dataset.pane = V.kind && (V.kind !== 'settings' || V.tab === 'settings' || wide) ? 'thread' : 'list';
     document.body.dataset.tab = V.tab;

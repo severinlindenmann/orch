@@ -14,6 +14,8 @@
   // the tab stays across a reload of this tab (sessionStorage ends with the tab)
   const TABKEY = 'orch.app.tab';
   try { const k = sessionStorage.getItem(TABKEY); if (['chats', 'tickets', 'needs', 'start'].includes(k)) { V.tab = k; V.lastList = k; } } catch (_) { /* private window */ }
+  // ORCH-4249: the relay page /login comes here as /app#start: Your workspaces first
+  if (location.hash === '#start') { V.tab = 'start'; V.lastList = 'start'; try { sessionStorage.setItem(TABKEY, 'start'); } catch (_) { /* private window */ } history.replaceState(null, '', location.pathname); }
   function setTab(tab) {
     V.tab = tab;
     try { if (tab !== 'settings') sessionStorage.setItem(TABKEY, tab); } catch (_) { /* private window */ }
@@ -21,6 +23,9 @@
     if (tab === 'settings') return go('settings');
     // on a phone a tab shows its list; on a computer the open pane stays
     if (matchMedia('(max-width:720px)').matches || V.kind === 'settings') { V.kind = null; V.picked0 = true; }
+    // ORCH-4249: Your workspaces takes the whole width on a computer (a pinned file still opens beside it)
+    else if (tab === 'start' && V.kind !== 'view') { V.kind = null; V.id = null; V.picked0 = true; }
+    else if (!V.kind) V.picked0 = false;
     render();
   }
 
@@ -171,16 +176,18 @@
       } catch (_) { toast('This file could not be fetched. Open it on the computer.', true); }
       return;
     }
-    if (d.signout !== undefined) {
+    if (d.signout !== undefined || d.signoutAll !== undefined) {
       $$('details[open]').forEach((x) => { x.open = false; });
+      V.signoutAll = d.signoutAll !== undefined;
+      $('#signout-h').textContent = V.signoutAll ? 'Sign out on every browser?' : 'Sign out of this browser?';
       const waiting = P.out.length ? (P.out.length === 1 ? ' The text that waits for the connection is deleted too.' : ` The ${P.out.length} texts that wait for the connection are deleted too.`) : '';
-      $('[data-signout-text]').textContent = (SHARED ? 'Nothing stays on this computer.' : 'Nothing stays in this browser. You can sign in again with your relay account.') + waiting;
+      $('[data-signout-text]').textContent = (V.signoutAll ? 'This browser, your other browsers and the dashboards you opened with your relay account sign out. You sign in again with your name, password and code.' : SHARED ? 'Nothing stays on this computer.' : 'Nothing stays in this browser. You can sign in again with your relay account.') + waiting;
       return $('#signout').showModal();
     }
     if (d.closeDialog !== undefined) return el.closest('dialog').close();
     if (d.signoutYes !== undefined) {
       $$('dialog[open]').forEach((x) => x.close());
-      try { await api('POST', DEV.web ? '/app/signout' : '/v1/phone/signout'); } catch (x) {
+      try { await api('POST', DEV.web ? (V.signoutAll ? '/app/signout-all' : '/app/signout') : '/v1/phone/signout'); } catch (x) {
         // 401 = the relay already cut it off. Anything else: the token still works, so stay and say it.
         if (!(x instanceof Cut)) { toast('Sign-out did not work. Check the connection and try again.', true); return; }
       }
