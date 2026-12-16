@@ -34,6 +34,13 @@ enum ConversationRules {
     /// the end (ORCH-2672).
     static func leftEnd(_ distance: CGFloat) -> Bool { distance > 96 }
 
+    /// ORCH-4335 (owner 16 Dec): a chat of up to this many rows is laid out whole (VStack), not lazily. A lazy stack
+    /// places rows it has not measured yet by an estimate; with the list held at its bottom, a row that changes height
+    /// (a review card after Accept: buttons, Undo, Sending, Answered) left a big empty band between or below messages,
+    /// and the rows snapped into place on the next scroll. Only a very long chat stays lazy, for memory.
+    static let wholeListRows = 150
+    static func laysOutLazily(rows: Int) -> Bool { rows > wholeListRows }
+
     /// How the list follows a new last message. At the end it only jumps, never glides: the list already holds its end
     /// (`defaultScrollAnchor(.bottom)`), and an animated scroll there could chase the end without stopping while the
     /// lazy rows took their real heights, so the app never went idle (ORCH-3544: the person's Add text under the Add
@@ -188,6 +195,8 @@ struct ConversationView: View {
     @State private var atBottom = true
     /// The list is not being dragged, flung or animated (ORCH-3999: only then is an empty band below the end closed).
     @State private var listResting = true
+    /// The earlier-messages row is on screen: only then it fetches (a whole list builds every row at once).
+    @State private var olderOnScreen = false
     @State private var loaded = false
     @State private var scrolledQuestion: String?
     @State private var seenIncoming: Set<String> = []
@@ -566,8 +575,8 @@ struct ConversationView: View {
         let waiting = Dictionary(model.outbox.items.compactMap { o in QueuedNote.text(for: o).map { (o.clientId, $0) } }, uniquingKeysWith: { a, _ in a })
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 8) {
-                    if historyDay == nil && model.hasOlderMessages { olderRow }
+                ConversationStack(lazy: ConversationRules.laysOutLazily(rows: rows.count)) {
+                    if historyDay == nil && model.hasOlderMessages && !model.olderFailed { olderRow }
                     if let topicSummary, !ConversationRules.summaryRepeatsResult(topicSummary, in: items) {
                         NavigationLink(value: ChatRoute.info(workspace: resolved.workspace, ticket: resolved.ticket)) {
                             Text(topicSummary).themeFont(15).foregroundStyle(Theme.muted).lineLimit(3)
@@ -780,18 +789,20 @@ struct ConversationView: View {
         seenIncoming = Set(items.filter(\.incoming).map(\.id))
         model.markRead(resolved, atBottom: true)
     }
-    /// At the top of the loaded messages: fetch the next older page, or offer to try again.
-    @ViewBuilder private var olderRow: some View {
-        Group {
-            if model.olderFailed {
-                Button("Couldn't load earlier messages. Try again") { Task { await model.loadOlderMessages() } }.themeFont(13)
-            } else {
-                HStack(spacing: 6) { ProgressView(); Text("Loading earlier messages…").themeFont(13) }
-                    .foregroundStyle(Theme.muted)
-                    .task(id: model.messagesNext) { await model.loadOlderMessages() }
+    /// At the top of the loaded messages: fetch the next older page. No error line (ORCH-4335): the fetch is cancelled
+    /// whenever the row scrolls away, and the paging covers every chat, so "Couldn't load" showed in almost every
+    /// chat. A real failure hides the row until the next good refresh; a cancelled fetch tries again when it shows.
+    private var olderRow: some View {
+        HStack(spacing: 6) { ProgressView(); Text("Loading earlier messages…").themeFont(13) }
+            .foregroundStyle(Theme.muted)
+            .frame(maxWidth: .infinity).padding(.vertical, 8).accessibilityIdentifier("older-messages")
+            .onScrollVisibilityChange(threshold: 0.01) { olderOnScreen = $0 }
+            .onDisappear { olderOnScreen = false }
+            .task(id: OlderFetch(onScreen: olderOnScreen, cursor: model.messagesNext)) {
+                if olderOnScreen { await model.loadOlderMessages() }
             }
-        }.frame(maxWidth: .infinity).padding(.vertical, 8).accessibilityIdentifier("older-messages")
     }
+    private struct OlderFetch: Equatable { let onScreen: Bool; let cursor: String? }
     private func focusQuestion(_ focus: String?, proxy: ScrollViewProxy) {
         guard let focus, items.contains(where: { $0.id == focus }) else { return }
         scrolledQuestion = focus
@@ -866,5 +877,15 @@ extension ToolbarItem {
     @ToolbarContentBuilder func chatCircleBackground() -> some ToolbarContent {
         if #available(iOS 26.0, *) { self.sharedBackgroundVisibility(.hidden) }
         else { self }
+    }
+}
+
+/// The rows of a conversation: whole (VStack) for a normal chat, lazy only for a very long one
+/// (`ConversationRules.laysOutLazily`, ORCH-4335).
+private struct ConversationStack<Content: View>: View {
+    let lazy: Bool
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if lazy { LazyVStack(spacing: 8, content: content) } else { VStack(spacing: 8, content: content) }
     }
 }
