@@ -71,7 +71,8 @@ test('CI runs every part of the page smoke, each with a time guard under its job
     const job = text.slice(text.indexOf('\n  page-smoke:\n'), text.indexOf('\n  page-smoke:\n') + 3000);
     assert.deepEqual(/part: \[([^\]]+)\]/.exec(job)[1].split(',').map(x => x.trim()), want, wf);
     assert.match(job, /run: node e2e\/focus_insights_smoke\.cjs --part \$\{\{ matrix\.part \}\}/, wf);
-    const limit = Number(/timeout-minutes: (\d+)/.exec(job)[1]) * 60;
+    // a plain number, or an expression with one per machine (ORCH-3901: 15 on Ubuntu, 25 on the Mac): the smallest
+    const limit = Math.min(...(/timeout-minutes: (.*)/.exec(job)[1].match(/\b\d+\b/g) || []).map(Number)) * 60;
     const budget = Number(/SMOKE_BUDGET_S: (\d+)/.exec(job)[1]);
     assert.ok(budget > 0 && budget <= limit - 90, `${wf}: SMOKE_BUDGET_S ${budget} leaves no room for the setup steps`);
   }
