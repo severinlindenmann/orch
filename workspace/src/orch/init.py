@@ -287,7 +287,7 @@ def _login_works(name: str) -> tuple[bool | None, str | None]:
 
 
 def _signed_in_first(found: list[dict]) -> tuple[dict, str | None]:
-    """init --yes: the first found helper that is signed in (e2e r12: it took a signed-out Codex and the
+    """init --yes: the first found helper that is signed in (e2e r12: it took a signed-out helper and the
     first Home was blocked). The first found one stays when it is signed in or cannot tell; when none is
     signed in it stays too, with the one line init ends with."""
     works, how = _login_works(found[0]["name"])
