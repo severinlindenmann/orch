@@ -1597,3 +1597,97 @@ async fn read_aloud_counts_the_persons_month_and_limits_each_browser() {
     let v: Value = r.json().await.unwrap();
     assert_eq!(v["error"], "rate_limited", "{v}");
 }
+
+// ---------- Your workspaces (ORCH-4249) ----------
+
+#[tokio::test]
+async fn your_workspaces_lists_every_right_with_address_pins_and_local_port_and_login_leads_there()
+{
+    let t = start().await;
+    let (a, b, c) = (
+        t.add_ws("Alpha").await,
+        t.add_ws("Beta").await,
+        t.add_ws("Gamma").await,
+    );
+    let p = person(&t, "Anna", rights(&[(&a, "member"), (&b, "owner")])).await;
+    switch(&t, &a, true).await;
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/workspaces/{}/dashboard", b.id),
+            Some(json!({"url": "https://beta.example.com"})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let r = t
+        .http
+        .get(format!("{}/v1/whoami", t.base))
+        .header("X-Orch-Workspace", &b.id)
+        .header("Authorization", format!("Bearer {}", b.token))
+        .header("X-Orch-Local-Port", "64381")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let ck = sign_in(&t, &p).await;
+    let r = app_req(&t, reqwest::Method::GET, "/app/places", Some(&ck))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    let items = v["items"].as_array().unwrap();
+    let ids: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        ids,
+        vec![a.id.as_str(), b.id.as_str()],
+        "every right, not only the web app ones; not Gamma"
+    );
+    assert!(!v.to_string().contains(&c.id));
+    assert_eq!(items[0]["web_app"], true);
+    assert_eq!(items[1]["web_app"], false);
+    assert_eq!(items[1]["dashboard_url"], "https://beta.example.com");
+    assert_eq!(items[1]["local_port"], 64381);
+    assert_eq!(items[1]["pins"], json!([]));
+    assert_eq!(items[0]["local_port"], Value::Null);
+    // a workspace not heard from lately: offline, and its port is not shown
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE workspaces SET last_seen=last_seen-3600 WHERE id=?1",
+            [&b.id],
+        )
+        .unwrap();
+    let v: Value = app_req(&t, reqwest::Method::GET, "/app/places", Some(&ck))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(v["items"][1]["online"], false);
+    assert_eq!(v["items"][1]["local_port"], Value::Null);
+    // no session: no list; the admin listener never serves it
+    let r = app_req(&t, reqwest::Method::GET, "/app/places", None)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let r = http()
+        .get(format!("{}/app/places", t.admin))
+        .header("Cookie", &ck)
+        .send()
+        .await
+        .unwrap();
+    assert_ne!(r.status(), 200);
+    // /login leads to the web app
+    let r = http()
+        .get(format!("{}/login", t.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 303);
+    assert_eq!(r.headers()["location"], "/app");
+}

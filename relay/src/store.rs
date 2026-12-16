@@ -123,6 +123,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::idle::init(c)?;
     crate::signin::init(c)?;
     crate::webapp::init(c)?;
+    crate::places::init(c)?;
     Ok(())
 }
 
