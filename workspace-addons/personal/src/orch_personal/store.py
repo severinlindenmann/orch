@@ -347,7 +347,9 @@ def _inboxed_clean(raw: dict) -> dict:
     return {
         k: v
         for k, v in raw.items()
-        if isinstance(k, str) and isinstance(v, dict) and re.fullmatch(r"b_[a-z0-9]{6,32}", str(v.get("batch")))
+        if isinstance(k, str)
+        and isinstance(v, dict)
+        and re.fullmatch(r"b_[a-z0-9]{6,32}", str(v.get("batch")))
     }
 
 
