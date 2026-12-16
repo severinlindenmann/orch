@@ -32,6 +32,7 @@
           "done": { "type": "boolean" },
           "done_at": { "$ref": "#/$defs/time" },
           "created_at": { "$ref": "#/$defs/time" },
+          "note": { "type": "string", "maxLength": 2000, "description": "Optional. What whoever does it should know (the Space page's task panel)." },
           "files": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[^./\\\\\\u0000-\\u001f<>:\"|?*][^/\\\\\\u0000-\\u001f<>:\"|?*]*$" }, "description": "Plain names of files in .orch/spaces/<id>/files/ (never a path, never starting with a dot)." },
           "ticket": { "$ref": "#/$defs/tid", "description": "Optional. The ticket this to-do was made into (later steps)." },
           "proposed": { "const": true, "description": "Optional (ORCH-4225). The space's lead helper proposed this to-do for the first plan; the person keeps it (orch space keep, the field goes) or drops it (orch space drop, the to-do goes). No field: a normal to-do." }
