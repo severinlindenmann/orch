@@ -43,6 +43,7 @@ MAX_NOTES = 20_000
 MAX_TODO = 300
 MAX_TODOS = 1000
 MAX_TODO_FILES = 20
+MAX_TODO_NOTE = 2000
 MAX_LOG = 300
 MAX_ICON = 8  # one emoji (a flag or a family is several code points)
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -212,6 +213,9 @@ def problems(doc) -> list[str]:
             out.append(f"to-do {d['id']} has no stage")
         if not isinstance(d.get("done"), bool):
             out.append(f"to-do {d['id']} has no done")
+        note = d.get("note")
+        if note is not None and (not isinstance(note, str) or len(note) > MAX_TODO_NOTE):
+            out.append(f"to-do {d['id']} note is not text of at most {MAX_TODO_NOTE} characters")
         fl = d.get("files", [])
         if not isinstance(fl, list) or len(fl) > MAX_TODO_FILES or not all(file_ok(f) for f in fl):
             out.append(f"to-do {d['id']} files is not a list of plain file names")
@@ -855,13 +859,26 @@ def todo(
     stage: str | None = None,
     files: list[str] | None = None,
     item: str | None = None,
+    note: str | None = None,
+    drop: list[str] | None = None,
 ) -> tuple[dict, dict]:
-    """Add a to-do (text, stage, files), or with `item` change one: new text, stage or more files."""
+    """Add a to-do (text, stage, files, note), or with `item` change one: new text, stage, note, more files,
+    or files taken off (`drop`, their plain names; the file goes from the space's folder too)."""
     sp = resolve(root, ref)
     _open(sp)
     clean = _text(text, "to-do", MAX_TODO) if text is not None else None
     if clean:
         _no_secret(root, {"to-do": clean})
+    note_c = (
+        _text(note, "note", MAX_TODO_NOTE, lines=True)
+        if isinstance(note, str) and note.strip()
+        else ("" if note is not None else None)
+    )
+    if note_c:
+        _no_secret(root, {"note": note_c})
+    drop = [str(x) for x in drop or []]
+    if drop and item is None:
+        raise Refused("Name the to-do whose file goes: --item d1")
     st = clean_stage(stage) if stage is not None else None
     srcs = [_check_file(root, f) for f in files or []]
     if item is None and clean is None:
@@ -887,6 +904,8 @@ def todo(
                 "created_at": tickets.now(),
                 "files": names,
             }
+            if note_c:
+                d["note"] = note_c
             s["todos"].append(d)
             s["order"].append(d["id"])
         else:
@@ -897,7 +916,16 @@ def todo(
                 d["text"] = clean
             if st:
                 d["stage"] = st
-            d["files"] = list(d.get("files") or []) + names
+            if note_c is not None:
+                if note_c:
+                    d["note"] = note_c
+                else:
+                    d.pop("note", None)
+            have = list(d.get("files") or [])
+            missing = [x for x in drop if x not in have]
+            if missing:
+                raise Refused(f"The to-do {item} has no file called {missing[0]}.")
+            d["files"] = [x for x in have if x not in drop] + names
         out.update(d)
 
     try:
@@ -914,6 +942,8 @@ def todo(
         for name in names:  # the to-do was not saved: its copied files go too
             _drop_file(root, sp["id"], name)
         raise
+    for name in drop:  # saved without them: the files themselves go now
+        _drop_file(root, sp["id"], name)
     return sp, out
 
 
@@ -970,7 +1000,13 @@ def view(root: Path, sp: dict) -> dict:
         }
 
     rows = [row_t(t) for t in top] + [
-        {"kind": "todo", **{k: d[k] for k in ("id", "text", "stage", "done")}, "files": d.get("files") or []}
+        {
+            "kind": "todo",
+            **{k: d[k] for k in ("id", "text", "stage", "done")},
+            "files": d.get("files") or [],
+            "note": d.get("note") or "",
+            **({"done_at": d["done_at"]} if d.get("done_at") else {}),
+        }
         for d in sp["todos"]
     ]
     rows.sort(key=lambda r: (rank.get(r["id"], len(rank)), r["id"]))

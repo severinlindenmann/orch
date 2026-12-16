@@ -1052,6 +1052,121 @@ def load_counts(
     return out
 
 
+def load_spaces(root: Path) -> list[dict]:
+    """ORCH-4223: the open spaces as the Tickets page needs them (id, name, icon): its Show menu hides their tickets
+    and each such ticket carries a small chip with the space's name. Finished spaces are left out, so their open
+    tickets show as every other ticket. [] with an older core or no spaces."""
+    try:
+        from orch import spaces
+    except ImportError:
+        return []
+    try:
+        rows = spaces.list_all(root, include_finished=False)
+    except Exception:  # noqa: BLE001 - an unreadable folder: no chips, nothing hidden
+        return []
+    return [{"id": s["id"], "name": s.get("name") or "", "icon": s.get("icon") or ""} for s in rows]
+
+
+def load_spaces_page(root: Path) -> dict | None:
+    """ORCH-4224: the Spaces page: every space (finished ones too) with its counts and the ids of its tickets, so the
+    page can say which need the person and which have a helper at work (from the live state). One read of the
+    tickets for all spaces. None with an older core."""
+    try:
+        from orch import spaces
+        from orch import tickets as core
+    except ImportError:
+        return None
+    try:
+        rows = spaces.list_all(root, include_finished=True)
+        everyone = core.list_all(root)
+    except Exception:  # noqa: BLE001 - an unreadable folder: the page says it could not read them
+        return None
+    by: dict[str, list[dict]] = {}
+    for t in everyone:
+        if isinstance(t, dict) and isinstance(t.get("space"), str):
+            by.setdefault(t["space"], []).append(t)
+    out = []
+    for sp in rows:
+        # the top tickets only, as the Space page counts its rows (a sub-ticket stands with its parent)
+        mine = by.get(sp["id"], [])
+        ids = {t["id"] for t in mine}
+        members = [t for t in mine if t.get("parent") not in ids]
+        closed = sum(1 for t in members if t.get("status") in core.CLOSED)
+        todos = sp.get("todos") or []
+        out.append(
+            {
+                **{k: sp.get(k) for k in ("id", "name", "icon", "goal", "ends", "created_at", "updated_at", "finished_at")},
+                "tickets": [t["id"] for t in mine],
+                "counts": {
+                    "tickets": len(members),
+                    "tickets_open": len(members) - closed,
+                    "todos": len(todos),
+                    "todos_open": sum(1 for d in todos if not d.get("done")),
+                },
+            }
+        )
+    return {"spaces": out}
+
+
+def load_space(root: Path, sid: str) -> dict | None:
+    """ORCH-4224: one Space page: the core's view of the space (rows by stage and order, counts) and every file of
+    it: the to-dos' own files and each of its tickets' files, linked by where they belong (never copied). Ticket
+    rows carry their note, parent and done time for the task panel and the Done group. None: no such space."""
+    try:
+        from orch import spaces
+        from orch import tickets as core
+        from orch.errors import Refused
+    except ImportError:
+        return None
+    if not re.fullmatch(r"s_[a-z0-9]{6,16}", sid or ""):
+        return None
+    try:
+        sp = spaces.load(root, sid)
+        view = spaces.view(root, sp)
+        members = spaces.tickets_of(root, sid)
+    except (Refused, OSError):
+        return None
+    files = []
+    fdir = spaces.files_dir(root, sid)
+    for d in sp.get("todos") or []:
+        for name in d.get("files") or []:
+            p = fdir / name
+            try:
+                st = p.stat() if p.is_file() and not p.is_symlink() else None
+            except OSError:
+                st = None
+            files.append(
+                {
+                    "name": name,
+                    "size": st.st_size if st else 0,
+                    "mtime": datetime.fromtimestamp(st.st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if st else "",
+                    "here": st is not None,
+                    "todo": d["id"],
+                }
+            )
+    tickets_out = []
+    for t in members:
+        try:
+            arts = core.artifacts_list(root, t["id"])
+        except OSError:
+            arts = []
+        for a in arts[:200]:
+            files.append({"name": a["name"], "size": a["size"], "mtime": a["mtime"], "here": True, "ticket": t["id"]})
+        tickets_out.append(
+            {
+                "id": t["id"],
+                "key": t.get("key"),
+                "title": t.get("title"),
+                "status": t.get("status"),
+                "parent": t.get("parent"),
+                "note": t.get("note") or "",
+                "done_at": t.get("done_at") or t.get("updated_at") if t.get("status") in core.CLOSED else None,
+                "files": len(arts),
+            }
+        )
+    return {**view, "tickets": tickets_out, "files": files}
+
+
 def load_places(root: Path) -> dict | None:
     """{held, max}: the helpers holding a place against Settings > Helper > Helpers at once, as the core checks the
     limit (runs_live.places). None with an older core or an unreadable run folder: the page counts as before."""
@@ -2521,6 +2636,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "tickets": ticket_rows_view(tickets) if with_settings else tickets,
         # every ticket's count per status, finished ones too (the live rows above are open and recent only)
         "ticket_counts": counts,
+        "spaces": load_spaces(root),  # ORCH-4223: Show menu and Space chips on the Tickets page
         "skipped": skipped,
         "addons": addons,
         "general": general,  # snapshots carry no phone chat

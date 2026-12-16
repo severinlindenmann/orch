@@ -51,6 +51,10 @@ def add_parsers(sub, common) -> None:
         "--file", action="append", default=[], metavar="PATH", help="a file for it (again for more)"
     )
     q.add_argument("--item", metavar="TODO", help="change this to-do (d1, d2, ...) instead of adding one")
+    q.add_argument("--note", help='a note for whoever does it ("" takes it away)')
+    q.add_argument(
+        "--remove-file", action="append", default=[], metavar="NAME", help="take this file off the to-do (with --item)"
+    )
     q = ps.add_parser("done", parents=[common], help="tick a to-do off")
     q.add_argument("space", help="its name or id")
     q.add_argument("item", help="the to-do (d1, d2, ...)")
@@ -191,7 +195,15 @@ def dispatch(args, root: Path) -> bool:
         return True
     if cmd == "todo":
         sp, d = spaces.todo(
-            root, args.space, by, text=args.text, stage=args.stage, files=args.file, item=args.item
+            root,
+            args.space,
+            by,
+            text=args.text,
+            stage=args.stage,
+            files=args.file,
+            item=args.item,
+            note=args.note,
+            drop=args.remove_file,
         )
         verb = "Changed" if args.item else "Added"
         _out(
