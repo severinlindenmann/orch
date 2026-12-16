@@ -14,6 +14,19 @@
 - Every page here is the product as it renders (click-through demo, 15 Dec) put into the mockup shell, with the
   workspace called Demo; the drafts that led here are in `draft-4146/`.
 
+## Terminal-only settings on the page (ORCH-4150)
+
+- Two new tabs after What helpers may do: **Limits** (`settings-limits.html`: Helpers at once, moved here from Your
+  helper; Tickets prepared per day; Helpers orch starts by itself; Background tasks; Close a quiet live session after;
+  Start waiting tickets by budget with its helper count as one sentence while it is on; Writes to GitHub per hour
+  only with Pull requests on, not shown in this demo) and **Safety rules** (`settings-safety.html`: Protected
+  machines as a list with Edit, iPhone app builds as a choice).
+- What helpers may do ends with **Finishing and review** (four switches); Report a problem gets **Problem reports
+  become tickets**; Your helper keeps one line that leads to Limits.
+- Every row says who may change it (Only you, Only you turn this on, Helpers may only make it stricter, Helpers may
+  change it), from the core's one table (`orch.settingrules`), the same that `orch config set` checks.
+- Pages are the product as it renders (click-through demo, 16 Dec), put into the mockup shell.
+
 ## settings-general.html — General (before layout M; kept for the history)
 
 - One "Workspace profile" card comes first: name, one description (the same text goes to the relay as a proposal), tags (kept in the workspace, shown without a relay too; with a relay on they go along as a proposal), icon and colour; until a person sets them, a helper may fill in name, description, tags, icon and colour (the starter task of a first `orch init`, ORCH-7); the relay rows (name on relay, waiting for relay approval / live on relay) appear only when the relay is on; folder paths sit behind Details (SN-08, SN-15, SN-17; BP-49, BP-79).

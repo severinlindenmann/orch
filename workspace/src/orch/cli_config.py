@@ -27,6 +27,7 @@ from orch import (
     procs,
     releasekeeper,
     report_tickets,
+    settingrules,
     tickets,
     unblock,
 )
@@ -304,6 +305,8 @@ def _shown(v) -> str:
 
 
 def _config(args, root: Path) -> None:
+    if args.sub == "set" and args.key in settingrules.RULES:  # ORCH-4150: one rule for terminal and page
+        settingrules.guard(root, args.key, args.value, _actor(args))
     if args.sub == "propose":  # read-only: the person accepts or edits it in Settings, then it is saved
         from orch import profile_propose
 

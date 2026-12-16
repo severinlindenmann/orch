@@ -537,7 +537,7 @@ function pageRoute() {
   if (hash === '#addons' && !snapshot && typeof window.DashAddons === 'object') return {kind:'addons', hash:'#addons'};
   if (hash === '#new') { if (!snapshot) return {kind:'new', hash:'#new'}; history.replaceState(null, '', '#home'); return {kind:'home', hash:'#home'}; }
   // #settings is the Settings home (layout M, ORCH-4149); #settings/<page> opens that page (r.hash stays #settings).
-  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|rules|copies|problems|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
+  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|rules|limits|safety|copies|problems|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
   if (settingsHash && !snapshot && state?.settings) { const [named, addon] = (settingsHash[1] || 'home').split('/'), tab = {helper:'agent', contacts:'phone'}[named] || named; return {kind:'settings', hash:'#settings', tab, addon:addon || null}; }
   // the Documentation page (book icon next to Settings, pages/docs.js): #docs, #docs/<page>, #docs/g-<group>
   const docsHash = /^#docs(?:\/([a-z][a-z0-9-]{1,41}))?$/.exec(hash);
@@ -1329,6 +1329,10 @@ main.addEventListener('change', async event => {
   if (whose) { await peopleTie(whose); return; }
   const cap = event.target.closest('[data-key="settings-copies-max"]');
   if (cap) { if (!snapshot && !settingsBusy.has('copies')) settingsSend('copies.set', {max:Number(cap.value)}, 'copies'); return; }
+  const num = event.target.closest('[data-setting-num]');  // ORCH-4150: Limits (pages/settings-limits.js)
+  if (num) { await settingNumber(num); return; }
+  const pick = event.target.closest('[data-setting-pick]');
+  if (pick) { await settingChoice(pick); return; }
   const most = event.target.closest('[data-key="settings-live-max"]');
   if (most) {
     if (snapshot) return;
@@ -1448,6 +1452,10 @@ main.addEventListener('click', async event => {
   if (action === 'away-set') { await reviewSwitch('away'); return; }
   if (action === 'reviewer-mode-set') { await reviewSwitch('propose'); return; }
   if (action === 'diag-set') { await diagSwitch(); return; }
+  if (action === 'setting-switch') { await settingSwitch(control); return; }
+  if (action === 'setting-machines-edit') { settingMachinesEdit(true); return; }
+  if (action === 'setting-machines-cancel') { settingMachinesEdit(false); return; }
+  if (action === 'setting-machines-save') { await settingMachinesSave(); return; }
   if (action === 'auto-update-set') { await autoUpdateSwitch(); return; }
   if (action === 'update-check-report') { reportOpen(); return; }
   if (action === 'update-check-ok') { const r = await act('update.check.dismiss', {}); if (!r.ok) window.orch.toast(r.text, 'error'); return; }
