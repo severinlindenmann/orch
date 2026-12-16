@@ -102,3 +102,72 @@ def test_helper_watcher_never_reminds_an_epic_that_waits(proj, epic, child, monk
     rows = [r for r in tend.plan(proj) if r["ticket"] == eid]
     assert all(r["action"] not in ("nudge", "restart") for r in rows)
     assert all(r.get("why") == "waiting" for r in rows if r["action"] == "end")
+
+
+# ---------------------------------------------------------------- A: the epic stays open until its kids end
+
+
+def test_agent_done_on_epic_with_open_kids_waits_not_review(proj, epic, run):
+    eid, _ = epic
+    code, out, err = run(
+        "ticket", "status", eid, "done", "--summary", "made the sub-tickets", "--by", "agent:helper"
+    )
+    assert code == 0 and "Waiting, not Review" in out, err
+    t = tickets.load(proj, eid)
+    assert t["status"] == "waiting" and t["waiting_on"] == {"kind": "tickets", "ref": eid}
+    assert "its sub-tickets (1 of 2 done)" in t["history"][-1]["text"]
+    code, out, _ = run("ticket", "show", eid)
+    assert "Waiting for: its sub-tickets" in out
+
+
+def test_last_kid_finished_moves_the_epic_to_review(proj, epic, run):
+    eid, kids = epic
+    assert (
+        run("ticket", "status", eid, "done", "--summary", "made the sub-tickets", "--by", "agent:helper")[0]
+        == 0
+    )
+    assert run("ticket", "status", kids[1], "review", "--by", "agent:helper")[0] == 0
+    assert tickets.load(proj, eid)["status"] == "waiting"  # Review is not finished yet
+    assert run("ticket", "status", kids[1], "done", "--by", "human:tester")[0] == 0
+    t = tickets.load(proj, eid)
+    assert t["status"] == "review" and t["waiting_on"] is None
+    assert t["history"][-1]["text"] == tickets.KIDS_DONE
+
+
+def test_a_dropped_last_kid_also_moves_it_on(proj, epic, run):
+    eid, kids = epic
+    assert (
+        run("ticket", "status", eid, "done", "--summary", "made the sub-tickets", "--by", "agent:helper")[0]
+        == 0
+    )
+    assert run("ticket", "status", kids[1], "dropped", "--by", "human:tester")[0] == 0
+    assert tickets.load(proj, eid)["status"] == "review"
+
+
+def test_agent_done_with_all_kids_closed_goes_to_review(proj, epic, run):
+    eid, kids = epic
+    assert run("ticket", "status", kids[1], "done", "--by", "human:tester")[0] == 0
+    assert tickets.load(proj, eid)["status"] == "active"  # it did not wait: nothing moves it
+    assert (
+        run("ticket", "status", eid, "done", "--summary", "made the sub-tickets", "--by", "agent:helper")[0]
+        == 0
+    )
+    assert tickets.load(proj, eid)["status"] == "review"
+
+
+def test_a_person_may_still_close_the_epic(proj, epic, run):
+    eid, _ = epic
+    code, _, err = run("ticket", "status", eid, "done", "--by", "human:tester")
+    assert code == 0 and "still open" in err  # ORCH-235: warned, closed anyway
+    assert tickets.load(proj, eid)["status"] == "done"
+
+
+def test_waiting_epic_helper_is_on_hold(proj, epic, run, child):
+    eid, _ = epic
+    assert (
+        run("ticket", "status", eid, "done", "--summary", "made the sub-tickets", "--by", "agent:helper")[0]
+        == 0
+    )
+    rec = _idle_live(proj, eid, child)
+    waits = runwatch.waiting_on(proj, rec, tickets.load(proj, eid), [])
+    assert [w["kind"] for w in waits] == ["tickets"] and runwatch.signal(rec, waits) == "waiting"
