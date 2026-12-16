@@ -24,7 +24,7 @@ _BUSY = "Another helper of this space is being started. Try again in a moment."
 
 
 @contextlib.contextmanager
-def _send_lock(root: Path, sid: str):
+def send_lock(root: Path, sid: str):
     """One send or hold of a space at a time: the count and the start (or claim) are one step, so two sends
     at the same moment never both pass the space's limit."""
     spaces.path(root, sid)  # a real space id before it names a lock file
@@ -138,7 +138,10 @@ def _todo_to_ticket(root: Path, sp: dict, item: str, by: str) -> str:
         if tid not in s["order"]:
             s["order"].append(tid)
 
-    spaces.update(root, sp["id"], fn, by, f"Made the to-do {item} into the ticket {t.get('key') or tid}")
+    try:
+        spaces.update(root, sp["id"], fn, by, f"Made the to-do {item} into the ticket {t.get('key') or tid}")
+    except Refused as e:
+        raise Refused(f"{e} The ticket {t.get('key') or tid} was made; the to-do {item} stays.") from None
     for name in gone.get("files") or []:
         spaces._drop_file(root, sp["id"], name)
     return tid
@@ -156,7 +159,7 @@ def send(root: Path, ref, item: str, by: str, *, model: str | None = None, agent
     spaces._open(sp)
     item = str(item or "").strip()
     is_todo = bool(spaces.TODO_RE.match(item))
-    with _send_lock(root, sp["id"]):
+    with send_lock(root, sp["id"]):
         sp = spaces.load(root, sp["id"])  # again under the lock
         spaces._open(sp)
         if is_todo:
@@ -191,16 +194,24 @@ def hold(root: Path, ref, items: list[str], by: str, agent: str, *, claimant=Non
     sp = spaces.resolve(root, ref)
     spaces._open(sp)
     out: dict = {"held": [], "renewed": [], "lost": [], "refused": []}
-    with _send_lock(root, sp["id"]):
+    with send_lock(root, sp["id"]):
+        sp = spaces.load(root, sp["id"])  # again under the lock: finished meanwhile
+        spaces._open(sp)
+        want = []
+        for ref_t in items:  # every ticket is looked at before anything is renewed or taken
+            try:
+                t = _member(root, sp, ref_t)
+                if t.get("status") == "review":
+                    raise Refused(f"{spaces._key(t)} is in Review. Send it back for more work first.")
+            except Refused as e:
+                out["refused"].append({"ticket": str(ref_t), "why": str(e)})
+                continue
+            if t["id"] not in {x["id"] for x in want}:
+                want.append(t)
         before = held_by_lead(root, sp["id"])
         for tid in before:
             (out["renewed"] if runs.lead_renew(root, tid, sp["id"]) else out["lost"]).append(_key(root, tid))
-        want = []
-        for ref_t in items:
-            t = _member(root, sp, ref_t)
-            if t["id"] in before:
-                continue
-            want.append(t)
+        want = [t for t in want if t["id"] not in before]
         if want and not held_by_lead(root, sp["id"]):
             _room(root, sp)  # the lead's first ticket takes its one place
         for t in want:

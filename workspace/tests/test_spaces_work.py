@@ -435,3 +435,17 @@ def test_race_finish_against_lead_hold(proj):
     if runs.read(proj, a["id"]) is not None:
         assert "the ticket is finished" in runs.stale_hand_claim(proj, a["id"])
     assert runs.read(proj, a["id"]) is None
+
+
+def test_hold_looks_at_every_ticket_first_and_refuses_review(proj, run):
+    sp = space(proj)
+    a, b = tk(proj, sp, "A"), tk(proj, sp, "B")
+    tickets.set_summary(proj, b["id"], "Wrote it.", LEAD)
+    tickets.set_status(proj, b["id"], "done", LEAD)  # Review
+    out = hold(proj, sp, a["key"], b["key"], "NOPE-999")
+    assert out["held"] == [a["key"]]
+    assert {x["ticket"] for x in out["refused"]} == {b["key"], "NOPE-999"}
+    assert "in Review" in [x["why"] for x in out["refused"] if x["ticket"] == b["key"]][0]
+    # nothing asked for was taken: the command says why and exits 2
+    err = refused(run, "space", "hold", sp["id"], b["key"])
+    assert "in Review" in err

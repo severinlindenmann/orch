@@ -280,6 +280,8 @@ def _work(args, root: Path, cmd: str, by: str) -> bool:
             lines.append(f"Not taken: {x['why']}")
         if not lines:
             lines.append("The lead holds no ticket of this space.")
+        if r["refused"] and not r["held"] and args.tickets:
+            raise Refused("\n".join(lines))  # nothing asked for was taken: exit 2, the reasons said
         _out(args, {"ok": not r["refused"], **r}, "\n".join(lines))
         return True
     gone = spaces_work.release(root, args.space, args.tickets, by)
