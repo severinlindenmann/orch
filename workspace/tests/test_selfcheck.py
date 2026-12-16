@@ -273,6 +273,9 @@ def test_the_sign_in_post_is_same_origin_like_the_page(tmp_path):
 
     class H(BaseHTTPRequestHandler):
         def _answer(self):
+            # read the body first: on Windows a socket closed with unread bytes is reset, and the client then
+            # sees no answer at all (0) (ci run 49764676707, ORCH-4300)
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
             site = self.headers.get("Sec-Fetch-Site")
             seen.append((self.command, site))
             ok = self.command == "GET" or site in ("same-origin", "none")
