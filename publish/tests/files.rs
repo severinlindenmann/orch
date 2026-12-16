@@ -818,3 +818,75 @@ async fn file_page_loads_html_from_the_frame_address() {
         .unwrap()
         .contains("frame-ancestors 'self'"));
 }
+
+/// ORCH-4245: a download can resume; one byte range of the blob comes back as 206, a range past the end as 416.
+#[tokio::test]
+async fn blob_answers_one_byte_range() {
+    let t = setup();
+    let ws = t.workspace("A", basic_rights()).await;
+    let blob = vector_blob();
+    let n = blob.len();
+    let r = t.api(&ws, "POST", "/v1/files?days=7", blob.clone()).await;
+    let id = r.json()["id"].as_str().unwrap().to_string();
+    let url = format!("/f/{id}/blob");
+    let get = |range: String| {
+        let (t, url) = (&t, url.clone());
+        async move { call(&t.public, "GET", &url, &[("range", &range)], vec![]).await }
+    };
+
+    let full = call(&t.public, "GET", &url, &[], vec![]).await;
+    assert_eq!(full.status, 200);
+    assert_eq!(full.headers["accept-ranges"], "bytes");
+
+    let b = get("bytes=0-9".into()).await;
+    assert_eq!(b.status, 206);
+    assert_eq!(b.body, blob[0..10]);
+    assert_eq!(
+        b.headers["content-range"],
+        format!("bytes 0-9/{n}").as_str()
+    );
+    assert_eq!(b.headers["content-length"], "10");
+    assert_eq!(b.headers["content-type"], "application/octet-stream");
+    assert_eq!(b.headers["cache-control"], "no-store");
+    assert_eq!(b.headers["access-control-allow-origin"], "*");
+    assert!(b.headers.get("x-orch-expires-at").is_some());
+
+    let b = get("bytes=5-".into()).await;
+    assert_eq!(b.status, 206);
+    assert_eq!(b.body, blob[5..]);
+    assert_eq!(
+        b.headers["content-range"],
+        format!("bytes 5-{}/{n}", n - 1).as_str()
+    );
+
+    let b = get("bytes=-4".into()).await;
+    assert_eq!(b.status, 206);
+    assert_eq!(b.body, blob[n - 4..]);
+
+    let b = get("bytes=10-999999999".into()).await;
+    assert_eq!(b.status, 206, "an end past the blob is cut to its end");
+    assert_eq!(b.body, blob[10..]);
+
+    let b = get(format!("bytes={n}-")).await;
+    assert_eq!(b.status, 416);
+    assert!(b.body.is_empty());
+    assert_eq!(b.headers["content-range"], format!("bytes */{n}").as_str());
+
+    // several ranges or a broken header: the whole blob, as before
+    for whole in ["bytes=0-1,4-5", "bytes=9-2", "pages=1-2"] {
+        let b = get(whole.into()).await;
+        assert_eq!(b.status, 200, "{whole}");
+        assert_eq!(b.body, blob, "{whole}");
+    }
+    // If-Range can never match (no validators are sent): the whole blob
+    let b = call(
+        &t.public,
+        "GET",
+        &url,
+        &[("range", "bytes=0-9"), ("if-range", "\"x\"")],
+        vec![],
+    )
+    .await;
+    assert_eq!(b.status, 200);
+    assert_eq!(b.body, blob);
+}

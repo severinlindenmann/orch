@@ -236,9 +236,15 @@ def _read(root: Path, sid: str) -> dict:
         raise Refused(f"There is no space {sid}. See your spaces with: orch space list")
     notes: list[str] = []
     doc = statefile.read_json(p, None, notes=notes)
-    if doc is None or problems(doc):
+    if doc is None:  # not JSON, a link, too big, or kept busy by another program (Windows) past the wait
+        why = notes[0].partition(" could not be read (")[2].partition(")")[0] if notes else ""
         raise Refused(
-            f"The space file {p.name} is damaged ({'; '.join(problems(doc))[:200] or 'not JSON'}). "
+            f"The space file {p.name} could not be read ({why or 'not JSON'}): it is damaged or another "
+            "program holds it. Try again; if it stays, fix it by hand or move it away."
+        )
+    if problems(doc):
+        raise Refused(
+            f"The space file {p.name} is damaged ({'; '.join(problems(doc))[:200]}). "
             "Fix it by hand or move it away."
         )
     return doc
