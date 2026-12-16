@@ -2267,6 +2267,10 @@ def plan(
                 from orch import sessions
 
                 text = sessions.empty_prompt(ticket, _items_text(items) if items else "")
+            elif tickets.hidden_kind(ticket) == tickets.SPACE_LEAD:
+                from orch import spacelead
+
+                text = spacelead.prompt(root, ticket, _items_text(items) if items else "")
             elif prepare:
                 text = prepare_prompt(ticket, items, root)
             else:

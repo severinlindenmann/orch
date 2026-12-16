@@ -157,6 +157,15 @@ A space is the person's: make one (`orch space new`) only when they ask. Work on
 A send or hold that is refused (the space has `spaces.max_helpers` helpers, the workspace is full, or an add-on
 says wait) sends nobody: say why on the ticket and go on with what you hold.
 
+    orch space lead start|stop|show "<space>"   # its lasting lead helper (one hidden session per space, chat kept)
+    orch space reports "<space>"          # what its tickets' helpers reported: a question or a finish each
+    orch space todo "<space>" "<text>" --propose   # the lead's first plan, which the person keeps or drops:
+    orch space keep "<space>" [d1 ...]    # keep the proposed to-dos (all, or the ones named)
+    orch space drop "<space>" [d1 ...]    # drop them
+
+Working on a space's ticket, you report back by itself: your `orch ask` and your finish reach the space's lead.
+A question stays on its ticket; the lead never answers it for the person.
+
 **Activity** (what happened in the workspace, read-only: helper steps and files, questions, tickets moved, checks,
 pull requests, notices sent, who signed in; one plain line each)
 

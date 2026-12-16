@@ -13,6 +13,7 @@ pub mod err;
 pub mod files;
 pub mod listen;
 pub mod look;
+pub mod ranges;
 pub mod runner;
 pub mod s3;
 pub mod sweep;

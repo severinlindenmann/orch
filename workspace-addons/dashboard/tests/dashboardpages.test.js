@@ -511,6 +511,9 @@ test('phone and zoom layout: nothing pushes the page sideways or hides a menu it
   const phoneBlock = phone.slice(0, phone.indexOf('\n}'));
   // the ticket's action row may shrink and wrap on a narrow screen (it was flex:none, 490 px wide on a 390 px phone)
   assert.match(web('pages/ticket.css'), /@media\(max-width:1099px\)\{[^\n]*\.ticket-strip \.ticket-strip-actions\{flex:0 1 auto;min-width:0;justify-content:flex-start\}/);
+  // ORCH-4349: only icon menus in the role header are 32 px; the labelled Actions menu keeps its width (it lay over Stop this run)
+  assert.match(web('pages/ticket.css'), /\.ticket-strip-actions \.menu:not\(\.ticket-actions\)>summary\{width:32px/);
+  assert.doesNotMatch(web('pages/ticket.css'), /\.ticket-strip-actions \.menu>summary\{width:32px/);
   // the phone top bar wraps instead of overlapping; the phone chip stays in the menu; both helpers' buttons show as icons
   assert.match(phoneBlock, /\.topbar\{flex-wrap:wrap;/);
   assert.doesNotMatch(style, /#open-agent\{display:none\}/);

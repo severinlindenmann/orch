@@ -258,7 +258,7 @@ def test_show_groups_rows_by_stage(proj, run, new_ticket):
     v = ok(run, "space", "show", "World Trip 2026")
     assert [r["id"] for r in v["rows"]] == [parent, "d1", "d2"]
     assert v["rows"][0]["sub"][0]["title"] == "Japan visa"
-    assert v["counts"] == {"tickets": 2, "tickets_open": 2, "todos": 2, "todos_open": 1}
+    assert v["counts"] == {"tickets": 2, "tickets_open": 2, "todos": 2, "todos_open": 1, "proposed": 0}
     code, out, _ = run("space", "show", "World Trip 2026")
     lines = out.splitlines()
     assert lines.index("Now") < lines.index("Ideas") < lines.index("Done")
@@ -333,6 +333,33 @@ def test_same_file_name_at_once_gets_two_files(proj, run):
         n = d["text"][1:]
         assert (folder / d["files"][0]).read_text(encoding="utf-8") == f"copy {n}"
     assert sorted(p.name for p in folder.iterdir()) == sorted(names)  # nothing half made is left
+
+
+def test_reading_while_another_writes_never_says_damaged(proj, run):
+    # ORCH-4343: on Windows a read that met the writer's rename was refused as a damaged file
+    sp = new_space(run)
+    errors, stop = [], threading.Event()
+
+    def read():
+        while not stop.is_set():
+            try:
+                spaces.load(proj, sp["id"])
+            except Exception as e:
+                errors.append(repr(e))
+                return
+
+    readers = [threading.Thread(target=read) for _ in range(3)]
+    for th in readers:
+        th.start()
+    try:
+        for i in range(40):
+            spaces.todo(proj, sp["id"], "human:tester", text=f"Item {i}")
+    finally:
+        stop.set()
+        for th in readers:
+            th.join()
+    assert not errors
+    assert len(space_file(proj, sp["id"])["todos"]) == 40
 
 
 def test_move_refuses_what_it_would_ignore(proj, run, new_ticket):
