@@ -1787,6 +1787,11 @@ async fn continue_as_opens_a_dashboard_with_one_click_only_on_its_own_address_an
     // Sign out on every browser: this one and the others end, and continue with them
     let (sess_b, cont_b) = sign_in_cont(&t, &p).await;
     let cont_b = cont_b.unwrap();
+    // a code handed to a dashboard just before, not yet exchanged
+    let (path3, verifier3) = ws_flow(&t, &a, BACK).await;
+    let r = press_continue(&t, &path3, &cont2, ORIGIN).await;
+    assert_eq!(r.status(), 303);
+    let pending = query(&location(&r), "code").unwrap();
     let r = app_req(&t, reqwest::Method::POST, "/app/signout-all", Some(&sess))
         .send()
         .await
@@ -1807,6 +1812,18 @@ async fn continue_as_opens_a_dashboard_with_one_click_only_on_its_own_address_an
         )
         .await;
     assert_eq!(v["people"][&p.id]["gen"], 1);
+    let (s, _) = t
+        .call(
+            &a,
+            "POST",
+            "/v1/signin/exchange",
+            Some(json!({"code": pending, "code_verifier": verifier3})),
+        )
+        .await;
+    assert_eq!(
+        s, 400,
+        "a code from before Sign out on every browser no longer works"
+    );
     for ck in [&cont2, &cont_b] {
         assert!(!flow_page(&t, &path2, Some(ck))
             .await

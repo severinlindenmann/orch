@@ -1424,10 +1424,19 @@ async fn signout_all(State(app): State<AppState>, h: HeaderMap) -> Res<Response>
         .prepare("SELECT id FROM phones WHERE kind='web' AND person_id=?1")?
         .query_map([&person], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
+    let tx = c.unchecked_transaction()?;
     for d in &devs {
         end_device(&c, d, Some(&app.key))?;
     }
     c.execute("UPDATE people SET gen=gen+1 WHERE id=?1", [&person])?;
+    // like a Reset: a code not yet exchanged and a sign-in in progress end too (else they would hand a dashboard a
+    // ticket of the new generation)
+    c.execute("DELETE FROM signin_codes WHERE person=?1", [&person])?;
+    c.execute(
+        "UPDATE signin_flows SET step='done' WHERE person=?1 AND step!='done'",
+        [&person],
+    )?;
+    tx.commit()?;
     let pname: String = c
         .query_row("SELECT name FROM people WHERE id=?1", [&person], |r| {
             r.get(0)
