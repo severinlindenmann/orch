@@ -218,6 +218,101 @@
     return packed ? here.replace(/\/+$/, '') + '/#home&places=' + packed : '';
   };
 
+  // ---- one list from three sources (ORCH-4249)
+  // The same address in one form for joining: scheme, host (lower case) and port, no path or trailing slash; every
+  // loopback name (127.x, localhost, [::1]) is one host. null when it is not a web address.
+  function norm(raw) {
+    const a = address(raw);
+    if (!a.ok) return null;
+    const u = new URL(a.url);
+    return u.protocol + '//' + (isLocal(a.url) ? 'localhost' : u.hostname) + (u.port ? ':' + u.port : '');
+  }
+  const SHORT = s => (typeof s === 'string' ? s : '');
+  // Merge the relay's workspaces (`relay`: rows of /api/places or null), the workspaces of this computer (`local`:
+  // state.look.workspaces) and the Saved places (`saved`: live places) into ONE list, each workspace once. Rows join on
+  // the relay's workspace id, a saved place's workspace id, or the normalised address; the current workspace is the
+  // relay's `current`, this computer's `here` and the saved row of `hereUrl`/`hereWsid`. Two rows that share nothing
+  // both stay. opts: {computer, pageLocal (this page is open at 127.0.0.1/localhost), hereUrl, hereWsid, hereNeeds}.
+  // Each row: {name, icon, color, here, needs, sources: {relay, computer, saved}, webUrl (https), localUrl, plainUrl
+  // (http, not local), saved (the saved place), href (where a click goes, or null), reason (why not), line}.
+  function merge(relay, local, saved, opts) {
+    const o = opts || {}, computer = SHORT(o.computer) || 'this computer';
+    const rows = [];
+    const keysOf = {
+      relay: r => [r.id && 'r:' + r.id, r.dashboard_url && norm(r.dashboard_url) && 'u:' + norm(r.dashboard_url), r.current && 'here'],
+      computer: w => [w.here && 'here', w.url && norm(w.url) && 'u:' + norm(w.url)],
+      saved: p => [p.wsid && 'w:' + p.wsid, norm(p.url) && 'u:' + norm(p.url), ((o.hereWsid && p.wsid === o.hereWsid) || (o.hereUrl && norm(p.url) === norm(o.hereUrl))) && 'here'],
+    };
+    function add(kind, item) {
+      const keys = keysOf[kind](item).filter(Boolean);
+      const hits = rows.filter(r => keys.some(k => r.keys.has(k)));
+      let row = hits[0];
+      if (!row) { row = {keys: new Set(), parts: {}, sources: {relay: false, computer: false, saved: false}}; rows.push(row); }
+      for (const extra of hits.slice(1)) {  // one item that ties two rows together: they were one workspace
+        extra.keys.forEach(k => row.keys.add(k));
+        Object.assign(row.parts, extra.parts);
+        for (const k of Object.keys(row.sources)) row.sources[k] = row.sources[k] || extra.sources[k];
+        rows.splice(rows.indexOf(extra), 1);
+      }
+      keys.forEach(k => row.keys.add(k));
+      row.parts[kind] = item;
+      row.sources[kind] = true;
+    }
+    (Array.isArray(relay) ? relay : []).forEach(r => add('relay', r));
+    (Array.isArray(local) ? local : []).forEach(w => add('computer', w));
+    (Array.isArray(saved) ? saved : []).forEach(p => add('saved', p));
+    // The relay does not know this computer's local address and this computer does not know the relay's id, so a
+    // workspace of this computer that the relay lists too would show twice. Last resort, only when it is certain
+    // enough: a relay-only row and a computer-only row with the same name, that name once on each side.
+    const nameOf = r => cleanName((r.parts.relay || r.parts.computer || {}).name).toLowerCase();
+    const relayOnly = rows.filter(r => r.parts.relay && !r.parts.computer), computerOnly = rows.filter(r => r.parts.computer && !r.parts.relay);
+    const once = (list, name) => list.filter(r => nameOf(r) === name).length === 1;
+    for (const a of relayOnly) {
+      const name = nameOf(a), b = name && once(relayOnly, name) && computerOnly.find(r => nameOf(r) === name);
+      if (!b || !once(computerOnly, name)) continue;
+      b.keys.forEach(k => a.keys.add(k));
+      Object.assign(a.parts, b.parts);
+      a.sources.computer = a.sources.computer || b.sources.computer;
+      a.sources.saved = a.sources.saved || b.sources.saved;
+      rows.splice(rows.indexOf(b), 1);
+    }
+    const hereNeeds = Number.isInteger(o.hereNeeds) ? o.hereNeeds : null;
+    const out = rows.map(row => {
+      const r = row.parts.relay, w = row.parts.computer, p = row.parts.saved;
+      const here = !!((r && r.current) || (w && w.here) || row.keys.has('here'));
+      const name = cleanName((r && r.name) || (w && w.name) || (p && p.name)) || 'Workspace';
+      const urls = [r && r.dashboard_url, p && p.url].filter(Boolean).filter(u => !isLocal(u));
+      const webUrl = urls.find(u => /^https:/i.test(u)) || null, plainUrl = urls.find(u => /^http:/i.test(u)) || null;
+      const onComputer = (w && w.url) || null, inBrowser = p && isLocal(p.url) ? p.url : null;  // this computer's, or this browser's own
+      const localUrl = onComputer || inBrowser || null;
+      const needs = here ? hereNeeds : (w && Number.isInteger(w.needs) ? w.needs : null);
+      const offline = !!(r && r.online === false);
+      let href = null, reason = null;
+      if (!here) {
+        if (webUrl && !offline) href = webUrl;
+        else if (onComputer && o.pageLocal) href = onComputer;
+        else if (inBrowser && !(onComputer && !o.pageLocal)) href = inBrowser;  // a saved 127.0.0.1 place means this browser's own computer
+        else if (plainUrl && !offline) href = plainUrl;
+        else if (offline) reason = 'Offline';
+        else if (onComputer) reason = 'On ' + computer;
+        else if (w && !w.url) reason = 'Not running';
+        else if (r) reason = 'Address not set';
+      }
+      const lineParts = [];
+      if (here) lineParts.push('Current');
+      else if (reason) lineParts.push(reason);
+      else if (!r && !w && p) lineParts.push(isLocal(p.url) ? 'Only in this browser' : p.opened ? {ago: p.opened} : 'Sign in once');
+      return {
+        key: row.keys.has('here') ? 'here' : [...row.keys][0] || name,
+        name, icon: (r && r.icon) || (w && w.icon) || (p && p.icon) || null, color: (r && r.color) || (w && w.color) || (p && p.color) || null,
+        here, needs, offline, webUrl, localUrl, plainUrl, href, reason, lineParts, sources: row.sources,
+        insecure: !!(!webUrl && plainUrl && !isLocal(plainUrl)),
+        saved: p || null, relayRow: r || null, local: w || null, folder: w && typeof w.folder === 'string' ? w.folder : null,
+      };
+    });
+    return out.sort((a, b) => (Number(b.here) - Number(a.here)) || a.name.localeCompare(b.name) || String(a.key).localeCompare(String(b.key)));
+  }
+
   // ---- this browser's storage (it can be missing or refuse: then the list is just empty)
   function load(store, now) {
     try { return tidy(JSON.parse((store || localStorage).getItem(KEY) || '[]'), now); } catch (_) { return []; }
@@ -248,7 +343,7 @@
   const clearIncoming = store => { try { (store || sessionStorage).removeItem(INCOMING); } catch (_) { /* nothing kept */ } };
 
   const api = {KEY, INCOMING, MAX, NAME_MAX, KINDS, COLORS, address, isLocal, isSecure, check, tidy, live, add, rename, remove,
-    restore, describe, pack, unpack, arrive, keep, takeFromHash, openUrl, shareUrl, load, save, newId, stash, incoming, clearIncoming};
+    restore, describe, norm, merge, pack, unpack, arrive, keep, takeFromHash, openUrl, shareUrl, load, save, newId, stash, incoming, clearIncoming};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined' && window.location) {
     window.OrchPlaces = api;

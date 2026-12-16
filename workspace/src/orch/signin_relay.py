@@ -75,6 +75,14 @@ _STATE_RE = re.compile(r"[A-Za-z0-9_-]{22,128}")
 _CODE_RE = re.compile(r"[A-Za-z0-9_-]{16,256}")
 _PERSON_RE = re.compile(r"rp_[A-Za-z0-9_-]{4,64}")
 _B64URL_RE = re.compile(r"[A-Za-z0-9_-]*")
+_HANDOVER_RE = re.compile(
+    r"sh_[A-Za-z0-9_-]{3,100}"
+)  # the relay's id of one sign-in, for `places` (ORCH-4249)
+PLACES_FRESH = 600  # a places list is asked again after 10 minutes of use
+PLACES_MAX = 200
+PLACES_TIMEOUT = 4
+_COLOR_RE = re.compile(r"[a-z0-9-]{1,32}")  # what the dashboard's look accepts for an icon id or a colour
+_WSID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 ENDED = "This sign-in has ended or was already used. Start again."
 BAD_BROWSER = "This sign-in was started in another browser. Start again in this one."
@@ -169,6 +177,12 @@ def relay_name(root: Path) -> str | None:
     """How the relay is named on screen ("Sign in with <name>"): its host. None when not connected."""
     cfg = _connected(root)
     return net.shown_host(cfg["url"]) if cfg else None
+
+
+def relay_web_url(root: Path) -> str | None:
+    """The relay's own https address (origin only) for the link "All my workspaces", or None."""
+    cfg = _connected(root)
+    return _https_origin(cfg["url"]) if cfg else None
 
 
 def _on_in(d: Path) -> bool:
@@ -522,7 +536,9 @@ def finish(root: Path, code, state, binding, host: str | None = None) -> dict:
             data["pin"] = {"key": _b64url(key_raw), "iss": flow["iss"], "at": _now()}
             _write(d, SETTINGS, data)
     _diag("relay_signin.signed_in", person=person["id"])
-    return {**person, "origin": flow["origin"]}
+    handover = got.get("handover")  # additive (ORCH-4249): an older relay sends none; a bad one is dropped
+    extra = {"handover": handover} if isinstance(handover, str) and _HANDOVER_RE.fullmatch(handover) else {}
+    return {**person, "origin": flow["origin"], **extra}
 
 
 def _verify(key: bytes, data: bytes, seal: bytes) -> bool:
@@ -688,3 +704,134 @@ def _recheck(root: Path, s: dict) -> str:
         return "end"
     dashlogin.relay_checked(root, s.get("sid"), name, p["right"], _now())
     return "ok"
+
+
+# ---- the person's other workspaces (ORCH-4249) -------------------------------------------------------
+
+_PLACES: dict[str, tuple[float, list]] = {}  # sid -> (when asked, rows): the last good list of a session
+_PLACES_LOCK = threading.Lock()
+_PLACES_ASKING: set[str] = set()
+
+
+def _text(v, n: int):
+    """A string without control or format characters, at most n long; None for anything else."""
+    import unicodedata
+
+    if not isinstance(v, str):
+        return None
+    clean = "".join(c for c in v if unicodedata.category(c) not in ("Cc", "Cf", "Zl", "Zp")).strip()
+    return clean[:n] or None
+
+
+def _https_origin(v) -> str | None:
+    o = origin_of(v) if isinstance(v, str) and len(v) <= 300 else None
+    return o if o and o.startswith("https://") else None
+
+
+def _row(it) -> dict | None:
+    """One workspace of the relay's list in checked form, or None when it does not fit."""
+    if not isinstance(it, dict):
+        return None
+    wid = it.get("id")
+    name = _text(it.get("name"), 60)
+    if not isinstance(wid, str) or not _WSID_RE.fullmatch(wid) or name is None:
+        return None
+
+    def look(v):
+        return v if isinstance(v, str) and _COLOR_RE.fullmatch(v) else None
+
+    seen = it.get("last_seen")
+    if isinstance(seen, bool) or not isinstance(seen, int | str):
+        seen = None
+    elif isinstance(seen, str):
+        seen = _text(seen, 40)
+    return {
+        "id": wid,
+        "name": name,
+        "icon": look(it.get("icon")),
+        "color": look(it.get("color")),
+        "current": it.get("current") is True,
+        "dashboard_url": _https_origin(it.get("dashboard_url")),
+        "online": it.get("online") is True,
+        "last_seen": seen,
+        "web_app": it.get("web_app") is True,
+    }
+
+
+def _rows(got) -> list | None:
+    items = got.get("items") if isinstance(got, dict) else None
+    if not isinstance(items, list):
+        return None
+    rows = [r for r in (_row(i) for i in items[:PLACES_MAX]) if r is not None]
+    return rows[:PLACES_MAX]
+
+
+def places(root: Path, s: dict) -> list | None:
+    """Every workspace the person of the relay session `s` may open, as the relay lists them (name, look,
+    dashboard address, online). Asked with the sign-in's hand-over and kept PLACES_FRESH seconds per session;
+    while the relay cannot be reached the last good list is kept, at most OFFLINE_MAX. None: the session has
+    no hand-over (an older relay), the relay door is off, or there is no list. A 403 (`handover_ended`) drops
+    the list and answers [] (the check on use decides about the session itself)."""
+    from orch import dashlogin
+
+    sid = str(s.get("sid") or "") if isinstance(s, dict) else ""
+    if not sid or not door_on(root):
+        return None
+    handover = dashlogin.relay_handover(root, sid)
+    if handover is None or not _HANDOVER_RE.fullmatch(handover):
+        return None
+    now = time.monotonic()
+    with _PLACES_LOCK:
+        hit = _PLACES.get(sid)
+        if hit and now - hit[0] < PLACES_FRESH:
+            return hit[1]
+        if sid in _PLACES_ASKING:
+            return hit[1] if hit and now - hit[0] < OFFLINE_MAX else None
+        _PLACES_ASKING.add(sid)
+    try:
+        return _ask_places(root, sid, handover, hit)
+    finally:
+        with _PLACES_LOCK:
+            _PLACES_ASKING.discard(sid)
+
+
+def _ask_places(root: Path, sid: str, handover: str, hit) -> list | None:
+    cfg = _connected(root)
+    if cfg is None:
+        return None
+    stale = hit[1] if hit and time.monotonic() - hit[0] < OFFLINE_MAX else None
+    try:
+        _, got = net.call_json(
+            "POST",
+            cfg["url"] + "/v1/signin/places",
+            net.auth_headers(cfg),
+            {"handover": handover},
+            timeout=PLACES_TIMEOUT,
+            redirects=False,
+            retry=False,
+        )
+    except (Refused, OSError, TimeoutError) as e:
+        if (
+            getattr(e, "status", None) == 403
+        ):  # handover_ended: the old list goes; the ending is kept as a list
+            with _PLACES_LOCK:  # of none, so the relay is not asked again at every page view
+                _PLACES.pop(sid, None)
+                _PLACES[sid] = (time.monotonic(), [])
+            return []
+        return stale
+    rows = _rows(got)
+    if rows is None:
+        return stale
+    with _PLACES_LOCK:
+        _PLACES.pop(sid, None)
+        _PLACES[sid] = (time.monotonic(), rows)
+        while len(_PLACES) > 200:
+            _PLACES.pop(next(iter(_PLACES)), None)
+    return rows
+
+
+def forget_places() -> None:
+    """Forget the kept lists (tests)."""
+    with _PLACES_LOCK:
+        _PLACES.clear()
+        _PLACES_ASKING.clear()

@@ -1806,6 +1806,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(
                 200, json.dumps({"jobs": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
             )
+        if path == "/api/places":  # ORCH-4249: the person's other workspaces, for the switcher
+            return relaylogin.places_get(self)
         if path == "/api/allowed":  # ORCH-3274: the commands helpers may run without asking here, read only
             from orch import runonce
 
