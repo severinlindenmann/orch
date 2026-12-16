@@ -1742,6 +1742,33 @@ def test_live_set_builds_the_helpers_at_once_argv_and_refuses_odd_values():
             build_argv("live.set", bad)
 
 
+def test_setting_set_builds_config_argv_for_terminal_only_settings_and_refuses_the_rest():
+    """ORCH-4150: one op for Limits, Safety rules and the review switches; the value travels after --."""
+    from orch_dashboard.actions import BadRequest, build_argv
+
+    argv = build_argv("setting.set", {"key": "workspace.auto_max", "value": 3})
+    assert argv[:3] == ["config", "set", "workspace.auto_max"] and argv[-2:] == ["--", "3"]
+    assert build_argv("setting.set", {"key": "workspace.ios_builds", "value": "ci"})[-1] == "ci"
+    argv = build_argv(
+        "setting.set", {"key": "workspace.protected_machines", "value": ["shop.example", "db1"]}
+    )
+    assert argv[-1] == "shop.example,db1"
+    assert build_argv("setting.set", {"key": "workspace.protected_machines", "value": []})[-1] == ""
+    assert "--by" in argv  # the core decides who may change it
+    for bad in (
+        {"key": "workspace.auto_max", "value": 11},
+        {"key": "workspace.auto_max", "value": "3"},
+        {"key": "workspace.auto_max", "value": True},
+        {"key": "workspace.ios_builds", "value": "both"},
+        {"key": "workspace.protected_machines", "value": ["-x"]},
+        {"key": "workspace.protected_machines", "value": "a,b"},
+        {"key": "workspace.agent", "value": "x"},
+        {"key": "workspace.auto_max", "value": 2, "extra": 1},
+    ):
+        with pytest.raises(BadRequest):
+            build_argv("setting.set", bad)
+
+
 def test_helpers_at_once_survives_load_settings(tmp_path):
     from orch import config
 
@@ -1752,6 +1779,58 @@ def test_helpers_at_once_survives_load_settings(tmp_path):
     assert load_settings(ws, None)["live_max"] is None  # no limit by default
     config.set_live_max(ws, "3")
     assert load_settings(ws, None)["live_max"] == 3
+
+
+def test_settings_carry_who_may_change_each_terminal_only_setting(tmp_path):
+    """ORCH-4150: the page reads each setting's rule and value from the core's one table."""
+    from orch import config
+
+    from orch_dashboard.data import load_settings
+
+    ws = tmp_path / "ws"
+    (ws / ".orch").mkdir(parents=True)
+    config.set_auto_max(ws, "4")
+    rows = {r["key"]: r for r in load_settings(ws, None)["setting_rules"]}
+    assert rows["workspace.auto_max"]["value"] == 4
+    assert rows["workspace.auto_max"]["who"] == "Helpers may only make it stricter"
+    assert rows["workspace.protected_machines"]["who"] == "Only you"
+    assert rows["workflow.decision_first"]["who"] == "Helpers may change it"
+
+
+def test_settings_page_rows_match_the_core_table_and_the_save_op():
+    """ORCH-4150: every row of pages/settings-limits.js is a setting of orch.settingrules, and every value it can
+    send passes setting.set (the numbers it offers lie in the op's range, its switches and choices are the op's)."""
+    from pathlib import Path
+
+    from orch import settingrules
+
+    web = Path(actions.__file__).parent / "web" / "pages" / "settings-limits.js"
+    code = (
+        "const vm=require('vm'),fs=require('fs');const c={module:{exports:{}},array:v=>Array.isArray(v)?v:[]};"
+        "vm.createContext(c);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),c);"
+        "const S=c.module.exports.SL;console.log(JSON.stringify(Object.fromEntries(Object.entries(S).map("
+        "([k,d])=>[k,{o:d.o||null,sw:d.sw||null,pick:d.pick?d.pick.map(p=>p[0]):null}]))));"
+    )
+    rows = json.loads(
+        subprocess.run(["node", "-e", code, str(web)], capture_output=True, text=True, check=True).stdout
+    )
+    assert set(rows) <= set(settingrules.RULES)
+    for key, d in rows.items():
+        if d["o"]:
+            lo, hi = actions.SETTING_NUMBERS[key]
+            assert all(lo <= v <= hi for v in d["o"]), key
+            for v in d["o"]:
+                assert actions.build_argv("setting.set", {"key": key, "value": v})[:3] == [
+                    "config",
+                    "set",
+                    key,
+                ]
+        for v in d["sw"] or d["pick"] or []:
+            assert v in actions.SETTING_CHOICES[key], key
+    machines = actions.build_argv(
+        "setting.set", {"key": "workspace.protected_machines", "value": ["a.example.com"]}
+    )
+    assert machines[:3] == ["config", "set", "workspace.protected_machines"]
 
 
 def test_check_wont_do_argv():
@@ -2696,4 +2775,30 @@ def test_inbox_drop_on_a_ticket_puts_the_whole_group_as_one_note(tmp_path, monke
     code, _, out = actions.run_op(tmp_path, "/bin/orch", "inbox.drop", args, session=True)
     assert code == 200 and "Inbox" in out["put_failed"] and "put" not in out, (
         "kept in the Inbox, said plainly"
+    )
+
+
+def test_a_long_paste_goes_as_a_markdown_file_with_the_message():
+    """ORCH-4280: a message box hands a text over 1500 characters on as message-<day>.md (composer longText). The
+    file is taken whole by ticket.attach; the message then names it, well inside MAX_TEXT, which the words alone pass."""
+    import base64
+
+    text = ("Zeile ä 🙂; " + "x" * 80 + "\n") * 150
+    assert len(text) > actions.MAX_TEXT
+    name = "message-2026-12-16.md"
+    files = [{"name": name, "data": base64.b64encode(text.encode("utf-8")).decode()}]
+    assert actions.attachments("ticket.attach", {"ticket": "t_abcdef", "files": files}) == [
+        (name, text.encode("utf-8"))
+    ]
+    # the words alone would be refused: this is why the box makes a file of them
+    with pytest.raises(actions.BadRequest, match="too long"):
+        actions.OPS["run.send"]({"ticket": "t_abcdef", "text": text})
+    said = f"I added a file to this ticket: {name}. Read it and carry on."
+    assert actions.OPS["run.send"]({"ticket": "t_abcdef", "text": said})[2] == ["t_abcdef", said]
+    assert actions.OPS["chat.say"]({"text": said, "ticket": "t_abcdef"})[2] == [said]
+    # Chat with the helper: the file goes on the Chat ticket first, the message may then have no words
+    assert actions.OPS["chat.say"]({"text": "", "files": [name]}) == (
+        ["chat", "say"],
+        [f"--file={name}"],
+        [""],
     )

@@ -1712,6 +1712,19 @@ def copies_disk_forget(root: Path) -> None:
         _DISK.pop(str(root), None)
 
 
+def _setting_rules(root) -> list[dict]:
+    """Each setting of orch.settingrules with its rule, the page words and its value (ORCH-4150). An older core
+    without the table: an empty list, and the page shows nothing new."""
+    try:
+        from orch import settingrules
+    except ImportError:  # pragma: no cover
+        return []
+    try:
+        return settingrules.table(root)
+    except Exception:  # noqa: BLE001  never let one setting break the Settings page
+        return []
+
+
 def _ws_tags(root: Path) -> list[str]:
     """The workspace's own tags; [] with an older core that has none."""
     from orch import config
@@ -1837,6 +1850,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "copies": copies_mode(root),
         "copies_max": copies_max(root),
         "live_max": live_max(root),  # Settings > Helper > Helpers at once: None = no limit (the default)
+        "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
         "copy_setup": copy_setup(root) or "",
         "ws_name": workspace_name(root) or "",
         "ws_description": workspace_description(root) or "",

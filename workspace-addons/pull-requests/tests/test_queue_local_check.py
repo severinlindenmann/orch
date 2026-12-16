@@ -585,6 +585,37 @@ def test_the_runner_saves_a_red_local_check_output(ws, monkeypatch, no_stored_ke
     assert any(x.startswith("Its output: ") for x in logs)
 
 
+def test_a_github_only_handoff_saves_no_output_so_red_ones_stay(ws, monkeypatch, no_stored_keys):
+    """Most groups only go to GitHub; each of those saved its one line before and pushed the outputs of red runs
+    out of the newest OUTPUT_KEEP within hours (ORCH-1124, 15 Dec)."""
+    logs: list[str] = []
+    r = runner.Runner(ws, FakeGitHub({}), lambda repo: FakeGit(), log=logs.append)
+    handoff = localcheck.GITHUB_ONLY + "the group changes relay/src/main.rs"
+    monkeypatch.setattr(
+        localcheck,
+        "run",
+        lambda *a, **k: localcheck.Result(
+            localcheck.BROKEN, 1.0, handoff, [], "local check: GitHub only: ..."
+        ),
+    )
+    res = r.local_check(REPO, "e" * 40, "f" * 40)
+    assert res.verdict == localcheck.BROKEN
+    assert not (store.folder(ws) / "local-checks" / ("e" * 12 + ".log")).exists()
+    assert not any(x.startswith("Its output: ") for x in logs)
+    assert localcheck._github_only({"local": localcheck.BROKEN, "line": handoff})
+    broken = "the check ended with exit code 2: Traceback"
+    assert not localcheck.github_only(
+        localcheck.BROKEN, broken
+    )  # any other broken run still keeps its output
+    monkeypatch.setattr(
+        localcheck, "run", lambda *a, **k: localcheck.Result(localcheck.BROKEN, 1.0, broken, [], "Traceback")
+    )
+    r.local_check(REPO, "d" * 40, "f" * 40)
+    assert (store.folder(ws) / "local-checks" / ("d" * 12 + ".log")).read_text(
+        encoding="utf-8"
+    ) == "Traceback"
+
+
 def test_a_saved_output_hides_lines_that_look_like_a_secret(ws, no_stored_keys):
     key = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
     saved = localcheck.save_output(ws, "9" * 40, f"W3 FAIL\ntoken={key}\nthe end")

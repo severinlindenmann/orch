@@ -845,6 +845,58 @@ def _live_set(a):
     return ["config", "set", "workspace.live_max", str(v)], [], []
 
 
+# ORCH-4150: the settings that were terminal-only, one op for all of them. Each key: what the page may send.
+# The core decides who may change it (orch.settingrules, `--by` the signed-in person); this only checks shape.
+SETTING_NUMBERS = {
+    "workspace.auto_max": (1, 10),
+    "workspace.background_max": (1, 64),
+    "workspace.live_idle_minutes": (1, 10080),
+    "workflow.prepare_daily_limit": (0, 500),
+    "workflow.dispatcher_helpers": (1, 10),
+    "github.merge_per_hour": (1, 200),
+    "github.pr_per_hour": (1, 200),
+    "github.comment_per_hour": (1, 200),
+    "github.other_per_hour": (1, 200),
+}
+SETTING_CHOICES = {
+    "workspace.ios_builds": ("ci", "here"),
+    "workflow.reviewer_answers": ("on", "off"),
+    "workflow.reviewer_look": ("on", "off"),
+    "workflow.decision_first": ("on", "off"),
+    "workflow.dispatcher": ("on", "off"),
+    "workflow.sort": ("suggest", "off"),
+    "diag.report_tickets": ("on", "off"),
+}
+_MACHINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}")  # as orch.config._PROTECTED_RE, any case
+
+
+def _setting_set(a):
+    """Settings > Limits, Safety rules, Finishing and review (ORCH-4150): `orch config set <key> -- <value>`."""
+    _only(a, ("key", "value"))
+    key, v = a.get("key"), a.get("value")
+    if not isinstance(key, str):
+        raise BadRequest("This setting cannot be changed here.")
+    if key in SETTING_NUMBERS:
+        lo, hi = SETTING_NUMBERS[key]
+        if type(v) is not int or not lo <= v <= hi:
+            raise BadRequest(f"Pick a number from {lo} to {hi}.")
+        v = str(v)
+    elif key in SETTING_CHOICES:
+        if v not in SETTING_CHOICES[key]:
+            raise BadRequest("Pick one of the choices shown.")
+    elif key == "workspace.protected_machines":
+        if (
+            not isinstance(v, list)
+            or len(v) > 20
+            or not all(isinstance(m, str) and _MACHINE.fullmatch(m) for m in v)
+        ):
+            raise BadRequest("Write each machine as a name like shop.example.com, at most 20.")
+        v = ",".join(dict.fromkeys(v))  # "" clears the list
+    else:
+        raise BadRequest("This setting cannot be changed here.")
+    return ["config", "set", key], [], [v]
+
+
 COPY_MODES = ("off", "together", "always")
 
 
@@ -2126,6 +2178,7 @@ OPS = {
     "pause.resume": _pause_resume,
     "review.undo": _review_undo,
     "live.set": _live_set,
+    "setting.set": _setting_set,
     "diag.set": _diag_set,
     "typing.set": _typing_set,
     "terminal-typing.set": _terminal_typing_set,
@@ -2743,6 +2796,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             "reviewer_mode.set",
             "review.undo",
             "live.set",
+            "setting.set",
             "copies.set",
             "copies.clean",
             "copies.remove_orphaned",
