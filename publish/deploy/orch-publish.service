@@ -13,6 +13,37 @@ TimeoutStopSec=30
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/var/lib/orch-publish /srv/orch-publish
+# ORCH-4311 (Management MGMT-120): systemd-analyze security 8.3 EXPOSED -> 1.3 OK, tried on the test machine.
+# A later feature that needs more (a capability, raw sockets, another address family) adds it here on purpose.
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+DevicePolicy=closed
+# capabilities count only inside the service's own user namespace: no bind below port 1024 (see docs)
+PrivateUsers=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+CapabilityBoundingSet=
+AmbientCapabilities=
+# AF_NETLINK: the admin listener may name an interface (wt0:8412)
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RemoveIPC=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# a blocked call fails with EPERM instead of killing the service
+SystemCallErrorNumber=EPERM
+# no RestrictSUIDSGID: it blocks the setgid (2770) app data folders; no UMask: app containers share the group
 
 [Install]
 WantedBy=multi-user.target
