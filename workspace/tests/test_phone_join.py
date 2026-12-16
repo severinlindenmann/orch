@@ -79,7 +79,9 @@ def test_a_take_read_before_its_new_topic_has_a_ticket_waits_then_joins(proj, ru
     assert any("second take" in h for h in history(run, t["id"]))
 
 
-def test_a_take_whose_new_topic_never_comes_becomes_its_own_ticket_on_the_last_try(proj, run, conn, monkeypatch):
+def test_a_take_whose_new_topic_never_comes_becomes_its_own_ticket_on_the_last_try(
+    proj, run, conn, monkeypatch
+):
     conn.inbox.append(msg(TAKE, {"text": "lonely take", "join": True}, reply_to=FIRST))
     for _ in range(6):
         conn.acked.clear()

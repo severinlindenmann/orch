@@ -37,7 +37,7 @@ async fn a_take_of_a_pending_new_topic_reaches_the_workspace_with_join_and_reply
         .find(|m| m["id"] == take["id"])
         .expect("the take is in the workspace's inbox");
     assert_eq!(m["reply_to"], first["id"]);
-    assert!(m.get("ticket").map_or(true, |v| v.is_null()), "{m}");
+    assert!(m.get("ticket").is_none_or(|v| v.is_null()), "{m}");
     assert_eq!(
         m["body"],
         json!({"client_id": TAKE, "text": "and the hinge", "join": true})
@@ -57,6 +57,23 @@ async fn a_take_that_names_no_own_new_topic_is_refused() {
             Some(json!({"to": w.id, "client_id": FIRST, "text": "on a ticket", "ticket": "t_q3sum1"})),
         )
         .await;
+    let (_, general) = t
+        .phone(
+            &p,
+            "POST",
+            "/v1/phone/send",
+            Some(json!({"to": w.id, "client_id": "5f4e3d2c-1b0a-4c9d-8e7f-6a5b4c3d2e1f", "text": "hi", "general": true})),
+        )
+        .await;
+    let (s, v) = t
+        .phone(
+            &p,
+            "POST",
+            "/v1/phone/send",
+            Some(json!({"to": w.id, "client_id": TAKE, "text": "x", "join": true, "reply_to": general["id"]})),
+        )
+        .await;
+    assert_eq!(s, 422, "a General text is no new topic: {v}");
     for (why, body) in [
         (
             "no reply_to",

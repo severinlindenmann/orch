@@ -467,7 +467,8 @@ upload of this phone (else `404 not_found`), and an attachment's `size` must equ
 - **The phone's own texts:** `general: true` = General; `ticket` = that topic; neither = a **pending new topic** until a
   workspace ack with `reply_to` = its id names the ticket (then the phone shows it in that topic).
 - **Extra takes of a new topic** (ORCH-3546): a phone text with `join: true`, no `ticket`, no `general` and `reply_to`
-  = a text this phone sent to the same workspace with no ticket (else `422 invalid`; nothing else of move, load,
+  = a new topic this phone sent to the same workspace (no ticket, not General, not a Move, a Load or another take;
+  else `422 invalid`; nothing else of move, load,
   feedback, team or human_review rides along). The relay copies `{join}` into the body and keeps `reply_to`; a
   workspace message with `body.join` → `422`. The phone sends it as soon as the relay stored the first text (its
   `201` gave the id), not after the ack, and in the same per-topic order. The workspace puts it on the ticket that text

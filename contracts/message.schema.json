@@ -269,7 +269,7 @@
       }
     },
     "join": {
-      "description": "Phone texts only (ORCH-3546, relay-api.md Extra takes of a new topic): this text is one more take (a photo, a file, a voice memo, words) of the new topic its reply_to started, sent before the workspace acked that topic. Needs reply_to = a text this phone sent to the same workspace with no ticket; no ticket, no general, no move, load, feedback, team or human_review. The workspace puts it on the ticket that text started and acks it with that ticket; a workspace message with `join` is refused (422).",
+      "description": "Phone texts only (ORCH-3546, relay-api.md Extra takes of a new topic): this text is one more take (a photo, a file, a voice memo, words) of the new topic its reply_to started, sent before the workspace acked that topic. Needs reply_to = a new topic this phone sent to the same workspace (no ticket, not General, a Move, a Load or another take); no ticket, no general, no move, load, feedback, team or human_review. The workspace puts it on the ticket that text started and acks it with that ticket; a workspace message with `join` is refused (422).",
       "const": true
     },
     "load": {

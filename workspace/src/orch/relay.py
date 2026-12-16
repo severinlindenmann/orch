@@ -1320,7 +1320,7 @@ def _joined_topic(root: Path, msg: dict) -> str | None:
     if not isinstance(first, str) or not first:
         return None
     tid = _topic_of_message(root, first)
-    if tid is None or _relay_ext(root, tid).get("from") != msg.get("from"):
+    if tid is None or _relay_ext(root, tid).get("from") != msg.get("from") or _is_general(root, tid):
         return None
     return tid
 
@@ -3969,9 +3969,9 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
         return "General conversation", tid
     joined = None
     if tid is None and not general and body.get("join") is True and not msg.get("ticket"):
-        # ORCH-3546: one more take of a new topic this phone started (reply_to), sent before our ack. It goes on
-        # the ticket that text started. Not made yet (it failed for now, or waits its turn): this one waits too;
-        # on the last try it becomes a ticket of its own, so nothing is lost.
+        # ORCH-3546: one more take of a new topic this phone started (reply_to), sent before our ack. It
+        # goes on the ticket that text started. Not made yet (it failed for now, or waits its turn): this
+        # one waits too; on the last try it becomes a ticket of its own, so nothing is lost.
         joined = _joined_topic(root, msg)
         if joined is None and not final:
             raise Transient("The new topic this take belongs to has no ticket here yet.")
