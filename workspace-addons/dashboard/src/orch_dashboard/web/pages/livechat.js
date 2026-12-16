@@ -248,8 +248,10 @@ function liveCmdParts(text) {
   });
 }
 // The one plain line above the terminal: what the command changes, read before Enter (orch did not check it).
-function liveHereSay(cmd) {
-  return /^\s*sudo\s/.test(String(cmd)) ? 'It changes this computer and asks for your password. Type it in the terminal line below: it goes only to this command, never to the helper or the ticket.'
+const LIVE_HERE_PASSWORD = /(^|[\s;&|(])(sudo|doas|su|ssh|passwd)(\s|$)/;
+function liveHereSay(cmd, running = false) {
+  return LIVE_HERE_PASSWORD.test(String(cmd)) ? 'It may change this computer and ask for your password. Type it only in the terminal line below: orch does not keep it and the helper does not see it.'
+    : running ? 'orch did not check this command. It runs in the terminal below: Stop ends it.'
     : 'orch did not check this command: read it, then press Enter in the terminal below.';
 }
 // Which Run here job shows under which command: each job under the newest message with the same command that came
@@ -270,9 +272,10 @@ function liveHereMatch(blocks, jobs) {
 function liveHereEnd(job, hm) {
   const at = hm(job.ended || job.at), lines = (Array.isArray(job.lines) ? job.lines : []).map(String).filter(x => x.trim());
   if (job.state === 'done') return {st:'done', line:'Ran at ' + at + ' \u00b7 exit 0'};
-  if (job.state === 'stopped') return {st:'stopped', line:/^Not run/.test(job.why || '') ? 'Not run: the terminal closed before Enter' : 'Stopped at ' + at};
+  if (job.state === 'stopped') return /^Not run/.test(job.why || '') ? {st:'stopped', line:'Not run: the terminal closed before Enter'}
+    : {st:'stopped', line:'Stopped at ' + at, note:'Stopped before it finished. The helper is told how it ended.'};
   const last = lines.length ? lines[lines.length - 1].slice(0, 160) : '';
-  return {st:'failed', line:'Ran at ' + at + (job.exit != null ? ' \u00b7 exit ' + job.exit : '') + ' \u00b7 It did not work',
+  return {st:'failed', line:'Ran at ' + at + (job.exit != null ? ' \u00b7 exit ' + job.exit : ''),
     why:'It did not work' + (last ? ': ' + last : '.') + (last && !/[.!?]$/.test(last) ? '.' : '') + ' The helper is told how it ended and answers here.'};
 }
 // --- the page ---
@@ -489,11 +492,11 @@ function liveHereDraw(wrap) {
   }
   kids.push(h('div', {className:'live-cmd'}, h('code', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(cmd) : cmd), acts));
   if (live || opening) {
-    kids.push(h('p', {className:'live-here-say'}, liveHereIcon(/^\s*sudo\s/.test(cmd) ? 'lock' : 'shield'), h('span', {}, liveHereSay(cmd))));
+    kids.push(h('p', {className:'live-here-say'}, liveHereIcon(LIVE_HERE_PASSWORD.test(cmd) ? 'lock' : 'shield'), h('span', {}, liveHereSay(cmd, job?.state === 'running'))));
     const running = job?.state === 'running', right = h('span', {className:'run-right', role:'status'});
     if (opening) right.append(h('span', {className:'spinner'}), h('span', {}, 'Opening\u2026'));
     else right.append(h('span', {}, running ? 'Running' : 'Waiting for your Enter'),
-      h('button', {type:'button', className:'btn ghost xs', 'data-live-here-stop':job.terminal || '', 'data-key':'live-here-stop', 'aria-label':'Stop this command'}, 'Stop'));
+      h('button', {type:'button', className:'btn ghost xs', 'data-live-here-stop':job.id, 'data-key':'live-here-stop', 'aria-label':'Stop this command'}, 'Stop'));
     const folder = job?.folder || '';
     kids.push(h('div', {className:'term run-out run-term' + (running ? '' : ' is-waiting'), role:'group', 'aria-label':'Terminal in this chat'},
       h('div', {className:'term-h'}, h('span', {className:'live-here-where'}, 'Terminal in this chat' + (folder ? ' \u00b7 ' + folder : '')), right),
@@ -506,6 +509,7 @@ function liveHereDraw(wrap) {
     if ((job.lines || []).length) line.append(h('button', {type:'button', className:'btn ghost sm', 'data-live-here-out':'1', 'aria-expanded':String(open), 'data-key':'live-here-out'}, open ? 'Hide output' : 'Show output'));
     kids.push(line);
     if (end.why) kids.push(h('p', {className:'run-help run-error', role:'alert'}, end.why));
+    if (end.note) kids.push(h('p', {className:'meta live-here-help'}, end.note));
     if (open && (job.lines || []).length) kids.push(h('pre', {className:'live-job-out', tabindex:'0', 'aria-label':'What it printed'}, typeof liveJobText === 'function' ? liveJobText(job.lines) : job.lines.join('\n')));
   }
   if (c?.state === 'error') kids.push(h('p', {className:'run-help run-error', role:'alert'}, c.error));
@@ -518,6 +522,13 @@ function liveHereSync(box, tid) {
   const all = typeof window === 'object' && typeof window.liveJobsFor === 'function' ? window.liveJobsFor(tid) : [];
   const got = liveHereMatch(blocks.map(b => ({key:b.dataset.liveHere, cmd:b.dataset.cmd, at:b.dataset.at})), all);
   for (const b of blocks) { b.liveJob = got.get(b.dataset.liveHere) || null; liveHereDraw(b); }
+}
+// Stop in the terminal's header: Ctrl+C into this command's own window (op chat.term.stop), never another window
+async function liveHereStop(wrap, b) {
+  b.disabled = true;
+  const r = await act('chat.term.stop', {ticket:wrap.dataset.ticket, job:b.dataset.liveHereStop}, {quiet:true});
+  if (!r.ok) { b.disabled = false; window.orch?.toast?.(String(r.text || 'It did not stop. Press Ctrl+C in the terminal.').slice(0, 300), 'error'); }
+  window.liveJobsLoad?.(wrap.dataset.ticket, true);
 }
 // The person's click: typing into the plain terminal is the owner's setting, turned on by this click (as a card's
 // Run in terminal); then the core opens the window with the command waiting for Enter (op chat.term).
@@ -538,6 +549,8 @@ async function liveHereRun(wrap) {
   liveHereClicked.set(key, {state:'opened', job:res.job, terminal:res.terminal, at:Date.now()});
   try { await window.LiveSessions?.refresh?.(); } catch (e) { /* it mounts anyway */ }
   liveHereDraw(wrap);
+  // the line about what it changes stays in view over the terminal (read before Enter)
+  wrap.querySelector('.live-here-say')?.scrollIntoView?.({block:'start', behavior:'smooth'});
   window.liveJobsLoad?.(tid, true);
 }
 // ---- an answer of the real conversation with what the helper did and what came out (ORCH-3273, look "cards") ----
@@ -1006,7 +1019,7 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       return;
     }
     const stop = e.target.closest?.('#live-dock [data-live-here-stop]');
-    if (stop) { if (stop.dataset.liveHereStop) window.LiveTerm?.key?.(stop.dataset.liveHereStop, '\x03'); return; }
+    if (stop && here) { liveHereStop(here, stop); return; }
     const run = e.target.closest?.('#live-dock [data-live-run]');
     if (run) { run.closest('details')?.removeAttribute('open'); if (typeof liveRunIn === 'function') liveRunIn(run.dataset.liveRun, run.dataset.ticket, run.dataset.cmd); return; }
     const b = e.target.closest?.('#live-dock button[data-live-view]');  // the pane body carries data-live-view too

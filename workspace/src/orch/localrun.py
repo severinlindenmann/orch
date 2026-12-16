@@ -332,6 +332,12 @@ def listing(root: Path, tid: str) -> list[dict]:
     """The ticket's commands, oldest first, each with its last lines (the chat draws them under the line)."""
     out = []
     for r in _list(root, tid):
+        if r.get("kind") == "here":  # a chat Run here (ORCH-4307): only with orch's own record, as it says
+            from orch import chatrun
+
+            r = chatrun.vouched(root, tid, r)
+            if r is None:
+                continue
         tail, size = _tail(jobs_dir(root, tid) / r["id"], TAIL_LINES)
         out.append({**_public(r), "lines": _masked(root, tail), "bytes": size})
     return out

@@ -1347,7 +1347,7 @@ button.live-pt:hover{color:var(--brand)}
 .live-split .live-run>summary::-webkit-details-marker{display:none}
 .live-here-mark{display:inline-flex;flex:none}
 .live-chat-msg .live-here p{background:none;white-space:normal;padding:0 0 0 var(--s3);border-radius:0}
-.live-here-say{display:flex;align-items:flex-start;gap:var(--s2);margin:0;padding:0 0 0 var(--s3)}
+.live-here-say{display:flex;align-items:flex-start;gap:var(--s2);margin:0;padding:0 0 0 var(--s3);scroll-margin-top:var(--s9)}
 .live-here-say .live-here-mark{color:var(--warning);margin-top:2px}
 .live-here-ran{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;margin:0;padding:0 0 0 var(--s3);color:var(--text-muted);font-size:var(--fs-meta)}
 .live-here-ran[data-st=done] .live-here-mark{color:var(--success)}

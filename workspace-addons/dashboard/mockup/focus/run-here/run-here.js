@@ -65,7 +65,7 @@
     const p = el('p', 'live-here-ran'), failed = r.st === 'failed';
     p.dataset.st = r.st; p.setAttribute('role', 'status');
     p.append(mark(r.st === 'done' ? 'check' : failed ? 'x' : 'minus'),
-      el('span', '', r.st === 'stopped' ? 'Stopped at ' + r.at : 'Ran at ' + r.at + ' · exit ' + r.def.exit + (failed ? ' · It did not work' : '')));
+      el('span', '', r.st === 'stopped' ? 'Stopped at ' + r.at : 'Ran at ' + r.at + ' · exit ' + r.def.exit));
     if (r.out.length) { const b = btn('ghost sm', r.open ? 'Hide output' : 'Show output', () => { r.open = !r.open; changed(r); }); b.setAttribute('aria-expanded', String(r.open)); p.append(b); }
     return p;
   };
@@ -92,13 +92,15 @@
       if (live(r)) {
         const s = el('p', 'live-here-say');
         s.append(mark(sudo(r.def.cmd) ? 'lock' : 'shield'), el('span', '', sudo(r.def.cmd)
-          ? 'It changes this computer and asks for your password. Type it in the terminal line below: it goes only to this command, never to the helper or the ticket.'
+          ? 'It may change this computer and ask for your password. Type it only in the terminal line below: orch does not keep it and the helper does not see it.'
+          : r.st === 'running' ? 'orch did not check this command. It runs in the terminal below: Stop ends it.'
           : 'orch did not check this command: read it, then press Enter in the terminal below.'));
         kids.push(s, term(r));
         if (r.st === 'typed') kids.push(el('p', 'meta live-here-help', 'Typed, not run yet. Click into the terminal and press Enter to run it.'));
       }
       if (over(r)) {
         kids.push(endLine(r));
+        if (r.st === 'stopped') kids.push(el('p', 'meta live-here-help', 'Stopped before it finished. The helper is told how it ended.'));
         if (r.st === 'failed') { const e = el('p', 'run-help run-error', 'It did not work: ' + r.def.lines[r.def.lines.length - 1] + ' The helper is told how it ended and answers here.'); e.setAttribute('role', 'alert'); kids.push(e); }
         if (r.open && r.out.length) { const pre = el('pre', 'live-job-out', r.out.join('\n')); pre.tabIndex = 0; pre.setAttribute('aria-label', 'What it printed'); kids.push(pre); }
       }

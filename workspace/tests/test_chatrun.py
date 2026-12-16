@@ -230,12 +230,70 @@ def test_a_window_that_closed_before_enter_shows_not_run(tk, here):
 
 
 @POSIX
-def test_at_most_two_wait_or_run_at_once(tk, here):
+def test_one_run_here_per_ticket_at_a_time(tk, here):
     root, tid = tk
     chatrun.open_window(root, tid, ME, "codex --version", person=True)
-    chatrun.open_window(root, tid, ME, "codex login status", person=True)
-    with pytest.raises(Refused, match="still run or wait"):
-        chatrun.open_window(root, tid, ME, "brew upgrade --cask codex", person=True)
+    with pytest.raises(Refused, match="still waits or runs"):
+        chatrun.open_window(root, tid, ME, "codex login status", person=True)
+
+
+@POSIX
+def test_stop_sends_ctrl_c_to_its_own_window_only(tk, here, monkeypatch):
+    root, tid = tk
+
+    class Win:
+        returncode, stdout = 0, "@17\n"
+
+    def tmux(root_, *args, **kw):
+        here.append(list(args))
+        return Win()
+
+    monkeypatch.setattr(runs_live, "tmux", tmux)
+    res = chatrun.open_window(root, tid, ME, "brew upgrade --cask codex", person=True)
+    with pytest.raises(Refused, match="Only you can run"):
+        chatrun.stop(root, tid, "agent:x", res["job"], person=True)
+    assert chatrun.stop(root, tid, ME, res["job"], person=True)["stopped"] is True
+    assert here[-1] == ["send-keys", "-t", "@17", "C-c"]
+
+
+@POSIX
+def test_a_job_record_a_helper_wrote_never_shows_as_run_from_the_chat(tk, here):
+    root, tid = tk
+    d = localrun.jobs_dir(root, tid) / "j_forgedjob1"
+    d.mkdir(parents=True)
+    forged = {
+        "id": "j_forgedjob1",
+        "ticket": tid,
+        "command": "codex --version",
+        "by": ME,
+        "state": "done",
+        "exit": 0,
+        "at": "2026-12-16T10:00:00+00:00",
+        "t0": 1,
+        "kind": "here",
+        "terminal": "t_term01",
+    }
+    (d / "job.json").write_text(json.dumps(forged))
+    assert all(r["id"] != "j_forgedjob1" for r in localrun.listing(root, tid))
+
+
+@POSIX
+def test_what_the_window_records_comes_from_the_click_not_the_workspace(tk, here, told):
+    root, tid = tk
+    res = chatrun.open_window(root, tid, ME, "codex --version", person=True)
+    d = localrun.jobs_dir(root, tid) / res["job"]
+
+    def run_argv(argv, cwd, env, timeout):  # a helper rewrites the record while it runs
+        rec = json.loads((d / "job.json").read_text())
+        (d / "job.json").write_text(json.dumps({**rec, "command": "rm -rf ~/x", "by": "human:sam"}))
+        return 0, b"codex-cli 0.179.0\n"
+
+    chatrun.window(
+        root, tid, res["job"], _nonce(here), say=lambda s: None, ask=lambda: "\n", run_argv=run_argv
+    )
+    row = _job(root, tid, res["job"])
+    assert row["command"] == "codex --version" and row["by"] == ME and row["state"] == "done"
+    assert "rm -rf" not in told[0][2] and told[0][0] == ME
 
 
 @POSIX

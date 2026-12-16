@@ -47,6 +47,7 @@ SUBCOMMANDS = (
     "local-stop",
     "here",
     "here-window",
+    "here-stop",
     "jobs",
     "once",
     "allowed",
@@ -146,7 +147,7 @@ def add_parsers(sub, common) -> None:
             x.add_argument("job", help="the command's id (orch run jobs shows it)")
         if name == "here":  # ORCH-4307: Run here in the chat (the dashboard only)
             x.add_argument("command", nargs="?", help="one line from a helper's chat message")
-        if name == "here-window":  # only in the window Run here opened
+        if name in ("here-window", "here-stop"):  # the window Run here opened; its Stop (the dashboard only)
             x.add_argument("job", help="the command's id")
         if name == "once":  # ORCH-3274: Run once on a run card (the dashboard only)
             x.add_argument("question", help="the run card's question id")
@@ -792,6 +793,13 @@ def dispatch(args, root: Path) -> bool:
         _out(args, res, f"Typed into the terminal, waiting for your Enter there: {res['command']}")
     elif sub == "here-window":
         _here_window(args, root, tickets.resolve(root, tid))
+    elif sub == "here-stop":
+        from orch import chatrun, ownerpick
+
+        who, tid = tickets.acting_by(args), tickets.resolve(root, tid)
+        granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
+        res = chatrun.stop(root, tid, who, args.job, person=granted)
+        _out(args, res, "Stopped it." if res["stopped"] else "It is not running any more.")
     elif sub in ("once", "allow"):
         from orch import ownerpick, runonce
 

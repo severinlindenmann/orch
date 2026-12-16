@@ -15,7 +15,7 @@ const LIVE = { name: 'focus', label: 'Focus', icon: 'target', active: true, remo
 
 module.exports = {
   name: 'Live chat: Run here runs a helper\'s command in a terminal under it',
-  covers: ['chat.term'],
+  covers: ['chat.term', 'chat.term.stop'],
   async run({ page, open, reload, act, must, orch, orchAsPerson, python, workspace, shot }) {
     fs.mkdirSync(path.join(workspace, 'tools'), { recursive: true });
     fs.writeFileSync(path.join(workspace, 'tools', 'ask-pass.sh'), 'printf "Password: "\nstty -echo\nread pw\nstty echo\necho\necho\n[ "$pw" = "s3cret" ] && echo "All stored."\n');
@@ -84,7 +84,7 @@ tickets._write(root, t)
       await page.locator('#live-dock [data-live-here]').first().waitFor({ timeout: 15000 });
     };
     const block = cmd => page.locator('#live-dock [data-live-here]').filter({ has: page.locator('code', { hasText: cmd }) }).first();
-    const pictures = name => shot(name, page.locator('#live-dock [data-live-here]').last());
+    const pictures = (name, el) => shot(name, el || page.locator('#live-dock [data-live-here]').last());
     try {
       await open('#home');
       await openPane();
@@ -107,20 +107,23 @@ tickets._write(root, t)
       must(/orch did not check this command/.test(opened), 'no plain line above the terminal');
       must(opened.indexOf('orch did not check') < opened.indexOf('Terminal in this chat'), 'the plain line is not above the terminal');
       must(await first.locator('.term-h [data-key="live-here-stop"]').count() === 1, 'no Stop in the terminal header');
+      await page.waitForTimeout(800);  // the smooth scroll to the plain line
+      must(await first.locator('.live-here-say').isVisible() && await first.locator('.live-here-say').evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }),
+        'the plain line above the terminal is not in view after Run here');
       must(await first.locator('.run-term-live').count() === 1, 'the live terminal is not under the command');
       const term = termNow();
       must(term, 'the plain terminal is not open');
       const screen = await waitScreen(term, '$ echo orch-4307-ran');
       must(!screen.split('\n').some(l => l.trim() === 'orch-4307-ran'), 'the command ran before Enter');
       await page.waitForTimeout(1500);
-      await pictures('waiting');
+      await pictures('waiting', first);
       keys(term, 'Enter');  // the person's Enter
       await first.locator('.live-here-ran[data-st="done"]').waitFor({ timeout: 30000 });
       must(/Ran at \d\d:\d\d · exit 0/.test(await first.locator('.live-here-ran').innerText()), 'the block does not fold to "Ran at .. · exit 0"');
       must(!(await first.locator('.run-term-live').count()), 'the terminal stays open after it ended');
       await first.getByRole('button', { name: 'Show output' }).click();
       await first.locator('.live-job-out').filter({ hasText: 'orch-4307-ran' }).waitFor({ timeout: 5000 });
-      await pictures('done');
+      await pictures('done', first);
       await reload();
       await openPane();
       await block('echo orch-4307-ran').locator('.live-here-ran[data-st="done"]').waitFor({ timeout: 15000 });
@@ -135,7 +138,7 @@ tickets._write(root, t)
       await waitScreen(t2, 'Password:');
       await pw.locator('[data-live-here][data-state="running"], .run-term:not(.is-waiting)').first().waitFor({ timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(1500);
-      await pictures('password');
+      await pictures('password', pw);
       keys(t2, 's3cret', 'Enter');
       await pw.locator('.live-here-ran[data-st="done"]').waitFor({ timeout: 30000 });
       await pw.getByRole('button', { name: 'Show output' }).click();
@@ -152,7 +155,7 @@ tickets._write(root, t)
       keys(t3, 'Enter');
       await st.locator('.live-here-ran[data-st="failed"]').waitFor({ timeout: 30000 });
       must(/It did not work: Not logged in\. The helper is told/.test(await st.innerText()), 'the failure has no plain sentence');
-      await pictures('failed');
+      await pictures('failed', st);
 
       // a long one shows Running, and Stop in the terminal header stops it
       const slow = block('sh tools/slow.sh');
@@ -164,10 +167,10 @@ tickets._write(root, t)
       await waitScreen(t4, 'Downloading');
       await slow.locator('[data-state="running"]').or(page.locator('#live-dock [data-live-here][data-state="running"]')).first().waitFor({ timeout: 15000 });
       await page.waitForTimeout(1000);
-      await pictures('running');
-      await slow.locator('[data-key="live-here-stop"]').click();
+      await pictures('running', slow);
+      await act('chat.term.stop', () => slow.locator('[data-key="live-here-stop"]').click());
       await slow.locator('.live-here-ran[data-st="stopped"]').waitFor({ timeout: 30000 });
-      await pictures('stopped');
+      await pictures('stopped', slow);
       const hist = orchAsPerson('ticket', 'show', tid, '--json');
       must(/You ran from the chat: echo orch-4307-ran/.test(hist), 'the ticket does not say the command ran');
     } finally {

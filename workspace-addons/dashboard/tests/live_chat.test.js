@@ -461,7 +461,10 @@ test('a command the helper offers only as a fallback is marked, the next step is
 });
 
 test('the line above the terminal says a sudo command asks for the password, any other that orch did not check it', () => {
-  assert.match(C.liveHereSay('sudo xattr -d x /opt/x'), /asks for your password.*never to the helper/);
+  assert.match(C.liveHereSay('sudo xattr -d x /opt/x'), /ask for your password.*helper does not see it/);
+  assert.match(C.liveHereSay('brew update && sudo softwareupdate -i -a'), /ask for your password/);
+  assert.match(C.liveHereSay('ssh pi@kitchen'), /ask for your password/);
+  assert.doesNotMatch(C.liveHereSay('echo pseudo'), /password/);
   assert.match(C.liveHereSay('brew upgrade --cask codex'), /orch did not check this command/);
 });
 
@@ -479,8 +482,10 @@ test('how a Run here ended reads as one plain line; a failure says why and that 
   const hm = () => '11:42';
   assert.deepEqual(plain(C.liveHereEnd({state:'done', exit:0, lines:['ok']}, hm)), {st:'done', line:'Ran at 11:42 · exit 0'});
   const f = C.liveHereEnd({state:'failed', exit:1, lines:['Not logged in.', '']}, hm);
-  assert.equal(f.line, 'Ran at 11:42 · exit 1 · It did not work');
+  assert.equal(f.line, 'Ran at 11:42 · exit 1');
   assert.equal(f.why, 'It did not work: Not logged in. The helper is told how it ended and answers here.');
   assert.equal(C.liveHereEnd({state:'stopped', why:'Not run: the terminal closed.'}, hm).line, 'Not run: the terminal closed before Enter');
   assert.equal(C.liveHereEnd({state:'stopped'}, hm).line, 'Stopped at 11:42');
+  assert.match(C.liveHereEnd({state:'stopped'}, hm).note, /Stopped before it finished\. The helper is told/);
+  assert.match(C.liveHereSay('brew upgrade --cask codex', true), /Stop ends it/);
 });

@@ -86,10 +86,12 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
         raise Refused(why.replace("a card cannot run", "the chat cannot run"))
     cwd = str(Path(root).resolve())
     with localrun._admit(root, tid):  # noqa: SLF001  one start at a time per ticket
-        busy = [r for r in localrun._list(root, tid) if r.get("state") in ("running", "waiting")]  # noqa: SLF001
-        if len(busy) >= localrun.JOBS_AT_ONCE:
+        # one Run here per ticket at a time: its terminal shows the window in front, Enter and Stop go to it
+        rows = [vouched(root, tid, r) for r in localrun._list(root, tid) if r.get("kind") == KIND]  # noqa: SLF001
+        busy = [r for r in rows if r and r.get("state") in ("running", "waiting")]
+        if busy:
             raise Refused(
-                f"{localrun.JOBS_AT_ONCE} commands of this ticket still run or wait. Finish one first."
+                "A command of this chat still waits or runs in its terminal. Finish or stop it first."
             )
         localrun._prune(root, tid)  # noqa: SLF001
         term = sessions.new(root, "terminal", by)
@@ -104,27 +106,106 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
         doc = {"id": job, "ticket": tid, "command": line, "by": by, "state": "waiting", "at": at,
                "t0": time.time(), "folder": cwd, "computer": runs.host(), "kind": KIND,
                "terminal": term["id"]}  # fmt: skip
-        localrun._write(d, doc)  # noqa: SLF001
         nonce = secrets.token_urlsafe(24)
-        runcard._put_claim(root, nonce, {"ticket": tid, "job": job, "by": by, "command": line,  # noqa: SLF001
-                                         "kind": CLAIM_KIND, "terminal": term["id"], "at": at})  # fmt: skip
-        env = ["-e", f"{runcard.CARDRUN_ENV}={nonce}", "-e", f"ORCH_ROOT={root}"]
-        for k in ("ORCH_HOME", "ORCH_HOME_STRICT"):  # the same orch home as this orch
-            if os.environ.get(k):
-                env += ["-e", f"{k}={os.environ[k]}"]
-        r = runs_live.tmux(
-            root, "new-window", "-t", f"={term['id']}:", "-n", sessions.CARDRUN_WINDOW, "-c", cwd, *env,
-            "--", *runcard._orch_argv(), "run", "here-window", tid, job,  # noqa: SLF001
-        )  # fmt: skip
-        if r.returncode != 0:
+        guard = {"ticket": tid, "job": job, "by": by, "command": line, "terminal": term["id"], "at": at,
+                 "state": "waiting"}  # fmt: skip
+        try:
+            localrun._write(d, doc)  # noqa: SLF001
+            _guard_write(root, tid, job, guard)
+            claim = {"ticket": tid, "job": job, "by": by, "command": line, "kind": CLAIM_KIND,
+                     "terminal": term["id"], "at": at}  # fmt: skip
+            runcard._put_claim(root, nonce, claim)  # noqa: SLF001
+            env = ["-e", f"{runcard.CARDRUN_ENV}={nonce}", "-e", f"ORCH_ROOT={root}"]
+            for k in ("ORCH_HOME", "ORCH_HOME_STRICT"):  # the same orch home as this orch
+                if os.environ.get(k):
+                    env += ["-e", f"{k}={os.environ[k]}"]
+            r = runs_live.tmux(
+                root, "new-window", "-P", "-F", "#{window_id}", "-t", f"={term['id']}:", "-n",
+                sessions.CARDRUN_WINDOW, "-c", cwd, *env,
+                "--", *runcard._orch_argv(), "run", "here-window", tid, job,  # noqa: SLF001
+            )  # fmt: skip
+            if r.returncode != 0:
+                raise Refused(
+                    "The terminal could not open the command. Copy it and run it in your own terminal."
+                )
+            win = str(getattr(r, "stdout", "") or "").strip()
+            if re.fullmatch(r"@\d{1,9}", win):
+                _guard_write(root, tid, job, {**guard, "window": win})
+        except BaseException:
             runcard._take_claim(root, nonce)  # noqa: SLF001
             _drop(d)
-            raise Refused("The terminal could not open the command. Copy it and run it in your own terminal.")
+            with contextlib.suppress(OSError):
+                _guard(root, tid, job).unlink()
+            raise
     with contextlib.suppress(Refused, OSError):
         tickets.note_history(
             root, tid, by, f"Opened a chat command in the terminal: {line[:200]}", "dashboard"
         )
     return {"ok": True, "terminal": term["id"], "job": job, "command": line}
+
+
+def _guard(root: Path, tid: str, job: str) -> Path:
+    """orch's own record of a Run here job, in the guarded orch home (never the workspace a helper may write):
+    only a job with one shows in the chat as run from it, with the state and exit written here."""
+    from orch import home as orch_home
+
+    d = orch_home.key_dir(Path(root)) / "runcard" / "chatrun"
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return d / f"{tid}.{job}.json"
+
+
+def _guard_write(root: Path, tid: str, job: str, doc: dict) -> None:
+    import json
+
+    p = _guard(root, tid, job)
+    tmp = p.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | localrun.NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(doc, f)
+    os.replace(tmp, p)
+
+
+def guard_read(root: Path, tid: str, job: str) -> dict | None:
+    import json
+
+    try:
+        doc = json.loads(_guard(root, tid, job).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) and doc.get("ticket") == tid and doc.get("job") == job else None
+
+
+def vouched(root: Path, tid: str, row: dict) -> dict | None:
+    """A Run here row of the jobs list as orch vouches for it: its command, person, terminal and how it ended
+    from the guarded record (the workspace's job.json may have been edited); None when orch has no record."""
+    g = guard_read(root, tid, str(row.get("id") or ""))
+    if not g:
+        return None
+    out = {**row, "command": g.get("command"), "by": g.get("by"), "terminal": g.get("terminal")}
+    if g.get("state") in ("waiting", "running") and row.get("state") in ("stopped", "failed"):
+        return out  # its window is gone without an end (localrun._settle): not run, or stopped when orch did
+    for k in ("state", "exit", "ended", "why"):
+        if k in g:
+            out[k] = g[k]
+    return out
+
+
+def stop(root: Path, tid: str, by: str, job: str, *, person: bool) -> dict:
+    """Stop in the terminal's header: Ctrl+C into this job's own window (never another window of the plain
+    terminal). Waiting for Enter it leaves without running; running, the command gets the interrupt."""
+    from orch import runs_live, tickets
+
+    if not person or not history.is_person_line(by) or localrun._token_browser():  # noqa: SLF001
+        raise Refused(PERSON_REFUSAL)
+    tid = tickets.load(root, tid)["id"]
+    if not localrun.JOB_ID.fullmatch(str(job or "")):
+        raise Refused("That is not a command of this ticket.")
+    g = guard_read(root, tid, job)
+    win = str((g or {}).get("window") or "")
+    if not g or g.get("state") not in ("waiting", "running") or not re.fullmatch(r"@\d{1,9}", win):
+        return {"id": job, "stopped": False}
+    r = runs_live.tmux(root, "send-keys", "-t", win, "C-c")
+    return {"id": job, "stopped": r.returncode == 0}
 
 
 def _drop(d: Path) -> None:
@@ -177,12 +258,24 @@ def window(root: Path, tid: str, job: str, nonce: str | None, *, say=print, ask=
         ask = runcard.enter_prompt(WINDOW_HEAD.format(cwd=cwd), line)
     else:
         say(WINDOW_HEAD.format(cwd=cwd))
+    guard = guard_read(root, tid, job) or {
+        "ticket": tid, "job": job, "by": taken["by"], "command": line, "terminal": taken.get("terminal"),
+        "at": taken.get("at"),
+    }  # fmt: skip
     if not runcard._enter(ask):  # noqa: SLF001
         _drop(d)  # nothing ran: the message shows Run here again
+        with contextlib.suppress(OSError):
+            _guard(root, tid, job).unlink()
         say("\norch: not run.")
         return 1
-    rec = {**localrun._read(d), "state": "running", "started": _now(), "t0": time.time()}  # noqa: SLF001
+    # from here on only verified values: the claim's command and person, never what job.json says now
+    base = {"id": job, "ticket": tid, "command": line, "by": taken["by"], "kind": KIND, "folder": cwd,
+            "terminal": taken.get("terminal"), "at": taken.get("at"), "computer": rec.get("computer"),
+            "watcher": os.getpid()}  # fmt: skip
+    rec = {**base, "state": "running", "started": _now(), "t0": time.time()}
     localrun._write(d, rec)  # noqa: SLF001
+    with contextlib.suppress(OSError):
+        _guard_write(root, tid, job, {**guard, "state": "running"})
     t0 = time.monotonic()
     try:
         code, raw = (run_argv or runcard._pty_run)(_shell(line), cwd, runcard._cardrun_env(root), timeout)  # noqa: SLF001
@@ -202,6 +295,9 @@ def window(root: Path, tid: str, job: str, nonce: str | None, *, say=print, ask=
     rec = {**rec, "state": state, "exit": code if isinstance(code, int) and code >= 0 else None,
            "ended": _now(), "secs": secs, **({"why": why} if why else {})}  # fmt: skip
     localrun._write(d, rec)  # noqa: SLF001
+    with contextlib.suppress(OSError):
+        _guard_write(root, tid, job, {**guard, "state": state, "exit": rec["exit"], "ended": rec["ended"],
+                                      **({"why": why} if why else {})})  # fmt: skip
     word = _end_words(state, rec["exit"])
     _tell(root, tid, rec, text, word)
     say("\norch: " + {"done": "it ended well. The chat shows it; the helper is told.",
