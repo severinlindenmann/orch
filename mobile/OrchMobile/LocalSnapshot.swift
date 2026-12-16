@@ -22,7 +22,7 @@ struct LocalSnapshot: Codable, Equatable {
     var messagesNext: String?
     /// The device feed read so far (ORCH-3535, issue 4459): nil in a file from before, then the feed is read from the start.
     var feed: KeptFeed? = nil
-    /// Signature verdicts of the kept rows (ORCH-4235): nil in a file from before, then each row is checked once more.
+    /// Envelope check verdicts of the kept rows (ORCH-4235): nil in a file from before, then each row is checked once more.
     var verdicts: [String: SignatureVerdicts.Saved]? = nil
 }
 

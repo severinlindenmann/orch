@@ -891,7 +891,7 @@ final class AppModel {
                    uniquingKeysWith: { a, _ in a })
     }
 
-    /// Runs the signature checks of rows not seen yet off the main thread (ORCH-4235); `checked` then only looks them up.
+    /// Runs the envelope checks of rows not seen yet off the main thread (ORCH-4235); `checked` then only looks them up.
     private func warmVerdicts(messages: [PhoneMessage] = [], questions: [Question] = []) async {
         guard let me = credentials?.phoneId ?? (useMock ? "ph_mock000000" : nil) else { return }
         let accepted = trust.accepted(), hints = keyHints, signedOnly = signedOnly, store = verdicts
@@ -910,8 +910,8 @@ final class AppModel {
             // Only this phone's own messages skip the check; one that claims another phone is never shown.
             if m.fromPhone { return m.message.from == me ? m : nil }
             // What is shown is rebuilt from the signed bytes, never the relay's JSON fields (ORCH-1296).
-            let (verdict, signed) = verdicts.shown(m.message, me: me, accepted: accepted, hints: hints, signedOnly: signedOnly)
-            let shown = signed.map { PhoneMessage(message: $0, workspaceName: m.workspaceName, deliveredAt: m.deliveredAt, clientId: m.clientId) }
+            let (verdict, copy) = verdicts.shown(m.message, me: me, accepted: accepted, hints: hints, signedOnly: signedOnly)
+            let shown = copy.map { PhoneMessage(message: $0, workspaceName: m.workspaceName, deliveredAt: m.deliveredAt, clientId: m.clientId) }
             switch (verdict, shown) {
             case (.ok, let s?), (.unsigned, let s?): return s
             case (.held, let s?):
@@ -931,8 +931,8 @@ final class AppModel {
         guard let me = credentials?.phoneId ?? (useMock ? "ph_mock000000" : nil) else { return [] }
         let accepted = trust.accepted(), hints = keyHints
         return items.compactMap { q in
-            let (verdict, signed) = verdicts.shown(q.message, me: me, accepted: accepted, hints: hints, signedOnly: signedOnly)
-            switch (verdict, signed) {
+            let (verdict, copy) = verdicts.shown(q.message, me: me, accepted: accepted, hints: hints, signedOnly: signedOnly)
+            switch (verdict, copy) {
             case (.ok, let s?), (.unsigned, let s?): return Question(message: s, workspaceName: q.workspaceName)
             case (.held, _): return nil
             default:
