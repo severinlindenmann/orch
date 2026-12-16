@@ -198,6 +198,8 @@
     // how this browser is signed in: 'link' (the sign-in link), 'password', 'relay', 'token', null (reading only);
     // undefined until the answer is here (ORCH-3410)
     kind: () => (me ? (me.login || null) : undefined),
+    // ORCH-4350: the workspace's owner on their own password or relay sign-in (runs "!" lines and command cards)
+    owner: () => !!me?.owner,
     ownName: () => !!me?.own_name,  // ORCH-3035, ORCH-3033: signed in as themselves (password and code, or the relay)
     // signed in for reading only (the cookie without this page's own part); false until the answer is here
     viewOnly: () => !!me && !me.login,

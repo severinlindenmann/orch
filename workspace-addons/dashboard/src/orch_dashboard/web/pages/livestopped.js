@@ -27,12 +27,13 @@ function liveBang(text) {
   const cmd = s.slice(1).trim();
   return cmd ? cmd : null;
 }
-// ORCH-3410: only the sign-in link runs a "!" line. A browser signed in another way (password, relay, an old token)
+// ORCH-3410: only the sign-in link (and, ORCH-4350, the owner's own password or relay sign-in) runs a "!" line. A browser signed in another way (password, relay, an old token)
 // gets why at its first Send, never "Press Send again" first. `login` is window.orchLogin.
 const liveLoginKind = login => (typeof login?.kind === 'function' ? login.kind() : undefined);
 function liveBangRefused(login) {
   const kind = liveLoginKind(login);
-  return typeof kind === 'string' && kind !== 'link' ? LIVE_BANG_OWNER_ONLY : '';
+  const owner = typeof login?.owner === 'function' && login.owner();  // ORCH-4350: the owner's own sign-in runs it
+  return typeof kind === 'string' && kind !== 'link' && !owner ? LIVE_BANG_OWNER_ONLY : '';
 }
 // The once-per-browser "Press Send again" note: for the sign-in link, and while the sign-in answer is not here yet (the
 // server then still refuses a browser that may not run it). A reading-only browser goes straight to the server, which
