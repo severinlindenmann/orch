@@ -1,0 +1,33 @@
+# Template add-on (orch.addon/1). Every key below works with today's orch; the commented ones are proposed
+# in marketplace/CONCEPT.md section 4 and are ignored until orch knows them.
+schema = "orch.addon/1"
+orch_api = 1
+name = "printer"
+version = "0.1.0"
+description = "Shows the printer's state, its ink and the last documents printed."
+run = "orch_printer"
+skill = "skills/orch-printer"
+
+[about]
+group = "computer"
+can = "See the printer's state and the last printed documents"
+until = "Helpers cannot see the printer"
+
+[dashboard]
+label = "Printer"
+icon = "box"
+order = 80
+subtitle = "State, ink and the last documents printed."
+
+# Proposed (CONCEPT.md 4), not read by orch yet:
+# min_orch = "0.30"
+# [[command]]
+# name = "status"
+# summary = "Is the printer ready, busy or stopped"
+# [[home_card]]
+# title = "Printer"
+# args = ["card", "--json"]
+# size = "small"
+# refresh = 60
+# [permissions]
+# programs = ["lpstat"]

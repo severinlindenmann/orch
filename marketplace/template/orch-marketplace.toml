@@ -1,0 +1,10 @@
+# A source repo of orch add-ons (orch.marketplace/1). Copy this folder into your own git repo, rename, push.
+# Then: orch addon source add <your git link>   (or one add-on: orch addon add <git link>#printer)
+schema = "orch.marketplace/1"
+id = "acme"
+title = "Acme office add-ons"
+
+[[addon]]
+name = "printer"
+path = "addons/printer"
+category = "computer"

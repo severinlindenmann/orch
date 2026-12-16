@@ -1,0 +1,114 @@
+# orch's own marketplace index (ORCH-3575 draft, orch.marketplace/1). Lists every add-on orch ships, with its tier.
+# The code stays where it is for now; `path` is relative to the repo root.
+schema = "orch.marketplace/1"
+id = "orch"
+title = "orch"
+
+[[addon]]
+name = "dashboard"
+path = "workspace-addons/dashboard"
+tier = "built-in"
+why = "Draws every page and every add-on view"
+
+[[addon]]
+name = "focus"
+path = "workspace-addons/focus"
+tier = "built-in"
+why = "Watching and answering helpers is the main loop of orch"
+
+[[addon]]
+name = "automation"
+path = "workspace-addons/automation"
+tier = "built-in"
+why = "Waking and repeating tickets is part of the ticket flow"
+
+[[addon]]
+name = "lessons"
+path = "workspace-addons/lessons"
+tier = "built-in"
+why = "Part of how helpers work in a workspace"
+
+[[addon]]
+name = "monitor"
+path = "workspace-addons/monitor"
+tier = "built-in"
+why = "Keeps the computer safe; refuses helper starts when it is full"
+
+[[addon]]
+name = "usage"
+path = "workspace-addons/usage"
+tier = "built-in"
+why = "Every helper start asks it which account to use"
+
+[[addon]]
+name = "skills"
+path = "workspace-addons/skills"
+tier = "built-in"
+why = "Shows what helpers get and turns it off"
+
+[[addon]]
+name = "relay"
+path = "workspace/src/orch/builtin/relay"
+tier = "built-in"
+why = "Inside the orch package; off until turned on"
+
+[[addon]]
+name = "publish"
+path = "workspace/src/orch/builtin/publish"
+tier = "built-in"
+why = "Inside the orch package; off until turned on"
+
+[[addon]]
+name = "factory"
+path = "workspace-addons/factory"
+tier = "listed"
+why = "Big runs from an idea; not every workspace needs it"
+
+[[addon]]
+name = "pull-requests"
+path = "workspace-addons/pull-requests"
+tier = "listed"
+why = "Only for teams that use GitHub pull requests"
+
+[[addon]]
+name = "personal"
+path = "workspace-addons/personal"
+tier = "listed"
+why = "Private sources; only on request"
+
+[[addon]]
+name = "browse"
+path = "workspace-addons/browse"
+tier = "listed"
+why = "Downloads a browser program"
+
+[[addon]]
+name = "sync"
+path = "workspace-addons/sync"
+tier = "listed"
+suggested = true
+why = "Needs a place to copy to; many teams already have git"
+
+[[addon]]
+name = "services"
+path = "workspace-addons/services"
+tier = "listed"
+why = "Background jobs for people who run their own programs"
+
+[[addon]]
+name = "insights"
+path = "workspace-addons/insights"
+tier = "listed"
+why = "Read-only counts; nice to have"
+
+[[addon]]
+name = "files"
+path = "workspace-addons/files"
+tier = "listed"
+why = "Preview: not finished yet"
+
+[[addon]]
+name = "context"
+path = "workspace-addons/context"
+tier = "listed"
+why = "Preview: not finished yet"
