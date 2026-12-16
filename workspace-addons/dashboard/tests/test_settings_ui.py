@@ -21,7 +21,7 @@ def test_settings_navigation_and_cards():
         "role:'status', className:'meta test-note'",
         "'data-action':'agent-test'",
         "'data-action':'settings-addon'",
-        "settingsText('p', {className:'meta'}, addon.description)",
+        "settingsText('span', {className:'meta'}, r.line)",  # ORCH-4319: the add-on list row (settings-home.js)
         "panelOf(id) === 'repeats'",
         "isPublish(id)",
         "a?.dashboard?.label",

@@ -1,0 +1,118 @@
+# orch's own marketplace index (orch.marketplace/1, ORCH-3575 concept, built in ORCH-4319). Every add-on orch ships,
+# with its tier and why. One rule: an add-on is built in when the helper loop or the safety of the computer and the
+# budget needs it; every other one is "From orch" (shipped with this orch version, added with one click).
+#   tier = "built-in" | "orch";  why = one plain line;  suggested = true: offered first (optional).
+# The code stays where it is; `path` is relative to the repo root. After a change run:
+#   python3 scripts/gen_shipped_addons.py   (writes workspace/src/orch/marketplace.json, which orch reads)
+schema = "orch.marketplace/1"
+id = "orch"
+title = "orch"
+
+[[addon]]
+name = "dashboard"
+path = "workspace-addons/dashboard"
+tier = "built-in"
+why = "Draws every page and every add-on view"
+
+[[addon]]
+name = "focus"
+path = "workspace-addons/focus"
+tier = "built-in"
+why = "Watching and answering helpers is the main loop of orch"
+
+[[addon]]
+name = "automation"
+path = "workspace-addons/automation"
+tier = "built-in"
+why = "Waking and repeating tickets is part of the ticket flow"
+
+[[addon]]
+name = "lessons"
+path = "workspace-addons/lessons"
+tier = "built-in"
+why = "Part of how helpers work in a workspace"
+
+[[addon]]
+name = "monitor"
+path = "workspace-addons/monitor"
+tier = "built-in"
+why = "Keeps the computer safe; refuses helper starts when it is full"
+
+[[addon]]
+name = "usage"
+path = "workspace-addons/usage"
+tier = "built-in"
+why = "Every helper start asks it which account to use"
+
+[[addon]]
+name = "skills"
+path = "workspace-addons/skills"
+tier = "built-in"
+why = "Shows what helpers get and turns it off"
+
+[[addon]]
+name = "relay"
+path = "workspace/src/orch/builtin/relay"
+tier = "built-in"
+why = "Inside the orch package; off until turned on"
+
+[[addon]]
+name = "publish"
+path = "workspace/src/orch/builtin/publish"
+tier = "built-in"
+why = "Inside the orch package; off until turned on"
+
+[[addon]]
+name = "factory"
+path = "workspace-addons/factory"
+tier = "orch"
+why = "Big runs from an idea; not every workspace needs it"
+
+[[addon]]
+name = "pull-requests"
+path = "workspace-addons/pull-requests"
+tier = "orch"
+why = "Only for teams that use GitHub pull requests"
+
+[[addon]]
+name = "personal"
+path = "workspace-addons/personal"
+tier = "orch"
+why = "Private sources; only on request"
+
+[[addon]]
+name = "browse"
+path = "workspace-addons/browse"
+tier = "orch"
+why = "Downloads a browser program"
+
+[[addon]]
+name = "sync"
+path = "workspace-addons/sync"
+tier = "orch"
+suggested = true
+why = "Needs a place to copy to; many teams already have git"
+
+[[addon]]
+name = "services"
+path = "workspace-addons/services"
+tier = "orch"
+why = "Background jobs for people who run their own programs"
+
+[[addon]]
+name = "insights"
+path = "workspace-addons/insights"
+tier = "orch"
+why = "Read-only counts; nice to have"
+
+[[addon]]
+name = "files"
+path = "workspace-addons/files"
+tier = "orch"
+why = "Preview: not finished yet"
+
+[[addon]]
+name = "context"
+path = "workspace-addons/context"
+tier = "orch"
+why = "Preview: not finished yet"
