@@ -79,7 +79,7 @@ final class SignatureVerdicts: @unchecked Sendable {
             }
         }
         let (v, s) = IncomingCheck.shown(m, me: me, accepted: accepted, hints: hints, nowMs: nowMs, signedOnly: signedOnly)
-        keep(k, v, from: m.from, keyId: e.keyId, copy: s.map(Copy.text), signedTimes: s.flatMap { Self.times(e) },
+        keep(k, v, from: m.from, keyId: e.keyId, copy: s.map(Copy.text), signedTimes: s == nil ? nil : Self.times(e),
              accepted: accepted, hints: hints)
         return (v, s)
     }
@@ -100,7 +100,7 @@ final class SignatureVerdicts: @unchecked Sendable {
             }
         }
         let (v, s) = IncomingCheck.shown(q, me: me, accepted: accepted, hints: hints, nowMs: nowMs, signedOnly: signedOnly)
-        keep(k, v, from: q.from, keyId: e.keyId, copy: s.map(Copy.question), signedTimes: s.flatMap { Self.times(e) },
+        keep(k, v, from: q.from, keyId: e.keyId, copy: s.map(Copy.question), signedTimes: s == nil ? nil : Self.times(e),
              accepted: accepted, hints: hints)
         return (v, s)
     }
