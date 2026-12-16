@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # The relay browser page's click-through (ORCH-1197, #2495): a relay built from this checkout on loopback with a
 # temp data folder, browsers signed in at /app with a relay account (signin.mjs) with Playwright: webapp.mjs (sign-in,
-# Web app switch, sign-out) and clickthrough.mjs (the page itself). ONLY=webapp runs one of them.
+# Web app switch, sign-out), clickthrough.mjs (the page itself), screens.mjs, install.mjs and more.mjs (step 4: read
+# aloud, groups, team chat, Start, the viewer with comment pins, location) and walk.mjs (the release walk: an Android
+# phone, a desktop, a shared computer; ORCH-4144). ONLY=webapp runs one of them.
 #
 #   relay/tests/browser-page/run.sh [path/to/orch-relay]     default: relay/target/debug/orch-relay
 #
@@ -19,6 +21,8 @@ port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0));
 rp="$(port)"; ra="$(port)"
 # ORCH-4142: browser pushes go to install.mjs's own receiver, never to a push service
 export WEBPUSH_PORT="$(port)"
+# ORCH-4143: reading aloud goes to more.mjs's own fake voice service, never to Deepgram
+export SPEECH_PORT="$(port)"
 head -c 32 /dev/urandom > "$tmp/master.key"
 export ADMIN_TOKEN="ct-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
 export PUB="http://127.0.0.1:$rp" ADM="http://127.0.0.1:$ra"
@@ -26,6 +30,7 @@ ORCH_RELAY_DATA_DIR="$tmp/data" ORCH_RELAY_MASTER_KEY_FILE="$tmp/master.key" \
   ORCH_RELAY_LISTEN="127.0.0.1:$rp" ORCH_RELAY_ADMIN_LISTEN="127.0.0.1:$ra" \
   ORCH_RELAY_ADMIN_TOKEN="$ADMIN_TOKEN" ORCH_RELAY_PUBLIC_ORIGIN="$PUB" \
   ORCH_RELAY_TEST_WEBPUSH_TO="http://127.0.0.1:$WEBPUSH_PORT/push" \
+  ORCH_RELAY_TEST_SPEECH_URL="http://127.0.0.1:$SPEECH_PORT" \
   "$bin" > "$OUT/relay.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$tmp/data" "$tmp/master.key"' EXIT
@@ -40,4 +45,4 @@ curl -fs "$PUB/health" > /dev/null || { echo "the relay did not answer on $PUB/h
 node --test "$here/../../web/app/rules.test.js"
 # the worker's push check (ORCH-4142): plain cases, no browser
 node --test "$here/../../web/sw.test.js"
-for s in ${ONLY:-webapp clickthrough screens install}; do node "$here/$s.mjs"; done
+for s in ${ONLY:-webapp clickthrough screens install more walk}; do node "$here/$s.mjs"; done
