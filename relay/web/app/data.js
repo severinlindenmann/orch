@@ -3,7 +3,8 @@
   const D = { ws: [], tickets: [], questions: [], messages: [], thread: [], loaded: false };
   const V = { id: null, shown: null, filter: 'all', answered: {}, answeredQ: {}, answerIds: {}, staged: null, sending: false, sendId: null, gen: 0 };
 
-  function reachable(w) { return !!(w && w.last_seen && Date.now() - Date.parse(w.last_seen) <= FRESH_MS); }
+  // without a connection nothing is known to be online: the kept copy shows when each was last seen (ORCH-4144)
+  function reachable(w) { return !P.offline && !!(w && w.last_seen && Date.now() - Date.parse(w.last_seen) <= FRESH_MS); }
   function wsById(id) { return D.ws.find((w) => w.id === id); }
   function tById(id) { return D.tickets.find((t) => t.id === id); }
   // Questions with no ticket in the list (a ticket proposal, or a ticket older than the newest 100) go to the

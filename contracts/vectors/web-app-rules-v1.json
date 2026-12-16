@@ -458,6 +458,975 @@
     ""
    ],
    "want": "?"
+  },
+  {
+   "fn": "groupDrop",
+   "why": "a group from its host on its own ticket is kept",
+   "args": [
+    {
+     "id": "m1",
+     "message": {
+      "id": "m1",
+      "from": "ws_aaaaaaaaaa",
+      "to": "phones",
+      "ticket": "t_abc123",
+      "created_at": "2026-12-15T10:00:00Z",
+      "body": {
+       "text": "hi",
+       "group": {
+        "id": "grp_t_abc123",
+        "host": "ws_aaaaaaaaaa",
+        "title": "Plan the launch",
+        "members": [
+         {
+          "ws": "ws_aaaaaaaaaa",
+          "name": "Alpha"
+         },
+         {
+          "ws": "ws_bbbbbbbbbb",
+          "name": "Beta"
+         }
+        ],
+        "seq": 1
+       }
+      }
+     }
+    },
+    {
+     "ws_aaaaaaaaaa": "Alpha",
+     "ws_bbbbbbbbbb": "Beta"
+    }
+   ],
+   "want": null
+  },
+  {
+   "fn": "groupDrop",
+   "why": "a sender that is not on this list is dropped (G3)",
+   "args": [
+    {
+     "id": "m1",
+     "message": {
+      "id": "m1",
+      "from": "ws_cccccccccc",
+      "to": "phones",
+      "ticket": "t_abc123",
+      "created_at": "2026-12-15T10:00:00Z",
+      "body": {
+       "text": "hi",
+       "group": {
+        "id": "grp_t_abc123",
+        "host": "ws_cccccccccc",
+        "title": "Plan the launch",
+        "members": [
+         {
+          "ws": "ws_aaaaaaaaaa",
+          "name": "Alpha"
+         },
+         {
+          "ws": "ws_bbbbbbbbbb",
+          "name": "Beta"
+         }
+        ],
+        "seq": 1
+       }
+      }
+     }
+    },
+    {
+     "ws_aaaaaaaaaa": "Alpha",
+     "ws_bbbbbbbbbb": "Beta"
+    }
+   ],
+   "want": "G3"
+  },
+  {
+   "fn": "groupDrop",
+   "why": "a group that is not the ticket's own is dropped (G1)",
+   "args": [
+    {
+     "id": "m1",
+     "message": {
+      "id": "m1",
+      "from": "ws_aaaaaaaaaa",
+      "ticket": "t_other1",
+      "body": {
+       "group": {
+        "id": "grp_t_abc123",
+        "host": "ws_aaaaaaaaaa",
+        "title": "x",
+        "members": [
+         {
+          "ws": "ws_aaaaaaaaaa",
+          "name": "Alpha"
+         },
+         {
+          "ws": "ws_bbbbbbbbbb",
+          "name": "Beta"
+         }
+        ],
+        "seq": 1
+       }
+      }
+     }
+    },
+    {
+     "ws_aaaaaaaaaa": "Alpha",
+     "ws_bbbbbbbbbb": "Beta"
+    }
+   ],
+   "want": "G1"
+  },
+  {
+   "fn": "groupDrop",
+   "why": "a seq out of range is dropped (G12)",
+   "args": [
+    {
+     "id": "m1",
+     "message": {
+      "id": "m1",
+      "from": "ws_aaaaaaaaaa",
+      "to": "phones",
+      "ticket": "t_abc123",
+      "created_at": "2026-12-15T10:00:00Z",
+      "body": {
+       "text": "hi",
+       "group": {
+        "id": "grp_t_abc123",
+        "host": "ws_aaaaaaaaaa",
+        "title": "Plan the launch",
+        "members": [
+         {
+          "ws": "ws_aaaaaaaaaa",
+          "name": "Alpha"
+         },
+         {
+          "ws": "ws_bbbbbbbbbb",
+          "name": "Beta"
+         }
+        ],
+        "seq": 0
+       }
+      }
+     }
+    },
+    {
+     "ws_aaaaaaaaaa": "Alpha",
+     "ws_bbbbbbbbbb": "Beta"
+    }
+   ],
+   "want": "G12"
+  },
+  {
+   "fn": "groupDrop",
+   "why": "the host must be a member (limit)",
+   "args": [
+    {
+     "id": "m1",
+     "message": {
+      "id": "m1",
+      "from": "ws_aaaaaaaaaa",
+      "to": "phones",
+      "ticket": "t_abc123",
+      "created_at": "2026-12-15T10:00:00Z",
+      "body": {
+       "text": "hi",
+       "group": {
+        "id": "grp_t_abc123",
+        "host": "ws_aaaaaaaaaa",
+        "title": "Plan the launch",
+        "members": [
+         {
+          "ws": "ws_bbbbbbbbbb",
+          "name": "Beta"
+         }
+        ],
+        "seq": 1
+       }
+      }
+     }
+    },
+    {
+     "ws_aaaaaaaaaa": "Alpha",
+     "ws_bbbbbbbbbb": "Beta"
+    }
+   ],
+   "want": "limit"
+  },
+  {
+   "fn": "groupDrop",
+   "why": "a text without a group is not a group text",
+   "args": [
+    {
+     "id": "m1",
+     "message": {
+      "id": "m1",
+      "from": "ws_aaaaaaaaaa",
+      "body": {
+       "text": "x"
+      }
+     }
+    },
+    {
+     "ws_aaaaaaaaaa": "Alpha",
+     "ws_bbbbbbbbbb": "Beta"
+    }
+   ],
+   "want": null
+  },
+  {
+   "fn": "cleanName",
+   "why": "control and invisible characters go, spaces fold",
+   "args": [
+    "  Be​ta \n Team "
+   ],
+   "want": "Beta Team"
+  },
+  {
+   "fn": "cleanName",
+   "why": "an empty name becomes Workspace",
+   "args": [
+    "​"
+   ],
+   "want": "Workspace"
+  },
+  {
+   "fn": "groupEventText",
+   "why": "a member added by the host",
+   "args": [
+    {
+     "kind": "member_added",
+     "ws": "ws_bbbbbbbbbb"
+    },
+    "Alpha",
+    "Beta",
+    null
+   ],
+   "want": "Alpha added Beta to this group"
+  },
+  {
+   "fn": "groupEventText",
+   "why": "the group is done",
+   "args": [
+    {
+     "kind": "closed"
+    },
+    "Alpha",
+    "",
+    null
+   ],
+   "want": "This group is done"
+  },
+  {
+   "fn": "taskLabel",
+   "why": "an unknown state waits for the member",
+   "args": [
+    "odd",
+    "Beta"
+   ],
+   "want": "Waiting for Beta to start"
+  },
+  {
+   "fn": "stripText",
+   "why": "two names",
+   "args": [
+    [
+     "Alpha",
+     "Beta"
+    ]
+   ],
+   "want": "Alpha and Beta"
+  },
+  {
+   "fn": "stripText",
+   "why": "five names: two, then how many more",
+   "args": [
+    [
+     "A",
+     "B",
+     "C",
+     "D",
+     "E"
+    ]
+   ],
+   "want": "A, B and 3 more"
+  },
+  {
+   "fn": "teamCandidates",
+   "why": "only workspaces the admin lets talk with the host and not inside yet",
+   "args": [
+    [
+     {
+      "id": "ws_aaaaaaaaaa",
+      "talks_with": [
+       "ws_bbbbbbbbbb",
+       "ws_cccccccccc"
+      ]
+     },
+     {
+      "id": "ws_bbbbbbbbbb"
+     },
+     {
+      "id": "ws_cccccccccc"
+     }
+    ],
+    [
+     {
+      "ws": "ws_aaaaaaaaaa"
+     },
+     {
+      "ws": "ws_cccccccccc"
+     }
+    ],
+    "ws_aaaaaaaaaa"
+   ],
+   "want": [
+    {
+     "id": "ws_bbbbbbbbbb"
+    }
+   ]
+  },
+  {
+   "fn": "addText",
+   "why": "the line an Add sends",
+   "args": [
+    "Beta"
+   ],
+   "want": "Add Beta to this chat"
+  },
+  {
+   "fn": "addedLine",
+   "why": "added by you on a day",
+   "args": [
+    {
+     "ws": "ws_bbbbbbbbbb",
+     "added_by": "you",
+     "joined_at": "2026-11-21T09:00:00Z"
+    },
+    "ws_aaaaaaaaaa",
+    "Alpha"
+   ],
+   "want": "Added by you · 21 Nov"
+  },
+  {
+   "fn": "addedLine",
+   "why": "the ticket's own workspace",
+   "args": [
+    {
+     "ws": "ws_aaaaaaaaaa"
+    },
+    "ws_aaaaaaaaaa",
+    "Alpha"
+   ],
+   "want": "This ticket's workspace"
+  },
+  {
+   "fn": "mentionQuery",
+   "why": "the word after @ while typing",
+   "args": [
+    "please ask @Be"
+   ],
+   "want": "Be"
+  },
+  {
+   "fn": "mentionQuery",
+   "why": "an @ inside a word is not a tag",
+   "args": [
+    "mail me at x@Be"
+   ],
+   "want": null
+  },
+  {
+   "fn": "mentionQuery",
+   "why": "a finished tag (space after it) closes the picker",
+   "args": [
+    "ask @Beta "
+   ],
+   "want": null
+  },
+  {
+   "fn": "mentionMatches",
+   "why": "a name or a later word of it starts with the query",
+   "args": [
+    [
+     {
+      "ws": "ws_aaaaaaaaaa",
+      "name": "Alpha"
+     },
+     {
+      "ws": "ws_bbbbbbbbbb",
+      "name": "Sales Beta"
+     }
+    ],
+    "be"
+   ],
+   "want": [
+    {
+     "ws": "ws_bbbbbbbbbb",
+     "name": "Sales Beta"
+    }
+   ]
+  },
+  {
+   "fn": "mentionInsert",
+   "why": "the picked name replaces the typed part",
+   "args": [
+    "Beta",
+    "please ask @Be"
+   ],
+   "want": "please ask @Beta "
+  },
+  {
+   "fn": "mentionsKept",
+   "why": "a deleted tag and a longer name do not count",
+   "args": [
+    [
+     "ws_aaaaaaaaaa",
+     "ws_bbbbbbbbbb"
+    ],
+    "@Alphabet and @Beta, please",
+    [
+     {
+      "ws": "ws_aaaaaaaaaa",
+      "name": "Alpha"
+     },
+     {
+      "ws": "ws_bbbbbbbbbb",
+      "name": "Beta"
+     }
+    ]
+   ],
+   "want": [
+    "ws_bbbbbbbbbb"
+   ]
+  },
+  {
+   "fn": "dashboardUrl",
+   "why": "https with host and port only",
+   "args": [
+    "https://dash.example.org:8443/"
+   ],
+   "want": "https://dash.example.org:8443"
+  },
+  {
+   "fn": "dashboardUrl",
+   "why": "a path or http is not offered",
+   "args": [
+    "http://dash.example.org/x"
+   ],
+   "want": null
+  },
+  {
+   "fn": "publishLink",
+   "why": "a published file with its key: the blob address and the key",
+   "args": [
+    "https://pub.example.org/f/abc_123#k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+   ],
+   "want": {
+    "blob": "https://pub.example.org/f/abc_123/blob",
+    "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+   }
+  },
+  {
+   "fn": "publishLink",
+   "why": "without the key it is no published file to open here",
+   "args": [
+    "https://pub.example.org/f/abc_123"
+   ],
+   "want": null
+  },
+  {
+   "fn": "startRows",
+   "why": "pins become tiles (viewer for a keyed file, else a new tab); a workspace with nothing is left out",
+   "args": [
+    [
+     {
+      "id": "ws_aaaaaaaaaa",
+      "name": "Alpha",
+      "dashboard_url": "https://dash.example.org",
+      "pins": [
+       {
+        "kind": "app",
+        "title": "Prices\nboard",
+        "url": "https://apps.example.org/a/prices"
+       },
+       {
+        "kind": "file",
+        "title": "Report",
+        "url": "https://pub.example.org/f/r1#k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+       },
+       {
+        "kind": "app",
+        "title": "Bad",
+        "url": "javascript:alert(1)"
+       }
+      ]
+     },
+     {
+      "id": "ws_bbbbbbbbbb",
+      "name": "Beta",
+      "pins": []
+     }
+    ]
+   ],
+   "want": [
+    {
+     "id": "ws_aaaaaaaaaa",
+     "name": "Alpha",
+     "dashboard": "https://dash.example.org",
+     "tiles": [
+      {
+       "id": "ws_aaaaaaaaaa#0",
+       "title": "Prices board",
+       "kind": "app",
+       "url": "https://apps.example.org/a/prices",
+       "open": "tab"
+      },
+      {
+       "id": "ws_aaaaaaaaaa#1",
+       "title": "Report",
+       "kind": "file",
+       "url": "https://pub.example.org/f/r1#k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+       "open": "viewer"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fn": "imageAnchor",
+   "why": "millionths from the top-left, clamped",
+   "args": [
+    0.25,
+    1.2
+   ],
+   "want": {
+    "type": "image",
+    "x_e6": 250000,
+    "y_e6": 1000000
+   }
+  },
+  {
+   "fn": "htmlAnchor",
+   "why": "a selector, a quote cut to 160, the offset and width",
+   "args": [
+    "main > p:nth-of-type(2)",
+    "  Prices  ",
+    120.4,
+    1280
+   ],
+   "want": {
+    "type": "html",
+    "selector": "main > p:nth-of-type(2)",
+    "quote": "Prices",
+    "offset": 120,
+    "viewport_w": 1280
+   }
+  },
+  {
+   "fn": "htmlAnchor",
+   "why": "neither selector nor quote: no anchor",
+   "args": [
+    "",
+    "",
+    0,
+    1280
+   ],
+   "want": null
+  },
+  {
+   "fn": "feedbackOf",
+   "why": "no pins: Looks good",
+   "args": [
+    "a_0123456789ab",
+    "rev1",
+    []
+   ],
+   "want": {
+    "artifact_id": "a_0123456789ab",
+    "artifact_rev": "rev1",
+    "verdict": "approve",
+    "pins": []
+   }
+  },
+  {
+   "fn": "feedbackOf",
+   "why": "pins without words are left out and the rest numbered again",
+   "args": [
+    "a_0123456789ab",
+    "rev1",
+    [
+     {
+      "anchor": {
+       "type": "image",
+       "x_e6": 1,
+       "y_e6": 2
+      },
+      "text": " "
+     },
+     {
+      "anchor": {
+       "type": "image",
+       "x_e6": 3,
+       "y_e6": 4
+      },
+      "text": " Bigger logo "
+     }
+    ]
+   ],
+   "want": {
+    "artifact_id": "a_0123456789ab",
+    "artifact_rev": "rev1",
+    "verdict": "changes",
+    "pins": [
+     {
+      "n": 1,
+      "anchor": {
+       "type": "image",
+       "x_e6": 3,
+       "y_e6": 4
+      },
+      "text": "Bigger logo"
+     }
+    ]
+   }
+  },
+  {
+   "fn": "feedbackOf",
+   "why": "an older workspace sent no artifact id: no feedback",
+   "args": [
+    null,
+    "rev1",
+    []
+   ],
+   "want": null
+  },
+  {
+   "fn": "feedbackText",
+   "why": "the readable line next to the feedback",
+   "args": [
+    "Price list",
+    {
+     "verdict": "changes",
+     "pins": [
+      {
+       "n": 1,
+       "text": "Bigger logo"
+      }
+     ]
+    }
+   ],
+   "want": "Comments on Price list:\n1. Bigger logo"
+  },
+  {
+   "fn": "locationOf",
+   "why": "whole millionths of a degree",
+   "args": [
+    47.3769123,
+    8.5417
+   ],
+   "want": {
+    "lat_e6": 47376912,
+    "lon_e6": 8541700
+   }
+  },
+  {
+   "fn": "locationOf",
+   "why": "out of range: nothing",
+   "args": [
+    95,
+    8
+   ],
+   "want": null
+  },
+  {
+   "fn": "mapLink",
+   "why": "an OpenStreetMap link for the spot",
+   "args": [
+    {
+     "lat_e6": 47376912,
+     "lon_e6": 8541700
+    }
+   ],
+   "want": "https://www.openstreetmap.org/?mlat=47.376912&mlon=8.541700#map=16/47.376912/8.541700"
+  },
+  {
+   "fn": "canSpeak",
+   "why": "auto: only when the helper suggested it",
+   "args": [
+    {
+     "text": "Hi"
+    },
+    "auto"
+   ],
+   "want": false
+  },
+  {
+   "fn": "canSpeak",
+   "why": "always: any helper text",
+   "args": [
+    {
+     "text": "Hi"
+    },
+    "always"
+   ],
+   "want": true
+  },
+  {
+   "fn": "canSpeak",
+   "why": "never: not even a suggested one",
+   "args": [
+    {
+     "text": "Hi",
+     "speak": {
+      "lang": "en"
+     }
+    },
+    "never"
+   ],
+   "want": false
+  },
+  {
+   "fn": "tabOf",
+   "why": "the Start tab is its own tab",
+   "args": [
+    "start"
+   ],
+   "want": "start"
+  },
+  {
+   "fn": "groupsOf",
+   "why": "kept texts in seq order, a member's line named, a dropped sender left out",
+   "args": [
+    [
+     {
+      "id": "m2",
+      "message": {
+       "id": "m2",
+       "from": "ws_aaaaaaaaaa",
+       "to": "phones",
+       "ticket": "t_abc123",
+       "created_at": "2026-12-15T10:05:00Z",
+       "body": {
+        "text": "Done on our side",
+        "group": {
+         "id": "grp_t_abc123",
+         "host": "ws_aaaaaaaaaa",
+         "title": "Plan the launch",
+         "members": [
+          {
+           "ws": "ws_aaaaaaaaaa",
+           "name": "Alpha"
+          },
+          {
+           "ws": "ws_bbbbbbbbbb",
+           "name": "Beta"
+          }
+         ],
+         "seq": 2
+        },
+        "by": "ws_bbbbbbbbbb"
+       }
+      }
+     },
+     {
+      "id": "m1",
+      "message": {
+       "id": "m1",
+       "from": "ws_aaaaaaaaaa",
+       "to": "phones",
+       "ticket": "t_abc123",
+       "created_at": "2026-12-15T10:00:00Z",
+       "body": {
+        "text": "",
+        "group": {
+         "id": "grp_t_abc123",
+         "host": "ws_aaaaaaaaaa",
+         "title": "Plan the launch",
+         "members": [
+          {
+           "ws": "ws_aaaaaaaaaa",
+           "name": "Alpha"
+          },
+          {
+           "ws": "ws_bbbbbbbbbb",
+           "name": "Beta"
+          }
+         ],
+         "seq": 1
+        },
+        "group_event": {
+         "kind": "created"
+        }
+       }
+      }
+     },
+     {
+      "id": "m3",
+      "message": {
+       "id": "m3",
+       "from": "ws_cccccccccc",
+       "to": "phones",
+       "ticket": "t_abc123",
+       "created_at": "2026-12-15T10:00:00Z",
+       "body": {
+        "text": "hi",
+        "group": {
+         "id": "grp_t_abc123",
+         "host": "ws_cccccccccc",
+         "title": "Plan the launch",
+         "members": [
+          {
+           "ws": "ws_aaaaaaaaaa",
+           "name": "Alpha"
+          },
+          {
+           "ws": "ws_bbbbbbbbbb",
+           "name": "Beta"
+          }
+         ],
+         "seq": 3
+        }
+       }
+      }
+     }
+    ],
+    {
+     "ws_aaaaaaaaaa": "Alpha",
+     "ws_bbbbbbbbbb": "Beta"
+    },
+    "ph_me00000000"
+   ],
+   "want": [
+    {
+     "key": "ws_aaaaaaaaaa/grp_t_abc123",
+     "host": "ws_aaaaaaaaaa",
+     "id": "grp_t_abc123",
+     "ticket": "t_abc123",
+     "title": "Plan the launch",
+     "members": [
+      {
+       "ws": "ws_aaaaaaaaaa",
+       "name": "Alpha",
+       "added_by": null,
+       "joined_at": null
+      },
+      {
+       "ws": "ws_bbbbbbbbbb",
+       "name": "Beta",
+       "added_by": null,
+       "joined_at": null
+      }
+     ],
+     "hostName": "Alpha",
+     "names": {
+      "ws_aaaaaaaaaa": "Alpha",
+      "ws_bbbbbbbbbb": "Beta"
+     },
+     "externals": [],
+     "closed": false,
+     "lines": [
+      {
+       "id": "m1",
+       "at": "2026-12-15T10:00:00Z",
+       "seq": 1,
+       "sender": "host:ws_aaaaaaaaaa",
+       "text": "",
+       "event": {
+        "kind": "created"
+       },
+       "task": null,
+       "quiet": false,
+       "to": "phones",
+       "from": "ws_aaaaaaaaaa"
+      },
+      {
+       "id": "m2",
+       "at": "2026-12-15T10:05:00Z",
+       "seq": 2,
+       "sender": "member:ws_bbbbbbbbbb",
+       "text": "Done on our side",
+       "event": null,
+       "task": null,
+       "quiet": false,
+       "to": "phones",
+       "from": "ws_aaaaaaaaaa"
+      }
+     ],
+     "last": {
+      "at": "2026-12-15T10:05:00Z",
+      "text": "Beta: Done on our side"
+     },
+     "at": "2026-12-15T10:05:00Z"
+    }
+   ]
+  },
+  {
+   "fn": "groupReplyTo",
+   "why": "a reply goes to the host's newest text to the devices",
+   "args": [
+    {
+     "key": "ws_aaaaaaaaaa/grp_t_abc123",
+     "host": "ws_aaaaaaaaaa",
+     "id": "grp_t_abc123",
+     "ticket": "t_abc123",
+     "title": "Plan the launch",
+     "members": [
+      {
+       "ws": "ws_aaaaaaaaaa",
+       "name": "Alpha",
+       "added_by": null,
+       "joined_at": null
+      },
+      {
+       "ws": "ws_bbbbbbbbbb",
+       "name": "Beta",
+       "added_by": null,
+       "joined_at": null
+      }
+     ],
+     "hostName": "Alpha",
+     "names": {
+      "ws_aaaaaaaaaa": "Alpha",
+      "ws_bbbbbbbbbb": "Beta"
+     },
+     "externals": [],
+     "closed": false,
+     "lines": [
+      {
+       "id": "m1",
+       "at": "2026-12-15T10:00:00Z",
+       "seq": 1,
+       "sender": "host:ws_aaaaaaaaaa",
+       "text": "",
+       "event": {
+        "kind": "created"
+       },
+       "task": null,
+       "quiet": false,
+       "to": "phones",
+       "from": "ws_aaaaaaaaaa"
+      },
+      {
+       "id": "m2",
+       "at": "2026-12-15T10:05:00Z",
+       "seq": 2,
+       "sender": "member:ws_bbbbbbbbbb",
+       "text": "Done on our side",
+       "event": null,
+       "task": null,
+       "quiet": false,
+       "to": "phones",
+       "from": "ws_aaaaaaaaaa"
+      }
+     ],
+     "last": {
+      "at": "2026-12-15T10:05:00Z",
+      "text": "Beta: Done on our side"
+     },
+     "at": "2026-12-15T10:05:00Z"
+    }
+   ],
+   "want": "m2"
   }
  ]
 }

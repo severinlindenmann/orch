@@ -121,10 +121,12 @@
   // A text to /v1/phone/send signed like the phone's (msgsig.md, v1 `msg`, ORCH-3623): the signed body is the body the
   // relay builds from the request (client_id, text, attachments), every file listed with its size and hash.
   async function signedText(req, files) {
-    const body = {}; for (const k of ['client_id', 'text', 'attachments']) if (req[k] !== undefined) body[k] = req[k];
+    // the location, feedback and team choice too (ORCH-4143): the relay copies them into the body it checks
+    const body = {}; for (const k of ['client_id', 'text', 'attachments', 'location', 'feedback', 'team']) if (req[k] !== undefined) body[k] = req[k];
     if (typeof req.human_review === 'boolean' && !req.ticket) body.human_review = req.human_review; // a new topic's choice, signed as the relay builds it
     const m = { v: 1, id: rid('m_', 16), from: DEV.id, to: req.to, type: 'text', created_ms: Date.now(), origin: 'person', body };
     if (req.ticket) m.ticket = req.ticket;
+    if (req.reply_to) m.reply_to = req.reply_to; // a group answer names the host's text (ORCH-4143)
     if (files.length) m.files = files;
     const env = (await signedBody(m)).envelope;
     return { ...req, envelope: env };
