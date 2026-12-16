@@ -1004,7 +1004,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         return True
 
     def _owner_session(self) -> bool:
-        """The sign-in link's session, or the workspace owner's own password or relay sign-in (ORCH-4350,
+        """The sign-in link's session, or the workspace owner's own password or remote sign-in (ORCH-4350,
         tokenlogin.is_owner: from the session record, never the request). Never an add-on page's pass."""
         if getattr(self, "_frame", None) is not None:
             return False
@@ -2686,7 +2686,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self._frame is not None or not (launch or self._owner_session())
         ):
             # a "!" line is a shell with the owner's logins and keys: the sign-in link's session or the owner's
-            # own password or relay sign-in only (ORCH-3279, ORCH-4350); never another person or a page's pass
+            # own password or remote sign-in only (ORCH-3279, ORCH-4350); never another person or a page's pass
             return self._send(403, actions.LOCAL_RUN_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         if (
             body.get("op") in actions.OWNER_SIGNIN_OPS

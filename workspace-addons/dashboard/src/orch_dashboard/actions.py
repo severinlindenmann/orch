@@ -2275,7 +2275,7 @@ BROWSER_ENV = "ORCH_BROWSER_PERSON"  # orch.people.BROWSER_ENV: the core refuses
 REQUEST_PERSON: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "orch_request_person", default=None
 )
-# ORCH-4350: this request is the workspace's owner on their own password or relay sign-in (tokenlogin.is_owner,
+# ORCH-4350: this request is the workspace's owner on their own password or remote sign-in (tokenlogin.is_owner,
 # from the session record on the server, never the request). Set by the server per request; it lets only the
 # OWNER_SIGNIN_OPS through (a "!" line, Run once, Run in terminal on a card and the plain terminal's typing switch
 # that Run in terminal turns on first), nothing else that is the owner's alone (people list, web apps).
