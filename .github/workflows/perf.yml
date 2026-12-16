@@ -115,8 +115,9 @@ jobs:
           if-no-files-found: ignore
   # ORCH-3584: every core and add-on page, page by page, cold and warm, on 2,000 tickets with every add-on that has a
   # page (e2e/perf/page_times.py). Nightly and by hand the owner's limits fail it (3 s cold, 1 s warm); in the merge
-  # queue only a page more than 30% AND 0.5 s slower than the slowest of develop's three newest runs, after a second
-  # measurement (R8.3, ORCH-3933). A read that answers 400 or more fails it always.
+  # queue only a page more than 30% AND 0.5 s slower than the slowest of develop's three newest runs (R8.3, ORCH-3933).
+  # Each page counts the middle of three reads, of five after a miss (ORCH-4168). A read that answers 400 or more fails
+  # it always.
   pages:
     runs-on: ubuntu-latest
     timeout-minutes: 30
