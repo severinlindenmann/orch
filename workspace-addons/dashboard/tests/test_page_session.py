@@ -632,6 +632,7 @@ ACT_ARGS = {
     "run.local.stop": {"ticket": TID, "job": "j_abcdefghij"},
     "card.once": {"ticket": TID, "key": "q1", "digest": "a" * 64, "confirmed": True},
     "card.term": {"ticket": TID, "key": "q1", "digest": "a" * 64},
+    "chat.term": {"ticket": TID, "text": "brew upgrade --cask codex"},
     "run.allow": {"ticket": TID, "job": "j_abcdefghij", "shown": "sh tools/hello.sh"},
     "run.allow.remove": {"entry": "a_0123456789"},
     "addon.start": {},

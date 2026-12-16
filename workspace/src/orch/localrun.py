@@ -48,10 +48,11 @@ STOP_GRACE = 5.0
 JOBS_AT_ONCE = 2
 JOBS_KEPT = 20  # per ticket, the newest
 TAIL_LINES = 20
+WINDOW_START = 5 * 60  # seconds a chat Run here window has to start (runcard.SIGNIN_START)
 JOB_ID = re.compile(r"j_[a-z0-9]{10}")
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 PERSON_REFUSAL = "Only you can run a command here, from the signed-in dashboard."
-STATES = ("running", "done", "failed", "stopped")
+STATES = ("waiting", "running", "done", "failed", "stopped")  # waiting: a chat Run here before Enter (ORCH-4307)
 NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)  # job files are never followed through a link (not on Windows)
 
 
@@ -145,7 +146,14 @@ def _alive(rec: dict) -> bool:
 def _settle(root: Path, d: Path, rec: dict) -> dict:
     """A job whose watcher is gone without an end (the computer restarted) counts as failed, and its raw
     output is masked as at a normal end."""
-    if rec.get("state") == "running" and not _alive(rec) and time.time() - float(rec.get("t0") or 0) > 3:
+    age = time.time() - float(rec.get("t0") or 0)
+    if rec.get("state") == "waiting" and not _alive(rec) and (rec.get("watcher") or age > WINDOW_START):
+        # a chat Run here (ORCH-4307) whose window closed before Enter, or never opened: nothing ran
+        rec = {**rec, "state": "stopped", "ended": _now(), "why": "Not run: the terminal closed."}
+        with contextlib.suppress(OSError):
+            _write(d, rec)
+        return rec
+    if rec.get("state") == "running" and not _alive(rec) and age > 3:
         rec = {**rec, "state": "failed", "ended": _now(), "why": "It stopped when orch did."}
         _mask_file(root, d / "out.log")
         with contextlib.suppress(OSError):
@@ -167,7 +175,7 @@ def _list(root: Path, tid: str) -> list[dict]:
 
 
 def _prune(root: Path, tid: str) -> None:
-    done = [r for r in _list(root, tid) if r.get("state") != "running"]
+    done = [r for r in _list(root, tid) if r.get("state") not in ("running", "waiting")]
     for r in done[: max(0, len(done) - JOBS_KEPT)]:
         d = jobs_dir(root, tid) / r["id"]
         for f in ("job.json", "out.log", "stop", "script", *(x.name for x in d.glob("arg*"))):
@@ -328,7 +336,10 @@ def _public(rec: dict) -> dict:
         k: rec.get(k)
         for k in ("id", "command", "state", "exit", "at", "ended", "why", "cut", "computer", "by")
     }
-    out["kind"] = rec.get("kind") if rec.get("kind") in ("once", "allowed") else "local"
+    out["kind"] = rec.get("kind") if rec.get("kind") in ("once", "allowed", "here") else "local"
+    if out["kind"] == "here" and isinstance(rec.get("terminal"), str):
+        out["terminal"] = rec["terminal"]  # the chat mounts the window's terminal under the command (ORCH-4307)
+        out["folder"] = str(rec.get("folder") or "")[:500]
     if isinstance(rec.get("card"), dict):
         out["card"] = rec["card"].get("q")
     if isinstance(rec.get("script"), dict):

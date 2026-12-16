@@ -107,6 +107,14 @@ if (typeof window === 'object') window.LiveTerm = {
   typing: id => !!liveTerms.get(id)?.ui.typing(),
   send: liveTermSend,
   mount: (host, id, label, plain) => liveTermMount(host, id, label, plain),
+  // ORCH-4307: a key for a terminal shown on this page (Stop in a chat Run here sends Ctrl+C), never opening a pane
+  async key(id, data) {
+    const t = liveTerms.get(id);
+    if (!(t && t.es && t.page)) return {ok:false, text:'That terminal is not open here.'};
+    const r = await liveTermPost('/api/term/input', {ticket:id, data, page:t.page});
+    if (!r.ok) liveTermSay(r);
+    return r;
+  },
   // typing for this session as soon as its stream allows it: now, or after a new hello (the setting was just turned on)
   want(id) {
     const t = liveTerms.get(id);

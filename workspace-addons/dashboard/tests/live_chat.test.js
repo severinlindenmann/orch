@@ -15,7 +15,7 @@ vm.createContext(ctx);
 // ORCH-3274: an answered ask's one line comes from pages/livepinned.js (loaded before livechat.js on the page)
 const pinned = fs.readFileSync(path.join(web, 'pages/livepinned.js'), 'utf8');
 vm.runInContext(pinned.slice(0, pinned.indexOf('if (typeof module')), ctx);
-vm.runInContext(model + '\nthis.api = {liveChatModel, liveTalkReal, liveChatSplit, liveChatMine, liveViewRead, liveViewWrite, liveChatParts, liveCmdTyped, LIVE_CHAT_MAX, LIVE_CHAT_TEXT, LIVE_VIEW_KEY};', ctx);
+vm.runInContext(model + '\nthis.api = {liveChatModel, liveTalkReal, liveChatSplit, liveChatMine, liveViewRead, liveViewWrite, liveChatParts, liveCmdTyped, liveCmdParts, liveHereSay, liveHereMatch, liveHereEnd, LIVE_CHAT_MAX, LIVE_CHAT_TEXT, LIVE_VIEW_KEY};', ctx);
 const C = ctx.api;
 const plain = x => JSON.parse(JSON.stringify(x));
 
@@ -448,4 +448,39 @@ test('ORCH-3977: while text in the chat is selected a redraw waits, so copy work
   listeners.selectionchange();
   assert.deepEqual(filled, [box], 'the selection ended: the chat is drawn at once');
   assert.equal(page.liveChatSelecting({contains: () => false}), false);
+});
+
+// ORCH-4307 (draft A of ORCH-4303): Run here under a command in a helper's message
+test('a command the helper offers only as a fallback is marked, the next step is not', () => {
+  const parts = C.liveCmdParts('To unblock it, type this here:\n`xattr -d com.apple.quarantine /opt/x`\n'
+    + 'If macOS answers "Permission denied", this one does the same with your Mac password:\n`sudo xattr -d com.apple.quarantine /opt/x`\n'
+    + 'Then run these two, one after the other:\n`brew upgrade --cask codex`\n`codex --version`\nOnly if that fails:\n`codex login`');
+  const cmds = parts.filter(p => p.t === 'cmd').map(p => [p.text, !!p.fallback]);
+  assert.deepEqual(plain(cmds), [['xattr -d com.apple.quarantine /opt/x', false], ['sudo xattr -d com.apple.quarantine /opt/x', true],
+    ['brew upgrade --cask codex', false], ['codex --version', false], ['codex login', true]]);
+});
+
+test('the line above the terminal says a sudo command asks for the password, any other that orch did not check it', () => {
+  assert.match(C.liveHereSay('sudo xattr -d x /opt/x'), /asks for your password.*never to the helper/);
+  assert.match(C.liveHereSay('brew upgrade --cask codex'), /orch did not check this command/);
+});
+
+test('each Run here job goes under the newest message with the same command before the click', () => {
+  const blocks = [{key:'a', cmd:'codex --version', at:'2026-12-16T10:33:00Z'}, {key:'b', cmd:'brew upgrade --cask codex', at:'2026-12-16T10:41:00Z'},
+    {key:'c', cmd:'codex --version', at:'2026-12-16T10:41:00Z'}];
+  const job = (id, text, at, kind = 'here') => ({w:'j', at, text, job:{id, kind, state:'done', exit:0, lines:[]}});
+  const got = C.liveHereMatch(blocks, [job('j1', 'codex --version', '2026-12-16T10:35:00Z'), job('j2', 'codex --version', '2026-12-16T10:42:00Z'),
+    job('j3', 'brew upgrade --cask codex', '2026-12-16T10:42:00Z'), job('j4', 'brew upgrade --cask codex', '2026-12-16T10:43:00Z'),
+    job('j5', 'codex --version', '2026-12-16T10:44:00Z', 'local'), job('j6', 'ls', '2026-12-16T10:44:00Z')]);
+  assert.deepEqual([...got].map(([k, v]) => [k, v.job.id]).sort(), [['a', 'j1'], ['b', 'j4'], ['c', 'j2']]);
+});
+
+test('how a Run here ended reads as one plain line; a failure says why and that the helper answers', () => {
+  const hm = () => '11:42';
+  assert.deepEqual(plain(C.liveHereEnd({state:'done', exit:0, lines:['ok']}, hm)), {st:'done', line:'Ran at 11:42 · exit 0'});
+  const f = C.liveHereEnd({state:'failed', exit:1, lines:['Not logged in.', '']}, hm);
+  assert.equal(f.line, 'Ran at 11:42 · exit 1 · It did not work');
+  assert.equal(f.why, 'It did not work: Not logged in. The helper is told how it ended and answers here.');
+  assert.equal(C.liveHereEnd({state:'stopped', why:'Not run: the terminal closed.'}, hm).line, 'Not run: the terminal closed before Enter');
+  assert.equal(C.liveHereEnd({state:'stopped'}, hm).line, 'Stopped at 11:42');
 });

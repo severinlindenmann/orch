@@ -32,7 +32,7 @@ RUN_ID = re.compile(r"r_[a-z0-9_]{6,32}")
 # No idle cleanup before these: a hook must stay quiet, and the reads answer what is saved. The cleanup looks
 # at every run and starts tickets waiting in line (seconds on a busy computer); the dashboard reads `run
 # history` per ticket through its three read workers, so a slow one held up every page (r-1127-0535-ws).
-NO_CLEANUP = ("event", "history", "session", "jobs", "allowed-list")
+NO_CLEANUP = ("event", "history", "session", "jobs", "allowed-list", "here-window")
 SUBCOMMANDS = (
     "claim",
     "release",
@@ -45,6 +45,8 @@ SUBCOMMANDS = (
     "continue",
     "local",
     "local-stop",
+    "here",
+    "here-window",
     "jobs",
     "once",
     "allowed",
@@ -142,6 +144,10 @@ def add_parsers(sub, common) -> None:
             )
         if name == "local-stop":
             x.add_argument("job", help="the command's id (orch run jobs shows it)")
+        if name == "here":  # ORCH-4307: Run here in the chat (the dashboard only)
+            x.add_argument("command", nargs="?", help="one line from a helper's chat message")
+        if name == "here-window":  # only in the window Run here opened
+            x.add_argument("job", help="the command's id")
         if name == "once":  # ORCH-3274: Run once on a run card (the dashboard only)
             x.add_argument("question", help="the run card's question id")
             x.add_argument("--digest", required=True, help="the card's digest as it was shown")
@@ -234,6 +240,23 @@ def _out(args, data, text: str) -> None:
         data = history.shown_json(history.args_root(args), data)
     nextstep.remember(args, data)
     print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else text)
+
+
+def _here_window(args, root: Path, tid: str) -> None:
+    """`orch run here-window TICKET JOB` (ORCH-4307), only in the window a chat's Run here opened: shows the
+    command, waits for Enter, runs it here and tells the chat and the helper how it ended."""
+    import select
+
+    from orch import chatrun, runcard
+
+    nonce = os.environ.pop(runcard.CARDRUN_ENV, None)  # the command it runs never sees it
+
+    def wait() -> None:  # the window stays until Enter (or 2 minutes), so the person reads how it went
+        print("\nPress Enter to close this window.", flush=True)
+        with contextlib.suppress(OSError, ValueError):
+            select.select([sys.stdin], [], [], 120)
+
+    args._exit = chatrun.window(root, tid, args.job, nonce, say=lambda s: print(s, flush=True), wait=wait)
 
 
 def _allowed(args, root: Path, tid: str, by: str) -> None:
@@ -760,6 +783,15 @@ def dispatch(args, root: Path) -> bool:
         else:
             res = localrun.stop(root, tid, who, args.job, person=granted)
             _out(args, res, "Stopped it." if res["stopped"] else "It is not running any more.")
+    elif sub == "here":
+        from orch import chatrun, ownerpick
+
+        who, tid = tickets.acting_by(args), tickets.resolve(root, tid)
+        granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
+        res = chatrun.open_window(root, tid, who, args.command, person=granted)
+        _out(args, res, f"Typed into the terminal, waiting for your Enter there: {res['command']}")
+    elif sub == "here-window":
+        _here_window(args, root, tickets.resolve(root, tid))
     elif sub in ("once", "allow"):
         from orch import ownerpick, runonce
 

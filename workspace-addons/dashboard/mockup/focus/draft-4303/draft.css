@@ -1,0 +1,110 @@
+/* ORCH-4303 run in the Live chat, drafts A, B, C. The one draft sheet (DESIGN.md rule 3): tokens and components from
+   the master only, every rule under the drafts' own body class. The chat, the command box and its menu are the
+   product's (live-chat, live-cmd, live-run), the small terminal is the run card's (term run-out run-term), the output
+   block is the chat's own (live-job-out), the list is a pinned item (live-pin). What is here is where they sit. */
+
+/* draft switcher (draft chrome, not part of the product) */
+.d4303 .dz-bar { display: flex; align-items: center; gap: var(--s1) var(--s2); flex-wrap: wrap; flex: none; padding: var(--s2) var(--s3); border: 1px dashed var(--border-strong); border-radius: var(--radius-card); font-size: var(--fs-meta); color: var(--text-muted); }
+.d4303 .dz-bar a { color: var(--text-muted); text-decoration: none; padding: var(--space-0) var(--s2); border-radius: var(--s1); }
+.d4303 .dz-bar a:hover { color: var(--text); background: var(--surface-2); }
+.d4303 .dz-bar a[aria-current] { color: var(--text); background: var(--surface-3); }
+.d4303 .dz-bar .dz-sep { width: 1px; height: var(--s4); background: var(--border); }
+.d4303 .dz-bar .grow { flex: 1; }
+
+/* the Live page: the draft bar, then the one session as tall as the window; the chat scrolls inside it */
+.d4303.mk-focus-v4d #content { display: flex; flex-direction: column; gap: var(--s3); height: calc(100dvh - var(--topbar-height)); min-height: 0; padding: var(--s3) var(--page-gutter); }
+.d4303.mk-focus-v4d .mw-zoom { flex: 1 1 0; height: auto; min-height: 0; padding: 0; }
+.d4303 .mw-pmain { overflow: hidden; }
+.d4303 .live-chat { padding-right: var(--s1); }
+.d4303 .live-chat-msg { max-width: min(100%, calc(var(--reading-width) + var(--s9))); }
+.d4303 .live-chat-msg[data-w=h] { width: 100%; }
+.d4303 .mw-pt { min-width: 0; }
+.d4303 #dz-pins:empty, .d4303 .dz-todo[hidden] { display: none; }
+
+/* a command with what its run shows under it, inside the helper's message */
+.d4303 .dz-cmd { display: grid; gap: var(--s2); min-width: 0; }
+.d4303 .dz-cmd .live-cmd { min-width: 0; }
+.d4303 .dz-cmd .live-cmd > .btn { flex: none; }
+.d4303 .dz-mark { display: inline-flex; flex: none; }
+.d4303 .dz-ran { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin: 0; padding: 0 0 0 var(--s3); background: none; color: var(--text-muted); font-size: var(--fs-meta); }
+.d4303 .dz-ran[data-st=done] .dz-mark { color: var(--success); }
+.d4303 .dz-ran[data-st=failed] { color: var(--danger); }
+.d4303 .dz-changes { display: flex; align-items: flex-start; gap: var(--s2); margin: 0; padding: 0 0 0 var(--s3); background: none; }
+.d4303 .dz-changes .dz-mark { color: var(--warning); margin-top: var(--space-0); }
+.d4303 .dz-help { margin: 0; padding: 0; background: none; color: var(--text-muted); }
+.d4303 .dz-cmd .term { min-width: 0; }
+.d4303 .dz-cmd .term-b, .d4303 .dz-step .term-b { max-height: calc(var(--s9) * 3); overflow: auto; }
+.d4303 .run-term:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* the password line of the small terminal: typed here, shown as dots */
+.d4303 .dz-pw { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.d4303 .dz-pwin { flex: 1 1 calc(var(--s9) * 2); min-width: 0; max-width: calc(var(--s9) * 4); min-height: var(--s6); padding: 0 var(--s2); border: 1px solid var(--border-strong); border-radius: var(--s1); background: var(--bg); color: var(--text); font: inherit; }
+.d4303 .dz-pwin:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+/* A: Run here and its small menu are one split button */
+.d4303 .dz-split { display: inline-flex; flex: none; gap: 1px; }
+.d4303 .dz-split > .btn { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.d4303 .dz-split .live-run > summary { border-top-left-radius: 0; border-bottom-left-radius: 0; padding-inline: var(--s1); list-style: none; }
+.d4303 .dz-split .live-run > summary::-webkit-details-marker { display: none; }
+.d4303 .dz-split .live-run { position: relative; }
+
+/* B: the result block in the message */
+.d4303 .dz-res { display: grid; gap: var(--s2); justify-items: start; padding: var(--s3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); min-width: 0; }
+.d4303 .dz-res > * { min-width: 0; max-width: 100%; }
+.d4303 .dz-res > :is(.dz-res-h, .live-job-out, .term) { justify-self: stretch; }
+.d4303 .dz-res-h { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.d4303 .dz-res-h .grow { flex: 1; }
+.d4303 .dz-where { margin: 0; overflow-wrap: anywhere; }
+.d4303 .dz-res-h .dz-mark { color: var(--warning); }
+
+/* C: the list above the message box */
+.d4303 #dz-pins { flex: 0 0 auto; min-height: 0; max-height: 45dvh; overflow: auto; overscroll-behavior: contain; }
+.d4303 .dz-todo { margin: 0; padding: 0; border: 0; background: none; }
+.d4303 .dz-todo-h { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.d4303 .dz-todo-h .grow { flex: 1; }
+.d4303 .dz-steps { display: grid; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.d4303 .dz-step { display: grid; gap: var(--s2); padding: var(--s2) var(--s3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); min-width: 0; }
+.d4303 .dz-step[data-flash] { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-soft); }
+.d4303 .dz-step-h { display: flex; align-items: center; gap: var(--s2) var(--s3); flex-wrap: wrap; min-width: 0; }
+.d4303 .dz-num { display: inline-grid; place-items: center; flex: none; width: var(--s5); height: var(--s5); border-radius: 50%; background: var(--surface-3); color: var(--text); font-size: var(--fs-meta); font-weight: 600; }
+.d4303 .dz-step[data-st=done] .dz-num { background: var(--success-soft); color: var(--success); }
+.d4303 .dz-step[data-st=failed] .dz-num { background: var(--danger-soft); color: var(--danger); }
+.d4303 .dz-step[data-st=running] .dz-num { background: none; }
+.d4303 .dz-step-cmd { flex: 1 1 calc(var(--s9) * 3); min-width: 0; font-family: var(--font-mono); overflow-wrap: anywhere; }
+.d4303 .dz-step[data-st=failed] .dz-step-st { color: var(--danger); }
+.d4303 .dz-step-acts { display: inline-flex; gap: var(--s2); flex: none; margin-left: auto; }
+.d4303 .dz-step .dz-changes { padding-left: calc(var(--s5) + var(--s3)); }
+.d4303 .dz-halt { margin: 0; color: var(--danger); }
+.d4303 .dz-jump { flex: none; }
+.d4303-c .dz-cmd .live-cmd { background: none; }
+
+/* index: the three drafts side by side */
+.d4303 .dz-pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); }
+.d4303 .dz-pick .card { display: grid; gap: var(--s2); grid-template-rows: auto auto 1fr auto; }
+.d4303 .dz-pick h2 { margin: 0; display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-4); }
+.d4303 .dz-pick p { margin: 0; }
+.d4303 .dz-pick .dz-links { display: flex; gap: var(--s2); flex-wrap: wrap; margin-top: var(--s2); }
+.d4303 .dz-words { margin: 0; padding: var(--s3) var(--s4); border-left: 2px solid var(--border-strong); color: var(--text-muted); max-width: var(--reading-width); }
+.d4303 .dz-index { display: grid; gap: var(--s5); }
+.d4303 .dz-index h1, .d4303 .dz-index ul { margin: 0; }
+.d4303 .dz-index ul { padding-left: var(--s4); color: var(--text-muted); display: grid; gap: var(--s1); }
+
+/* phone: the command over its button, 44 px tap targets, nothing wider than the screen */
+@media (max-width: 720px) {
+  .d4303 .dz-wide-only { display: none; }
+  .d4303 .dz-bar { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+  .d4303 .dz-bar > * { flex: none; }
+  .d4303 .dz-bar a { display: inline-flex; align-items: center; min-height: var(--touch); }
+  .d4303.mk-focus-v4d #content { height: calc(100dvh - var(--topbar-height) - var(--tabbar-h, calc(var(--touch) + var(--s4)))); padding: var(--s2); gap: var(--s2); }
+  .d4303.mk-focus-v4d .mw-zoom .mw-pmain { min-height: 0; }
+  .d4303 .dz-cmd .live-cmd { flex-wrap: wrap; justify-content: flex-end; }
+  .d4303 .dz-cmd .live-cmd code { flex: 1 1 100%; }
+  .d4303 :is(.dz-cmd, .dz-todo, .dz-pick, .mw-ph) .btn, .d4303 .live-run > summary { min-height: var(--touch); min-width: var(--touch); }
+  .d4303 .dz-pwin { min-height: var(--touch); }
+  .d4303 .dz-step-cmd { flex-basis: calc(var(--s9) * 2); }
+  .d4303 .dz-step-st { flex: 1 1 auto; }
+  .d4303 .run-out .term-b > .c { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .d4303 .dz-step .dz-changes { padding-left: 0; }
+  .d4303 #dz-pins { max-height: 42dvh; }
+  .d4303 .dz-pick { grid-template-columns: minmax(0, 1fr); }
+}
