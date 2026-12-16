@@ -14,6 +14,8 @@
   // the tab stays across a reload of this tab (sessionStorage ends with the tab)
   const TABKEY = 'orch.app.tab';
   try { const k = sessionStorage.getItem(TABKEY); if (['chats', 'tickets', 'needs', 'start'].includes(k)) { V.tab = k; V.lastList = k; } } catch (_) { /* private window */ }
+  // ORCH-4249: the relay page /login comes here as /app#start: Your workspaces first
+  if (location.hash === '#start') { V.tab = 'start'; V.lastList = 'start'; try { sessionStorage.setItem(TABKEY, 'start'); } catch (_) { /* private window */ } history.replaceState(null, '', location.pathname); }
   function setTab(tab) {
     V.tab = tab;
     try { if (tab !== 'settings') sessionStorage.setItem(TABKEY, tab); } catch (_) { /* private window */ }
@@ -21,6 +23,9 @@
     if (tab === 'settings') return go('settings');
     // on a phone a tab shows its list; on a computer the open pane stays
     if (matchMedia('(max-width:720px)').matches || V.kind === 'settings') { V.kind = null; V.picked0 = true; }
+    // ORCH-4249: Your workspaces takes the whole width on a computer (a pinned file still opens beside it)
+    else if (tab === 'start' && V.kind !== 'view') { V.kind = null; V.id = null; V.picked0 = true; }
+    else if (!V.kind) V.picked0 = false;
     render();
   }
 

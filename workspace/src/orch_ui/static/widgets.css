@@ -2855,6 +2855,21 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-tile .truncate{flex:1;min-width:0}
 .device-app .x-tile-ic{display:grid;place-items:center;flex:none;color:var(--brand)}
 .device-app .x-start-none{padding:var(--s3) var(--s4) var(--s4);margin:0}
+.device-app[data-tab=start][data-pane=list] .b-panes{grid-template-columns:minmax(0,1fr)}
+.device-app[data-tab=start][data-pane=list] .b-thread{display:none}
+.device-app[data-tab=start][data-pane=list] .b-list{padding:var(--s5) var(--s4);justify-content:center;grid-template-columns:minmax(0,64rem)}
+.device-app .x-start-sum{margin:0;padding:0 var(--s2)}
+.device-app .x-start-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:var(--s3);align-items:stretch}
+.device-app .x-start-grid>.x-start{grid-template-rows:auto auto 1fr;align-content:start}
+.device-app .x-start-grid>.x-start.is-off{border-style:dashed;background:transparent}
+.device-app .x-start-name{display:grid;min-width:0;gap:2px;min-height:2.5rem;align-content:center}
+.device-app .x-start-busy{color:var(--needs-you)}
+.device-app .x-start-body{display:grid;gap:var(--s2);padding:var(--s3) var(--s4)}
+.device-app .x-start-body>.meta{margin:0}
+.device-app .x-start-open{justify-content:center;width:100%}
+.device-app .x-start-local{justify-self:start;display:inline-flex;align-items:center;min-height:1.75rem;color:var(--text-muted);text-decoration:underline;text-underline-offset:3px}
+.device-app .x-start-grid .x-tiles{padding:0 var(--s4) var(--s4);align-content:start}
+.device-app .x-start-grid .x-tile .truncate{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .device-app .x-view{display:flex;padding:0;background:var(--bg)}
 .device-app .x-view-box{flex:1;display:grid;place-items:center;min-height:100%;padding:var(--s4)}
 .device-app .x-view-img{position:relative;display:inline-block;max-width:100%;line-height:0}
