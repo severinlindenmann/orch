@@ -350,6 +350,12 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "space reports": ('orch space reports "World Trip 2026"',),
     "space keep": ('orch space keep "World Trip 2026" d1 d2', 'orch space keep "World Trip 2026"'),
     "space drop": ('orch space drop "World Trip 2026" d3', 'orch space drop "World Trip 2026"'),
+    "space send": (
+        f'orch space send "World Trip 2026" {K} --model sonnet',
+        'orch space send "World Trip 2026" d3',
+    ),
+    "space hold": (f'orch space hold "World Trip 2026" {K}', 'orch space hold "World Trip 2026"'),
+    "space release": (f'orch space release "World Trip 2026" {K}', 'orch space release "World Trip 2026"'),
 }
 
 # The next step for commands whose printed `Next:` line reads a ticket or the run's result.

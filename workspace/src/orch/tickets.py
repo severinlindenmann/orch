@@ -913,6 +913,14 @@ def apply_op(
         from orch import holders
 
         holders.touch(root, tid, by)
+    if info.get("status_to") in ("review", *CLOSED) and info.get("status") != info.get("status_to"):
+        # ORCH-4226: a ticket a space's lead holds is let go once it is finished (after the ticket lock)
+        try:
+            from orch import runs  # runs imports tickets
+
+            runs.lead_release(root, tid)
+        except Exception:  # noqa: BLE001 - a finished ticket never fails here; run tend frees it later
+            pass
     parent = out[0].get("parent") if isinstance(out[0], dict) else None
     if isinstance(parent, str) and info.get("status") not in CLOSED and info.get("status_to") in CLOSED:
         kids_finished(root, parent)  # ORCH-4302: the last sub-ticket sends a waiting epic to Review

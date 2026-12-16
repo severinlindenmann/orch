@@ -60,7 +60,8 @@ def test_live_idle_minutes_is_configurable(proj, run, closed):
     assert config.live_idle_minutes(proj) == 60
 
 
-def test_a_ticket_done_for_an_hour_closes_its_session(proj, run, closed, monkeypatch):
+def test_a_ticket_done_for_an_hour_keeps_its_recently_used_session(proj, run, closed, monkeypatch):
+    """ORCH-3974: a session used a minute ago keeps its cache, however long ago its ticket closed."""
     tid = _live(proj, run, "idle", 1)  # idle only a minute
     runs_live.cleanup(proj)
     assert closed == []
@@ -72,7 +73,21 @@ def test_a_ticket_done_for_an_hour_closes_its_session(proj, run, closed, monkeyp
     t = json.loads(p.read_text())
     t["updated_at"] = runs._iso(time.time() - 61 * 60)
     p.write_text(json.dumps(t))
-    assert runs_live.cleanup(proj) == [tid]
+    assert runs_live.cleanup(proj) == []
+
+
+@pytest.mark.parametrize("status", ["done", "dropped"])
+@pytest.mark.parametrize("open_before,shut", [(3, False), (4, True)])
+def test_a_closed_ticket_session_makes_room_only_at_about_five_open(
+    proj, run, closed, status, open_before, shut
+):
+    """ORCH-3974: idle 30 min on a closed ticket stays with four open; closes once five are open."""
+    assert runs_live.CROWDED_AT == 5
+    for _ in range(open_before):
+        _live(proj, run, "working", 1)
+    tid = _live(proj, run, "idle", 30)
+    tickets.set_status(proj, tid, status, "human:t")
+    assert runs_live.cleanup(proj) == ([tid] if shut else [])
 
 
 @pytest.mark.parametrize("change", ["state", "input"])

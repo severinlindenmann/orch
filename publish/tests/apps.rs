@@ -1238,6 +1238,233 @@ async fn apps_private_proxy_strips_the_cap_before_forwarding() {
     assert_eq!(bad.status, 401);
 }
 
+/// ORCH-4214: a shared page in the frame address (`publish-view.<domain>`) is the same site as the public
+/// address, so the browser sends the private app's SameSite=Lax cookie with its writes. A write with the
+/// cookie is let through only from the public address itself (or from a client that names no origin).
+#[tokio::test]
+async fn apps_private_cookie_writes_only_from_the_public_address() {
+    let t = setup();
+    let ws = t.workspace("A", all_rights()).await;
+    let toml = py_toml("priv", "");
+    let r = deploy(
+        &t,
+        &ws,
+        "priv",
+        &[("app.toml", &toml), ("main.py", PATH_APP)],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let tok = r.json()["view_token"].as_str().unwrap().to_string();
+    let red = call(
+        &t.public,
+        "GET",
+        &format!("/a/priv/?token={tok}"),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(red.status, 302);
+    let set = red.headers["set-cookie"].to_str().unwrap().to_string();
+    let c = set.split(';').next().unwrap().to_string();
+    let frame = [
+        ("cookie", c.as_str()),
+        ("origin", "https://publish-view.test"),
+        ("sec-fetch-site", "same-site"),
+    ];
+    for m in ["POST", "PUT", "DELETE", "PATCH"] {
+        let r = call(&t.public, m, "/a/priv/x", &frame, b"a=1".to_vec()).await;
+        assert_eq!(r.status, 403, "{m}");
+    }
+    for (hdr, val, ok) in [
+        ("origin", "https://publish-view.test", false),
+        ("origin", "null", false),
+        ("sec-fetch-site", "same-site", false),
+        ("sec-fetch-site", "cross-site", false),
+        ("origin", "https://publish.test", true),
+        ("sec-fetch-site", "same-origin", true),
+    ] {
+        let r = call(
+            &t.public,
+            "POST",
+            "/a/priv/x",
+            &[("cookie", &c), (hdr, val)],
+            vec![],
+        )
+        .await;
+        assert_eq!(r.status == 403, !ok, "{hdr}: {val}");
+    }
+    // a cookie of the same name tossed in before the real one (a longer path sorts first) does not lock out
+    let tossed = format!("orch_app_priv=junk; {c}");
+    let g = call(
+        &t.public,
+        "GET",
+        "/a/priv/x",
+        &[("cookie", &tossed)],
+        vec![],
+    )
+    .await;
+    assert_eq!(g.status, 302);
+    // reading is unchanged: a GET with the cookie still moves to the app's secret address
+    let g = call(&t.public, "GET", "/a/priv/x", &frame, vec![]).await;
+    assert_eq!(g.status, 302);
+    // without a cookie it stays the plain private page
+    let n = call(
+        &t.public,
+        "POST",
+        "/a/priv/x",
+        &[("origin", "https://publish.test")],
+        vec![],
+    )
+    .await;
+    assert_eq!(n.status, 401);
+}
+
+const COOKIE_ECHO_APP: &str = r#"import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def answer(self):
+        body = ("cookie=" + (self.headers.get("Cookie") or "")).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    do_GET = do_POST = do_PUT = do_DELETE = answer
+    def log_message(self, *a):
+        pass
+HTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
+"#;
+
+/// ORCH-4214: with a frame address set, a write reaches an app on the public address with its cookies only
+/// from that address itself (or from a client without browser headers). From the frame, a page in it that hides
+/// its origin (no-referrer, or a redirect through another site) or a sibling site, the cookies are taken off: the
+/// app sees a signed-out write (not a refusal, so a cookie tossed onto the domain cannot block apps).
+#[tokio::test]
+async fn apps_take_cookies_off_writes_from_the_frame_address() {
+    let t = setup_with(|c| c.frame_url = Some("https://publish-view.test".into()));
+    let ws = t.workspace("A", all_rights()).await;
+    let toml = py_toml("echo", "public = true");
+    let r = deploy(
+        &t,
+        &ws,
+        "echo",
+        &[("app.toml", &toml), ("main.py", COOKIE_ECHO_APP)],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let frame = "https://publish-view.test";
+    let ck = ("cookie", "session=1");
+    for hdrs in [
+        vec![ck, ("origin", frame), ("sec-fetch-site", "same-site")],
+        vec![ck, ("origin", "null"), ("sec-fetch-site", "same-site")],
+        vec![ck, ("origin", "null"), ("sec-fetch-site", "cross-site")],
+        vec![ck, ("origin", "null")],
+        vec![
+            ck,
+            ("origin", "https://www.test"),
+            ("sec-fetch-site", "same-site"),
+        ],
+        vec![
+            ck,
+            ("origin", "https://publish.test"),
+            ("sec-fetch-site", "same-site"),
+        ],
+        vec![ck, ("sec-fetch-site", "cross-site")],
+    ] {
+        for m in ["POST", "PUT", "DELETE"] {
+            let r = call(&t.public, m, "/a/echo/x", &hdrs, vec![]).await;
+            assert_eq!(
+                (r.status.as_u16(), r.text()),
+                (200, "cookie=".into()),
+                "{m} {hdrs:?}"
+            );
+        }
+    }
+    // the cookies stay on reads, from the public address itself and for a client without browser headers
+    for (m, hdrs) in [
+        (
+            "GET",
+            vec![ck, ("origin", frame), ("sec-fetch-site", "same-site")],
+        ),
+        ("POST", vec![ck]),
+        (
+            "POST",
+            vec![
+                ck,
+                ("origin", "https://publish.test"),
+                ("sec-fetch-site", "same-origin"),
+            ],
+        ),
+    ] {
+        let r = call(&t.public, m, "/a/echo/x", &hdrs, vec![]).await;
+        assert_eq!(r.status, 200, "{m} {hdrs:?}");
+        assert_eq!(r.text(), "cookie=session=1", "{m} {hdrs:?}");
+    }
+}
+
+/// ORCH-4214: with a frame address set, a private app's cookie on a write from the frame is taken off, so the
+/// write is signed out (401) and never reaches the app.
+#[tokio::test]
+async fn apps_private_cookie_write_from_the_frame_is_signed_out() {
+    let t = setup_with(|c| c.frame_url = Some("https://publish-view.test".into()));
+    let ws = t.workspace("A", all_rights()).await;
+    let toml = py_toml("priv", "");
+    let r = deploy(
+        &t,
+        &ws,
+        "priv",
+        &[("app.toml", &toml), ("main.py", COOKIE_ECHO_APP)],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let tok = r.json()["view_token"].as_str().unwrap().to_string();
+    let red = call(
+        &t.public,
+        "GET",
+        &format!("/a/priv/?token={tok}"),
+        &[],
+        vec![],
+    )
+    .await;
+    let set = red.headers["set-cookie"].to_str().unwrap().to_string();
+    let c = set.split(';').next().unwrap().to_string();
+    let hdrs = [
+        ("cookie", c.as_str()),
+        ("origin", "https://publish-view.test"),
+        ("sec-fetch-site", "same-site"),
+    ];
+    let r = call(&t.public, "POST", "/a/priv/x", &hdrs, vec![]).await;
+    assert_eq!(r.status, 401);
+    assert!(!r.text().contains("cookie="));
+}
+
+/// ORCH-4214: without a frame address nothing changes for public apps (an app's own cookies on writes from
+/// its sandboxed page, Origin null, still reach it).
+#[tokio::test]
+async fn apps_without_a_frame_address_keep_cookie_writes() {
+    let t = setup();
+    let ws = t.workspace("A", all_rights()).await;
+    let toml = py_toml("echo", "public = true");
+    let r = deploy(
+        &t,
+        &ws,
+        "echo",
+        &[("app.toml", &toml), ("main.py", COOKIE_ECHO_APP)],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let hdrs = [
+        ("cookie", "session=1"),
+        ("origin", "null"),
+        ("sec-fetch-site", "cross-site"),
+    ];
+    let r = call(&t.public, "POST", "/a/echo/x", &hdrs, vec![]).await;
+    assert_eq!(r.text(), "cookie=session=1");
+}
+
 const COOKIE_APP: &str = r#"import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 class H(BaseHTTPRequestHandler):
@@ -1478,4 +1705,50 @@ async fn apps_restart_and_stop_need_the_apps_right() {
         .unwrap()
         .unwrap();
     assert_eq!(row.status, "running");
+}
+
+/// ORCH-4214: on the private-network address the same holds against that address's own origin.
+#[tokio::test]
+async fn apps_cookie_writes_on_the_private_address_need_its_own_origin() {
+    let t = setup_with(|c| {
+        c.private_listen = Some("127.0.0.1:0".into());
+        c.private_url = Some("http://publish.internal".into());
+        c.frame_url = Some("https://publish-view.test".into());
+    });
+    let ws = t.workspace("A", all_rights()).await;
+    let toml = py_toml("echo", "public = true\nreach = \"private\"");
+    let r = deploy(
+        &t,
+        &ws,
+        "echo",
+        &[("app.toml", &toml), ("main.py", COOKIE_ECHO_APP)],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    // an open app on the private network: its secret address (the cap path) is where writes go
+    let g = call(
+        &t.private,
+        "GET",
+        "/a/echo/",
+        &[("host", "publish.internal")],
+        vec![],
+    )
+    .await;
+    assert_eq!(g.status, 302);
+    let url = format!("{}x", g.headers["location"].to_str().unwrap());
+    for (origin, site, want) in [
+        ("http://publish.internal", "same-origin", "cookie=session=1"),
+        ("https://publish-view.test", "same-site", "cookie="),
+        ("https://publish.test", "cross-site", "cookie="),
+    ] {
+        let hdrs = [
+            ("host", "publish.internal"),
+            ("cookie", "session=1"),
+            ("origin", origin),
+            ("sec-fetch-site", site),
+        ];
+        let r = call(&t.private, "POST", &url, &hdrs, vec![]).await;
+        assert_eq!(r.text(), want, "{origin}");
+    }
 }

@@ -81,7 +81,22 @@ def _actions(result):
     return [(a["key"], a["action"]) for a in result["actions"] if a["action"] != "forget"]
 
 
-def test_a_done_ticket_session_ends_after_ten_quiet_minutes(proj, new_ticket, child):
+@pytest.mark.parametrize("status", ["done", "dropped"])
+def test_a_closed_ticket_session_stays_until_its_cache_runs_out(proj, new_ticket, child, status):
+    """ORCH-3974: never ended only because its ticket closed; with room it keeps the idle limit (cache)."""
+    tid = new_ticket()
+    _status(proj, tid, status)
+    _live(proj, tid, child(), idle_for=30 * 60)
+    assert tend.run(proj)["actions"] == []
+    assert runs.read(proj, tid) is not None
+    _live(proj, tid, child(), idle_for=61 * 60)
+    assert [a["action"] for a in tend.run(proj)["actions"]] == ["end"]
+
+
+def test_a_done_ticket_session_makes_room_after_ten_quiet_minutes_when_full(
+    proj, new_ticket, child, monkeypatch
+):
+    monkeypatch.setattr(runs_live, "_crowded", lambda root: True)
     tid = new_ticket()
     _status(proj, tid, "done")
     _live(proj, tid, child(), idle_for=11 * 60)

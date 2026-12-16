@@ -16,8 +16,10 @@ struct TicketLoad: Equatable, Sendable {
 
     /// How long the phone waits for the page before it says the computer is not reachable.
     static let wait: Duration = .seconds(30)
-    /// Between two pulls while it waits (the live stream usually brings the page sooner).
+    /// Between two pulls while it waits and no live stream is up (only a push or a pull can bring the page then).
     static let poll: Duration = .milliseconds(1500)
+    /// While the live stream is up the page comes through it: a pull only when nothing came for this long (ORCH-4237).
+    static let fallback: Duration = .seconds(5)
     /// One ask per ticket in this time (opening a ticket again and again sends nothing new).
     static let again: TimeInterval = 60
 
@@ -72,11 +74,15 @@ extension AppModel {
             return
         }
         if useMock { ticketLoads[key] = nil; return }   // the demo relay's tickets already carry their full pages
+        // ORCH-4237: wait for the answer to arrive (the live stream, or a push that refreshes) instead of pulling on a
+        // 1.5 s grid; a pull only when nothing came in the wait (every 5 s with the stream up, 1.5 s without it).
         let clock = ContinuousClock(), end = clock.now.advanced(by: TicketLoad.wait)
         while clock.now < end {
             if Task.isCancelled { ticketLoadAsked[key] = nil; return }
             if let rev = v2.fullRev(key), rev > (base ?? Int.min) { ticketLoads[key] = nil; return }
-            try? await Task.sleep(for: TicketLoad.poll)
+            let wait = min(liveUp ? TicketLoad.fallback : TicketLoad.poll, end - clock.now)
+            if await v2Changed.wait(upTo: wait) { continue }   // something came: look again at once
+            if Task.isCancelled { continue }
             await pullItemsNow()
         }
         if let rev = v2.fullRev(key), rev > (base ?? Int.min) { ticketLoads[key] = nil; return }
