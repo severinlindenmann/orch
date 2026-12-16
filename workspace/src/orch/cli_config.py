@@ -82,6 +82,7 @@ KEYS = (
     "github.unblock_merge",
     "github.unblock_bases",
     *releasekeeper.SETTING_KEYS,
+    *config.MODEL_KEYS,
 )
 GET_ALIASES = {"record.keep_days": "insights.keep_days", "record.max_mb": "insights.max_mb"}
 TEST_PROMPT = "Reply with the word ok"
@@ -112,6 +113,9 @@ def add_parsers(sub, common) -> None:
         "--if-current", dest="if_current", metavar="OLD", help="insights.*: refuse unless it is OLD"
     )
     c.add_parser("propose", parents=[common], help="a proposal for the workspace name, description and tags")
+    aw = c.add_parser("ask-when", parents=[common], help="the list helpers read before they ask you")
+    aw.add_argument("action", nargs="?", choices=("show", "set", "reset"), default="show")
+    aw.add_argument("lines", nargs="*", help="set: one rule per argument (after --)")
     a = c.add_parser("agent", parents=[common], help="choose the helper, or add your own command")
     a.add_argument("name_or_add", metavar="add|NAME")
     a.add_argument("name", nargs="?")
@@ -300,6 +304,35 @@ def _insights_set(args, root: Path) -> None:
     _out(args, res, text)
 
 
+def _ask_when(args, root: Path) -> None:
+    """`orch config ask-when [show|set|reset]`: the list helpers read before they ask (ORCH-4150).
+    Only a person changes it; a helper proposes a line with a card."""
+    from orch import askwhen
+
+    if args.action != "show" and not settingrules.is_person(_actor(args)):
+        raise Refused(
+            "Only a person changes when helpers ask. Propose a line with a card: orch ask <ticket> "
+            '"Add this line to When helpers ask you?" --option yes --option no'
+        )
+    if args.action == "set":
+        changed = askwhen.save(root, list(args.lines))
+        text = "Saved. Helpers read the new list from their next step." if changed else "No change."
+    elif args.action == "reset":
+        changed = askwhen.reset(root)
+        text = (
+            "Back to orch's default list. Your list is kept in .orch/ask-when.md.bak."
+            if changed
+            else "Already orch's default list."
+        )
+    else:
+        changed = False
+        text = ""
+    now = askwhen.read(root)
+    lines = "\n".join(f"- {ln}" for ln in now["lines"])
+    head = "Your list:" if now["own"] else "orch's default list:"
+    _out(args, {**now, "changed": changed}, (text + "\n" if text else "") + head + "\n" + lines)
+
+
 def _shown(v) -> str:
     return ",".join(v) if isinstance(v, list) else str(v)
 
@@ -307,6 +340,9 @@ def _shown(v) -> str:
 def _config(args, root: Path) -> None:
     if args.sub == "set" and args.key in settingrules.RULES:  # ORCH-4150: one rule for terminal and page
         settingrules.guard(root, args.key, args.value, _actor(args))
+    if args.sub == "ask-when":
+        _ask_when(args, root)
+        return
     if args.sub == "propose":  # read-only: the person accepts or edits it in Settings, then it is saved
         from orch import profile_propose
 
@@ -373,6 +409,7 @@ def _config(args, root: Path) -> None:
             "github.unblock_merge": lambda: "on" if unblock.merge_on(root) else "off",
             "github.unblock_bases": lambda: ",".join(unblock.bases(root)),
             **{key: (lambda k=key: releasekeeper.get(root, k)) for key in releasekeeper.SETTING_KEYS},
+            **{key: (lambda k=key: config.model_rule(root, k.split(".", 1)[1])) for key in config.MODEL_KEYS},
         }
         if args.key:
             key = args.key
@@ -438,6 +475,17 @@ def _config(args, root: Path) -> None:
     elif args.sub == "set" and args.key == "github.unblock_bases":
         v = unblock.set_bases(root, args.value)
         _out(args, {args.key: ",".join(v)}, "The Merge unblocker merges into: " + ", ".join(v) + ".")
+    elif args.sub == "set" and args.key in config.MODEL_KEYS:  # ORCH-4150, Only you (settingrules.guard)
+        kind = args.key.split(".", 1)[1]
+        v = config.set_model_rule(root, kind, args.value)
+        label = tickets.KINDS.get(kind, kind)
+        _out(
+            args,
+            {args.key: v},
+            f"Saved: {label} tickets start on {v.capitalize()} unless a person picks another model."
+            if v != "auto"
+            else f"Saved: orch picks the model of {label} tickets from their text again.",
+        )
     elif args.sub == "set" and args.key in releasekeeper.SETTING_KEYS:
         # the release keeper pushes, dispatches, sources github.release_env and reads production: only a
         # person points it somewhere (turning a setting off is fine for anyone)

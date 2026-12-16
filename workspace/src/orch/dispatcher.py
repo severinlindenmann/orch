@@ -206,6 +206,23 @@ def _load() -> tuple[float, int] | None:
         return None
 
 
+def budget_summary(root: Path, now: float | None = None) -> dict | None:
+    """Budget for this workspace (Settings > Limits, ORCH-4150): the week of the accounts helpers use now, as
+    the dispatcher paces it: {"used": combined week %, "word": "on pace" | "behind pace" | "ahead of pace" |
+    "used up", "accounts": n}. None while no add-on reports a fresh budget (then each account keeps its own
+    limit). Read only: the limits themselves are set in Usage."""
+    now = time.time() if now is None else now
+    rows = in_use(budget_accounts(root, now))
+    p = pace(rows, now, float(config.budget_cap_percent(root)))
+    if p is None:
+        return None
+    r = p["ratio"]
+    word = (
+        "used up" if r <= 0 else "on pace" if 0.9 <= r <= 1.1 else "behind pace" if r > 1 else "ahead of pace"
+    )
+    return {"used": round(float(p["used"]), 1), "word": word, "accounts": len(rows)}
+
+
 def target(root: Path, now: float | None = None, load=None) -> dict:
     """{"target": n, "helpers": H, "most": cap, "pace": ratio or None, "used": % or None, "held": plain
     reason a new start waits or None, "why": one plain line}."""

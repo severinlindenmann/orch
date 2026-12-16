@@ -511,6 +511,7 @@ HINTS = {
     "agents test": "choose it for this folder: orch config agent <name>",
     "config get": lambda d, a: None if a.key else "change one: orch config set <key> <value>",  # a bare value
     "config set": "keep working: orch ticket list",
+    "config ask-when": "helpers read this list before they ask; keep working: orch ticket list",
     "config propose": "a person accepts or edits it in Settings; keep working: orch ticket list",
     "config agent": "start it on a ticket: orch run start <ticket>",
     "run interrupt": 'send it a message to go on: orch run send <ticket> "<text>"',

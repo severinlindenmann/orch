@@ -1642,3 +1642,38 @@ def first_use_notice(command: str) -> str | None:
     except OSError:
         pass
     return f"Using agent command from this folder's settings: {command}"
+
+
+# Model for each kind of work (ORCH-4150): [models] <kind> = "haiku" | "sonnet" | "opus" | "fable". A kind
+# with no rule is "auto": orch picks from the ticket's text as before. A person's model on a ticket still
+# wins; a helper may still move its own ticket up. Only a person sets these (orch.settingrules).
+MODEL_KINDS = ("small_bug", "bug", "small_feature", "feature", "draft", "other")
+MODEL_RULE_CHOICES = ("auto", "haiku", "sonnet", "opus", "fable")
+MODEL_KEYS = tuple(f"models.{k}" for k in MODEL_KINDS)
+
+
+def model_rules(root: Path | None) -> dict[str, str]:
+    """{kind: model} for every kind with a rule; a hand-edited unknown value counts as no rule."""
+    if root is None:
+        return {}
+    try:
+        table = read(root).get("models") or {}
+    except Refused:
+        return {}
+    if not isinstance(table, dict):
+        return {}
+    return {k: v for k, v in table.items() if k in MODEL_KINDS and v in MODEL_RULE_CHOICES[1:]}
+
+
+def model_rule(root: Path | None, kind: str) -> str:
+    return model_rules(root).get(kind, "auto")
+
+
+def set_model_rule(root: Path, kind: str, value: str) -> str:
+    v = str(value).strip().lower()
+    if kind not in MODEL_KINDS:
+        raise Refused("Choose one of: " + ", ".join(MODEL_KINDS) + ".")
+    if v not in MODEL_RULE_CHOICES:
+        raise Refused("Choose one of: " + ", ".join(MODEL_RULE_CHOICES) + ".")
+    set_key(root, "models", kind, None if v == "auto" else v)
+    return v
