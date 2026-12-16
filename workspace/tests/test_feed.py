@@ -496,3 +496,14 @@ def test_a_file_outside_the_workspace_is_named_only_by_a_plain_name(ws):
         "Claude edited a file",
         "Claude edited a file",
     ]
+
+
+def test_the_command_follows_with_one_json_item_per_line(ws, capsys, monkeypatch):
+    ev = {"id": "x", "at": at(1), "ticket": None, "who": {"kind": "orch", "name": "orch"}, "kind": "phone"}
+    ev |= {"text": "orch sent a notice to the phone", "data": {}, "needs_you": False}
+    items = [{"type": "event", "event": ev}, {"type": "ping", "at": at(0)}]
+    monkeypatch.setattr(feed, "follow", lambda root, since, ticket=None: iter(items))
+    assert cli.main(["activity", "--follow", "--json"]) == 0
+    assert [json.loads(x) for x in capsys.readouterr().out.splitlines()] == items
+    assert cli.main(["activity", "--follow"]) == 0
+    assert capsys.readouterr().out.strip().endswith("orch sent a notice to the phone")  # no ping line
