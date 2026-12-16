@@ -66,6 +66,8 @@
         "description_by": { "enum": ["admin", "workspace"], "description": "Who wrote the description: the admin, or the workspace itself (owner-approved)" },
         "tags_by": { "enum": ["admin", "workspace"], "description": "Who wrote the tags: the admin, or the workspace itself (owner-approved)" },
         "tags": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z0-9-]{1,24}$" } },
+        "icon": { "oneOf": [{ "type": "string", "pattern": "^[a-z0-9-]{1,40}$" }, { "type": "null" }], "description": "ORCH-4229: the workspace's icon id from look.json (contracts/look.md); null = none chosen (the page shows the first letter). Missing in older snapshots" },
+        "color": { "oneOf": [{ "type": "string", "pattern": "^[a-z]{1,20}$" }, { "type": "null" }], "description": "ORCH-4229: the workspace's colour token from look.json; null = Automatic (a colour from the name). Missing in older snapshots" },
         "online": { "type": "boolean", "description": "Seen by the relay in the last 2 minutes, at refresh time" },
         "last_seen": { "oneOf": [{ "$ref": "#/$defs/time" }, { "type": "null" }] },
         "last_contact": { "oneOf": [{ "$ref": "#/$defs/time" }, { "type": "null" }], "description": "ORCH-2798: the last signed-in call (relay-api.md, Silent phones and workspaces). Missing in older snapshots" },

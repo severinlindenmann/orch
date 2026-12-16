@@ -775,6 +775,8 @@ pub fn directory(c: &Connection, me: &str) -> rusqlite::Result<Value> {
             w["signing_key"] = crate::signkeys::info(c, &id);
             w["signing_key_state"] = crate::signgate::state_info(c, &id);
             w["msg"] = crate::msgv2::caps_or_v1(c, &id);
+            // ORCH-4229: the Relay page shows each peer with its own icon and colour (allowlisted values only)
+            crate::look::add_to(c, &mut w, false);
             crate::idle::add_to(c, &mut w);
             w
         })

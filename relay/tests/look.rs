@@ -195,3 +195,61 @@ async fn create_with_null_look_keeps_look_by_null() {
         Value::Null
     );
 }
+
+#[tokio::test]
+async fn refresh_directory_carries_each_peers_look() {
+    // ORCH-4229: the Relay page draws each workspace with its own icon and colour, never its look_by
+    let t = start().await;
+    let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
+    t.rules(json!([rule(&a, &b, [true, true, false, false])]))
+        .await;
+    // the newest refresh-hint version waiting for a workspace (an unread hint is replaced by a newer one)
+    async fn hint(t: &T, w: &Ws) -> Option<i64> {
+        t.inbox(w)
+            .await
+            .iter()
+            .filter(|m| m["type"] == "refresh-hint")
+            .filter_map(|m| m["body"]["version"].as_i64())
+            .max()
+    }
+    let (a0, b0) = (hint(&t, &a).await, t.inbox(&b).await.len());
+    let (s, _) = t
+        .call(
+            &b,
+            "PATCH",
+            "/v1/me",
+            Some(json!({"icon": "house", "color": "teal"})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    // A is told to refresh; B itself is not
+    let a1 = hint(&t, &a).await;
+    assert!(a1 > a0, "{a0:?} -> {a1:?}");
+    assert_eq!(t.inbox(&b).await.len(), b0);
+    // the same look sent again (every connect) tells nobody
+    let (s, _) = t
+        .call(
+            &b,
+            "PATCH",
+            "/v1/me",
+            Some(json!({"icon": "house", "color": "teal"})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(hint(&t, &a).await, a1);
+    let (_, snap) = t.call(&a, "GET", "/v1/refresh", None).await;
+    let peer = &snap["workspaces"]["workspaces"][0];
+    assert_eq!(peer["id"], json!(b.id));
+    assert_eq!(
+        (peer["icon"].clone(), peer["color"].clone()),
+        (json!("house"), json!("teal"))
+    );
+    assert!(peer.get("look_by").is_none(), "{peer}");
+    // a workspace with no look of its own: both null, the page picks a colour from the name
+    let (_, snap) = t.call(&b, "GET", "/v1/refresh", None).await;
+    let peer = &snap["workspaces"]["workspaces"][0];
+    assert_eq!(
+        (peer["icon"].clone(), peer["color"].clone()),
+        (Value::Null, Value::Null)
+    );
+}

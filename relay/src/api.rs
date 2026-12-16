@@ -206,8 +206,25 @@ async fn patch_me(
         // Icon and colour: applied at once, not pending (contracts/look.md).
         let p = crate::look::parse_me(&v)?;
         let tx = c.transaction()?;
+        let before = crate::look::current(&tx, &me);
         crate::look::apply(&tx, "workspaces", &me, &p, "workspace")?;
+        // ORCH-4229: the others show this look on their Relay page (workspaces.json): a real change tells them to
+        // refresh, as an admin change does. The same look sent again (every connect) tells nobody.
+        let peers: Vec<String> = if crate::look::current(&tx, &me) != before {
+            store::related(&tx, &me)
+                .into_iter()
+                .filter(|w| *w != me)
+                .collect()
+        } else {
+            vec![]
+        };
+        if !peers.is_empty() {
+            store::bump_and_hint(&tx, &app.key, &peers)?;
+        }
         tx.commit()?;
+        if !peers.is_empty() {
+            app.notify.notify_waiters();
+        }
         return Ok((StatusCode::OK, Json(whoami_body(&c, &me)?)));
     }
     let desc = match v.get("description") {

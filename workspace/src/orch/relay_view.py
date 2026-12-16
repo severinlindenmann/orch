@@ -1,5 +1,6 @@
-"""`orch relay view --json` (addon-view.schema.json): who this workspace can talk to and a short log of what
-was sent and received. The conversations themselves are in Chat (O-26): `thread` gives Chat one workspace's.
+"""`orch relay view --json` (addon-view.schema.json): who this workspace can talk to, as contact cards with
+what each side may do (ORCH-4229). The conversations themselves are in Chat (O-26): `thread` gives Chat one
+workspace's.
 
 Local files only, no network: workspaces.json, allows.json, inbox, outbox and the sent log."""
 
@@ -134,12 +135,6 @@ def wrote(body) -> str | None:
     if via == "helper":
         return "helper"
     return "person" if via == tickets.PERSON_VIA else None
-
-
-def _is_receipt(peer, upd) -> bool:
-    """The automatic "Passed on to ..." / "Delivered" text between two workspaces (an ack update)."""
-    kind = upd.get("kind") if isinstance(upd, dict) else upd
-    return kind == "ack" and str(peer).startswith("ws_")
 
 
 def _sent_path(root: Path) -> Path | None:
@@ -302,57 +297,117 @@ def _yes(given: list[dict], peer: str, kind: str) -> str | None:
     return "always" if any(g.get("mode", "permanent") == "permanent" for g in hits) else "once"
 
 
-def _peers(root: Path) -> list[dict]:
+def _state(allowed, grant: str | None) -> str:
+    """One right on a workspace card (ORCH-4229): `no` the relay does not allow it (the admin decides),
+    `always` an Always is in place, `yes` allowed once, `ask` allowed but asked each time."""
+    if not allowed:
+        return "no"
+    return {"always": "always", "once": "yes"}.get(grant or "", "ask")
+
+
+def _look(icon, color) -> dict:
+    from orch import look
+
+    return {
+        "icon": icon if icon in look.ICON_IDS else None,
+        "color": color if color in look.COLOR_IDS else None,
+    }
+
+
+def _tags(v) -> list[str]:
+    return (
+        [t for t in v if isinstance(t, str) and re.fullmatch(r"[a-z0-9-]{1,24}", t)][:8]
+        if isinstance(v, list)
+        else []
+    )
+
+
+def _cards(root: Path, got: list[dict], gave: list[dict]) -> dict:
+    """ORCH-4229 (owner picked draft B on ORCH-4219): the workspaces this one can talk to as contact cards:
+    icon, colour, description, tags, what each side may do; the paired phones in a row below. The messages
+    themselves are in Chat. Local files only: workspaces.json (from the relay), allows.json, the logs."""
+    from orch import config, look
+
     d = relay._read_dir(root)
-    rows = []
     a = relay.allows(root)
-    live = relay.live_given(root)  # an Always taken back no longer shows as Yes
-    for kind, label in (("workspaces", "Workspace"), ("phones", "Your phone")):
-        for w in d.get(kind, []):
-            if not isinstance(w, dict) or not isinstance(w.get("id"), str):
-                continue
-            pid, name = w["id"], plain(w.get("name") or w["id"], 60)
-            detail = [{"label": "Messages and files", "value": "Yes"}]
-            pills: list[
-                dict
-            ] = []  # "Messages and files" is plain text in the subtitle, not a pill that looks like a button
-            if kind == "workspaces":
-                mine = _yes(a["received"], pid, "delegate"), _yes(a["received"], pid, "start")
-                theirs = _yes(live, pid, "delegate"), _yes(live, pid, "start")
-                detail += [
-                    {"label": "You may give them tasks", "value": "Yes" if mine[0] else "Not yet"},
-                    {"label": "You may start their work", "value": "Yes" if mine[1] else "Not yet"},
-                    {
-                        "label": "They may give you tasks",
-                        "value": f"Yes ({theirs[0]})" if theirs[0] else "Ask each time",
-                    },
-                    {
-                        "label": "They may start your work",
-                        "value": f"Yes ({theirs[1]})" if theirs[1] else "Ask each time",
-                    },
-                ]
-                pills += ([{"label": "Give tasks", "tone": "good"}] if mine[0] else []) + (
-                    [{"label": "Start work", "tone": "good"}] if mine[1] else []
-                )
-            else:  # a paired phone may do all three
-                pills += [{"label": "Give tasks", "tone": "good"}, {"label": "Start work", "tone": "good"}]
-            if w.get("description"):
-                detail.append({"label": "About", "value": plain(w["description"], 200)})
-            rows.append(
-                {
-                    "title": name,
-                    "subtitle": f"{label} · messages and files",
-                    "chips": pills,
-                    "detail": detail,
-                    "actions": [
-                        {
-                            "label": "Send a message",
-                            "action": {"op": "message.send", "args": {"workspace": pid}},
-                        }
-                    ],
-                }
-            )
-    return rows
+    live = relay.live_given(root)  # an Always taken back no longer counts
+    last: dict[str, str] = {}
+    for m in got:
+        at = str(m.get("created_at") or "")
+        if at > last.get(m["from"], ""):
+            last[m["from"]] = at
+    for e in gave:
+        at = str(e.get("at") or "")
+        if at > last.get(e["to"], ""):
+            last[e["to"]] = at
+    me = look.read(root)
+    own_name = config.workspace_name(root) or relay._shown_name(
+        root, d.get("self") or "", root.resolve().name
+    )
+    own: dict = {
+        "name": plain(own_name, 60),
+        **_look(me.get("icon"), me.get("color")),
+        "tags": config.workspace_tags(root)[:8],
+    }
+    if desc := config.workspace_description(root):
+        own["description"] = plain(desc, 200)
+    items = []
+    for w in d.get("workspaces", []):
+        if not isinstance(w, dict) or not isinstance(w.get("id"), str) or not _DM_PEER.fullmatch(w["id"]):
+            continue
+        pid = w["id"]
+        cs, af = w.get("can_send") or {}, w.get("accepts_from") or {}
+        out_ok = bool(cs.get("text")) and bool(cs.get("files"))
+        in_ok = bool(af.get("text")) and bool(af.get("files"))
+        card: dict = {
+            "id": pid,
+            "name": plain(w.get("name") or pid, 60),
+            **_look(w.get("icon"), w.get("color")),
+            "online": w.get("online") is True,
+            "tags": _tags(w.get("tags")),
+            "messages": "both" if out_ok and in_ok else "out" if out_ok else "in" if in_ok else "none",
+            "you": {
+                "tasks": _state(cs.get("delegate"), _yes(a["received"], pid, "delegate")),
+                "work": _state(cs.get("start"), _yes(a["received"], pid, "start")),
+            },
+            "they": {
+                "tasks": _state(af.get("delegate"), _yes(live, pid, "delegate")),
+                "work": _state(af.get("start"), _yes(live, pid, "start")),
+            },
+            "link": f"app:chat/{pid}",
+        }
+        if w.get("description"):  # UNTRUSTED when the workspace wrote it: shown as plain text only
+            card["description"] = plain(w["description"], 200)
+        if not card["online"] and (seen := _stamp(w.get("last_seen"))):
+            card["seen"] = plain(seen, 40)
+        if pid in last and (when := _stamp(last[pid])):
+            card["last"] = plain(when, 40)
+        items.append(card)
+    phones = []
+    for p in d.get("phones", []):
+        if not isinstance(p, dict) or not isinstance(p.get("id"), str):
+            continue
+        ph: dict = {
+            "name": plain(p.get("name") or "Phone", 60),
+            "kind": "browser" if p.get("kind") == "browser" else "phone",
+            "online": p.get("online") is True,
+        }
+        if not ph["online"] and (seen := _stamp(p.get("last_seen"))):
+            ph["seen"] = plain(seen, 40)
+        if isinstance(p.get("days_left"), int) and p["days_left"] >= 0:
+            ph["days_left"] = p["days_left"]
+        phones.append(ph)
+    return {
+        "type": "workspaces",
+        "title": "Workspaces you can talk to",
+        "own": own,
+        "items": items[:50],
+        "phones": phones[:20],
+        "empty": {
+            "title": "No other workspaces yet",
+            "text": "Your admin chooses who this workspace can talk to. New ones show up here by themselves.",
+        },
+    }
 
 
 TRUST_STATES = ("new_key", "changed", "not_accepted", "not_valid", "withdrawn", "accepted")
@@ -440,23 +495,6 @@ def _about(root: Path, ticket, about) -> str:
     return " ".join(x for x in (key, title) if x)
 
 
-def fold(rows: list[tuple[str, dict, tuple]]) -> list[tuple[str, dict]]:
-    """ORCH-62: the same message sent again and again (the same words to the same place) is ONE row, the
-    newest, with "N times" (rows come newest first)."""
-    out: list[tuple[str, dict]] = []
-    seen: dict[tuple, list] = {}
-    for at, item, key in rows:
-        if key in seen:
-            seen[key][1] += 1
-            continue
-        seen[key] = [item, 1]
-        out.append((at, item))
-    for item, n in seen.values():
-        if n > 1:
-            item["subtitle"] = plain(f"{item.get('subtitle', '-')} · {n} times", 200)
-    return out
-
-
 def _pickup_state(root: Path, item: dict, m: dict, rec: dict | None, handled: bool) -> None:
     """#2051: a text from another workspace says where it went and which helper run took it. A file
     (ORCH-1762) keeps its name chip first."""
@@ -479,20 +517,6 @@ def _pickup_state(root: Path, item: dict, m: dict, rec: dict | None, handled: bo
         {"label": "Passed to", "value": plain(where, 120)},
         {"label": "Helper", "value": run},
     ]
-
-
-def _question_state(root: Path, entry: dict) -> str:
-    """Answered or Taken back once the ticket has moved on from the question, else empty (stays Question)."""
-    rec = net.read_json(relay._asked_path(root), {}).get(entry.get("id"))
-    if not isinstance(rec, dict) or not isinstance(rec.get("ticket"), str):
-        return ""
-    with contextlib.suppress(Refused, OSError, ValueError):
-        for q in tickets.load(root, rec["ticket"]).get("questions") or []:
-            if isinstance(q, dict) and q.get("id") == rec.get("question_id"):
-                if q.get("answer") is not None:
-                    return "Answered"
-                return "Taken back" if isinstance(q.get("taken_back"), dict) else ""
-    return ""
 
 
 ANSWERED = "Answered"  # ORCH-3017: a reply of theirs names our message (reply_to)
@@ -701,49 +725,6 @@ def thread(root: Path, ws: str) -> list[dict]:
     return out
 
 
-def _log_rows(root: Path, by_peer: dict) -> list[tuple[str, dict, tuple]]:
-    """The Relay page's log of what went to and came from other workspaces: one short row per message with
-    its delivery state. A text opens in full on a click (W-055): the row links to it in its conversation in
-    Chat, where the conversations live since O-26."""
-    rows = []
-    for pid, pairs in by_peer.items():
-        if not str(pid).startswith("ws_"):
-            continue
-        name = relay.name_of(root, pid)
-        for at, it in pairs:
-            if it.get("auto"):
-                continue  # a result or failure (ORCH-2549): the task's own row says it
-            title = f"{name} → you" if it["who"] == "them" else f"you → {name}"
-            item: dict = {"title": plain(title, 200)}
-            chips: list[dict] = []
-            if "file" in it:
-                line, kind = it["file"]["name"], "file"
-                size = it["file"].get("size")
-                item["subtitle"] = it["at"]
-                chips.append({"label": plain(f"{line} · {size}" if size else line, 40)})
-            else:
-                line = it["task"]["title"] if "task" in it else it.get("text") or "-"
-                kind = "task" if "task" in it else "text"
-                item["subtitle"] = plain(" · ".join(x for x in (it["at"], line) if x and x != "-"), 200)
-                if kind == "task":
-                    chips.append({"label": KINDS["delegate"]})
-            if "state" in it:
-                chips.append(it["state"])
-                if it["state"].get("label") in (relay.READ, ANSWERED):  # ORCH-3017: where it went stays shown
-                    went = [d["value"] for d in it.get("detail") or [] if d.get("label") == "Delivered"]
-                    if went:
-                        chips.append({"label": plain(went[0], 40), "tone": "good"})
-            if "note" in it:
-                tone = "good" if it["note"].startswith("Picked up") else "warn"
-                chips.append({"label": plain(it["note"], 40), "tone": tone})
-            if chips:
-                item["chips"] = chips
-            if kind == "text" and _DM_PEER.fullmatch(pid) and MESSAGE_ID.fullmatch(it["id"]):
-                item["link"] = f"app:chat/{pid}/{it['id']}"
-            rows.append((at, item, (title, it["who"], kind, line)))
-    return rows
-
-
 _DM_PEER = re.compile(r"ws_[a-z0-9]{10}")
 
 
@@ -758,34 +739,24 @@ def view(root: Path) -> dict:
         out["notice"] = "Relay is not connected yet. Paste the text from your admin to connect it."
         out["notice_tone"] = "warn"
         out["header"] = {"link": {"label": "Connect Relay", "to": "app:settings/phone"}}
-        out["blocks"] += [
+        out["blocks"].append(
             {
-                "type": "list",
-                "title": "Recent messages",
-                "span": "half",
-                "items": [],
-                "empty": {
-                    "title": "No messages yet",
-                    "text": "Messages to and from other workspaces show here once Relay is connected.",
-                },
-            },
-            {
-                "type": "list",
-                "title": "Workspaces",
-                "span": "half",
-                "count": 0,
+                "type": "workspaces",
+                "title": "Workspaces you can talk to",
                 "items": [],
                 "empty": {
                     "title": "No workspaces yet",
                     "text": "The workspaces your admin connects to you show here once Relay is connected.",
                 },
-            },
-        ]
+            }
+        )
         return out
     with contextlib.suppress(Exception):  # the admin's settings changed: pick them up now
         relay.auto_refresh(root)
     relay.send_waiting(root)  # ORCH-2312: the open page sends what waits; no `orch relay` command needed
-    peers = _peers(root)
+    got, gave = _received(root), _sent(root)
+    cards = _cards(root, got, gave)
+    peers = cards["items"] or cards["phones"]
     waiting = len(relay.outbox_list(root))
     if waiting:
         s = "s" if waiting != 1 else ""
@@ -812,160 +783,12 @@ def view(root: Path) -> dict:
         out["notice"] = "Connected. Write to the workspaces your admin connected."
         out["notice_tone"] = "good"  # the page shows the pill instead of a banner for this one
         out["header"] = {"status": {"label": "Connected", "tone": "good"}}
-    rows: list[tuple[str, dict, tuple]] = []
-
-    updates: list[tuple[str, dict, tuple]] = []
-
-    def row(
-        at: str,
-        who: str,
-        arrow: str,
-        type_: str,
-        line: str,
-        extra: str,
-        to_phones: bool = False,
-        auto: bool = False,
-        about: str = "",
-        state: str = "",
-    ) -> tuple[str, dict, tuple]:
-        if auto and re.fullmatch(r"Tasks:\s*-?", line):
-            line = "No tasks yet"  # an empty task list is said in words, never as a bare "Tasks:"
-        if arrow == "in":
-            title = f"{who} → you"
-        elif to_phones and about:  # the workspace's own note: lead with the ticket, not with who sent it
-            title, about = about, ""
-        elif (
-            to_phones
-        ):  # the workspace's own updates ("Ready for your review"), not something the person typed
-            title = "Helper → your phone"
-        else:
-            title = f"you → {who}"
-        if about and not (re.match(r"[A-Z]+-\d+ ?", about) and line.startswith(about.split(" ", 1)[0])):
-            # never "ORCH-261: ORCH-261 is stuck"
-            line = f"{about}: {line}"
-        item: dict = {"title": plain(title, 200)}
-        if type_ == "file":
-            item["subtitle"] = _stamp(at) or "-"
-            item["chips"] = [{"label": plain(f"{line} · {extra}" if extra else line, 40)}]
-        else:
-            item["subtitle"] = plain(" · ".join(x for x in (_stamp(at), line) if x), 200)
-            if type_ != "text":
-                item["chips"] = [{"label": state or KINDS[type_]}]
-        return at, item, (title, arrow, type_, line, extra)
-
-    picked = {r["id"]: r for r in relay.pickups(root)}
-    handled = relay.seen(root, strict=False)
-    got, gave = _received(root), _sent(root)
-    # O-26: the conversations with workspaces are in Chat; this page keeps the connection, who is connected
-    # and a short log of what was sent and received
-    rows += _log_rows(root, _peer_items(root, got, gave, picked, handled))
-    for m in got:
-        line, extra = preview(m["type"], m.get("body"))
-        upd = (m.get("body") or {}).get("update") if isinstance(m.get("body"), dict) else None
-        auto = is_update(m["type"], line, upd)
-        if not auto and str(m["from"]).startswith("ws_"):
-            continue  # in the log rows above
-        if _is_receipt(m["from"], upd):
-            continue  # said on the message it is about (ORCH-2348), not once more as an update
-        r = row(
-            str(m.get("created_at") or ""),
-            relay.name_of(root, m["from"]),
-            "in",
-            m["type"],
-            line,
-            extra,
-            auto=auto,
-        )
-        if not auto:
-            _pickup_state(root, r[1], m, picked.get(m["id"]), m["id"] in handled)
-        (updates if auto else rows).append(r)
-    for e in gave:
-        line = plain(e.get("preview") or "-")
-        auto = is_update(e["type"], line, e.get("update"))
-        if not auto and str(e["to"]).startswith("ws_"):
-            continue
-        if _is_receipt(e["to"], e.get("update")):
-            continue  # the receipt orch gave by itself: nothing a person needs to read
-        settled = _question_state(root, e) if e["type"] == "question" else ""
-        r = row(
-            str(e.get("at") or ""),
-            relay.name_of(root, e["to"]),
-            "out",
-            e["type"],
-            line,
-            str(e.get("extra") or ""),
-            e["to"] == "phones",
-            auto,
-            _about(root, e.get("ticket"), e.get("about")),
-            settled,
-        )
-        if e.get("no_phone") is True and not auto and not settled:
-            # ORCH-2550: said where the person looks, with the step (not on a question answered elsewhere)
-            r[1]["chips"] = [*r[1].get("chips", []), {"label": relay.NO_PHONE_CHIP, "tone": "warn"}]
-            what = "question" if e["type"] == "question" else "message"
-            r[1]["detail"] = [{"label": "Not on a phone", "value": relay.NO_PHONE.format(what)}]
-        (updates if auto else rows).append(r)
-    rows.sort(key=lambda r: r[0], reverse=True)
-    updates.sort(key=lambda r: r[0], reverse=True)
-    rows = fold(rows)
-    updates = fold(updates)  # one note per ticket and wording, the newest
-    shown = [r for _, r in rows[:20]]
-    if updates:  # one quiet row at the end: the automatic notes stay behind a click
-        shown.append(
-            {
-                "title": plain(f"Show updates ({len(updates)})", 60),
-                "subtitle": "Status changes and progress notes",
-                "detail": [
-                    {"label": plain(it.get("subtitle", "-").split(" · ")[0], 30), "value": it["title"]}
-                    if " · " not in it.get("subtitle", "")
-                    else {
-                        "label": plain(it["subtitle"].split(" · ", 1)[0], 30),
-                        "value": plain(f"{it['title']}: {it['subtitle'].split(' · ', 1)[1]}", 200),
-                    }
-                    for _, it in updates[:12]
-                ],
-            }
-        )
     trust = _trust_block(root)
     if trust:
         out["blocks"].append(trust)
     if peers:
         out["header"]["link"] = {"label": "Open Chat", "to": "app:chat"}  # where the conversations are
-    out["blocks"].append(
-        {
-            "type": "list",
-            "title": "Recent messages",
-            **({"meta": "Open a message to read all of it"} if any("link" in r for r in shown) else {}),
-            "span": "half",
-            "items": shown,
-            "more": max(0, len(rows) - 20),
-            "empty": {
-                "title": "No messages yet",
-                "text": (
-                    "Send one from the phone or from another workspace."
-                    if peers
-                    else "Your admin chooses who you can write to. Nothing to do until then."
-                ),
-                "button": {"label": "Open Relay settings", "to": "app:settings/phone"},
-            },
-        }
-    )
-    # phones sit in the same list: its title says so (report r-1130-1253-ws-6)
-    phones = any(p["subtitle"].startswith("Your phone") for p in peers)
-    out["blocks"].append(
-        {
-            "type": "list",
-            "title": "Workspaces and phones" if phones else "Workspaces",
-            "span": "half",
-            "count": len(peers),
-            "items": peers[:50],
-            "empty": {
-                "title": "No workspaces yet",
-                "text": "Your admin chooses who you can write to.",
-                "link": {"label": "Open Relay settings", "to": "app:settings/phone"},
-            },
-        }
-    )
+    out["blocks"].append(cards)
     return out
 
 

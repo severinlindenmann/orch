@@ -103,6 +103,14 @@ pub fn apply(c: &Connection, table: &str, id: &str, p: &Patch, by: &str) -> rusq
     Ok(())
 }
 
+/// The stored `(icon, color)` of workspace `id` (both `None` when unknown).
+pub fn current(c: &Connection, id: &str) -> (Option<String>, Option<String>) {
+    c.query_row("SELECT icon,color FROM workspaces WHERE id=?1", [id], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })
+    .unwrap_or((None, None))
+}
+
 /// On create: `look_by = admin` only when an actual icon or colour is given (null = no look).
 pub fn apply_new(c: &Connection, id: &str, p: &Patch) -> rusqlite::Result<()> {
     let set = matches!(p.icon, Some(Some(_))) || matches!(p.color, Some(Some(_)));
