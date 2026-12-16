@@ -1,0 +1,69 @@
+"""ORCH-4298: start a ticket that waits on another ticket (or on a pull request) once that wait is over.
+
+The wake itself is core's (`orch run tend --wakes`: compare-and-clear under the ticket lock, so a ticket starts
+once, the other ticket's summary and results in the first message, the question on Dropped). Before, only a full
+`orch run tend` repeat set up by hand ran it, so in most workspaces a start-after wait never fired.
+
+This is only the cheap look of each scheduler pass, on the tickets it reads anyway: is any such wait over? Then
+one core call; else none (no new process every minute for a wait that is still open). It may say yes where core
+then does nothing (core decides); it never says no where core would wake, except for a wait on another
+workspace's ticket, which the relay event wakes on arrival (core's watch.wake_now).
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+UNKNOWN_AFTER = 24 * 3600  # core's startwhen.UNKNOWN_AFTER: an unknown ticket is asked about after a day
+PR_FINAL = ("merged", "closed")  # core's tickets.PR_FINAL
+
+
+def _hit(status: object, on: object) -> bool:
+    """core's startwhen.hit, plus Dropped for a wait with an event (core then asks Start anyway / Drop it too)."""
+    if on == "done":
+        return status in ("done", "dropped")
+    return status in ("review", "done", "dropped")
+
+
+def _age(at: object, now: datetime) -> float | None:
+    try:
+        then = datetime.strptime(str(at), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+    return (now - then).total_seconds()
+
+
+def due(tickets: list[dict], now: datetime) -> list[str]:
+    """The ids of waiting tickets whose ticket or pull request wait looks over now."""
+    by_ref: dict[str, dict] = {}
+    for t in tickets:
+        for k in (t.get("id"), t.get("key")):
+            if isinstance(k, str) and k:
+                by_ref[k.upper()] = t
+    out = []
+    for t in tickets:
+        w = t.get("waiting_on")
+        if t.get("status") != "waiting" or not isinstance(w, dict) or w.get("workspace"):
+            continue
+        ref = str(w.get("ref") or "")
+        if w.get("kind") == "pr":
+            low = ref.lower()
+            if low and any(
+                isinstance(x, dict)
+                and str(x.get("url") or "").strip().lower().startswith(low)
+                and x.get("status") in PR_FINAL
+                for x in t.get("refs") or []
+            ):
+                out.append(t["id"])
+            continue
+        if w.get("kind") != "ticket":
+            continue
+        other = by_ref.get(ref.upper())
+        if other is None:
+            age = _age(w.get("at"), now)
+            if age is not None and age >= UNKNOWN_AFTER:
+                out.append(t["id"])  # core asks once; then the ticket waits on that question
+            continue
+        if _hit(other.get("status"), w.get("on")):
+            out.append(t["id"])
+    return out
