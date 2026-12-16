@@ -721,7 +721,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return
         if self.path.startswith("/api/browse/input"):  # a person's mouse and keys (ORCH-1495): many a second
             return
-        if self.path.split("?", 1)[0] == PING_PATH:  # the speed chip's ping (ORCH-3592): every 5 s while it is on
+        if self.path.split("?", 1)[0] == PING_PATH:  # the speed chip (ORCH-3592): every 5 s while on
             return
         path = (
             "/go/<hidden>" if self.path.startswith("/go/") else _hide_keys(self.path.split("?", 1)[0][:200])
@@ -1446,7 +1446,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(200, json.dumps({"pid": os.getpid(), "mac": m}).encode(), "application/json")
         if path == PING_PATH:  # the speed chip (ORCH-3592): a tiny answer, its time in here as Server-Timing
             return self._send(
-                200, b'{"ok":true}', "application/json", {"Server-Timing": ping_timing(self._t_in, time.perf_counter())}
+                200,
+                b'{"ok":true}',
+                "application/json",
+                {"Server-Timing": ping_timing(self._t_in, time.perf_counter())},
             )
         if (
             path == "/api/update-info"
