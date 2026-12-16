@@ -61,7 +61,14 @@ them to run it (they paste the key when asked), or to use the Usage page (API cr
     orch usage key "Anthropic API"                 # a new key, or a key for a credit already listed
 
 It comes first in the order; a start Usage picks it runs one step at a time on that key, and the spend the helper
-reports counts against its limit (at the limit, new starts wait).
+reports counts against its limit (at the limit, new starts wait). The credit stays with the workspace when its
+folder is moved.
+
+When the key's credit is used up, helpers fall back to a subscription. A person can stop that for this workspace;
+then starts wait until an API key has room again:
+
+    orch usage only-keys on                        # never start helpers here on a subscription (off: as before)
+    orch usage only-keys                           # how it is set now
 
 **A model gateway** (Databricks AI Gateway: helpers run through the person's Databricks workspace, billed there).
 Only a person sets it up: the token goes into the workspace's key store, never on a command line, into a ticket or a
