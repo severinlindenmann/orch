@@ -1080,6 +1080,32 @@ async fn send(
                     "`reply_to` must be a text of your conversation with this workspace.",
                 ));
             }
+            // ORCH-3546: an extra take of a new topic names a text this phone itself sent there without a ticket.
+            if v["join"] == true {
+                // a new topic itself: not a General text, a Move, a Load or another take
+                let first = c
+                    .query_row(
+                        &format!(
+                            "SELECT {MSG_COLS} FROM messages WHERE id=?1 AND type='text' AND from_addr=?2 AND to_addr=?3
+                               AND ticket IS NULL"
+                        ),
+                        params![r, pid, to],
+                        msg_from_row,
+                    )
+                    .optional()?;
+                let own = first.is_some_and(|m| {
+                    let body = store::open_payload(&app.key, &m).0;
+                    body["general"] != true
+                        && ["move", "load", "join"]
+                            .iter()
+                            .all(|k| body.get(*k).is_none())
+                });
+                if !own {
+                    return Err(invalid(
+                        "`join` needs `reply_to` = a new topic you started with this workspace.",
+                    ));
+                }
+            }
         }
         // ORCH-3430: a Move names one of this phone's own texts to that workspace (any other id answers the same 404).
         if let Some(item) = v["move"]["item"].as_str() {
@@ -1131,6 +1157,7 @@ async fn send(
             "feedback",
             "move",
             "load",
+            "join",
         ] {
             if !v[k].is_null() {
                 b.insert(k.into(), v[k].clone());
