@@ -2862,7 +2862,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-start-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:var(--s3);align-items:stretch}
 .device-app .x-start-grid>.x-start{grid-template-rows:auto auto 1fr;align-content:start}
 .device-app .x-start-grid>.x-start.is-off{border-style:dashed;background:transparent}
-.device-app .x-start-name{display:grid;min-width:0;gap:2px}
+.device-app .x-start-name{display:grid;min-width:0;gap:2px;min-height:2.5rem;align-content:center}
 .device-app .x-start-busy{color:var(--needs-you)}
 .device-app .x-start-body{display:grid;gap:var(--s2);padding:var(--s3) var(--s4)}
 .device-app .x-start-body>.meta{margin:0}

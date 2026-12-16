@@ -185,7 +185,7 @@
       const w = wsById(r.id) || { name: r.name, c: COLORS[i % COLORS.length], last_seen: r.state === 'open' ? new Date().toISOString() : r.last_seen };
       const sub = r.state === 'offline' ? 'Offline' : r.state === 'noaddress' ? 'Address not set' : r.needs > 0 ? r.needs + ' need you' : r.needs === 0 ? 'Nothing waiting' : '';
       const why = r.state === 'offline' ? (r.last_seen ? 'Not heard from since ' + at(r.last_seen) : 'Not heard from yet') : r.state === 'noaddress' ? 'Your relay admin can set it' : '';
-      return `<section class="card x-start${r.state === 'open' ? '' : ' is-off'}" aria-label="${esc(r.name)}"><div class="card-h x-start-h">${wsb(w)}<span class="grow x-start-name"><strong class="truncate">${esc(r.name)}</strong>${sub ? `<span class="meta${r.needs > 0 && r.state === 'open' ? ' x-start-busy' : ''}">${esc(sub)}</span>` : ''}</span></div>
+      return `<section class="card x-start${r.state === 'open' ? '' : ' is-off'}" aria-label="${esc(r.name)}"><div class="card-h x-start-h">${wsb(r.state === 'open' ? w : { ...w, last_seen: null })}<span class="grow x-start-name"><strong class="truncate">${esc(r.name)}</strong>${sub ? `<span class="meta${r.needs > 0 && r.state === 'open' ? ' x-start-busy' : ''}">${esc(sub)}</span>` : ''}</span></div>
         <div class="x-start-body">${r.state === 'open'
           ? `<a class="btn outline x-start-open" href="${esc(r.dashboard)}" target="_blank" rel="noopener noreferrer" data-dashboard>${ic('external', 14)}Open dashboard</a>${r.local ? `<a class="meta x-start-local" href="${esc(r.local)}" target="_blank" rel="noopener noreferrer" title="${esc(r.local)}">Open on its own computer</a>` : ''}`
           : `<p class="meta">${esc(why)}</p>`}</div>
