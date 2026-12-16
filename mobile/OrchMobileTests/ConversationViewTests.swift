@@ -521,6 +521,9 @@ final class ConversationModelTests: XCTestCase {
         XCTAssertTrue(m.olderFailed)
         await m.mock!.setOffline(false)
         await m.reloadMessages()
+        XCTAssertTrue(m.olderFailed, "not right away: the row must not blink with every refresh")
+        m.olderRetryAfter = 0
+        await m.reloadMessages()
         XCTAssertFalse(m.olderFailed)
     }
 

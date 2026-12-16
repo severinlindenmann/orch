@@ -197,6 +197,8 @@ struct ConversationView: View {
     @State private var listResting = true
     /// The earlier-messages row is on screen: only then it fetches (a whole list builds every row at once).
     @State private var olderOnScreen = false
+    /// Once a chat grew past `wholeListRows` it stays lazy while it is open: a flip back and forth would rebuild every row.
+    @State private var lazyList = false
     @State private var loaded = false
     @State private var scrolledQuestion: String?
     @State private var seenIncoming: Set<String> = []
@@ -575,7 +577,7 @@ struct ConversationView: View {
         let waiting = Dictionary(model.outbox.items.compactMap { o in QueuedNote.text(for: o).map { (o.clientId, $0) } }, uniquingKeysWith: { a, _ in a })
         return ScrollViewReader { proxy in
             ScrollView {
-                ConversationStack(lazy: ConversationRules.laysOutLazily(rows: rows.count)) {
+                ConversationStack(lazy: lazyList || ConversationRules.laysOutLazily(rows: rows.count)) {
                     if historyDay == nil && model.hasOlderMessages && !model.olderFailed { olderRow }
                     if let topicSummary, !ConversationRules.summaryRepeatsResult(topicSummary, in: items) {
                         NavigationLink(value: ChatRoute.info(workspace: resolved.workspace, ticket: resolved.ticket)) {
@@ -639,6 +641,7 @@ struct ConversationView: View {
                     rememberRead(bottomSeen: atBottom)   // while scrolled up, new messages stay unread
                 }
                 .onChange(of: model.focusedQuestion) { _, focus in focusQuestion(focus, proxy: proxy) }
+                .onChange(of: rows.count, initial: true) { _, n in if !lazyList && ConversationRules.laysOutLazily(rows: n) { lazyList = true } }
                 .task(id: items.count) {
                     rememberRead(bottomSeen: !loaded || atBottom)
                     loaded = true
@@ -799,7 +802,10 @@ struct ConversationView: View {
             .onScrollVisibilityChange(threshold: 0.01) { olderOnScreen = $0 }
             .onDisappear { olderOnScreen = false }
             .task(id: OlderFetch(onScreen: olderOnScreen, cursor: model.messagesNext)) {
-                if olderOnScreen { await model.loadOlderMessages() }
+                guard olderOnScreen else { return }
+                // A fetch cancelled a moment ago may still be winding down: wait for it, else this one is dropped.
+                while model.loadingOlder && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+                if !Task.isCancelled { await model.loadOlderMessages() }
             }
     }
     private struct OlderFetch: Equatable { let onScreen: Bool; let cursor: String? }
