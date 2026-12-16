@@ -456,7 +456,7 @@ def test_the_dialog_names_the_kept_item_and_sends_what_it_says(ws, run, tmp_path
     if _BROWSERS:
         env["PLAYWRIGHT_BROWSERS_PATH"] = _BROWSERS
     out = subprocess.run(
-        ["node", str(script)], check=False, capture_output=True, text=True, env=env, timeout=180
+        ["node", str(script)], check=False, capture_output=True, encoding="utf-8", env=env, timeout=180
     )
     assert out.returncode == 0, out.stderr[-2000:]
     seen = json.loads(out.stdout)

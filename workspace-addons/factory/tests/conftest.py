@@ -12,6 +12,51 @@ from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 
+# Tests that plant a symbolic link, a FIFO or a read-only folder; Windows has no FIFOs and no POSIX modes, and a
+# symbolic link needs an administrator or developer mode there (GitHub's Windows runner has it, a person's PC may not).
+posix_only = pytest.mark.skipif(os.name == "nt", reason="POSIX only (FIFOs, file modes, /bin/sh)")
+
+
+def _can_link() -> bool:
+    if os.name != "nt":
+        return True
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            (Path(d) / "link").symlink_to(Path(d) / "target")
+        except OSError:
+            return False
+    return True
+
+
+needs_links = pytest.mark.skipif(not _can_link(), reason="this Windows user cannot make symbolic links")
+
+
+def executable(path: Path, body: str) -> Path:
+    """A fake program running `body` with this Python: a #! script on macOS/Linux; on Windows (no #! lines) the
+    body as a .py next to a .cmd that starts it, the way core's Windows tests fake orch. Returns what to start."""
+    if os.name != "nt":
+        path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+    script = path.with_name(path.name + ".py")
+    script.write_text(body, encoding="utf-8")
+    cmd = path.with_name(path.name + ".cmd")
+    # %~dp0 = the .cmd's own folder, read from Windows: a folder name with an umlaut never passes cmd's code page;
+    # text mode turns the \n into \r\n
+    cmd.write_text(f'@"{sys.executable}" "%~dp0{script.name}" %*\n', encoding="utf-8")
+    return cmd
+
+
+def orch_argv() -> list[str]:
+    """How a test itself starts the fake orch: on Windows its .py with this Python, never through the .cmd (cmd.exe
+    cuts an argument at its first line break)."""
+    b = os.environ["ORCH_BIN"]
+    if os.name == "nt" and b.lower().endswith(".cmd"):
+        return [sys.executable, b[: -len(".cmd")] + ".py"]
+    return [b]
+
 
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
@@ -23,9 +68,9 @@ def ws(tmp_path, monkeypatch):
     root = tmp_path / "workspace"
     (root / ".orch").mkdir(parents=True)
     monkeypatch.setenv("ORCH_ROOT", str(root))
-    script = tmp_path / "orch"
-    script.write_text(f"#!{sys.executable}\n" + Path(__file__).with_name("fake_orch.py").read_text())
-    script.chmod(0o755)
+    script = executable(
+        tmp_path / "orch", Path(__file__).with_name("fake_orch.py").read_text(encoding="utf-8")
+    )
     monkeypatch.setenv("ORCH_BIN", str(script))
     return root
 

@@ -10,7 +10,7 @@ import time
 
 import jsonschema
 import pytest
-from conftest import CONTRACTS
+from conftest import CONTRACTS, needs_links, posix_only
 from test_flow import (
     ask_stop,
     autopilot_order,
@@ -626,6 +626,7 @@ def test_file_route_serves_stop_images(ws, run, srv):
     assert get(srv, f"/api/order/{order}/file/missing.png")[0] == 404
 
 
+@needs_links
 def test_file_route_refuses_everything_else(ws, run, srv, tmp_path):
     a, _ = waiting_stop(ws, run)
     b, _ = started(ws, run)
@@ -677,6 +678,7 @@ def test_file_route_size_cap(ws, run, srv, monkeypatch):
     assert get(srv, f"/api/order/{order}/file/big.png")[0] == 404
 
 
+@posix_only
 def test_file_route_refuses_a_fifo_and_a_linked_folder(ws, run, srv, tmp_path):
     order, _ = waiting_stop(ws, run)
     fifo = Store(ws).base / "stops" / order / "pipe.png"
@@ -1071,6 +1073,7 @@ def test_a_built_task_picture_and_demo_are_served_only_for_the_order(ws, run, sr
     assert get(srv, f"/api/order/{order}/result/{tid}/notes.txt")[0] == 404
 
 
+@needs_links
 def test_a_linked_result_file_is_never_served(ws, run, srv, tmp_path):
     order, _ = started(ws, run)
     run("next", order)
@@ -1175,7 +1178,7 @@ def test_home_has_no_empty_sections():
             " ['drafts', 'stops'], ['drafts', 'stops', 'running orders']].map(listWords)))",
         ],
         capture_output=True,
-        text=True,
+        encoding="utf-8",  # node writes UTF-8; Windows reads cp1252 by default
         check=True,
     ).stdout
     assert json.loads(words) == ["", "drafts", "drafts or stops", "drafts, stops or running orders"]
@@ -1495,7 +1498,7 @@ def test_proposal_time_and_budget_show_only_values_and_your_time_once():
             "\n".join(src) + f"\nconsole.log(JSON.stringify({cases}.map(([t, b]) => timeBudget(t, b))))",
         ],
         capture_output=True,
-        text=True,
+        encoding="utf-8",  # node writes UTF-8; Windows reads cp1252 by default
         check=True,
     ).stdout
     empty, no_cost, full = json.loads(out)
@@ -1646,7 +1649,7 @@ def test_look_cards_on_a_tiny_dom():
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     test = Path(__file__).with_name("look-cards-dom.test.mjs")
-    out = subprocess.run(["node", "--test", str(test)], check=False, capture_output=True, text=True)
+    out = subprocess.run(["node", "--test", str(test)], check=False, capture_output=True, encoding="utf-8")
     assert out.returncode == 0, out.stdout + out.stderr
 
 
