@@ -769,7 +769,9 @@ def test_reinstall_hands_the_dashboard_addresses_to_the_finisher(proj, monkeypat
     monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {proj.resolve()})
     cfg = proj / ".orch" / "config.toml"
     cfg.parent.mkdir(exist_ok=True)
-    cfg.write_text('[dashboard]\nlisten = "0.0.0.0"\nlisten_port = 8800\n', encoding="utf-8")
+    cfg.write_text(
+        '[dashboard]\nlisten = "0.0.0.0"\nlisten_port = 8800\nlisten_all = true\n', encoding="utf-8"
+    )
     addons._reinstall(
         [{"name": "dashboard", "source": "built-in", "version": "0.0.0"}],
         save=False,
@@ -778,6 +780,9 @@ def test_reinstall_hands_the_dashboard_addresses_to_the_finisher(proj, monkeypat
         done="x",
     )
     assert extras[0]["page"] == [["127.0.0.1", 8791], ["0.0.0.0", 8800]]
+    # ORCH-4310: an older default of all addresses (no listen_all) never makes the finisher listen on all
+    cfg.write_text('[dashboard]\nlisten = "0.0.0.0"\nlisten_port = 8800\n', encoding="utf-8")
+    assert addons._dashboard_addresses([ws]) == [["127.0.0.1", 8791]]
 
 
 _SPAWN_STRAY = (

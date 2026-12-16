@@ -78,7 +78,7 @@ workspace message and back.
 | `v` | `1` |
 | `type` | `"relay-card"` |
 | `relay_id` | `rl_` + 10 of `a-z0-9` |
-| `name` | 1-80 characters, no control characters, no spaces at either end; the admin's name for the relay, else the host of its address |
+| `name` | 1-80 characters in NFC, no spaces at either end, and no hidden or reordering characters (ORCH-3668; letters that only look alike are not covered: the admins compare the code): no character of general category `Cc`, `Cf` (bidi, zero-width, soft hyphen, tags), `Co`, `Cs`, `Zl`, `Zp`, no space but U+0020, and none of these invisible code points: U+034F, U+115F-1160, U+17B4-17B5, U+180B-180F, U+2065, U+2800, U+3164, U+FE00-FE0F, U+FFA0, U+FFF0-FFF8, U+1D173-1D17A, U+E0000-E0FFF (fixed numbers, also where a Unicode version has not given them out, so readers on other versions agree) (vectors `card_name_*`); the admin's name for the relay, else the host of its address |
 | `origin` | `ORCH_RELAY_PUBLIC_ORIGIN` in its one spelling (below), `https` only |
 | `sign_key`, `box_key` | base64url without padding, 32 bytes, the key rules of section 1 |
 | `created_ms` | when the keys were made, 0 … 2^53 - 1 |
