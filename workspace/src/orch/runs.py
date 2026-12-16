@@ -849,12 +849,15 @@ def claim(
     retry_of: str | None = None,
     start_opts: dict | None = None,
     claimant: tuple[int, str | None] | None = None,
+    lead: str | None = None,
 ) -> dict:
     """Take the claim on a ticket, or raise Busy. A busy ticket queues `busy_text` as input (same lock).
     hand: `orch run claim` with no process of orch's (a session or a sprint job works on it): its start
     is never judged by the start timeout (ORCH-3658).
     folder: where the agent works when that is not the workspace root (a separate copy); it goes in the
-    record. prepare: a prepare-only run (ORCH-738): the ticket stays in Backlog, marked Preparing."""
+    record. prepare: a prepare-only run (ORCH-738): the ticket stays in Backlog, marked Preparing.
+    lead: the space whose lead helper holds the ticket (ORCH-4226, a hand claim): the same lock and the same
+    one-run-per-ticket rule as every other claim; see lead_renew, lead_release and stale_hand_claim."""
     ticket = tickets.load(root, tid)
     with locked(root, tid):
         if prepare:
@@ -905,6 +908,8 @@ def claim(
             rec["hand"] = True
             if claimant:  # the session or job that claimed it: run tend frees the claim once it is gone
                 rec["claimant_pid"], rec["claimant_started"] = claimant
+            if lead:
+                rec["lead"] = lead
         if (
             retry_of
         ):  # the one retry of a start that ran out of time: in the record from the start (ORCH-3658)
@@ -1041,6 +1046,68 @@ def release(root: Path, tid: str, run: str | None = None, keep_if_pending: bool 
     return {"released": True, "pending": waiting}
 
 
+def lead_of(rec: dict | None) -> str | None:
+    """The space whose lead holds this claim (ORCH-4226), else None."""
+    v = (rec or {}).get("lead")
+    return v if isinstance(v, str) and v else None
+
+
+def lead_renew(root: Path, tid: str, sid: str) -> bool:
+    """The lead's heartbeat for one ticket: renewed only while the claim is still this space's lead's
+    (compare and act under the run lock: a claim run tend just freed is never made again here)."""
+    with locked(root, tid):
+        rec = read(root, tid)
+        if lead_of(rec) != sid or state(rec) == "dead":
+            return False
+        rec["renewed_at"] = tickets.now()
+        rec.pop("maybe_stale_since", None)
+        rec.pop("claimant_gone_at", None)
+        _write(root, rec)
+        return True
+
+
+def lead_release(root: Path, tid: str, sid: str | None = None) -> dict | None:
+    """End a lead's claim on a ticket (of space `sid`, or of any space's lead). A claim of anyone else (a
+    helper sent off on it, a person's session) is never touched. Returns the freed record, else None."""
+    rec = read(root, tid)
+    if not lead_of(rec) or (sid and lead_of(rec) != sid):
+        return None
+    res = release(root, tid, rec["run"])  # the run id is unique: same run, same lead (checked under the lock)
+    return rec if res["released"] else None
+
+
+def _lead_stale(root: Path, rec: dict, at: float) -> str | None:
+    """Why a lead's claim no longer holds its ticket (ORCH-4226), else None: its session ended, its
+    heartbeat is older than the lease, the ticket left the space or went to Review or closed, or the space is
+    finished or gone."""
+    from orch import spaces
+
+    sid = lead_of(rec)
+    cp = rec.get("claimant_pid")
+    if isinstance(cp, int) and not _running(cp, rec.get("claimant_started")):
+        return "the lead helper of its space stopped"
+    try:
+        idle = at - _parse(rec.get("renewed_at") or rec["started_at"])
+    except (KeyError, ValueError):
+        idle = 0
+    if idle > lease_seconds():
+        return f"the lead helper of its space was silent for {int(lease_seconds() // 60)} minutes"
+    try:
+        t = tickets.load(root, rec["ticket"])
+    except Exception:  # noqa: BLE001 - a ticket that cannot be read is held by nobody
+        return "the ticket cannot be read"
+    if t.get("status") in ("review", *tickets.CLOSED):
+        return "the ticket is finished"
+    if t.get("space") != sid:
+        return "the ticket left the space"
+    try:
+        if spaces.load(root, sid).get("finished_at"):
+            return "its space is finished"
+    except Refused:
+        return "its space is gone"
+    return None
+
+
 # A Working ticket with no run gets this long for its agent to start. A start writes
 # its claim within seconds: Python start-up plus at most the 10 s run-lock wait, before tmux or the agent tool
 # start at all (they run under the claim). 120 s is far above that worst case.
@@ -1123,7 +1190,11 @@ def stale_hand_claim(root: Path, tid: str, at: float | None = None) -> str | Non
         if not rec or not rec.get("hand") or isinstance(rec.get("pid"), int) or rec.get("host") != host():
             return None
         cp = rec.get("claimant_pid")
-        if isinstance(cp, int):
+        if lead_of(rec):  # a space lead's hold: its own, shorter rules (ORCH-4226)
+            why = _lead_stale(root, rec, at)
+            if not why:
+                return None
+        elif isinstance(cp, int):
             if _running(cp, rec.get("claimant_started")):
                 if rec.pop("claimant_gone_at", None):
                     _write(root, rec)
@@ -2320,6 +2391,7 @@ def _ask_addons(
     notes: list[str],
     over_limit: bool = False,
     picked: dict | None = None,
+    addons_win: bool = False,
 ) -> tuple[str, str | None, str | None]:
     """Ask the add-ons with `before_start` (contracts/before-start.schema.json). Returns the tool, the
     model hint for this start and the add-on that gave it. A wait answer holds an automatic start (the ticket
@@ -2333,6 +2405,8 @@ def _ask_addons(
     try:
         out, said = startask.ask(root, tid, by, mode, name, given)
     except startask.Wait as w:
+        if addons_win:  # ORCH-4226: Usage and Monitor win over a send from a space; nothing is held
+            raise Refused(f"No helper sent: {w.why}") from None
         if brake.is_person(by) or over_limit:
             notes.append(f"Started anyway: {w.why}")
             return name, None, None
@@ -2444,6 +2518,7 @@ def start(
     _prepare: bool = False,
     model: str | None = None,
     _retry_of: str | None = None,
+    addons_win: bool = False,
 ) -> dict:
     """Start (or continue) the agent on a ticket. mode None = live in tmux when the agent and the machine can,
     else one turn at a time (oneshot). agent: a registry name for this run instead of [workspace] agent.
@@ -2452,7 +2527,9 @@ def start(
     over_limit: start even when the helper limit is reached (a red develop must not wait, ORCH-699).
     model: orch's model for this start (the security review helper: opus, ORCH-2950); an add-on's answer
     does not change it, a person's choice on the ticket still wins.
-    prepare: only prepare the ticket (Save without starting, ORCH-738); see start_prepare."""
+    prepare: only prepare the ticket (Save without starting, ORCH-738); see start_prepare.
+    addons_win: an add-on's wait (Usage, Monitor) refuses also a person's start (`orch space send`,
+    ORCH-4226)."""
     from orch import runs_live, worktrees
 
     if prepare and not _prepare:
@@ -2480,7 +2557,7 @@ def start(
     picked: dict = {}
     if credit is None and asks:
         name, model_hint, hint_by = _ask_addons(
-            root, tid, by, mode, name, agent is not None, notes, over_limit, picked
+            root, tid, by, mode, name, agent is not None, notes, over_limit, picked, addons_win
         )
     from orch import modelpick
 
