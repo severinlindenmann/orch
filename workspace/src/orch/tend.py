@@ -523,7 +523,7 @@ def _wake(root: Path, row: dict) -> str | None:
 
 def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
     """ORCH-4298: only the wakes of a pass (a ticket that waits on another ticket or on a pull request), for
-    the automation add-on's scheduler, which runs in every workspace: before, only a full `orch run tend`
+    the background pass that runs in every workspace (once a minute): before, only a full `orch run tend`
     (a repeat set up by hand) started them, so in most workspaces a start-after wait never fired. The same
     rules as the full pass: nothing while paused or while the usage limit holds, a ticket starts once."""
     now = time.time() if now is None else now

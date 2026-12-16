@@ -678,7 +678,7 @@ def dispatch(args, root: Path) -> bool:
     if sub == "tend":  # the helper watcher's pass (ORCH-78): end, remind, start fresh, start the line
         # the watcher first, so a session at the idle limit gets its history line (or its fresh start)
         # before the plain cleanup closes it silently (ORCH-149)
-        if args.wakes:  # ORCH-4298: the automation scheduler's pass in every workspace
+        if args.wakes:  # ORCH-4298: the background pass in every workspace (once a minute)
             res = tend.wakes(root, dry_run=args.dry_run)
             _out(args, res, tend.text(res, args.dry_run))
             return True
