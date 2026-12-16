@@ -469,15 +469,35 @@ def test_plan_ready_card_shows_goal_not_included_and_steps(tk):
     assert "why" not in plain["card"]
 
 
-def test_check_card_unmatched_part_with_all_steps_done_suggests_close(tk):
-    # ORCH-3271: all steps done with evidence; a Done-when part with no `covers` text is a note
+def test_check_card_unmatched_part_with_all_steps_done_suggests_keep_working(tk):
+    # ORCH-4241 (owner picked draft 3 of ORCH-4233, in place of ORCH-3271's note): all steps done, but a
+    # Done-when part no task covers has no proof: its row says so and Keep working is the filled button
     root, tid = tk
     _in_review(root, tid)
     t = tickets.load(root, tid)
     t["done_when"] = "A part no task covers."
     card = review.check_card(t, root)
-    assert card["left"]["tone"] == "ok" and card["suggest"] == "ok"
-    assert "A part no task covers" in card["left"]["text"]
+    assert card["suggest"] == "no" and card["left"]["tone"] == "warn"
+    assert card["left"]["title"] == "1 part has no evidence yet"
+    assert card["parts"] == [{"asked": "A part no task covers.", "state": "missing"}]
+
+
+def test_check_card_parts_carry_what_came_and_the_proof(tk):
+    """ORCH-4241: one row per Done-when part, its proof as chips; a guard part is never asked for."""
+    root, tid = tk
+    t = tickets.load(root, tid)
+    t["done_when"] = "The page shows the switch; nothing else changes; pytest passes"
+    t["checklist"] = [
+        {"id": "c1", "text": "Build the switch", "done": True, "covers": "The page shows the switch",
+         "evidence": [{"type": "pr", "ref": "https://github.com/o/r/pull/12", "summary": "switch row"}]},
+        {"id": "c2", "text": "Run the tests", "done": True, "covers": "pytest passes",
+         "evidence": [{"type": "command", "ref": "pytest", "exit": 1}]},
+    ]  # fmt: skip
+    parts = review.check_parts(t)
+    assert [p["asked"] for p in parts] == ["The page shows the switch", "pytest passes"]
+    assert parts[0]["state"] == "ok" and parts[0]["proof"] == [{"text": "Pull request #12", "tone": "info"}]
+    assert "switch row" in parts[0]["got"]
+    assert parts[1]["state"] == "fail"
 
 
 def test_stack_and_needs_carry_the_helpers_reason_for_its_suggested_answer(tk):
