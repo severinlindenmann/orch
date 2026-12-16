@@ -186,7 +186,7 @@ async function askWhenSave() {
 function askWhenReset() {
   settingsConfirm('Back to orch’s default list?', 'Helpers then ask before the five steps orch lists. Your list is kept as a copy in the workspace, so it can be brought back.', '', 'Use the default list', async () => {
     const result = await settingsSend('askwhen.reset', {}, 'askwhen');
-    if (result?.ok) return () => window.orch.toast('Back to orch’s default list.', 'ok');
+    if (result?.ok) return () => { window.orch.toast('Back to orch’s default list.', 'ok'); document.querySelector('[data-key="set-ask-open"]')?.focus(); };
   });
 }
 

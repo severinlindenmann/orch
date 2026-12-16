@@ -10,8 +10,11 @@ written only when the list changed. "Back to orch's default list" keeps a copy o
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
+import tempfile
+import time
 from pathlib import Path
 
 from orch.errors import Refused
@@ -29,7 +32,25 @@ DEFAULT = (
 MAX_LINES = 30
 MAX_LINE = 200
 MAX_BYTES = 64 * 1024
-_BULLET = re.compile(r"^\s*[-*]\s+(.*\S)\s*$")
+# a top-level bullet (no indent): the list is the file's FIRST block of these, outside a code fence; any other
+# bullet (a second list, a sub-bullet, a bullet in a fence) is the person's other text and is never touched
+_BULLET = re.compile(r"^[-*]\s+(.*\S)\s*$")
+_FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def _block(lines: list[str]) -> tuple[int, int] | None:
+    """[start, end) of the first block of top-level bullets outside a code fence, or None."""
+    fence = False
+    for i, ln in enumerate(lines):
+        if _FENCE.match(ln):
+            fence = not fence
+            continue
+        if not fence and _BULLET.match(ln):
+            j = i
+            while j < len(lines) and _BULLET.match(lines[j]):
+                j += 1
+            return i, j
+    return None
 
 
 def path(root: Path) -> Path:
@@ -52,13 +73,13 @@ def read(root: Path) -> dict:
     text = _read_text(root)
     if text is None:
         return {"lines": list(DEFAULT), "own": False, "other": False}
-    lines, other = [], False
-    for ln in text.splitlines():
-        m = _BULLET.match(ln)
-        if m:
-            lines.append(m.group(1))
-        elif ln.strip():
-            other = True
+    all_lines = text.splitlines()
+    span = _block(all_lines)
+    if span is None:
+        return {"lines": [], "own": True, "other": any(ln.strip() for ln in all_lines)}
+    a, b = span
+    lines = [_BULLET.match(ln).group(1) for ln in all_lines[a:b]]  # type: ignore[union-attr]
+    other = any(ln.strip() for ln in all_lines[:a] + all_lines[b:])
     return {"lines": lines, "own": True, "other": other}
 
 
@@ -66,7 +87,7 @@ def clean(lines: list[str]) -> list[str]:
     """One plain line per rule: no line breaks or bullets of its own, no empty or repeated lines."""
     out: list[str] = []
     for ln in lines:
-        t = " ".join(str(ln).split()).lstrip("-* ").strip()
+        t = re.sub(r"^[-*]\s+", "", " ".join(str(ln).split())).strip()  # one bullet marker, never "**bold**"
         if not t:
             continue
         if len(t) > MAX_LINE:
@@ -80,11 +101,22 @@ def clean(lines: list[str]) -> list[str]:
     return out
 
 
-def _write(p: Path, text: str) -> None:
+def _write(p: Path, data: str | bytes) -> None:
+    """A fresh temp file in the same folder (random name, created exclusively), then renamed over the target.
+    A link at the target or at .orch is refused, so the write never lands outside the workspace's .orch."""
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, p)
+    if p.parent.is_symlink() or p.is_symlink():
+        raise Refused(f"orch does not write .orch/{p.name} through a link.")
+    raw = data.encode("utf-8") if isinstance(data, str) else data
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{p.name}-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+        os.replace(tmp, p)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def save(root: Path, lines: list[str]) -> bool:
@@ -100,16 +132,12 @@ def save(root: Path, lines: list[str]) -> bool:
     if text is None:
         body = ["# When helpers ask you", "", "Helpers ask a person before a step that is:", "", *bullets]
     else:
-        body, placed = [], False
-        for ln in text.splitlines():
-            if _BULLET.match(ln):
-                if not placed:
-                    body.extend(bullets)
-                    placed = True
-                continue
-            body.append(ln)
-        if not placed:
-            body.extend(["", *bullets] if body and body[-1].strip() else bullets)
+        old = text.splitlines()
+        span = _block(old)
+        if span is None:
+            body = [*old, *([""] if old and old[-1].strip() else []), *bullets]
+        else:
+            body = [*old[: span[0]], *bullets, *old[span[1] :]]
     _write(path(root), "\n".join(body).rstrip("\n") + "\n")
     return True
 
@@ -118,10 +146,14 @@ def reset(root: Path) -> bool:
     """Back to orch's default list: the workspace's list is kept as ask-when.md.bak.
     False when there was none."""
     p = path(root)
-    if not p.exists() or p.is_symlink():
+    if not p.exists():
         return False
-    text = _read_text(root)
-    if text is not None:
-        _write(p.with_name(BACKUP), text)
+    if p.is_symlink() or not p.is_file():
+        raise Refused(f"orch does not change .orch/{FILE} when it is a link; remove it by hand.")
+    raw = p.read_bytes()  # the person's file as it is, also when it is too big or not text
+    bak = p.with_name(BACKUP)
+    if bak.exists():  # an earlier copy stays: this one gets the time in its name
+        bak = p.with_name(f"ask-when-{time.strftime('%Y%m%d-%H%M%S')}.md.bak")
+    _write(bak, raw)
     p.unlink()
     return True

@@ -86,3 +86,41 @@ def test_start_uses_the_rule_but_a_persons_ticket_model_wins(proj):
     assert tickets.pick_model(proj, tid, "agent:orch") == "fable"
     tickets.set_model(proj, tid, "opus", by="human:owner")
     assert tickets.pick_model(proj, tid, "agent:orch") == "opus"
+
+
+def test_ask_when_edits_only_the_first_list(proj):
+    """A second list, a sub-bullet and a bullet in a code fence are the person's other text: never touched."""
+    p = askwhen.path(proj)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    text = "```\n- in a fence\n```\n- Money\n  - sub point\n- Data\n\n## Notes\n- keep me\n"
+    p.write_text(text, encoding="utf-8")
+    assert askwhen.read(proj)["lines"] == ["Money"]
+    askwhen.save(proj, ["**Customer data**", "-5% price change", "- Money"])
+    assert p.read_text(encoding="utf-8") == (
+        "```\n- in a fence\n```\n- **Customer data**\n- -5% price change\n- Money\n  - sub point\n- Data\n\n"
+        "## Notes\n- keep me\n"
+    )
+
+
+def test_ask_when_reset_copies_any_file_and_keeps_older_copies(proj):
+    p = askwhen.path(proj)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b"- caf\xe9 not utf-8\n")
+    assert askwhen.reset(proj) is True
+    assert (proj / ".orch" / askwhen.BACKUP).read_bytes() == b"- caf\xe9 not utf-8\n"
+    askwhen.save(proj, ["Money"])
+    assert askwhen.reset(proj) is True
+    assert (proj / ".orch" / askwhen.BACKUP).read_bytes() == b"- caf\xe9 not utf-8\n"
+    assert len(list((proj / ".orch").glob("ask-when-*.md.bak"))) == 1
+
+
+def test_ask_when_never_writes_through_a_link(proj, tmp_path):
+    outside = tmp_path / "outside.md"
+    outside.write_text("- x\n", encoding="utf-8")
+    (proj / ".orch").mkdir(parents=True, exist_ok=True)
+    askwhen.path(proj).symlink_to(outside)
+    with pytest.raises(Refused):
+        askwhen.save(proj, ["Money"])
+    with pytest.raises(Refused):
+        askwhen.reset(proj)
+    assert outside.read_text(encoding="utf-8") == "- x\n"
