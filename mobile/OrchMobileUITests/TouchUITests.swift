@@ -99,10 +99,12 @@ extension ConversationUITests {
         }
         XCTAssertTrue(seek.isHittable, "the waveform is on screen")
         let before = seek.frame.minY, position = seek.value as? String
-        // A finger that lands on the waveform and goes down scrolls the chat; the memo's position stays.
+        // A finger that lands on the waveform and goes up scrolls the chat; the memo's position stays. Up, not down:
+        // the chat starts with "fresh start" just above the four lines, so it may already sit at its top (CI, 16 Dec),
+        // while the six lines under the memo always leave room to scroll that way.
         let start = seek.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 220)), withVelocity: .default, thenHoldForDuration: 0.2)
-        XCTAssertGreaterThan(seek.frame.minY - before, 60, "the chat scrolled under the finger")
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)), withVelocity: .default, thenHoldForDuration: 0.2)
+        XCTAssertGreaterThan(before - seek.frame.minY, 60, "the chat scrolled under the finger")
         XCTAssertEqual(seek.value as? String, position, "a vertical swipe does not move the memo's position")
     }
 
