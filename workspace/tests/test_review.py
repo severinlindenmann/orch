@@ -478,7 +478,7 @@ def test_check_card_unmatched_part_with_all_steps_done_suggests_keep_working(tk)
     t["done_when"] = "A part no task covers."
     card = review.check_card(t, root)
     assert card["suggest"] == "no" and card["left"]["tone"] == "warn"
-    assert card["left"]["title"] == "1 part has no proof yet"
+    assert card["left"]["title"] == "1 part has no evidence yet"
     assert card["parts"] == [{"asked": "A part no task covers.", "state": "missing"}]
 
 

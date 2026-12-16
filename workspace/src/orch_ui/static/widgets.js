@@ -698,7 +698,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(it.about)h.append(el('p','swipe-about','About: '+it.about));
   if(it.why)h.append(el('p','swipe-why',it.why));
   if(it.proposal){const p=it.proposal;h.append(el('p','swipe-why',(p.verdict==='accept'?'The Reviewer proposes to accept':'The Reviewer proposes to send it back')+(p.why?': '+p.why:'.')))}/* Reviewer mode "propose": its verdict, your click */
-  if(it.kind==='check'&&!it.why&&hasParts(it)){const n=it.parts.length,ok=it.parts.filter(p=>p.state==='ok').length;h.append(el('p','swipe-why',ok===n?(n===1?'The part you asked for has proof.':'All '+n+' parts you asked for have proof.'):ok+' of '+n+' parts have proof, '+(n-ok)+(n-ok===1?' has':' have')+' none yet.'))}
+  if(it.kind==='check'&&!it.why&&hasParts(it)){const n=it.parts.length,ok=it.parts.filter(p=>p.state==='ok').length;h.append(el('p','swipe-why',ok===n?(n===1?'The part you asked for has evidence.':'All '+n+' parts you asked for have evidence.'):ok+' of '+n+' parts have evidence, '+(n-ok)+(n-ok===1?' has':' have')+' none yet.'))}
   if(it.blocked&&it.kind==='check'&&hasParts(it)){const b=el('div','banner slim attn swipe-open'),g=el('div','grow');g.append(el('p','',it.blocked));b.append(g);h.append(b)}/* the parts say what is open; why Close it is off stays */
   if(it.blocked&&it.kind==='check'&&!hasParts(it)){const b=el('div','banner slim attn swipe-open'),g=el('div','grow'),op=Array.isArray(it.openParts)?it.openParts:[];/* R6 A: You asked for / You got (ORCH-2316) */
    g.append(el('strong','',op.length>1?op.length+' parts are still open':op.length?'One part is still open':'Still open'));op.forEach(x=>g.append(el('p','','You asked for: '+x.asked+'. You got: '+(x.got||'nothing yet')+'.')));g.append(el('p','',it.blocked));b.append(g);h.append(b)}/* R6 A: an open part sits on top, never only in the footer */
@@ -740,7 +740,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const isPlan=it=>!!(it&&it.kind==='plan'&&it.preview&&it.preview.type==='doc'&&(it.preview.paras||[]).length+(it.preview.steps||[]).length>0);
  const ownBody=it=>hasParts(it)?partsBox(it):isMerge(it)?mergeBox(it):isPlan(it)?planBox(it):null;
  const partsBox=it=>{const b=el('section','swipe-parts');b.setAttribute('aria-label','You asked for, you got');b.addEventListener('pointerdown',e=>e.stopPropagation());
-  it.parts.forEach(p=>{const r=el('div','swipe-part '+p.state),st=el('span','swipe-part-st');st.append(UI.statusIcon(p.state==='ok'?'done':'needs'));st.setAttribute('aria-label',p.state==='ok'?'Has proof':p.state==='fail'?'A check failed':'No proof yet');
+  it.parts.forEach(p=>{const r=el('div','swipe-part '+p.state),st=el('span','swipe-part-st');st.append(UI.statusIcon(p.state==='ok'?'done':'needs'));st.setAttribute('aria-label',p.state==='ok'?'Has evidence':p.state==='fail'?'A check failed':'No evidence yet');
    const tx=el('div','swipe-part-text'),a=el('p','swipe-part-asked');a.append(el('b','','You asked for: '),p.asked);tx.append(a);
    tx.append(el('p','meta swipe-part-got','You got: '+(p.got||(p.state==='fail'?'a check failed.':'nothing recorded yet.'))));
    if((p.proof||[]).length){const ch=el('div','swipe-part-proof');const T={ok:'success',bad:'danger',warn:'warning',info:'info'};p.proof.forEach(x=>ch.append(el('span','chip '+(T[x.tone]||'info'),x.text)));tx.append(ch)}

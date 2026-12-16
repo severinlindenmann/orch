@@ -1555,7 +1555,7 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
                 n = len(miss)
                 card["left"] = {
                     "tone": "warn",
-                    "title": "1 part has no proof yet" if n == 1 else f"{n} parts have no proof yet",
+                    "title": "1 part has no evidence yet" if n == 1 else f"{n} parts have no evidence yet",
                     "text": "; ".join(_clip(m, 120) for m in miss[:3]) + ("…" if n > 3 else ""),
                     "fill": "\n".join(miss[:5]),
                 }

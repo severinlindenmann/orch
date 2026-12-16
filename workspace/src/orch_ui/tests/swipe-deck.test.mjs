@@ -990,7 +990,7 @@ test('ORCH-4241: a check shows one row per Done-when part; a part with no proof 
   assert.equal(rows_.length, 2);
   assert.ok(rows_[0].textContent.includes('You asked for: the switch shows'));
   assert.ok(rows_[1].textContent.includes('You got: nothing recorded yet.'));
-  assert.ok(host.querySelector('.swipe-why').textContent.startsWith('1 of 2 parts have proof'));
+  assert.ok(host.querySelector('.swipe-why').textContent.startsWith('1 of 2 parts have evidence'));
   assert.ok(noBtn.classList.contains('suggested'), 'a missing part: Keep working is the filled one');
 });
 test('ORCH-4241: a merge shows its checks and version as chips and the change as one Open row; a plan its points and Open', () => {

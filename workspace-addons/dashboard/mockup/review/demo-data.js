@@ -202,7 +202,7 @@ window.SWIPE_ITEMS=[
   then:'The summary above uses these numbers.',
   preview:{type:'table',cols:['Topic','People','Of 48'],rows:[['Friendly team','40','83 %'],['Sunday opening','29','60 %'],['Waiting time','6','13 %'],['Prices','5','10 %'],['Oat milk','3','6 %'],['Music','2','4 %']]}},
  {id:'d7',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-47',ticketId:'DT-47',ticketTitle:'Opening hours page',when:'today 09:15',need:'A part you asked for may be missing',title:'New opening hours on the website',
-  okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'warn',title:'1 part has no proof yet',text:'the poster at the door shows it',fill:'the poster at the door shows it'},checkSuggest:'no',open:'https://example.com/pull/12',
+  okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'warn',title:'1 part has no evidence yet',text:'the poster at the door shows it',fill:'the poster at the door shows it'},checkSuggest:'no',open:'https://example.com/pull/12',
   parts:[{asked:'Sunday 9–13 is on the website',got:'Page now says Sunday 9:00 – 13:00 · PR #12',state:'ok',proof:[{text:'Pull request #12',tone:'info'},{text:'Check passed',tone:'ok'}]},
    {asked:'the Google entry shows it',got:'Saved; Google shows the new hours',state:'ok',proof:[]},
    {asked:'the poster at the door shows it',got:'',state:'missing',proof:[]}],
