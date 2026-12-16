@@ -54,6 +54,11 @@
       if (w.on === 'review' || w.on === 'done') return 'Starts when ' + (other ? other.key || other.title : /^t_[a-z0-9]+$/.test(ref) ? 'another ticket' : ref) + (w.on === 'done' ? ' is Done' : ' is in Review');
       return 'Waits for ' + (other ? other.key || other.title : 'another ticket');
     }
+    // ORCH-4302: an epic waits for its sub-tickets and moves to Review by itself after the last one
+    if (w.kind === 'tickets') {
+      const kids = arr(all).filter(o => o && t && o.parent === t.id), done = kids.filter(o => o.status === 'done' || o.status === 'dropped').length;
+      return 'Waits for its sub-tickets' + (kids.length ? ' (' + done + ' of ' + kids.length + ' done)' : '');
+    }
     // ORCH-2523: a wake time that has passed is due now, never "Waits until" a time that is gone
     if (w.kind === 'time' && w.until && Date.parse(w.until) <= Date.now()) return 'Due now, set for ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
     if (w.kind === 'time' && w.until) return 'Waits until ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
