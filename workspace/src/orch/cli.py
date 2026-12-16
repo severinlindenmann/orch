@@ -1278,7 +1278,11 @@ def _remaining_parsers(sub, common):
         help="cards that belong together, shown as one set on Review (e.g. 'Home look')",
     )
     g.add_argument("--after", metavar="FILE", help="the file as it would become")
-    g.add_argument("--file", metavar="FILE", help="one file to show (image, page, text)")
+    g.add_argument(
+        "--file",
+        metavar="FILE",
+        help="one file to show (image, page, text); with --choose: the file about the whole question",
+    )
     g.add_argument(
         "--ci-shots",
         metavar="PR_URL",
