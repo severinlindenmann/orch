@@ -132,6 +132,15 @@ def state_timing(t0: float, wait: float, diff: float, enc: float, end: float, ra
     return ", ".join(parts)
 
 
+PING_PATH = "/api/ping"
+
+
+def ping_timing(t_in: float, t_out: float) -> str:
+    """Server-Timing for the speed chip's ping (ORCH-3592): how long the request was in the dashboard, from its first
+    line read to the answer. The page takes it off the whole delay to tell "on the way" from "workspace"."""
+    return f"app;dur={max(0.0, (t_out - t_in) * 1000):.1f}"
+
+
 KIT_NAME = re.compile(r"(?:samples/)?[A-Za-z0-9][A-Za-z0-9._-]*")  # one file name, or one under samples/
 KIT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -711,6 +720,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if self.path.startswith("/api/diag"):  # the page's own trail is not logged again as a request
             return
         if self.path.startswith("/api/browse/input"):  # a person's mouse and keys (ORCH-1495): many a second
+            return
+        if self.path.split("?", 1)[0] == PING_PATH:  # the speed chip (ORCH-3592): every 5 s while on
             return
         path = (
             "/go/<hidden>" if self.path.startswith("/go/") else _hide_keys(self.path.split("?", 1)[0][:200])
@@ -1357,6 +1368,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         return origin.lower() in (f"http://{host}", f"https://{host}")
 
     def do_GET(self):
+        self._t_in = time.perf_counter()  # the speed chip's ping says how long this request was in here
         self._trace()
         path, _, query = self.path.partition("?")
         self._frame_begin(path, query)
@@ -1432,6 +1444,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 return self._send(404, b"not found", "text/plain")
             m = hmac.new(self.nonce.encode(), c.encode(), hashlib.sha256).hexdigest()
             return self._send(200, json.dumps({"pid": os.getpid(), "mac": m}).encode(), "application/json")
+        if path == PING_PATH:  # the speed chip (ORCH-3592): a tiny answer, its time in here as Server-Timing
+            return self._send(
+                200,
+                b'{"ok":true}',
+                "application/json",
+                {"Server-Timing": ping_timing(self._t_in, time.perf_counter())},
+            )
         if (
             path == "/api/update-info"
         ):  # versions + what changed: same-origin only (checked above), no secrets
@@ -1975,6 +1994,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "blocks.js",
             "helpers.js",
             "session.js",
+            "speed.js",
             "update.js",
             "style.css",
             "logo.svg",
