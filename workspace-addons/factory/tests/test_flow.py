@@ -1,11 +1,10 @@
 import json
-import os
 import re
 import subprocess
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from conftest import CONTRACTS
+from conftest import CONTRACTS, orch_argv
 
 from orch_factory import authority, flow
 from orch_factory.store import Refused, Store
@@ -13,7 +12,7 @@ from orch_factory.store import Refused, Store
 
 def core(ws, *args):
     result = subprocess.run(
-        [os.environ["ORCH_BIN"], *args, "--json"], cwd=ws, capture_output=True, text=True, check=True
+        [*orch_argv(), *args, "--json"], cwd=ws, capture_output=True, text=True, check=True
     )
     return json.loads(result.stdout)
 

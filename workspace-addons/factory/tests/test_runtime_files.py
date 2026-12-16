@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import pytest
+from conftest import needs_links, posix_only
 
 from orch_factory import runfiles, service
 
@@ -32,6 +33,7 @@ def test_watcher_in_a_folder_with_spaces_and_umlauts_is_found_again(odd_ws):
     assert service.running_pid(odd_ws, clean=False) is None
 
 
+@pytest.mark.skipif(os.name == "nt", reason="ps and the command line check are POSIX only")
 def test_command_line_keeps_umlauts_without_a_locale(odd_ws):
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--dir", str(odd_ws)])
     try:
@@ -59,6 +61,7 @@ def test_windows_grant_passes_a_folder_with_spaces_as_one_argument(odd_ws, monke
     assert all(FOLDER in c[1] for c in calls)
 
 
+@needs_links
 def test_read_json_returns_nothing_for_anything_but_a_json_object(tmp_path):
     p = tmp_path / "rec.json"
     assert runfiles.read_json(p) is None  # missing
@@ -73,6 +76,7 @@ def test_read_json_returns_nothing_for_anything_but_a_json_object(tmp_path):
     assert runfiles.read_json(tmp_path) is None  # a folder
 
 
+@needs_links
 def test_write_json_replaces_a_link_and_never_writes_through_it(tmp_path):
     target = tmp_path / "elsewhere.json"
     target.write_text("keep")
@@ -84,6 +88,7 @@ def test_write_json_replaces_a_link_and_never_writes_through_it(tmp_path):
     assert [x.name for x in tmp_path.iterdir() if x.name.startswith(".tmp-")] == []
 
 
+@needs_links
 def test_open_append_refuses_a_link(tmp_path):
     target = tmp_path / "elsewhere.log"
     target.write_text("keep")
@@ -93,6 +98,7 @@ def test_open_append_refuses_a_link(tmp_path):
     assert target.read_text() == "keep"
 
 
+@posix_only
 def test_write_in_a_read_only_folder_says_what_is_wrong(tmp_path):
     d = tmp_path / "ro"
     d.mkdir()
@@ -116,6 +122,7 @@ def test_pids_from_a_file_are_checked_before_use():
     assert runfiles.alive(os.getpid()) and runfiles.proc_start(os.getpid())
 
 
+@pytest.mark.skipif(os.name == "nt", reason="ps and the command line check are POSIX only")
 def test_ps_that_fails_gives_no_identity(monkeypatch):
     def boom(cmd, **kw):
         raise subprocess.TimeoutExpired(cmd, 5)
@@ -125,6 +132,7 @@ def test_ps_that_fails_gives_no_identity(monkeypatch):
     assert runfiles.command(os.getpid()) == ""
 
 
+@needs_links
 def test_run_dir_refuses_a_linked_or_wrong_run_folder(ws, tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -174,6 +182,7 @@ def test_forget_leaves_another_watchers_record(ws):
     assert runfiles.read_json(d / "factory.json") == rec
 
 
+@posix_only
 def test_start_lock_refuses_something_that_is_not_a_file(ws):
     d = runfiles.run_dir(ws, "factory")
     os.mkfifo(d / "start.lock")
@@ -181,6 +190,7 @@ def test_start_lock_refuses_something_that_is_not_a_file(ws):
         service.start(ws, wait=0.3)
 
 
+@posix_only
 def test_a_watcher_that_dies_at_once_is_reported_with_the_log(ws, tmp_path, monkeypatch):
     dead = tmp_path / "dead-python"
     dead.write_text("#!/bin/sh\necho 'boom' >&2\nexit 3\n")
