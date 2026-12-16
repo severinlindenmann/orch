@@ -520,6 +520,11 @@ function mountHomeResult(host) {
     }});
   mounts.set(host, mounted);
 }
+async function reviewTermRun({id, digest}) {
+  const m = REVIEW_ID.exec(String(id || ''));
+  if (!m || !m[1]) return {ok:false, error:'That card is not here any more.'};
+  return runCardTermRun({ticket:m[1], key:m[2], digest});
+}
 // What the page's api needs, from the dashboard: state in, one signed click out, files through /api/file.
 function reviewApi() {
   return {
@@ -561,13 +566,10 @@ function reviewApi() {
     },
     showTerminal: id => runCardTerminal(id),
     // Run in terminal (ORCH-3600): the card's own window, the command waiting for Enter; the card mounts the terminal
-    termRun: snapshot || runCardLinkOnly() ? undefined : async ({id, digest}) => {
-      const m = REVIEW_ID.exec(String(id || ''));
-      if (!m || !m[1]) return {ok:false, error:'That card is not here any more.'};
-      return runCardTermRun({ticket:m[1], key:m[2], digest});
-    },
+    // ORCH-3863: decided when the deck asks (the sign-in answer can come after the page mounted)
+    get termRun() { return snapshot || runCardLinkOnly() ? undefined : reviewTermRun; },
     mountTerminal: snapshot ? undefined : (host, id) => runCardMount(host, id),
-    typeIn: runCardTypeInOk() && runCardTypeAllowed() ? cmd => runCardTypeIn(cmd) : undefined,
+    get typeIn() { return runCardTypeInOk() && runCardTypeAllowed() ? cmd => runCardTypeIn(cmd) : undefined; },
     typing: row => runCardTyping(row, {node:null}),
     hold: (it, verdict) => { reviewHold(it); acceptHold(it, verdict); },
     release: it => { reviewUnhold(it, true); acceptRelease(it, false); },

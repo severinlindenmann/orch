@@ -1992,7 +1992,7 @@ function ticketChangesEditor(t) {
 // ORCH-3863: the eyeline names the card; a title that is the question itself (or a cut copy of it) is not said twice.
 function ticketEyeline(title, words, next) {
   const head = String(title || '').trim(), t0 = head.replace(/[\s….]+$/, '');
-  const same = !!t0 && String(words || '').trim().startsWith(t0);
+  const w = String(words || '').trim(), same = !!t0 && (t0 === w.replace(/[\s….?]+$/, '') || (t0.length >= 20 && w.startsWith(t0)));
   if (same) return next ? 'Next step' : 'Your answer';
   return (next ? 'Next step · ' : '') + (head || 'Your answer');
 }

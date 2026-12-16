@@ -102,7 +102,7 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};if((item.run||{}).class==='copy'&&!o
   if(st==='login')body.push(el('p','run-help',canType?'This is a sign-in: Run in terminal types it into a terminal here. Press Enter there and follow the steps.':'This is a sign-in: run it in your terminal.'));
   if(st==='copy'&&canOnce)body.push(el('p','meta run-unchecked','orch did not check this command. Read it first: Run once runs it here, with your account\u2019s rights.'+(canType?' Run in terminal types it into a terminal here: press Enter there.':'')));
   else if(st==='copy')body.push(el('p','meta run-unchecked',canType?'orch did not check this command. Run in terminal types it into a terminal here: read it, then press Enter there.':'orch did not check this command. Read it before you run it in your terminal.'));
-  if(o.refused&&(st==='copy'||st==='login')){const n=el('p','run-help run-refused',String(o.refused));n.dataset.refused='';body.push(n)}
+  if(o.refused&&st==='copy'){const n=el('p','run-help run-refused',String(o.refused));n.dataset.refused='';body.push(n)}
   if(st==='typed'){const s=el('p','run-help','Typed into the terminal on this page. Read it, press Enter there and follow what it asks.');s.setAttribute('role','status');body.push(s);
    if(o.show){const d=el('div','run-row'),b=btn('outline sm','Show terminal',()=>o.show(termId));b.dataset.act='show';d.append(b);body.push(d)}}
   if(typeErr&&canType){const e=el('p','run-help run-error',typeErr);e.setAttribute('role','alert');body.push(e)}

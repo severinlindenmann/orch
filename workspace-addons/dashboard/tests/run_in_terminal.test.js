@@ -166,6 +166,14 @@ test('another sign-in (password, relay, old token): no Run once, no terminal win
   assert.equal(on.o.refused, vm.runInContext("RUN_CARD_LINK_ONLY", on.c));
 });
 
+test('the Review deck asks when it draws: a sign-in answer after the mount takes the buttons away', () => {
+  const {api, c} = cardFor(undefined);
+  assert.equal(typeof api.termRun, 'function');
+  c.window.orchLogin = {kind:() => 'password'};
+  assert.equal(api.termRun, undefined);
+  assert.equal(api.typeIn, undefined);
+});
+
 test('before the sign-in answer is here, or reading only, the server decides (buttons stay)', () => {
   for (const kind of [undefined, null]) {
     const {o} = cardFor(kind);
@@ -192,4 +200,6 @@ test('the eyeline does not repeat the question', () => {
   assert.equal(ctx.ticketEyeline(q, q, false), 'Your answer');
   assert.equal(ctx.ticketEyeline('Stop the old dashboard', q, true), 'Next step · Stop the old dashboard');
   assert.equal(ctx.ticketEyeline('', q, false), 'Your answer');
+  assert.equal(ctx.ticketEyeline('Stop', 'Stop the old dashboard?', true), 'Next step · Stop', 'a short title is the card\'s name, not a copy');
+  assert.equal(ctx.ticketEyeline('Stop the old dashboard', 'Stop the old dashboard?', true), 'Next step');
 });
