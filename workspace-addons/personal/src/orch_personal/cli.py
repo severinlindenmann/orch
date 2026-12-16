@@ -742,6 +742,15 @@ def _inbox(root: Path, who: api.Who, args) -> int:
             lines.append(f"No {noun} with these words.")
         rep = _report(d["sources"])
         return _emit(args, d, "\n".join(lines + ([rep] if rep else [])), f"orch personal {part} show <id>")
+    if sub == "inbox":
+        d = api.to_orch_inbox(root, who, args.id)
+        said = "In the Inbox" if d["new"] else "It was in the Inbox already"
+        return _emit(
+            args,
+            d,
+            f"{said}: “{d['title']}”, from outside, waiting for you to put it on a ticket. {d['note']}",
+            f"orch inbox put {d['batch']} <ticket>",
+        )
     if sub == "attached":
         d = api.inbox_attached(root, who, part)
         text = (
@@ -952,6 +961,11 @@ def main(argv=None) -> int:
             s.add_argument("id")
             s.add_argument("--helpers", choices=("on", "off"))
             p(x, "delete", help="delete a WhatsApp chat from Personal (person)").add_argument("id")
+        if part == "mail":
+            s = p(
+                x, "inbox", help="Send to Inbox: copy a mail into the workspace's Inbox; read only (person)"
+            )
+            s.add_argument("id")
         p(x, "attached", help=f"{noun} the person attached to your ticket")
         s = p(x, "draft", help="put a reply into Drafts (text from stdin or --text); never sends")
         s.add_argument("id")
