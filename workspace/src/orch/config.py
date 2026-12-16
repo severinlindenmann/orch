@@ -103,14 +103,24 @@ def approve_agent(root: Path, name: str, e: dict) -> None:
     """A person's yes for exactly this command here (the hash covers workspace, name, adapter, command,
     interactive and prompt: any change asks again)."""
     p = _approvals_path()
-    try:
-        data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else []
-    except (OSError, ValueError):
-        data = []
-    if not isinstance(data, list):
-        data = []
     k = _entry_key(root, name, e)
-    if k not in data:
+    # read, change and replace under one lock: two people's yes at once both stay (ORCH-3855, as ORCH-3719)
+    # the lock keeps the file's own name, so the helpers' deny rule for that name covers it too
+    with _writing(p.with_name(f".{p.stem}.lock"), p):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            data = []
+        except OSError as err:  # held by another program right now: refuse, never wipe the other entries
+            raise Refused(
+                f"orch could not read {p} just now ({err.strerror or err}). Try again in a moment."
+            ) from None
+        except ValueError:
+            data = []
+        if not isinstance(data, list):
+            data = []
+        if k in data:
+            return
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
         try:
@@ -874,8 +884,10 @@ def set_sort_mode(root: Path, value: str, by: str | None = None) -> str:
     return value
 
 
-# ORCH-3063: the sources that get a guess (inbox_suggest.reachable); ORCH-3062: call = points of calls
-SORT_ON_SOURCES = ("phone", "workspace", "call")
+# ORCH-3063: the sources that get a guess (inbox_suggest.reachable); ORCH-3062: call = points of calls;
+# ORCH-4001: computer = drops into the Inbox by a person at this computer (CLI, dashboard)
+# ORCH-4002: mail, webhook and tool (outside ways into the Inbox; their guesses reach only linked tickets)
+SORT_ON_SOURCES = ("phone", "workspace", "call", "computer", "mail", "webhook", "tool")
 
 
 def _parse_sort_on(value: str) -> list[str]:
@@ -914,6 +926,71 @@ def set_sort_on(root: Path, value: str, by: str | None = None) -> list[str]:
     sources = _parse_sort_on(value)
     set_key(root, "workflow", "sort_on", ",".join(sources))
     return sources
+
+
+SORT_SURE = 80  # ORCH-4001 (owner 11 Dec, ORCH-3997 q3): 80% at first for every source
+SORT_SURE_MIN, SORT_SURE_MAX = 50, 100
+
+
+def _parse_sort_sure(value) -> dict:
+    """ "80" or "80, phone:70, computer:90" (commas or spaces): {"default": n, "by_source": {source: n}}.
+    A bare number is the level for every source; source:number overrides it for one source."""
+    out: dict = {"default": SORT_SURE, "by_source": {}}
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str):
+        raise Refused("Give a number from 50 to 100, e.g. 80 or 80, phone:70.")
+    for w in (x for x in re.split(r"[,\s]+", value.strip().casefold()) if x):
+        src, _, num = w.rpartition(":")
+        if not num.isdigit() or not SORT_SURE_MIN <= int(num) <= SORT_SURE_MAX:
+            raise Refused(
+                f"'{w}': give a number from {SORT_SURE_MIN} to {SORT_SURE_MAX}, e.g. 80 or phone:70."
+            )
+        if not src:
+            out["default"] = int(num)
+        elif src in SORT_ON_SOURCES:
+            out["by_source"][src] = int(num)
+        else:
+            raise Refused(f"'{src}' is no source orch sorts. Choose " + ", ".join(SORT_ON_SOURCES) + ".")
+    return out
+
+
+def sort_sure_all(root: Path | None) -> dict:
+    """[workflow] sort_sure (ORCH-4001): how sure a guess must be (0-100) before it goes on its ticket by
+    itself, for a source in workflow.sort_on. Default 80 for every source. A bad hand-edited value = 80 for
+    every source (never lower by mistake)."""
+    if root is None:
+        return {"default": SORT_SURE, "by_source": {}}
+    try:
+        table = read(root).get("workflow") or {}
+    except (Refused, OSError):
+        table = {}
+    v = table.get("sort_sure", "") if isinstance(table, dict) else ""
+    if v in ("", None):
+        return {"default": SORT_SURE, "by_source": {}}
+    try:
+        return _parse_sort_sure(v)
+    except Refused:
+        return {"default": SORT_SURE, "by_source": {}}
+
+
+def sort_sure(root: Path | None, source: str | None = None) -> int:
+    """The level for one source (its own, else the workspace's, else 80)."""
+    d = sort_sure_all(root)
+    return int(d["by_source"].get(source or "", d["default"]))
+
+
+def sort_sure_text(d: dict) -> str:
+    """The stored form: the default first, then source:number in a fixed order."""
+    parts = [str(d["default"])]
+    parts += [f"{s}:{d['by_source'][s]}" for s in SORT_ON_SOURCES if s in d["by_source"]]
+    return ", ".join(parts)
+
+
+def set_sort_sure(root: Path, value: str, by: str | None = None) -> dict:
+    d = _parse_sort_sure(value)
+    set_key(root, "workflow", "sort_sure", sort_sure_text(d))
+    return d
 
 
 def release_merge_on(root: Path | None) -> bool:
@@ -1016,6 +1093,31 @@ def set_dispatcher_helpers(root: Path, value: str) -> int:
     if not (v.isascii() and v.isdigit()) or int(v) not in DISPATCHER_HELPERS_CHOICES:
         raise Refused("Give a number of helpers from 1 to 10.")
     set_key(root, "workflow", "dispatcher_helpers", int(v))
+    return int(v)
+
+
+BUDGET_CAP_DEFAULT = 100
+BUDGET_CAP_CHOICES = range(50, 101)
+
+
+def budget_cap_percent(root: Path | None) -> int:
+    """[workflow] budget_cap_percent: how much of each weekly budget the dispatcher aims to use by the reset
+    (50 to 100, default 100; ORCH-4211). The owner keeps a little back, e.g. 96."""
+    if root is None:
+        return BUDGET_CAP_DEFAULT
+    try:
+        v = (read(root).get("workflow") or {}).get("budget_cap_percent")
+    except Refused:
+        return BUDGET_CAP_DEFAULT
+    ok = isinstance(v, int) and not isinstance(v, bool) and v in BUDGET_CAP_CHOICES
+    return v if ok else BUDGET_CAP_DEFAULT
+
+
+def set_budget_cap_percent(root: Path, value: str) -> int:
+    v = value.strip().rstrip("%").strip()
+    if not (v.isascii() and v.isdigit()) or int(v) not in BUDGET_CAP_CHOICES:
+        raise Refused("Give a percent from 50 to 100.")
+    set_key(root, "workflow", "budget_cap_percent", int(v))
     return int(v)
 
 

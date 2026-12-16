@@ -68,12 +68,6 @@
  "workspace-addons/lessons/src/orch_lessons/store.py": {
   "agent": 2
  },
- "workspace-addons/personal/src/orch_personal/way_templates/mac-mail/mail.py": {
-  "Inbox": 1
- },
- "workspace-addons/sheets/src/orch_sheets/commands.py": {
-  "agent": 1
- },
  "workspace-addons/skills/src/orch_skills/cli.py": {
   "agent": 1
  },
@@ -159,7 +153,7 @@
   "agent": 1
  },
  "workspace/src/orch/runs.py": {
-  "agent": 13
+  "agent": 12
  },
  "workspace/src/orch/runs_live.py": {
   "agent": 12

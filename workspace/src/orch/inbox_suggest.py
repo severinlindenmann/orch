@@ -38,7 +38,7 @@ from pathlib import Path
 from orch import adapters, config, inbox_sorted, net, procs, tickets
 from orch.errors import Refused
 
-UNPLACED = ("new", "chat")  # the program found no ticket of the sender's: only these get a guess
+UNPLACED = ("new", "chat", "drop")  # no ticket of the sender's (ORCH-4001: drop = waits in the Inbox)
 CAP_ITEMS = 200  # model guesses a day (inbox plan: 200 items or about 1 USD, whichever comes first)
 CAP_USD = 1.0
 PER_SENDER = 50  # one sender never uses up the whole day
@@ -46,7 +46,7 @@ LIST_MAX = 12  # tickets the model sees
 DAYS_BACK = 7  # older unplaced items are left alone
 TIMEOUT = 90  # seconds for one answer
 PASS_MAX = 10  # guesses per `orch chat sort` run (a loop calls it again)
-SURE = 80  # ORCH-3063: a guess this sure (or more) goes on its ticket for a source in workflow.sort_on
+SURE = 80  # ORCH-3063: the default; ORCH-4001: per source in workflow.sort_sure (config.sort_sure)
 ANSWER_MAX = 64 * 1024
 TITLE_MAX = 100
 LINE_MAX = 140
@@ -165,6 +165,13 @@ def reachable(root: Path, item: dict, every: list[dict] | None = None) -> list[d
         allowed = _linked_ids(root, frm)
     elif src == "call" and isinstance(item.get("point"), dict):
         allowed = None  # ORCH-3062: a point of the owner's own call (inbox_points) may reach any open ticket
+    elif src == "computer" and item.get("reason") == "drop":
+        # ORCH-4001: a person's own drop at this computer (CLI, dashboard) may reach any ticket; a helper's
+        # drop gets no guess (it is not the person's own way in)
+        first = (item.get("earlier") or [item])[0]
+        if not str(first.get("by") or "").startswith("human:"):
+            return None
+        allowed = None
     else:
         return None
     own = (item.get("ticket") or {}).get("id")  # the item's own new ticket is not a place to move it to
@@ -367,19 +374,29 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
     return res
 
 
-def sorts_itself(sort_on: list[str], item: dict, t: dict | None, score: int) -> bool:
+def sorts_itself(sort_on: list[str], item: dict, t: dict | None, score: int, sure: int = SURE) -> bool:
     """ORCH-3063: whether this fresh guess goes on its ticket now: a source a person turned on, a ticket (not
-    "no ticket"), sure enough, and an item kept in Chat (a "new" item has a ticket of its own already)."""
-    return bool(t) and score >= SURE and item.get("source") in sort_on and item.get("reason") == "chat"
+    "no ticket"), sure enough (`sure`: the source's level, ORCH-4001), and an item kept in Chat or waiting in
+    the Inbox (a "new" item has a ticket of its own already)."""
+    return (
+        bool(t) and score >= sure and item.get("source") in sort_on and item.get("reason") in ("chat", "drop")
+    )
 
 
 def _sort(root: Path, res: dict, item: dict, t: dict | None, score: int) -> None:
-    if not sorts_itself(res["sort_on"], item, t, score):
+    if not sorts_itself(res["sort_on"], item, t, score, config.sort_sure(root, item.get("source"))):
         return
-    from orch import inbox_place
+    if item.get("reason") == "drop" and item.get("secret"):  # a person puts a secret (ORCH-4172 L2)
+        return
+    from orch import inbox_drop, inbox_place
 
     try:
-        got = inbox_place.put(root, item["id"], t["id"], how="guess", by="orch")
+        if item.get("reason") == "drop":  # ORCH-4001: the note and its files, never a helper start
+            # the whole group that still waits goes together: one note (a drop is matched as one group)
+            got = inbox_drop.put(root, [item.get("batch") or item["id"]], t["id"], how="guess", by="orch")
+            got = {**got, "put": bool(got.get("put"))}
+        else:
+            got = inbox_place.put(root, item["id"], t["id"], how="guess", by="orch")
     except (Refused, OSError, ValueError):
         return  # the guess stays a suggestion; a person can still put it
     if got.get("put"):

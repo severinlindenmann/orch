@@ -57,11 +57,15 @@ enum BlobDiskCache {
 
     static func read(_ id: String, in dir: URL) -> Data? {
         guard let url = file(id, in: dir) else { return nil }
+        PerfCount.add(.diskRead)
+        let sp = PerfSignpost.begin("BlobDiskCache.read"); defer { PerfSignpost.end(sp) }
         return try? Data(contentsOf: url)
     }
 
     static func write(_ data: Data, id: String, in dir: URL) {
         guard let url = file(id, in: dir) else { return }
+        PerfCount.add(.diskWrite)
+        let sp = PerfSignpost.begin("BlobDiskCache.write"); defer { PerfSignpost.end(sp) }
         let fm = FileManager.default
         if !fm.fileExists(atPath: dir.path) {
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -171,10 +171,11 @@ function mdInline(s) {
   // images and links become placeholders too, so emphasis never runs inside their attributes
   const tags = [];
   const keep = (html) => { tags.push(html); return "\u0001" + (tags.length - 1) + "\u0001"; };
-  // url and alt: no placeholder may sit inside an attribute; both are already HTML-escaped (esc above)
-  t = t.replace(/!\[([^\]\u0000\u0001]*)\]\(([^)\s\u0000\u0001]+)[^)]*\)/g, (_, alt, url) =>
+  // url and alt: no placeholder may sit inside an attribute; both are already HTML-escaped (esc above). A url may hold
+  // one pair of parentheses (ORCH-4159: a refused "javascript:alert(1)" left a stray ")" behind its label)
+  t = t.replace(/!\[([^\]\u0000\u0001]*)\]\(((?:[^()\s\u0000\u0001]|\([^()\s\u0000\u0001]*\))+)[^)]*\)/g, (_, alt, url) =>
     /^https:\/\//i.test(url) ? keep('<img src="' + url + '" alt="' + alt + '" loading="lazy" referrerpolicy="no-referrer">') : "[" + (alt || "image") + "]");
-  t = t.replace(/\[([^\]]+)\]\(([^)\s\u0000\u0001]+)[^)]*\)/g, (all, label, url) =>
+  t = t.replace(/\[([^\]]+)\]\(((?:[^()\s\u0000\u0001]|\([^()\s\u0000\u0001]*\))+)[^)]*\)/g, (all, label, url) =>
     /^(https?:|mailto:)/i.test(url) ? keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer nofollow">') + label + keep("</a>") : label);
   t = t.replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, (_, a, b) => "<strong>" + (a || b) + "</strong>");
   t = t.replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?!\*)/g, "$1<em>$2</em>").replace(/(^|\W)_([^_\s][^_]*)_(?!\w)/g, "$1<em>$2</em>");
@@ -427,17 +428,39 @@ if (typeof document !== "undefined") {
 
     // HTML and folder pages run in a sandboxed frame (opaque origin: no access to this page, the #k= key,
     // cookies or storage). It gets the decrypted files by postMessage; see web/frame.js. Popups (outside links open
-    // in a new tab), downloads and alert() are allowed; same origin, top navigation and forms never (ORCH-4145).
+    // in a new tab), downloads and alert() are allowed; top navigation and forms never (ORCH-4145).
+    // With a frame address of its own (meta orch-frame, ORCH-4147) the frame runs on another origin and gets its own
+    // origin (allow-same-origin), so embedded YouTube and Vimeo players play; the files go to that origin only.
+    const FRAME_ORIGIN = (function () {
+      const m = document.querySelector('meta[name="orch-frame"]');
+      const v = m ? m.getAttribute("content") || "" : "";
+      try { return /^https?:\/\/[^/]+$/.test(v) && new URL(v).origin === v ? v : ""; } catch (e) { return ""; }
+    })();
+    const FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
+    // the features embedded players ask for, handed on to the frame (and by the page's own iframe allow= to them)
+    const FRAME_ALLOW = "accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share";
+    // Only a page that embeds something (an iframe in its HTML or script) goes to the frame address: every other
+    // page stays in the opaque frame, so its data never lands on the origin all embedding pages share.
+    function embeds(pkg) {
+      const dec = new TextDecoder();
+      return pkg.files.some((x) => /\.(?:html?|m?js)$/i.test(x.path) && /iframe/i.test(dec.decode(x.bytes)));
+    }
     function htmlFrame(pkg, name) {
+      const own = FRAME_ORIGIN && embeds(pkg) ? FRAME_ORIGIN : "";
       const f = document.createElement("iframe");
-      f.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals");
+      f.setAttribute("sandbox", own ? FRAME_SANDBOX.replace("allow-scripts", "allow-scripts allow-same-origin") : FRAME_SANDBOX);
+      f.setAttribute("allow", FRAME_ALLOW);
+      f.setAttribute("allowfullscreen", "");
       f.setAttribute("referrerpolicy", "no-referrer");
       f.setAttribute("title", "Preview of " + name);
-      f.src = "/_/frame.html";
+      f.src = own + "/_/frame.html";
+      // one "ready" from the frame's own window (and origin, when it has one), then the files once; any later
+      // message, which may come from the page's own code, is ignored
       window.addEventListener("message", function onReady(e) {
         if (e.source !== f.contentWindow || !e.data || e.data.orchFrame !== "ready") return;
+        if (own && e.origin !== own) return;
         window.removeEventListener("message", onReady);
-        f.contentWindow.postMessage({ entry: pkg.entry, files: pkg.files.map((x) => ({ path: x.path, type: x.type, bytes: x.bytes.slice() })) }, "*");
+        f.contentWindow.postMessage({ entry: pkg.entry, files: pkg.files.map((x) => ({ path: x.path, type: x.type, bytes: x.bytes.slice() })) }, own || "*");
       });
       return f;
     }

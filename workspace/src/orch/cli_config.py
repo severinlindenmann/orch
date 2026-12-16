@@ -57,12 +57,14 @@ KEYS = (
     "workflow.reviewer_look",
     "workflow.sort",
     "workflow.sort_on",
+    "workflow.sort_sure",
     "workflow.release_merge",
     "workflow.decision_first",
     "workflow.prepare_on_save",
     "workflow.prepare_daily_limit",
     "workflow.dispatcher",
     "workflow.dispatcher_helpers",
+    "workflow.budget_cap_percent",
     "workflow.copies",
     "workflow.copies_max",
     "workflow.copy_setup",
@@ -137,6 +139,13 @@ def _choose(root: Path, name: str, args) -> str:
     by = _actor(args)
     adapters.load(name, root)  # refuses a name nobody knows
     config.select_agent(root, name, by)
+    # ORCH-4156: the saved login rows follow the pick at once, not after the next check (up to 15 minutes)
+    try:
+        from orch import health
+
+        health.rechoose(root)
+    except Exception:  # noqa: BLE001  the pick is saved; the next background check marks the rows
+        pass
     return name
 
 
@@ -336,12 +345,14 @@ def _config(args, root: Path) -> None:
             "workflow.reviewer_look": lambda: config.reviewer_look_on(root),
             "workflow.sort": lambda: config.sort_mode(root),
             "workflow.sort_on": lambda: ",".join(config.sort_on(root)) or "none",
+            "workflow.sort_sure": lambda: config.sort_sure_text(config.sort_sure_all(root)),
             "workflow.release_merge": lambda: config.release_merge_on(root),
             "workflow.decision_first": lambda: config.decision_first_on(root),
             "workflow.prepare_on_save": lambda: config.prepare_on_save_on(root),
             "workflow.prepare_daily_limit": lambda: config.prepare_daily_limit(root),
             "workflow.dispatcher": lambda: config.dispatcher_on(root),
             "workflow.dispatcher_helpers": lambda: config.dispatcher_helpers(root),
+            "workflow.budget_cap_percent": lambda: config.budget_cap_percent(root),
             "workflow.copies": lambda: config.copies_mode(root),
             "workflow.copies_max": lambda: config.copies_max(root),
             "workflow.copy_setup": lambda: config.copy_setup(root),
@@ -540,6 +551,28 @@ def _config(args, root: Path) -> None:
             if config.sort_mode(root) != "suggest":
                 text += " It works once guessing is on: orch config set workflow.sort suggest"
         _out(args, {"workflow.sort_on": value}, text)
+    elif args.sub == "set" and args.key == "workflow.sort_sure":
+        # ORCH-4001: how sure a guess must be to go on its ticket by itself, per source (default 80). Only a
+        # person lowers a level (more items move by themselves); anyone may raise one.
+        who = _actor(args)
+        want, have = config._parse_sort_sure(args.value), config.sort_sure_all(root)
+        lower = any(
+            want["by_source"].get(s, want["default"]) < have["by_source"].get(s, have["default"])
+            for s in config.SORT_ON_SOURCES
+        )
+        if lower and not who.startswith("human:"):
+            raise Refused(
+                "Only a person lowers the level: orch config set in their own terminal or Settings."
+            )
+        d = config.set_sort_sure(root, args.value, who)
+        extra = ", ".join(f"{s} {n}%" for s, n in d["by_source"].items())
+        _out(
+            args,
+            {"workflow.sort_sure": d},
+            f"Saved: a guess goes on its ticket by itself when it is at least {d['default']}% sure"
+            + (f" ({extra})" if extra else "")
+            + ", for the sources in workflow.sort_on.",
+        )
     elif args.sub == "set" and args.key == "workflow.prepare_on_save":
         if args.value not in ("on", "off"):
             raise Refused("Choose on or off.")
@@ -620,6 +653,21 @@ def _config(args, root: Path) -> None:
             args,
             {"workflow.dispatcher_helpers": n},
             f"Saved: {n} helpers while the budget is on pace (at most {2 * n} when it is behind).",
+        )
+    elif args.sub == "set" and args.key == "workflow.budget_cap_percent":
+        v = args.value.strip().rstrip("%").strip()
+        if not (v.isascii() and v.isdigit()):
+            raise Refused("Give a percent from 50 to 100.")
+        # a higher cap spends more: raising is the owner's choice
+        if int(v) > config.budget_cap_percent(root) and not _actor(args).startswith("human:"):
+            raise Refused(
+                "Only the owner raises this: orch config set in their own terminal. Lowering is fine."
+            )
+        n = config.set_budget_cap_percent(root, v)
+        _out(
+            args,
+            {"workflow.budget_cap_percent": n},
+            f"Saved: the dispatcher aims to use {n} % of the weekly budget by each reset.",
         )
     elif args.sub == "set" and args.key == "workflow.away":
         if args.value not in ("on", "off"):

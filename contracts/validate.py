@@ -2165,7 +2165,10 @@ def ms_down(m):
                 or len(set(labels)) != len(labels) or "question_id" not in r):
             return None
         rec = next((o["label"] for o in r["options"] if o.get("recommended")), None)
-        return {**base, "type": "question", "body": {"question_id": r["question_id"], "text": text, "options": labels, "recommended": rec}}
+        body = {"question_id": r["question_id"], "text": text, "options": labels, "recommended": rec}
+        if s == "review":  # ORCH-4159: an older phone knows the review round only by this flag
+            body["review"] = True
+        return {**base, "type": "question", "body": body}
     if k == "message" and s == "answer":
         a = m["answer"]
         if "question_id" not in m.get("body", {}):

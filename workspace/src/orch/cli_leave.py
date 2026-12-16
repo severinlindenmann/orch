@@ -98,10 +98,18 @@ def _launcher_row() -> dict:
         if problem == "blocked"
         else "orch.exe is not on your PATH."
     )
+    if procs.plain_orch_shim():  # install.ps1 put a plain orch ahead of the exe (ORCH-4107)
+        return _row(
+            "orch on the PATH",
+            True,
+            f"{fact} Plain orch still works: it starts orch through its own Python, which is safe, needs no "
+            "admin rights and changes nothing on this computer.",
+        )
     return _row(
         "orch on the PATH",
         False,
-        f"{fact} orch still works through Python: the dashboard, add-ons and helpers do not need orch.exe.",
+        f"{fact} orch still works through Python: the dashboard, add-ons and helpers do not need orch.exe. "
+        "That way is safe: it needs no admin rights and changes nothing on this computer.",
         f"Type {py} instead of orch, for example: {py} doctor"
         if problem == "blocked"
         else f"Open a new terminal window or run the install line again; until then type {py} for orch.",
@@ -373,7 +381,11 @@ def login_checks(root: Path) -> list[dict]:
         if st not in ("renew", "unreachable") or (st == "unreachable" and kind == "connection"):
             continue
         label = it.get("label") or it.get("name")
-        if st == "renew":
+        if st == "renew" and health.never_signed_in(it):  # ORCH-4159: it never worked here, nothing "stopped"
+            fact = f"{label} is not signed in yet, so helpers on it cannot start."
+            if it.get("chosen"):
+                fact += " No new work starts until you sign in."
+        elif st == "renew":
             fact = f"The {label} {kind} no longer works, so helpers on it stop."
             if it.get("chosen"):
                 fact += " No new work starts until it is renewed."
@@ -791,6 +803,12 @@ def _uninstall_text(root: Path, res: dict) -> str:
     out.append(
         f"Kept your tickets and settings in {root / '.orch'}. "
         f"To uninstall orch itself: uv tool uninstall {TOOL}"
+        + (
+            ' (right after an install Windows can still hold orch\'s files: if it says "Access is denied", '
+            "wait a minute and run it again)"
+            if sys.platform == "win32"
+            else ""
+        )
     )
     if res.get("orch_home"):
         out.append(res["orch_home"])

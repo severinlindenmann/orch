@@ -476,6 +476,7 @@ async fn names_of_the_server_and_addresses_are_refused() {
         c.private_url = Some("http://publish.internal".into());
         c.private_listen = Some("127.0.0.1:0".into());
         c.domain_reserved = vec!["relay.example.test".into(), ".corp.test".into()];
+        c.frame_url = Some("https://view.frames.test".into());
         c.app_hosts = vec![AppHost {
             host: "operator.example.test".into(),
             app: "x".into(),
@@ -493,6 +494,8 @@ async fn names_of_the_server_and_addresses_are_refused() {
         "corp.test",          // the operator's list: a suffix
         "a.b.corp.test",
         "operator.example.test", // a name the operator gave to an app
+        "view.frames.test",      // the preview frame's address (ORCH-4147)
+        "x.view.frames.test",    // and below it
         "203.0.113.10",          // an address
         "localhost",             // one label
         "https://travel.example.test",

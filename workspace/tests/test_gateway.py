@@ -321,7 +321,9 @@ def _wait(root, tid, timeout=30):
     while time.monotonic() < end:
         if runs.read(root, tid) is None:
             hist = [h.get("text", "") for h in tickets.load(root, tid).get("history", [])]
-            if any(h.startswith(("Spent ", "Spend on ", "The agent stopped")) for h in hist):
+            if any(
+                h.startswith(("Spent ", "Spend on ", "The agent stopped", "The helper stopped")) for h in hist
+            ):
                 return hist
         time.sleep(0.05)
     raise AssertionError(f"run on {tid} did not end")

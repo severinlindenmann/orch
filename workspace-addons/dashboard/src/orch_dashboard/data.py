@@ -1044,9 +1044,24 @@ def load_counts(
     if hasattr(core, "blocked"):  # ORCH-3401: what Home draws as blocked rows (a snapshot has no logins)
         kw["logins"], kw["services"] = logins, services
     try:
-        return core.summary(tickets, runs, **kw)
+        out = core.summary(tickets, runs, **kw)
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
+    if root is not None and isinstance(out, dict):
+        out["places"] = load_places(root)  # ORCH-4161: Live's "n of max", from the limit's own count
+    return out
+
+
+def load_places(root: Path) -> dict | None:
+    """{held, max}: the helpers holding a place against Settings > Helper > Helpers at once, as the core checks the
+    limit (runs_live.places). None with an older core or an unreadable run folder: the page counts as before."""
+    try:
+        from orch import runs_live
+
+        p = runs_live.places(root)
+    except Exception:  # noqa: BLE001 - an older core or unreadable run records
+        return None
+    return p if isinstance(p, dict) else None
 
 
 def add_spend(root: Path, tickets: list[dict], background: bool = False) -> None:
@@ -1328,6 +1343,23 @@ def load_chat_days(root: Path, orch_bin: str | None) -> list | None:
     return d if isinstance(d, list) else None
 
 
+def _inbox_waiting(root: Path) -> int:
+    try:
+        from orch import inbox_drop
+    except ImportError:
+        return 0
+    return inbox_drop.waiting_count(root)
+
+
+def load_inbox(root: Path, orch_bin: str | None, view: str = "waiting") -> dict | None:
+    """ORCH-4001: the Inbox (`orch inbox list --json`), one view: waiting, put, bin or all."""
+    flag = {"waiting": [], "put": ["--put"], "bin": ["--bin"], "all": ["--all"]}.get(view)
+    if flag is None:
+        return None
+    d = run_orch(orch_bin, ["inbox", "list", *flag, "--json"], root)
+    return d if isinstance(d, dict) else None
+
+
 def load_chat_day(root: Path, orch_bin: str | None, day: str) -> dict | None:
     """One day of History, read only (`orch chat day <day> --json`)."""
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
@@ -1595,6 +1627,9 @@ def _addon_detail(root: Path, name: str) -> dict | None:
     )[:50]:
         if isinstance(w, dict) and isinstance(w.get("name"), str):
             out["workspaces"].append({"name": w["name"][:60], "online": w.get("online") is True})
+    web_app = mobile.web_app_detail(root, name) if url else None
+    if web_app:
+        out["web_app"] = web_app
     return out
 
 
@@ -1841,6 +1876,10 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
                 "label": _label(r),  # the menu name from the add-on toml, same as the sidebar
                 "icon": _icon(r),  # its menu icon, for the All add-ons page (ORCH-3903)
                 "description": str(r.get("description") or "")[:200],
+                # how the Settings home shows it (ORCH-4149): group, can, until, turn_on; its native card
+                # (phone, links, ...) is how the page finds it without its name
+                "about": _about(r),
+                "panel": _panel(r),
                 "active": r.get("active") is True,
                 "consent": _consent(r),
                 **_requires(r, manifests),
@@ -1864,6 +1903,8 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
                 "icon": _icon(r),
                 "description": str(r.get("description") or "")[:200],
                 "version": str(r.get("version") or "")[:20],
+                "about": _about(r),
+                "panel": _panel(r),
                 "recommended": r.get("recommended") is True,
                 "background": r.get("background") is True,
                 "consent": _consent(r),
@@ -1932,6 +1973,23 @@ def _manifests(rows) -> dict:
         return {**addons.bundled_manifests(), **addons.discover()}
     except Exception:  # noqa: BLE001  without the manifests the core still names a missing add-on plainly
         return {}
+
+
+def _about(r: dict) -> dict:
+    """The manifest's [about] (ORCH-4149) as the Settings home reads it: only its known keys, short plain text."""
+    a = r.get("about") if isinstance(r.get("about"), dict) else {}
+    out = {k: a[k][:90] for k in ("can", "until") if isinstance(a.get(k), str) and a[k].strip()}
+    if a.get("group") in ("helper", "tickets", "share", "safe", "computer"):
+        out["group"] = a["group"]
+    if a.get("turn_on") == "person":
+        out["turn_on"] = "person"
+    return out
+
+
+def _panel(r: dict) -> str:
+    """The manifest's dashboard.panel (a fixed set: repeats, links, phone, browser), "" when it has none."""
+    d = r.get("dashboard") if isinstance(r.get("dashboard"), dict) else {}
+    return d.get("panel") if d.get("panel") in ("repeats", "links", "phone", "browser") else ""
 
 
 def _label(r: dict) -> str:
@@ -2088,7 +2146,8 @@ def _own_link_keys(root: Path, obj, in_text: bool = False):
 
 def load_review(root: Path, orch_bin: str | None) -> dict:
     """The Review page's data: what waits (`orch review list --json`) and what was decided
-    (`orch review list --answered --json`). Empty lists when orch cannot say."""
+    (`orch review list --answered --json`). Empty lists when orch cannot say; then `failed` is true (ORCH-4161: a
+    busy computer can time the list out, and the page must not read that as "nothing waits")."""
     with ThreadPoolExecutor(max_workers=3) as pool:
         f_cards = pool.submit(run_orch, orch_bin, ["review", "list", "--json"], root)
         f_done = pool.submit(_answered_newest, root, orch_bin)
@@ -2099,8 +2158,10 @@ def load_review(root: Path, orch_bin: str | None) -> dict:
         cards = cards.get("cards")
     if isinstance(done, dict):
         done = done.get("answered", done.get("entries"))
+    failed = not isinstance(cards, list)
     cards, done = _own_link_keys(root, cards), _own_link_keys(root, done)
     return {
+        **({"failed": True} if failed else {}),
         "cards": [c for c in cards if isinstance(c, dict)] if isinstance(cards, list) else [],
         # newest first; the live state carries the newest ANSWERED_MAX only (ORCH-522: thousands at 10,000 tickets)
         "answered": [c for c in done if isinstance(c, dict)][:ANSWERED_MAX] if isinstance(done, list) else [],
@@ -2426,6 +2487,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "chat": chat,
         # Chats page (team chat step 1): tickets with chat lines or an open question, newest first, unread counts
         "ticket_chats": ticket_chats,
+        # ORCH-4002: the number beside Inbox in the menu (live page only; a shared copy has no Inbox)
+        "inbox": {"waiting": _inbox_waiting(root)} if with_settings else None,
         "needs": needs if isinstance(needs, list) else [],
         "parked": f_parked.result() if f_parked else [],  # ORCH-2431: live page only
         "paused": load_paused(root) if with_settings else None,  # W-043: live page only

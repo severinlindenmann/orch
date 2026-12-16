@@ -70,9 +70,9 @@ def test_sorting_is_off_for_every_source_until_a_person_turns_one_on(proj, run):
     assert code != 0 and "Only a person" in err, "adding a second source is a person's too"
     code, out, _ = run("config", "set", "workflow.sort_on", "none", "--by", "agent:claude")
     assert code == 0 and "suggest only" in out and config.sort_on(proj) == [], "anyone may take it back"
-    code, _, err = run("config", "set", "workflow.sort_on", "mail", "--by", "human:tester")
-    assert code != 0 and "'mail' is no source" in err
-    (proj / ".orch" / "config.toml").write_text('[workflow]\nsort_on = "phone,mail"\n', encoding="utf-8")
+    code, _, err = run("config", "set", "workflow.sort_on", "fax", "--by", "human:tester")
+    assert code != 0 and "'fax' is no source" in err
+    (proj / ".orch" / "config.toml").write_text('[workflow]\nsort_on = "phone,fax"\n', encoding="utf-8")
     assert config.sort_on(proj) == [], "a bad hand edit never moves items"
 
 

@@ -155,18 +155,6 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: workspace-addons/files
         run: uv run pytest -q -n 2
-      - name: "sheets: install"
-        if: ${{ !cancelled() }}
-        working-directory: workspace-addons/sheets
-        run: uv sync
-      - name: "sheets: ruff"
-        if: ${{ !cancelled() }}
-        working-directory: workspace-addons/sheets
-        run: uv run ruff check . && uv run ruff format --check .
-      - name: "sheets: tests"
-        if: ${{ !cancelled() }}
-        working-directory: workspace-addons/sheets
-        run: uv run pytest -q -n 2
       - name: "pull-requests: install"
         if: ${{ !cancelled() }}
         working-directory: workspace-addons/pull-requests
@@ -406,7 +394,9 @@ jobs:
         part: [pages, focus-1, focus-2]
     # 15, not 10: setup (~1.5 min) plus SMOKE_BUDGET_S (8 min) left ~30 s, and a slow Ubuntu mirror (34 MB of browser
     # packages at 119 kB/s, 4 min 48 s) cancelled a passing focus-1 on develop cb435253 (ORCH-2824).
-    timeout-minutes: 15
+    # 25 on this Mac's runner (ORCH-3901): its throwaway home keeps no browser between jobs (ORCH-1233 L2), and the
+    # 270 MB Chromium comes back from GitHub's cache at about 0.7 MB/s, 4 min of every job.
+    timeout-minutes: ${{ inputs.mac_jobs_runs_on == '"ubuntu-latest"' && 15 || 25 }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mac-job-home
@@ -435,7 +425,9 @@ jobs:
       fail-fast: false
       matrix:
         part: ["1/2", "2/2"]
-    timeout-minutes: 15
+    # 25 on this Mac's runner (ORCH-3901): the Chromium restore alone takes about 4 min there (see page-smoke), and a
+    # part whose click-throughs all passed was cancelled at 15 min (run 48654353299). GitHub's Ubuntu takes ~6.5 min.
+    timeout-minutes: ${{ inputs.mac_jobs_runs_on == '"ubuntu-latest"' && 15 || 25 }}
     steps:
       - uses: actions/checkout@v4
         with:

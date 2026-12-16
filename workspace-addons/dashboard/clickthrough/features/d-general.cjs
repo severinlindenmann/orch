@@ -1,10 +1,10 @@
-// Settings > General: a person turns "Tell teammates about orch" on and off, picks how helpers get their own
+// Settings > People and Working copies (layout M, ORCH-4149): a person turns "Tell teammates about orch" on and off, picks how helpers get their own
 // copies (when, how many, what runs in a new copy), cleans up copies, and each choice is still there after a reload.
 module.exports = {
   name: 'Settings: share with the team and separate copies',
-  covers: ['page:settings/general', 'share.set', 'copies.set', 'copies.clean'],
+  covers: ['page:settings/people', 'page:settings/copies', 'share.set', 'copies.set', 'copies.clean'],
   async run({ page, open, reload, act, must }) {
-    await open('#settings/general');
+    await open('#settings/people');
     const share = () => page.locator('[data-key="settings-switch-share"]');
     must((await share().getAttribute('aria-checked')) === 'false', 'sharing should start off');
     await share().click();
@@ -16,6 +16,7 @@ module.exports = {
     await reload();
     must((await share().getAttribute('aria-checked')) === 'false', 'sharing is not off after a reload');
 
+    await open('#settings/copies');
     await act('copies.set', () => page.locator('[data-key="settings-copies-always"]').click());
     await act('copies.set', () => page.locator('[data-key="settings-copies-max"]').selectOption('5'));
     await page.locator('[data-key="settings-copy-setup-edit"]').click();

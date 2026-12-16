@@ -347,6 +347,25 @@ def make_relay() -> Fake:
 
     f.route("PUT", "/v1/me/signing-key", put_sign_key)
 
+    def put_web_app(
+        m, q, body
+    ):  # the Web app of this workspace: off here or on again (the admin turned it on)
+        req = json.loads(body)
+        if set(req) != {"off"} or not isinstance(req["off"], bool):
+            return 422, {"error": "invalid", "message": "Send off: true or false."}
+        on = not req["off"]
+        return 200, {
+            "web_app": {
+                "on": on,
+                "by": "admin",
+                "at": "2026-12-14T09:30:00Z",
+                "off_here": req["off"],
+                "url": f.url + "/app",
+            }
+        }
+
+    f.route("PUT", "/v1/me/web-app", put_web_app)
+
     def post_msg(m, q, body):
         msg = json.loads(body)
         for s in f.sent:

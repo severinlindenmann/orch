@@ -122,6 +122,39 @@ def test_init_yes_takes_first_found(proj, run, fake_path):
     assert "Agent: Codex." in out and _toml(proj).count("agent =") == 1
 
 
+def _signed_out_claude(bindir):
+    """A Claude Code stub that answers its login check with "not signed in"."""
+    p = bindir / "claude"
+    p.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = auth ]; then echo \'{"loggedIn": false}\'; exit 1; fi\n'
+        "echo 'claude 2.0.0'\n"
+    )
+    p.chmod(p.stat().st_mode | stat.S_IEXEC)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="shell script stubs")
+def test_init_yes_prefers_a_signed_in_helper(proj, run, fake_path):
+    """ORCH-4159 (e2e r12 #3): init --yes took the first found helper even signed out; the first Home was
+    blocked. A signed-in one found later wins; nothing to say about logins then."""
+    _signed_out_claude(fake_path)
+    _stub(fake_path, "codex", "0.163.0")  # exits 0: its login check says signed in
+    code, out, err = run("init", "--yes")
+    assert code == 0 and "Agent: Codex (signed in)." in out, (code, out, err)
+    assert config.agent_name(proj) == "codex" and "not signed in yet" not in out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="shell script stubs")
+def test_init_yes_says_when_no_helper_is_signed_in(proj, run, fake_path):
+    """ORCH-4159: none signed in: init keeps the first found and ends with the one line that says so."""
+    _signed_out_claude(fake_path)
+    code, out, err = run("init", "--yes")
+    assert code == 0 and config.agent_name(proj) == "claude", (code, out, err)
+    line = "is not signed in yet: run claude auth login, or pick another helper in Settings > Helper."
+    body = [x for x in out.splitlines() if not x.startswith("Next:")]
+    assert body[-1].endswith(line), out
+
+
 def test_init_nothing_found(proj, run, fake_path):
     code, out, _ = run("init", "--yes")
     assert code == 0 and "No agent found yet. Optional: install one (orch agents lists them)" in out
@@ -416,6 +449,47 @@ def test_an_unreadable_permissions_file_is_never_wiped(proj, tmp_path):
     config._copies_set(proj, "copies", "off")
     assert config.permissions(other) == "full" and config.permissions(proj) == "ask"
     assert config._copies_get(other, "copies") == "always" and config._copies_get(proj, "copies") == "off"
+
+
+def _yes_file():
+    from orch import addons
+
+    return next(addons.home().glob("agent-*.json"))
+
+
+def test_two_agent_yeses_at_once_keep_both(proj):
+    """ORCH-3855: approve_agent read, changed and replaced the agent yes file with no lock, so two answers
+    at once could drop one (the ORCH-3719 race). Four writers at once keep all 60."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def approve(i):  # threads (the faked home lives in this process); each opens the lock file itself
+        for n in range(15):
+            config.approve_agent(proj, f"a{i}-{n}", {"adapter": "claude", "command": f"run {i} {n}"})
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(approve, range(4)))
+    lock = _yes_file().with_name(f".{_yes_file().stem}.lock")
+    assert lock.is_file()  # a name the helpers' deny rule for the yes file covers (agents/base.json)
+    assert len(json.loads(_yes_file().read_text(encoding="utf-8"))) == 60  # every one of the 60 stays
+    for i in range(4):
+        for n in range(15):
+            assert config.agent_approved(proj, f"a{i}-{n}", {"adapter": "claude", "command": f"run {i} {n}"})
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="chmod 000 does not stop this reader")
+def test_an_unreadable_agent_yes_file_is_never_wiped(proj):
+    """ORCH-3855: an agent yes file that can't be read right now refuses; before, it was read as
+    empty and the write dropped every other entry."""
+    e = {"adapter": "claude", "command": "x"}
+    config.approve_agent(proj, "first", e)
+    p = _yes_file()
+    p.chmod(0)
+    try:
+        with pytest.raises(config.Refused, match="could not read"):
+            config.approve_agent(proj, "second", e)
+    finally:
+        p.chmod(0o600)
+    assert config.agent_approved(proj, "first", e)
 
 
 def test_a_config_saved_with_a_byte_order_mark_reads(proj):

@@ -230,5 +230,5 @@ test('the plain terminal switch sits in People, not on the Focus add-on page; th
   assert.match(text(card), /Plain terminal.*Let me type into the plain terminal.*shell on this computer.*Only the owner can change this/);
   assert.equal(mk({}).card({typing_on: true}), null, 'an older core without the setting: no card');
   assert.equal(mk({}, [{...focus, active: false}]).card({terminal_typing_on: true}), null, 'no add-on with live sessions on: no card');
-  assert.match(ssrc, /panel\('people', \[\.\.\.peoplePanel\(settings\), terminalTypingCard\(settings\)\]\)/);
+  assert.match(ssrc, /panel\('people', \[\.\.\.peoplePanel\(settings\), terminalTypingCard\(settings\), shareCard\(settings\)\]\)/);
 });

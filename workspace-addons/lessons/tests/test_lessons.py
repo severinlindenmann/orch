@@ -114,6 +114,10 @@ def test_cap_truncates_and_hints(cli, ws):
     assert data["lessons"][0]["text"].startswith("Lesson 29")
     _code, view = jrun(cli, "view")
     assert view["notice_tone"] == "warn"
+    # E2E r12 #22: the notice's one button says what it does and leads to the old lessons, not "← Add-ons"
+    assert view["notice"].startswith("The list is too long")
+    assert view["header"]["link"] == {"label": "Review old lessons", "to": "app:addon/lessons"}
+    validator(VIEW).validate(view)
 
 
 def test_same_tick_adds_stay_newest_first(cli, ws, monkeypatch):

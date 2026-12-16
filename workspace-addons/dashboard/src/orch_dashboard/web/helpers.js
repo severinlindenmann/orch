@@ -519,7 +519,14 @@
     const agents = arr(settings && settings.agents).filter(Boolean);
     const match = agents.find(a => a.name === claim.agent);
     const chosen = agents.find(a => a.chosen);
-    return capital(noPrefix(claim.label || match?.label || claim.agent || chosen?.label || chosen?.name || agents[0]?.label || agents[0]?.name || 'Helper'));
+    return asWritten(noPrefix(claim.label || match?.label || claim.agent || chosen?.label || chosen?.name || agents[0]?.label || agents[0]?.name || 'Helper'), agents);
+  }
+  /* ORCH-4159: a person's own helper keeps the name they gave it ("r12crash", "demo-helper", never "R12crash"): its
+     saved entry has the label it was named with, or the name has digits or punctuation. Only a bare one-word tool name
+     ("helper", a built-in tool's id) gets its capital. Tool names stay out of this file (test_adapters). */
+  function asWritten(name, agents) {
+    const own = agents.some(a => a.name === name && a.label === name) || !/^[a-z]+$/.test(name);
+    return own ? name : capital(name);
   }
   /* ORCH-2023: who asked a question: the agent orch ask stored on it (asked_by "agent:copilot" -> "Copilot"), else the
      agent of the run on the ticket, else "Helper"; never the workspace's chosen agent as a guess. */
@@ -649,7 +656,9 @@
   function startFailure(ticket, run, settings) {
     const t = ticket || {}, w = t.waiting_on;
     if (t.status !== 'waiting' || !w || w.start !== true || (run && run.running === true)) return null;
-    const agent = agentLabel(settings, (run && run.claim) || {}), reason = plainStartReason(w.ref);
+    // ORCH-4159: the helper that ran and stopped (core keeps it on waiting_on), never the chosen one as a guess
+    const ran = typeof w.agent === 'string' && w.agent.trim() ? {agent: w.agent.trim()} : null;
+    const agent = agentLabel(settings, ran || (run && run.claim) || {}), reason = plainStartReason(w.ref);
     return {agent, reason, text: agent + ' could not start: ' + reason};
   }
 
@@ -1237,5 +1246,15 @@
     next.tickets = order.map(id => byId.get(id));
     return next;
   }
-  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS};
+  // E2E r12 #24: the phone bar marks ONE tab. An open side menu (More) or an open live sheet sits over the page, so its
+  // tab is the marked one and the page's own tab is not; otherwise the tab of the page shown.
+  // live: the live page's tab ({key, current, expanded, ...}) or null. Returns {home, tickets, review, live, more}.
+  function phoneTabMarks(here, menuOpen, live) {
+    const liveOpen = !!(live && live.expanded) && !menuOpen, over = !!menuOpen || liveOpen;
+    const liveHere = !!(live && live.current) && !over;
+    const page = k => !over && !liveHere && here === '#' + k;
+    return {home: page('home'), tickets: page('tickets'), inbox: page('inbox'), review: page('review'), live: liveOpen || liveHere,
+      more: !!menuOpen || (!over && !!here && !liveHere && !['#home', '#tickets', '#inbox', '#review'].includes(here))};
+  }
+  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks};
 });

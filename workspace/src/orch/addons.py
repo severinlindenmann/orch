@@ -57,8 +57,12 @@ TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
     "ticket_view recommended gitignore runs_agents requires needs leave page "
     "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
-    "api-credits setup run_card event_formats merge_queue chat_notes".split()
+    "api-credits setup run_card event_formats merge_queue chat_notes about".split()
 )
+# [about] (ORCH-4149): how Settings shows the add-on: its group on the Settings home, what the workspace
+# can do while it is on, what is missing while it is not, and who turns it on. Plain words; the page never
+# names add-ons.
+ABOUT_GROUPS = ("helper", "tickets", "share", "safe", "computer")
 EXT_SCHEMA_MAX = 32 * 1024
 # Built-in add-ons that ship inside the orch package (orch/builtin/<name>/orch-addon.toml): always installed,
 # off until `orch addon add <name>`; their commands are parsed by the core CLI. No other add-on may take
@@ -84,6 +88,11 @@ def _shipped_names() -> tuple[str, ...]:
 
 
 SHIPPED_ADDONS = _shipped_names()
+# Add-ons orch shipped once and took away (Sheets: owner, 14 Dec, ORCH-4130). A workspace that still lists
+# one loses it on update (_retire_removed): its skill and its block in the instruction files go and it leaves
+# the workspace's add-on list. The person's own files (the sheets/ folder) and the add-on's folder under
+# .orch/addons stay as they are.
+REMOVED_ADDONS = ("sheets",)
 
 
 # ---------------------------------------------------------------- sources
@@ -186,6 +195,9 @@ def _env_source_ok() -> bool:
 
 def _src_env(name: str) -> str | None:
     return os.environ.get(name) if _env_source_ok() else None
+
+
+_NOTES_SHOWN: set[str] = set()
 
 
 def ignored_source_note() -> str | None:
@@ -1515,6 +1527,21 @@ def _ticket_links_fields_acts(base: Path, m: dict) -> None:
             raise _bad(f"[acts.{verb}] has summary, who (anyone or people) and writes (refs, ext.<name>)")
 
 
+def _check_about(m: dict) -> None:
+    a = m.get("about")
+    if a is None:
+        return
+    if not isinstance(a, dict) or set(a) - {"group", "can", "until", "turn_on"}:
+        raise _bad("[about] has group, can, until and turn_on")
+    if a.get("group") not in (None, *ABOUT_GROUPS):
+        raise _bad("about group is " + ", ".join(ABOUT_GROUPS))
+    for key in ("can", "until"):
+        if key in a and not _text_ok(a[key], 90):
+            raise _bad(f"about {key} is at most 90 plain characters")
+    if a.get("turn_on") not in (None, "helpers", "person"):
+        raise _bad("about turn_on is helpers or person")
+
+
 def parse_manifest(file: Path, core: bool = False) -> dict:
     """Validate orch-addon.toml (addon-manifest.schema.json) and the paths it names. Never runs add-on code.
     Returns the manifest plus `dir` (its folder). Refused when anything is off."""
@@ -1596,6 +1623,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         if isinstance(order, bool) or not isinstance(order, int) or not 0 <= order <= 99:
             raise _bad("dashboard order is 0 to 99")
         d["order"] = order
+    _check_about(m)
     _check_selfcheck(m)
     if "merge_queue" in m:
         q = m["merge_queue"]
@@ -2334,6 +2362,7 @@ def _row(name: str, m: dict, source: str, installed: bool, active: bool, running
         "installed": installed,
         "active": active,
         "dashboard": m.get("dashboard"),
+        "about": m.get("about"),
         "ticket_view": m["ticket_view"],
         "background": m["background"],
         "recommended": m["recommended"],
@@ -2807,7 +2836,8 @@ def batched(root: Path) -> set[str]:
 def add(root: Path, source: str, yes: bool = False, project_only: bool = False) -> None:
     """Install (if needed) and turn on in this workspace. `source` = built-in name or ./folder."""
     note = ignored_source_note()
-    if note:
+    if note and note not in _NOTES_SHOWN:  # once per command: init turns on many add-ons in one process
+        _NOTES_SHOWN.add(note)
         print(note, file=sys.stderr)
     if project_only:
         if not consented(root, source):
@@ -3074,6 +3104,51 @@ def remove(root: Path, name: str, purge: bool = False) -> None:
     if purge:
         _purge(root, name)
     skillrender.refresh_skills(root)
+
+
+_APP_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+
+
+def _shared_apps(root: Path, name: str) -> list[str]:
+    """The publish apps a removed add-on left online for this workspace (Sheets: one per shared sheet, in
+    .orch/addons/sheets/shares.json); only plain app names, never a key or a link."""
+    try:
+        with open(root / ".orch" / "addons" / name / "shares.json", "rb") as f:
+            raw = f.read(1_000_001)
+        data = json.loads(raw) if len(raw) <= 1_000_000 else None
+    except (OSError, ValueError, RecursionError):  # a broken file must not stop the update
+        return []
+    entries = data.values() if isinstance(data, dict) else []
+    apps = {e.get("app") for e in entries if isinstance(e, dict)}
+    return sorted(a for a in apps if isinstance(a, str) and _APP_NAME_RE.fullmatch(a))
+
+
+def _retire_removed(root: Path) -> list[str]:
+    """Turn off, in this workspace, every add-on of REMOVED_ADDONS it still lists (ORCH-4130). Nothing of the
+    person's is deleted: their files and the add-on's folder under .orch/addons stay (that folder may hold the
+    keys of a shared link; orch keeps .orch/addons out of git). Lines for the person."""
+    a = listed(root)
+    gone = [n for n in REMOVED_ADDONS if n in a and n not in discover()]
+    lines: list[str] = []
+    for n in gone:
+        _remove_skill_folders(root, n)
+        skills.remove_block(root, n, addon=True)
+        del a[n]
+        drop_consent(root, n)
+        lines.append(
+            f"The {n} add-on is no longer part of orch and was turned off here. Your files stay as they are."
+        )
+        apps = _shared_apps(root, n)
+        if apps:
+            lines.append(
+                "Links you shared with it still open until you stop them: "
+                + "; ".join(f"orch publish delete {app}" for app in apps)
+            )
+    if gone:
+        _save_active(root, a)
+        skillrender.refresh_skills(root)
+        skills.apply_agent_files(root)  # the instruction files no longer name it
+    return lines
 
 
 def _safe_addons_dir(root: Path) -> Path:
@@ -3743,6 +3818,11 @@ def update(
     # add-ons this version no longer ships (dashboard-tester, installed then from its placeholder package):
     # take them off the list now, one plain line each (ORCH-1369).
     _current_registry()
+    gone_lines = _retire_removed(root)
+    if gone_lines and not json_output:
+        _say("\n".join(gone_lines))
+    if notes is not None:
+        notes.extend(gone_lines)
     before = _load_snapshot(root, nonce)
     done = []
     if (root / ".orch" / "harness" / "skills" / "orch").is_dir():

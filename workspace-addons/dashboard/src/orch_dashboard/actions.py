@@ -25,7 +25,7 @@ from . import people, runfiles
 from .data import forget_static, publish_connected, run_orch
 from .look import LOOK_OPS
 from .look import forget as look_forget
-from .mobile import MOBILE_OPS, MOBILE_REQUIRED_ADDONS, MOBILE_STDIN_OPS
+from .mobile import MOBILE_OPS, MOBILE_REQUIRED_ADDONS, MOBILE_STDIN_OPS, OWNER_ONLY_OPS, WEB_APP_OWNER_ONLY
 
 _run = subprocess.run  # tests patch this name, never the global subprocess.run (other threads use that)
 try:
@@ -1211,6 +1211,130 @@ def _chat_move(a):
     return ["chat", "move", mid, where], flags, []
 
 
+# ORCH-4001: the Inbox. Items and groups are put, made into a ticket, deleted (bin, 7 days) and restored.
+INBOX_REF = re.compile(r"(m_[a-z0-9]{16}|b_[a-z0-9]{6,32})")
+INBOX_ITEMS_MAX = 100
+
+
+def _inbox_items(a, groups: bool = True) -> list[str]:
+    items = a.get("items")
+    if not isinstance(items, list) or not items or len(items) > INBOX_ITEMS_MAX:
+        raise BadRequest("Pick the items.")
+    for x in items:
+        if not isinstance(x, str) or not INBOX_REF.fullmatch(x) or (not groups and x.startswith("b_")):
+            raise BadRequest("That is not an Inbox item.")
+    return list(dict.fromkeys(items))
+
+
+def _inbox_put(a):
+    _only(a, ("items", "ticket"))
+    return ["inbox", "put"], [], [*_inbox_items(a), _tid(a.get("ticket"))]
+
+
+def _inbox_new(a):
+    _only(a, ("items", "title"))
+    flags = []
+    if a.get("title") is not None:
+        flags = [f"--title={_text(a.get('title'), 'title', empty=True, limit=200)}"]
+    return ["inbox", "new"], flags, _inbox_items(a)
+
+
+def _inbox_delete(a):
+    _only(a, ("items",))
+    return ["inbox", "delete"], [], _inbox_items(a)
+
+
+def _inbox_restore(a):
+    _only(a, ("items",))
+    return ["inbox", "restore"], [], _inbox_items(a, groups=False)
+
+
+def _inbox_back(a):
+    """ORCH-4002: Undo of a put (the strip's Undo, the toast after Put on): back to waiting in the Inbox."""
+    _only(a, ("items",))
+    return ["inbox", "back"], [], _inbox_items(a)
+
+
+INBOX_SORT_SOURCES = ("phone", "computer", "mail", "webhook", "tool", "workspace")
+
+
+def _inbox_sort(a):
+    """ORCH-4002, Settings > Inbox: one row's switch and level (a row may stand for two sources: Other apps)."""
+    _only(a, ("sources", "on", "sure"))
+    src = a.get("sources")
+    if not isinstance(src, list) or not 1 <= len(src) <= len(INBOX_SORT_SOURCES):
+        raise BadRequest("Pick a source.")
+    if any(x not in INBOX_SORT_SOURCES for x in src):
+        raise BadRequest("That is not an Inbox source.")
+    if not isinstance(a.get("on"), bool):
+        raise BadRequest("Say on or off.")
+    flags = []
+    sure = a.get("sure")
+    if sure is not None:
+        if not isinstance(sure, int) or isinstance(sure, bool) or not 50 <= sure <= 100:
+            raise BadRequest("Pick a level from 50 to 100.")
+        flags = [f"--sure={sure}"]
+    return ["inbox", "sort"], flags, [*dict.fromkeys(src), "on" if a["on"] else "off"]
+
+
+def inbox_drop(root: Path, orch_bin: str | None, args, session: bool = False) -> tuple[int, str, dict | None]:
+    """Drag and drop onto the Inbox page (ORCH-4001): words and files become one group, each file through
+    `orch inbox drop --stdin` (kept as it is), the words in the first call. The person's own way in."""
+    import secrets
+
+    if not isinstance(args, dict) or set(args) - {"text", "files"}:
+        raise BadRequest("That drop could not be read. Try again.")
+    text = args.get("text")
+    text = _text(text, "text", empty=True) if text is not None else ""
+    files = attachments("ticket.attach", {"files": args["files"]}) if args.get("files") else []
+    if not text.strip() and not files:
+        raise BadRequest("Drop a file or write something.")
+    if not orch_bin:
+        raise Unavailable("The orch command is not available here.")
+    if orch_bin == SELF and not session:
+        raise NeedsPerson(SIGNIN)
+    group = "b_" + secrets.token_hex(8)
+    calls: list[tuple[list[str], bytes | None]] = []
+    if text.strip():  # the words are their own item of the group: their own call, never lost with a file
+        calls.append((["--text-stdin"], text.encode("utf-8")))  # on stdin, never in the argv (ORCH-4172 L1)
+    for name, raw in files:
+        calls.append(([f"--stdin={name}"], raw))
+    out: dict = {"batch": group, "items": [], "failed": []}
+    for flags, raw in calls:
+        r = None
+        try:
+            r = _run(
+                [
+                    *argv0(orch_bin),
+                    "inbox",
+                    "drop",
+                    *flags,
+                    f"--group={group}",
+                    "--by",
+                    actor(root),
+                    "--json",
+                ],
+                check=False,
+                cwd=root,
+                capture_output=True,
+                input=raw if raw is not None else b"",
+                timeout=60,
+                env=human_env(root, orch_bin),
+            )
+            got = json.loads(r.stdout.decode("utf-8", "replace")) if r.returncode == 0 else None
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            got = None
+        if isinstance(got, dict) and isinstance(got.get("items"), list):
+            out["items"] += got["items"]
+        else:
+            err = r.stderr.decode("utf-8", "replace") if r is not None and isinstance(r.stderr, bytes) else ""
+            why = (err.strip().splitlines() or [""])[0]
+            out["failed"].append(why.removeprefix("Refused: ")[:200] or "That file could not be dropped.")
+    if not out["items"]:
+        return 422, (out["failed"] or ["That did not work."])[0], None
+    return 200, "", out
+
+
 def _run_start(a):
     """Start a helper on the ticket: continue its last conversation, or fresh; the Start choice (ORCH-362) can
     name the tool (`--agent`, a name from `orch agents`); orch refuses a tool it does not know.
@@ -1964,6 +2088,12 @@ OPS = {
     "chat.read": _chat_read,
     "chat.make_ticket": _chat_make_ticket,
     "chat.move": _chat_move,
+    "inbox.put": _inbox_put,
+    "inbox.new": _inbox_new,
+    "inbox.delete": _inbox_delete,
+    "inbox.restore": _inbox_restore,
+    "inbox.back": _inbox_back,
+    "inbox.sort": _inbox_sort,
     "check.add": _check_add,
     "check.set": _check_set,
     "check.wont_do": _check_wont_do,
@@ -2461,8 +2591,12 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise NeedsPerson(TERMINAL_OWNER_ONLY)
     if op in LOCAL_RUN_OPS and REQUEST_PERSON.get():
         raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-3279)
+    if op in OWNER_ONLY_OPS and REQUEST_PERSON.get():
+        raise NeedsPerson(WEB_APP_OWNER_ONLY)
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
+    if op == "inbox.drop":
+        return inbox_drop(root, orch_bin, args, session)
     if op in LOGIN_INPUT_OPS:  # a pasted code or a new key: on stdin only (ORCH-46)
         return login_input(root, orch_bin, op, args, session)
     if op == "app.env.set":  # an app's password or key (ORCH-2590): the value on stdin only

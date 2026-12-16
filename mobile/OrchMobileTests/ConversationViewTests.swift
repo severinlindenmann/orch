@@ -190,6 +190,14 @@ final class ConversationViewTests: XCTestCase {
         XCTAssertTrue(ConversationRules.summaryRepeatsResult("  Page is ready\n", in: [result]))
     }
 
+    func testSummaryRepeatsTheReadyForReviewText() {
+        // ORCH-4159 (e2e r12 #10): the summary showed above the "Ready for your review" text that carries it
+        let ready = ConvItem(id: "m", at: "1", side: .them,
+                             text: "Ready for your review: Get the plant list\nManagement finished 1 task; the result file is result.md.")
+        XCTAssertTrue(ConversationRules.summaryRepeatsResult("Management finished 1 task; the result file is result.md.", in: [ready]))
+        XCTAssertFalse(ConversationRules.summaryRepeatsResult("Get", in: [ConvItem(id: "m", at: "1", side: .me, text: "Ready for your review: Get")]))
+    }
+
     func testSummaryContainedInResult() {
         let result = ConvItem(id: "r", at: "1", side: .them, text: "Page is ready. Added a preview.", label: "Result")
         XCTAssertTrue(ConversationRules.summaryRepeatsResult("Page is ready.", in: [result]))

@@ -13,29 +13,30 @@ Routes:
       set). Only over https, or on this computer's own address (Login 2's rule). Each client address has its own
       budget of starts (orch.signin_relay ADDR_STARTS, ORCH-3684): over it, 429 with Retry-After, and the relay
       is not asked.
-  GET /signin/relay/back?code=&state=: needs the flow cookie (cleared here). Signs in, sets the session cookie
-      like the password door (HttpOnly, SameSite=Strict, Secure over https, 30 days) plus a one-time code for the
-      page's script (a short cookie, never the page key itself: ORCH-3724), and goes to `/`: always `/`, never an
-      address from the request. A problem: a small page with one line and "Try again".
-  POST /signin/relay/key {code, verifier} -> {secret}: session.js trades the one-time code for the page key, in
-      the answer body. The code works once, for 120 s, only with the session cookie it was made for and only with
-      the verifier whose sha256 the start carried. Browsers send a host's cookies to every port of that host, so
-      another local server can get both cookies (and send any Origin from outside a browser); the verifier lives
-      in localStorage, per origin, so only this dashboard's own page has it (PKCE's idea). The key itself is never
-      in a cookie (pagesession).
+  GET /signin/relay/back?code=&state=: the browser comes back from the relay. Sets no cookie, asks nothing: a
+      small page whose one script (relay-back.js, pinned by its sha256 in the page's CSP) takes code and state out
+      of the address and POSTs them to /finish with the verifier login.js kept in this tab's sessionStorage.
+  POST /signin/relay/finish {query, verifier} -> {secret}: needs the flow cookie (cleared here) and the verifier
+      whose sha256 the start carried, BEFORE the relay is asked (ORCH-3867). Browsers send a host's cookies to every
+      port of it, and a program sends any Origin, so another server on this host can plant its own flow and read
+      every cookie; only the verifier (per origin, port included) is this page's alone (PKCE's idea). Then the
+      relay exchange (orch.signin_relay.finish, all its checks), then the session: the session cookie like the
+      password door (HttpOnly, SameSite=Strict, Secure over https) and the page key in the same answer's body, so
+      no session exists before every check passed and none is left without its key. The key is never in a
+      cookie (pagesession). A refusal answers its one line; the page shows it with "Try again". The page then
+      goes to `/`: always `/`, never an address from the request.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import html
 import ipaddress
 import re
-import secrets
 import threading
 import time
-from http.cookies import SimpleCookie
 from urllib.parse import parse_qs
 
 from . import pwlogin, tokenlogin
@@ -46,29 +47,23 @@ UNKNOWN = (
 )
 BACK = "/signin/relay/back"
 FLOW_COOKIE = "orch_relay_flow"
-KEY = "/signin/relay/key"
+FINISH = "/signin/relay/finish"
 CHECK = re.compile(r"[0-9a-f]{64}")  # sha256 hex of the page's verifier
 OLD_PAGE = "This page is out of date. Reload it and try again."
-CODE_COOKIE = "orch_relay_code"  # a one-time code session.js reads and trades for the page key (not HttpOnly)
-CODE_LIFE = 120  # seconds a code (and its cookie) lives
-CODES_MAX = 256  # codes kept at once; the oldest leave first
 CHECKS_MAX = (
     4096  # flow checks kept at once (a start needs no sign-in, so many starts must not push real ones out)
 )
-NO_KEY = "This sign-in did not finish. Sign in again."
+NOT_HERE = "This sign-in was not started in this tab. Start again here."
 
-# sha256(code) -> (sha256(session cookie), sha256(verifier), page key, expires). In memory: a restart between the way back and the
-# first page load ends the hand-over, and the person signs in again (the cookie alone never acts).
-_codes: dict[str, tuple[str, str, str, float]] = {}
-_codes_lock = threading.Lock()
-# sha256(flow binding) -> (check, expires): the start's check, until the way back of that flow takes it.
+# sha256(flow binding) -> (check, expires): the start's check, until the finish of that flow takes it.
 _checks: dict[str, tuple[str, float]] = {}
+_checks_lock = threading.Lock()
 
 
-def _keep(store: dict, key: str, value: tuple, expires: float, most: int = CODES_MAX) -> None:
+def _keep(store: dict, key: str, value: tuple, expires: float, most: int) -> None:
     """Keep `value` under `key` until `expires`; ended ones leave, and the oldest past `most`."""
     now = time.time()
-    with _codes_lock:
+    with _checks_lock:
         for k in [k for k, v in store.items() if v[-1] <= now]:
             del store[k]
         while len(store) >= most:
@@ -80,28 +75,40 @@ def _sha(v: str) -> str:
     return hashlib.sha256(v.encode()).hexdigest()
 
 
-def _hand_over(cookie: str, check: str, page: str) -> str:
-    """A new one-time code that trades for `page` together with the session `cookie` and the verifier of `check`."""
-    code = secrets.token_urlsafe(32)
-    _keep(_codes, _sha(code), (_sha(cookie), check, page), time.time() + CODE_LIFE)
-    return code
-
-
-def _check_of(binding: str) -> str | None:
-    """The start's check for this flow, once."""
-    with _codes_lock:
-        rec = _checks.pop(_sha(binding), None)
-    return rec[0] if rec and rec[1] > time.time() else None
-
-
-def _take(code: str, cookie: str, verifier: str) -> str | None:
-    """The page key for this code, session cookie and verifier, once; the code is spent by any try."""
-    with _codes_lock:
-        rec = _codes.pop(_sha(code), None)
-    if rec is None or rec[3] <= time.time():
+def _verifier_fits(binding: str, verifier) -> bool | None:
+    """Whether `verifier` is the one whose sha256 the start of this flow carried. None: no kept check (the flow
+    ended, or the dashboard restarted during the sign-in). A wrong verifier does not spend the check: the real
+    page of this flow can still finish it (a program that read the flow cookie cannot end someone's sign-in)."""
+    with _checks_lock:
+        rec = _checks.get(_sha(binding))
+    if rec is None or rec[1] <= time.time():
         return None
-    ok = hmac.compare_digest(rec[0], _sha(cookie)) & hmac.compare_digest(rec[1], _sha(verifier))
-    return rec[2] if ok else None
+    if not isinstance(verifier, str) or not verifier or len(verifier) > 200:
+        return False
+    return hmac.compare_digest(rec[0], _sha(verifier))
+
+
+def _flow_name(check: str) -> str:
+    """Each flow's own cookie name, from the page's check: two tabs starting a sign-in at once never overwrite each other's,
+    and the finish reads exactly the cookie of this tab's verifier (ORCH-3867). The check is a sha256 of the
+    verifier, so the name tells nothing that would finish the flow."""
+    return f"{FLOW_COOKIE}_{check[:16]}"
+
+
+def _cookie_values(h, name: str) -> list[str]:
+    """Every value the browser sent under `name` (another port of this host can set one with the same name and a
+    longer path, which the browser sends first). Split by hand: one broken cookie never hides the others."""
+    got = []
+    for part in (h.headers.get("Cookie") or "").split(";"):
+        k, sep, v = part.strip().partition("=")
+        if sep and k == name and v.strip():
+            got.append(v.strip())
+    return got
+
+
+def _spend_check(binding: str) -> None:
+    with _checks_lock:
+        _checks.pop(_sha(binding), None)
 
 
 def _mods():
@@ -177,85 +184,66 @@ def start_post(h):
         return pwlogin._text(h, 503 if isinstance(e, sr.Unreachable) else 403, str(e))
     _keep(_checks, _sha(binding), (check,), time.time() + sr.FLOW_LIFE, CHECKS_MAX)
     secure = "; Secure" if _origin(h).startswith("https://") else ""
-    cookie = (
-        f"{FLOW_COOKIE}={binding}; HttpOnly; SameSite=Lax; Path=/signin/relay; Max-Age={sr.FLOW_LIFE}{secure}"
-    )
+    cookie = f"{_flow_name(check)}={binding}; HttpOnly; SameSite=Lax; Path=/signin/relay; Max-Age={sr.FLOW_LIFE}{secure}"
     return pwlogin._json(h, 200, {"url": url}, {"Set-Cookie": cookie})
 
 
-def _problem(h, line: str, clear: list[str]):
-    body = (
+_BACK_SCRIPT: tuple[bytes, str] | None = None
+
+
+def _back_script() -> tuple[bytes, str]:
+    """relay-back.js and the CSP that lets only it run (its sha256)."""
+    global _BACK_SCRIPT
+    if _BACK_SCRIPT is None:
+        from .server import web_file
+
+        js = web_file("relay-back.js")
+        pin = base64.b64encode(hashlib.sha256(js).digest()).decode()
+        csp = (
+            f"default-src 'none'; script-src 'sha256-{pin}'; style-src 'self'; img-src 'self'; "
+            "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        )
+        _BACK_SCRIPT = (js, csp)
+    return _BACK_SCRIPT
+
+
+def _door_page(line: str, script: bytes | None = None, problem: bool = False) -> bytes:
+    """The small door card of the way back: one line, and "Try again" for a problem."""
+    words = html.escape(line)
+    if problem:
+        body = f'<p class="door-error" role="alert">{words}</p><a class="btn primary" href="/">Try again</a>'
+    else:
+        body = f'<p class="door-text" id="relay-line" role="status">{words}</p>'
+    page = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · orch</title>'
         '<link rel="stylesheet" href="/kit/tokens.css"><link rel="stylesheet" href="/kit/components.css">'
         '<link rel="stylesheet" href="/kit/widgets.css"></head><body>'
         '<div class="door" role="main"><div class="door-inner"><img class="door-mark" src="/logo.svg" alt="">'
-        '<h1 class="door-title">Sign in</h1><div class="door-card">'
-        f'<p class="door-error" role="alert">{html.escape(line)}</p>'
-        '<a class="btn primary" href="/">Try again</a></div></div></div></body></html>'
-    )
-    return h._send(
-        403,
-        body.encode(),
-        "text/html; charset=utf-8",
-        {"Set-Cookie": clear, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
-    )
+        f'<h1 class="door-title">Sign in</h1><div class="door-card" id="relay-card">{body}</div></div></div>'
+    ).encode()
+    if script is not None:
+        page += b"<script>" + script + b"</script>"
+    return page + b"</body></html>"
 
 
 def back_get(h, query: str):
-    """GET /signin/relay/back?code=&state=: the browser comes back from the relay."""
-    sr, dl = _mods()
-    clear = [f"{FLOW_COOKIE}=; HttpOnly; SameSite=Lax; Path=/signin/relay; Max-Age=0"]
+    """GET /signin/relay/back?code=&state=: the browser comes back from the relay. No cookie, no relay call:
+    the page's script finishes the sign-in by a same-origin POST (FINISH)."""
+    sr, _ = _mods()
+    head = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
     if sr is None:
-        return _problem(h, "Sign-in through the relay is not available in this install.", clear)
-    q = parse_qs(query, keep_blank_values=True)
-    code, state = (q.get("code") or [None])[0], (q.get("state") or [None])[0]
-    try:
-        c = SimpleCookie(h.headers.get("Cookie") or "").get(FLOW_COOKIE)
-    except Exception:  # noqa: BLE001 - a broken cookie header is no cookie
-        c = None
-    binding = c.value if c is not None else ""
-    if not binding:
-        return _problem(h, sr.BAD_BROWSER, clear)
-    if len(q) > 3 or "error" in q:  # the person stopped at the relay, or something else came back
-        return _problem(h, sr.ENDED, clear)
-    try:
-        person = sr.finish(h.root, code, state, binding, host=h.headers.get("Host") or "")
-    except sr.Refused as e:
-        return _problem(h, str(e), clear)
-    check = _check_of(binding)  # after finish: only a real flow of this browser spends it
-    if check is None:  # the dashboard restarted during the sign-in, or the flow ended
-        return _problem(h, sr.ENDED, clear)
-    https = person["origin"].startswith("https://")
-    if not https and (
-        not sr._loopback(person["origin"]) or h._remote()
-    ):  # Login 2's rule: off this computer only over https
-        return _problem(h, "Sign-in only works over https. Open the https address of this dashboard.", clear)
-    s = dl.open_relay_session(h.root, person, tokenlogin.device(h))
-    if not s:
-        return _problem(h, "The sign-in could not be saved. Try again.", clear)
-    secure = "; Secure" if https else ""
-    max_age = dl.CAP_DAYS * 86400  # the hard cap; the record ends it sooner without use (ORCH-3714)
-    cookies = [
-        *(x + secure for x in clear),
-        f"{dl.cookie_name(h.root)}={s['cookie']}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}",
-        f"{CODE_COOKIE}={_hand_over(s['cookie'], check, s['page'])}; SameSite=Strict; Path=/; Max-Age={CODE_LIFE}{secure}",
-    ]
+        page = _door_page("Sign-in through the relay is not available in this install.", problem=True)
+        return h._send(404, page, "text/html; charset=utf-8", head)
+    js, csp = _back_script()
     return h._send(
-        303,
-        b"",
-        "text/plain",
-        {
-            "Location": "/",
-            "Set-Cookie": cookies,
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-        },
+        200, _door_page("Opening your workspace...", js), "text/html; charset=utf-8", head, csp=csp
     )
 
 
-def key_post(h):
-    """POST /signin/relay/key {code}: the page key for the one-time code of the way back (session.js)."""
+def finish_post(h):
+    """POST /signin/relay/finish {query, verifier}: the way back's address and this tab's verifier. Answers the
+    page key and sets the session cookie, or one line why not."""
     sr, dl = _mods()
     if sr is None:
         return pwlogin._text(h, 404, "Sign-in through the relay is not available in this install.")
@@ -264,19 +252,60 @@ def key_post(h):
         return pwlogin._text(h, 403, why)
     if getattr(h, "_frame", None):
         return pwlogin._text(h, 403, "This request was refused.")
-    body = tokenlogin._read_json(h, limit=500)
-    code = body.get("code") if body else None
-    verifier = body.get("verifier") if body else None
+    body = tokenlogin._read_json(h, limit=4000)
+    query = body.get("query") if body else None
+    if not isinstance(query, str) or len(query) > 3000:
+        return pwlogin._text(h, 400, OLD_PAGE)
+    q = parse_qs(query.lstrip("?"), keep_blank_values=True)
+    code, state = (q.get("code") or [None])[0], (q.get("state") or [None])[0]
+    verifier = body.get("verifier")
+    if not isinstance(verifier, str) or not verifier or len(verifier) > 200:
+        return pwlogin._text(h, 403, NOT_HERE)
+    secure = "; Secure" if _origin(h).startswith("https://") else ""
+    name = _flow_name(_sha(verifier))
+    clear = f"{name}=; HttpOnly; SameSite=Lax; Path=/signin/relay; Max-Age=0{secure}"
+    flows = _cookie_values(h, name)
+    if not flows:  # no flow of this tab's verifier in this browser: another browser, or not this page at all
+        return pwlogin._text(h, 403, sr.BAD_BROWSER)
+    seen = [(b, _verifier_fits(b, verifier)) for b in flows]
+    binding = next((b for b, fits in seen if fits), None)
+    if binding is None:
+        if all(
+            fits is None for _, fits in seen
+        ):  # the dashboard restarted during the sign-in, or the flow ended
+            return pwlogin._text(h, 403, sr.ENDED, {"Set-Cookie": clear})
+        return pwlogin._text(h, 403, NOT_HERE)  # the relay is not asked, the flow stays
+    if len(q) > 3 or "error" in q:  # the person stopped at the relay, or something else came back
+        _spend_check(binding)
+        return pwlogin._text(h, 403, sr.ENDED, {"Set-Cookie": clear})
     try:
-        c = SimpleCookie(h.headers.get("Cookie") or "").get(dl.cookie_name(h.root))
-    except Exception:  # noqa: BLE001 - a broken cookie header is no cookie
-        c = None
-    if not all(isinstance(x, str) and x for x in (code, verifier)) or c is None or not c.value:
-        return pwlogin._text(h, 403, NO_KEY)
-    page = _take(code, c.value, verifier)
-    if page is None:
-        return pwlogin._text(h, 403, NO_KEY)
-    return pwlogin._json(h, 200, {"secret": page}, {"Referrer-Policy": "no-referrer"})
+        person = sr.finish(h.root, code, state, binding, host=h.headers.get("Host") or "")
+    except sr.Refused as e:
+        _spend_check(binding)
+        return pwlogin._text(h, 503 if isinstance(e, sr.Unreachable) else 403, str(e), {"Set-Cookie": clear})
+    _spend_check(binding)
+    https = person["origin"].startswith("https://")
+    if not https and (
+        not sr._loopback(person["origin"]) or h._remote()
+    ):  # Login 2's rule: off this computer only over https
+        return pwlogin._text(
+            h,
+            403,
+            "Sign-in only works over https. Open the https address of this dashboard.",
+            {"Set-Cookie": clear},
+        )
+    s = dl.open_relay_session(h.root, person, tokenlogin.device(h))
+    if not s:
+        return pwlogin._text(h, 403, "The sign-in could not be saved. Try again.", {"Set-Cookie": clear})
+    secure = "; Secure" if https else ""
+    max_age = dl.CAP_DAYS * 86400  # the hard cap; the record ends it sooner without use (ORCH-3714)
+    cookies = [
+        clear,
+        f"{dl.cookie_name(h.root)}={s['cookie']}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}",
+    ]
+    return pwlogin._json(
+        h, 200, {"secret": s["page"]}, {"Set-Cookie": cookies, "Referrer-Policy": "no-referrer"}
+    )
 
 
 def name_of(tok: dict | None) -> str | None:

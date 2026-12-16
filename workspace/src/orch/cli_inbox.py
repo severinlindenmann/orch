@@ -1,0 +1,162 @@
+"""`orch inbox list|drop|put|new|delete|restore`: the Inbox (ORCH-4001).
+
+Drops wait in the Inbox until a person puts them on a ticket; nothing reads them before. Contract:
+contracts/local-files.md "Inbox".
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from orch import history, inbox_drop, nextstep, tickets
+from orch.errors import Refused
+
+
+def add_parsers(sub, common) -> None:
+    s = sub.add_parser("inbox", help="drops that wait until they are on a ticket").add_subparsers(
+        dest="sub", required=True
+    )
+    x = s.add_parser("list", parents=[common], help="what waits in the Inbox, grouped by drop")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--put", action="store_true", help="what was put on tickets")
+    g.add_argument("--bin", action="store_true", help="what was deleted (gone after 7 days)")
+    g.add_argument("--all", action="store_true", help="waiting, put and in the bin")
+    x = s.add_parser("drop", parents=[common], help="drop files and words into the Inbox")
+    x.add_argument("files", nargs="*", help="files to drop (kept as they are, with their metadata)")
+    x.add_argument("--text", default="", help="words that go with the files (or alone)")
+    x.add_argument("--stdin", metavar="NAME", help="read one file's bytes from stdin, under this name")
+    x.add_argument(
+        "--text-stdin", action="store_true", help="read the words from stdin (they stay off the command line)"
+    )
+    x.add_argument("--ticket", help="the ticket it belongs to (from outside: a proposal only)")
+    x.add_argument(
+        "--from",
+        dest="sender",
+        default="",
+        help="the name of the outside tool it comes from: never starts work, leaves after 14 days untouched",
+    )
+    x.add_argument(
+        "--source",
+        default="",
+        choices=["", *inbox_drop.OUTSIDE],
+        help="with --from: the kind of outside way in (default tool)",
+    )
+    x.add_argument("--group", default=None, metavar="b_...", help="add to this group (one drop in parts)")
+    x = s.add_parser("put", parents=[common], help="put items on a ticket as one note with all their files")
+    x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...), then the ticket last")
+    x = s.add_parser("new", parents=[common], help="make one new ticket from items (a person only)")
+    x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
+    x.add_argument(
+        "--title", default="", help="the new ticket's title (default: the words of the first item)"
+    )
+    x = s.add_parser("delete", parents=[common], help="move items to the bin (gone after 7 days)")
+    x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
+    x = s.add_parser("restore", parents=[common], help="take items out of the bin again (Undo of delete)")
+    x.add_argument("items", nargs="+", help="item ids (m_...)")
+    x = s.add_parser("back", parents=[common], help="take put items back into the Inbox (Undo of a put)")
+    x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
+    x = s.add_parser(
+        "sort", parents=[common], help="put on the proposed ticket by itself, per source (a person only)"
+    )
+    x.add_argument(
+        "words",
+        nargs="+",
+        metavar="SOURCE|on|off",
+        help="one or more sources as Settings > Inbox names them, then on or off",
+    )
+    x.add_argument("--sure", type=int, default=None, help="how sure orch must be, 50 to 100 (default 80)")
+
+
+def _out(args, data, text: str) -> None:
+    if args.json:
+        data = history.shown_json(history.args_root(args), data)
+    nextstep.remember(args, data)
+    print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else text)
+
+
+def _read(path: str) -> tuple[str, bytes]:
+    p = Path(path)
+    if not p.is_file():
+        raise Refused(f"No file {path}.")
+    if p.stat().st_size > inbox_drop.FILE_MAX:
+        raise Refused(f"{p.name} is over 25 MB. Choose a smaller file.")
+    return p.name, p.read_bytes()
+
+
+def dispatch(args, root: Path) -> bool:
+    if args.cmd != "inbox":
+        return False
+    who = tickets.acting_by(args)
+    if args.sub == "list":
+        view = "put" if args.put else "bin" if args.bin else "all" if args.all else "waiting"
+        d = inbox_drop.listing(root, view)
+        _out(args, d, inbox_drop.text_list(d))
+    elif args.sub == "drop":
+        files = [_read(f) for f in args.files]
+        text = args.text
+        if args.text_stdin:  # ORCH-4172 L1: words that may hold a secret never sit in the process list
+            if args.stdin or text:
+                raise Refused("--text-stdin goes alone: not with --stdin or --text.")
+            raw = sys.stdin.buffer.read(inbox_drop.FILE_MAX + 1)
+            if len(raw) > inbox_drop.FILE_MAX:
+                raise Refused("The words are over 25 MB. Make them shorter.")
+            text = raw.decode("utf-8", "replace")
+        if args.stdin:
+            raw = sys.stdin.buffer.read(inbox_drop.FILE_MAX + 1)
+            if len(raw) > inbox_drop.FILE_MAX:
+                raise Refused(f"{args.stdin} is over 25 MB. Choose a smaller file.")
+            files.append((args.stdin, raw))
+        if args.source and not args.sender:
+            raise Refused("--source goes with --from <name>.")
+        source = (args.source or "tool") if args.sender else "computer"
+        ticket = tickets.resolve_cli(root, args.ticket, json_output=args.json) if args.ticket else None
+        r = inbox_drop.drop(
+            root,
+            files,
+            text=text,
+            source=source,
+            frm=args.sender,
+            batch=args.group,
+            ticket=ticket,
+            by=who,
+        )
+        _out(args, r, inbox_drop.text_drop(r))
+    elif args.sub == "put":
+        if len(args.items) < 2:
+            raise Refused("Name the items and then the ticket: orch inbox put <item> ... <ticket>")
+        *items, ref = args.items
+        tid = tickets.resolve_cli(root, ref, json_output=args.json)
+        how = "person" if who.startswith("human:") else "agent"
+        r = inbox_drop.put(root, items, tid, how=how, by=who)
+        _out(args, r, inbox_drop.text_put(r))
+    elif args.sub == "new":
+        r = inbox_drop.new(root, args.items, title=args.title, by=who)
+        _out(args, r, inbox_drop.text_put(r))
+    elif args.sub == "delete":
+        r = inbox_drop.delete(root, args.items, by=who)
+        n = len(r["deleted"])
+        _out(
+            args,
+            r,
+            f"Moved {n} item{'s' if n != 1 else ''} to the bin (gone after {inbox_drop.BIN_DAYS} days). "
+            f"Undo: orch inbox restore {' '.join(r['deleted'])}",
+        )
+    elif args.sub == "restore":
+        r = inbox_drop.restore(root, args.items, by=who)
+        n = len(r["restored"])
+        _out(args, r, f"{n} item{'s' if n != 1 else ''} back in the Inbox.")
+    elif args.sub == "back":
+        r = inbox_drop.back_to_inbox(root, args.items, by=who)
+        n = len(r["back"])
+        _out(args, r, f"{n} item{'s' if n != 1 else ''} back in the Inbox, waiting.")
+    elif args.sub == "sort":
+        *sources, word = args.words
+        if word not in ("on", "off") or not sources:
+            raise Refused("Name the sources, then on or off: orch inbox sort workspace on --sure 80")
+        r = inbox_drop.set_sort(root, sources, word == "on", args.sure, by=who)
+        state = "on" if r["on"] else "off"
+        names = ", ".join(r["sources"])
+        _out(args, r, f"Put by itself for {names}: {state}, when at least {r['sure']}% sure.")
+    return True

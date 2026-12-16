@@ -524,6 +524,7 @@ ADVANCED_TOP = {
     "skill",  # ORCH-532: for helpers and scripts
     "tools",  # ORCH-589: --help-all only (updates are a person's choice in Settings)
     "run",  # ORCH-1877: --help-all only
+    "inbox",  # ORCH-4001: --help-all only (people use the Inbox page)
     "agents",
     "config",
 }
@@ -1354,6 +1355,7 @@ _PARSERS = (
     *("cli_clients", "cli_run", "cli_needs", "cli_review", "cli_conn", "cli_job", "cli_record", "cli_secret"),
     *("cli_screen", "cli_shot", "cli_config", "cli_github", "cli_look", "cli_chat", "cli_manager"),
     "cli_session",
+    "cli_inbox",
 )
 _OWNER = {
     **dict.fromkeys(("init", "work-check", "tokens", "changes", "triage", "update"), "_leading_parsers"),
@@ -1386,6 +1388,7 @@ _OWNER = {
     "github": "cli_github",
     "look": "cli_look",
     "chat": "cli_chat",
+    "inbox": "cli_inbox",
     "manager": "cli_manager",
     "session": "cli_session",
 }
@@ -1583,6 +1586,9 @@ def run(args: argparse.Namespace) -> None:
             elif names := init_mod.recommended_names(root):
                 more.append(init_mod.optional_line(names))
                 text.append(more[-1])
+            if note := init_mod.signin_note(root):  # ORCH-4159: the picked helper is not signed in yet
+                more.append(note)
+                text.append(note)
         except (EOFError, KeyboardInterrupt):  # Ctrl-D / Ctrl-C at a question: no traceback
             raise init_mod.stopped(
                 "Stopped. orch is set up in this folder; the rest was skipped. Run orch init again to finish."

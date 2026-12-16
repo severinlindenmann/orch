@@ -33,13 +33,25 @@ def gen(proj, monkeypatch, subprocess_home, child_trust):
     return _set
 
 
+def _wrappers(tid):
+    """The detached `orch run _wrap ... --ticket <tid>` processes still alive (ps, POSIX only)."""
+    import subprocess
+
+    out = subprocess.run(["ps", "-ax", "-o", "pid=,command="], capture_output=True, text=True).stdout
+    return [ln for ln in out.splitlines() if " run _wrap " in ln and f" --ticket {tid} " in ln]
+
+
 def _wait(proj, tid, gone=True, timeout=25):
+    """gone: the claim has ended AND the wrapper process has exited. The wrapper releases the claim and then
+    still finishes (its output, its session): a test that ended at the claim left it running past the
+    session's end, and the leftover-program check failed CI light (ORCH-4130)."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        if (runs.read(proj, tid) is None) == gone:
+        if (runs.read(proj, tid) is None) == gone and not (gone and _wrappers(tid)):
             return
         time.sleep(0.05)
-    raise AssertionError(f"claim on {tid} did not {'end' if gone else 'appear'}: {runs.read(proj, tid)}")
+    what, left = ("end", _wrappers(tid)) if gone else ("appear", [])
+    raise AssertionError(f"claim on {tid} did not {what}: {runs.read(proj, tid)} {left}")
 
 
 def _lines(log, kind):
@@ -312,7 +324,7 @@ def test_a_failed_step_says_why_in_the_ticket_history(proj, run, tmp_path, monke
     assert run("run", "start", tid, "--mode", "oneshot")[0] == 0
     _wait(proj, tid)
     last = tickets.load(proj, tid)["history"][-1]
-    assert last["text"] == "The agent stopped with an error: Not logged in · Please run /login"
+    assert last["text"] == "The helper stopped with an error: Not logged in · Please run /login"
     assert last["by"] == "agent:claude"
     assert tickets.load(proj, tid)["status"] == "waiting"  # never left Working
 
@@ -501,6 +513,47 @@ def test_other_tools_get_no_claude_settings(proj, run, monkeypatch):
     monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
     assert runs.wrap(proj, rec["run"], tid, "codex", ["codex"]) == 0
     assert seen and all(ACCOUNT_SWITCH not in e for e in seen)
+
+
+REMOVAL_SWITCH = "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS"
+
+
+@pytest.mark.parametrize("mode", ["full", "auto"])
+def test_only_bypass_mode_switches_off_claudes_removal_question(proj, run, monkeypatch, mode):
+    """ORCH-4209: a Claude helper in Bypass permissions (full) gets the switch, other modes do not."""
+    from orch import config
+
+    monkeypatch.delenv(REMOVAL_SWITCH, raising=False)
+    config.set_permissions(proj, mode)
+    tid = _ticket_with_check(proj, run)
+    rec = runs.claim(proj, tid, "x", "claude")
+    seen: list[dict] = []
+    monkeypatch.setattr(runs, "_on_term", lambda *a: None)
+    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
+    assert runs.wrap(proj, rec["run"], tid, "claude", ["claude"]) == 0
+    assert seen and all((e.get(REMOVAL_SWITCH) == "1") is (mode == "full") for e in seen)
+    assert REMOVAL_SWITCH not in os.environ
+
+
+def test_the_removal_switch_follows_each_turns_planned_mode(proj, run, monkeypatch):
+    """ORCH-4209: the switch is never inherited from orch's own environment, and a turn planned in another
+    mode (the person lowered it during the run) drops it again."""
+    from orch import config
+
+    monkeypatch.setenv(REMOVAL_SWITCH, "1")  # orch itself was started with it: the helper must not inherit it
+    config.set_permissions(proj, "auto")
+    tid = _ticket_with_check(proj, run)
+    base = {"PATH": "/bin", REMOVAL_SWITCH: "1"}
+    assert REMOVAL_SWITCH not in runs._permission_env(proj, tid, "claude", base)
+    assert runs._permission_env(proj, tid, "claude", base, "full")[REMOVAL_SWITCH] == "1"
+    assert REMOVAL_SWITCH not in runs._permission_env(proj, tid, "claude", base, "auto")
+    assert runs._permission_env(proj, tid, "claude", base, "auto")["PATH"] == "/bin"
+    rec = runs.claim(proj, tid, "x", "claude")
+    seen: list[dict] = []
+    monkeypatch.setattr(runs, "_on_term", lambda *a: None)
+    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
+    assert runs.wrap(proj, rec["run"], tid, "claude", ["claude"]) == 0
+    assert seen and all(REMOVAL_SWITCH not in e for e in seen)
 
 
 @pytest.mark.parametrize("where", ["plan", "record_session", "release"])

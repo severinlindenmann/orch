@@ -68,6 +68,13 @@ pub struct Config {
     pub s3: Option<crate::s3::S3Config>,
     /// A refused ORCH_PUBLISH_S3_* setting: `validate` stops the start with it (fail closed).
     pub s3_error: Option<String>,
+    /// The origin the safe preview frame of HTML pages runs on (ORCH_PUBLISH_FRAME_URL, ORCH-4147), e.g.
+    /// `https://view.example.net`: another host name than the public URL, so the frame may have an origin of its own
+    /// (embedded YouTube and Vimeo players need one) and still cannot reach the file page or its key. None: the
+    /// frame stays on the public URL with an opaque origin (embedded video players stay blank).
+    pub frame_url: Option<String>,
+    /// A refused ORCH_PUBLISH_FRAME_URL: `validate` stops the start with it (fail closed).
+    pub frame_error: Option<String>,
 }
 
 /// One app served on its own host name: its own origin, so it runs without the shared-origin sandbox.
@@ -230,6 +237,8 @@ impl Config {
             update_note: crate::update::NOTE_FILE.into(),
             s3: None,
             s3_error: None,
+            frame_url: None,
+            frame_error: None,
         }
     }
 
@@ -310,6 +319,10 @@ impl Config {
             Ok(r) => c.domain_reserved = r,
             Err(e) => c.domain_error = Some(e),
         }
+        match parse_frame_url(&var("FRAME_URL").unwrap_or_default(), &c.public_url) {
+            Ok(u) => c.frame_url = u,
+            Err(e) => c.frame_error = Some(e),
+        }
         match crate::s3::from_env(var) {
             Ok(s) => c.s3 = s,
             Err(e) => c.s3_error = Some(e),
@@ -335,6 +348,19 @@ impl Config {
         }
         if let Some(e) = &self.s3_error {
             return Err(e.clone());
+        }
+        if let Some(e) = &self.frame_error {
+            return Err(e.clone());
+        }
+        if let Some(f) = self.frame_host() {
+            let taken = self.app_hosts.iter().any(|a| a.host == f)
+                || self
+                    .private_url
+                    .as_deref()
+                    .is_some_and(|u| url_host(u) == f);
+            if taken {
+                return Err(format!("ORCH_PUBLISH_FRAME_URL: '{f}' is already an app host name or the private address; give the preview frame a name of its own."));
+            }
         }
         if self.private_listen.is_some() != self.private_url.is_some() {
             return Err("ORCH_PUBLISH_PRIVATE_LISTEN and ORCH_PUBLISH_PRIVATE_URL must be set together or not at all.".into());
@@ -365,6 +391,46 @@ impl Config {
         let (h, _) = split_authority(host_header, 443);
         let h = h.trim_end_matches('.');
         self.app_hosts.iter().find(|a| a.host == h)
+    }
+    /// Host name of the preview frame's own address, when there is one (ORCH-4147).
+    pub fn frame_host(&self) -> Option<String> {
+        self.frame_url.as_deref().map(url_host)
+    }
+    /// True when a request's Host header names the preview frame's own address (port and trailing dot ignored).
+    pub fn is_frame_host(&self, host_header: &str) -> bool {
+        let Some(f) = self.frame_host() else {
+            return false;
+        };
+        let (h, _) = split_authority(host_header, 443);
+        h.trim_end_matches('.') == f
+    }
+    /// True when a Host header names something below the frame address (`x.view.example.com`): such a name
+    /// answers nothing, so nothing of publish answers next to the frame (ORCH-4147).
+    pub fn is_near_frame_host(&self, host_header: &str) -> bool {
+        let Some(f) = self.frame_host() else {
+            return false;
+        };
+        let (h, _) = split_authority(host_header, 443);
+        h.trim_end_matches('.').ends_with(&format!(".{f}"))
+    }
+    /// True when the frame address shares its domain with another name this server answers on: the public
+    /// address, the private address or an app host name (ORCH-4147). Then the frame never clears the domain's
+    /// cookies, which those names' visitors still need.
+    pub fn frame_shares_domain(&self) -> bool {
+        let Some(f) = self.frame_host() else {
+            return false;
+        };
+        let site = site_of(&f);
+        site == site_of(&self.public_host())
+            || self.app_hosts.iter().any(|a| site_of(&a.host) == site)
+            || self
+                .private_url
+                .as_deref()
+                .is_some_and(|u| site_of(&url_host(u)) == site)
+    }
+    /// Origin of the public URL (`https://publish.example.com`, no path, no default port).
+    pub fn public_origin(&self) -> String {
+        origin_of(&self.public_url)
     }
     /// Host name of the public URL (lower case, no port).
     pub fn public_host(&self) -> String {
@@ -440,6 +506,76 @@ pub fn url_host(url: &str) -> String {
         .next()
         .map(|a| split_authority(a, 443).0)
         .unwrap_or_default()
+}
+
+/// `scheme://host[:port]` of a URL, lower case, without a path and without the scheme's default port.
+pub fn origin_of(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("https", url));
+    let scheme = scheme.to_ascii_lowercase();
+    let dflt = if scheme == "http" { 80 } else { 443 };
+    let (h, p) = split_authority(rest.split('/').next().unwrap_or(""), dflt);
+    if p == dflt {
+        format!("{scheme}://{h}")
+    } else {
+        format!("{scheme}://{h}:{p}")
+    }
+}
+
+/// The site of a host name as a browser groups it, simplified to its last two labels (`a.b.example.com` ->
+/// `example.com`). Under a two-part public suffix (`x.co.uk`) this is too wide: it then says "same site" more often.
+pub fn site_of(host: &str) -> String {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    let labels: Vec<&str> = h.split('.').collect();
+    if labels.len() <= 2 {
+        return h;
+    }
+    labels[labels.len() - 2..].join(".")
+}
+
+/// `ORCH_PUBLISH_FRAME_URL` (ORCH-4147): the preview frame's own address, as its origin. Empty: none. It must be
+/// a bare https address (http only when the public URL is http too, for a test server) with another host name
+/// than the public URL. Another domain is safer; a sub-domain of the same domain works too (owner, 15 Dec: no new
+/// domain): the frame then shares the browser process and same-site cookies with that domain, but it still cannot
+/// read the file page, its key or its storage (another origin).
+pub fn parse_frame_url(spec: &str, public_url: &str) -> Result<Option<String>, String> {
+    let u = spec.trim();
+    if u.is_empty() {
+        return Ok(None);
+    }
+    let bad = |why: &str| {
+        Err(format!(
+            "ORCH_PUBLISH_FRAME_URL '{u}' {why} (form: https://view.example.net, a host name other than the public address)."
+        ))
+    };
+    let Some((scheme, rest)) = u.split_once("://") else {
+        return bad("is not an address");
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    let public_http = public_url.to_ascii_lowercase().starts_with("http://");
+    if scheme != "https" && !(scheme == "http" && public_http) {
+        return bad("must start with https://");
+    }
+    let (auth, path) = rest.split_once('/').unwrap_or((rest, ""));
+    if !path.is_empty() || auth.contains(['@', '?', '#']) || auth.is_empty() {
+        return bad("must be only a scheme and a host name, without a path");
+    }
+    let (host, _) = split_authority(auth, 443);
+    let host = host.trim_end_matches('.').to_string();
+    let name_ok = host.contains('.')
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+        && host
+            .rsplit('.')
+            .next()
+            .is_some_and(|l| l.bytes().any(|b| b.is_ascii_alphabetic()));
+    if !name_ok {
+        return bad("needs a host name (letters, digits, dots and hyphens; not an IP address)");
+    }
+    if host == url_host(public_url) {
+        return bad("is the public address itself; the frame needs a host name of its own");
+    }
+    Ok(Some(origin_of(&format!("{scheme}://{auth}"))))
 }
 
 /// Lower-case host and port of an authority; a missing port becomes `dflt`.

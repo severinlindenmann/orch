@@ -409,6 +409,7 @@ struct MessageBubble: View {
     private var chips: [MessageChips.Chip] { mine ? [] : MessageChips.find(item.text) }
 
     var body: some View {
+        let _ = PerfCount.add(.bubbleBody)   // ORCH-4234: counted work for the perf tests and the smoothness report
         HStack(spacing: 0) {
             if mine { Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 64) }
             BubbleContentLayout(hugsContent: hugsContent) {

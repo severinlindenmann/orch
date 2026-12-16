@@ -599,6 +599,12 @@ ACT_ARGS = {
     "chat.read": {"ticket": TID},
     "chat.make_ticket": {"id": "m_abcdefghijkl"},
     "chat.move": {"id": "m_abcdefghijkl", "to": "chat"},  # ORCH-3060: Move / Undo in Chat
+    "inbox.put": {"items": ["m_0123456789abcdef"], "ticket": TID},  # ORCH-4001: the Inbox
+    "inbox.new": {"items": ["b_0123456789abcdef"]},
+    "inbox.delete": {"items": ["m_0123456789abcdef"]},
+    "inbox.restore": {"items": ["m_0123456789abcdef"]},
+    "inbox.back": {"items": ["m_0123456789abcdef"]},  # ORCH-4002: the Inbox page and Settings > Inbox
+    "inbox.sort": {"sources": ["phone"], "on": True, "sure": 80},
     "check.set": {"ticket": TID, "check": "c1", "done": True},
     "check.wont_do": {"ticket": TID, "check": "c1"},
     "ticket.model": {"ticket": TID, "model": "opus"},
@@ -674,6 +680,7 @@ ACT_ARGS = {
     "relay.connect": {
         "line": "orch relay connect https://relay.example --workspace ws_abcdefghij --token orn_" + "x" * 20
     },
+    "relay.web_app": {"off": True},
     "copies.approve": {"ticket": TID, "tip": "a" * 40, "control_paths": 0, "paths_hash": "12345678"},
     "look.set": {"icon": "bolt", "color": "auto"},
     "look.shared": {"on": False},

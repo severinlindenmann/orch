@@ -130,3 +130,78 @@ def test_the_queue_job_compares_with_develops_three_newest_runs():
     pages = wf[wf.index("\n  pages:") :]
     assert "-n page-times" in pages and '[ "$n" -ge 3 ] && break' in pages
     assert 'also+=(--also "$f")' in pages
+
+
+def test_one_ticket_is_a_finished_ticket_opened_by_its_key(tmp_path):
+    # E2E r12 #25: the slow warm reload was a finished ticket opened by its key; the nightly opens such a one
+    pt = _page_times()
+    d = tmp_path / ".orch" / "tickets"
+    d.mkdir(parents=True)
+    (d / "t_aaaaaa.json").write_text(json.dumps({"id": "t_aaaaaa", "key": "PF-1", "status": "active"}))
+    (d / "t_bbbbbb.json").write_text("not json")
+    (d / "t_cccccc.json").write_text(json.dumps({"id": "t_cccccc", "key": "PF-3", "status": "done"}))
+    assert pt.finished_ticket(tmp_path) == "PF-3"
+    (d / "t_cccccc.json").write_text(json.dumps({"id": "t_cccccc", "key": "PF-3", "status": "review"}))
+    assert pt.finished_ticket(tmp_path) == "t_aaaaaa"
+    pages = (PERF / "measure_dash.cjs").read_text(encoding="utf-8")
+    assert "['One ticket', '#ticket/' + ticketId]" in pages and "['Factory', '#addon/factory']" in pages
+    assert "factory" in pt.PAGE_ADDONS
+
+
+def _reads(*runs):
+    """take(n) for sampled(): read n is runs[n - 1], each {page: ms}; every call is recorded."""
+    taken = []
+
+    def take(n):
+        taken.append(n)
+        return {"rows": [_row(k, v) for k, v in runs[n - 1].items()]}
+
+    return take, taken
+
+
+def test_one_high_read_no_longer_fails_the_owners_limit():
+    # ORCH-4168: nightly run 49188760322 failed on Tickets list (warm) 1.07 s and One ticket (warm) 1.08 s
+    # and passed on its rerun (0.97 s, 0.99 s); develop's other reads of these pages are 0.33-0.95 s.
+    pt, lim = _page_times(), _limits()
+    take, taken = _reads(
+        {"Tickets list (warm)": 1071, "One ticket (warm)": 1079},
+        {"Tickets list (warm)": 726, "One ticket (warm)": 494},
+        {"Tickets list (warm)": 974, "One ticket (warm)": 986},
+    )
+    dash = pt.sampled(take, lambda d: pt.check(lim, d)[1])
+    assert taken == [1, 2, 3] and pt.check(lim, dash)[1] == []
+    assert {r["page"]: r["ms"] for r in dash["rows"]} == {
+        "Tickets list (warm)": 974,
+        "One ticket (warm)": 986,
+    }
+
+
+def test_a_miss_reads_twice_more_and_the_middle_of_five_counts():
+    # ORCH-4168: queue group run 49368131663 failed on two high reads of Factory (warm), 1.27 s and 1.69 s,
+    # against develop's 0.56 s; develop's reads of that page have a median of 0.53 s.
+    pt = _page_times()
+    develop = {"dash": {"rows": [_row("Factory (warm)", 560)]}}
+    take, taken = _reads(*({"Factory (warm)": ms} for ms in (1273, 1692, 520, 516, 530)))
+    dash = pt.sampled(take, lambda d: pt._against(d, develop))
+    assert taken == [1, 2, 3, 4, 5] and dash["rows"][0]["ms"] == 530 and pt._against(dash, develop) == []
+    # a page that is slow in most reads still fails
+    take, _ = _reads(*({"Factory (warm)": ms} for ms in (1273, 1692, 520, 1400, 516)))
+    bad = pt._against(pt.sampled(take, lambda d: pt._against(d, develop)), develop)
+    assert len(bad) == 1 and bad[0].startswith("Factory (warm): 1.27 s")
+
+
+def test_a_failed_read_in_any_sample_stays_failed():
+    pt, lim = _page_times(), _limits()
+    runs = [{"rows": [_row("Files", 300)]} for _ in range(5)]
+    runs[1]["rows"][0]["failed"] = [["/addon/files/api/tickets", 502]]
+    dash = pt.sampled(lambda n: runs[n - 1], lambda d: pt.check(lim, d)[1])
+    assert pt.check(lim, dash)[1] == ["Files: /addon/files/api/tickets answered 502"]
+
+
+def test_the_reads_share_one_running_dashboard():
+    # ORCH-4168: a dashboard started again for each read made First load 1.2-2.0 s instead of 0.7-0.9 s,
+    # and the queue group run 49706217199 failed on it (1.44 s against develop's 0.88 s).
+    src = (PERF / "page_times.py").read_text(encoding="utf-8")
+    assert 'measure(ws, orch, out / f"pages-{n}.json", stop=False)' in src
+    # once after the last read, and in measure() when asked
+    assert src.count('baseline.sh([orch, "stop"]') == 2

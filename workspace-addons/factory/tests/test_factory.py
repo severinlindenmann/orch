@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import subprocess
@@ -676,3 +677,34 @@ def test_storage_works_without_openat_and_still_refuses_links(ws, tmp_path, monk
         (store.base / "proposals" / "link.json").symlink_to(outside / "v1.md")
         with pytest.raises(Refused):
             store.read("proposals/link.json")
+
+
+def test_page_answers_reuse_the_checks_and_still_refuse_a_bad_journal(ws):
+    """E2E r12 #25: the Factory page answer took 2.4 s on a warm reload: the schema was read and a validator built for
+    every value, the same journal was checked line by line on each of its reads, and every text was walked letter by
+    letter. The checks are kept and reused; what they refuse stays refused."""
+    from orch_factory import render
+    from orch_factory import store as st
+
+    assert st._validator("journal_line") is st._validator("journal_line")
+    s = Store(ws)
+    with s.locked():
+        s.journal_append({"type": "proposed", "order": "t_abc123"})
+    good = s.read("journal.jsonl")
+    assert len(s.journal_read()) == 1 and len(s.journal_read()) == 1
+    schema = (Path(st.__file__).with_name("proposal.schema.json")).read_bytes()
+    assert hashlib.sha256(schema + b"\0" + good).digest() in st._JOURNALS_OK  # a changed schema checks again
+    s.write("journal.jsonl", good + b'{"type": "made-up"}\n')  # new content: checked again
+    with pytest.raises(Refused):
+        s.journal_read()
+    # the fast path gives what the letter walk gives
+    for text in ("Plain words, “quoted”", "tab\there", "line\u2028break", "zero\u200bwidth", "é ü 日本"):
+        slow = "".join(
+            " "
+            if __import__("unicodedata").category(c) in ("Cc", "Zl", "Zp")
+            else ""
+            if __import__("unicodedata").category(c) == "Cf"
+            else c
+            for c in text.translate(render.QUOTES)
+        )
+        assert render.clean(text, None) == " ".join(slow.split())

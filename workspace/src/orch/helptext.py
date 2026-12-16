@@ -307,6 +307,16 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     ),
     "relay webhook list": ("orch relay webhook list",),
     "relay webhook delete": ("orch relay webhook delete h_ab12",),
+    # ORCH-4001/4002: the Inbox (people use the Inbox page; these are the backup)
+    "inbox": ("orch inbox list", 'orch inbox drop notes.pdf --text "For the offer"'),
+    "inbox list": ("orch inbox list", "orch inbox list --bin"),
+    "inbox drop": ('orch inbox drop notes.pdf --text "For the offer"',),
+    "inbox put": (f"orch inbox put m_ab12 m_cd34 {K}",),
+    "inbox new": ('orch inbox new m_ab12 --title "Plan the visit"',),
+    "inbox delete": ("orch inbox delete m_ab12",),
+    "inbox restore": ("orch inbox restore m_ab12",),
+    "inbox back": ("orch inbox back m_ab12",),
+    "inbox sort": ("orch inbox sort workspace on --sure 80", "orch inbox sort workspace off"),
 }
 
 # The next step for commands whose printed `Next:` line reads a ticket or the run's result.

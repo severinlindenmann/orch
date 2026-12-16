@@ -5293,6 +5293,61 @@
    }
   },
   {
+   "name": "review round keeps its flag",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000000r1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "request",
+    "subtype": "review",
+    "ticket": {
+     "id": "t_nm391q",
+     "key": "ORCH-2535",
+     "owner": "ws_orchdev001"
+    },
+    "summary": "Is this done?",
+    "request": {
+     "options": [
+      {
+       "id": "accept",
+       "label": "accept"
+      },
+      {
+       "id": "changes",
+       "label": "changes"
+      }
+     ],
+     "respondents": [
+      "human:owner"
+     ],
+     "question_id": "review-1"
+    }
+   },
+   "v1": {
+    "schema": "orch.msg/1",
+    "id": "m_00000000000000r1",
+    "from": "ws_orchdev001",
+    "to": "phones",
+    "created_at": "2026-11-30T09:00:00Z",
+    "ticket": "t_nm391q",
+    "key": "ORCH-2535",
+    "type": "question",
+    "body": {
+     "question_id": "review-1",
+     "text": "Is this done?",
+     "options": [
+      "accept",
+      "changes"
+     ],
+     "recommended": null,
+     "review": true
+    }
+   }
+  },
+  {
    "name": "answer",
    "message": {
     "schema": "orch.msg/2",

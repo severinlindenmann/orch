@@ -264,6 +264,12 @@ def _login_words(item: dict) -> str:
     elif item.get("state") == "unreachable":
         tail = " cannot be reached"
     else:
+        from orch.health import never_signed_in
+
+        if never_signed_in(item):  # ORCH-4159: as Home says it (ORCH-3402), never "stopped working"
+            return (
+                f"{str(item.get('label') or item.get('name') or 'Your helper').strip()} is not signed in yet."
+            )
         tail = " stopped working"
     return f"The {_login_name(item)}{tail}."
 
@@ -355,6 +361,12 @@ def live_runs(root) -> dict:
         st = r.get("state")
         out.setdefault(r["ticket"], {"running": st == "alive", "state": st, "helper": r.get("helper")})
     return out
+
+
+def working_now(root) -> int:
+    """ORCH-4161: the "N working" of every page (Live, the menu, Monitor), from the live runs alone: the
+    helpers whose state is working or starting, as summary()["working"] counts them."""
+    return sum(1 for r in live_runs(root).values() if helper(r) in WORKING)
 
 
 def now(root) -> dict:

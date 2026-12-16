@@ -697,7 +697,7 @@ def test_settings_wording_and_one_toast_at_a_time():
     for text in (
         "A helper may mark its own ticket Done. When this is off it asks you to review first.",
         "Example: the helper fixes a typo and closes the ticket; you find it under Done.",
-        "'Sharing and finished work'",
+        "'What helpers may do'",
         "Shared. Your team can now see this workspace.",
         "The helper is not signed in yet.",
         "Type the command you use to start your tool. {prompt} is where the ticket text goes.",
