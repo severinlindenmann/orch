@@ -1862,6 +1862,10 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
                 "label": _label(r),  # the menu name from the add-on toml, same as the sidebar
                 "icon": _icon(r),  # its menu icon, for the All add-ons page (ORCH-3903)
                 "description": str(r.get("description") or "")[:200],
+                # how the Settings home shows it (ORCH-4149): group, can, until, turn_on; its native card
+                # (phone, links, ...) is how the page finds it without its name
+                "about": _about(r),
+                "panel": _panel(r),
                 "active": r.get("active") is True,
                 "consent": _consent(r),
                 **_requires(r, manifests),
@@ -1885,6 +1889,8 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
                 "icon": _icon(r),
                 "description": str(r.get("description") or "")[:200],
                 "version": str(r.get("version") or "")[:20],
+                "about": _about(r),
+                "panel": _panel(r),
                 "recommended": r.get("recommended") is True,
                 "background": r.get("background") is True,
                 "consent": _consent(r),
@@ -1953,6 +1959,23 @@ def _manifests(rows) -> dict:
         return {**addons.bundled_manifests(), **addons.discover()}
     except Exception:  # noqa: BLE001  without the manifests the core still names a missing add-on plainly
         return {}
+
+
+def _about(r: dict) -> dict:
+    """The manifest's [about] (ORCH-4149) as the Settings home reads it: only its known keys, short plain text."""
+    a = r.get("about") if isinstance(r.get("about"), dict) else {}
+    out = {k: a[k][:90] for k in ("can", "until") if isinstance(a.get(k), str) and a[k].strip()}
+    if a.get("group") in ("helper", "tickets", "share", "safe", "computer"):
+        out["group"] = a["group"]
+    if a.get("turn_on") == "person":
+        out["turn_on"] = "person"
+    return out
+
+
+def _panel(r: dict) -> str:
+    """The manifest's dashboard.panel (a fixed set: repeats, links, phone, browser), "" when it has none."""
+    d = r.get("dashboard") if isinstance(r.get("dashboard"), dict) else {}
+    return d.get("panel") if d.get("panel") in ("repeats", "links", "phone", "browser") else ""
 
 
 def _label(r: dict) -> str:

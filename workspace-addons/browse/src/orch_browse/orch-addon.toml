@@ -15,6 +15,12 @@ gitignore = [".orch/addons/browse/"]
 # shell it only says how a person does it.
 setup = ["setup"]
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "helper"
+can = "Let helpers read the web pages you allowed"
+until = "Helpers read no web pages"
+
 [[selfcheck]]                              # after every update: the browser is downloaded
 label = "Browser downloaded"
 fails = "the browser is not downloaded: run orch browse setup"

@@ -38,16 +38,13 @@ const key = (n, k) => all(n, x => x.attrs?.['data-key'] === k);
 
 // W-059 (owner 28 Nov): the shared pages options are an add-on's own: they are edited on that add-on's Settings page,
 // and General only links there. Still only while publish is on (R1.1, ORCH-2112).
-test('publish off: no Shared pages row in General and no section on its Settings page; publish on: the row links to the section', () => {
+test('publish off: no section on its Settings page; publish on: its Settings page holds it, never This workspace', () => {
   for (const [addons, why] of [[[], 'no add-ons'], [[{name:'dashboard', active:true, shipped:true}], 'only the dashboard'], [[{name:'publish', active:false, shipped:true}], 'publish turned off']]) {
     const {general, detail} = generalPanel(addons);
     assert.equal(key(general, 'settings-look').length, 0, why);
-    assert.equal(key(general, 'settings-everyday-shared-row').length, 0, why);
     if (detail) assert.equal(key(detail, 'settings-look').length, 0, why + ': its Settings page shows the switch only');
   }
   const {general, detail} = generalPanel([{name:'publish', active:true, shipped:true, dashboard:{panel:'links', label:'Publish'}}]);
-  assert.equal(key(general, 'settings-look').length, 0, 'General does not edit it');
-  const [link] = key(general, 'settings-everyday-shared');
-  assert.deepEqual([link.tag, link.attrs.href], ['a', '#settings/addons/publish']);
+  assert.equal(key(general, 'settings-look').length, 0, 'This workspace does not edit it');
   assert.equal(key(detail, 'settings-look').length, 1, 'the add-on\u2019s Settings page holds it');
 });

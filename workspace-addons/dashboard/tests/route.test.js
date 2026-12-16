@@ -158,9 +158,9 @@ test('shared words: status, steps and the updated time', () => {
   assert.equal(H.updatedText(now - 20000, now), 'Updated just now');
   assert.equal(H.updatedText(now - 3 * 60000, now), 'Updated 3 min ago');
 });
-test('#settings is General; #settings/<tab> opens that tab on the same Settings page', () => {
-  assert.deepEqual({...route('#settings', [])}, {kind:'settings', hash:'#settings', tab:'general', addon:null});
-  for (const tab of ['general', 'agent', 'phone', 'addons']) assert.deepEqual({...route('#settings/' + tab, [])}, {kind:'settings', hash:'#settings', tab, addon:null});
+test('#settings is the Settings home (layout M); #settings/<page> opens that page on the same Settings page', () => {
+  assert.deepEqual({...route('#settings', [])}, {kind:'settings', hash:'#settings', tab:'home', addon:null});
+  for (const tab of ['general', 'agent', 'phone', 'addons', 'rules', 'copies', 'problems']) assert.deepEqual({...route('#settings/' + tab, [])}, {kind:'settings', hash:'#settings', tab, addon:null});
   assert.deepEqual({...route('#settings/addons/publish', [])}, {kind:'settings', hash:'#settings', tab:'addons', addon:'publish'});  // one add-on's own settings page
   // the address names the tab like its label; the old names still open the same tab
   for (const [name, tab] of [['helper', 'agent'], ['contacts', 'phone']]) assert.deepEqual({...route('#settings/' + name, [])}, {kind:'settings', hash:'#settings', tab, addon:null});
@@ -169,12 +169,11 @@ test('#settings is General; #settings/<tab> opens that tab on the same Settings 
   assert.equal(route('#settings/phone/publish', []).kind, 'notfound');
   assert.equal(route('#settings/nope', []).kind, 'notfound');  // an unknown tab is an unknown address: Page not found
 });
-test('the phone tab is role=tab and choosing it keeps Settings open at #settings/contacts and adds a history entry', () => {
+test('the phone page is named like its add-on and choosing it keeps Settings open at #settings/contacts and adds a history entry', () => {
   const settingsSrc = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
-  const nav = settingsSrc.slice(settingsSrc.indexOf("role:'tablist'"), settingsSrc.indexOf("h('div', {className:'settings-content'}"));
-  assert.match(nav, /\['phone', phoneAddon\.dashboard\.label\]/);
-  assert.doesNotMatch(nav, /h\('a'/);
-  assert.match(nav, /role:'tab', 'aria-selected':settingsTab === id, 'aria-controls':'settings-panel-' \+ id/);
+  // layout M (ORCH-4149): no tab row; the phone page carries the add-on's own label as its name
+  assert.match(settingsSrc, /phoneAddon && settingsTab === 'phone' \? phoneAddon\.dashboard\.label/);
+  assert.doesNotMatch(settingsSrc, /role:'tablist'/);
   const go = settingsSrc.slice(settingsSrc.indexOf('function settingsGo('), settingsSrc.indexOf('}', settingsSrc.indexOf('function settingsGo(')) + 1);
   const calls = [];
   const ctx = {settingsTab:'general', settingsReview:'x', location:{hash:'#settings'}, render:() => calls.push('render'),

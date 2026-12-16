@@ -1,5 +1,5 @@
-// Review > Auto Reviewer (ORCH-425): turn "Check finished work" on in Settings (ORCH-1798: the Review card shows only
-// while a switch is on), let the Reviewer's pass accept a
+// Review > Auto Reviewer (ORCH-425): turn "Check finished work" on in Settings (layout M: What helpers may do, line
+// Accept finished work for you = Alone; ORCH-1798: the Review card shows only while a switch is on), let the Reviewer's pass accept a
 // finished data ticket without Human review needed, then press Undo on "What the Reviewer did": the ticket is back in
 // Review after a reload. "Away for the night" is flipped on and off again; both switches end where they started.
 const fs = require('node:fs');
@@ -22,11 +22,11 @@ module.exports = {
     orchAsPerson('ticket', 'edit', tid, '--human-review', 'no');
     orchAsPerson('ticket', 'status', tid, 'review');
 
-    await open('#settings/general');
-    const setSw = page.locator('[data-key="settings-switch-auto"]');
-    const autoWas = (await setSw.getAttribute('aria-checked')) === 'true';
+    await open('#settings/rules');
+    const never = page.locator('[data-key="rule-accept-never"]');
+    const autoWas = (await never.getAttribute('aria-pressed')) !== 'true';
     if (!autoWas) {
-      await act('auto_reviewer.set', () => setSw.click());
+      await act('auto_reviewer.set', () => page.locator('[data-key="rule-accept-alone"]').click());
     }
     await open('#review');
     must(await checked('auto'), 'Check finished work turned on in Settings is not on in the Review card');
@@ -58,8 +58,8 @@ module.exports = {
       await act('auto_reviewer.set', () => sw('auto').click());
       await reload();
       must((await page.locator('[data-key="review-auto"]').count()) === 0, 'the Auto Reviewer card still shows with both switches off');
-      await open('#settings/general');
-      must((await setSw.getAttribute('aria-checked')) === 'false', 'Check finished work did not go back off');
+      await open('#settings/rules');
+      must((await never.getAttribute('aria-pressed')) === 'true', 'Check finished work did not go back off');
     }
   },
 };

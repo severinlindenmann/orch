@@ -37,13 +37,13 @@ module.exports = {
     const crumb = (await page.locator('#crumb').innerText()).trim();
     must(crumb === 'Factory', `the top bar of the turned-off page reads "${crumb}", not "Factory"`);
     must(await page.title() === 'Factory · orch', `the tab of the turned-off page reads "${await page.title()}"`);
-    // D6: the page's one Settings button (the page top's) opens its part of Settings inside the Settings tabs, and Back
+    // D6: the page's one Settings button (the page top's) opens its part of Settings, and Back
     // returns here
     must(await page.locator('[data-key="page-settings"]').count() === 1, 'the page has not exactly one Settings button');
     await page.locator('[data-key="page-settings"]').click();
     await page.waitForFunction(() => location.hash === '#settings/addons/factory', null, { timeout: 10000 })
       .catch(() => { throw new Error('the Settings button did not open the add-on settings'); });
-    must(await page.locator('[role="tablist"][aria-label="Settings"] [aria-selected="true"]').innerText().then(t => t.trim()) === 'Add-ons', 'the add-on settings are not inside the Add-ons tab of Settings');
+    must(await page.locator('[data-key="settings-addon-detail"]').waitFor({ timeout: 10000 }).then(() => true, () => false), 'the add-on settings are not shown in Settings');
     await page.locator('[data-key="addon-detail-back"]').click();
     await page.waitForFunction(() => location.hash === '#addon/factory', null, { timeout: 10000 })
       .catch(() => { throw new Error('"Back to …" did not return to the page the settings were opened from'); });

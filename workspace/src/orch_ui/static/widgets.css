@@ -3917,6 +3917,75 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 @keyframes msg-dot{from{opacity:.25;transform:translateY(0)}to{opacity:1;transform:translateY(-2px)}}
 @media(prefers-reduced-motion:reduce){.msg-pending,.msg-dots i{animation:none}}
 
+/* Settings home (ORCH-4149, layout M picked on ORCH-4146, tabs like draft C on q4): every page of Settings is a tab
+   in a column on the left (a row of tabs on a phone); the Add-ons tab holds shortcuts for common jobs and add-on cards
+   grouped by what a person wants; "What helpers may do" is one line per thing a helper may do with only the choices
+   that exist. Gallery: "Settings home". Tokens only. */
+.settings-wide{width:100%}
+.settings .settings-layout.set-layout{grid-template-columns:200px minmax(0,1fr);gap:32px}
+.set-layout>.settings-content{display:grid;gap:16px;max-width:1080px}
+.settings .settings-nav.set-rail{display:flex;position:sticky;top:16px;flex-direction:column;flex-wrap:nowrap;gap:2px;border-bottom:0;overflow:visible}
+.settings .set-rail a{display:flex;align-items:center;min-height:40px;padding:8px 12px;text-decoration:none;color:var(--text-muted);white-space:normal;border:0;border-left:2px solid transparent;border-radius:0 8px 8px 0}
+.settings .set-rail a:hover{color:var(--text);background:var(--surface-2)}
+.settings .set-rail a[aria-current=page]{color:var(--text);background:var(--surface-2);border-left-color:var(--brand);font-weight:500}
+.set-page-h{margin:0}
+.settings .stack-sm>.btn,.settings .card.pad>.btn{justify-self:start;align-self:flex-start}
+.set-more{color:var(--text-muted);font-size:13px;line-height:18px;text-decoration:underline;text-underline-offset:3px}
+.set-more:hover{color:var(--text)}
+@media (max-width:720px){.set-more{display:inline-flex;align-items:center;min-height:44px}}
+.settings .ui-select:has(>.copies-max){flex:none}
+.settings .ui-select:has(>.copies-max) .ui-select-trigger{white-space:nowrap}
+.set-home{gap:24px}
+.set-jobs{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px}
+.set-job{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px;color:var(--text);text-decoration:none;text-align:left;font:inherit;cursor:pointer}
+.set-job:hover,.set-card:hover{border-color:var(--border-strong)}
+.set-job strong{font-size:14px;line-height:20px}
+.set-job-s{margin-top:auto;padding-top:6px}
+.set-job-go{color:var(--brand);font-size:13px;line-height:18px}
+.set-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.set-tools button.chip{cursor:pointer;font-family:inherit}
+.set-explain{margin:0;max-width:76ch}
+.set-n{color:var(--text-faint);font-variant-numeric:tabular-nums}
+.set-group-h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.set-group-h h2{margin:0}
+.set-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(264px,1fr));gap:12px}
+.set-card{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:14px 16px;color:var(--text);text-decoration:none;text-align:left;font:inherit;cursor:pointer;width:100%}
+.set-card-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.set-card-h strong{font-size:16px;line-height:22px}
+.set-card-l{color:var(--text-muted);font-size:13px;line-height:18px}
+.set-card-f{color:var(--warning)}
+.set-card.is-off{background:transparent}
+.set-card.is-off .set-card-h strong{color:var(--text-muted)}
+.may-sum{padding:12px 16px;display:grid;gap:12px}
+.may-sum-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.may-sum-h h3{margin:0;font-size:14px;line-height:20px}
+.may-group{padding:14px 16px 8px;background:var(--surface-2)}
+.may-group:not(:first-child){border-top:1px solid var(--border)}
+.may-group h4{margin:0;font-size:13px;line-height:18px}
+.may-group p{margin:2px 0 0}
+.may-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 16px;padding:10px 16px;border-top:1px solid var(--border)}
+.may-row.is-prev{box-shadow:inset 2px 0 var(--info)}
+.may-row.is-off .may-h strong{color:var(--text-muted)}
+.may-h{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.may-name p{margin:2px 0 0}
+.may-would{color:var(--info);font-size:12px;line-height:16px}
+.may-ctl .segmented .btn.may-to{outline:1px dashed var(--info);outline-offset:-2px}
+@media(max-width:760px){
+  .settings .settings-layout.set-layout{grid-template-columns:minmax(0,1fr);gap:16px}
+  .settings .agent-card:not(:has(.def))>.btn{grid-column:3;grid-row:1}
+  .settings .agent-card:has(.def)>.btn{grid-column:3;justify-self:end}
+  .settings .card-row.ad-row{flex-wrap:wrap;gap:8px 12px}
+  .settings .card-row.ad-row>.grow{flex:1 1 100%}
+  .settings .card-row.ad-row>.btn{margin-right:auto}
+  .settings .card-row.ad-row>.switch{margin-left:0}
+  .settings .settings-nav.set-rail{position:static;flex-direction:row;gap:16px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--border)}
+  .settings .set-rail a{flex:none;min-height:44px;padding:8px 4px;white-space:nowrap;border-left:0;border-bottom:2px solid transparent;border-radius:0}
+  .settings .set-rail a:hover{background:none}
+  .settings .set-rail a[aria-current=page]{background:none;border-bottom-color:var(--brand)}
+}
+@media(max-width:720px){.may-row{grid-template-columns:minmax(0,1fr)}.settings .card-row.name-row:has(>.switch) .set-ctl,.settings .card-row.name-row:has(>.switch)>.grow{flex:1 1 0}}
+@media(max-width:520px){.set-jobs{grid-template-columns:repeat(2,minmax(0,1fr))}.set-job{padding:10px 12px}.set-job .meta{display:none}}
+
 /* Inbox drop cards (ORCH-4002, the owner's look M on ORCH-3997): one card per drop with big tiles (a picture, the words
    of a note or a voice note, a file), the proposal line (proposed ticket, how sure, one reason) and ONE main button
    that names the ticket. A tile is a toggle (aria-pressed): tap picks it, a light outline shows what is picked; the

@@ -13,6 +13,12 @@ ticket_ext = "ext.schema.json"             # byte-identical copy of contracts/ad
 needs = true                               # orch automation needs --json
 background = true                          # has `orch automation start|stop`
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "tickets"
+can = "Start helpers at a set time or on a repeat"
+until = "No helper starts by itself"
+
 [dashboard]
 label = "Automation"
 icon = "clock"

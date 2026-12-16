@@ -13,6 +13,12 @@ agents_block = "skills/orch-skills/AGENTS-block.md"
 gitignore = [".orch/addons/skills/", ".orch/skills-off.json", ".orch/skills-removed.json"]
 background = true
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "helper"
+can = "See what your helpers get, and turn any of it off"
+until = "No list of what helpers get"
+
 [dashboard]
 label = "Skills"
 icon = "spark"

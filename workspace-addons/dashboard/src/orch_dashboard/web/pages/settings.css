@@ -31,7 +31,7 @@
   .settings-addon-grid,.settings .permission-choices{grid-template-columns:minmax(0,1fr)}
   .settings .agent-card{grid-template-columns:var(--touch) minmax(0,1fr) auto}
   .settings .agent-card .tap-box{width:var(--touch);height:var(--touch);margin:-10px}
-  .settings .agent-card>.btn{grid-column:2}
+  .settings .agent-card>.btn{grid-column:2;justify-self:start}
 }
 /* Keep the switch track compact inside a full-height touch target. */
 .settings .switch{min-height:44px;height:auto;width:44px;margin:0;background:transparent;border-color:transparent;border-radius:8px}
@@ -57,7 +57,7 @@
 .settings .copies-setup-edit{display:grid;gap:8px;width:100%}
 .settings .copies-setup-view{width:100%;gap:8px;align-items:center;flex-wrap:nowrap}
 .settings .copies-setup{width:100%;max-width:420px}
-.settings .copies-max{flex:none;width:5.5rem}
+.settings .copies-max{flex:none;width:auto;min-width:5.5rem}
 .settings .copies-max,.settings .copies-setup{font-size:14px;min-height:36px;padding:5px 10px}
 .settings .folder-details p{margin-top:4px;overflow-wrap:anywhere}
 .settings .folder-path{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
