@@ -154,8 +154,8 @@ a command and names the workflow. Only the person changes the setting.
     orch space release "<space>" [<ticket>]   # the lead lets one or all go (finished tickets go by themselves)
 
 A space is the person's: make one (`orch space new`) only when they ask. Work on its tickets as on any ticket.
-A send or hold that is refused (the space has `spaces.max_helpers` helpers, the workspace is full, Usage or Monitor
-say wait) sends nobody: say why on the ticket and go on with what you hold.
+A send or hold that is refused (the space has `spaces.max_helpers` helpers, the workspace is full, or an add-on
+says wait) sends nobody: say why on the ticket and go on with what you hold.
 
 **The Inbox** (files and words that wait until someone puts them on a ticket)
 
