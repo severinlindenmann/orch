@@ -152,6 +152,13 @@ a command and names the workflow. Only the person changes the setting.
 
 A space is the person's: make one (`orch space new`) only when they ask. Work on its tickets as on any ticket.
 
+    orch space lead start|stop|show "<space>"   # its lasting lead helper (one hidden session per space, chat kept)
+    orch space reports "<space>"          # what its tickets' helpers reported: a question or a finish each
+    orch space todo "<space>" "<text>" --propose   # the lead's first plan; the person keeps or drops: orch space keep|drop "<space>" [d1 ...]
+
+Working on a space's ticket, you report back by itself: your `orch ask` and your finish reach the space's lead.
+A question stays on its ticket; the lead never answers it for the person.
+
 **The Inbox** (files and words that wait until someone puts them on a ticket)
 
     orch inbox list [--put|--bin|--all]   # what waits, grouped by drop, with the proposed ticket

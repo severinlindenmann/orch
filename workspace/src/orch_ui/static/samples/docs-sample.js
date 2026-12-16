@@ -681,9 +681,31 @@ window.DOCS_SAMPLE = {
      "detail": "Move a row to another stage, before another row, or to another space."
     },
     {
+     "who": "you",
+     "text": "You start the space's lead helper",
+     "detail": "One lasting helper per space. Its chat stays when you stop it; the next start goes on in the same conversation.",
+     "branch": [
+      {
+       "if": "The space is new and empty",
+       "then": "The lead proposes a first plan: you keep or drop each to-do"
+      }
+     ]
+    },
+    {
      "who": "helper",
      "text": "Helpers work on its tickets as on any ticket",
      "detail": "Steps, evidence and questions stay on each ticket."
+    },
+    {
+     "who": "orch",
+     "text": "Each question and each finished ticket is reported to the lead",
+     "detail": "A report card in the lead's chat. While the lead is stopped the reports wait for its next start; a report never starts it.",
+     "branch": [
+      {
+       "if": "The report is a question",
+       "then": "You answer it on the card: that answers the ticket's own question"
+      }
+     ]
     },
     {
      "who": "you",
@@ -710,7 +732,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "A space never copies a ticket: each ticket only says which space it is in.",
-    "A finished space keeps its tickets and to-dos; open it again when the topic comes back."
+    "A finished space keeps its tickets and to-dos; open it again when the topic comes back.",
+    "The lead's chat lives on a hidden ticket of its own: it never shows on the ticket list, in counts, search, Needs you, the board, the calendar, Usage or on the phone."
    ],
    "related": [
     "new-ticket",
@@ -731,8 +754,16 @@ window.DOCS_SAMPLE = {
       "a loose to-do"
      ],
      [
-      "orch space show \"<space>\"",
-      "its tickets and to-dos by stage"
+      "orch space lead start \"<space>\"",
+      "start (or stop) the space's lead helper"
+     ],
+     [
+      "orch space keep \"<space>\"",
+      "keep the proposed first plan (drop: throw it away)"
+     ],
+     [
+      "orch space reports \"<space>\"",
+      "the reports from its tickets' helpers"
      ]
     ],
     "files": [
