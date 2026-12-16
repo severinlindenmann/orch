@@ -343,10 +343,45 @@ pub fn new_after_loss(c: &mut Connection, master: &Key) -> Result<(), ApiError> 
 /// The relay's name on its card: the admin's name for it, else the host of its public address (at most
 /// `MAX_NAME_CHARS`).
 pub fn relay_name(c: &Connection, origin: &str) -> String {
-    meta_shown(c, "relay_name").unwrap_or_else(|| {
-        let host = origin.split_once("://").map(|x| x.1).unwrap_or(origin);
-        host.chars().take(MAX_NAME_CHARS).collect()
-    })
+    meta_shown(c, "relay_name")
+        .filter(|n| {
+            n.trim() == n && !n.is_empty() && n.chars().count() <= MAX_NAME_CHARS && plain_name(n)
+        })
+        .unwrap_or_else(|| {
+            let host = origin.split_once("://").map(|x| x.1).unwrap_or(origin);
+            host.chars().take(MAX_NAME_CHARS).collect()
+        })
+}
+
+/// A relay's name shows as what it is (contract relay-partners.md 3, ORCH-3668): written in NFC, no control, format
+/// (bidi, zero-width), private-use, line or paragraph separator characters, no space but U+0020, and none of the
+/// other invisible code points listed in the contract. So no name hides characters or shows reversed; letters that
+/// only look alike are not covered (the admins compare the code for that).
+pub fn plain_name(s: &str) -> bool {
+    use unicode_general_category::GeneralCategory as G;
+    unicode_normalization::is_nfc(s)
+        && s.chars().all(|c| {
+            !matches!(
+                unicode_general_category::get_general_category(c),
+                G::Control
+                    | G::Format
+                    | G::PrivateUse
+                    | G::Surrogate
+                    | G::LineSeparator
+                    | G::ParagraphSeparator
+            ) && !(c != ' '
+                && unicode_general_category::get_general_category(c) == G::SpaceSeparator)
+                && !invisible(c)
+        })
+}
+
+/// Code points that show nothing although their category is a letter, mark or symbol (fillers, variation
+/// selectors, the combining grapheme joiner, the braille blank) or are not given out yet but are kept invisible
+/// (U+2065, U+FFF0-FFF8, the rest of U+E0000-E0FFF): fixed numbers, so readers on other Unicode versions agree.
+fn invisible(c: char) -> bool {
+    matches!(c as u32,
+        0x034F | 0x115F..=0x1160 | 0x17B4..=0x17B5 | 0x180B..=0x180F | 0x2800 | 0x3164
+        | 0x2065 | 0xFE00..=0xFE0F | 0xFFA0 | 0xFFF0..=0xFFF8 | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
 }
 
 // ------------------------------------------------------------------ the card
@@ -528,7 +563,7 @@ pub fn verify_card(body: &[u8], expect: &Expect) -> Result<Card, CardError> {
     if name.trim() != name
         || name.is_empty()
         || name.chars().count() > MAX_NAME_CHARS
-        || name.chars().any(char::is_control)
+        || !plain_name(name)
     {
         return Err(CardError::BadField("name"));
     }
@@ -665,4 +700,41 @@ pub async fn admin_new(
     let mut v = info(&c, &app.key, &app.cfg.public_url);
     v["card_served"] = served.into();
     Ok(Json(v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_name_with_hidden_characters_falls_back_to_the_host() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);")
+            .unwrap();
+        let origin = "https://relay.acme.example";
+        assert_eq!(relay_name(&c, origin), "relay.acme.example");
+        set_meta(&c, "relay_name", "Acme AG").unwrap();
+        assert_eq!(relay_name(&c, origin), "Acme AG");
+        for bad in [
+            "Acme\u{200b} AG",
+            "Acme \u{202e}GA",
+            "Zu\u{308}rich",
+            "Acme\u{a0}AG",
+        ] {
+            set_meta(&c, "relay_name", bad).unwrap();
+            assert_eq!(relay_name(&c, origin), "relay.acme.example", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn plain_names_in_any_script_pass() {
+        for ok in [
+            "Acme AG",
+            "Acme Z\u{fc}rich",
+            "\u{682a}\u{5f0f}\u{4f1a}\u{793e}",
+            "\u{645}\u{62b}\u{627}\u{644}",
+        ] {
+            assert!(plain_name(ok), "{ok:?}");
+        }
+    }
 }
