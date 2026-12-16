@@ -4,6 +4,8 @@
 // - "On this computer": the workspaces orch knows on the computer this dashboard runs on (state.look.workspaces).
 // - "Saved places": the person's own list of dashboards, relay and publish pages, kept in this browser (places.js).
 //   This lifts the 8 Nov rule that a workspace in another network is never listed: the person adds it themselves.
+// Signed in through the relay (ORCH-4249) the menu is ONE list of all the person's workspaces instead (merged in
+// places.js from the relay's list, this computer and the Saved places); every other sign-in looks as described above.
 // The menu shows one thing at a time: the list, or a step (Add place, the keep question for places that came in a
 // link, Share my places) with a back arrow. Add place and a rename stay when the menu is closed and opened again, so
 // typed text is not lost. Needs look.js (window.OrchLook.badge) and places.js (window.OrchPlaces); qr.js from the kit for the QR.
@@ -14,7 +16,8 @@
   const P = window.OrchPlaces || null;
   let look = null, slot = null, menu = null, wired = false;
   // what the menu shows: the list, or one step; renaming and the "…" menu belong to the list
-  const S = {step: null, form: null, renaming: null, renameText: null, rowMenu: null, arrived: []};
+  const S = {step: null, form: null, renaming: null, renameText: null, rowMenu: null, arrived: [], find: ''};
+  let rel = null, relAt = 0, relBusy = false, lastState = null;  // the relay's list for this sign-in (/api/places)
   const n = (tag, attrs = {}, ...kids) => {
     const node = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -30,6 +33,8 @@
   const ICONS = {
     chev: 'm7 15 5 5 5-5M7 9l5-5 5 5', back: 'm15 18-6-6 6-6', plus: 'M12 5v14M5 12h14',
     share: 'M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13',
+    from: 'M7 8h11l-3-3M17 16H6l3 3', computer: 'M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 20h8M12 16v4',
+    saved: 'M6 3h12v18l-6-4-6 4z',
     relay: 'M7 7h10M7 7l3-3M7 7l3 3M17 17H7M17 17l-3-3M17 17l-3 3',
     publish: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
   };
@@ -87,6 +92,120 @@
     return window.OrchLook.badge({icon: p.icon || null, color: p.color || null}, p.name, size);
   }
 
+
+  // ---- the person's relay list (ORCH-4249): only a relay sign-in gets one; `relay: null` leaves the menu as it was
+  const LOOKID = /^[a-z0-9-]{1,32}$/;
+  function takeRel(j) {
+    if (!j || typeof j !== 'object') return null;
+    const list = Array.isArray(j.relay) ? j.relay.slice(0, 200).filter(r => r && typeof r.id === 'string' && typeof r.name === 'string').map(r => {
+      const u = typeof r.dashboard_url === 'string' ? P.address(r.dashboard_url) : null;
+      return {id: r.id.slice(0, 64), name: r.name.slice(0, 60), icon: typeof r.icon === 'string' && LOOKID.test(r.icon) ? r.icon : null, color: typeof r.color === 'string' && LOOKID.test(r.color) ? r.color : null,
+        current: r.current === true, online: r.online !== false, dashboard_url: u && u.ok && /^https:/.test(u.url) ? u.url : null};
+    }) : null;
+    const relayUrl = typeof j.relay_url === 'string' ? P.address(j.relay_url) : null;
+    return {relay: list, computer: typeof j.computer === 'string' && j.computer ? j.computer.slice(0, 40) : 'this computer',
+      relayName: typeof j.relay_name === 'string' ? j.relay_name.slice(0, 60) : null, relayUrl: relayUrl && relayUrl.ok && /^https:/.test(relayUrl.url) ? relayUrl.url : null};
+  }
+  async function loadRel(force) {
+    if (!P || relBusy || (!force && rel && now() - relAt < 60000)) return;
+    relBusy = true;
+    try {
+      const res = await fetch('/api/places', {cache: 'no-store'});
+      if (res.ok) { rel = takeRel(await res.json()); relAt = rel && Array.isArray(rel.relay) ? now() : 0; if (menu) draw(); }  // no list yet: ask again at the next open
+    } catch (_) { /* no list: the menu stays as it is */ } finally { relBusy = false; }
+  }
+  const relayMode = () => !!(P && rel && Array.isArray(rel.relay) && rel.relay.length);
+  const pageLocal = () => P.isLocal(location.origin);
+  function hereNeeds() {
+    try { const list = lastState && Array.isArray(lastState.needs) ? window.DashHelpers.uniqueNeeds(lastState.needs) : null; return list ? list.length : null; } catch (_) { return null; }
+  }
+  const NOT_SECURE = 'This address is not encrypted (http). Others on the network could read it.';
+  const LABEL = {relay: () => 'From your relay', computer: () => 'On ' + rel.computer, saved: () => 'Saved in this browser'};
+
+  // One row of the merged list: badge, name, one line, the marks that say where it comes from, the tick on the current one.
+  function mergedRow(r) {
+    const L = window.OrchLook;
+    const badge = r.saved && !r.relayRow && !r.local && r.saved.kind !== 'workspace' ? placeBadge(r.saved)
+      : L.badge({icon: r.icon, color: r.color}, r.name, 32);
+    const line = r.lineParts.map(x => (typeof x === 'string' ? x : ago(x.ago)));
+    const prefix = r.saved && !r.relayRow && !r.local && r.saved.kind !== 'workspace' ? KIND[r.saved.kind] : null;
+    if (prefix) line.unshift(prefix);
+    const needs = Number.isInteger(r.needs) ? (r.needs > 0 ? n('span', {className: 'sw-needs'}, r.needs + (r.needs === 1 ? ' needs you' : ' need you')) : 'Nothing waiting') : null;
+    const from = ['relay', 'computer', 'saved'].filter(k => r.sources[k]);
+    // where it comes from in words: the phone has no hover, so there the words stand on the line instead of the marks
+    const words = from.length ? n('span', {className: 'src-words', 'aria-hidden': 'true'}, (line.length || needs ? ' · ' : '') + from.map(k => LABEL[k]()).join(' · ')) : null;
+    const mark = r.insecure ? n('span', {className: 'badge attn', title: NOT_SECURE}, 'not secure', n('span', {className: 'sr-only'}, '. ' + NOT_SECURE)) : null;
+    const sub = line.length || needs || words || mark ? n('span', {className: 'meta'}, mark, mark && (line.length || needs) ? ' ' : null, line.join(' · '), line.length && needs ? ' · ' : null, needs, words) : null;
+    const details = n('span', {className: 'grow sw-item-details'}, n('span', {className: 'sw-name'}, n('span', {className: 'ws-item-name'}, r.name)), sub);
+    const marks = n('span', {className: 'src-marks'}, from.map(k => {
+      const label = LABEL[k]();
+      const m = n('span', {className: 'src', title: label, role: 'img', 'aria-label': label});
+      m.append(icon(k === 'relay' ? 'from' : k, 16));
+      return m;
+    }));
+    const tick = r.here ? n('span', {className: 'sw-tick', 'aria-hidden': 'true'}, '✓') : null;
+    const attrs = {className: 'sw-item' + (r.here || r.href ? '' : ' off'), role: 'menuitem', 'data-testid': 'ws-item'};
+    if (r.here) attrs['aria-current'] = 'true';
+    else if (r.href) attrs.href = r.href;
+    else { attrs['aria-disabled'] = 'true'; attrs.title = r.reason || ''; }
+    if (r.href && !r.here) attrs.title = r.href;
+    const item = n(r.href && !r.here ? 'a' : 'div', attrs, badge, details, marks, tick);
+    if (!r.href || r.here) item.tabIndex = 0;
+    if (r.here) item.onclick = () => { close(); box.focus(); };
+    else if (r.href && r.saved) {
+      item.onclick = e => {
+        if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        const list = P.tidy(load().map(q => (q.id === r.saved.id && !q.removed ? Object.assign({}, q, {opened: now(), changed: now()}) : q)), now());
+        save(list);
+        location.href = r.href === r.saved.url ? P.openUrl(r.saved, withSelf(list), now()) : r.href;
+      };
+    }
+    const kids = [item];
+    if (r.saved) {
+      const more = n('button', {className: 'btn ghost icon sm sw-more', type: 'button', 'aria-label': 'More for ' + r.saved.name, 'aria-haspopup': 'menu',
+        'aria-expanded': String(S.rowMenu === r.saved.id), 'data-more': r.saved.id}, '⋯');
+      more.onclick = e => { e.stopPropagation(); S.rowMenu = S.rowMenu === r.saved.id ? null : r.saved.id; draw(); };
+      kids.push(more);
+    } else kids.push(n('span', {className: 'sw-more-gap', 'aria-hidden': 'true'}));  // the marks stay in one column
+    if (r.saved && S.renaming === r.saved.id) return renameRow(r.saved);
+    return n('div', {className: 'sw-row', 'data-place': r.saved ? r.saved.id : null, 'data-name': r.name.toLowerCase()}, kids);
+  }
+
+  // The menu for a relay sign-in: one list, the find field from 7 rows on (the + beside it adds a place).
+  function mergedList(banner, openAdd) {
+    const rows = P.merge(rel.relay, look.workspaces || [], P.live(load()), {computer: rel.computer, pageLocal: pageLocal(), hereUrl: here(), hereWsid: look.place_id, hereNeeds: hereNeeds()});
+    const list = n('div', {className: 'sw-list', role: 'group', 'aria-label': 'Your workspaces'}, rows.map(mergedRow));
+    const none = n('p', {className: 'meta sw-hint', hidden: true, role: 'status'}, 'Nothing found.');
+    const plus = n('button', {className: 'btn ghost icon', type: 'button', 'aria-label': 'Add place', title: 'Add place', onclick: openAdd, 'data-testid': 'ws-add'}, icon('plus', 16));
+    const addText = n('button', {className: 'btn ghost sm', type: 'button', onclick: openAdd, 'data-testid': 'ws-add'}, icon('plus'), 'Add place');
+    const kids = [banner];
+    if (rows.length >= 7) {
+      const find = n('input', {className: 'input', type: 'search', placeholder: 'Find a workspace', 'aria-label': 'Find a workspace', value: S.find, autocomplete: 'off', 'data-find': true});
+      const apply = () => {
+        const q = find.value.trim().toLowerCase();
+        S.find = find.value;
+        let shown = 0;
+        list.querySelectorAll('.sw-row').forEach(row => { const ok = !q || (row.getAttribute('data-name') || '').includes(q); row.hidden = !ok; if (ok) shown++; });
+        none.hidden = shown > 0;
+      };
+      find.oninput = apply;
+      kids.push(n('div', {className: 'sw-find'}, find, plus));
+      setTimeout(apply, 0);
+    }
+    kids.push(list, none);
+    const foot = [];
+    if (rows.length < 7) foot.push(addText);
+    if (rel.relayUrl) foot.push(n('a', {className: 'btn ghost sm', href: rel.relayUrl + '/login', 'data-testid': 'ws-all'}, 'All my workspaces'));
+    if (P.live(load()).some(p => !P.isLocal(p.url))) {
+      const share = n('button', {className: 'btn ghost sm', type: 'button', 'data-testid': 'ws-share'}, icon('share'), 'Share my places');
+      share.onclick = () => { S.step = 'share'; S.rowMenu = null; draw(); };
+      foot.push(share);
+    }
+    if (foot.length) kids.push(n('hr', {className: 'sw-rule'}), n('div', {className: 'sw-foot'}, foot));
+    return kids;
+  }
+
   function wire() {
     if (wired) return;
     wired = true;
@@ -109,6 +228,7 @@
   function close() {
     dropRowMenu();
     S.rowMenu = null;
+    S.find = '';
     if (S.step !== 'add') S.step = null;  // only typed text (Add place, a rename) waits for the next open
     if (menu) { menu.remove(); menu = null; }
     box.setAttribute('aria-expanded', 'false');
@@ -143,7 +263,7 @@
   // One saved place: the place (a link: one click opens it; a dashboard gets the kept list after #) and "…".
   function placeRow(p) {
     if (S.renaming === p.id) return renameRow(p);
-    const mark = P.isSecure(p.url) ? null : n('span', {className: 'badge attn'}, 'not secure');
+    const mark = P.isSecure(p.url) ? null : n('span', {className: 'badge attn', title: NOT_SECURE}, 'not secure', n('span', {className: 'sr-only'}, '. ' + NOT_SECURE));
     const details = n('span', {className: 'grow sw-item-details'},
       n('span', {className: 'sw-name'}, n('span', {className: 'ws-item-name'}, p.name), mark), n('span', {className: 'meta'}, placeLine(p)));
     const link = n('a', {className: 'sw-item', role: 'menuitem', href: p.url, title: p.url, 'data-testid': 'ws-place'}, placeBadge(p), details);
@@ -326,6 +446,8 @@
           n('span', {className: 'grow'}, S.arrived.length === 1 ? '1 new place from a link' : S.arrived.length + ' new places from a link'), review);
       }
       const openAdd = () => { S.form = S.form || {address: '', kind: 'workspace', name: '', error: ''}; S.step = 'add'; S.rowMenu = null; draw(); };
+      if (relayMode()) { menu.setAttribute('aria-label', 'Your workspaces'); menu.replaceChildren(...mergedList(banner, openAdd).flat().filter(Boolean)); menu.style.top = box.offsetTop + box.offsetHeight + 4 + 'px'; if (S.rowMenu) placeRowMenu(); return; }
+      menu.setAttribute('aria-label', 'Workspaces and saved places');
       kids = [banner, n('p', {className: 'eyebrow'}, 'On this computer'), local.map(item),
         local.length === 0 ? n('p', {className: 'meta sw-hint'}, 'No local workspaces available.') : null];
       if (P) {
@@ -356,6 +478,7 @@
     });
     box.insertAdjacentElement('afterend', menu);
     box.setAttribute('aria-expanded', 'true');
+    loadRel(false);
     draw();
     if (!S.step && !S.renaming) menu.querySelector('[role=menuitem]')?.focus();
     menu.onkeydown = e => {
@@ -401,8 +524,9 @@
     // a state without a look (orch look timed out on a busy computer) keeps the last one: the open menu and what was
     // typed in Add place stay
     look = e.detail && e.detail.look ? e.detail.look : look;
+    lastState = e.detail || lastState;
     paint();
-    if (look && first) { first = false; arrive(); }
+    if (look && first) { first = false; arrive(); loadRel(true); }
   });
   window.addEventListener('orch:look-saved', paint);
   window.addEventListener('orch:places-arrived', () => { if (!first) arrive(); });
