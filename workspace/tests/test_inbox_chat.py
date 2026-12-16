@@ -224,3 +224,32 @@ def test_move_text_says_why_no_helper_started():
     assert "Moved m1 to ACME-1 (Linde offer)." in out
     assert "No helper started: the ticket is in Backlog." in out
     assert out.endswith("Undo: orch chat move m1 chat")
+
+
+# ---- a text from another workspace (ORCH-3471, owner 16 Dec) ----------------------------------------------
+
+
+def test_a_workspace_thread_carries_the_line_for_their_text_and_never_for_ours(proj, monkeypatch):
+    from orch import net, relay, relay_view
+
+    directory = {"workspaces": [{"id": PEER, "name": "marketing", "can_send": {"text": True}}], "phones": []}
+    monkeypatch.setattr(relay, "_read_dir", lambda root: directory)
+    monkeypatch.setattr(relay_view, "thread", lambda r, ws: [])
+    tid = _ticket(proj, "Quartalsbericht Q4")
+    theirs, ours = "m_wsin000000000001", "m_wsout00000000001"
+    _item(proj, theirs, "Kurze Frage zum Quartalsbericht Q4", frm=PEER, reason="named", ticket=tid)
+    _item(proj, ours, "Ja, bitte", frm=PEER, reason="named", ticket=tid)  # a row for our id: never shown
+    stored = [
+        {"id": theirs, "at": "2026-12-08T12:34:00Z", "by": PEER, "text": "Kurze Frage", "state": "delivered"},
+        {"id": ours, "at": "2026-12-08T12:40:00Z", "by": "you", "text": "Ja, bitte", "state": "delivered"},
+    ]
+    thread = {"schema": "orch.chat-dm/1", "ws": PEER, "messages": stored}
+    net.write_json(chat._dm_path(proj, PEER), thread, True)
+    msgs = {m["id"]: m for m in chat.dm_conversation(proj, PEER)["messages"]}
+    line = msgs[theirs]["sorted"]
+    assert line["where"]["kind"] == "ticket" and line["where"]["id"] == tid and line["why"] == "you named it"
+    assert "sorted" not in msgs[ours]
+    # Move works on it as on a phone text, and the thread follows
+    inbox_chat.move(proj, theirs, "chat", by=YOU)
+    assert chat.dm_conversation(proj, PEER)["messages"][0]["sorted"]["where"]["kind"] == "chat"
+    assert chat.dm_read(proj, PEER)["messages"] == stored  # a pure read: the stored thread is as it was

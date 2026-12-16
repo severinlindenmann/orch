@@ -15,13 +15,11 @@ def test_done_when_flag(op, value):
     args = {"title": "Export"} if op == "ticket.new" else {"ticket": "t_abcdef"}
     args["done_when"] = value
     argv = actions.build_argv(op, args)
-    if op == "ticket.new":  # ORCH-3417: on stdin, never in the argv
-        assert not any(x.startswith("--done-when") for x in argv) and "--texts-stdin" in argv
-        assert json.loads(actions.new_ticket_input(op, args)).get("done_when", "") == value
-    elif value or op == "ticket.edit":
-        assert f"--done-when={value}" in argv
-    else:
-        assert not any(x.startswith("--done-when") for x in argv)
+    # ORCH-3417: on stdin, never in the argv (an edit's empty text goes too: it clears the field)
+    assert not any(x.startswith("--done-when") for x in argv) and "--texts-stdin" in argv
+    assert json.loads(actions.new_ticket_input(op, args)).get("done_when", "") == value
+    if op == "ticket.edit":
+        assert json.loads(actions.new_ticket_input(op, args)) == {"done_when": value}
 
 
 @pytest.mark.parametrize("value", ["First thing.\nSecond thing.", ""])

@@ -4477,6 +4477,10 @@ def sync_phone_views(root: Path) -> None:
         from orch import phone_needs
 
         phone_needs.sync(root)  # an add-on's Home row it marked for the phone, once (ORCH-3065)
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+        from orch import notify
+
+        notify.sync(root)  # ORCH-4150: one summary of what quiet hours held
 
 
 def _hint_applied(root: Path, m: dict) -> bool:

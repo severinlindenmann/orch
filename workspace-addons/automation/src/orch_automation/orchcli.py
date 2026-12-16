@@ -60,10 +60,11 @@ def refusal(default: str) -> str:
     return default if not error or error.startswith("ext.") else error
 
 
-def call(root: Path, *args: str, by: bool | str = True):
+def call(root: Path, *args: str, by: bool | str = True, stdin: str | None = None):
     """Run `orch <args> --json`. Returns parsed JSON, or None on failure / no JSON.
-    `by`: True = the scheduler (BY), a string = that actor (a person pressing a dashboard button), False = no --by."""
-    if by is False and "--" not in args:
+    `by`: True = the scheduler (BY), a string = that actor (a person pressing a dashboard button), False = no --by.
+    `stdin`: text for orch to read (a ticket's texts with --texts-stdin, ORCH-3417), never shown as an argument."""
+    if by is False and "--" not in args and stdin is None:
         got = _here(root, args)
         if got is not None:
             return got
@@ -75,7 +76,8 @@ def call(root: Path, *args: str, by: bool | str = True):
         head, tail = head[:cut], head[cut:]
     cmd = [*_orch_cmd(), *head, "--json"] + (["--by", actor] if by else []) + tail
     try:
-        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=120)
+        extra = {"input": stdin} if stdin is not None else {}
+        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=120, **extra)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if p.returncode != 0:

@@ -188,3 +188,42 @@ def test_the_phone_names_the_sign_in_command_of_the_known_check(tmp_path, wired)
     assert phone_alerts.text(a, sign_in="az login") == (
         "The Azure CLI login stopped working. Sign in again on your computer: az login"
     )
+
+
+def test_notifications_logins_switch_and_quiet_hours_keep_only_today(tmp_path, monkeypatch):
+    """ORCH-4150: in quiet hours a login that stopped or runs out today is still sent; a later one waits."""
+    from orch import notify
+
+    now = datetime(2026, 12, 4, 23, 0, tzinfo=UTC)
+    assert phone_alerts._today("2026-12-04T23:30:00Z", now, UTC)
+    assert not phone_alerts._today("2026-12-06T09:00:00Z", now, UTC)
+    assert not phone_alerts._today(None, now, UTC)
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: True)
+    assert notify.may_send(tmp_path, "logins", now, urgent=True) == notify.SEND
+    assert notify.may_send(tmp_path, "logins", now) == notify.HOLD
+
+
+def test_a_held_login_goes_out_once_it_runs_out_today(tmp_path, wired, monkeypatch):
+    """ORCH-4150: in quiet hours a login that does not run out today is counted for the summary; when it does
+    run out today (still quiet) it goes out on its own."""
+    from orch import notify
+
+    _seed(wired, VECTORS["workspace"][0])
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: True)
+    monkeypatch.setattr(phone_alerts, "_today", lambda ends_at, now, tz: False)
+    assert phone_alerts.sync(tmp_path, now=NOW, tz=UTC) == []
+    assert phone_alerts.sync(tmp_path, now=NOW, tz=UTC) == []  # counted once
+    assert notify._held(tmp_path)["kinds"] == {"logins": 1} and wired["sent"] == []
+    monkeypatch.setattr(phone_alerts, "_today", lambda ends_at, now, tz: True)
+    assert len(phone_alerts.sync(tmp_path, now=NOW, tz=UTC)) == 1
+
+
+def test_a_login_kept_off_by_its_switch_goes_out_when_it_is_on_again(tmp_path, wired):
+    from orch import config, notify
+
+    _seed(wired, VECTORS["workspace"][0])
+    config.set_notify(tmp_path, "logins", False)
+    assert phone_alerts.sync(tmp_path, now=NOW, tz=UTC) == [] and wired["sent"] == []
+    assert notify._held(tmp_path)["kinds"] == {}  # off is not held: no summary
+    config.set_notify(tmp_path, "logins", True)
+    assert len(phone_alerts.sync(tmp_path, now=NOW, tz=UTC)) == 1

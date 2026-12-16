@@ -95,6 +95,15 @@ sudo systemctl daemon-reload && sudo systemctl enable --now orch-relay-update-ch
 The update command replaces the program only. Changes to the deploy folder itself (service file, Caddy block, this
 command) come with a release's deploy folder and are named in its notes.
 
+Service sandbox (ORCH-4311): `orch-relay.service` and `orch-publish.service` run in a tight systemd sandbox (no
+capabilities, own user namespace, a system call filter; `systemd-analyze security orch-relay` scores about 1.1, publish
+about 1.3). A server installed before it gets it by copying the new service file from a release's deploy folder
+(this replaces the old file, so carry any own edit of it into a drop-in first):
+`sudo install -m 0644 deploy/orch-relay.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl
+restart orch-relay`; for publish the same with `deploy/orch-publish.service` from the publish release and
+`orch-publish`. Then remove a drop-in that only repeated these sandbox lines; keep one that opens a right again on
+purpose, such as the private port 80 drop-in (`docs/publish.md`, Private-network listener).
+
 ## Publishing releases
 
 Maintainers: after full CI and the release smoke checks required by AGENTS.md pass, set the Cargo package version

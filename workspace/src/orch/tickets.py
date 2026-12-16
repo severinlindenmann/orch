@@ -913,6 +913,9 @@ def apply_op(
         from orch import holders
 
         holders.touch(root, tid, by)
+    parent = out[0].get("parent") if isinstance(out[0], dict) else None
+    if isinstance(parent, str) and info.get("status") not in CLOSED and info.get("status_to") in CLOSED:
+        kids_finished(root, parent)  # ORCH-4302: the last sub-ticket sends a waiting epic to Review
     return out
 
 
@@ -1521,8 +1524,11 @@ def create(
     human_review: bool | None = None,
     waiting_on: dict | None = None,
     ready: bool = False,
+    space: str | None = None,
 ) -> dict:
-    """`ready` (ORCH-4073): made Ready (To do) in the same write, so the dispatcher starts it when its own
+    """`space` (ORCH-4222): the space it goes in (an id or a name); a sub-ticket is always in its parent's
+    space, so it inherits that one and a different one is refused.
+    `ready` (ORCH-4073): made Ready (To do) in the same write, so the dispatcher starts it when its own
     start could not (a ticket in Backlog is never started by automation, ORCH-2502).
     `waiting_on` (ORCH-4060, `ticket new --start-when`): made Waiting in the same write, so it never sits
     in Backlog where Prepare would start on it.
@@ -1540,6 +1546,11 @@ def create(
     if parent is not None:
         # the parent must exist (a new ticket has no children, so no loop; set_parent checks loops later)
         parent_ticket = load(root, parent)
+    space_id = None
+    if space is not None or (parent_ticket or {}).get("space"):
+        from orch import spaces
+
+        space_id = spaces.ticket_space_on_new(root, space, parent_ticket)
     fields = fields or {}
     for k, v in fields.items():
         clean_field(k, v)
@@ -1567,6 +1578,8 @@ def create(
     add_history(ticket, by, "Created" + under, at=t)
     if parent is not None:
         ticket["parent"] = parent
+    if space_id:
+        ticket["space"] = space_id
     if title_auto:
         ticket["title_auto"] = True
     if plan_first:  # "Show plan first": the agent plans, asks "Plan ready", waits (set at creation only)
@@ -1601,12 +1614,42 @@ def create(
     save(
         root, ticket
     )  # under the ticket lock; it also refuses an id that appeared meanwhile (revision differs)
+    if parent_ticket is not None and (space_id or _spaces_exist(root)):
+        ticket = _follow_parent_space(root, ticket, by)
     # ORCH-3554: the files folder exists from the start, so a helper's first look at it never fails
     try:
         artifacts_dir(root, ticket["id"])
     except (Refused, OSError):
         pass  # the ticket is made; the folder comes with the first file (artifacts-dir) instead
     return ticket
+
+
+def _spaces_exist(root: Path) -> bool:
+    return (Path(root) / ".orch" / "spaces").is_dir()
+
+
+def _follow_parent_space(root: Path, ticket: dict, by: str) -> dict:
+    """ORCH-4222: the parent may have moved to another space while this sub-ticket was made; under the
+    workspace's parent lock (which every space move holds) the new sub-ticket takes the parent's space now."""
+    from orch import spaces
+
+    with _locked(root, "parents", wait=15.0):
+        try:
+            want = load(root, ticket["parent"]).get("space")
+        except (Refused, OSError, ValueError):
+            return ticket
+        if want == ticket.get("space"):
+            return ticket
+        spaces.set_space_of(
+            root,
+            ticket["id"],
+            want,
+            by,
+            f"Follows its parent to the space {spaces.join_words(root, want)}"
+            if want
+            else "Follows its parent out of its space",
+        )
+        return load(root, ticket["id"])
 
 
 def checks_done(ticket: dict) -> tuple[int, int]:
@@ -1937,6 +1980,14 @@ def _finish_status(root: Path, ticket: dict, status: str, by: str, person: bool 
         ownerpick.refuse_ticket(ticket, person)
     if status in ("done", "review") and by.startswith("agent:") and ticket["status"] != status:
         _check_not_too_early(root, ticket)
+        if status == "done":
+            _check_can_finish(ticket, root)
+        kids = _kids_count(root, ticket["id"])
+        if kids["open"]:  # ORCH-4302: the epic stays in sight and waits; the last sub-ticket sends it on
+            if not waits_for_kids(ticket):  # asked again while it waits: no second line
+                ticket["waiting_on"] = {"kind": "tickets", "ref": ticket["id"]}
+                add_history(ticket, by, f"{by} sent it on; {KIDS_WAIT.format(**kids)}")
+            return "waiting", by
     if status == "waiting" and by.startswith("agent:") and not hidden_kind(ticket):
         _check_waits_on_something(ticket)
     if status == "done" and by.startswith("agent:"):
@@ -2961,6 +3012,11 @@ def _set_parent(root: Path, tid: str, parent: str | None, by: str, if_revision: 
     old_id = me.get("parent")
     if (new["id"] if new else None) == (old_id or None):
         return me  # nothing changes: no write, no history line
+    join = None
+    if new is not None:  # ORCH-4222: a sub-ticket is always in its parent's space
+        from orch import spaces
+
+        join = spaces.check_new_parent(me, new)
     try:
         old = load(root, old_id) if old_id else None
     except (Refused, OSError, ValueError):
@@ -2975,6 +3031,13 @@ def _set_parent(root: Path, tid: str, parent: str | None, by: str, if_revision: 
             add_history(ticket, by, "Put under " + _parent_words(new))
 
     t = apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
+    if join:  # it joins the parent's space, with its own sub-tickets
+        from orch import spaces
+
+        sp_words = spaces.join_words(root, join)
+        for kid in spaces.family_ids(root, tid):
+            spaces.set_space_of(root, kid, join, by, f"Added to the space {sp_words} with its parent")
+        t = load(root, tid)
     me_words = _parent_words(t)
     for other, words in ((old, f"{me_words} moved out"), (new, f"{me_words} added")):
         if other is None:
@@ -7132,3 +7195,64 @@ def children_counts(all_: list[dict], tid: str) -> dict:
 
 def open_children(root: Path, tid: str) -> list[dict]:
     return [k for k in children_of(list_all(root), tid) if k.get("status") not in CLOSED]
+
+
+KIDS_WAIT = (
+    "it waits for its sub-tickets ({closed} of {total} done) and moves to Review by itself when the last one "
+    "is finished"
+)
+KIDS_DONE = "All its sub-tickets are finished: moved to Review"
+KIDS_MESSAGE = (
+    "Waiting, not Review: its sub-tickets are still open. It moves to Review by itself when the last one is "
+    "finished; your run can end now."
+)
+
+
+def _kids_count(root: Path, tid: str) -> dict:
+    from orch import ticketindex
+
+    try:
+        return ticketindex.children_counts(ticketindex.rows(root)).get(tid) or ticketindex.no_children()
+    except (OSError, ValueError):
+        return ticketindex.no_children()
+
+
+def waits_for_kids(t: dict | None) -> bool:
+    w = (t or {}).get("waiting_on")
+    return (t or {}).get("status") == "waiting" and isinstance(w, dict) and w.get("kind") == "tickets"
+
+
+def kids_finished(root: Path, parent: str) -> dict | None:
+    """ORCH-4302: a sub-ticket was just finished. When its parent waits for its sub-tickets and none is open
+    any more, the parent moves to Review (a person accepts it there). Never raises; the parent or None."""
+    try:
+        if not waits_for_kids(load(root, parent)) or _kids_count(root, parent)["open"]:
+            return None
+
+        def op(ticket):
+            if not waits_for_kids(ticket) or _kids_count(root, parent)["open"]:
+                return  # counted again under the lock: a sub-ticket made or reopened meanwhile
+            ticket["status"], ticket["waiting_on"] = "review", None
+            add_history(ticket, SYSTEM, KIDS_DONE)
+
+        return apply_op(root, parent, op, by=SYSTEM)[0]
+    except Exception:  # noqa: BLE001 - a sub-ticket's own change never fails on its parent
+        return None
+
+
+def children_wait(root: Path, t: dict) -> dict | None:
+    """ORCH-4302: an open ticket whose own steps are finished and whose sub-tickets are still open (an epic
+    whose work goes on in them) waits for them: {"kind": "tickets", "what": "its sub-tickets (3 of 12 done)"},
+    else None. Its helper is then On hold, never Blocked or reminded. Counted from the ticket index."""
+    if t.get("status") in (*CLOSED, "review") or not t.get("id"):
+        return None
+    if any(not c.get("done") and not c.get("wont_do") for c in t.get("checklist") or []):
+        return None
+    c = _kids_count(root, t["id"])
+    if c["open"] <= 0:
+        return None
+    return {
+        "kind": "tickets",
+        "what": f"its sub-tickets ({c['closed']} of {c['total']} done)",
+        "ref": t["id"],
+    }

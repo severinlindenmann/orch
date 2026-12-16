@@ -486,7 +486,8 @@
     }
    ],
    "good": [
-    "A ticket with a draft, mockup or design always waits for you."
+    "A ticket with a draft, mockup or design always waits for you.",
+    "An epic whose sub-tickets are still open waits for them and comes to Check by itself when the last one is finished."
    ],
    "related": [
     "ticket-life",
@@ -623,6 +624,106 @@
     "live": [
      "helper-limit"
     ]
+   }
+  },
+  {
+   "id": "spaces",
+   "icon": "box",
+   "title": "Spaces",
+   "one": "One place per bigger topic: its tickets and loose to-dos together, sorted by what comes now and what later.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You make a space for a bigger topic",
+     "detail": "A name such as World Trip 2026; if you like a goal, an end date and an emoji."
+    },
+    {
+     "who": "you",
+     "text": "You put tickets in it, or make new ones there",
+     "detail": "A ticket brings its sub-tickets along. A sub-ticket is always in its parent's space.",
+     "branch": [
+      {
+       "if": "The ticket is in another space already",
+       "then": "Move it from there instead"
+      }
+     ]
+    },
+    {
+     "who": "you",
+     "text": "You note small things as to-dos",
+     "detail": "One line each, with files if needed: not everything needs a ticket."
+    },
+    {
+     "who": "you",
+     "text": "You sort the work into Now, Next, Later and Ideas",
+     "detail": "Move a row to another stage, before another row, or to another space."
+    },
+    {
+     "who": "helper",
+     "text": "Helpers work on its tickets as on any ticket",
+     "detail": "Steps, evidence and questions stay on each ticket."
+    },
+    {
+     "who": "you",
+     "text": "You finish the space when the topic is done",
+     "decision": true,
+     "branch": [
+      {
+       "if": "A helper still works on one of its tickets",
+       "then": "orch refuses until it stopped",
+       "stop": true
+      },
+      {
+       "if": "Nothing runs",
+       "then": "The space is finished"
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "Open tickets stay on the ticket list",
+     "detail": "They keep their space; you can open the space again at any time.",
+     "end": true
+    }
+   ],
+   "good": [
+    "A space never copies a ticket: each ticket only says which space it is in.",
+    "A finished space keeps its tickets and to-dos; open it again when the topic comes back."
+   ],
+   "related": [
+    "new-ticket",
+    "ticket-life"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch space new \"<name>\"",
+      "make a space"
+     ],
+     [
+      "orch space add \"<space>\" <ticket>",
+      "put a ticket in it, with its sub-tickets"
+     ],
+     [
+      "orch space todo \"<space>\" \"<text>\" --stage now",
+      "a loose to-do"
+     ],
+     [
+      "orch space show \"<space>\"",
+      "its tickets and to-dos by stage"
+     ]
+    ],
+    "files": [
+     [
+      ".orch/spaces/<id>.json",
+      "one file per space: to-dos, stages, order"
+     ],
+     [
+      ".orch/spaces/<id>/files/",
+      "the files of its to-dos"
+     ]
+    ],
+    "live": []
    }
   },
   {

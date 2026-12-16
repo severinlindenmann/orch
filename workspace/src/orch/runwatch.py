@@ -345,6 +345,10 @@ def waiting_on(root: Path, rec: dict | None, ticket: dict | None, table: list | 
             out.append({"kind": "pr", "what": f"pull request #{ref.rsplit('/', 1)[-1]}", "ref": ref})
         elif not open_q or ref not in open_q:
             out.append({"kind": "external", "what": ref or "something outside", "ref": ref})
+    if ticket and not open_q and (not isinstance(w, dict) or w.get("kind") == "tickets"):
+        kids = tickets.children_wait(root, t)  # ORCH-4302: an epic waits for its sub-tickets, never Blocked
+        if kids:
+            out.append(kids)
     live = (rec or {}).get("live") or {}
     if rec and rec.get("mode") == "live" and live.get("state") == "attention":
         asks = live.get("asks") if isinstance(live.get("asks"), str) else None

@@ -232,6 +232,49 @@ def test_a_ticket_waiting_on_a_finished_ticket_is_started_again_once(proj, run, 
     assert tend.run(proj)["actions"] == []  # never twice
 
 
+def test_the_wakes_pass_starts_a_done_wait_and_touches_no_idle_helper(proj, run, new_ticket, child, starts):
+    """ORCH-4298: `orch run tend --wakes` (the automation scheduler's call in every workspace) starts the
+    ticket whose wait on another ticket is over, once; an idle helper elsewhere is not reminded or ended."""
+    other, tid, idle = new_ticket("crew"), new_ticket("lead"), new_ticket("idle")
+    assert run("wait", tid, "--on", f"ticket:{other}", "--event", "done")[0] == 0
+    _live(proj, idle, child(), idle_for=60 * 60)
+    _status(proj, other, "review")
+    assert tend.wakes(proj)["actions"] == []  # it waits for Done, not Review
+    _status(proj, other, "done")
+    code, out, err = run("run", "tend", "--wakes", "--json", "--by", "agent:automation")  # the add-on's call
+    assert code == 0, err
+    assert [(a["key"], a["action"], a["done"]) for a in json.loads(out)["actions"]] == [
+        (tickets.load(proj, tid)["key"], "wake", True)
+    ]
+    assert starts == [(tid, runs_live.AUTOMATION_BY, {})]
+    assert "is Done now" in runs.undelivered(proj, tid)[0]["text"]
+    assert "Started the helper again" in _history(proj, tid)[-1]
+    assert _history(proj, idle) == [] and runs.read(proj, idle) is not None  # no reminder, not ended
+    assert tend.wakes(proj)["actions"] == []  # never twice
+
+
+def test_the_wakes_pass_does_nothing_while_paused_or_at_the_usage_limit(
+    proj, run, new_ticket, starts, monkeypatch
+):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "review")
+    brake.pause(proj, "human:tester")
+    assert tend.wakes(proj)["paused"] is True
+    brake.resume(proj, "human:tester")
+    limit = {"on": True}
+    monkeypatch.setattr(
+        tend.limitstop, "active", lambda root, now: {"until": now + 600} if limit["on"] else None
+    )
+    assert tend.wakes(proj)["actions"] == []
+    assert starts == [] and tickets.load(proj, tid)["status"] == "waiting"
+    limit["on"] = False
+    assert [a["action"] for a in tend.wakes(proj, dry_run=True)["actions"]] == ["wake"]
+    assert starts == []  # a dry run starts nothing
+    assert [a["action"] for a in tend.wakes(proj)["actions"]] == ["wake"]
+    assert [s[0] for s in starts] == [tid]
+
+
 PR_URL = "https://github.com/o/r/pull/9"
 
 

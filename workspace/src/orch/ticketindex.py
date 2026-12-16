@@ -23,7 +23,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-VERSION = 7  # a row or entry changed shape: an index of another version is rebuilt (7: done_at, closed_at)
+VERSION = 8  # a row or entry changed shape: an index of another version is rebuilt (8: space)
 NOTE_HEAD = 200
 _FILE_RE = re.compile(r"^(t_.*)\.json$", re.S)  # as tickets.list_all globs: t_*.json
 _NEWER_RE = re.compile(r"orch\.ticket/(\d+)$")
@@ -151,6 +151,7 @@ def _row(t: dict) -> dict:
         "parent": t.get("parent"),
         "epic": t.get("epic"),
         "release": t.get("release"),
+        "space": t.get("space"),  # ORCH-4222
         "created_at": t.get("created_at"),
         "updated_at": t.get("updated_at"),
         "due": t.get("due"),

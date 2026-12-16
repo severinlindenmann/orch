@@ -109,3 +109,67 @@ def test_texts_on_both_ways_are_refused(ws, run):
 def test_a_title_is_still_needed_without_stdin(ws, run):
     code, out, err = run("ticket", "new")
     assert code == 2 and "needs a title" in out + err
+
+
+# --- orch ticket edit --texts-stdin (ORCH-3417 rest: the ticket page's edits) ---
+
+
+def _made(run) -> str:
+    code, out, err = run(
+        "ticket", "new", "--texts-stdin", "--json", stdin=_texts(title="T", note="old", done_when="d")
+    )
+    assert code == 0, out + err
+    return json.loads(out)["id"]
+
+
+def test_edit_texts_come_from_stdin(ws, run):
+    tid = _made(run)
+    code, out, err = run(
+        "ticket", "edit", tid, "--texts-stdin", "--owner", "Sam", "--json",
+        stdin=_texts(title="Export für März", note="-n first\nsecond"),
+    )  # fmt: skip
+    assert code == 0, out + err
+    t = json.loads(out)
+    assert t["title"] == "Export für März" and t["note"] == "-n first\nsecond"
+    assert t["done_when"] == "d" and t["owner"] == "Sam"  # a text not sent stays
+
+
+def test_edit_empty_text_clears_it(ws, run):
+    tid = _made(run)
+    code, out, err = run(
+        "ticket", "edit", tid, "--texts-stdin", "--json", stdin=_texts(note="", done_when="")
+    )
+    assert code == 0, out + err
+    t = json.loads(out)
+    assert not t.get("note") and not t.get("done_when") and t["title"] == "T"
+
+
+def test_edit_a_secret_on_stdin_is_refused_and_not_repeated(ws, run):
+    tid = _made(run)
+    code, out, err = run("ticket", "edit", tid, "--texts-stdin", stdin=_texts(note=NOTE))
+    assert code == 2 and SECRET not in out + err
+    code, out, _ = run("ticket", "show", tid, "--json")
+    assert json.loads(out)["note"] == "old"
+
+
+@pytest.mark.parametrize(
+    "stdin",
+    [b"", b"not json", b"[]", b"{}", _texts(title=5), _texts(owner="x"), _texts(note=["a"]), b"\xff\xfe"],
+)  # fmt: skip
+def test_edit_bad_stdin_is_refused(ws, run, stdin):
+    tid = _made(run)
+    code, out, err = run("ticket", "edit", tid, "--texts-stdin", stdin=stdin)
+    assert code == 2 and "--texts-stdin" in out + err
+
+
+def test_edit_texts_on_both_ways_are_refused(ws, run):
+    tid = _made(run)
+    for argv in (["--title", "x"], ["--note", ""], ["--done-when", "d"]):
+        code, out, err = run("ticket", "edit", tid, "--texts-stdin", *argv, stdin=_texts(note="n"))
+        assert code == 2 and "only on stdin" in out + err
+
+
+def test_edit_an_empty_title_is_refused(ws, run):
+    tid = _made(run)
+    code, out, err = run("ticket", "edit", tid, "--texts-stdin", stdin=_texts(title="  "))
+    assert code == 2

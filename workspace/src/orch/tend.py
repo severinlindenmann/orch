@@ -78,7 +78,8 @@ BEFORE_LIMIT = 5 * 60  # a stuck helper starts fresh this long before any `orch 
 GONE = ("done", "dropped")  # nothing is left: no reason to keep the session warm
 RESTART_EVERY = 6 * 3600  # at most one fresh start per ticket in this time
 FINISHED = runs_live.FINISHED
-WAIT_KINDS = ("person", "time", "ticket", "pr")  # something wakes these; "external" is only left alone
+# something wakes these ("tickets": an epic's sub-tickets, ORCH-4302); "external" is only left alone
+WAIT_KINDS = ("person", "time", "ticket", "pr", "tickets")
 STATE_MAX = 256 * 1024
 # ORCH-642: "working" this long with no hook: look whether it stopped on the limit
 STUCK_WORKING_SECONDS = 2 * 60
@@ -472,6 +473,9 @@ def _wakes(root: Path) -> list[dict]:
     out = []
     for t in tickets.list_all(root):
         w = t.get("waiting_on") if t.get("status") == "waiting" else None
+        if tickets.waits_for_kids(t) and tickets.children_wait(root, {**t, "status": "active"}) is None:
+            out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
+            continue
         if not isinstance(w, dict) or w.get("kind") not in ("ticket", "pr") or runs.read(root, t["id"]):
             continue
         if w["kind"] == "pr":
@@ -490,6 +494,62 @@ def _wakes(root: Path) -> list[dict]:
         if seen is not None:
             out.append({"ticket": t["id"], "key": _key(t), "t": t, "w": w, **seen})
     return out
+
+
+def _wake(root: Path, row: dict) -> str | None:
+    """Act on one row of _wakes: "" when it asked (or the question failed), None when it was no longer
+    this pass's to start (cleared first elsewhere), else the history line of the start."""
+    tid = row["ticket"]
+    if row["action"] == "ask":
+        with contextlib.suppress(Exception):
+            if startwhen.ask(root, row["t"], row["w"], row["why"], row["other"], BY):
+                return ""
+        return None
+    if row.get("kind") == "pr":
+        tickets.wait(root, tid, None, None, BY, clear=True)  # it is Working again: never woken twice
+    elif not tickets.clear_wait_if(root, tid, row["w"], BY):
+        return None
+    runs.pending_add(root, tid, BY, "event", wake_text(row, root), VIA)
+    try:
+        r = runs.start(root, tid, runs_live.AUTOMATION_BY)
+        how = f"run {r['run']}"
+    except runs.Busy:
+        how = "it waits in line for a free slot"
+    except Exception as e:  # noqa: BLE001 - the reason goes into the history
+        how = f"it could not start: {e}"
+    what = (
+        f"which it waited on, is {row['other_status']}"
+        if row.get("kind") == "pr"
+        else f"the ticket it waited on, is {startwhen.WORDS.get(row['other_status'], 'finished')}"
+    )
+    return f"Started the helper again: {row['other']}, {what} ({how})."
+
+
+def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
+    """ORCH-4298: only the wakes of a pass (a ticket that waits on another ticket or on a pull request), for
+    the background pass that runs in every workspace (once a minute): before, only a full `orch run tend`
+    (a repeat set up by hand) started them, so in most workspaces a start-after wait never fired. The same
+    rules as the full pass: nothing while paused or while the usage limit holds, a ticket starts once."""
+    now = time.time() if now is None else now
+    if brake.paused(root) is not None:
+        return {"paused": True, "actions": [], "queue": []}
+    if limitstop.active(root, now) is not None:
+        return {"paused": False, "actions": [], "queue": []}  # nothing is woken while the limit holds
+    done = []
+    with _lock(root, 30.0):
+        for row in _wakes(root):
+            public = {k: row[k] for k in ("ticket", "key", "action") if k in row}
+            if dry_run:
+                done.append({**public, "done": False})
+                continue
+            line = _wake(root, row)
+            if line is None:
+                continue
+            if line:
+                with contextlib.suppress(Exception):
+                    tickets.log(root, row["ticket"], line, BY)
+            done.append({**public, "done": True, "text": line})
+    return {"paused": False, "actions": done, "queue": []}
 
 
 def wake_text(row: dict, root: Path | None = None) -> str:
@@ -708,29 +768,17 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             continue
         elif action == "forget":
             state.pop(tid, None)
-        elif action == "ask":
-            with contextlib.suppress(Exception):
-                if startwhen.ask(root, row["t"], row["w"], row["why"], row["other"], BY):
-                    done.append({**public, "done": True, "text": ""})
-        elif action == "wake":
-            if row.get("kind") == "pr":
-                tickets.wait(root, tid, None, None, BY, clear=True)  # it is Working again: never woken twice
-            elif not tickets.clear_wait_if(root, tid, row["w"], BY):
+        elif action == "kids":
+            if tickets.kids_finished(root, tid):  # its last sub-ticket was finished while it was set Waiting
+                done.append({**public, "done": True, "text": tickets.KIDS_DONE})
+            continue
+        elif action in ("ask", "wake"):
+            line = _wake(root, row)
+            if line is None:
                 continue  # ORCH-4060: another pass or a click cleared it first and starts it: never twice
-            runs.pending_add(root, tid, BY, "event", wake_text(row, root), VIA)
-            try:
-                r = runs.start(root, tid, runs_live.AUTOMATION_BY)
-                how = f"run {r['run']}"
-            except runs.Busy:
-                how = "it waits in line for a free slot"
-            except Exception as e:  # noqa: BLE001 - the reason goes into the history
-                how = f"it could not start: {e}"
-            what = (
-                f"which it waited on, is {row['other_status']}"
-                if row.get("kind") == "pr"
-                else f"the ticket it waited on, is {startwhen.WORDS.get(row['other_status'], 'finished')}"
-            )
-            line = f"Started the helper again: {row['other']}, {what} ({how})."
+            if not line:
+                done.append({**public, "done": True, "text": ""})  # asked: the question is the ticket's line
+                continue
         elif action == "leave":
             state[tid] = {**state.get(tid, {}), "left": True}
             line = (
@@ -893,6 +941,7 @@ WORDS = {
     "restart": "started fresh",
     "leave": "left for a person",
     "wake": "started again (what it waited on is finished)",
+    "kids": "moved to Review (all its sub-tickets are finished)",
     "limit": "held until the usage limit resets",
     "resume": "started again (the usage limit reset)",
     "carry": "sent on (the account was switched at the usage limit)",

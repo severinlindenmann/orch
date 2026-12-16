@@ -28,9 +28,9 @@
           "type": "object",
           "required": ["kind"],
           "properties": {
-            "kind": { "enum": ["time", "ticket", "pr", "question", "external"] },
+            "kind": { "enum": ["time", "ticket", "pr", "question", "external", "tickets"] },
             "until": { "$ref": "#/$defs/time" },
-            "ref": { "type": "string", "minLength": 1, "maxLength": 200, "description": "question: q1 · ticket: t_… · pr: a GitHub pull request URL the ticket links (the helper watcher wakes the ticket once the pull-requests add-on sees it merged or closed) · external: ws_…, wh_…, a person, a PR URL, free text · time (optional): what it waits for, as a person wrote it" },
+            "ref": { "type": "string", "minLength": 1, "maxLength": 200, "description": "question: q1 · ticket: t_… · pr: a GitHub pull request URL the ticket links (the helper watcher wakes the ticket once the pull-requests add-on sees it merged or closed) · external: ws_…, wh_…, a person, a PR URL, free text · tickets: the ticket's own id (an epic waits for its sub-tickets and moves to Review by itself when the last one is finished) · time (optional): what it waits for, as a person wrote it" },
             "hold": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$", "description": "external only: a start hold (ORCH-4047). The add-on (manifest name) whose before-start answer said wait. It lifts the hold when its reason ends; `orch run tend` lifts a hold 30 minutes old (the next start asks the add-ons again); `orch needs` names one that is older and was not lifted." },
             "at": { "$ref": "#/$defs/time", "description": "With hold: when the hold was set." },
             "was": { "enum": ["open", "ready"], "description": "With hold: the status the ticket goes back to when the hold is lifted." }
@@ -170,6 +170,7 @@
     "kept_open": { "const": true, "description": "Optional. The ticket stays open for good, e.g. a role kept by hand (ORCH-2581): the Tickets page shows it under Ongoing, beside the tickets that repeat by themselves, not among the work. No field means off. Set with orch ticket edit --keep-open yes|no or Keep open in a ticket's menu. Older orch versions ignore it." },
     "start_requires": { "type": "object", "additionalProperties": false, "required": ["ticket", "question", "answer"], "properties": { "ticket": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$" }, "question": { "type": "string", "pattern": "^q[A-Za-z0-9_-]{0,31}$" }, "answer": { "type": "string", "minLength": 1, "maxLength": 60 } }, "description": "Optional, no longer read. Older orch versions set it at creation (orch ticket new --start-requires) as a start check; the owner dropped that check (ORCH-29). Old tickets may still carry it." },
     "lane_order": { "type": "object", "additionalProperties": false, "required": ["lane", "n"], "properties": { "lane": { "type": "string", "pattern": "^[a-z][a-z_]{0,23}$" }, "n": { "type": "integer", "minimum": 1 } }, "description": "Optional. The place of the ticket inside one board lane, 1 = first (orch ticket order). Used only while the ticket is still in that lane." },
+    "space": { "type": "string", "pattern": "^s_[a-z0-9]{6,16}$", "description": "Optional (ORCH-4222). Id of the space the ticket is in (.orch/spaces/<id>.json, space.schema.json). Set by `orch space add`, `orch space move` and `orch ticket new --space`. A sub-ticket is always in its parent's space: it inherits it when made, moves with its parent, and a parent of another space is refused. No field: in no space." },
     "parent": { "oneOf": [{ "$ref": "#/$defs/tid" }, { "type": "null" }], "description": "Optional. Id of the parent ticket (sub-tickets, an epic). Set at creation or later with `orch ticket edit --parent` (never a loop). Children are not stored on the parent: they are found by reading every ticket's parent." },
     "work": {
       "type": "object",

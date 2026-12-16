@@ -386,6 +386,10 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             if p
             else f"Sub-ticket of: {t['parent']} (parent missing)"
         )
+    if t.get("space") and root is not None:  # ORCH-4222
+        from orch import spaces
+
+        out.append(f"Space: {spaces.join_words(root, t['space'])} ({t['space']})")
     if root is not None:
         from orch import ticketindex  # the index rows, not every ticket file (ORCH-1622)
 
@@ -405,6 +409,10 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             )
         elif w["kind"] == "pr":
             out.append(f"Waiting for: pull request {w['ref']} to be merged")
+        elif w["kind"] == "tickets":  # ORCH-4302: an epic
+            out.append(
+                "Waiting for: its sub-tickets; it moves to Review by itself when the last one is finished"
+            )
         else:
             out.append(
                 "Waiting for: " + ("an answer" if w["kind"] == "question" else f"{w['kind']} {w['ref']}")
@@ -525,6 +533,7 @@ ADVANCED_TOP = {
     "tools",  # ORCH-589: --help-all only (updates are a person's choice in Settings)
     "run",  # ORCH-1877: --help-all only
     "inbox",  # ORCH-4001: --help-all only (people use the Inbox page)
+    "space",  # ORCH-4222: --help-all only (people will use the Spaces page)
     "agents",
     "config",
 }
@@ -705,9 +714,11 @@ def build_parser(
 TEXTS_STDIN_MAX = 1024 * 1024  # UTF-8 bytes of the JSON on stdin; the ticket's own limits apply after it
 
 
-def _ticket_texts_stdin() -> dict:
+def _ticket_texts_stdin(edit: bool = False) -> dict:
     """{"title", "note"?, "done_when"?} for `orch ticket new --texts-stdin` (ORCH-3417). Refused unless stdin
-    holds a JSON object with a text title and only these texts. A refusal never repeats what was read."""
+    holds a JSON object with a text title and only these texts. A refusal never repeats what was read.
+    `edit` (`orch ticket edit --texts-stdin`): every text is optional, at least one is there, and an empty
+    note or done-when stays (it clears the field)."""
     raw = b"" if term.is_terminal(sys.stdin) else sys.stdin.buffer.read(TEXTS_STDIN_MAX + 1)
     shape = '{"title": "...", "note": "...", "done_when": "..."}'
     if len(raw) > TEXTS_STDIN_MAX:
@@ -716,11 +727,16 @@ def _ticket_texts_stdin() -> dict:
         data = json.loads(raw.decode("utf-8")) if raw.strip() else None
     except (ValueError, RecursionError):  # RecursionError: `[[[[...` nested too deep
         raise Refused(f"--texts-stdin reads JSON from stdin: {shape}. This was not valid JSON.") from None
-    if not isinstance(data, dict) or not isinstance(data.get("title"), str):
+    if edit:
+        if not isinstance(data, dict) or not data:
+            raise Refused(f"--texts-stdin reads JSON with the texts to change from stdin: {shape}")
+    elif not isinstance(data, dict) or not isinstance(data.get("title"), str):
         raise Refused(f"--texts-stdin reads JSON with a title from stdin: {shape}")
     extra = set(data) - {"title", "note", "done_when"}
     if extra or any(not isinstance(v, str) for v in data.values()):
         raise Refused(f"--texts-stdin takes only texts for title, note and done_when: {shape}")
+    if edit:
+        return dict(data)
     return {k: v for k, v in data.items() if k == "title" or v}
 
 
@@ -791,6 +807,9 @@ def _ticket_parsers(sub, common):
         help="with --start-when: the ticket is one of this connected workspace (private relay)",
     )
     x.add_argument("--parent", metavar="ID", help="make it a sub-ticket of this ticket")
+    x.add_argument(
+        "--space", metavar="SPACE", help="put it in this space (name or id); a sub-ticket is in its parent's"
+    )
     x.add_argument("--owner", help="who owns it (a name)")
     x.add_argument(
         "--due", metavar="DAY[ HH:MM]|HH:MM", help="due day, with an optional time (18:30 = today)"
@@ -897,6 +916,12 @@ def _ticket_parsers(sub, common):
     )
     x.add_argument("--note", help="a free note (empty clears)")
     x.add_argument("--done-when", help="what should be true when it is done (empty clears)")
+    x.add_argument(
+        "--texts-stdin",
+        action="store_true",
+        help='read the new title, note or done-when as JSON from stdin ({"note": ...}; an empty text clears '
+        "it), so they never show in the list of running programs",
+    )
     x.add_argument(
         "--parent", metavar="ID", help="put it under this ticket, e.g. an epic (empty takes it out)"
     )
@@ -1356,6 +1381,7 @@ _PARSERS = (
     *("cli_screen", "cli_shot", "cli_config", "cli_github", "cli_look", "cli_chat", "cli_manager"),
     "cli_session",
     "cli_inbox",
+    "cli_space",
 )
 _OWNER = {
     **dict.fromkeys(("init", "work-check", "tokens", "changes", "triage", "update"), "_leading_parsers"),
@@ -1391,6 +1417,7 @@ _OWNER = {
     "inbox": "cli_inbox",
     "manager": "cli_manager",
     "session": "cli_session",
+    "space": "cli_space",
 }
 _RUN_HERE = frozenset({"cli_clients", "cli_job", "cli_record", "cli_chat"})  # run() calls these by name
 
@@ -1752,6 +1779,7 @@ def run(args: argparse.Namespace) -> None:
             release=args.release,
             human_review=None if args.human_review is None else args.human_review == "yes",
             waiting_on=start_when,
+            space=args.space,
         )
         if kept is not None:
             keepkey.store(root, args.keep_key, kept, t, by())
@@ -1878,7 +1906,9 @@ def run(args: argparse.Namespace) -> None:
         if hint and t["status"] == "review":
             shown = {**shown, "next_step": hint}
         text = (
-            tickets.REVIEW_MESSAGE
+            tickets.KIDS_MESSAGE
+            if args.status in ("done", "review") and tickets.waits_for_kids(t)
+            else tickets.REVIEW_MESSAGE
             if args.status == "done" and t["status"] == "review"
             else tickets.CLOSED_ITSELF_MESSAGE
             if closed
@@ -1888,6 +1918,12 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "ticket" and sub == "edit":
         keys = ("owner", "due", "note", "done_when")
         fields = {k: getattr(args, k) for k in keys if getattr(args, k) is not None}
+        if args.texts_stdin:  # ORCH-3417: a refused password in a text never shows in the process list
+            if args.title is not None or args.note is not None or args.done_when is not None:
+                raise Refused("With --texts-stdin the title, note and done-when come only on stdin.")
+            texts = _ticket_texts_stdin(edit=True)
+            args.title = texts.pop("title", None)
+            fields.update(texts)
         if (
             args.title is None
             and not fields
@@ -2315,6 +2351,8 @@ def run(args: argparse.Namespace) -> None:
 
                 if isinstance(q.get("card"), dict):
                     pic_warn = phone_view.card_phone_problems(root, t["id"], q["card"], q.get("shown") or {})
+        elif not _questions_to_phone(root, t["id"], q):
+            pass  # ORCH-4150: questions are off on the phone or it is quiet hours: sent later (orch.notify)
         elif args.phone:
             lone = relay.no_phone(root, check=True)  # ORCH-2550: before the send, so its log says the same
             cli_clients.send_phone_question(root, t["id"], q, args.preview, args.scope)
@@ -2792,6 +2830,21 @@ def _sub_word(argv: list[str]) -> str:
 
 
 _ASK_SHOWN = {"file": "file", "before": "file", "after": "file", "open": "address"}
+
+
+def _questions_to_phone(root, tid: str, q: dict) -> bool:
+    """Settings > Notifications (ORCH-4150): True when a new question may go to the phones now. While its
+    switch is off or in quiet hours it stays off the phone (owner, q4); orch.notify sends it once allowed."""
+    from orch import notify
+
+    try:
+        if notify.questions_allowed(root):
+            return True
+    except (Refused, OSError, ValueError):
+        return True  # a broken setting never keeps a question from the phone
+    if onesend.relay_ready(root):
+        notify.hold_question(root, tid, q["id"])  # a failure here is said; the question is still saved
+    return False
 
 
 def _asking_ticket(root) -> str | None:

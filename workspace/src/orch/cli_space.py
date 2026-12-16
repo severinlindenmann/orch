@@ -1,0 +1,227 @@
+"""`orch space`: spaces, one place per bigger topic (ORCH-4222). The data and rules are in orch.spaces; this
+module only reads the arguments and prints."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from orch import history, nextstep, spaces, tickets
+from orch.errors import Refused
+
+_STAGE_HELP = "now, next, later or idea"
+
+
+def add_parsers(sub, common) -> None:
+    p = sub.add_parser("space", parents=[common], help="spaces: one place per bigger topic")
+    ps = p.add_subparsers(dest="space_cmd", metavar="<command>")
+    q = ps.add_parser("new", parents=[common], help="make a space")
+    q.add_argument("name")
+    q.add_argument("--goal", help="what it is for, one line")
+    q.add_argument("--ends", metavar="YYYY-MM-DD", help="its end date, if it has one")
+    q.add_argument("--icon", help="one emoji")
+    q = ps.add_parser("list", parents=[common], help="show the open spaces (the default)")
+    q.add_argument("--all", action="store_true", help="finished spaces too")
+    q = ps.add_parser("show", parents=[common], help="show one space: its tickets and to-dos by stage")
+    q.add_argument("space", help="its name or id")
+    q = ps.add_parser("edit", parents=[common], help="change a space's name, goal, end date or icon")
+    q.add_argument("space", help="its name or id")
+    q.add_argument("--name")
+    q.add_argument("--goal", help='one line ("" takes it away)')
+    q.add_argument("--ends", metavar="YYYY-MM-DD", help='its end date ("" takes it away)')
+    q.add_argument("--icon", help='one emoji ("" takes it away)')
+    q = ps.add_parser("add", parents=[common], help="put tickets in a space, with their sub-tickets")
+    q.add_argument("space", help="its name or id")
+    q.add_argument("tickets", nargs="+", metavar="ticket")
+    q.add_argument("--stage", help=f"{_STAGE_HELP} (default: next)")
+    q = ps.add_parser("remove", parents=[common], help="take a ticket out of a space, or delete a to-do")
+    q.add_argument("space", help="its name or id")
+    q.add_argument("item", help="a ticket, or a to-do (d1, d2, ...)")
+    q = ps.add_parser("move", parents=[common], help="move a ticket or to-do to a stage, a place or a space")
+    q.add_argument("space", help="the space it is in now")
+    q.add_argument("item", help="a ticket, or a to-do (d1, d2, ...)")
+    q.add_argument("--stage", help=_STAGE_HELP)
+    q.add_argument("--before", metavar="ITEM", help="put it right before this ticket or to-do")
+    q.add_argument("--to", metavar="SPACE", help="move it to this space (a ticket with its sub-tickets)")
+    q = ps.add_parser("todo", parents=[common], help="add a to-do to a space, or change one")
+    q.add_argument("space", help="its name or id")
+    q.add_argument("text", nargs="?", help="what to do, one line")
+    q.add_argument("--stage", help=f"{_STAGE_HELP} (default: next)")
+    q.add_argument(
+        "--file", action="append", default=[], metavar="PATH", help="a file for it (again for more)"
+    )
+    q.add_argument("--item", metavar="TODO", help="change this to-do (d1, d2, ...) instead of adding one")
+    q = ps.add_parser("done", parents=[common], help="tick a to-do off")
+    q.add_argument("space", help="its name or id")
+    q.add_argument("item", help="the to-do (d1, d2, ...)")
+    q.add_argument("--undo", action="store_true", help="open it again")
+    q = ps.add_parser("notes", parents=[common], help="write a space's notes")
+    q.add_argument("space", help="its name or id")
+    q.add_argument("text")
+    q.add_argument("--add", action="store_true", help="add to the notes instead of replacing them")
+    q = ps.add_parser("finish", parents=[common], help="finish a space (open tickets stay on the list)")
+    q.add_argument("space", help="its name or id")
+    q = ps.add_parser("reopen", parents=[common], help="open a finished space again")
+    q.add_argument("space", help="its name or id")
+
+
+def _out(args, data, text: str) -> None:
+    if args.json:
+        data = history.shown_json(history.args_root(args), data)
+    nextstep.remember(args, data)
+    print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else text)
+
+
+def _head(sp: dict) -> str:
+    icon = f"{sp['icon']} " if sp.get("icon") else ""
+    return f"{icon}{sp['name']}  [{sp['id']}]"
+
+
+def _list_text(rows: list[dict]) -> str:
+    if not rows:
+        return 'No spaces yet. Make one: orch space new "<name>"'
+    out = ["Spaces:"]
+    for v in rows:
+        c = v["counts"]
+        bits = [
+            f"{c['tickets_open']} open ticket{'s' if c['tickets_open'] != 1 else ''}",
+            f"{c['todos_open']} to-do{'s' if c['todos_open'] != 1 else ''}",
+        ]
+        if v.get("ends"):
+            bits.append(f"ends {v['ends']}")
+        if v.get("finished_at"):
+            bits.append("finished")
+        out.append(f"  {_head(v)}  " + ", ".join(bits))
+    return "\n".join(out)
+
+
+def _row_text(r: dict, indent: str = "  ") -> list[str]:
+    if r["kind"] == "todo":
+        files = f"  ({len(r['files'])} file{'s' if len(r['files']) != 1 else ''})" if r["files"] else ""
+        return [f"{indent}{'[x]' if r['done'] else '[ ]'} {r['id']}  {r['text']}{files}"]
+    st = r["steps"]
+    bits = [tickets.STATUS_WORDS.get(r["status"], r["status"])]
+    if st["total"]:
+        bits.append(f"{st['done']} of {st['total']} done")
+    if r["questions_open"]:
+        bits.append("needs you")
+    lines = [f"{indent}{r['key'] or r['id']}  {r['title']}  ({', '.join(bits)})"]
+    for k in r["sub"]:
+        lines += _row_text(k, indent + "    ")
+    return lines
+
+
+def _show_text(v: dict) -> str:
+    out = [_head(v)]
+    if v.get("finished_at"):
+        out.append(f"Finished: {v['finished_at'][:10]}")
+    if v.get("goal"):
+        out.append(f"Goal: {v['goal']}")
+    if v.get("ends"):
+        out.append(f"Ends: {v['ends']}")
+    if v.get("notes"):
+        first = v["notes"].strip().splitlines()[0]
+        out.append(f"Notes: {first[:120]}{' ...' if len(v['notes'].strip()) > len(first[:120]) else ''}")
+    rows = v["rows"]
+    if not rows:
+        out.append("Nothing in it yet.")
+    open_rows = [r for r in rows if not _finished(r)]
+    for st in spaces.STAGES:
+        mine = [r for r in open_rows if r["stage"] == st]
+        if mine:
+            out.append(spaces.STAGE_WORDS[st])
+            for r in mine:
+                out += _row_text(r)
+    finished = [r for r in rows if _finished(r)]
+    if finished:
+        out.append("Done")
+        for r in finished:
+            out += _row_text(r)
+    return "\n".join(out)
+
+
+def _finished(r: dict) -> bool:
+    return r["done"] if r["kind"] == "todo" else r["status"] in tickets.CLOSED
+
+
+def dispatch(args, root: Path) -> bool:
+    if args.cmd != "space":
+        return False
+    cmd = getattr(args, "space_cmd", None) or "list"
+    by = tickets.acting_by(args)
+    if cmd == "list":
+        rows = [
+            spaces.view(root, s) for s in spaces.list_all(root, include_finished=getattr(args, "all", False))
+        ]
+        _out(args, {"spaces": rows}, _list_text(rows))
+        return True
+    if cmd == "new":
+        sp = spaces.create(root, args.name, by, goal=args.goal, ends=args.ends, icon=args.icon)
+        _out(args, {"ok": True, "space": sp}, f"Made the space {_head(sp)}")
+        return True
+    if cmd == "show":
+        v = spaces.view(root, spaces.resolve(root, args.space))
+        _out(args, v, _show_text(v))
+        return True
+    if cmd == "edit":
+        sp = spaces.edit(root, args.space, by, name=args.name, goal=args.goal, ends=args.ends, icon=args.icon)
+        _out(args, {"ok": True, "space": sp}, f"Saved {_head(sp)}")
+        return True
+    if cmd == "add":
+        sp, added = spaces.add(root, args.space, args.tickets, by, stage=args.stage)
+        keys = ", ".join(t.get("key") or t["id"] for t in added)
+        _out(
+            args,
+            {"ok": True, "space": sp, "added": [{"id": t["id"], "key": t.get("key")} for t in added]},
+            f"Added {keys} to {sp['name']}",
+        )
+        return True
+    if cmd == "remove":
+        sp, gone = spaces.remove(root, args.space, args.item, by)
+        line = (
+            f"Deleted the to-do {args.item} from {sp['name']}"
+            if gone["kind"] == "todo"
+            else f"Took {args.item} out of {sp['name']}; it stays on the ticket list"
+        )
+        _out(args, {"ok": True, "space": sp, "removed": gone}, line)
+        return True
+    if cmd == "move":
+        sp = spaces.move(root, args.space, args.item, by, stage=args.stage, to=args.to, before=args.before)
+        _out(args, {"ok": True, "space": sp}, f"Moved {args.item} in {sp['name']}")
+        return True
+    if cmd == "todo":
+        sp, d = spaces.todo(
+            root, args.space, by, text=args.text, stage=args.stage, files=args.file, item=args.item
+        )
+        verb = "Changed" if args.item else "Added"
+        _out(
+            args,
+            {"ok": True, "space": sp, "todo": d},
+            f"{verb} the to-do {d['id']} in {sp['name']} ({spaces.STAGE_WORDS[d['stage']]})",
+        )
+        return True
+    if cmd == "done":
+        sp, d = spaces.done(root, args.space, args.item, by, undo=args.undo)
+        _out(
+            args,
+            {"ok": True, "space": sp, "todo": d},
+            f"{'Opened' if args.undo else 'Ticked off'} {d['id']}: {d['text']}",
+        )
+        return True
+    if cmd == "notes":
+        sp = spaces.set_notes(root, args.space, args.text, by, add=args.add)
+        _out(args, {"ok": True, "space": sp}, f"Saved the notes of {sp['name']}")
+        return True
+    if cmd == "finish":
+        sp = spaces.finish(root, args.space, by)
+        _out(
+            args,
+            {"ok": True, "space": sp},
+            f"Finished {sp['name']}. Its open tickets stay on the ticket list.",
+        )
+        return True
+    if cmd == "reopen":
+        sp = spaces.reopen(root, args.space, by)
+        _out(args, {"ok": True, "space": sp}, f"Opened {sp['name']} again")
+        return True
+    raise Refused(f"Unknown: orch space {cmd}")

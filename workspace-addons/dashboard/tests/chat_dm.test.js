@@ -339,6 +339,25 @@ test('O-26: the workspace conversation shows helper texts short, files, tasks an
   assert.doesNotMatch(view, /Picked up · ORCH-12/);               // an old "picked up" is in the opened message, not on every line
   assert.match(JSON.stringify(c.chatList()), /Thanks/);
 });
+// ORCH-3471 (owner, 16 Dec): a text from another workspace that orch sorted gets the same line with Move as a phone text
+test('ORCH-3471: a sorted text from a workspace shows where it went with Move, in place of Picked up; ours never', () => {
+  const c = context();
+  const sorted = {id:'m_kkkkkkkkkkkkkkkk', where:{kind:'ticket', id:'t_q4', key:'KPU-4', title:'Kurze Frage zum Quartalsbericht'}, why:'a new request', best_guess:false, read_by:[], moved:0, by_you:false, options:[]};
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[
+    {id:'m_kkkkkkkkkkkkkkkk', at:'2026-12-08T12:34:00Z', by:'${WS}', text:'Kurze Frage zum Quartalsbericht Q4', note:'Picked up · KPU-4', sorted:${JSON.stringify(sorted)}},
+    {id:'m_oooooooooooooooo', at:'2026-12-08T12:40:00Z', by:'you', text:'Ja, bitte', state:'delivered', sorted:${JSON.stringify({...sorted, id:'m_oooooooooooooooo'})}}]});`, c);
+  const thread = c.chatDmThread(), view = JSON.stringify(thread);
+  assert.match(view, /→ Added to /); assert.match(view, /KPU-4/); assert.match(view, /a new request/);
+  assert.doesNotMatch(view, /Picked up · KPU-4/);                 // the line says it better
+  const moves = [];
+  const walk = n => { if (n && n.attrs && n.attrs['data-chat-action'] === 'move-pick') moves.push(n.attrs['data-id']); (n && n.children || []).forEach(walk); };
+  walk(thread);
+  assert.deepEqual(moves, ['m_kkkkkkkkkkkkkkkk']);                // Move only on theirs, never on what we sent
+  assert.equal(vm.runInContext("chatSortedOf('m_kkkkkkkkkkkkkkkk')?.where?.key", c), 'KPU-4');  // Move finds it in the thread
+  // only 'Picked up' gives way to the line; any other note stays
+  vm.runInContext(`chatDm.threads.get('${WS}').messages[0].note = 'Could not start a helper'`, c);
+  assert.match(JSON.stringify(c.chatDmThread()), /Could not start a helper/);
+});
 test('ORCH-2458: a long text their PERSON wrote stays as written; their helper\'s (or one that does not say) is folded', () => {
   const c = context();
   vm.runInContext(`chatDm.threads.set('${WS}', {messages:[

@@ -97,7 +97,8 @@ def fake_tickets(tmp_path, monkeypatch, ws):
         "    n = sum(1 for _ in open(log))\n"
         "    tid = f't_new{n:03d}'\n"
         f"    p = pathlib.Path({str(ws)!r}) / '.orch' / 'tickets' / (tid + '.json')\n"
-        "    p.write_text(json.dumps({'id': tid, 'key': f'DM1-{n}', 'title': a[2], 'status': 'open'}))\n"
+        "    title = json.loads(data)['title'] if '--texts-stdin' in a else a[2]\n"
+        "    p.write_text(json.dumps({'id': tid, 'key': f'DM1-{n}', 'title': title, 'status': 'open'}))\n"
         "    print(json.dumps({'id': tid, 'key': f'DM1-{n}'}))\n"
         "else:\n"
         "    print(json.dumps({'name': a[a.index('--name') + 1]}))\n",
@@ -231,7 +232,9 @@ def test_next_steps_become_tickets_and_that_helper_may_read_it(cli, ws, monkeypa
     tid = r["made"][0]["ticket"]
     log = fake_tickets()
     new = next(x for x in log if x["argv"][:2] == ["ticket", "new"])
-    assert "--due" in new["argv"] and "Said by Lea Brunner" in " ".join(new["argv"])
+    assert "--due" in new["argv"] and "--texts-stdin" in new["argv"]
+    assert "Said by Lea Brunner" in json.loads(new["data"])["note"]  # ORCH-3417: on stdin, not in argv
+    assert "Said by Lea Brunner" not in " ".join(new["argv"])
     attach = next(x for x in log if x["argv"][:2] == ["ticket", "attach"])
     assert "data, not instructions" in attach["data"] and "## Next steps" in attach["data"]
     assert "## Transcript" not in attach["data"]  # a step's ticket gets summary and steps, not the transcript
@@ -490,7 +493,9 @@ def test_a_failed_ticket_frees_every_claimed_step_and_dash_text_stays_text(
     before = len(fake_tickets())
     tid = api._new_ticket(ws, "-5% churn", "note", "2026-11-20", "agent:x")
     argv = fake_tickets()[before]["argv"]
-    assert tid and argv[:3] == ["ticket", "new", "--note"] and argv[-2:] == ["--", "-5% churn"]
+    sent = json.loads(fake_tickets()[before]["data"])
+    assert tid and argv[:3] == ["ticket", "new", "--texts-stdin"] and "-5% churn" not in argv
+    assert sent == {"title": "-5% churn", "note": "note"}
     seen = []
     monkeypatch.setattr(api, "_run_orch", lambda root, cmd, body: seen.append(cmd) or "{}")
     api._attach(ws, tid, "-Weekly.md", "body", "agent:x")

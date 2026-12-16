@@ -15,7 +15,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import orchcli, roles, scripts, service
+from . import orchcli, roles, scripts, service, startwaits
 from .cron import fmt, is_due, last_due, next_after, parse, valid
 from .orchcli import tickets as read_tickets
 from .plain import daily_or_slower, workspace_tz, zone
@@ -23,6 +23,7 @@ from .runner import history, load_config, load_state, sdir, update_state
 
 SORT_PER_PASS = 3  # ORCH-3059: guesses per inbox pass (each one is a short model call)
 OPEN = ("open", "ready", "active", "waiting", "review")
+WAITS_AGAIN = timedelta(minutes=10)  # ORCH-4298: a wait core did not start is asked about again after this
 REPORT_STARTS = 2  # helpers started on new problem-report tickets per pass (the old watcher: 2)
 
 
@@ -712,7 +713,8 @@ class Scheduler:
         started += self.phone_tickets(now)
         started += self.queued_input(now, skip=started)
         state = load_state(self.root)
-        for t in read_tickets(self.root):
+        rows = read_tickets(self.root)
+        for t in rows:
             try:
                 self.tick_ticket(t, now, state, started)
             except Exception as error:  # noqa: BLE001 - ORCH-3795: one bad ticket never stops the others
@@ -720,6 +722,7 @@ class Scheduler:
                     f"{t.get('id')}: pass failed: {type(error).__name__}: {' '.join(str(error).split())}",
                     flush=True,
                 )
+        started += [t for t in self.start_waits(now, rows) if t not in started]
         self.doctor_soon(now)
         self.skill_reviews(now)
         force = self.wake.is_set()
@@ -732,6 +735,33 @@ class Scheduler:
             self.sort_guesses()
         started += self.report_tickets(now, skip=started)
         return started
+
+    def start_waits(self, now: datetime, rows: list[dict] | None = None) -> list[str]:
+        """ORCH-4298: a ticket waiting on another ticket or a pull request starts once that wait is over, in every
+        workspace (before, only a full `orch run tend` repeat set up by hand did it). One core call only when a
+        wait looks over (startwaits.due); core starts each ticket once. When core started nothing (the usage limit
+        holds, a run is still on record), the same waits are asked about again only after WAITS_AGAIN, not every
+        pass. A failure never stops the pass. Returns the ids core started."""
+        try:
+            due = sorted(startwaits.due(read_tickets(self.root) if rows is None else rows, now))
+            if not due:
+                self._waits_idle = None
+                return []
+            idle = getattr(self, "_waits_idle", None)
+            if idle and idle[0] == due and now - idle[1] < WAITS_AGAIN:
+                return []
+            res = orchcli.call(self.root, "run", "tend", "--wakes")
+            acts = res.get("actions") if isinstance(res, dict) else None
+            woke = [
+                a["ticket"]
+                for a in acts or []
+                if isinstance(a, dict) and a.get("done") and a.get("action") == "wake"
+            ]
+            self._waits_idle = None if acts else (due, now)
+            return woke
+        except Exception as error:  # noqa: BLE001 - ORCH-3795: one broken look never stops the pass
+            print(f"start-after waits: pass failed: {type(error).__name__}: {error}", flush=True)
+            return []
 
     def tick_ticket(self, t: dict, now: datetime, state: dict, started: list[str]) -> None:
         """One ticket's wake time or planned repeat in a pass; what it started is added to `started`."""

@@ -5,6 +5,7 @@ Delete removes the whole ext.automation entry (orch ext unset) and keeps the tic
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -99,17 +100,26 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
     if t is None:
         raise Bad(f"There is no ticket {target}.")
     if verb == "copy":
-        flags = []
-        for field in ("owner", "note"):
-            v = t.get(field) or (t.get("description") if field == "note" else None)
-            if v:
-                flags.append(f"--{field}={v}")
+        flags = [f"--owner={t['owner']}"] if t.get("owner") else []
+        # ORCH-3417: the title and note go on stdin, never as arguments (the list of running programs shows them)
+        texts = {"title": t["title"]}
+        note = t.get("note") or t.get("description")
+        if note:
+            texts["note"] = note
         parent = t.get("parent")
         if parent:
             if not isinstance(parent, str) or not TID.fullmatch(parent):
                 raise Bad("That is not a parent ticket id.")
             flags.append(f"--parent={parent}")
-        new = orchcli.call(root, "ticket", "new", *flags, "--", t["title"], by=by or True)
+        new = orchcli.call(
+            root,
+            "ticket",
+            "new",
+            *flags,
+            "--texts-stdin",
+            by=by or True,
+            stdin=json.dumps(texts, ensure_ascii=False),
+        )
         if not isinstance(new, dict) or not isinstance(new.get("id"), str) or not TID.fullmatch(new["id"]):
             raise Bad("The copy could not be made. Try again.")
         if orchcli.call(root, "log", new["id"], "--", f"Copy of {target}", by=by or True) is None:
