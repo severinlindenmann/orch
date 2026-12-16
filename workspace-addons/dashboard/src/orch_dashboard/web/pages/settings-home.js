@@ -20,11 +20,13 @@ const SH_GROUPS = [
 ];
 // The tabs of Settings, in order (draft C's left column): home is the Add-ons tab. The add-on with the phone panel
 // gets its own tab after People (settings.js adds it); Sign-in and Inbox are left out of a saved snapshot.
-const SH_TABS = ['home', 'rules', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'];
+const SH_TABS = ['home', 'rules', 'limits', 'safety', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'];
 // The pages of Settings: [address, name, line]
 const SH_PAGES = {
   agent:['Your helper', 'Which program does the work and what it needs.'],
   rules:['What helpers may do', 'What a helper does without asking, and when it asks you first.'],
+  limits:['Limits', 'Every cap in one place: helpers at once, tickets per day, background work.'],
+  safety:['Safety rules', 'What no helper may ever touch, whatever else you allow.'],
   copies:['Working copies', 'Several helpers at once, each in its own copy of your folder.'],
   people:['People', 'Who works here and what each one may do.'],
   signin:['Sign-in', 'How you open this dashboard from other devices.'],
@@ -263,7 +265,8 @@ function rulesTable(settings) {
 function settingsRulesPage(settings) {
   const pr = settings.pull_requests === true || settings.reviewer_on;
   return [...rulesTable(settings), allowedCard(),
-    pr ? namedSection('rules-more', 'More about finished work', reviewerCard(settings)) : null];
+    pr ? namedSection('rules-more', 'More about finished work', reviewerCard(settings)) : null,
+    typeof finishingReviewCard === 'function' ? finishingReviewCard(settings) : null];
 }
 
 if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_GROUPS, SH_PAGES, SH_TABS, shPageLine};

@@ -37,9 +37,9 @@ module.exports = {
     await act('config.permissions', () => k('rule-files-' + was).click());
     await reload();
     must((await perm()) === was, 'the permission choice did not go back');
-    await open('#settings/helper');
+    await open('#settings/limits');
 
-    // helpers at once: 3, reload, back to No limit
+    // helpers at once (on Limits since ORCH-4150): 3, reload, back to No limit
     const sel = k('settings-live-max');
     await act('live.set', () => sel.selectOption('3'));
     await reload();
@@ -47,6 +47,7 @@ module.exports = {
     await act('live.set', () => sel.selectOption('none'));
     await reload();
     must((await sel.inputValue()) === 'none', 'Helpers at once did not go back to No limit');
+    await open('#settings/helper');
 
     // Prepare tickets when I save (ORCH-741): on by default; off, reload, back on
     const prep = k('settings-switch-prepare');
