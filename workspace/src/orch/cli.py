@@ -405,6 +405,10 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             )
         elif w["kind"] == "pr":
             out.append(f"Waiting for: pull request {w['ref']} to be merged")
+        elif w["kind"] == "tickets":  # ORCH-4302: an epic
+            out.append(
+                "Waiting for: its sub-tickets; it moves to Review by itself when the last one is finished"
+            )
         else:
             out.append(
                 "Waiting for: " + ("an answer" if w["kind"] == "question" else f"{w['kind']} {w['ref']}")
@@ -1878,7 +1882,9 @@ def run(args: argparse.Namespace) -> None:
         if hint and t["status"] == "review":
             shown = {**shown, "next_step": hint}
         text = (
-            tickets.REVIEW_MESSAGE
+            tickets.KIDS_MESSAGE
+            if args.status in ("done", "review") and tickets.waits_for_kids(t)
+            else tickets.REVIEW_MESSAGE
             if args.status == "done" and t["status"] == "review"
             else tickets.CLOSED_ITSELF_MESSAGE
             if closed
