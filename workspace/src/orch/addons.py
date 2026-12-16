@@ -57,8 +57,12 @@ TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
     "ticket_view recommended gitignore runs_agents requires needs leave page "
     "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
-    "api-credits setup run_card event_formats merge_queue chat_notes".split()
+    "api-credits setup run_card event_formats merge_queue chat_notes about".split()
 )
+# [about] (ORCH-4149): how Settings shows the add-on: its group on the Settings home, what the workspace
+# can do while it is on, what is missing while it is not, and who turns it on. Plain words; the page never
+# names add-ons.
+ABOUT_GROUPS = ("helper", "tickets", "share", "safe", "computer")
 EXT_SCHEMA_MAX = 32 * 1024
 # Built-in add-ons that ship inside the orch package (orch/builtin/<name>/orch-addon.toml): always installed,
 # off until `orch addon add <name>`; their commands are parsed by the core CLI. No other add-on may take
@@ -1523,6 +1527,21 @@ def _ticket_links_fields_acts(base: Path, m: dict) -> None:
             raise _bad(f"[acts.{verb}] has summary, who (anyone or people) and writes (refs, ext.<name>)")
 
 
+def _check_about(m: dict) -> None:
+    a = m.get("about")
+    if a is None:
+        return
+    if not isinstance(a, dict) or set(a) - {"group", "can", "until", "turn_on"}:
+        raise _bad("[about] has group, can, until and turn_on")
+    if a.get("group") not in (None, *ABOUT_GROUPS):
+        raise _bad("about group is " + ", ".join(ABOUT_GROUPS))
+    for key in ("can", "until"):
+        if key in a and not _text_ok(a[key], 90):
+            raise _bad(f"about {key} is at most 90 plain characters")
+    if a.get("turn_on") not in (None, "helpers", "person"):
+        raise _bad("about turn_on is helpers or person")
+
+
 def parse_manifest(file: Path, core: bool = False) -> dict:
     """Validate orch-addon.toml (addon-manifest.schema.json) and the paths it names. Never runs add-on code.
     Returns the manifest plus `dir` (its folder). Refused when anything is off."""
@@ -1604,6 +1623,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         if isinstance(order, bool) or not isinstance(order, int) or not 0 <= order <= 99:
             raise _bad("dashboard order is 0 to 99")
         d["order"] = order
+    _check_about(m)
     _check_selfcheck(m)
     if "merge_queue" in m:
         q = m["merge_queue"]
@@ -2342,6 +2362,7 @@ def _row(name: str, m: dict, source: str, installed: bool, active: bool, running
         "installed": installed,
         "active": active,
         "dashboard": m.get("dashboard"),
+        "about": m.get("about"),
         "ticket_view": m["ticket_view"],
         "background": m["background"],
         "recommended": m["recommended"],

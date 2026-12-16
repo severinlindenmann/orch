@@ -11,6 +11,12 @@ skill = "skills/orch-relay"
 agents_block = "skills/orch-relay/AGENTS-block.md"
 gitignore = ["received/", ".orch/outbox/", ".orch/relay.lock*", ".orch/inbox/", ".agents/skills/orch-relay/workspaces.json"]
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "share"
+can = "Get questions on your phone and messages from other workspaces"
+until = "No questions on your phone, no messages from other workspaces"
+
 [dashboard]
 label = "Relay"
 title = "Relay"

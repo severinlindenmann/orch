@@ -9,6 +9,7 @@ PAGES = (
     "ticket",
     "newticket",
     "settings",
+    "settings-home",
     "addon-add",
     "chat",
     "review",

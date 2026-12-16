@@ -796,7 +796,7 @@ test('ORCH-1699: Settings, Add-ons: a plain heading, and every switch says On or
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8'), c);
   c.state.settings = {addons:[{name:'publish', label:'Shared', active:false}, {name:'relay', label:'Contacts', active:true}]};
   const panel = nodes(c.settingsPage(), n => n.attrs?.id === 'settings-panel-addons')[0];
-  assert.deepEqual(nodes(panel, n => n.tag === 'h2').map(n => n.children.join('')), ['Add-ons']);
+  assert.deepEqual(nodes(panel, n => n.tag === 'h2').map(n => n.children.join('')), [], 'layout M: the page heading says Add-ons, no second heading');
   assert.doesNotMatch(JSON.stringify(panel), /Installed add-ons/);
   assert.deepEqual(nodes(panel, n => n.attrs?.className === 'switch-text').map(n => n.children.join('')), ['Off', 'On']);
 });

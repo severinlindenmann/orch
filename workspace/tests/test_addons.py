@@ -193,12 +193,32 @@ def test_discovery_test_never_reaches_the_real_home(tmp_path, monkeypatch):
         lambda t: t.replace("background = false", 'background = false\nsetup = ["../x"]'),
         lambda t: t + '\n[merge_queue]\nread = ["status"]\n',
         lambda t: t + '\n[merge_queue]\nread = ["../x"]\nadd = ["add"]\n',
+        lambda t: t + '\n[about]\ngroup = "elsewhere"\n',
+        lambda t: t + '\n[about]\ncan = "<b>x</b>"\n',
+        lambda t: t + '\n[about]\nturn_on = "anyone"\n',
+        lambda t: t + '\n[about]\nsurprise = "x"\n',
     ],
 )
 def test_invalid_manifests_refused(tmp_path, mutate):
     folder = make_addon(tmp_path / "a", mutate=mutate)
     with pytest.raises(Refused):
         addons.folder_manifest(folder)
+
+
+def test_about_tells_settings_where_the_addon_goes(tmp_path):
+    """[about] (ORCH-4149): its Settings group, what it adds, what is missing without it, who turns it on."""
+    folder = make_addon(
+        tmp_path / "a",
+        mutate=lambda t: (
+            t
+            + '\n[about]\ngroup = "tickets"\ncan = "Say hello"\n'
+            + 'until = "Nobody says hello"\nturn_on = "person"\n'
+        ),
+    )
+    m = addons.folder_manifest(folder)
+    want = {"group": "tickets", "can": "Say hello", "until": "Nobody says hello", "turn_on": "person"}
+    assert m["about"] == want
+    assert addons.folder_manifest(make_addon(tmp_path / "b")).get("about") is None
 
 
 def test_dashboard_panel_browser_is_known(tmp_path):
@@ -262,6 +282,7 @@ def test_add_needs_consent_then_installs_and_activates(proj, run, hello, uv_call
             "installed": True,
             "active": True,
             "dashboard": {"label": "Hello", "icon": "star", "order": 20},
+            "about": None,
             "ticket_view": [{"field": "greeting", "label": "Greeting", "format": "text"}],
             "background": False,
             "recommended": False,
