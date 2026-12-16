@@ -505,7 +505,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "A ticket with a draft, mockup or design always waits for you."
+    "A ticket with a draft, mockup or design always waits for you.",
+    "An epic whose sub-tickets are still open waits for them and comes to Check by itself when the last one is finished."
    ],
    "related": [
     "ticket-life",
