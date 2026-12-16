@@ -130,7 +130,8 @@
   live.className = 'sr-only'; live.setAttribute('aria-live', 'polite'); root.after(live);
   partOf.innerHTML = '<option value="">Any ticket</option>' + D.t.filter(t => kids(t.k).length).sort((a, b) => (b.kind === 'release') - (a.kind === 'release') || (b.kind === 'epic') - (a.kind === 'epic')).map(t => `<option value="${t.k}">${esc((t.kind ? KIND[t.kind] + ': ' : '') + t.title)}</option>`).join('');
   partOf.addEventListener('change', () => { if (!partOf.value) return clearHl(); showParts(partOf.value); });
-  { const chip = document.querySelector('[data-top]'), count = document.querySelector('[data-top-count]'); if (chip) { chip.setAttribute('aria-checked', String(st.top)); chip.onclick = () => { location.search = st.top ? '' : '?top=1'; }; } if (count) count.textContent = (st.top ? '' : 'hides ') + D.t.filter(t => t.pk).length + (st.top ? ' hidden' : ''); }
+  /* ORCH-4223: Top tickets only is the Sub-tickets tick of the Show menu (ticked = shown) */
+  { const chip = document.querySelector('[data-top]'), count = document.querySelector('[data-top-count]'), label = document.querySelector('[data-show-label]'), n = D.t.filter(t => t.pk).length; if (chip) { chip.checked = !st.top; chip.onchange = () => { location.search = st.top ? '' : '?top=1'; }; } if (count) count.textContent = '(' + n + ')'; if (label) label.textContent = st.top ? n + ' hidden' : 'All tickets'; if (st.top) document.querySelector('[data-show-btn]')?.setAttribute('data-hiding', 'true'); }
   document.getElementById('q').addEventListener('input', e => flip(() => { st.q = e.target.value.trim().toLowerCase(); }));
   const jump = () => phone() ? `<div class="row wrap" role="group" aria-label="Jump to a row">${ORDER.map(id => `<button class="chip outline" type="button" data-jump="${id}">${esc(lane(id).name)} <span class="tile-num">${lane(id).total}</span></button>`).join('')}</div>` : '';
   function banner() {
