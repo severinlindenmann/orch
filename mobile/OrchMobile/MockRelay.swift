@@ -11,6 +11,8 @@ actor MockRelay: RelayAPI {
     private(set) var requests: [SendRequest] = []
     private(set) var uploads: [String: Data] = [:]
     private var clientIds: [String: String] = [:]          // client_id -> message id (send and answer share one namespace)
+    /// New-topic message id -> the ticket its ack named (ORCH-3546: an extra take sent with `join` goes on it).
+    private var topicOfMessage: [String: String] = [:]
     private var mutes: [String: String?] = [:]
     private var removed: Set<String> = []
     private var usedCodes: Set<String> = []
@@ -826,9 +828,12 @@ actor MockRelay: RelayAPI {
         let id = String(format: "m_ph0nesend%06d", counter)
         clientIds[r.clientId] = id
         let at = Self.now()
-        let isNewTopic = r.ticket == nil && r.general != true
+        let joined = r.join == true ? r.replyTo.flatMap { topicOfMessage[$0] } : nil   // ORCH-3546: an extra take of a new topic
+        let isNewTopic = r.ticket == nil && r.general != true && joined == nil
         let newTicket = String(format: "t_ph%06d", counter)
-        let body = TextBody(text: r.text ?? "", clientId: r.clientId, general: r.general, attachments: r.attachments ?? [], voice: r.voice, location: r.location, feedback: r.feedback)
+        if isNewTopic { topicOfMessage[id] = newTicket }
+        var body = TextBody(text: r.text ?? "", clientId: r.clientId, general: r.general, attachments: r.attachments ?? [], voice: r.voice, location: r.location, feedback: r.feedback)
+        body.join = r.join
         sentMessages.append(PhoneMessage(message: TextMessage(id: id, from: "ph_iphone0001", to: to, type: "text", createdAt: at, ticket: r.ticket, body: body, replyTo: r.replyTo),
                                          workspaceName: names[to] ?? to, deliveredAt: nil, clientId: r.clientId))
         guard autoDeliver else { return SendReceipt(id: id, clientId: r.clientId) }
@@ -852,9 +857,9 @@ actor MockRelay: RelayAPI {
                                                                      key: startsTopic ? "\(to == Self.pilatus ? "PIL" : "RGS")-\(20 + counter)" : nil, replyTo: id),
                                                 workspaceName: names[to] ?? to))
         } else {
-            let prior = updateLog.last { $0.ticket == r.ticket && $0.workspace == to }   // the feed's snapshot and key stay with the ticket
+            let prior = updateLog.last { $0.ticket == (r.ticket ?? joined) && $0.workspace == to }   // the feed's snapshot and key stay with the ticket
             let newKey = "\(to == Self.pilatus ? "PIL" : "RGS")-\(20 + counter)"
-            deliverUpdate(workspace: to, ticket: r.ticket ?? newTicket, kind: "ack", title: label, text: "Got it: \(label)", replyTo: id,
+            deliverUpdate(workspace: to, ticket: r.ticket ?? joined ?? newTicket, kind: "ack", title: label, text: "Got it: \(label)", replyTo: id,
                           key: isNewTopic ? newKey : prior?.key,
                           view: isNewTopic ? TicketSnapshot(title: label, status: "active", agent: "Claude", running: true) : prior?.ticketView)
         }
