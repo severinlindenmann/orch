@@ -4121,3 +4121,17 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
   .speed-chip.topbar-chip{position:static}
   .speed-chip>.menu-pop.speed-pop{min-width:0;width:auto;left:var(--s2);right:var(--s2);top:calc(100% - var(--s1))}
 }
+/* Show menu (ORCH-4223, Spaces 2, draft D2 the owner approved): ONE outlined button that says how many rows the list
+   leaves out ("13 hidden", "All tickets") and opens a small menu of ticks, a ticked line is shown (Space tickets,
+   Sub-tickets), each with its number and one quiet note. Marked data-hiding while it hides. Tickets List, Board and
+   Calendar. Space chip (.space-chip): the Space a ticket lives in, its icon and short name, after the title. */
+.show-menu{flex:none}
+.show-menu>summary{gap:var(--s2);white-space:nowrap}
+.show-menu>summary[data-hiding]{border-color:var(--brand);color:var(--text)}
+.show-menu>summary[data-hiding]>.ic-wrap .ic,.show-menu>summary[data-hiding]>.ic{color:var(--brand)}
+.show-menu>.show-pop{left:auto;right:0;z-index:60;gap:var(--s1);width:calc(var(--s9)*5);max-width:calc(100vw - var(--s6));padding:var(--s3)}
+.show-pop .eyebrow,.show-pop .show-note{margin:0}
+.show-opt{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--s3);min-height:var(--touch);cursor:pointer}
+.show-opt input[type=checkbox]{width:18px;height:18px;margin:0}
+.show-opt .meta{margin-left:var(--s1)}
+.space-chip{display:inline-flex;align-items:center;gap:3px;flex:none;margin-left:var(--s2);padding:0 6px;min-height:18px;border:1px solid var(--border);border-radius:99px;background:var(--surface-2);color:var(--text-muted);font-size:11px;font-weight:400;line-height:16px;white-space:nowrap;vertical-align:1px}
