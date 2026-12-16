@@ -277,7 +277,7 @@ def _call(
         return code, _last_line(tail), tail
 
 
-OUTPUT_KEEP = 20  # saved outputs of red or broken checks, the newest kept
+OUTPUT_KEEP = 20  # saved outputs of red or broken checks, the newest kept (a GitHub-only handoff saves none)
 OUTPUT_CHARS = 200_000  # the end of a check's output that is kept: a smoke's log ends well inside it
 
 
@@ -377,14 +377,18 @@ def _middle(xs: list[float]) -> float | None:
     return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2
 
 
-def _github_only(row: dict) -> bool:
-    """Exit 2 with ci_light's explicit handoff is expected, including in older run records.
+GITHUB_ONLY = "the check ended with exit code 2: local check: GitHub only: "
 
-    Keep the runner's fallback verdict unchanged; an exit 2 without this marker is still broken.
-    """
-    return row.get("local") == BROKEN and str(row.get("line") or "").startswith(
-        "the check ended with exit code 2: local check: GitHub only: "
-    )
+
+def github_only(verdict: str, line: str) -> bool:
+    """ci_light's explicit handoff (exit 2, the group changes what only GitHub checks): expected, not broken.
+    An exit 2 without this marker is still broken."""
+    return verdict == BROKEN and str(line or "").startswith(GITHUB_ONLY)
+
+
+def _github_only(row: dict) -> bool:
+    """github_only for a run record, older ones included. Keep the runner's fallback verdict unchanged."""
+    return github_only(str(row.get("local") or ""), str(row.get("line") or ""))
 
 
 def summary(root: Path, last: int = 20, hours: float | None = None) -> dict:
