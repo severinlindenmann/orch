@@ -1355,8 +1355,18 @@ async fn apps_refuse_cookie_writes_from_the_frame_address() {
     .await;
     assert_eq!(r.status, 403);
     // reading from the frame, a write without cookies, the app's own sandboxed page (opaque origin,
-    // cross-site) and the public address itself are unchanged
+    // cross-site), a sibling site that names its origin, a client without browser headers and the public
+    // address itself still reach the app (it answers GET with 200 and has no POST: 501)
     for (m, hdrs) in [
+        (
+            "POST",
+            vec![
+                ("origin", "https://www.test"),
+                ("cookie", "session=1"),
+                ("sec-fetch-site", "same-site"),
+            ],
+        ),
+        ("POST", vec![("cookie", "session=1")]),
         ("GET", vec![("origin", frame), ("cookie", "session=1")]),
         ("POST", vec![("origin", frame)]),
         (
@@ -1377,7 +1387,8 @@ async fn apps_refuse_cookie_writes_from_the_frame_address() {
         ),
     ] {
         let r = call(&t.public, m, "/a/echo/x", &hdrs, vec![]).await;
-        assert_ne!(r.status, 403, "{m} {hdrs:?}");
+        let want = if m == "GET" { 200 } else { 501 };
+        assert_eq!(r.status, want, "{m} {hdrs:?}");
     }
 }
 
