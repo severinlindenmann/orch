@@ -2319,6 +2319,16 @@ async fn a_hand_over_ends_after_thirty_days_and_when_the_person_is_removed() {
         ids.push(v["handover"].as_str().unwrap().to_string());
     }
     assert_ne!(ids[0], ids[1], "one per sign-in");
+    // at most MAX_HANDOVERS live per person and workspace: the oldest go first
+    let mut more = vec![];
+    for _ in 0..orch_relay::places::MAX_HANDOVERS {
+        let id = orch_relay::places::new_handover(&t.app.db.lock().unwrap(), &w.id, &anna.id, 0)
+            .unwrap();
+        more.push(id);
+    }
+    assert_eq!(places(&t, &w, &ids[1]).await.0, 403, "pushed out");
+    assert_eq!(places(&t, &w, more.last().unwrap()).await.0, 200);
+    ids[1] = more.pop().unwrap();
     // the first is older than 30 days
     t.app
         .db

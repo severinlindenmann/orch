@@ -34,7 +34,7 @@
       api('GET', '/v1/phone/messages?limit=200'),
     ]);
     // ORCH-4249: Your workspaces (every right, not only the web app's); an old browser link has none
-    D.places = DEV && DEV.web ? await api('GET', '/app/places').then((r) => (Array.isArray(r && r.items) ? r.items : null), () => D.places) : null;
+    D.places = DEV && DEV.web ? await api('GET', '/app/places').then((r) => (Array.isArray(r && r.items) ? r.items : null), (x) => (x instanceof Cut ? null : D.places)) : null;
     D.ws = (Array.isArray(ws) ? ws : ws.items || []).map((w, i) => ({ ...w, c: COLORS[i % COLORS.length] }));
     D.tickets = (up.items || []).map((u) => ({
       id: u.workspace + '/' + u.ticket, ws: u.workspace, ticket: u.ticket, key: u.key || '',

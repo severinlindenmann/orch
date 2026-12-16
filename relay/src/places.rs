@@ -28,6 +28,8 @@ pub const PORT_MIN: i64 = 1024;
 pub const PORT_MAX: i64 = 65535;
 /// Most rows in one list.
 pub const MAX_ITEMS: usize = 200;
+/// Live hand-overs per person and workspace (one per sign-in; the oldest go first).
+pub const MAX_HANDOVERS: i64 = 10;
 
 pub fn init(c: &Connection) -> rusqlite::Result<()> {
     let _ = c.execute("ALTER TABLE workspaces ADD COLUMN local_port INTEGER", []);
@@ -57,6 +59,12 @@ pub fn new_handover(c: &Connection, ws: &str, person: &str, gen: i64) -> rusqlit
     c.execute(
         "INSERT INTO signin_handovers(hash,workspace,person,gen,created_at) VALUES(?1,?2,?3,?4,?5)",
         params![token_hash(&id), ws, person, gen, now()],
+    )?;
+    c.execute(
+        "DELETE FROM signin_handovers WHERE workspace=?1 AND person=?2 AND hash NOT IN
+           (SELECT hash FROM signin_handovers WHERE workspace=?1 AND person=?2
+            ORDER BY created_at DESC, rowid DESC LIMIT ?3)",
+        params![ws, person, MAX_HANDOVERS],
     )?;
     Ok(id)
 }
@@ -166,9 +174,9 @@ pub async fn workspace_places(
     h: HeaderMap,
     body: Bytes,
 ) -> Res<Json<Value>> {
-    let v = parse_body(&body)?;
     let c = app.db.lock().unwrap();
     let ws = crate::auth::workspace(&c, &h)?;
+    let v = parse_body(&body)?;
     let Some(id) = v["handover"]
         .as_str()
         .filter(|s| s.len() <= 100 && s.starts_with("sh_"))
