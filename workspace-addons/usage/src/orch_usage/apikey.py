@@ -90,7 +90,7 @@ def _attach(root: Path, a: dict, tool: str) -> None:
     spend orch writes for the helpers that run on it."""
     a["keyname"] = keyname(a["id"])
     a["tool"] = tool
-    a["workspace"] = store.workspace_id(root)
+    a.update(store.owner(root))
     a["source"] = {"reader": "spend-log", "path": spend_log(root), "name": a["label"]}
 
 
@@ -162,7 +162,7 @@ def add(
             period=period,
             since=since,
             first=True,
-            workspace=store.workspace_id(root),
+            **store.owner(root),
         )
         _attach(root, a, helper)
         _save_key(root, a["keyname"], value)

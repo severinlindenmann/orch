@@ -244,6 +244,8 @@ extension ReadState {
 enum ConversationBuilder {
     struct Index {
         var ticketOfPhoneText: [String: String] = [:]     // phone text id -> ticket named by an ack
+        /// phone text id -> its placeholder key (client id), for the extra takes that name it (`body.join`, ORCH-3546)
+        var keyOfPhoneText: [String: String] = [:]
         /// phone text id -> time of its latest ack / working reply ("Working" receipt)
         var startedAt: [String: String] = [:]
         /// "<workspace>|<ticket>" -> time of the latest message that says no agent works on it now: a result, failure or
@@ -321,6 +323,7 @@ enum ConversationBuilder {
 
     static func index(_ d: ConversationInputs) -> Index {
         var ix = Index()
+        for pm in d.messages where pm.fromPhone && pm.message.ticket == nil && pm.message.body.join != true { ix.keyOfPhoneText[pm.id] = pendingKey(pm) }
         for pm in d.messages where !pm.fromPhone {
             let m = pm.message
             if m.body.isSorting {   // a malformed line is ignored, never indexed as a receipt
@@ -382,6 +385,11 @@ enum ConversationBuilder {
             if let t = m.ticket { return .topic(workspace: ws, ticket: t) }
             if m.body.general == true { return .general(workspace: ws) }   // stays in General; the topic it started also shows it first (items)
             if let t = ix.ticketOfPhoneText[pm.id] { return .topic(workspace: ws, ticket: t) }
+            // ORCH-3546: an extra take sent before the ack belongs to the new topic it names, never a second one
+            if m.body.join == true, let r = m.replyTo {
+                if let t = ix.ticketOfPhoneText[r] { return .topic(workspace: ws, ticket: t) }
+                if let k = ix.keyOfPhoneText[r] { return .starting(workspace: ws, id: k) }
+            }
             return .starting(workspace: ws, id: pendingKey(pm))
         }
         // Team chat step 2: a quiet group copy of a message in the ticket's group (members' talk) belongs in the ticket chat.
@@ -445,6 +453,7 @@ enum ConversationBuilder {
 
     private static func outboxConversation(_ o: OutboxItem) -> ConversationID {
         if let t = o.ticket { return .topic(workspace: o.workspace, ticket: t) }
+        if !o.general, let first = o.joinAfter { return .starting(workspace: o.workspace, id: first) }   // in its first message's topic
         return o.general ? .general(workspace: o.workspace) : .starting(workspace: o.workspace, id: o.clientId)
     }
 
@@ -583,8 +592,7 @@ enum ConversationBuilder {
         let ix = p.ix
         var seen = Set<String>()
         for pm in p.phoneTexts[ws] ?? [] {
-            guard case .starting(_, let key)? = conversation(of: pm, ix, d) else { continue }
-            seen.insert(key)
+            guard case .starting(_, let key)? = conversation(of: pm, ix, d), seen.insert(key).inserted else { continue }   // one row per topic
             out.append(startingSummary(.starting(workspace: ws, id: key), text: bubble(pm, ix, d).preview, at: pm.message.createdAt))
         }
         for o in d.outbox where o.kind == .send && o.workspace == ws && o.isNewTopic && !seen.contains(o.clientId) {

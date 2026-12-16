@@ -33,6 +33,11 @@
    not fit is not done (the account in use stays). Numbers the switcher fetched more than switching.STALE_MINUTES
    ago count as unreadable: they never hold a start back and never draw a switch.
 
+10. Only API keys (ORCH-4314, `[usage] only_keys = true` in .orch/config.toml, `orch usage only-keys on`): this
+   workspace's helpers never start on a subscription or on a helper tool's own sign-in. Only accounts that start
+   on a key in this workspace's key store (`keyname` or `gateway`) are in the choice; when none has room the start
+   waits (it never goes on as usual).
+
 Only labels, numbers and times: never a key or login.
 """
 
@@ -70,6 +75,24 @@ class _Clock:
 
     def give(self, most: float) -> float:
         return max(0.0, min(most, self.left()))
+
+
+ONLY_KEYS_WHY = "this workspace starts helpers only on its API keys"
+
+
+def only_keys(root: Path) -> bool:
+    """[usage] only_keys in .orch/config.toml: true = helpers here never start on a subscription (ORCH-4314)."""
+    try:
+        text = (root / ".orch" / "config.toml").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    try:
+        import tomllib
+
+        v = tomllib.loads(text).get("usage", {})
+    except (ValueError, ImportError):
+        return "only_keys" in text  # a broken file that names it: closed, never a subscription by mistake
+    return isinstance(v, dict) and v.get("only_keys") is True
 
 
 def kind_of(req: dict) -> str:
@@ -351,6 +374,9 @@ def decide(
         if a.get("keyname") and not apikey.has_key(root, a):
             continue  # an API credit whose key is not in this workspace's key store
         usable.append(a)
+    only = only_keys(root)
+    if only:
+        usable = [a for a in usable if a.get("keyname") or a.get("gateway")]  # a key, never a sign-in
     subs = _Subs(root, at, clock)
     reasons: list[str] = []
     wakes: list[str] = []
@@ -368,11 +394,13 @@ def decide(
         if wake:
             wakes.append(wake)
     if (
-        subs.stale
+        subs.stale and not only
     ):  # no account had room, but one Usage cannot judge (old numbers): it never holds a start back
         _room_again(root, kind, at)
         return {"go": True}
-    if not usable:
+    if not usable and only:
+        reasons.append(ONLY_KEYS_WHY + ", and none can run this work")
+    elif not usable:
         full = _full_subscriptions(accounts, req, req.get("agent"), subs)
         if full is None:
             _room_again(root, kind, at)

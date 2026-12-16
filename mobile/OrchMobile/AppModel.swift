@@ -332,8 +332,12 @@ final class AppModel {
         guard let mine = messages.first(where: { ($0.clientId ?? $0.message.body.clientId) == clientId || ($0.id == firstId && firstId != nil) }) else { return nil }
         return mine.message.ticket ?? ack(for: mine.id)?.ticket
     }
-    /// Extra voice takes that waited for their topic go to it as soon as the workspace has acked the first take.
-    func resolveJoinedTakes() { outbox.resolveJoins { ticket(forClientId: $0) } }
+    /// Extra takes that waited for their topic go to it as soon as the workspace has acked the first take; before that they
+    /// leave once the relay listed the first take (ORCH-3546).
+    func resolveJoinedTakes() {
+        outbox.resolveJoins(ticketFor: { ticket(forClientId: $0) },
+                            messageFor: { c in messages.first(where: { $0.fromPhone && ($0.clientId ?? $0.message.body.clientId) == c })?.id })
+    }
 
     /// The app is leaving the foreground (inactive/background, or being swiped away): hands the lists to the writers now and waits
     /// until the snapshot and the outbox index are on disk, inside a background task so iOS does not suspend the process first.

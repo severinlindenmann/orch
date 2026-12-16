@@ -1443,6 +1443,8 @@ main.addEventListener('click', async event => {
     if (expanded.has(group)) expanded.delete(group); else expanded.add(group);
     render(); return;
   }
+  // ORCH-4319: a row of the add-on list opens in place (only reads, so a saved copy opens it too)
+  if (action === 'settings-addon-open') { settingsAddonOpen(control.dataset.name); return; }
   if (snapshot) return;
   if (action === 'settings-tab') { settingsGo(control.dataset.tab); return; }
   if (action === 'settings-filter') { shFilter = control.dataset.filter; render(); return; }
