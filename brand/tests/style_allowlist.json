@@ -211,6 +211,10 @@
   "hex": 11,
   "style": 0
  },
+ "workspace-addons/dashboard/mockup/settings/settings-limits.html": {
+  "hex": 11,
+  "style": 0
+ },
  "workspace-addons/dashboard/mockup/settings/settings-people.html": {
   "hex": 11,
   "style": 0
@@ -228,6 +232,10 @@
   "style": 0
  },
  "workspace-addons/dashboard/mockup/settings/settings-rules.html": {
+  "hex": 11,
+  "style": 0
+ },
+ "workspace-addons/dashboard/mockup/settings/settings-safety.html": {
   "hex": 11,
   "style": 0
  },
