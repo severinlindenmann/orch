@@ -1143,7 +1143,9 @@ function toggleGroup(status) {
   if (folds.has(status)) folds.delete(status); else folds.add(status);
   render();
 }
-const searchHead = n => { const q = String(ticketSearch).trim(); if (q && searchServed() && !savedView()) n = Math.max(n, hits.total); return q ? n + (n === 1 ? ' ticket matches “' : ' tickets match “') + q + '”' : 'Ticket · ' + n; };
+// ORCH-4223: the server counts every hit; the rows the Show menu hides (Space tickets, sub-tickets) are taken off, so the
+// head says what the list shows beside the button's "N hidden"
+const searchHead = n => { const q = String(ticketSearch).trim(); if (q && searchServed() && !savedView()) n = Math.max(n, hits.total - (ticketSpaces ? 0 : spacesHidden()) - (ticketTop ? topHidden() : 0)); return q ? n + (n === 1 ? ' ticket matches “' : ' tickets match “') + q + '”' : 'Ticket · ' + n; };
 // The number on a group: for Done the server's count when only part of the finished tickets are here (ORCH-523).
 const groupCount = (status, n) => status === 'done' && !savedView() && !String(ticketSearch).trim() ? Math.max(n, finishedTotal() || 0) : n;
 const searchMore = () => searchServed() && hits.next != null ? () => searchPage(hits.key, hits.next) : null;
@@ -1501,10 +1503,10 @@ function list() {
   // ORCH-2581: Ongoing with nothing in it says how a ticket gets there
   if (!visible.length && ticketShelf === 'ongoing' && !(ticketSearch || ticketMine || ticketPerson || ticketGroup || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'Nothing ongoing',
     text:'Tickets that never finish land here: the ones that repeat by themselves, and the ones you keep open from a ticket’s ⋯ menu.', action:{label:'Show work', onClick:() => { location.hash = ticketAddress({shelf:''}); }}}));
-  if (!visible.length && (ticketSearch || ticketMine || ticketPerson || ticketGroup || ticketTop || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'No tickets match', text:ticketSearch ? 'Try another view or clear the search.' : 'Try another view.', action:{label:'Show all', onClick:clearTicketFilters}}));
-  // ORCH-4223: every ticket left is in a Space: say so, with the one click that shows them
-  if (!visible.length && !ticketSpaces && ticketShelf !== 'ongoing' && spacesHidden()) return fragment(top, window.UI.state({kind:'empty', title:'Every ticket here is in a Space',
+  // ORCH-4223: what is left (with or without a search) is only hidden Space tickets: say so, with the one click that shows them
+  if (!visible.length && !ticketSpaces && spacesHidden()) return fragment(top, window.UI.state({kind:'empty', title:ticketSearch || ticketMine || ticketPerson || ticketGroup || savedView() ? 'Only Space tickets match' : 'Every ticket here is in a Space',
     text:'Space tickets are hidden on this list. Each Space shows its own.', action:{label:'Show Space tickets', onClick:() => { ticketSpaces = true; storeSpaces(true); writeTicketAddress(); render(); }}}));
+  if (!visible.length && (ticketSearch || ticketMine || ticketPerson || ticketGroup || ticketTop || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'No tickets match', text:ticketSearch ? 'Try another view or clear the search.' : 'Try another view.', action:{label:'Show all', onClick:clearTicketFilters}}));
   // ORCH-240: the Board on the phone too (lanes side by side, swipe to the next one)
   if (ticketView === 'board' && tickets().length) return fragment(top, h('div', {'data-key':'board-wide'}, board()));
   if (ticketView === 'calendar' && tickets().length) return fragment(top, calendarView(visible));

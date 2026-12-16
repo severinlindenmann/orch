@@ -28,6 +28,8 @@ module.exports = {
     const chipEl = row(asks).locator(`[data-key="space-chip-${asks}"]`);
     must(await chipEl.getAttribute('title') === 'In the Space ' + space && /^🔭\s*Walk spaces/.test((await chipEl.innerText()).trim()), 'the Space chip does not name the Space: ' + await chipEl.innerText());
     must(await row(plain).locator('.space-chip').count() === 0, 'a ticket in no Space has a Space chip');
+    const head = (await page.locator('table th').filter({ hasText: /match/ }).first().innerText()).trim();
+    must(/^2 tickets match/.test(head), 'the head does not count the rows that show (2): ' + head);
     const label = page.locator('[data-key="show-menu-label"]');
     must(/^\d+ hidden$/.test((await label.innerText()).trim()), 'the Show menu button does not say how many it hides: ' + await label.innerText());
 

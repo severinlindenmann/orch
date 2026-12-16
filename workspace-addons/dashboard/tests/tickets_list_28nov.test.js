@@ -271,6 +271,8 @@ test('ORCH-4223: kept per person; the head counts what shows; nothing but Space 
   const page = only.list(), empty = byKey(page, 'empty');
   assert.match(text(empty), /Every ticket here is in a Space/);
   assert.match(text(empty), /Show Space tickets/);
+  only.location.hash = '#tickets?q=Camera'; only.syncTicketAddress();
+  assert.match(text(byKey(only.list(), 'empty')), /Only Space tickets match/, 'a search that finds only hidden Space tickets says so, not "No tickets match"');
 });
 test('O-14 D: it holds through a search, a status view and a refresh, and on the Board; a scoped Board still shows the parts', () => {
   const c = listCtx(FAMILY);
