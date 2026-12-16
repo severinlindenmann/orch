@@ -2647,4 +2647,53 @@ def test_inbox_drop_sends_each_file_through_orch_on_stdin(tmp_path, monkeypatch)
     with pytest.raises(actions.BadRequest):
         actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "", "files": []}, session=True)
     with pytest.raises(actions.BadRequest):
-        actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "ticket": "t_abcdef"}, session=True)
+        actions.run_op(
+            tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "ticket": "not a ticket"}, session=True
+        )
+    with pytest.raises(actions.BadRequest):
+        actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "by": "agent:x"}, session=True)
+
+
+def test_inbox_drop_on_a_ticket_puts_the_whole_group_as_one_note(tmp_path, monkeypatch):
+    """ORCH-4281: the drop place on a ticket page: words and files are dropped as one group, then that group is put
+    on the ticket once (one note with all its files); a failed put keeps the drop in the Inbox and says so."""
+    import base64
+
+    calls = []
+
+    class R:
+        stderr = b""
+
+        def __init__(self, out, code=0):
+            self.returncode = code
+            self.stdout = json.dumps(out).encode()
+
+    put_ok = {"v": True}
+
+    def fake(argv, **kw):
+        calls.append(argv)
+        if "put" in argv:
+            return R({"ticket": "t_abcdef", "note": True}) if put_ok["v"] else R({}, 2)
+        return R({"batch": "b_x", "items": [{"id": "m_" + "0" * 16, "new": True}]})
+
+    monkeypatch.setattr(actions, "_run", fake)
+    monkeypatch.setattr(actions, "human_env", lambda root, orch_bin: {})
+    pdf = {"name": "price-list.pdf", "data": base64.b64encode(b"%PDF-1.4").decode()}
+    args = {"text": "From: Marta\nAutumn prices", "files": [pdf], "ticket": "t_abcdef"}
+    code, _, out = actions.run_op(tmp_path, "/bin/orch", "inbox.drop", args, session=True)
+    assert code == 200
+    drops = [c for c in calls if "drop" in c]
+    puts = [c for c in calls if "put" in c]
+    assert len(drops) == 2 and len(puts) == 1, "each part dropped, then ONE put for the whole group"
+    assert not any("--ticket" in a for c in drops for a in c), (
+        "no put per part: that would make a note per file"
+    )
+    group = next(a.removeprefix("--group=") for a in drops[0] if a.startswith("--group="))
+    assert puts[0][puts[0].index("put") + 1 : puts[0].index("put") + 3] == [group, "t_abcdef"]
+    assert out["put"]["ticket"] == "t_abcdef" and "put_failed" not in out
+    calls.clear()
+    put_ok["v"] = False
+    code, _, out = actions.run_op(tmp_path, "/bin/orch", "inbox.drop", args, session=True)
+    assert code == 200 and "Inbox" in out["put_failed"] and "put" not in out, (
+        "kept in the Inbox, said plainly"
+    )
