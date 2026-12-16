@@ -3,8 +3,7 @@ them."""
 
 import json
 import os
-import time
-from datetime import UTC, datetime
+from datetime import datetime
 
 import pytest
 
@@ -15,13 +14,10 @@ H = ("--by", "agent:helper")
 P = ("--by", "human:owner")
 
 
-@pytest.fixture
-def utc(monkeypatch):
-    monkeypatch.setenv("TZ", "UTC")
-    time.tzset()
-    yield
-    monkeypatch.delenv("TZ")
-    time.tzset()
+def local(*parts):
+    """A time on this computer's own clock: quiet hours are read in local time (no TZ switch: Windows has no
+    time.tzset)."""
+    return datetime(*parts).astimezone()
 
 
 def test_every_kind_is_on_and_quiet_hours_are_off_by_default(proj):
@@ -40,9 +36,9 @@ def test_quiet_hours_values(proj):
     assert config.set_quiet_hours(proj, "off") == "off" and config.quiet_hours(proj) is None
 
 
-def test_quiet_hours_wrap_past_midnight(proj, utc):
+def test_quiet_hours_wrap_past_midnight(proj):
     config.set_quiet_hours(proj, "22:00-07:00")
-    at = lambda h, m=0: datetime(2026, 12, 4, h, m, tzinfo=UTC)  # noqa: E731
+    at = lambda h, m=0: local(2026, 12, 4, h, m)  # noqa: E731
     assert (
         notify.in_quiet(proj, at(23)) and notify.in_quiet(proj, at(6, 59)) and notify.in_quiet(proj, at(22))
     )
@@ -51,11 +47,11 @@ def test_quiet_hours_wrap_past_midnight(proj, utc):
     assert notify.in_quiet(proj, at(12, 30)) and not notify.in_quiet(proj, at(13))
 
 
-def test_may_send_and_summary_words(proj, utc):
+def test_may_send_and_summary_words(proj):
     config.set_notify(proj, "questions", False)
     assert notify.may_send(proj, "questions") == notify.SKIP
     config.set_quiet_hours(proj, "22:00-07:00")
-    night = datetime(2026, 12, 4, 23, tzinfo=UTC)
+    night = local(2026, 12, 4, 23)
     assert notify.may_send(proj, "budget", night) == notify.HOLD
     assert notify.may_send(proj, "logins", night, urgent=True) == notify.SEND
     assert notify.may_send(proj, "other", night) == notify.HOLD
