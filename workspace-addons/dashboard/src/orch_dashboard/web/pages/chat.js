@@ -1215,7 +1215,7 @@ function chatDmLine(m, prev, c, title, last, byId) {
     : typed && last ? h('p', {className:'msg-state chat-delivery'}, 'Delivered') : null;
   // ORCH-3471: a text from the other workspace that orch sorted shows the Sorted for you line with Move in place of 'Picked up'
   const sorted = !who.mine && m.sorted ? chatSorted(m, snapshot) : null;
-  const note = !who.mine && !sorted && m.note && (last || !/^Picked up/.test(m.note)) ? chatText('p', 'msg-state', m.note) : null;
+  const note = !who.mine && m.note && !(sorted && /^Picked up/.test(m.note)) && (last || !/^Picked up/.test(m.note)) ? chatText('p', 'msg-state', m.note) : null;
   const task = m.task ? h('div', {className:'banner', 'data-key':key + '-task'}, h('div', {className:'grow'}, h('div', {className:'stack-sm'},
       chatText('span', 'eyebrow', who.mine ? 'Task you handed over' + (m.task.from ? ' · from ticket ' + clean(m.task.from) : '') : 'Task from ' + clean(title)),
       chatText('strong', '', m.task.title), m.task.note ? chatText('p', '', m.task.note) : null)),

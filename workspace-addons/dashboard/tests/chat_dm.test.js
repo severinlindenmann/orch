@@ -354,6 +354,9 @@ test('ORCH-3471: a sorted text from a workspace shows where it went with Move, i
   walk(thread);
   assert.deepEqual(moves, ['m_kkkkkkkkkkkkkkkk']);                // Move only on theirs, never on what we sent
   assert.equal(vm.runInContext("chatSortedOf('m_kkkkkkkkkkkkkkkk')?.where?.key", c), 'KPU-4');  // Move finds it in the thread
+  // only 'Picked up' gives way to the line; any other note stays
+  vm.runInContext(`chatDm.threads.get('${WS}').messages[0].note = 'Could not start a helper'`, c);
+  assert.match(JSON.stringify(c.chatDmThread()), /Could not start a helper/);
 });
 test('ORCH-2458: a long text their PERSON wrote stays as written; their helper\'s (or one that does not say) is folded', () => {
   const c = context();
