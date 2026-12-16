@@ -742,3 +742,31 @@ def test_page_loads_get_valid_gzip_of_the_state(server):
     b, _hb = load()
     assert ha["Content-Encoding"] == "gzip"
     assert json.loads(gz.decompress(a))["rev"] and json.loads(gz.decompress(b))["rev"]
+
+
+def test_ping_answers_tiny_with_its_time_in_the_dashboard(server):
+    """ORCH-3592: the speed chip's ping every 5 s is a few bytes, never kept, and says in Server-Timing how long it
+    was in the dashboard, so the page splits the delay into "on the way" and "workspace"."""
+    import re
+
+    from orch_dashboard import server as srv
+
+    with urllib.request.urlopen(server + srv.PING_PATH) as r:
+        body = r.read()
+        assert json.loads(body) == {"ok": True} and len(body) < 32
+        assert r.headers["Cache-Control"] == "no-store"
+        assert re.fullmatch(r"app;dur=\d+\.\d", r.headers["Server-Timing"]), r.headers["Server-Timing"]
+    assert srv.ping_timing(1.0, 1.25) == "app;dur=250.0"
+    assert srv.ping_timing(2.0, 1.0) == "app;dur=0.0"  # never below zero
+
+
+def test_page_scripts_include_the_speed_chip(server):
+    """ORCH-3592: speed.js is served and the page loads it right after session.js, so its fetch wrapper sees every
+    request the page sends."""
+    with urllib.request.urlopen(server + "/speed.js") as r:
+        assert b"OrchSpeed" in r.read()
+    from orch_dashboard.server import web_file
+
+    page = web_file("index.html").decode()
+    assert '<script src="session.js"></script><script src="speed.js"></script>' in page
+    assert 'id="speed-chip"' in page and page.index('id="topbar-build"') < page.index('id="speed-chip"')
