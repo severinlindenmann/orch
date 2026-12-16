@@ -33,8 +33,11 @@ weekly user is never asked again; after 180 days it asks once more. Restarts and
 lists the signed-in devices (device, way in, last use, until when) with Sign out per device and Sign out everywhere.
 
 **Without a proxy:** `orch dashboard remote on --port 8791 --name <this computer's name>` lets the dashboard answer
-other computers itself (off by default; `--listen <address>` limits it to one network, default all). Restart it
-(`orch stop`, `orch start`). `orch login --status` then names `http://<name>:8791`. Before the sign-in, another
+other computers itself (off by default). It listens on this computer's private network address only, never on all
+addresses by default; `--listen <address>` picks another, `--listen 0.0.0.0` (all, also the local network) only when
+typed. Behind a gateway on the same computer: `orch dashboard remote on --port 8791 --listen 127.0.0.1 --url
+https://<gateway address>`; every printed and sent link then names the gateway. Restart it
+(`orch stop`, `orch start`). `orch login --status` then names `http://<name>:8791` (or the gateway). Before the sign-in, another
 computer gets only the empty page: no tickets, no actions, whatever address it uses. `orch dashboard remote off` turns
 it off again.
 
