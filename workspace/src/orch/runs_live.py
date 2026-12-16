@@ -373,15 +373,24 @@ def live_alive(root: Path) -> list[dict]:
 
 def oneshot_alive(root: Path) -> list[dict]:
     """Every alive one-step run except the hidden General (Chat) and Manager tickets': each holds a helper
-    place like a live session that works (ORCH-1677)."""
-    return [
-        r
-        for r in records(root)
-        if r.get("mode") != "live"
-        and runs.state(r) == "alive"
-        and not tickets.is_general(root, r["ticket"])
-        and not tickets.is_manager(root, r["ticket"])
-    ]
+    place like a live session that works (ORCH-1677). A space's lead helper holds one place however many
+    tickets it holds (ORCH-4226): its claims count once."""
+    out, leads = [], set()
+    for r in records(root):
+        if (
+            r.get("mode") == "live"
+            or runs.state(r) != "alive"
+            or tickets.is_general(root, r["ticket"])
+            or tickets.is_manager(root, r["ticket"])
+        ):
+            continue
+        lead = runs.lead_of(r)
+        if lead:
+            if lead in leads:
+                continue
+            leads.add(lead)
+        out.append(r)
+    return out
 
 
 def helpers_alive(root: Path) -> list[dict]:

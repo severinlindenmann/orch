@@ -149,8 +149,13 @@ a command and names the workflow. Only the person changes the setting.
     orch space move "<space>" <ticket|d1> --stage later   # or --before <item>, or --to "<other space>"
     orch space remove "<space>" <ticket|d1>   # a ticket leaves the space (stays a ticket); a to-do is deleted
     orch space notes "<space>" "<text>" --add   # also: orch space edit, orch space finish, orch space reopen
+    orch space send "<space>" <ticket|d1> [--model sonnet]   # send a helper off on it (a to-do becomes a ticket first)
+    orch space hold "<space>" <ticket> ...   # the space's lead takes tickets; run it again within 30 min to keep them
+    orch space release "<space>" [<ticket>]   # the lead lets one or all go (finished tickets go by themselves)
 
 A space is the person's: make one (`orch space new`) only when they ask. Work on its tickets as on any ticket.
+A send or hold that is refused (the space has `spaces.max_helpers` helpers, the workspace is full, Usage or Monitor
+say wait) sends nobody: say why on the ticket and go on with what you hold.
 
 **The Inbox** (files and words that wait until someone puts them on a ticket)
 

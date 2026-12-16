@@ -65,6 +65,7 @@ KEYS = (
     "workflow.dispatcher",
     "workflow.dispatcher_helpers",
     "workflow.budget_cap_percent",
+    "spaces.max_helpers",
     "workflow.copies",
     "workflow.copies_max",
     "workflow.copy_setup",
@@ -390,6 +391,7 @@ def _config(args, root: Path) -> None:
             "workflow.dispatcher": lambda: config.dispatcher_on(root),
             "workflow.dispatcher_helpers": lambda: config.dispatcher_helpers(root),
             "workflow.budget_cap_percent": lambda: config.budget_cap_percent(root),
+            "spaces.max_helpers": lambda: config.space_max_helpers(root),
             "workflow.copies": lambda: config.copies_mode(root),
             "workflow.copies_max": lambda: config.copies_max(root),
             "workflow.copy_setup": lambda: config.copy_setup(root),
@@ -730,6 +732,21 @@ def _config(args, root: Path) -> None:
             args,
             {"workflow.dispatcher_helpers": n},
             f"Saved: {n} helpers while the budget is on pace (at most {2 * n} when it is behind).",
+        )
+    elif args.sub == "set" and args.key == "spaces.max_helpers":
+        v = args.value.strip()
+        if not (v.isascii() and v.isdigit()):
+            raise Refused("Give a number of helpers from 1 to 10.")
+        # more helpers spend more: raising is the owner's choice
+        if int(v) > config.space_max_helpers(root) and not _actor(args).startswith("human:"):
+            raise Refused(
+                "Only the owner raises this: orch config set in their own terminal. Lowering is fine."
+            )
+        n = config.set_space_max_helpers(root, v)
+        _out(
+            args,
+            {"spaces.max_helpers": n},
+            f"Saved: at most {n} helpers work in one space at once, its lead counted once.",
         )
     elif args.sub == "set" and args.key == "workflow.budget_cap_percent":
         v = args.value.strip().rstrip("%").strip()

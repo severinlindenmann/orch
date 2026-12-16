@@ -436,13 +436,20 @@ def finish(root: Path, ref, by: str) -> dict:
     sp = resolve(root, ref)
     if sp.get("finished_at"):
         raise Refused(f"{sp['name']} is finished already.")
-    busy = [t for t in tickets_of(root, sp["id"]) if runs.running(root, t["id"])]
+    busy = [
+        t
+        for t in tickets_of(root, sp["id"])
+        if runs.running(root, t["id"]) and runs.lead_of(runs.read(root, t["id"])) != sp["id"]
+    ]
     if busy:
         k = busy[0].get("key") or busy[0]["id"]
         raise Refused(
             f"A helper works on {k} in this space. Let it finish or stop it first (orch run status {k}), "
             "then finish the space."
         )
+    from orch import spaces_work  # spaces_work imports this module
+
+    spaces_work.release(root, sp["id"], [], by)  # the lead lets go of its tickets (ORCH-4226)
 
     def fn(s):
         if s.get("finished_at"):
