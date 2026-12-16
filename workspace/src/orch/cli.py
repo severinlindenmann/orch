@@ -386,6 +386,10 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             if p
             else f"Sub-ticket of: {t['parent']} (parent missing)"
         )
+    if t.get("space") and root is not None:  # ORCH-4222
+        from orch import spaces
+
+        out.append(f"Space: {spaces.join_words(root, t['space'])} ({t['space']})")
     if root is not None:
         from orch import ticketindex  # the index rows, not every ticket file (ORCH-1622)
 
@@ -525,6 +529,7 @@ ADVANCED_TOP = {
     "tools",  # ORCH-589: --help-all only (updates are a person's choice in Settings)
     "run",  # ORCH-1877: --help-all only
     "inbox",  # ORCH-4001: --help-all only (people use the Inbox page)
+    "space",  # ORCH-4222: --help-all only (people will use the Spaces page)
     "agents",
     "config",
 }
@@ -791,6 +796,9 @@ def _ticket_parsers(sub, common):
         help="with --start-when: the ticket is one of this connected workspace (private relay)",
     )
     x.add_argument("--parent", metavar="ID", help="make it a sub-ticket of this ticket")
+    x.add_argument(
+        "--space", metavar="SPACE", help="put it in this space (name or id); a sub-ticket is in its parent's"
+    )
     x.add_argument("--owner", help="who owns it (a name)")
     x.add_argument(
         "--due", metavar="DAY[ HH:MM]|HH:MM", help="due day, with an optional time (18:30 = today)"
@@ -1356,6 +1364,7 @@ _PARSERS = (
     *("cli_screen", "cli_shot", "cli_config", "cli_github", "cli_look", "cli_chat", "cli_manager"),
     "cli_session",
     "cli_inbox",
+    "cli_space",
 )
 _OWNER = {
     **dict.fromkeys(("init", "work-check", "tokens", "changes", "triage", "update"), "_leading_parsers"),
@@ -1391,6 +1400,7 @@ _OWNER = {
     "inbox": "cli_inbox",
     "manager": "cli_manager",
     "session": "cli_session",
+    "space": "cli_space",
 }
 _RUN_HERE = frozenset({"cli_clients", "cli_job", "cli_record", "cli_chat"})  # run() calls these by name
 
@@ -1752,6 +1762,7 @@ def run(args: argparse.Namespace) -> None:
             release=args.release,
             human_review=None if args.human_review is None else args.human_review == "yes",
             waiting_on=start_when,
+            space=args.space,
         )
         if kept is not None:
             keepkey.store(root, args.keep_key, kept, t, by())
