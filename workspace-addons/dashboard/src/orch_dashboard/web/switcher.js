@@ -131,13 +131,16 @@
     const prefix = r.saved && !r.relayRow && !r.local && r.saved.kind !== 'workspace' ? KIND[r.saved.kind] : null;
     if (prefix) line.unshift(prefix);
     const needs = Number.isInteger(r.needs) ? (r.needs > 0 ? n('span', {className: 'sw-needs'}, r.needs + (r.needs === 1 ? ' needs you' : ' need you')) : 'Nothing waiting') : null;
-    const sub = line.length || needs ? n('span', {className: 'meta'}, line.join(' · '), line.length && needs ? ' · ' : null, needs) : null;
+    const from = ['relay', 'computer', 'saved'].filter(k => r.sources[k]);
+    // where it comes from in words: the phone has no hover, so there the words stand on the line instead of the marks
+    const words = from.length ? n('span', {className: 'src-words', 'aria-hidden': 'true'}, (line.length || needs ? ' · ' : '') + from.map(k => LABEL[k]()).join(' · ')) : null;
     const mark = r.insecure ? n('span', {className: 'badge attn', title: NOT_SECURE}, 'not secure', n('span', {className: 'sr-only'}, '. ' + NOT_SECURE)) : null;
-    const details = n('span', {className: 'grow sw-item-details'}, n('span', {className: 'sw-name'}, n('span', {className: 'ws-item-name'}, r.name), mark), sub);
-    const marks = n('span', {className: 'src-marks'}, ['relay', 'computer', 'saved'].filter(k => r.sources[k]).map(k => {
+    const sub = line.length || needs || words || mark ? n('span', {className: 'meta'}, mark, mark && (line.length || needs) ? ' ' : null, line.join(' · '), line.length && needs ? ' · ' : null, needs, words) : null;
+    const details = n('span', {className: 'grow sw-item-details'}, n('span', {className: 'sw-name'}, n('span', {className: 'ws-item-name'}, r.name)), sub);
+    const marks = n('span', {className: 'src-marks'}, from.map(k => {
       const label = LABEL[k]();
       const m = n('span', {className: 'src', title: label, role: 'img', 'aria-label': label});
-      m.append(icon(k === 'relay' ? 'from' : k));
+      m.append(icon(k === 'relay' ? 'from' : k, 16));
       return m;
     }));
     const tick = r.here ? n('span', {className: 'sw-tick', 'aria-hidden': 'true'}, '✓') : null;
@@ -164,7 +167,7 @@
         'aria-expanded': String(S.rowMenu === r.saved.id), 'data-more': r.saved.id}, '⋯');
       more.onclick = e => { e.stopPropagation(); S.rowMenu = S.rowMenu === r.saved.id ? null : r.saved.id; draw(); };
       kids.push(more);
-    }
+    } else kids.push(n('span', {className: 'sw-more-gap', 'aria-hidden': 'true'}));  // the marks stay in one column
     if (r.saved && S.renaming === r.saved.id) return renameRow(r.saved);
     return n('div', {className: 'sw-row', 'data-place': r.saved ? r.saved.id : null, 'data-name': r.name.toLowerCase()}, kids);
   }
