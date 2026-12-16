@@ -174,3 +174,26 @@ def test_off_again_and_only_a_person_turns_it(two, monkeypatch):
     code, out, _ = run("only-keys", "--json")
     assert code == 0 and json.loads(out)["only_keys"] is False
     assert KEY not in out
+
+
+def test_on_a_helper_tool_on_its_own_sign_in_is_not_used(two):
+    """A helper-tool account (no key of its own: it runs on the tool's sign-in) is left out too."""
+    assert (
+        two["run_a"](
+            "add",
+            "Claude tool",
+            "--type",
+            "helper-tool",
+            "--provider",
+            "anthropic",
+            "--name",
+            "main",
+            "--tool",
+            "claude",
+        )[0]
+        == 0
+    )
+    assert routing.decide(two["a"], req())["go"] is True  # off: it may run on it
+    assert two["run_a"]("only-keys", "on")[0] == 0
+    ans = routing.decide(two["a"], req())
+    assert ans["go"] is False and routing.ONLY_KEYS_WHY in ans["why"]

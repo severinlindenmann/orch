@@ -26,16 +26,17 @@
 8. The account's rule may narrow the model (`model`: small = the small model only; first = small first, the big one
    once orch or the helper moved the ticket up). Never wider than orch's pick; a model a person set always wins.
 
-10. Only API keys (ORCH-4314, `[usage] only_keys = true` in .orch/config.toml, `orch usage only-keys on`): this
-   workspace's helpers never start on a subscription login. Subscriptions are left out of the choice, and when no
-   API credit with a helper tool has room the start waits (it never goes on as usual on the tool's own sign-in).
-
 9. Time (ORCH-3870): the core waits 15 s for the answer (orch startask.TIMEOUT), Python's own start included. A start
    uses the Usage loop's last look when it is fresh (switching.last_found) and runs no switcher then; else one read
    of at most READ_SECONDS. A switch before a start waits at most LOCK_SECONDS for the computer's switch lock and
    gives each switcher call at most SWITCH_SECONDS, all inside START_SECONDS from the start of the answer; what does
    not fit is not done (the account in use stays). Numbers the switcher fetched more than switching.STALE_MINUTES
    ago count as unreadable: they never hold a start back and never draw a switch.
+
+10. Only API keys (ORCH-4314, `[usage] only_keys = true` in .orch/config.toml, `orch usage only-keys on`): this
+   workspace's helpers never start on a subscription or on a helper tool's own sign-in. Only accounts that start
+   on a key in this workspace's key store (`keyname` or `gateway`) are in the choice; when none has room the start
+   waits (it never goes on as usual).
 
 Only labels, numbers and times: never a key or login.
 """
@@ -371,7 +372,7 @@ def decide(
         usable.append(a)
     only = only_keys(root)
     if only:
-        usable = [a for a in usable if a["type"] != "subscription"]
+        usable = [a for a in usable if a.get("keyname") or a.get("gateway")]  # a key, never a sign-in
     subs = _Subs(root, at, clock)
     reasons: list[str] = []
     wakes: list[str] = []
@@ -394,7 +395,7 @@ def decide(
         _room_again(root, kind, at)
         return {"go": True}
     if not usable and only:
-        reasons.append(ONLY_KEYS_WHY + ", and none is set up for this")
+        reasons.append(ONLY_KEYS_WHY + ", and none can run this work")
     elif not usable:
         full = _full_subscriptions(accounts, req, req.get("agent"), subs)
         if full is None:
