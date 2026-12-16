@@ -258,7 +258,7 @@ def test_show_groups_rows_by_stage(proj, run, new_ticket):
     v = ok(run, "space", "show", "World Trip 2026")
     assert [r["id"] for r in v["rows"]] == [parent, "d1", "d2"]
     assert v["rows"][0]["sub"][0]["title"] == "Japan visa"
-    assert v["counts"] == {"tickets": 2, "tickets_open": 2, "todos": 2, "todos_open": 1}
+    assert v["counts"] == {"tickets": 2, "tickets_open": 2, "todos": 2, "todos_open": 1, "proposed": 0}
     code, out, _ = run("space", "show", "World Trip 2026")
     lines = out.splitlines()
     assert lines.index("Now") < lines.index("Ideas") < lines.index("Done")
