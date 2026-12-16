@@ -2803,3 +2803,28 @@ def test_a_long_paste_goes_as_a_markdown_file_with_the_message():
         [f"--file={name}"],
         [""],
     )
+
+
+def test_a_ticket_drop_answer_says_what_happened_and_names_what_was_refused():
+    """ORCH-4281: the page reads only drop_result: on the ticket or kept in the Inbox, whether its helper reads it,
+    the group id for Undo, and the parts orch refused (never a bare "Added" when one was left out)."""
+    from orch_dashboard.server import act_reply
+
+    out = {
+        "batch": "b_1a2b3c4d",
+        "items": [{"id": "m_" + "0" * 16}],
+        "failed": ["big.mov is over 25 MB. Choose a smaller file."],
+        "put": {"put": ["m_" + "0" * 16], "started": "woke", "failed": []},
+    }
+    d = act_reply({"op": "inbox.drop"}, out)["drop_result"]
+    assert d == {
+        "batch": "b_1a2b3c4d",
+        "put": True,
+        "helper": "woke",
+        "kept_in_inbox": False,
+        "failed": ["big.mov is over 25 MB. Choose a smaller file."],
+    }
+    kept = act_reply({"op": "inbox.drop"}, {"batch": "bad id", "items": [], "put_failed": "kept"})[
+        "drop_result"
+    ]
+    assert kept["batch"] is None and kept["put"] is False and kept["kept_in_inbox"] is True

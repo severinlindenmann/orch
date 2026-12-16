@@ -3018,8 +3018,10 @@ function mountTicketDrops(main) {
           return {ok:true, text:''};
         }
         const after = d.helper ? 'The helper reads it.' : t.status === 'done' ? 'The ticket stays closed.' : 'Not sent to the helper.';
+        const missed = array(d.failed).length ? ' Not added: ' + array(d.failed).map(clean).join('; ') + (/[.!?]$/.test(clean(array(d.failed).slice(-1)[0])) ? '' : '.') : '';
         // Undo only while nothing read it: a helper that got it keeps it
-        ticketDropDone(line, 'Added to ' + title + '. ' + after, !d.helper && d.batch ? undoOf(d.batch, message) : null);
+        ticketDropDone(line, 'Added to ' + title + '. ' + after + missed, !d.helper && d.batch ? undoOf(d.batch, message) : null, !missed);
+        if (missed) line.setAttribute('data-state', 'kept');
         return {ok:true, text:''};
       }});
     const field = comp.field;
@@ -3030,22 +3032,32 @@ function mountTicketDrops(main) {
 // Paste and drag anywhere on a ticket page go to its drop place: not into another field, not a drag that started on
 // the page (moving a task), not a drop another box took first (Keep working has its own).
 const ticketDropHost = () => route?.().kind === 'ticket' ? document.querySelector('[data-ticket-drop]') : null;
-let ticketDropInside = false, ticketDropDepth = 0;
+let ticketDropInside = false;
 const ticketDropOurs = e => {
   if (snapshot || ticketDropInside) return null;
   const host = ticketDropHost(), types = [...(e.dataTransfer?.types || [])];
+  // a field or another box under the pointer takes its own drop (Ticket chat, Keep working, the title being edited)
+  const at = e.target?.closest?.('textarea, input, select, [contenteditable], .attachment-composer');
+  if (at && !(host && host.contains(at))) return null;
   return host && mounts.get(host) && types.some(x => x === 'Files' || x === 'text/uri-list' || x === 'text/plain') ? host : null;
 };
 if (typeof document === 'object' && typeof document.addEventListener === 'function') {
 document.addEventListener('dragstart', () => { ticketDropInside = true; });
 document.addEventListener('dragend', () => { ticketDropInside = false; });
-document.addEventListener('dragenter', e => { const host = ticketDropOurs(e); if (!host) return; e.preventDefault(); ticketDropDepth++; host.setAttribute('data-drag', ''); });
+document.addEventListener('dragenter', e => {
+  const host = ticketDropOurs(e);
+  if (!host) { ticketDropHost()?.removeAttribute('data-drag'); return; }  // over a field or another box: not marked
+  e.preventDefault(); host.setAttribute('data-drag', '');
+});
 document.addEventListener('dragover', e => { if (ticketDropOurs(e)) e.preventDefault(); });
-document.addEventListener('dragleave', e => { const host = ticketDropOurs(e); if (!host) return; if (--ticketDropDepth <= 0) { ticketDropDepth = 0; host.removeAttribute('data-drag'); } });
+document.addEventListener('dragleave', e => {  // only when the drag leaves the window (as the Inbox page does)
+  if (e.relatedTarget && document.documentElement.contains(e.relatedTarget)) return;
+  ticketDropHost()?.removeAttribute('data-drag');
+});
 document.addEventListener('drop', e => {
   const host = ticketDropOurs(e);
   if (!host) return;
-  ticketDropDepth = 0; host.removeAttribute('data-drag');
+  host.removeAttribute('data-drag');
   if (e.defaultPrevented) return;
   e.preventDefault();
   const m = mounts.get(host);

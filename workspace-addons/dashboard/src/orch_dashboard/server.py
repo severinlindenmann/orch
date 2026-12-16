@@ -3013,6 +3013,9 @@ def act_reply(body: dict, extra) -> dict:
             "put": bool(put and put.get("put")),
             "helper": started if started in ("woke", "started") else None,
             "kept_in_inbox": isinstance(extra.get("put_failed"), str),
+            # parts orch refused (a file too big, a kind it does not take): the page names them, never "Added" alone
+            "failed": [str(x)[:200] for x in (extra.get("failed") or [])[:10] if isinstance(x, str)]
+            + [str(x)[:200] for x in ((put or {}).get("failed") or [])[:10] if isinstance(x, str)],
         }
     if body.get("op") in BIG_OPS and isinstance(extra, dict) and isinstance(extra.get("attached"), dict):
         att = extra["attached"]  # which files were kept with the new ticket (names are orch's own)
