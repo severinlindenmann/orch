@@ -133,3 +133,24 @@ def test_a_key_split_by_the_cut_is_refused_before_anything_is_sent(tmp_path, wir
     wired["save"]([row(title=title, text=long_text)])
     assert phone_needs.sync(tmp_path, NOW) == []
     assert wired["sent"] == [] and wired["logged"]
+
+
+def test_budget_switch_off_and_quiet_hours_hold_the_warning_for_the_summary(tmp_path, wired, monkeypatch):
+    """ORCH-4150: Budget nearly used off = never sent; in quiet hours it is counted, then one summary."""
+    from orch import config, notify
+
+    config.set_notify(tmp_path, "budget", False)
+    wired["save"]([row()])
+    assert phone_needs.sync(tmp_path, NOW) == [] and wired["sent"] == []
+    assert notify.sync(tmp_path, NOW) is None  # skipped, not held: no summary
+    config.set_notify(tmp_path, "budget", True)
+    wired["save"]([row("usage:runs-out:2026-12-04T16:00:00Z")])
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: True)
+    assert phone_needs.sync(tmp_path, NOW) == [] and wired["sent"] == []
+    assert notify.sync(tmp_path, NOW) is None  # still quiet
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: False)
+    assert phone_needs.sync(tmp_path, NOW) == []  # held = never sent on its own
+    assert notify.sync(tmp_path, NOW)
+    (m,) = wired["sent"]
+    assert m["body"]["text"] == "While it was quiet: 1 budget warning. Open orch to see them."
+    assert notify.sync(tmp_path, NOW) is None  # once

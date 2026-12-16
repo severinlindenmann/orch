@@ -1677,3 +1677,54 @@ def set_model_rule(root: Path, kind: str, value: str) -> str:
         raise Refused("Choose one of: " + ", ".join(MODEL_RULE_CHOICES) + ".")
     set_key(root, "models", kind, None if v == "auto" else v)
     return v
+
+
+# ORCH-4150: what the person's phone is told about (Settings > Notifications). Each on by default; "off"
+# keeps that kind of warning off the phone. Quiet hours "HH:MM-HH:MM" in this computer's time hold the
+# warnings (orch.notify), off by default. Only a person changes these (settingrules).
+NOTIFY_KINDS = ("questions", "budget", "logins")
+NOTIFY_KEYS = (*(f"notify.{k}" for k in NOTIFY_KINDS), "notify.quiet")
+_QUIET = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def _notify_table(root: Path | None) -> dict:
+    if root is None:
+        return {}
+    try:
+        table = read(root).get("notify") or {}
+    except Refused:
+        return {}
+    return table if isinstance(table, dict) else {}
+
+
+def notify_on(root: Path | None, kind: str) -> bool:
+    return _notify_table(root).get(kind) is not False
+
+
+def set_notify(root: Path, kind: str, on: bool) -> None:
+    if kind not in NOTIFY_KINDS:
+        raise Refused("Choose one of: " + ", ".join(NOTIFY_KINDS) + ".")
+    set_key(root, "notify", kind, None if on else False)
+
+
+def quiet_hours(root: Path | None) -> tuple[int, int] | None:
+    """(start, end) in minutes after midnight, or None when quiet hours are off (also for a hand-edited
+    bad value)."""
+    m = _QUIET.match(str(_notify_table(root).get("quiet") or ""))
+    if not m:
+        return None
+    a, b = int(m[1]) * 60 + int(m[2]), int(m[3]) * 60 + int(m[4])
+    return None if a == b else (a, b)
+
+
+def set_quiet_hours(root: Path, value: str) -> str:
+    """ "22:00-07:00" or "off"; returns the stored value ("off" when cleared)."""
+    v = "".join(str(value).split()).lower()
+    if v in ("off", "none", ""):
+        set_key(root, "notify", "quiet", None)
+        return "off"
+    m = _QUIET.match(v)
+    if not m or m.group(1, 2) == m.group(3, 4):
+        raise Refused('Quiet hours are "off" or a start and an end like 22:00-07:00.')
+    set_key(root, "notify", "quiet", v)
+    return v

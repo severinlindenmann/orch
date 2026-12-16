@@ -188,3 +188,16 @@ def test_the_phone_names_the_sign_in_command_of_the_known_check(tmp_path, wired)
     assert phone_alerts.text(a, sign_in="az login") == (
         "The Azure CLI login stopped working. Sign in again on your computer: az login"
     )
+
+
+def test_notifications_logins_switch_and_quiet_hours_keep_only_today(tmp_path, monkeypatch):
+    """ORCH-4150: in quiet hours a login that stopped or runs out today is still sent; a later one waits."""
+    from orch import notify
+
+    now = datetime(2026, 12, 4, 23, 0, tzinfo=UTC)
+    assert phone_alerts._today("2026-12-04T23:30:00Z", now, UTC)
+    assert not phone_alerts._today("2026-12-06T09:00:00Z", now, UTC)
+    assert not phone_alerts._today(None, now, UTC)
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: True)
+    assert notify.gate(tmp_path, "logins", now, urgent=True) == notify.SEND
+    assert notify.gate(tmp_path, "logins", now) == notify.HOLD

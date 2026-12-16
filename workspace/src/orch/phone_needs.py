@@ -18,7 +18,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import net
+from orch import net, notify
 
 TEXT_MAX = 500
 PER_PASS = 3  # at most this many new texts per inbox pull
@@ -88,6 +88,15 @@ def sync(root: Path, now: datetime | None = None) -> list[str]:
             relay.scan_outgoing(root, body)  # and what is sent; refused before anything is kept
         except Exception as exc:  # noqa: BLE001
             relay.log_send_failure(root, f"warning {r['id']} not sent", exc)
+            continue
+        # Settings > Notifications (ORCH-4150): Usage's warnings are "Budget nearly used"; any warning waits
+        # in quiet hours. Not sent now = never sent on its own (the summary after quiet hours counts it).
+        g = notify.gate(root, "budget" if r["id"].split(":", 1)[0] == "usage" else "other", now)
+        if g != notify.SEND:
+            sent[r["id"]] = {"id": None, "at": now.strftime(_TIME), "held": g}
+            net.write_json(path, sent, private=True)
+            if g == notify.HOLD:
+                notify.hold(root, "budget" if r["id"].split(":", 1)[0] == "usage" else "other", now)
             continue
         rec = {"id": relay.new_id(), "at": now.strftime(_TIME)}
         sent[r["id"]] = rec

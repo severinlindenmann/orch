@@ -867,12 +867,14 @@ SETTING_CHOICES = {
     "workflow.sort": ("suggest", "off"),
     "diag.report_tickets": ("on", "off"),
     # Your helper > Model for each kind of work: "auto" = orch picks from the ticket's text
+    **{f"notify.{k}": ("on", "off") for k in ("questions", "budget", "logins")},
     **{
         f"models.{k}": ("auto", "haiku", "sonnet", "opus", "fable")
         for k in ("small_bug", "bug", "small_feature", "feature", "draft", "other")
     },
 }
 _MACHINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}")  # as orch.config._PROTECTED_RE, any case
+_QUIET = re.compile(r"([01]\d|2[0-3]):00-([01]\d|2[0-3]):00")  # Notifications > Quiet hours: whole hours here
 
 
 def _setting_set(a):
@@ -889,6 +891,10 @@ def _setting_set(a):
     elif key in SETTING_CHOICES:
         if v not in SETTING_CHOICES[key]:
             raise BadRequest("Pick one of the choices shown.")
+    elif key == "notify.quiet":
+        m = _QUIET.fullmatch(v) if isinstance(v, str) else None
+        if v != "off" and (not m or m[1] == m[2]):
+            raise BadRequest("Pick a start and an end, or Off.")
     elif key == "workspace.protected_machines":
         if (
             not isinstance(v, list)

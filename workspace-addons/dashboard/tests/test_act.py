@@ -2793,3 +2793,15 @@ def test_a_long_paste_goes_as_a_markdown_file_with_the_message():
         [f"--file={name}"],
         [""],
     )
+
+
+def test_quiet_hours_op_takes_whole_hours_or_off():
+    """ORCH-4150: Notifications > Quiet hours: "HH:00-HH:00" (a span past midnight is fine) or "off"."""
+    for v in ("22:00-07:00", "12:00-13:00", "off"):
+        argv = actions.build_argv("setting.set", {"key": "notify.quiet", "value": v})
+        assert argv[:3] == ["config", "set", "notify.quiet"] and argv[-2:] == ["--", v]
+    for bad in ("22:00-22:00", "22:30-07:00", "24:00-07:00", "", None, 5, "22:00"):
+        with pytest.raises(actions.BadRequest):
+            actions.build_argv("setting.set", {"key": "notify.quiet", "value": bad})
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("setting.set", {"key": "notify.budget", "value": "soon"})

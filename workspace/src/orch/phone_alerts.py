@@ -16,7 +16,7 @@ import re
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 
-from orch import health, net
+from orch import health, net, notify
 
 FRESH = timedelta(hours=1)  # an older check is not sent: the warning could be out of date
 WARN = ("soon", "renew", "unreachable")
@@ -160,6 +160,15 @@ def _fresh(doc: dict | None, now: datetime) -> bool:
     return now - at <= FRESH
 
 
+def _today(ends_at: object, now: datetime, tz: tzinfo | None) -> bool:
+    """The login runs out (or ran out) by the end of today, in the computer's time (or `tz`)."""
+    try:
+        end = datetime.strptime(str(ends_at), _TIME).replace(tzinfo=UTC).astimezone(tz)
+    except ValueError:
+        return False
+    return end.date() <= now.astimezone(tz).date()
+
+
 def sync(root: Path, now: datetime | None = None, tz: tzinfo | None = None) -> list[str]:
     """Send the warnings that changed since the last send. Nothing at all while the relay add-on is off or no
     phone is paired. Returns the sent message ids."""
@@ -181,6 +190,22 @@ def sync(root: Path, now: datetime | None = None, tz: tzinfo | None = None) -> l
             relay.scan_outgoing(root, body)  # never a secret leaves (R5.2); refused before anything is kept
         except Exception as exc:  # noqa: BLE001
             relay.log_send_failure(root, f"tool warning {a['name']} not sent", exc)
+            continue
+        # Settings > Notifications (ORCH-4150): "Logins that run out" off = never sent; in quiet hours only a
+        # login that stopped or runs out today goes out, the others are counted for the summary after.
+        g = notify.gate(
+            root, "logins", now, urgent=a["state"] == "renew" or _today(a.get("ends_at"), now, tz)
+        )
+        if g != notify.SEND:
+            sent[a["name"]] = {
+                "state": a["state"],
+                "ends_at": a["ends_at"],
+                "id": None,
+                "at": now.strftime(_TIME),
+            }
+            net.write_json(path, sent, private=True)
+            if g == notify.HOLD:
+                notify.hold(root, "logins", now)
             continue
         rec = {"state": a["state"], "ends_at": a["ends_at"], "id": relay.new_id(), "at": now.strftime(_TIME)}
         sent[a["name"]] = rec

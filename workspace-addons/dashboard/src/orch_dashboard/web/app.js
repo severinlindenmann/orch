@@ -537,7 +537,7 @@ function pageRoute() {
   if (hash === '#addons' && !snapshot && typeof window.DashAddons === 'object') return {kind:'addons', hash:'#addons'};
   if (hash === '#new') { if (!snapshot) return {kind:'new', hash:'#new'}; history.replaceState(null, '', '#home'); return {kind:'home', hash:'#home'}; }
   // #settings is the Settings home (layout M, ORCH-4149); #settings/<page> opens that page (r.hash stays #settings).
-  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|rules|limits|safety|copies|problems|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
+  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|rules|limits|safety|notify|copies|problems|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
   if (settingsHash && !snapshot && state?.settings) { const [named, addon] = (settingsHash[1] || 'home').split('/'), tab = {helper:'agent', contacts:'phone'}[named] || named; return {kind:'settings', hash:'#settings', tab, addon:addon || null}; }
   // the Documentation page (book icon next to Settings, pages/docs.js): #docs, #docs/<page>, #docs/g-<group>
   const docsHash = /^#docs(?:\/([a-z][a-z0-9-]{1,41}))?$/.exec(hash);
@@ -1333,6 +1333,8 @@ main.addEventListener('change', async event => {
   if (num) { await settingNumber(num); return; }
   const pick = event.target.closest('[data-setting-pick]');
   if (pick) { await settingChoice(pick); return; }
+  const quiet = event.target.closest('[data-quiet]');  // ORCH-4150: Notifications > Quiet hours
+  if (quiet) { await settingQuiet(quiet); return; }
   const most = event.target.closest('[data-key="settings-live-max"]');
   if (most) {
     if (snapshot) return;
