@@ -20,6 +20,14 @@ final class ConversationViewTests: XCTestCase {
             if ConversationRules.leftEnd(d) { XCTAssertFalse(ConversationRules.reachedEnd(d - jumpRow), "row shown at \(d)") }
         }
     }
+    /// ORCH-4335 (owner 16 Dec): a normal chat is laid out whole, so no row sits at an estimated height and leaves an
+    /// empty band after a card changes height; only a very long chat stays lazy.
+    func testANormalChatIsLaidOutWhole() {
+        XCTAssertFalse(ConversationRules.laysOutLazily(rows: 0))
+        XCTAssertFalse(ConversationRules.laysOutLazily(rows: 40), "a ticket chat with a review card")
+        XCTAssertFalse(ConversationRules.laysOutLazily(rows: ConversationRules.wholeListRows))
+        XCTAssertTrue(ConversationRules.laysOutLazily(rows: ConversationRules.wholeListRows + 1))
+    }
     /// ORCH-3999 (owner 11 Dec): an empty band between the last message and the message box closes by itself. At the
     /// true end the list sits the message box's height (its bottom inset) past its content: that is no band.
     func testAnEmptyBandBelowTheEndIsSeenOnlyPastTheTrueEnd() {
@@ -488,6 +496,35 @@ final class ConversationModelTests: XCTestCase {
         await m.mock!.setOffline(false)
         await m.loadOlderMessages()
         XCTAssertFalse(m.olderFailed); XCTAssertNotEqual(m.messagesNext, cursor)
+    }
+
+    /// ORCH-4335: the row's fetch is cancelled when it scrolls away; that is no failure, so no chat hides the row for it.
+    func testCancelledOlderPageIsNoFailure() async throws {
+        let m = await paired(); m.pageSize = 2
+        await m.reloadMessages()
+        let cursor = try XCTUnwrap(m.messagesNext)
+        await m.mock!.setOffline(true)   // the cancelled request fails like a lost connection
+        let running = Task { await m.loadOlderMessages() }
+        running.cancel()
+        await running.value
+        XCTAssertFalse(m.olderFailed, "a cancel is no failure")
+        XCTAssertFalse(m.loadingOlder)
+        XCTAssertEqual(m.messagesNext, cursor, "keeps its place for the next try")
+    }
+
+    /// ORCH-4335: a real failure hides the row; the next good refresh lets it try again.
+    func testGoodRefreshClearsAnOlderPageFailure() async throws {
+        let m = await paired(); m.pageSize = 2
+        await m.reloadMessages()
+        await m.mock!.setOffline(true)
+        await m.loadOlderMessages()
+        XCTAssertTrue(m.olderFailed)
+        await m.mock!.setOffline(false)
+        await m.reloadMessages()
+        XCTAssertTrue(m.olderFailed, "not right away: the row must not blink with every refresh")
+        m.olderRetryAfter = 0
+        await m.reloadMessages()
+        XCTAssertFalse(m.olderFailed)
     }
 
     func testColdStartLandsOnTheChatsList() async throws {

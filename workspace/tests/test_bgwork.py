@@ -200,7 +200,10 @@ def _done(proj, tid):
     tickets.apply_op(proj, tid, lambda t: t.update(status="done"), by="agent:x")
 
 
-def test_the_watcher_never_ends_a_session_whose_own_helpers_still_run(proj, new_ticket, child, convo):
+def test_the_watcher_never_ends_a_session_whose_own_helpers_still_run(
+    proj, new_ticket, child, convo, monkeypatch
+):
+    monkeypatch.setattr(runs_live, "_crowded", lambda root: True)  # full: Done ends after 10 min
     tid = new_ticket()
     _done(proj, tid)
     _live(proj, tid, child(), idle_for=30 * 60)
@@ -213,7 +216,8 @@ def test_the_watcher_never_ends_a_session_whose_own_helpers_still_run(proj, new_
     assert [a["action"] for a in tend.run(proj)["actions"]] == ["end"]
 
 
-def test_the_watcher_leaves_a_helper_the_person_is_talking_to(proj, new_ticket, child, convo):
+def test_the_watcher_leaves_a_helper_the_person_is_talking_to(proj, new_ticket, child, convo, monkeypatch):
+    monkeypatch.setattr(runs_live, "_crowded", lambda root: True)  # full: Done ends after 10 min
     tid = new_ticket()
     _done(proj, tid)
     _live(proj, tid, child(), idle_for=15 * 60)

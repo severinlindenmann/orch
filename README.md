@@ -14,6 +14,7 @@
 
 <p align="center">
   <a href="#-quick-start">Quick start</a> ·
+  <a href="#-who-is-it-for">Who it is for</a> ·
   <a href="#-what-you-get">Features</a> ·
   <a href="#-see-it">Screens</a> ·
   <a href="#-how-it-fits-together">How it works</a> ·
@@ -39,6 +40,19 @@ a suggested answer, and you tap one in the dashboard or on your phone. Everythin
 > **The idea:** the agent works on its own. You decide only what matters: a production deploy, money, words that go
 > public. Never "may I do this?". One tool for marketing, sales, support and development, on
 > your own laptop, with your own skills, secrets and agent.
+
+## 👥 Who is it for
+
+Three kinds of people, each with a real case from our own demo:
+
+| Who | Before | With orch |
+| --- | --- | --- |
+| **People who bill their time**<br>consultants, freelancers | An hour every Friday piecing together where the hours went, and paid work still forgotten. | Every Friday a ticket opens by itself. The helper reads the calendar, notes and tickets, writes one line per piece of work with its proof, and asks "Send these 23 entries (38.5 h)?" before anything goes to billing. **About 10 minutes of checking.** |
+| **People who share results with customers**<br>project leads, sales, marketing | A presentation by tomorrow, mailed around as attachments or put in some public cloud. | One ticket: "Build the presentation and give me a private link." The helper builds the slides and shows them; only after your yes does it make a private, encrypted link that stops working after a set time. **A shareable result the same day.** |
+| **Teams that need a small tool**<br>team leads, office | A small app (the team trip: who comes, which train, the hotel) is a project for IT, so it ends in a spreadsheet. | One ticket describes what the team needs. The helper builds a small app with its own data and puts it in the team's private network, on computer and phone. **A working tool in an afternoon.** |
+
+The same for all three: one ticket per piece of work, proof on every step, and a question before anything leaves
+your hands. Times are from our own demo.
 
 ## ✨ What you get
 
