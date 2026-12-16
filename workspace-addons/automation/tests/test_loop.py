@@ -240,6 +240,100 @@ def test_other_waits_are_not_woken(ws):
     assert Scheduler(ws).tick(T(8)) == []
 
 
+def _wakes_calls(ws):
+    return [c for c in calls(ws) if c["args"][:3] == ["run", "tend", "--wakes"]]
+
+
+def test_a_start_after_wait_that_is_over_calls_core_once_per_pass(ws):
+    """ORCH-4298: a ticket waiting on another ticket starts in every workspace: the pass asks core (run tend
+    --wakes) only when such a wait is over, and reports what core started."""
+    add_ticket(ws, "t_other001", status="active", key="PER-176")
+    add_ticket(
+        ws, "t_after001", status="waiting", waiting_on={"kind": "ticket", "ref": "per-176", "on": "done"}
+    )
+    s = Scheduler(ws)
+    assert s.tick(T(8)) == [] and _wakes_calls(ws) == []  # still Working: no call at all
+    add_ticket(ws, "t_other001", status="review", key="PER-176")
+    assert s.tick(T(8, 1)) == [] and _wakes_calls(ws) == []  # it waits for Done, not Review
+    add_ticket(ws, "t_other001", status="done", key="PER-176")
+    (ws / "tend-wakes.json").write_text(
+        json.dumps(
+            {
+                "paused": False,
+                "queue": [],
+                "actions": [{"ticket": "t_after001", "action": "wake", "done": True}],
+            }
+        )
+    )
+    assert s.tick(T(8, 2)) == ["t_after001"]
+    (c,) = _wakes_calls(ws)
+    assert c["by"] == "agent:automation"
+
+
+def test_a_wait_core_did_not_start_is_asked_about_again_only_after_ten_minutes(ws):
+    """The usage limit holds or a run is still on record: core starts nothing, so no new process every pass."""
+    add_ticket(ws, "t_other002", status="done", key="PER-177")
+    add_ticket(ws, "t_after002", status="waiting", waiting_on={"kind": "ticket", "ref": "PER-177"})
+    s = Scheduler(ws)
+    assert s.tick(T(8)) == [] and len(_wakes_calls(ws)) == 1
+    s.tick(T(8, 1))
+    s.tick(T(8, 9))
+    assert len(_wakes_calls(ws)) == 1
+    s.tick(T(8, 10))
+    assert len(_wakes_calls(ws)) == 2
+
+
+def test_due_start_waits():
+    from orch_automation.startwaits import due
+
+    now = T(8)
+    rows = [
+        {"id": "t_a", "key": "X-1", "status": "review"},
+        {"id": "t_b", "status": "dropped"},
+        {
+            "id": "t_w1",
+            "status": "waiting",
+            "waiting_on": {"kind": "ticket", "ref": "X-1"},
+        },  # old wait: Review
+        {"id": "t_w2", "status": "waiting", "waiting_on": {"kind": "ticket", "ref": "t_a", "on": "done"}},
+        {
+            "id": "t_w3",
+            "status": "waiting",
+            "waiting_on": {"kind": "ticket", "ref": "t_b", "on": "done"},
+        },  # asks
+        {
+            "id": "t_w4",
+            "status": "waiting",
+            "waiting_on": {"kind": "ticket", "ref": "Y-9", "at": "2026-11-04T07:00:00Z"},
+        },
+        {
+            "id": "t_w5",
+            "status": "waiting",
+            "waiting_on": {"kind": "ticket", "ref": "Y-9", "at": "2026-11-02T07:00:00Z"},
+        },
+        {
+            "id": "t_w6",
+            "status": "waiting",
+            "waiting_on": {"kind": "ticket", "ref": "X-1", "workspace": "ws_x"},
+        },
+        {"id": "t_w7", "status": "active", "waiting_on": {"kind": "ticket", "ref": "X-1"}},
+        {
+            "id": "t_w8",
+            "status": "waiting",
+            "waiting_on": {"kind": "pr", "ref": "https://github.com/o/r/pull/9"},
+            "refs": [{"url": "https://github.com/o/r/pull/9", "status": "merged"}],
+        },
+        {
+            "id": "t_w9",
+            "status": "waiting",
+            "waiting_on": {"kind": "pr", "ref": "https://github.com/o/r/pull/8"},
+            "refs": [{"url": "https://github.com/o/r/pull/8", "status": "open"}],
+        },
+    ]
+    # w4: unknown for an hour only; w6: another workspace's ticket (the relay event wakes it); w7: not waiting
+    assert due(rows, now) == ["t_w1", "t_w3", "t_w5", "t_w8"]
+
+
 def test_cli_run_once(ws):
     from orch_automation.cli import main
 

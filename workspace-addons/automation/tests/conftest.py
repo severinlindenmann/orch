@@ -118,6 +118,9 @@ elif args[:2] == ["run", "start"]:
     (root / log).parent.mkdir(parents=True, exist_ok=True)
     (root / log).write_text("x")
     print(json.dumps({{"run": "r_1", "agent": "fake", "resumed": False, "log": log}}))
+elif args[:2] == ["run", "tend"]:  # ORCH-4298: the wakes pass; tend-wakes.json says what core started
+    p = root / "tend-wakes.json"
+    print(p.read_text() if p.exists() else json.dumps({{"paused": False, "actions": [], "queue": []}}))
 elif args[:2] == ["chat", "id"]:
     cf = root / "chat-ticket"
     print(json.dumps({{"ticket": cf.read_text().strip(), "paused": (root / "chat-paused").exists()}} if cf.exists() else {{"ticket": None}}))
