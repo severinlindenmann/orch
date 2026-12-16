@@ -14,7 +14,7 @@ struct QuestionCard: View {
 
     var body: some View {
         if let q = item.question {
-            // Owner pick A (8 Dec): the card reads Answered on the tap; Undo for 5 s, then Sending… -> Sent -> Accepted.
+            // Owner pick A (8 Dec): the card reads Answered on the tap; Undo for 2 s (ORCH-4230 q1), then Sending… -> Sent -> Accepted.
             // A refused answer reopens the card with "Not sent · Try again".
             let status = model.answerStatus(q)
             let refused: String? = { if case .failed(let id)? = status { id } else { nil } }()
@@ -375,7 +375,7 @@ enum QuestionCardRules {
     }
 }
 
-/// "Sending in 5 s · Undo": a text countdown (also with Reduce Motion), the ring as an extra cue, and a VoiceOver announcement.
+/// "Sending in 2 s · Undo": a text countdown (also with Reduce Motion), the ring as an extra cue, and a VoiceOver announcement.
 /// "✓ Sent" once the relay has this phone's answer, "✓✓ Accepted" once the workspace has written in the chat since (ORCH-3434).
 private struct AnswerStatusLine: View {
     let status: AnswerStatus

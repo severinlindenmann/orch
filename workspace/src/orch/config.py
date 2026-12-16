@@ -1096,6 +1096,31 @@ def set_dispatcher_helpers(root: Path, value: str) -> int:
     return int(v)
 
 
+SPACE_HELPERS_DEFAULT = 3
+SPACE_HELPERS_CHOICES = range(1, 11)
+
+
+def space_max_helpers(root: Path | None) -> int:
+    """[spaces] max_helpers: how many helpers work in one space at once, its lead counted once (1 to 10,
+    default 3; ORCH-4226). The workspace's own limit, Usage and Monitor still win."""
+    if root is None:
+        return SPACE_HELPERS_DEFAULT
+    try:
+        v = (read(root).get("spaces") or {}).get("max_helpers")
+    except Refused:
+        return SPACE_HELPERS_DEFAULT
+    ok = isinstance(v, int) and not isinstance(v, bool) and v in SPACE_HELPERS_CHOICES
+    return v if ok else SPACE_HELPERS_DEFAULT
+
+
+def set_space_max_helpers(root: Path, value: str) -> int:
+    v = value.strip()
+    if not (v.isascii() and v.isdigit()) or int(v) not in SPACE_HELPERS_CHOICES:
+        raise Refused("Give a number of helpers from 1 to 10.")
+    set_key(root, "spaces", "max_helpers", int(v))
+    return int(v)
+
+
 BUDGET_CAP_DEFAULT = 100
 BUDGET_CAP_CHOICES = range(50, 101)
 
