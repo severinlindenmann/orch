@@ -238,6 +238,14 @@ def _web_app(root, orch_bin, args, session):
     return 200, "", web_app_detail(root, "relay") or {"on": False, "off_here": False, "at": "", "address": ""}
 
 
+# The Web app switch of this workspace (ORCH-4190): who can reach it in a browser from outside, so the owner's alone,
+# from the sign-in link's session (security review of ORCH-4190). actions.run_op and the server refuse it otherwise.
+OWNER_ONLY_OPS = frozenset({"relay.web_app"})
+WEB_APP_OWNER_ONLY = (
+    "Only the owner can turn the Web app off or on for this workspace. Ask the owner to do it in Settings."
+)
+
+
 MOBILE_STDIN_OPS = {
     "relay.connect": _relay_connect,
     "relay.web_app": _web_app,
