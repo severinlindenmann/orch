@@ -48,6 +48,7 @@ module.exports = {
     await open('#pulse');
     await reload();
     const link = page.locator('.sidebar a[href="#pulse"]');
+    await link.waitFor({ timeout: 20000 }).catch(() => {});
     must(await link.count() === 1, 'no Pulse entry in the menu');
     const live = page.locator('.sidebar a[href^="#addon/focus"]');
     if (await live.count()) {
