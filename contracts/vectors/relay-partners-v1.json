@@ -300,6 +300,222 @@
    "result": "bad_field"
   },
   {
+   "name": "card_name_zero_width_space",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21l4oCLIEFHIiwib3JpZ2luIjoiaHR0cHM6Ly9yZWxheS5hY21lLmV4YW1wbGUiLCJzaWduX2tleSI6ImRTU0V3ZGhXZEZrLWw5TmpwRGZRU3FnTWF5LVZ0OFdjeGN3X21Ia0NSZ1kiLCJib3hfa2V5IjoiS0FHR3VmZGlhb21LQzdtMTRaQ29Edk1OclF6MEtscU9YZExPSFJUc0VEYyIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsInNlcSI6MX0\",\"sig\":\"luFi4n1Kp0fxcsd5Ua0GLruCQLEKmz2jYZ12xXKSYSZy3kzoU9isfagQIsDTBTV44305DlRJg5M3fiklzcWjBA\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_zero_width_joiner",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21l4oCNQUciLCJvcmlnaW4iOiJodHRwczovL3JlbGF5LmFjbWUuZXhhbXBsZSIsInNpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJveF9rZXkiOiJLQUdHdWZkaWFvbUtDN20xNFpDb0R2TU5yUXowS2xxT1hkTE9IUlRzRURjIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwic2VxIjoxfQ\",\"sig\":\"sVE5Pb3ZMCjAEGHOADbr3SSQufZimn57cF7KSiGgyUoE6eU3BCaYlw6Jn_HDAXQftHhvbfv9WJK6pu_xIAW5Bg\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_bidi_override",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21lIOKArkdBIiwib3JpZ2luIjoiaHR0cHM6Ly9yZWxheS5hY21lLmV4YW1wbGUiLCJzaWduX2tleSI6ImRTU0V3ZGhXZEZrLWw5TmpwRGZRU3FnTWF5LVZ0OFdjeGN3X21Ia0NSZ1kiLCJib3hfa2V5IjoiS0FHR3VmZGlhb21LQzdtMTRaQ29Edk1OclF6MEtscU9YZExPSFJUc0VEYyIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsInNlcSI6MX0\",\"sig\":\"DzZtYVsLGRHv_49_mwVnTd50C9z-X_2RWsxGCNi8Jcos_EySnnn1cCB8JH3lPckmQ_XGjVVs_Ck6nKO-fF6EBQ\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_bidi_isolate",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21lIOKBp0FH4oGpIiwib3JpZ2luIjoiaHR0cHM6Ly9yZWxheS5hY21lLmV4YW1wbGUiLCJzaWduX2tleSI6ImRTU0V3ZGhXZEZrLWw5TmpwRGZRU3FnTWF5LVZ0OFdjeGN3X21Ia0NSZ1kiLCJib3hfa2V5IjoiS0FHR3VmZGlhb21LQzdtMTRaQ29Edk1OclF6MEtscU9YZExPSFJUc0VEYyIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsInNlcSI6MX0\",\"sig\":\"XeeD_BVpJ8-48q4z6DbPuju6RX5NZMjsE26WaIeY1GbQk3plqw63UGwsjfzHxGBYSQHnIurYiXeuj9_-jFb2CQ\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_byte_order_mark",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiLvu79BY21lIEFHIiwib3JpZ2luIjoiaHR0cHM6Ly9yZWxheS5hY21lLmV4YW1wbGUiLCJzaWduX2tleSI6ImRTU0V3ZGhXZEZrLWw5TmpwRGZRU3FnTWF5LVZ0OFdjeGN3X21Ia0NSZ1kiLCJib3hfa2V5IjoiS0FHR3VmZGlhb21LQzdtMTRaQ29Edk1OclF6MEtscU9YZExPSFJUc0VEYyIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsInNlcSI6MX0\",\"sig\":\"3r6pZaILQgLm3ANcz_S6WPOypphdYjP2Qf6ZQo6W5rT0c9RiwyVjMYDeaAKhdvTSYFxFJoFmWNv2n4HKiTy2Dw\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_soft_hyphen",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY8KtbWUgQUciLCJvcmlnaW4iOiJodHRwczovL3JlbGF5LmFjbWUuZXhhbXBsZSIsInNpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJveF9rZXkiOiJLQUdHdWZkaWFvbUtDN20xNFpDb0R2TU5yUXowS2xxT1hkTE9IUlRzRURjIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwic2VxIjoxfQ\",\"sig\":\"jfuK3SiNHDI7zfkbnOWW78zM6m5ezzMlrLBM-F7hfrizkx3f2VPdMQUNgpLjVwuuiWtS25XusTagf5qjLTpaDg\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_word_joiner",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21l4oGgIEFHIiwib3JpZ2luIjoiaHR0cHM6Ly9yZWxheS5hY21lLmV4YW1wbGUiLCJzaWduX2tleSI6ImRTU0V3ZGhXZEZrLWw5TmpwRGZRU3FnTWF5LVZ0OFdjeGN3X21Ia0NSZ1kiLCJib3hfa2V5IjoiS0FHR3VmZGlhb21LQzdtMTRaQ29Edk1OclF6MEtscU9YZExPSFJUc0VEYyIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsInNlcSI6MX0\",\"sig\":\"hOOAQ3eX1EaNLb-H3DLUeqXKHHlFsi-mhPov96YHkaMExc2uKDhKsSSZysjv1qEfqTi-cuyonHzllA2cI-6IBg\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_tag_char",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21lIEFH86CBgSIsIm9yaWdpbiI6Imh0dHBzOi8vcmVsYXkuYWNtZS5leGFtcGxlIiwic2lnbl9rZXkiOiJkU1NFd2RoV2RGay1sOU5qcERmUVNxZ01heS1WdDhXY3hjd19tSGtDUmdZIiwiYm94X2tleSI6IktBR0d1ZmRpYW9tS0M3bTE0WkNvRHZNTnJRejBLbHFPWGRMT0hSVHNFRGMiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJzZXEiOjF9\",\"sig\":\"SXIdcCk8Lza-SHsLP3o9Js2eHbrON8U6aR3N6WW6vQN3KgvQT_J0VwerjqvefceayY7sPALma2lqRFfUbX35CQ\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_no_break_space",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21lwqBBRyIsIm9yaWdpbiI6Imh0dHBzOi8vcmVsYXkuYWNtZS5leGFtcGxlIiwic2lnbl9rZXkiOiJkU1NFd2RoV2RGay1sOU5qcERmUVNxZ01heS1WdDhXY3hjd19tSGtDUmdZIiwiYm94X2tleSI6IktBR0d1ZmRpYW9tS0M3bTE0WkNvRHZNTnJRejBLbHFPWGRMT0hSVHNFRGMiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJzZXEiOjF9\",\"sig\":\"Y4ONOW8rDiQIA4c860y9BMyyW_IeCh1VaNwZ-ISUuYzJZvyjwoZg06umXqPv7mID0ehmrGhx9CVFx2EgmQdBDg\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_ideographic_space",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21l44CAQUciLCJvcmlnaW4iOiJodHRwczovL3JlbGF5LmFjbWUuZXhhbXBsZSIsInNpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJveF9rZXkiOiJLQUdHdWZkaWFvbUtDN20xNFpDb0R2TU5yUXowS2xxT1hkTE9IUlRzRURjIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwic2VxIjoxfQ\",\"sig\":\"TgNQZBZHQCTJ4D9Dk-zJtIYKCHaBIboggWtFJXq8R9Q3Nt8Yd3hAMQkLCKyrXGiDvP5aHZYrZDbE2TEkJxvpDw\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_line_separator",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21l4oCoQUciLCJvcmlnaW4iOiJodHRwczovL3JlbGF5LmFjbWUuZXhhbXBsZSIsInNpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJveF9rZXkiOiJLQUdHdWZkaWFvbUtDN20xNFpDb0R2TU5yUXowS2xxT1hkTE9IUlRzRURjIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwic2VxIjoxfQ\",\"sig\":\"F73VwlQpY4aYwlsTHRa9E6Swu9znpXfRKgkDcIB8XgHg7ZGkzGTbeaCMNxuIXyhizmaFiFuok5OPbk-Ry1ojCQ\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_private_use",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21lIO6AgEFHIiwib3JpZ2luIjoiaHR0cHM6Ly9yZWxheS5hY21lLmV4YW1wbGUiLCJzaWduX2tleSI6ImRTU0V3ZGhXZEZrLWw5TmpwRGZRU3FnTWF5LVZ0OFdjeGN3X21Ia0NSZ1kiLCJib3hfa2V5IjoiS0FHR3VmZGlhb21LQzdtMTRaQ29Edk1OclF6MEtscU9YZExPSFJUc0VEYyIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsInNlcSI6MX0\",\"sig\":\"evZq9U-0ypR5kbxiNo6HDYm2UeJMfRzgCmCdn6QDZRPQiNuJxf9p52Ur1XVEME3ZX9pJeLlZcKlrrZFOO51UCQ\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_variation_selector",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21l77iPIEFHIiwib3JpZ2luIjoiaHR0cHM6Ly9yZWxheS5hY21lLmV4YW1wbGUiLCJzaWduX2tleSI6ImRTU0V3ZGhXZEZrLWw5TmpwRGZRU3FnTWF5LVZ0OFdjeGN3X21Ia0NSZ1kiLCJib3hfa2V5IjoiS0FHR3VmZGlhb21LQzdtMTRaQ29Edk1OclF6MEtscU9YZExPSFJUc0VEYyIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsInNlcSI6MX0\",\"sig\":\"8cjyFRMaCwthb1hEMnuebtzXgBpG0LhW6hQMFEzNLTqef_kN2WwtK5koWIguQaSFUHcahc1tvlVfdtm4w4QAAg\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_hangul_filler",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21lIOOFpEFHIiwib3JpZ2luIjoiaHR0cHM6Ly9yZWxheS5hY21lLmV4YW1wbGUiLCJzaWduX2tleSI6ImRTU0V3ZGhXZEZrLWw5TmpwRGZRU3FnTWF5LVZ0OFdjeGN3X21Ia0NSZ1kiLCJib3hfa2V5IjoiS0FHR3VmZGlhb21LQzdtMTRaQ29Edk1OclF6MEtscU9YZExPSFJUc0VEYyIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsInNlcSI6MX0\",\"sig\":\"OTBSX1vcWdaVItyeOsj-eoEwPHB_YmvyMqEcFJTqI82clz7b-n0MYzvpM8CbSgQGkfEFz4wKioX1dxhkiDivBg\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_combining_grapheme_joiner",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21lzY8gQUciLCJvcmlnaW4iOiJodHRwczovL3JlbGF5LmFjbWUuZXhhbXBsZSIsInNpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJveF9rZXkiOiJLQUdHdWZkaWFvbUtDN20xNFpDb0R2TU5yUXowS2xxT1hkTE9IUlRzRURjIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwic2VxIjoxfQ\",\"sig\":\"9XX_-gDY2_kpjHF1CUJnbz7epfRZXm9_V5Al_6WKk-O-WXCfAuRIe9rE-Lf-nzrnakUVtA6iKOYrOftweoNACg\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_not_nfc",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21lIFp1zIhyaWNoIiwib3JpZ2luIjoiaHR0cHM6Ly9yZWxheS5hY21lLmV4YW1wbGUiLCJzaWduX2tleSI6ImRTU0V3ZGhXZEZrLWw5TmpwRGZRU3FnTWF5LVZ0OFdjeGN3X21Ia0NSZ1kiLCJib3hfa2V5IjoiS0FHR3VmZGlhb21LQzdtMTRaQ29Edk1OclF6MEtscU9YZExPSFJUc0VEYyIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsInNlcSI6MX0\",\"sig\":\"CK2M-0RrhiHA08AsfqR2uEtCXDti3x315TAjP6ycX3MfP4Bo77b1pZ5LBUW2z3w56AtPO54essVffB_XpM7UBg\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_unassigned_invisible",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21l4oGlIEFHIiwib3JpZ2luIjoiaHR0cHM6Ly9yZWxheS5hY21lLmV4YW1wbGUiLCJzaWduX2tleSI6ImRTU0V3ZGhXZEZrLWw5TmpwRGZRU3FnTWF5LVZ0OFdjeGN3X21Ia0NSZ1kiLCJib3hfa2V5IjoiS0FHR3VmZGlhb21LQzdtMTRaQ29Edk1OclF6MEtscU9YZExPSFJUc0VEYyIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsInNlcSI6MX0\",\"sig\":\"ne_RDv_kmI7zhkCpWJlDjr619eiklffNi3ZrdCQloSkzoujZ0gOz8LNaPiT_GEZ-0DR1EMc0TSmavScEAKNpAQ\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_unassigned_specials",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21l77-wIEFHIiwib3JpZ2luIjoiaHR0cHM6Ly9yZWxheS5hY21lLmV4YW1wbGUiLCJzaWduX2tleSI6ImRTU0V3ZGhXZEZrLWw5TmpwRGZRU3FnTWF5LVZ0OFdjeGN3X21Ia0NSZ1kiLCJib3hfa2V5IjoiS0FHR3VmZGlhb21LQzdtMTRaQ29Edk1OclF6MEtscU9YZExPSFJUc0VEYyIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsInNlcSI6MX0\",\"sig\":\"rWWBCUZ58vqvPfWQ_GRJRrvTqcKW-TFRlUITMQbrzxEvSE_32_pae-D8sZjS1urSAqEQk1pc5zqdCwP3npVwBQ\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_variation_selector_last",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21l86CHryBBRyIsIm9yaWdpbiI6Imh0dHBzOi8vcmVsYXkuYWNtZS5leGFtcGxlIiwic2lnbl9rZXkiOiJkU1NFd2RoV2RGay1sOU5qcERmUVNxZ01heS1WdDhXY3hjd19tSGtDUmdZIiwiYm94X2tleSI6IktBR0d1ZmRpYW9tS0M3bTE0WkNvRHZNTnJRejBLbHFPWGRMT0hSVHNFRGMiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJzZXEiOjF9\",\"sig\":\"H6sWlDszqGu-nW6PkxEgI-zKCBC19HPktw0UVmt4D0noNL6NXQmZW6Eb8wF_LXaPV1f4OhH8XMWxIHknp0VADw\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_paragraph_separator",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21l4oCpQUciLCJvcmlnaW4iOiJodHRwczovL3JlbGF5LmFjbWUuZXhhbXBsZSIsInNpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJveF9rZXkiOiJLQUdHdWZkaWFvbUtDN20xNFpDb0R2TU5yUXowS2xxT1hkTE9IUlRzRURjIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwic2VxIjoxfQ\",\"sig\":\"i50elHZYO5Ry9XryAnrSWTQHfXYjuXYdBFrUhjUc2LhvhEK_g_j2asfgTo3HRil7nCI-GJOwjPa_ilcc30kPAg\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_private_use_plane_15",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21lIPOwgIBBRyIsIm9yaWdpbiI6Imh0dHBzOi8vcmVsYXkuYWNtZS5leGFtcGxlIiwic2lnbl9rZXkiOiJkU1NFd2RoV2RGay1sOU5qcERmUVNxZ01heS1WdDhXY3hjd19tSGtDUmdZIiwiYm94X2tleSI6IktBR0d1ZmRpYW9tS0M3bTE0WkNvRHZNTnJRejBLbHFPWGRMT0hSVHNFRGMiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJzZXEiOjF9\",\"sig\":\"sjulpX0MEnVRpqB0CyPklWbyW8taBUY58HB36VpoWfAiM2seX9N6w8GC4q7MqnNONm9JBdpwfuHkrn4oZC0JDg\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "card_name_musical_invisible",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21l8J2FsyBBRyIsIm9yaWdpbiI6Imh0dHBzOi8vcmVsYXkuYWNtZS5leGFtcGxlIiwic2lnbl9rZXkiOiJkU1NFd2RoV2RGay1sOU5qcERmUVNxZ01heS1WdDhXY3hjd19tSGtDUmdZIiwiYm94X2tleSI6IktBR0d1ZmRpYW9tS0M3bTE0WkNvRHZNTnJRejBLbHFPWGRMT0hSVHNFRGMiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJzZXEiOjF9\",\"sig\":\"HzOA2Uen3sGh4-3K2DlgpN6ZAb0tnKzn5hsG1hxs0EVh98NP2IKjTs_bJylFH59Y95ey6blMDVvmn8L21O0dBQ\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "bad_field"
+  },
+  {
+   "name": "ok_name_nfc_umlaut",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21lIFrDvHJpY2giLCJvcmlnaW4iOiJodHRwczovL3JlbGF5LmFjbWUuZXhhbXBsZSIsInNpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJveF9rZXkiOiJLQUdHdWZkaWFvbUtDN20xNFpDb0R2TU5yUXowS2xxT1hkTE9IUlRzRURjIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwic2VxIjoxfQ\",\"sig\":\"1xg5_aReMYj3iIZ5eAWcK4oUnikl_L27nnIZDBIKRzE6J8geYyD09lw_c4koCbwU4k7hdnisPHxXiqxzHpLdDg\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "ok"
+  },
+  {
+   "name": "ok_name_other_scripts",
+   "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiLmoKrlvI_kvJrnpL4g2YXYq9in2YQg0J_RgNC40LzQtdGAIiwib3JpZ2luIjoiaHR0cHM6Ly9yZWxheS5hY21lLmV4YW1wbGUiLCJzaWduX2tleSI6ImRTU0V3ZGhXZEZrLWw5TmpwRGZRU3FnTWF5LVZ0OFdjeGN3X21Ia0NSZ1kiLCJib3hfa2V5IjoiS0FHR3VmZGlhb21LQzdtMTRaQ29Edk1OclF6MEtscU9YZExPSFJUc0VEYyIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsInNlcSI6MX0\",\"sig\":\"kxcKXJBXdubOBEzdC4Y4Bzm6Yc2Se7deACuv817umUu0frDETV95f8vo26ri4IRoGhP9qcRRLio55iKcPJ1ODg\"}",
+   "expect": {
+    "origin": "https://relay.acme.example",
+    "fingerprint": "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS"
+   },
+   "result": "ok"
+  },
+  {
    "name": "card_origin_http",
    "body": "{\"card\":\"eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsInJlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsIm5hbWUiOiJBY21lIEFHIiwib3JpZ2luIjoiaHR0cDovL3JlbGF5LmFjbWUuZXhhbXBsZSIsInNpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJveF9rZXkiOiJLQUdHdWZkaWFvbUtDN20xNFpDb0R2TU5yUXowS2xxT1hkTE9IUlRzRURjIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwic2VxIjoxfQ\",\"sig\":\"fJUZTWF8dDYHRfJaGLKw6l3u9BNOwzfLkTxQ4ty9Ify_aR5pxWSXq_HEnkG3F8gf9b4QmL6CmNiuRiUZdsnDBA\"}",
    "expect": {
