@@ -165,11 +165,9 @@ final class SignatureVerdictsTests: XCTestCase {
         let k = Curve25519.Signing.PrivateKey(), store = SignatureVerdicts()
         let m = try sealed(k), accepted = [ws: [raw(k)]], phone = self.me
         let row = PhoneMessage(message: m, workspaceName: "W", deliveredAt: nil, clientId: nil)
-        let onMain = await Task.detached { () -> Bool in
-            store.warm(messages: [row], questions: [], me: phone, accepted: accepted, hints: [:], signedOnly: true)
-            return Self.onMainThread()
-        }.value
-        XCTAssertFalse(onMain)
+        // a nonisolated async test runs off the main thread, as the app's warm-up does
+        XCTAssertFalse(Self.onMainThread())
+        store.warm(messages: [row], questions: [], me: phone, accepted: accepted, hints: [:], signedOnly: true)
         XCTAssertEqual(PerfCount.value(.envelopeCheck), 1)
         XCTAssertEqual(store.shown(m, me: me, accepted: accepted, hints: [:], signedOnly: true).0, .ok)
         XCTAssertEqual(PerfCount.value(.envelopeCheck), 1, "the merge found the verdict")
