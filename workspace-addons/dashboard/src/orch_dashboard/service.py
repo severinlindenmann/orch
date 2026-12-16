@@ -209,11 +209,10 @@ def keep_port(root: Path, port: object) -> int | None:
         config.set_key(root, remote.TABLE, PORT_KEY, None)
         return None
     n = remote._port(port)
-    try:
-        s = remote.settings(root)
-    except remote.Invalid:
-        s = None
-    if s and s["port"] == n:
+    table = config.read(root).get(remote.TABLE)
+    # the saved port, also when the rest of the setting cannot be used now (no private network address here)
+    saved = table.get("listen_port") if isinstance(table, dict) and table.get("listen") else None
+    if saved == n:
         raise remote.Invalid(
             f"Port {n} is the one other computers use; choose another port for this computer."
         )

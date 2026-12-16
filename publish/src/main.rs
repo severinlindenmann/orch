@@ -71,6 +71,9 @@ async fn serve(allow_root: bool) -> Result<(), String> {
     let _lock = cli::lock_data_dir(&cli::data_dir_from_env(), "orch-publish")?;
     let cfg = Config::from_env();
     cfg.validate()?;
+    if let Some(w) = cfg.frame_same_site_warning() {
+        tracing::warn!("{w}");
+    }
     // the apps' own variables: the key is there (made on first start) and every value is sealed at rest
     orch_publish::appenv::key(&cfg)?;
     if cfg.env_key_file.starts_with(&cfg.data_dir) {
