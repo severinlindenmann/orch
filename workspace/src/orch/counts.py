@@ -264,6 +264,12 @@ def _login_words(item: dict) -> str:
     elif item.get("state") == "unreachable":
         tail = " cannot be reached"
     else:
+        from orch.health import never_signed_in
+
+        if never_signed_in(item):  # ORCH-4159: as Home says it (ORCH-3402), never "stopped working"
+            return (
+                f"{str(item.get('label') or item.get('name') or 'Your helper').strip()} is not signed in yet."
+            )
         tail = " stopped working"
     return f"The {_login_name(item)}{tail}."
 

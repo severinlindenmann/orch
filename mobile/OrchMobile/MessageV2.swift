@@ -343,7 +343,17 @@ struct RequestCard: Codable, Equatable, Sendable, Identifiable {
     /// The owner's (or the relay's) latest word on it; nil = nothing yet (open).
     var state: V2ItemState? = nil
 
-    struct Option: Equatable, Sendable { let id: String; let label: String; let recommended: Bool }
+    struct Option: Equatable, Sendable {
+        let id: String; let label: String; let recommended: Bool
+        /// What the button says; `label` stays the wire word the answer carries.
+        var shown: String = ""
+        var text: String { shown.isEmpty ? label : shown }
+    }
+    /// ORCH-4159 (e2e r12 #10): a review round's wire words as the Review bar says them, Accept the main one.
+    static let reviewWords: [String: String] = ["accept": "Accept", "changes": "Ask for changes"]
+    var isReview: Bool {
+        message.subtype == "review" && Set(message.request?["options"]?.array?.compactMap { $0["label"]?.string } ?? []) == Set(Self.reviewWords.keys)
+    }
 
     var id: String { message.id }
     /// The request's workspace (its owner, §6.5).
@@ -353,6 +363,7 @@ struct RequestCard: Codable, Equatable, Sendable, Identifiable {
     var options: [Option] {
         (message.request?["options"]?.array ?? []).compactMap { o in
             guard let id = o["id"]?.string, let label = o["label"]?.string else { return nil }
+            if isReview { return Option(id: id, label: label, recommended: label == "accept", shown: Self.reviewWords[label] ?? label) }
             return Option(id: id, label: label, recommended: o["recommended"] == .bool(true))
         }
     }

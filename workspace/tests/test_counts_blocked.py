@@ -97,6 +97,13 @@ def test_login_words_follow_home():
     assert counts.stopped_logins({"items": [{"state": "works"}, {"state": "soon"}]}) == []
 
 
+def test_a_never_signed_in_login_is_not_signed_in_yet():
+    """ORCH-4159 (e2e r12 #4): counts says what Home says for a login that never worked here (ORCH-3402)."""
+    never = {**CODEX_STOPPED, "worked": False}
+    assert counts._login_words(never) == "Codex is not signed in yet."
+    assert counts._login_words({**never, "worked": True}) == "The Codex login stopped working."
+
+
 def test_picking_another_helper_clears_the_old_helpers_block_at_once(proj, run):
     """ORCH-4156 (e2e r12 #2): after the person picked their own helper, the saved login check kept
     codex `chosen: true` until the next background check (up to 15 minutes): Home said Blocked now, New

@@ -256,6 +256,28 @@ def test_a_failing_helper_login_is_one_problem_with_its_fix_command(proj, run, m
     assert not _problems(proj)
 
 
+def test_a_never_signed_in_helper_login_says_not_signed_in_yet(proj, run, monkeypatch):
+    """ORCH-4159 (e2e r12 #4): a login that never worked here is "not signed in yet", as Home says
+    (ORCH-3402), never "no longer works"."""
+    assert run("init")[0] == 0
+    item = {
+        "name": "codex",
+        "label": "Codex",
+        "state": "renew",
+        "helper": "codex",
+        "chosen": True,
+        "worked": False,
+        "stops": [],
+    }
+    _saved_logins(monkeypatch, [item])
+    (r,) = _problems(proj)
+    assert r["fact"].startswith("Codex is not signed in yet"), r
+    assert "no longer works" not in r["fact"] and "until you sign in" in r["fact"], r
+    _saved_logins(monkeypatch, [{**item, "worked": True}])
+    (r,) = _problems(proj)
+    assert "no longer works" in r["fact"], r
+
+
 def test_a_background_add_on_with_no_process_reads_from_the_real_list(proj, run, monkeypatch):
     """The same list orch status reads (services.workspace_rows): on here, nothing in the running list."""
     assert run("init")[0] == 0

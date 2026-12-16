@@ -2394,6 +2394,8 @@ def wait_for_start(root: Path, tid: str, reason: str, by: str) -> None:
         ticket["status"] = "waiting"
         ref = (reason.strip() or "The agent did not start")[:200]
         ticket["waiting_on"] = {"kind": "external", "ref": ref, "start": True}
+        if by.startswith("agent:") and by[6:].strip():  # ORCH-4159: the page names the helper that ran
+            ticket["waiting_on"]["agent"] = by[6:].strip()[:60]
         add_history(ticket, by, "Waiting: the agent is not up")
 
     try:

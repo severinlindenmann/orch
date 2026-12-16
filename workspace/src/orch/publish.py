@@ -487,12 +487,34 @@ def _orch_share_rest(parts: tuple[str, ...]) -> tuple[str, ...] | None:
 
 
 def _left_out_file(root: Path | None, path: Path) -> bool:
+    return _left_out_why(root, path) is not None
+
+
+def left_out_words(why: str) -> str:
+    """ORCH-4159 (e2e r12 #12): the sentence for a refused single file. A plain .md inside a hidden folder
+    was told it "looks like a key or a secrets file"; now the folder is named. A key name keeps LEFT_OUT."""
+    if why == "name":
+        return LEFT_OUT
+    folder = why[:60]
+    if folder.startswith("."):
+        return (
+            f"Nothing was shared: it is inside the hidden folder {folder}; move it to a plain folder and "
+            "share it from there (orch never shares what is in a hidden folder)."
+        )
+    return (
+        f"Nothing was shared: it is inside the folder {folder}, which orch never shares; move it to a plain "
+        "folder and share it from there."
+    )
+
+
+def _left_out_why(root: Path | None, path: Path) -> str | None:
     """ORCH-4024: a single file follows the folder rule. Its own name, the name it links to and every folder
     on the way (inside the workspace from the workspace folder, else the whole path) must be ones a folder
-    share would keep. Inside .orch only a ticket's files and the dashboard's upload folder are shared."""
+    share would keep. Inside .orch only a ticket's files and the dashboard's upload folder are shared.
+    None: it may be shared; "name": its own (or its link's) name is left out; else the folder that is."""
     real = path.resolve()
     if _left_out_name(path.name) or _left_out_name(real.name):
-        return True
+        return "name"
     for p in {path.absolute(), real}:
         dirs: tuple[str, ...] = p.parent.parts[1:]
         if root is not None:
@@ -504,12 +526,13 @@ def _left_out_file(root: Path | None, path: Path) -> bool:
                 if dirs[:1] == (".orch",):
                     rest = _orch_share_rest(dirs[1:])
                     if rest is None:
-                        return True
+                        return ".orch"
                     dirs = rest
                 break
-        if any(_left_out_dir(d) for d in dirs):
-            return True
-    return False
+        for d in dirs:
+            if _left_out_dir(d):
+                return d
+    return None
 
 
 def _bundle_path(rel: str) -> str:
@@ -653,8 +676,10 @@ def _file_content(root: Path, path: Path, shown: dict) -> tuple[bytes, str]:
     else:
         content = path.read_bytes()
         scan_names(root, [], path.name)  # the name only: contents are not scanned (ORCH-4021, R5.2)
-        if _left_out_file(root, path):  # ORCH-4024: what a folder share leaves out is never shared alone
-            raise Refused(LEFT_OUT)
+        if why := _left_out_why(
+            root, path
+        ):  # ORCH-4024: what a folder share leaves out is never shared alone
+            raise Refused(left_out_words(why))
         mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     return content, mime
 

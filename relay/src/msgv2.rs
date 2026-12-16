@@ -877,12 +877,14 @@ pub fn ms_down(m: &Value) -> Option<Value> {
                 .find(|o| o["recommended"] == true)
                 .map(|o| o["label"].clone())
                 .unwrap_or(Value::Null);
-            with(
-                base,
-                "question",
-                json!({"question_id": r["question_id"], "text": text,
-                "options": labels, "recommended": rec}),
-            )
+            let mut body = json!({"question_id": r["question_id"], "text": text,
+                "options": labels, "recommended": rec});
+            if st == "review" {
+                // ORCH-4159 (e2e r12 #10): a v1 phone knows the review round only by this flag; without it the
+                // round showed as a plain question with the wire words "accept" / "changes"
+                body["review"] = true.into();
+            }
+            with(base, "question", body)
         }
         ("message", "answer") => {
             let a = &m["answer"];
