@@ -6,7 +6,7 @@ use crate::util::*;
 use crate::{auth, crypto, rules};
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -43,6 +43,8 @@ pub fn router(app: AppState) -> Router {
         .route(crate::relaycard::CARD_PATH, get(crate::relaycard::serve))
         .merge(crate::partners::router(app.clone()))
         .merge(app_routes())
+        .route("/app/frame", get(app_frame))
+        .route("/app/frame.js", get(app_frame_js))
         .route("/v1/whoami", get(whoami))
         .route("/v1/me", axum::routing::patch(patch_me))
         .route(
@@ -282,7 +284,123 @@ pub fn not_available() -> &'static str {
 /// no address leaves it as a referrer. Inline scripts and style attributes are blocked, so a text a workspace sends
 /// can never run even if a bug put it on the page as HTML.
 const APP_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; \
-     connect-src 'self'; font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
+     connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; media-src blob:; frame-src 'self'; \
+     form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
+
+/// The page frame of the web app (ORCH-4143, proposal section 6): a page, a folder of pages or a published file is
+/// drawn inside `/app` in this document, which has its own rules. `sandbox allow-scripts` without allow-same-origin
+/// gives it an origin of its own (none of the app's cookies or storage); only `/app/frame.js` runs, never the page's
+/// own scripts; it may fetch only a published file (https, or this computer for local tests); no forms, no base,
+/// no other frames; only the relay's own page may frame it.
+fn frame_csp(origin: &str) -> String {
+    // published files are fetched over https; a relay on this computer (tests) may also reach this computer
+    let local = origin.starts_with("http://127.0.0.1:") || origin.starts_with("http://localhost:");
+    let connect = if local {
+        "https: http://127.0.0.1:* http://localhost:*"
+    } else {
+        "https:"
+    };
+    format!(
+        "default-src 'none'; script-src {origin}/app/frame.js; style-src 'unsafe-inline' blob: data:; \
+         img-src data: blob:; font-src data: blob:; media-src data: blob:; \
+         connect-src {connect}; form-action 'none'; base-uri 'none'; \
+         frame-src 'none'; frame-ancestors {origin}; sandbox allow-scripts"
+    )
+}
+
+async fn app_frame(State(app): State<AppState>) -> Response {
+    let origin = app.cfg.public_url.trim_end_matches('/').to_string();
+    let csp = HeaderValue::from_str(&frame_csp(&origin))
+        .unwrap_or_else(|_| HeaderValue::from_static("default-src 'none'; sandbox"));
+    let mut r = app_file(
+        "text/html; charset=utf-8",
+        include_str!("../web/frame.html"),
+    );
+    let h = r.headers_mut();
+    h.insert(header::CONTENT_SECURITY_POLICY, csp);
+    h.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+    r
+}
+
+async fn app_frame_js() -> Response {
+    app_file(
+        "text/javascript; charset=utf-8",
+        include_str!("../web/frame.js"),
+    )
+}
+
+/// The installed web app (ORCH-4142): name, start and scope `/app`, standalone, the relay's icons, the dark theme.
+const APP_MANIFEST: &str = r##"{
+  "name": "orch",
+  "short_name": "orch",
+  "id": "/app",
+  "start_url": "/app",
+  "scope": "/app",
+  "display": "standalone",
+  "background_color": "#0e1014",
+  "theme_color": "#0e1014",
+  "icons": [
+    {"src": "/app/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/app/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/app/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
+"##;
+
+/// The web app's page, style and script, built once (the worker's version is taken from them).
+fn app_js() -> &'static str {
+    static JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    JS.get_or_init(|| {
+        // The web app's parts (ORCH-4141), in one closure: no build tool, the relay joins them at start.
+        let parts = [
+            include_str!("../web/app/core.js"),
+            include_str!("../web/app/data.js"),
+            include_str!("../web/app/feed.js"),
+            include_str!("../web/app/cards-v2.js"),
+            include_str!("../web/app/cards.js"),
+            include_str!("../web/app/signin.js"),
+            include_str!("../web/app/screens.js"),
+            include_str!("../web/app/more.js"),
+            include_str!("../web/app/offline.js"),
+            include_str!("../web/app/main.js"),
+        ];
+        format!(
+            "{}\n;\n{}\n;\n(function () {{\n'use strict';\n{}\n}})();\n",
+            include_str!("../../workspace/src/orch_ui/static/icons.js"),
+            include_str!("../web/app/rules.js"),
+            parts.join("\n")
+        )
+    })
+}
+
+fn app_css() -> &'static str {
+    static CSS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CSS.get_or_init(|| {
+        [
+            include_str!("../../workspace/src/orch_ui/static/tokens.css"),
+            include_str!("../../workspace/src/orch_ui/static/components.css"),
+            include_str!("../../workspace/src/orch_ui/static/motion.css"),
+            include_str!("../../workspace/src/orch_ui/static/widgets.css"),
+        ]
+        .join("\n")
+    })
+}
+
+/// The worker, with the version of this relay build's page in its name: a new build replaces the kept frame.
+fn app_sw() -> &'static str {
+    static SW: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SW.get_or_init(|| {
+        let v = crate::util::sha256_hex(
+            [include_str!("../web/app.html"), app_css(), app_js()]
+                .concat()
+                .as_bytes(),
+        );
+        include_str!("../web/sw.js").replace("__ORCH_BUILD__", &v[..16])
+    })
+}
 
 pub fn app_file(ct: &'static str, body: &'static str) -> Response {
     (
@@ -302,8 +420,17 @@ pub fn app_file(ct: &'static str, body: &'static str) -> Response {
 /// The page a browser signs in on and works from: tickets, chat and question cards over the `/v1/phone/*` API.
 /// The invitation code stays after `#` in the link, so it never reaches this route.
 pub fn app_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
-    static CSS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    static JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let png = |b: &'static [u8]| {
+        move || async move {
+            (
+                [
+                    (header::CONTENT_TYPE, "image/png"),
+                    (header::CACHE_CONTROL, "public, max-age=86400"),
+                ],
+                b,
+            )
+        }
+    };
     Router::new()
         .route(
             "/app",
@@ -311,43 +438,39 @@ pub fn app_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route(
             "/app/app.css",
-            get(|| async {
-                let css = CSS.get_or_init(|| {
-                    [
-                        include_str!("../../workspace/src/orch_ui/static/tokens.css"),
-                        include_str!("../../workspace/src/orch_ui/static/components.css"),
-                        include_str!("../../workspace/src/orch_ui/static/motion.css"),
-                        include_str!("../../workspace/src/orch_ui/static/widgets.css"),
-                    ]
-                    .join("\n")
-                });
-                app_file("text/css; charset=utf-8", css.as_str())
-            }),
+            get(|| async { app_file("text/css; charset=utf-8", app_css()) }),
         )
         .route(
             "/app/app.js",
+            get(|| async { app_file("text/javascript; charset=utf-8", app_js()) }),
+        )
+        .route(
+            "/app/manifest.webmanifest",
+            get(|| async { app_file("application/manifest+json", APP_MANIFEST) }),
+        )
+        // ORCH-4142: the worker's scope is /app (the page itself), one level above its own folder
+        .route(
+            "/app/sw.js",
             get(|| async {
-                // The web app's parts (ORCH-4141), in one closure: no build tool, the relay joins them at start.
-                let js = JS.get_or_init(|| {
-                    let parts = [
-                        include_str!("../web/app/core.js"),
-                        include_str!("../web/app/data.js"),
-                        include_str!("../web/app/feed.js"),
-                        include_str!("../web/app/cards-v2.js"),
-                        include_str!("../web/app/cards.js"),
-                        include_str!("../web/app/signin.js"),
-                        include_str!("../web/app/screens.js"),
-                        include_str!("../web/app/main.js"),
-                    ];
-                    format!(
-                        "{}\n;\n{}\n;\n(function () {{\n'use strict';\n{}\n}})();\n",
-                        include_str!("../../workspace/src/orch_ui/static/icons.js"),
-                        include_str!("../web/app/rules.js"),
-                        parts.join("\n")
-                    )
-                });
-                app_file("text/javascript; charset=utf-8", js.as_str())
+                let mut r = app_file("text/javascript; charset=utf-8", app_sw());
+                r.headers_mut().insert(
+                    "service-worker-allowed",
+                    axum::http::HeaderValue::from_static("/app"),
+                );
+                r
             }),
+        )
+        .route(
+            "/app/icon-192.png",
+            get(png(include_bytes!("../web/icon-192.png"))),
+        )
+        .route(
+            "/app/icon-512.png",
+            get(png(include_bytes!("../web/icon-512.png"))),
+        )
+        .route(
+            "/app/icon-maskable-512.png",
+            get(png(include_bytes!("../web/icon-maskable-512.png"))),
         )
 }
 
@@ -917,7 +1040,36 @@ async fn refresh(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> 
 
 #[cfg(test)]
 mod tests {
-    use super::store_blob;
+    use super::{frame_csp, store_blob};
+
+    /// ORCH-4143: the viewer frame runs only its own script, in an origin of its own, inside the app only; a relay
+    /// on a real address cannot make it reach this computer.
+    #[test]
+    fn the_viewer_frame_is_shut_in() {
+        let c = frame_csp("https://relay.example.org");
+        assert!(
+            c.contains("sandbox allow-scripts") && !c.contains("allow-same-origin"),
+            "{c}"
+        );
+        assert!(
+            c.contains("script-src https://relay.example.org/app/frame.js;"),
+            "{c}"
+        );
+        assert!(
+            c.contains("frame-ancestors https://relay.example.org;"),
+            "{c}"
+        );
+        assert!(
+            c.contains("connect-src https:;") && !c.contains("127.0.0.1"),
+            "{c}"
+        );
+        assert!(
+            c.contains("form-action 'none'") && c.contains("frame-src 'none'"),
+            "{c}"
+        );
+        let t = frame_csp("http://127.0.0.1:8080");
+        assert!(t.contains("http://127.0.0.1:*"), "{t}");
+    }
 
     /// ORCH-3988: a blob write that fails leaves no file behind (no part file, no blob).
     #[tokio::test]

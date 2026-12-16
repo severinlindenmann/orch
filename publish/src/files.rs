@@ -290,6 +290,10 @@ pub async fn blob(St(st): St<State>, Path(id): Path<String>) -> ApiResult<Respon
                 if let Some(v) = row.expires_at.and_then(|e| HeaderValue::from_str(&e).ok()) {
                     r.headers_mut().insert("x-orch-expires-at", v);
                 }
+                r.headers_mut().insert(
+                    header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                    HeaderValue::from_static("*"),
+                );
             }
             return Ok(r);
         }
@@ -307,6 +311,12 @@ pub async fn blob(St(st): St<State>, Path(id): Path<String>) -> ApiResult<Respon
     if let Some(n) = len {
         r.headers_mut().insert(header::CONTENT_LENGTH, n.into());
     }
+    // ORCH-4143: the relay web app shows a published file in its own page frame (an origin of its own) and fetches
+    // the blob from there. The blob is the ciphertext anyone with the link can download; no credentials are allowed.
+    r.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
     // the page shows "N days left"; absent = permanent
     if let Some(v) = row.expires_at.and_then(|e| HeaderValue::from_str(&e).ok()) {
         r.headers_mut().insert("x-orch-expires-at", v);

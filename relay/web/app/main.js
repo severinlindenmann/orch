@@ -4,7 +4,7 @@
 
   function go(kind, id) {
     if (V.sending) return;
-    if (kind !== V.kind || id !== V.id) { V.staged = []; V.sendId = null; stopRec(true); }
+    if (kind !== V.kind || id !== V.id) { V.staged = []; V.sendId = null; V.mentions = []; stopRec(true); }
     V.kind = kind; V.id = id || null; V.gen += 1;
     if (kind === 'ticket') { D.thread = []; render(); loadThread().then(render).catch((x) => { if (x instanceof Cut) cut(); }); return; }
     if (kind === 'settings') loadSettings();
@@ -13,7 +13,7 @@
   }
   // the tab stays across a reload of this tab (sessionStorage ends with the tab)
   const TABKEY = 'orch.app.tab';
-  try { const k = sessionStorage.getItem(TABKEY); if (['chats', 'tickets', 'needs'].includes(k)) { V.tab = k; V.lastList = k; } } catch (_) { /* private window */ }
+  try { const k = sessionStorage.getItem(TABKEY); if (['chats', 'tickets', 'needs', 'start'].includes(k)) { V.tab = k; V.lastList = k; } } catch (_) { /* private window */ }
   function setTab(tab) {
     V.tab = tab;
     try { if (tab !== 'settings') sessionStorage.setItem(TABKEY, tab); } catch (_) { /* private window */ }
@@ -42,9 +42,16 @@
     const up = staged.length ? await upload(staged) : { attachments: [], files: [] };
     if (up.attachments.length) body.attachments = up.attachments;
     // signed with this browser's key; without one the relay takes it only while it still takes unsigned texts
-    await api('POST', '/v1/phone/send', DKEY ? await signedText(body, up.files) : body);
+    const req = DKEY ? await signedText(body, up.files) : body;
+    // no connection: the text waits in the outbox (ORCH-4142) and goes out when the connection is back
+    if (P.offline && await outboxQueue(req, up.files)) { if (!own) V.sendId = null; return 'queued'; }
+    try { await api('POST', '/v1/phone/send', req); } catch (x) {
+      if (!(x instanceof Cut) && isNetErr(x) && await outboxQueue(req, up.files)) { if (!own) V.sendId = null; return 'queued'; }
+      throw x;
+    }
     if (!own) V.sendId = null;
   }
+  const QUEUED_WORDS = 'No connection. Your text waits here and goes out by itself when the connection is back.';
   function sendError(x) {
     V.sending = false;
     if (x instanceof Cut) return cut();
@@ -107,8 +114,8 @@
       await api('POST', '/app/shared', { on });
     } catch (x) { if (x instanceof Cut) return cut(); toast(x.message, true); return render(); }
     SHARED = on;
-    if (on) { MEMKEY = DKEY; webMark(false); clearTimeout(F.saveT); F.saveT = null; await feedForget(); await keysDrop(); try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
-    else { webMark(true); if (DKEY && await keyPut(DEV.id, DKEY).then(() => true, () => false)) MEMKEY = null; feedSave(); toast('This browser keeps your messages again, so the next start is quick.'); }
+    if (on) { MEMKEY = DKEY; webMark(false); clearTimeout(F.saveT); F.saveT = null; await feedForget(); await keysDrop(); await offlineForget(); try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
+    else { webMark(true); if (DKEY && await keyPut(DEV.id, DKEY).then(() => true, () => false)) MEMKEY = null; feedSave(); await swStart(); toast('This browser keeps your messages again, so the next start is quick.'); }
     render();
   }
 
@@ -117,6 +124,7 @@
     const el = e.target.closest('button,a,[data-pick]');
     if (!el) return;
     const d = el.dataset;
+    if (moreClick(e, el, d)) return; // step 4's parts (more.js)
     if (d.signin !== undefined) return signIn();
     if (d.connRetry !== undefined) { F.tries = 0; return feedLive(); }
     if (d.tab) return setTab(d.tab);
@@ -147,6 +155,9 @@
     if (d.recCancel !== undefined) return stopRec(true);
     if (d.installGo !== undefined && V.installPrompt) { const p = V.installPrompt; V.installPrompt = null; try { await p.prompt(); const c = await p.userChoice; if (c && c.outcome === 'dismissed') installDismiss(); } catch (_) { /* the browser said no */ } return render(); }
     if (d.installNo !== undefined) { installDismiss(); return render(); }
+    if (d.notifyGo !== undefined) return notifyOn();
+    if (d.notifyNo !== undefined) { notifyDismiss(); return render(); }
+    if (d.notifySet !== undefined) return el.getAttribute('aria-checked') === 'true' ? notifyOff(false) : notifyOn();
     if (d.set === 'mute_all') return patchSettings({ mute_all_until: el.getAttribute('aria-checked') === 'true' ? null : 'forever' });
     if (d.set === 'swiss_german') return patchSettings({ swiss_german: el.getAttribute('aria-checked') !== 'true' });
     if (d.sharedSet !== undefined) return setShared(el.getAttribute('aria-checked') !== 'true');
@@ -160,7 +171,12 @@
       } catch (_) { toast('This file could not be fetched. Open it on the computer.', true); }
       return;
     }
-    if (d.signout !== undefined) { $$('details[open]').forEach((x) => { x.open = false; }); $('[data-signout-text]').textContent = SHARED ? 'Nothing stays on this computer.' : 'You can sign in again with your relay account.'; return $('#signout').showModal(); }
+    if (d.signout !== undefined) {
+      $$('details[open]').forEach((x) => { x.open = false; });
+      const waiting = P.out.length ? (P.out.length === 1 ? ' The text that waits for the connection is deleted too.' : ` The ${P.out.length} texts that wait for the connection are deleted too.`) : '';
+      $('[data-signout-text]').textContent = (SHARED ? 'Nothing stays on this computer.' : 'Nothing stays in this browser. You can sign in again with your relay account.') + waiting;
+      return $('#signout').showModal();
+    }
     if (d.closeDialog !== undefined) return el.closest('dialog').close();
     if (d.signoutYes !== undefined) {
       $$('dialog[open]').forEach((x) => x.close());
@@ -213,9 +229,9 @@
       const review = (f.querySelector('[name=review]:checked') || {}).value !== '0';
       V.sending = true; refreshNew();
       try {
-        await sendText(to, { ...(text ? { text } : {}), human_review: review }, V.staged.slice());
+        const how = await sendText(to, { ...(text ? { text } : {}), human_review: review }, V.staged.slice());
         V.sending = false; V.staged = [];
-        toast('Sent to ' + ((wsById(to) || {}).name || 'the workspace') + '. A helper starts with it.');
+        toast(how === 'queued' ? QUEUED_WORDS : 'Sent to ' + ((wsById(to) || {}).name || 'the workspace') + '. A helper starts with it.');
         await refresh();
         go('chat', to);
       } catch (x) { sendError(x); refreshNew(); }
@@ -226,11 +242,18 @@
     const text = f.elements.text.value.trim();
     if ((!text && !V.staged.length) || V.sending) return;
     // Everything is read once here: switching the conversation or picking another file while it sends changes nothing.
-    const t = V.kind === 'ticket' ? tById(V.id) : null, to = t ? t.ws : V.id, staged = V.staged.slice(), convo = V.kind + ':' + V.id;
+    const g = f.dataset.group ? groupByKey(f.dataset.group) : null;
+    const t = V.kind === 'ticket' ? tById(V.id) : null, to = g ? g.host : t ? t.ws : V.id, staged = V.staged.slice(), convo = V.kind + ':' + V.id;
+    // a group answer goes to the host's ticket and names its newest text; a ticket text carries the @ members
+    const where = g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket, ...teamField(text) } : {};
+    if (g && !where.reply_to) return;
     V.sending = true; f.querySelector('[type=submit]').disabled = true;
     f.elements.text.readOnly = true; // the text sent and a retry of it stay the same; nothing typed meanwhile is lost
     try {
-      await sendText(to, { ...(text ? { text } : {}), ...(t ? { ticket: t.ticket } : {}) }, staged);
+      const how = await sendText(to, { ...(text ? { text } : {}), ...where }, staged);
+      V.mentions = [];
+      // drawn again here, so the new composer's Send must not stay busy: a second text may wait too (ORCH-4144)
+      if (how === 'queued') { V.sending = false; toast(QUEUED_WORDS); render(); }
       V.staged = V.staged.filter((x) => !staged.includes(x));
       const box = V.kind + ':' + V.id === convo ? $('[data-composer] [name=text]') : null; if (box) { box.value = ''; box.readOnly = false; }
       V.sending = false;
@@ -252,8 +275,10 @@
     const host = $('[data-host]'); if (host) host.innerHTML = ic('lock', 14) + ' ' + esc(location.host);
     $$('#tabbar [data-ic]').forEach((el) => { el.innerHTML = ic(el.dataset.ic, 20); });
     if (location.pathname === '/app/signin/back') return finishSignIn();
+    openFromHash();
     const me = await meWeb();
     if (me && me.kind === 'web') return startWeb(me, false);
+    if (me === OFFLINE && hadWeb()) return startOffline();
     if (DEV && !DEV.web) { await startApp(false); return oldLinkNote(); }
     if (hadWeb()) return cut();
     setState(hadInvite ? 'used' : 'signin');

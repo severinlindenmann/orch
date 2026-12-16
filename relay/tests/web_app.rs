@@ -1022,6 +1022,46 @@ async fn old_browser_links_stop_by_themselves_after_the_grace_time() {
     assert_eq!(old_ws(&t, &id, &tok).await.0, 401);
 }
 
+/// The stored list of a device, as feed and fan-out read it.
+fn stored_ws(t: &T, id: &str) -> Vec<String> {
+    let c = t.app.db.lock().unwrap();
+    let s: String = c
+        .query_row("SELECT workspaces FROM phones WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    serde_json::from_str(&s).unwrap()
+}
+
+#[tokio::test]
+async fn a_relay_start_brings_an_old_browser_links_stored_list_in_line_with_the_switch() {
+    // ORCH-4262: after an update the stored list was still the admin's full list until the first switch change.
+    let t = start().await;
+    let (a, b) = (t.add_ws("Alpha").await, t.add_ws("Beta").await);
+    let (id, _tok) = old_link(&t, &[&a, &b]);
+    // Alpha's switch is on in the database, Beta's is off; nothing has run sync yet
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE workspaces SET web_app=1 WHERE id=?1", [&a.id])
+        .unwrap();
+    assert_eq!(stored_ws(&t, &id).len(), 2);
+    let version = || orch_relay::store::version(&t.app.db.lock().unwrap());
+    let v0 = version();
+    // the relay starts again on the same data folder: the list is cut and the workspaces are told (version bump)
+    let again = orch_relay::state::App::new(t.app.cfg.clone(), [7u8; 32], t.push.clone()).unwrap();
+    drop(again);
+    assert_eq!(stored_ws(&t, &id), vec![a.id.clone()]);
+    let v1 = version();
+    assert!(v1 > v0);
+    // a start with nothing to change leaves it as it is and tells nobody
+    let again = orch_relay::state::App::new(t.app.cfg.clone(), [7u8; 32], t.push.clone()).unwrap();
+    drop(again);
+    assert_eq!(stored_ws(&t, &id), vec![a.id.clone()]);
+    assert_eq!(version(), v1);
+}
+
 #[tokio::test]
 async fn an_unused_browser_invitation_can_no_longer_be_paired() {
     let t = start().await;
@@ -1047,4 +1087,513 @@ async fn an_unused_browser_invitation_can_no_longer_be_paired() {
         .await
         .unwrap();
     assert_eq!(r.status(), 410);
+}
+
+// ---------- notifications, the outbox (ORCH-4142) ----------
+
+/// A browser's Web Push keys: its P-256 private key (to read what the relay sends) and the address it gives.
+fn browser_push(endpoint: &str) -> (p256::SecretKey, [u8; 16], Value) {
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    let ua = p256::SecretKey::random(&mut rand::rngs::OsRng);
+    let mut auth = [0u8; 16];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut auth);
+    let pubkey = ua.public_key().to_encoded_point(false);
+    let sub = json!({"endpoint": endpoint, "keys": {"p256dh": B64URL.encode(pubkey.as_bytes()),
+        "auth": B64URL.encode(auth)}});
+    (ua, auth, sub)
+}
+
+/// RFC 8291 from the browser's side: the relay's one-time key and the salt come in the body's header.
+fn browser_reads(ua: &p256::SecretKey, auth: &[u8; 16], body: &[u8]) -> Value {
+    use aes_gcm::aead::{Aead, KeyInit};
+    use hmac::{Hmac, Mac};
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    let h = |k: &[u8], parts: &[&[u8]]| -> [u8; 32] {
+        let mut m = <Hmac<Sha256> as Mac>::new_from_slice(k).unwrap();
+        for p in parts {
+            m.update(p);
+        }
+        m.finalize().into_bytes().into()
+    };
+    let (salt, rest) = body.split_at(16);
+    assert_eq!(&rest[..4], &4096u32.to_be_bytes());
+    assert_eq!(rest[4], 65);
+    let as_pub = &rest[5..70];
+    let ct = &rest[70..];
+    let ua_pub = ua.public_key().to_encoded_point(false);
+    let peer = p256::PublicKey::from_sec1_bytes(as_pub).unwrap();
+    let shared = p256::ecdh::diffie_hellman(ua.to_nonzero_scalar(), peer.as_affine());
+    let prk_key = h(auth, &[shared.raw_secret_bytes().as_slice()]);
+    let ikm = h(
+        &prk_key,
+        &[b"WebPush: info\0", ua_pub.as_bytes(), as_pub, &[1]],
+    );
+    let prk = h(salt, &[&ikm]);
+    let cek = h(&prk, &[b"Content-Encoding: aes128gcm\0", &[1]]);
+    let nonce = h(&prk, &[b"Content-Encoding: nonce\0", &[1]]);
+    let mut plain = aes_gcm::Aes128Gcm::new_from_slice(&cek[..16])
+        .unwrap()
+        .decrypt(aes_gcm::Nonce::from_slice(&nonce[..12]), ct)
+        .unwrap();
+    assert_eq!(plain.pop(), Some(2), "one record, the last");
+    serde_json::from_slice(&plain).unwrap()
+}
+
+async fn signed_in_with_key(t: &T, p: &Person) -> (String, String, SigningKey) {
+    let ck = sign_in(t, p).await;
+    let dev = device_of(t, &p.id);
+    let k = sk();
+    let r = app_req(t, reqwest::Method::POST, "/app/key", Some(&ck))
+        .json(&key_body(&dev, &k))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+    (ck, dev, k)
+}
+
+async fn web_write(
+    t: &T,
+    ck: &str,
+    k: &SigningKey,
+    method: reqwest::Method,
+    path: &str,
+    body: &[u8],
+) -> reqwest::Response {
+    let pr = proof(k, method.as_str(), path, body);
+    app_req(t, method, path, Some(ck))
+        .header("Content-Type", "application/json")
+        .header("X-Orch-Proof", pr)
+        .body(body.to_vec())
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_new_question_rings_the_browser_with_an_encrypted_push_only_at_a_known_push_service() {
+    let t = start().await;
+    let fake = std::sync::Arc::new(orch_relay::webpush::FakeSend::default());
+    *t.app.web_send.lock().unwrap() = fake.clone();
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Erik", rights(&[(&a, "member")])).await;
+    let (ck, dev, k) = signed_in_with_key(&t, &p).await;
+    // the relay's push key comes with /app/me; nothing is on yet
+    let me: Value = app_req(&t, reqwest::Method::GET, "/app/me", Some(&ck))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        me["push_key"],
+        orch_relay::webpush::vapid_public(&t.app.key)
+    );
+    assert_eq!(me["push_on"], false);
+    // an address that is not a known push service is refused (no SSRF through the relay)
+    let (_, _, evil) = browser_push("https://169.254.169.254/latest/meta-data");
+    let body = serde_json::to_vec(&json!({"webpush": evil})).unwrap();
+    let r = web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/push", &body).await;
+    assert_eq!(r.status(), 422);
+    // without the browser's proof nothing is stored
+    let (ua, auth, sub) = browser_push("https://fcm.googleapis.com/fcm/send/abc:def");
+    let body = serde_json::to_vec(&json!({"webpush": sub})).unwrap();
+    let r = app_req(&t, reqwest::Method::POST, "/v1/phone/push", Some(&ck))
+        .header("Content-Type", "application/json")
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    let r = web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/push", &body).await;
+    assert_eq!(r.status(), 204, "{}", r.text().await.unwrap());
+    // kept sealed, never as the plain address
+    let stored: String = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT web_push FROM phones WHERE id=?1", [&dev], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(!stored.contains("googleapis"), "{stored}");
+    // the workspace asks something: the browser gets one push, encrypted for it
+    let m = json!({"schema": "orch.msg/1", "id": common::mid(), "from": a.id, "to": "phones", "type": "question",
+        "ticket": "t_7k3f9q", "key": "AL-7", "created_at": "2026-11-04T10:00:00Z",
+        "body": {"question_id": "q1", "text": "Which price list should I use?", "options": ["A", "B"], "recommended": null}});
+    let (s, v) = t.call(&a, "POST", "/v1/messages", Some(m)).await;
+    assert_eq!(s, 201, "{v}");
+    let sent = fake.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    let (to, headers, body) = &sent[0];
+    assert_eq!(to, "https://fcm.googleapis.com/fcm/send/abc:def");
+    let hv = |k: &str| {
+        headers
+            .iter()
+            .find(|(n, _)| *n == k)
+            .map(|x| x.1.clone())
+            .unwrap()
+    };
+    assert_eq!(hv("content-encoding"), "aes128gcm");
+    assert_eq!(hv("urgency"), "high");
+    assert!(hv("authorization").starts_with("vapid t="));
+    assert!(!String::from_utf8_lossy(body).contains("price list"));
+    let got = browser_reads(&ua, &auth, body);
+    assert_eq!(got["title"], "Alpha");
+    assert_eq!(got["body"], "AL-7 · Which price list should I use?");
+    assert_eq!(got["message_id"], v["id"]);
+    assert_eq!(got["workspace"], a.id);
+    assert_eq!(got["ticket"], "t_7k3f9q");
+    // /app/me says it is on; the push service says the address is gone: the relay forgets it
+    let me: Value = app_req(&t, reqwest::Method::GET, "/app/me", Some(&ck))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["push_on"], true);
+    // a session that ran out (unused for longer than the idle time): nothing goes to that browser
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE web_sessions SET last_used=?2 WHERE device=?1",
+            rusqlite::params![dev, now() - orch_relay::webapp::SESSION_IDLE - 10],
+        )
+        .unwrap();
+    let m = json!({"schema": "orch.msg/1", "id": common::mid(), "from": a.id, "to": "phones", "type": "question",
+        "ticket": "t_7k3f9q", "created_at": "2026-11-04T10:00:00Z",
+        "body": {"question_id": "q3", "text": "Hello?", "options": ["A", "B"], "recommended": null}});
+    assert_eq!(t.call(&a, "POST", "/v1/messages", Some(m)).await.0, 201);
+    assert_eq!(
+        fake.sent.lock().unwrap().len(),
+        1,
+        "no push to a browser whose session ran out"
+    );
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE web_sessions SET last_used=?2 WHERE device=?1",
+            rusqlite::params![dev, now()],
+        )
+        .unwrap();
+    *fake.status.lock().unwrap() = 410;
+    let m = json!({"schema": "orch.msg/1", "id": common::mid(), "from": a.id, "to": "phones", "type": "question",
+        "ticket": "t_7k3f9q", "created_at": "2026-11-04T10:00:00Z",
+        "body": {"question_id": "q2", "text": "Again?", "options": ["A", "B"], "recommended": null}});
+    assert_eq!(t.call(&a, "POST", "/v1/messages", Some(m)).await.0, 201);
+    let gone: Option<String> = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT web_push FROM phones WHERE id=?1", [&dev], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(gone, None);
+}
+
+#[tokio::test]
+async fn notifications_off_sign_out_and_a_shared_computer_leave_no_address_on_the_relay() {
+    let t = start().await;
+    let fake = std::sync::Arc::new(orch_relay::webpush::FakeSend::default());
+    *t.app.web_send.lock().unwrap() = fake.clone();
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Fay", rights(&[(&a, "member")])).await;
+    let (ck, dev, k) = signed_in_with_key(&t, &p).await;
+    let on = |ck: String, k: SigningKey| {
+        let t = &t;
+        async move {
+            let (_, _, sub) = browser_push("https://web.push.apple.com/QGx");
+            let body = serde_json::to_vec(&json!({"webpush": sub})).unwrap();
+            web_write(t, &ck, &k, reqwest::Method::POST, "/v1/phone/push", &body)
+                .await
+                .status()
+                .as_u16()
+        }
+    };
+    let addr = |dev: &str| -> Option<String> {
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT web_push FROM phones WHERE id=?1", [dev], |r| {
+                r.get(0)
+            })
+            .ok()
+            .flatten()
+    };
+    // turned off by the person
+    assert_eq!(on(ck.clone(), k.clone()).await, 204);
+    assert!(addr(&dev).is_some());
+    let r = web_write(&t, &ck, &k, reqwest::Method::DELETE, "/v1/phone/push", b"").await;
+    assert_eq!(r.status(), 204);
+    assert!(addr(&dev).is_none());
+    // the shared-computer mark takes it away, and a shared computer cannot turn it on
+    assert_eq!(on(ck.clone(), k.clone()).await, 204);
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
+        .json(&json!({"on": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let ck2 = format!(
+        "__Host-orch_app={}",
+        cookie_of(&r, "__Host-orch_app")
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .trim_start_matches("__Host-orch_app=")
+    );
+    assert!(addr(&dev).is_none());
+    assert_eq!(on(ck2.clone(), k.clone()).await, 409);
+    // sign-out: the device and its address are gone, so nothing more rings
+    let r = app_req(&t, reqwest::Method::POST, "/app/signout", Some(&ck2))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(addr(&dev).is_none());
+    let m = json!({"schema": "orch.msg/1", "id": common::mid(), "from": a.id, "to": "phones", "type": "question",
+        "ticket": "t_7k3f9q", "created_at": "2026-11-04T10:00:00Z",
+        "body": {"question_id": "q1", "text": "Anyone?", "options": ["A", "B"], "recommended": null}});
+    assert_eq!(t.call(&a, "POST", "/v1/messages", Some(m)).await.0, 201);
+    assert!(fake.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_text_written_offline_goes_out_later_once_and_never_after_a_day() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Gus", rights(&[(&a, "member")])).await;
+    let (ck, _, k) = signed_in_with_key(&t, &p).await;
+    // the proof was made when the text was written, `ago` seconds before it is sent
+    let send = |body: Vec<u8>, ago: i64, queued: bool| {
+        let t = &t;
+        let ck = ck.clone();
+        let k = k.clone();
+        async move {
+            let at = now() - ago;
+            let text = orch_relay::webapp::proof_text("POST", "/v1/phone/send", &body, at);
+            let pr = format!("{at}.{}", B64URL.encode(k.sign(text.as_bytes()).to_bytes()));
+            let mut r = app_req(t, reqwest::Method::POST, "/v1/phone/send", Some(&ck))
+                .header("Content-Type", "application/json")
+                .header("X-Orch-Proof", pr);
+            if queued {
+                r = r.header("X-Orch-Queued", "1");
+            }
+            let r = r.body(body).send().await.unwrap();
+            let s = r.status().as_u16();
+            (s, r.json::<Value>().await.unwrap_or(Value::Null))
+        }
+    };
+    let cid = "7d3f8a52-6c1e-4f4b-9a0e-2b5c8d1e3f40";
+    let body =
+        serde_json::to_vec(&json!({"to": a.id, "client_id": cid, "text": "Written on the train"}))
+            .unwrap();
+    // two hours old: a normal write is refused, a queued one goes out
+    assert_eq!(send(body.clone(), 7200, false).await.0, 403);
+    let (s, v) = send(body.clone(), 7200, true).await;
+    assert_eq!(s, 201, "{v}");
+    // the same queued text again (a retry, or someone replaying it): the relay keeps one
+    let (s, v2) = send(body.clone(), 7200, true).await;
+    assert_eq!(
+        (s, v2["duplicate"].clone(), v2["id"].clone()),
+        (200, json!(true), v["id"].clone())
+    );
+    let texts: Vec<Value> = t
+        .inbox(&a)
+        .await
+        .into_iter()
+        .filter(|m| m["body"]["text"] == "Written on the train")
+        .collect();
+    assert_eq!(texts.len(), 1);
+    // more than a day: refused with its own words, so the browser can say "write it again"
+    let late = serde_json::to_vec(&json!({"to": a.id, "client_id": "0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", "text": "Too late"})).unwrap();
+    let (s, v) = send(late, 25 * 3600, true).await;
+    assert_eq!((s, v["error"].clone()), (403, json!("queued_too_old")));
+    // only a text with its client id may wait, and only the send route
+    let no_cid = serde_json::to_vec(&json!({"to": a.id, "text": "No id"})).unwrap();
+    assert_eq!(send(no_cid, 7200, true).await.0, 403);
+    let pr = {
+        let at = now() - 7200;
+        let text = orch_relay::webapp::proof_text("PATCH", "/v1/phone/settings", b"{}", at);
+        format!("{at}.{}", B64URL.encode(k.sign(text.as_bytes()).to_bytes()))
+    };
+    let r = app_req(&t, reqwest::Method::PATCH, "/v1/phone/settings", Some(&ck))
+        .header("Content-Type", "application/json")
+        .header("X-Orch-Proof", pr)
+        .header("X-Orch-Queued", "1")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+}
+
+#[tokio::test]
+async fn the_installed_app_has_its_manifest_worker_and_icons() {
+    let t = start().await;
+    let get = |p: &str| http().get(format!("{}{p}", t.base)).send();
+    let r = get("/app/manifest.webmanifest").await.unwrap();
+    assert_eq!(r.status(), 200);
+    let m: Value = serde_json::from_str(&r.text().await.unwrap()).unwrap();
+    assert_eq!(
+        (
+            m["start_url"].clone(),
+            m["scope"].clone(),
+            m["display"].clone()
+        ),
+        (json!("/app"), json!("/app"), json!("standalone"))
+    );
+    for i in m["icons"].as_array().unwrap() {
+        let r = get(i["src"].as_str().unwrap()).await.unwrap();
+        assert_eq!(r.status(), 200);
+        assert_eq!(r.headers()["content-type"], "image/png");
+    }
+    assert!(m["icons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["purpose"] == "maskable"));
+    let r = get("/app/sw.js").await.unwrap();
+    assert_eq!(r.headers()["service-worker-allowed"], "/app");
+    let sw = r.text().await.unwrap();
+    assert!(!sw.contains("__ORCH_BUILD__"));
+    assert!(sw.contains("const SHELL = 'orch-app-"));
+    let page = get("/app").await.unwrap();
+    let csp = page.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        csp.contains("worker-src 'self'") && csp.contains("manifest-src 'self'"),
+        "{csp}"
+    );
+    assert!(csp.contains("frame-src 'self'"), "{csp}");
+    // ORCH-4143: the viewer frame has rules of its own and only frame.js runs in it
+    let f = get("/app/frame").await.unwrap();
+    let fcsp = f.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        fcsp.contains("sandbox allow-scripts") && !fcsp.contains("allow-same-origin"),
+        "{fcsp}"
+    );
+    assert_eq!(f.headers()["x-frame-options"], "SAMEORIGIN");
+    assert!(f.text().await.unwrap().contains("/app/frame.js"));
+    let fj = get("/app/frame.js").await.unwrap();
+    assert!(fj.text().await.unwrap().contains("OPF1"));
+    assert!(page
+        .text()
+        .await
+        .unwrap()
+        .contains(r#"<link rel="manifest" href="/app/manifest.webmanifest">"#));
+}
+
+/// Read aloud in the web app (ORCH-4143): the month's limit counts what all of the person's devices used (a second
+/// browser brings no second budget), settings show that sum, and one browser may ask only so often.
+#[tokio::test]
+async fn read_aloud_counts_the_persons_month_and_limits_each_browser() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = person(&t, "Anna", rights(&[(&a, "member")])).await;
+    switch(&t, &a, true).await;
+    // two browsers of hers, in this order: the first (devs[0]) used the month, the second (ck2, devs[1]) reads
+    sign_in(&t, &p).await;
+    let ck2 = sign_in(&t, &p).await;
+    let devs: Vec<String> = {
+        let c = t.app.db.lock().unwrap();
+        let mut st = c
+            .prepare("SELECT id FROM phones WHERE kind='web' AND person_id=?1 ORDER BY rowid")
+            .unwrap();
+        let v = st
+            .query_map([&p.id], |r| r.get(0))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect();
+        v
+    };
+    assert_eq!(devs.len(), 2);
+    *t.app.speaker.lock().unwrap() =
+        std::sync::Arc::new(orch_relay::speech::FakeSpeaker::default());
+    let msg = |to: &str| {
+        let id = orch_relay::util::rand_id("m_", 16);
+        let m = json!({"schema": "orch.msg/1", "id": id, "from": a.id, "to": to, "type": "text",
+            "created_at": "2026-12-15T10:00:00Z", "body": {"text": "Hello there.", "speak": {"lang": "en"}}});
+        orch_relay::store::insert_message(&t.app.db.lock().unwrap(), &t.app.key, &m, "d").unwrap();
+        id
+    };
+    {
+        let c = t.app.db.lock().unwrap();
+        orch_relay::transcribe::set_key(&c, &t.app.key, "dg_secret_key_ABCD1234").unwrap();
+        for d in &devs {
+            c.execute(
+                "INSERT INTO phone_settings(phone,tts_cap_usd) VALUES(?1,1) ON CONFLICT(phone) DO UPDATE SET tts_cap_usd=1",
+                [d],
+            )
+            .unwrap();
+        }
+        // the first browser used the whole dollar this month
+        orch_relay::speech::add_usage(&c, &devs[0], now(), 1.0).unwrap();
+    }
+    let tt = &t;
+    let second = ck2.clone();
+    let get = |path: String, ck: String| async move {
+        app_req(tt, reqwest::Method::GET, &path, Some(&ck))
+            .send()
+            .await
+            .unwrap()
+    };
+    // the second browser shares the person's month: over the limit
+    let id = msg("phones");
+    let r = get(format!("/v1/phone/speech/{id}"), second.clone()).await;
+    assert_eq!(r.status(), 402);
+    let v: Value = get("/v1/phone/settings".into(), second.clone())
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        (v["tts_used_usd_month"].as_f64().unwrap() - 1.0).abs() < 1e-9,
+        "{v}"
+    );
+    // a higher limit: it reads, then the cached audio again until this browser's rate limit
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE phone_settings SET tts_cap_usd=50", [])
+        .unwrap();
+    let mut codes = vec![];
+    for _ in 0..orch_relay::speech::WEB_READS_PER_WINDOW {
+        codes.push(
+            get(format!("/v1/phone/speech/{id}"), second.clone())
+                .await
+                .status()
+                .as_u16(),
+        );
+    }
+    // the 402 above counted too
+    assert!(
+        codes[..codes.len() - 1].iter().all(|c| *c == 200),
+        "{codes:?}"
+    );
+    assert_eq!(*codes.last().unwrap(), 429);
+    let r = get(format!("/v1/phone/speech/{id}"), second.clone()).await;
+    assert_eq!(r.status(), 429);
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v["error"], "rate_limited", "{v}");
 }

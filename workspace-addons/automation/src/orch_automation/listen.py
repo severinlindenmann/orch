@@ -54,6 +54,8 @@ class Listener:
         cursor = read(self.root).get("cursor")
         began = self.clock()
         r = orchcli.relay_since(self.root, cursor if isinstance(cursor, int) else 0, self.wait)
+        if orchcli.STOPPING.is_set():  # the loop is stopping: its long poll was ended on purpose
+            return 0
         quick = self.wait >= QUICK and self.clock() - began < QUICK
         if r is None or r.get("warning"):  # unreachable relay: the CLI answers at once with the saved list
             _write(
@@ -80,10 +82,10 @@ class Listener:
         return pause  # it answered at once: wait a little longer each time, never a stream of commands
 
     def run(self, stop: threading.Event) -> None:
-        while not stop.is_set():
+        while not stop.is_set() and not orchcli.STOPPING.is_set():
             try:
                 pause = self.step()
             except Exception:  # noqa: BLE001 - a listener must never take the scheduler down
                 pause = 10
-            if pause and stop.wait(pause):
+            if orchcli.STOPPING.is_set() or (pause and stop.wait(pause)):
                 return

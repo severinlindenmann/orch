@@ -2,7 +2,7 @@
    open chat, ticket, new topic or settings at the right; on a phone one pane at a time with the bottom bar Chats /
    Tickets / Needs you / Settings, and an open chat, ticket or new topic takes the whole screen. */
   const wsb = (w) => `<span class="presence"><span class="wsb s32" data-c="${esc(w.c)}" aria-hidden="true"><b>${esc(R.initials(w.name))}</b></span><span class="presence-dot${reachable(w) ? ' ready' : ''}"></span></span>`;
-  const presenceWord = (w) => { const p = R.presence(w.last_seen, Date.now()); return p.at ? p.word + ' ' + when(p.at) : p.word; };
+  const presenceWord = (w) => { const p = P.offline && w.last_seen ? { word: 'Last seen', at: w.last_seen } : R.presence(w.last_seen, Date.now()); return p.at ? p.word + ' ' + when(p.at) : p.word; };
   const badge = (st) => `<span class="badge ${st === 'review' ? 'review' : st}">${esc(STATUS[st])}</span>`;
   const fileChip = (f) => `<span class="file-chip"><span class="file-type">${esc(((f.name || '').split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><span><strong>${esc(f.name)}</strong><br><span class="meta">${esc(size(f.size))}</span></span></span>`;
   const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round((n || 0) / 1024)) + ' KB');
@@ -52,17 +52,18 @@
   const LOADING = '<div class="stack" aria-busy="true" aria-label="Loading"><span class="skeleton line short"></span>' + '<span class="skeleton sk-row"></span>'.repeat(4) + '</div>';
   function listHtml(needN) {
     const tab = V.tab === 'settings' ? V.lastList || 'chats' : V.tab;
-    const heading = { chats: 'Chats', tickets: 'Tickets', needs: 'Needs you' }[tab];
+    const heading = { chats: 'Chats', tickets: 'Tickets', needs: 'Needs you', start: 'Start' }[tab];
     // one h1 on the screen: next to an open pane (a computer) the list's heading is the second level
     const hl = V.kind && !matchMedia('(max-width:720px)').matches ? 'h2' : 'h1';
     let h = `<div class="x-list-h"><${hl} class="x-h">${heading}</${hl}>${D.ws.length ? `<button type="button" class="btn outline sm" data-go="new">${ic('pencil', 16)}New topic</button>` : ''}</div>
-      <div class="segmented wide-only x-filter" role="group" aria-label="Show">${['chats', 'tickets', 'needs'].map((k) => `<button type="button" class="btn" data-tab="${k}" aria-pressed="${tab === k}">${{ chats: 'Chats', tickets: 'Tickets', needs: 'Needs you' }[k]}${k === 'needs' && needN ? ` <span class="count">${needN}</span>` : ''}</button>`).join('')}</div>`;
-    if (tab === 'chats') h += installRow();
+      <div class="segmented wide-only x-filter" role="group" aria-label="Show">${['chats', 'tickets', 'needs', 'start'].map((k) => `<button type="button" class="btn" data-tab="${k}" aria-pressed="${tab === k}">${{ chats: 'Chats', tickets: 'Tickets', needs: 'Needs you', start: 'Start' }[k]}${k === 'needs' && needN ? ` <span class="count">${needN}</span>` : ''}</button>`).join('')}</div>`;
+    if (tab === 'chats') { const row = installRow(); h += row || notifyRow(); }
     if (!D.loaded) return h + LOADING;
     if (!D.ws.length) return h + `<div class="empty-state"><span class="ico">${ic('chat', 20)}</span><strong>No workspace is open for the web app yet</strong><p>Your relay admin turns it on for a workspace.</p></div>`;
     if (F.filling && !F.kept) h += `<span class="badge" role="status" data-feed-loading><span class="dot working" aria-hidden="true"></span> Loading messages…</span>`;
-    if (tab === 'chats') return h + chatsHtml();
+    if (tab === 'chats') return h + chatsHtml() + groupsListHtml();
     if (tab === 'tickets') return h + ticketsHtml();
+    if (tab === 'start') return h + startHtml();
     return h + needsHtml();
   }
   // the chats, the newest first
@@ -98,7 +99,7 @@
   function installRow() {
     const mode = R.installMode({ ua: navigator.userAgent, touch: navigator.maxTouchPoints > 1, standalone: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true, prompt: !!V.installPrompt, dismissed: installDismissed() });
     if (mode === 'none') return '';
-    return `<div class="banner x-install" data-install="${mode}"><div class="grow"><p><strong>Install orch on this device:</strong> ${mode === 'share' ? 'a home screen icon. Tap Share, then Add to Home Screen.' : 'its own window and a home screen icon.'}</p></div>
+    return `<div class="banner x-install" data-install="${mode}"><div class="grow"><p><strong>Install orch on this device:</strong> notifications and a home screen icon.${mode === 'share' ? ' Tap Share, then Add to Home Screen.' : ''}</p></div>
       <div class="actions">${mode === 'button' ? '<button type="button" class="btn outline sm" data-install-go>Install</button>' : ''}<button type="button" class="btn ghost sm" data-install-no>Not now</button></div></div>`;
   }
   const INSTALL_NO = 'orch.app.install-no';
@@ -108,10 +109,10 @@
   // ---- a chat: a workspace's own conversation, with the open questions of its tickets as cards ----
   function bubble(it) {
     const mine = it.k === 'me';
-    const files = (it.files || []).map((f) => fileChip(f)).join('');
-    const state = mine ? (it.delivered ? '<span class="msg-state sent">Sent</span>' : `<span class="msg-state x-wait">${ic('clock', 12)} Waiting to send</span>`) : '';
+    const files = (it.files || []).map((f) => fileChip(f)).join('') + (it.location ? locationChip(it.location) : '');
+    const state = !mine ? '' : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} Waits for the connection</span>` : it.delivered ? '<span class="msg-state sent">Sent</span>' : `<span class="msg-state x-wait">${ic('clock', 12)} Waiting to send</span>`;
     return `<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${mine ? '' : `<span class="msg-from">${it.result ? 'Result' : 'Helper'}</span>`}
-      ${it.text ? `<span class="thread-line-text">${esc(it.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot">${state}<span class="msg-time">${esc(when(it.at))}</span></div></div></div>`;
+      ${it.text ? `<span class="thread-line-text">${esc(it.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot">${!mine && it.id && it.speak && DEV.web ? speakBtn(it.id, it.text, it.who) : ''}${state}<span class="msg-time">${esc(when(it.at))}</span></div></div></div>`;
   }
   function cardLine(inner, at) { return `<div class="thread-line msg-row"><span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span><div class="msg-bubble is-card">${inner}<span class="msg-time">${esc(when(at))}</span></div></div>`; }
   function v2Html(m) {
@@ -120,23 +121,28 @@
     if (m.subtype === 'update') return `<p class="sys-line">${esc(m.summary || '')}</p>`;
     const more = detailsFold(m);
     if (isDev(m.from)) return `<div class="thread-line msg-row mine"><div class="msg-bubble"><span class="thread-line-text">${esc(m.summary || '')}</span>${more}<div class="x-foot"><span class="msg-state sent">${m.from === DEV.id ? 'Sent' : m.via && m.via.by === 'browser' ? 'From another browser' : 'From the phone'}</span><span class="msg-time">${esc(when(m.created_at))}</span></div></div></div>`;
-    return `<div class="thread-line msg-row"><span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span><div class="msg-bubble"><span class="msg-from">${m.subtype === 'result' ? 'Result' : 'Helper'}</span><span class="thread-line-text">${esc(m.summary || '')}</span>${more}<span class="msg-time">${esc(when(m.created_at))}</span></div></div>`;
+    const sp = DEV.web && R.canSpeak({ text: m.summary, speak: m.body && m.body.speak }, speakSetting()) ? speakBtn(m.id, m.summary, (wsById(wsOfItem(m)) || {}).name) : '';
+    return `<div class="thread-line msg-row"><span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span><div class="msg-bubble"><span class="msg-from">${m.subtype === 'result' ? 'Result' : 'Helper'}</span><span class="thread-line-text">${esc(m.summary || '')}</span>${more}${sp ? `<div class="x-foot">${sp}<span class="msg-time">${esc(when(m.created_at))}</span></div>` : `<span class="msg-time">${esc(when(m.created_at))}</span>`}</div></div>`;
   }
 
   // The lines of one conversation: a ticket (ws/ticket id) or a workspace's own chat.
   function lines(t, ws) {
     const out = [];
     if (t) {
-      for (const u of D.thread) out.push({ k: u.kind === 'ack' || u.kind === 'working' ? 'sys' : 'helper', at: u.at, text: u.text, id: u.id, result: u.kind === 'result' });
-      for (const it of D.messages) { const m = it.message; if (m.from === DEV.id && m.to === t.ws && m.ticket === t.ticket) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, delivered: it.delivered_at, id: m.id }); }
+      const wn = (wsById(t.ws) || {}).name;
+      for (const u of D.thread) out.push({ k: u.kind === 'ack' || u.kind === 'working' ? 'sys' : 'helper', at: u.at, text: u.text, id: u.id, result: u.kind === 'result', speak: R.canSpeak({ text: u.text, speak: u.speak }, speakSetting()), who: wn });
+      for (const it of D.messages) { const m = it.message; if (m.from === DEV.id && m.to === t.ws && m.ticket === t.ticket) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
     } else {
       for (const it of D.messages) {
         const m = it.message;
         if (m.ticket) continue;
-        if (m.from === DEV.id && m.to === ws) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, delivered: it.delivered_at, id: m.id });
-        else if (m.from === ws) out.push({ k: 'helper', at: m.created_at, text: (m.body && m.body.text) || '', id: m.id });
+        if (m.body && m.body.group) continue; // a group's text stands in its own room
+        if (m.from === DEV.id && m.to === ws) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id });
+        else if (m.from === ws) out.push({ k: 'helper', at: m.created_at, text: (m.body && m.body.text) || '', id: m.id, speak: R.canSpeak(m.body, speakSetting()), who: (wsById(ws) || {}).name });
       }
     }
+    // texts written offline (ORCH-4142): shown until they went out
+    for (const o of P.out) if (o.to === (t ? t.ws : ws) && (o.ticket || null) === (t ? t.ticket : null)) out.push({ k: 'me', at: new Date(o.at).toISOString(), text: o.text, id: 'out:' + o.cid, queued: true });
     for (const m of v2Of(ws, t ? t.ticket : null)) {
       if (m.kind === 'message' && ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // shown as the card's label
       out.push({ k: 'v2', at: m.created_at, id: m.id, m });
@@ -189,14 +195,15 @@
       <div class="b-scroll" tabindex="0" role="log" aria-label="Chat with ${esc(w.name)}"><div class="x-log">${h}</div></div><div class="b-compose">${composerHtml(w, null)}</div>`;
   }
 
-  function composerHtml(w, t) {
-    const note = !reachable(w) ? 'Not reachable. Your message waits until it is back.' : !t ? 'A new message starts a new ticket.' : status(t) === 'done' ? 'Saved for the next run.' : 'Your helper reads it after the current step.';
-    const label = t ? 'Write about this ticket' : 'Write a message';
-    return `<form class="x-composer" data-composer><div class="x-staged" data-staged>${V.staged.map((f, i) => `<span class="x-chip">${fileChip(f)}<button type="button" class="btn ghost icon xs" data-unstage="${i}" aria-label="Remove ${esc(f.name)}">${ic('x', 14)}</button></span>`).join('')}</div>
+  function composerHtml(w, t, o) {
+    const g = o && o.group;
+    const note = !reachable(w) ? 'Not reachable. Your message waits until it is back.' : g ? 'Everyone in this group reads it.' : !t ? 'A new message starts a new ticket.' : status(t) === 'done' ? 'Saved for the next run.' : mentionables().length ? 'Your helper reads it after the current step. Type @ to ask another workspace in this chat.' : 'Your helper reads it after the current step.';
+    const label = g ? 'Write to the group' : t ? 'Write about this ticket' : 'Write a message';
+    return `<form class="x-composer" data-composer${g ? ` data-group="${esc(g.key)}"` : ''}><div class="menu-pop x-mentions" role="listbox" aria-label="Workspaces in this chat" data-mention-list hidden></div><div class="x-staged" data-staged>${V.staged.map((f, i) => `<span class="x-chip">${fileChip(f)}<button type="button" class="btn ghost icon xs" data-unstage="${i}" aria-label="Remove ${esc(f.name)}">${ic('x', 14)}</button></span>`).join('')}</div>
       <div class="x-composer-line"><label class="btn icon ghost" aria-label="Add files or photos">${ic('clip', 18)}<input type="file" class="sr-only" data-attach multiple></label>
-      <input class="input" name="text" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(label)}"${V.sending ? ' readonly' : ''}>
-      ${micButton('composer')}
-      <button class="btn primary" type="submit"${V.sending ? ' disabled aria-busy="true"' : ''}>${ic('send', 16)}<span class="x-send-word">Send</span></button></div>
+      <input class="input" name="text" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(label)}"${V.sending ? ' readonly' : ''}${t && mentionables().length ? ' role="combobox" aria-autocomplete="list" aria-expanded="false"' : ''}>
+      ${geoButton()}${micButton('composer')}
+      <button class="btn primary" type="submit" aria-label="Send"${V.sending ? ' disabled aria-busy="true"' : ''}>${ic('send', 16)}<span class="x-send-word">Send</span></button></div>
       ${V.rec === 'composer' ? recBar() : ''}<p class="meta" data-note>${esc(note)}</p></form>`;
   }
   // Voice: recorded in this tab, written out by the relay (POST /v1/phone/transcribe), put in the box to check first.
@@ -219,7 +226,7 @@
     }
     const files = Array.isArray(v.attachments) ? v.attachments : [];
     if (files.length) {
-      h += `<section class="x-sec" aria-labelledby="rs-h"><h2 id="rs-h" class="x-h2">Results</h2><div class="result-grid">${files.slice(0, 12).map((a) => resultCard(a)).join('')}</div>${v.files_total > files.length ? `<p class="meta">${v.files_total - files.length} more on the computer.</p>` : ''}</section>`;
+      h += `<section class="x-sec" aria-labelledby="rs-h"><h2 id="rs-h" class="x-h2">Results</h2><div class="result-grid">${files.slice(0, 12).map((a, i) => resultCard(a, t, i)).join('')}</div>${v.files_total > files.length ? `<p class="meta">${v.files_total - files.length} more on the computer.</p>` : ''}</section>`;
     }
     // open cards stand at the top; once settled they are lines of the ticket chat
     const chat = lines(t, t.ws).filter((x) => !(x.k === 'v2' && isCard(x.m) && cardOpen(x.m)));
@@ -229,13 +236,15 @@
     const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st;
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to tickets">${ic('chevron-right', 18)}</button>
       <div class="grow"><h1 class="truncate">${esc(t.title)}</h1><span class="meta truncate">${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${badge(word)}</header>
-      <div class="b-scroll" tabindex="0" aria-label="Ticket ${esc(t.title)}"><div class="x-col">${h}</div></div><div class="b-compose">${composerHtml(w, t)}</div>`;
+      ${teamStrip(t, w)}<div class="b-scroll" tabindex="0" aria-label="Ticket ${esc(t.title)}"><div class="x-col">${h}</div></div><div class="b-compose">${composerHtml(w, t)}</div>`;
   }
-  function resultCard(a) {
+  function resultCard(a, t, i) {
     const kind = a.kind === 'image' ? 'Picture' : a.kind === 'file' ? 'File' : a.kind === 'html' ? 'Page' : a.label || (a.kind === 'pr' ? 'Pull request' : a.kind === 'commit' ? 'Commit' : 'Link');
     const thumb = a.kind === 'image' && a.blob_id ? blobImg({ blob_id: a.blob_id, name: a.name || a.title || 'picture', mime: 'image/png' }, a.title || a.name) : `<span class="page-thumb"><b>${esc(a.title || a.name || 'Result')}</b></span>`;
     const href = a.url && /^https:\/\//.test(a.url) ? a.url : '';
     const inner = `<span class="thumb">${thumb}</span><span class="body"><strong>${esc(a.title || a.name || 'Result')}</strong><span class="row"><span class="badge">${esc(kind)}</span>${a.size ? `<span class="meta">${esc(size(a.size))}</span>` : ''}</span></span>`;
+    // a picture, a page or a published file opens in the viewer (comment pins); the rest as before
+    if (t && viewOf(a, t)) return `<button type="button" class="result-card" data-view="${i}" data-view-ticket="${esc(t.id)}">${inner}</button>`;
     if (href) return `<a class="result-card" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
     if (a.blob_id) return `<button type="button" class="result-card" data-download="${esc(a.blob_id)}" data-name="${esc(a.name || a.title || 'file')}">${inner}</button>`;
     return `<div class="result-card">${inner}</div>`;
@@ -270,7 +279,8 @@
     const fp = DKEY && DKEY.kid ? DKEY.kid.toUpperCase().match(/.{1,4}/g) : null;
     return `<header class="b-thread-h"><div class="grow"><h1>Settings</h1><span class="meta truncate">${esc(me)}</span></div></header>
       <div class="b-scroll"><div class="x-col">
-      <section class="card" aria-labelledby="se-n"><div class="card-h"><h2 id="se-n">Mute</h2></div>
+      <section class="card" aria-labelledby="se-n"><div class="card-h"><h2 id="se-n">Notifications</h2></div>
+        ${DEV.web ? notifySetting() : ''}
         <div class="card-row x-set"><span class="grow"><span class="title">Mute all</span><p class="meta">Nothing rings for this browser until you turn this off.</p></span>${sw(s && s.mute_all_until, 'data-set="mute_all"', 'Mute all')}</div>
         ${D.ws.map((w) => { const u = w.muted_until, val = muteValue(u); return `<div class="card-row x-set"><label class="grow" for="mu-${esc(w.id)}"><span class="title">${esc(w.name)}</span>${val === 'set' ? `<p class="meta">Muted until ${esc(when(u))}</p>` : ''}</label><select class="input x-select" id="mu-${esc(w.id)}" data-mute="${esc(w.id)}">${MUTES.map(([k, t]) => `<option value="${k}"${(val === 'forever' && k === 'forever') || (!val && !k) ? ' selected' : ''}>${esc(t)}</option>`).join('')}${val === 'set' ? `<option value="keep" selected>Muted until ${esc(when(u))}</option>` : ''}</select></div>`; }).join('')}
       </section>
@@ -298,14 +308,17 @@
     // what is open on the right (a computer) or on top (a phone)
     if (V.kind === 'chat' && !wsById(V.id)) V.kind = null;
     if (V.kind === 'ticket' && !tById(V.id)) V.kind = null;
+    if (V.kind === 'group' && !groupByKey(V.id)) V.kind = null;
+    if (V.kind === 'view' && !V.view) V.kind = null;
     const wide = !matchMedia('(max-width:720px)').matches;
     if (!V.kind && wide && D.loaded && !V.picked0 && D.ws.length) { V.picked0 = true; V.kind = 'chat'; V.id = chatOrder()[0].w.id; }
     document.body.dataset.view = V.kind || 'list';
     document.body.dataset.pane = V.kind && (V.kind !== 'settings' || V.tab === 'settings' || wide) ? 'thread' : 'list';
     document.body.dataset.tab = V.tab;
-    const tab = R.tabOf(V.kind === 'ticket' ? 'ticket' : V.kind === 'settings' ? 'settings' : V.tab);
+    const tab = R.tabOf(V.kind === 'ticket' ? 'ticket' : V.kind === 'settings' ? 'settings' : V.kind === 'view' && V.tab === 'start' ? 'start' : V.tab);
     $$('#tabbar [data-tab]').forEach((b) => { if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     const nc = $('[data-needs-count]'); if (nc) { nc.hidden = !needN; nc.textContent = needN; nc.setAttribute('aria-label', needN + ' waiting'); }
+    if (D.loaded && DEV && DEV.web) badgeSet(needN);
 
     // the list keeps an answer being typed and the scroll while it is drawn again
     const list = $('#b-list'), lscroll = list.scrollTop, lfocus = document.activeElement && list.contains(document.activeElement) ? keepFocus() : null;
@@ -326,7 +339,9 @@
     const typed = firstDraw ? null : keepTyped(pane);
     V.shown = key;
     const t = V.kind === 'ticket' ? tById(V.id) : null, w = V.kind === 'chat' ? wsById(V.id) : t ? wsById(t.ws) : null;
-    if (V.kind === 'chat' && w) pane.innerHTML = chatPane(w);
+    if (V.kind === 'view') { if (firstDraw || !pane.querySelector('[data-frame]')) pane.innerHTML = viewPane(); else viewRefresh(); }
+    else if (V.kind === 'group' && groupByKey(V.id)) pane.innerHTML = groupPane(groupByKey(V.id));
+    else if (V.kind === 'chat' && w) pane.innerHTML = chatPane(w);
     else if (V.kind === 'ticket' && t && w) pane.innerHTML = ticketPane(t, w);
     else if (V.kind === 'new') { if (firstDraw || !pane.querySelector('[data-new]')) pane.innerHTML = newPane(); else refreshNew(); }
     else if (V.kind === 'settings') pane.innerHTML = settingsPane();
@@ -335,13 +350,15 @@
     $$('[data-c]').forEach((el) => el.style.setProperty('--c', el.dataset.c));
     $$('#b-thread [data-ic], #tabbar [data-ic]').forEach((el) => { if (!el.firstChild) el.innerHTML = ic(el.dataset.ic, 20); });
     const ns = $('#b-thread .b-scroll');
-    if (ns && (V.kind === 'chat')) ns.scrollTop = keep == null ? ns.scrollHeight : keep;
+    if (ns && (V.kind === 'chat' || V.kind === 'group')) ns.scrollTop = keep == null ? ns.scrollHeight : keep;
     else if (ns && keep != null) ns.scrollTop = keep;
     if (typed) typed();
     // one filled button per screen: Send steps back while a card in the pane has its own main button
     const send = pane.querySelector('[data-composer] button[type=submit]');
     if (send) { const quiet = !!pane.querySelector('.b-scroll .btn.primary'); send.classList.toggle('primary', !quiet); send.classList.toggle('outline', quiet); }
     if (pfocus) pfocus();
+    if (V.kind === 'view') pinsPlace();
+    mentionList(); playerRender(); settingsOnce();
     const me = DEV.name || 'This browser';
     $('#me-name').textContent = me; $('#me-letter').textContent = me.charAt(0).toUpperCase(); $('#me-line').textContent = 'Signed in as ' + me + (SHARED ? ' · shared computer' : '');
     sendReadMarks();
@@ -358,10 +375,10 @@
   // the focus is elsewhere (a Send that failed, a new item arriving).
   function keepTyped(root) {
     const got = [];
-    for (const el of root.querySelectorAll('[data-composer] [name=text], [data-comment], [data-own] textarea')) {
+    for (const el of root.querySelectorAll('[data-composer] [name=text], [data-comment], [data-own] textarea, [data-pin-text]')) {
       if (!el.value) continue;
       const own = el.closest('[data-own]');
-      const sel = el.dataset.comment ? `[data-comment="${CSS.escape(el.dataset.comment)}"]` : own ? `[data-own="${CSS.escape(own.dataset.own)}"] textarea` : '[data-composer] [name=text]';
+      const sel = el.dataset.pinText ? `[data-pin-text="${CSS.escape(el.dataset.pinText)}"]` : el.dataset.comment ? `[data-comment="${CSS.escape(el.dataset.comment)}"]` : own ? `[data-own="${CSS.escape(own.dataset.own)}"] textarea` : '[data-composer] [name=text]';
       got.push([sel, el.value, el.readOnly]);
     }
     return () => { for (const [sel, v] of got) { const n = root.querySelector(sel); if (n && !n.value) n.value = v; } };
@@ -369,7 +386,7 @@
   // A field the person is typing in keeps its words, place and focus across a redraw (matched by id or data key).
   function keepFocus() {
     const el = document.activeElement;
-    const sel = el.id ? '#' + CSS.escape(el.id) : el.name && el.closest('form') && el.closest('form').dataset.own ? `[data-own="${CSS.escape(el.closest('form').dataset.own)}"] [name="${el.name}"]` : el.dataset.comment ? `[data-comment="${CSS.escape(el.dataset.comment)}"]` : el.name ? `[data-composer] [name="${el.name}"]` : null;
+    const sel = el.id ? '#' + CSS.escape(el.id) : el.name && el.closest('form') && el.closest('form').dataset.own ? `[data-own="${CSS.escape(el.closest('form').dataset.own)}"] [name="${el.name}"]` : el.dataset.comment ? `[data-comment="${CSS.escape(el.dataset.comment)}"]` : el.dataset.pinText ? `[data-pin-text="${CSS.escape(el.dataset.pinText)}"]` : el.name ? `[data-composer] [name="${el.name}"]` : null;
     if (!sel || !('value' in el)) return null;
     const v = el.value, s = el.selectionStart, e = el.selectionEnd;
     return () => { const n = $(sel); if (!n) return; n.value = v; n.focus(); try { n.setSelectionRange(s, e); } catch (_) { /* not a text field */ } };
