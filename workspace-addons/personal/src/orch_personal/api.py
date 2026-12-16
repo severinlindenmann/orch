@@ -8,6 +8,7 @@ person (a terminal or the page). A helper never changes rules and never hands it
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import re
 import shlex
@@ -621,18 +622,15 @@ CLAIM_SECONDS = 300
 
 
 def _new_ticket(root: Path, title: str, note: str, due: str, by: str) -> str:
-    import json
-    import re
 
-    opts = ["--note", note, "--json"]
+    opts = ["--texts-stdin", "--json"]
     if by:
         opts += ["--by", by]
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
         opts += ["--due", due]
-    # a title that starts with "-" would be read as an option: it goes last, after "--"
-    args = [*opts, "--", title] if title.startswith("-") else [title, *opts]
-    cmd = [*_orch_cmd(), "ticket", "new", *args]
-    r = _run_orch(root, cmd, "")
+    # ORCH-3417: the title and note go on stdin, never as arguments (the list of running programs shows those)
+    cmd = [*_orch_cmd(), "ticket", "new", *opts]
+    r = _run_orch(root, cmd, json.dumps({"title": title, "note": note}, ensure_ascii=False))
     try:
         data = json.loads(r)
         tid = data.get("id") or (data.get("ticket") or {}).get("id")

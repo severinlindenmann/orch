@@ -705,9 +705,11 @@ def build_parser(
 TEXTS_STDIN_MAX = 1024 * 1024  # UTF-8 bytes of the JSON on stdin; the ticket's own limits apply after it
 
 
-def _ticket_texts_stdin() -> dict:
+def _ticket_texts_stdin(edit: bool = False) -> dict:
     """{"title", "note"?, "done_when"?} for `orch ticket new --texts-stdin` (ORCH-3417). Refused unless stdin
-    holds a JSON object with a text title and only these texts. A refusal never repeats what was read."""
+    holds a JSON object with a text title and only these texts. A refusal never repeats what was read.
+    `edit` (`orch ticket edit --texts-stdin`): every text is optional, at least one is there, and an empty
+    note or done-when stays (it clears the field)."""
     raw = b"" if term.is_terminal(sys.stdin) else sys.stdin.buffer.read(TEXTS_STDIN_MAX + 1)
     shape = '{"title": "...", "note": "...", "done_when": "..."}'
     if len(raw) > TEXTS_STDIN_MAX:
@@ -716,11 +718,15 @@ def _ticket_texts_stdin() -> dict:
         data = json.loads(raw.decode("utf-8")) if raw.strip() else None
     except (ValueError, RecursionError):  # RecursionError: `[[[[...` nested too deep
         raise Refused(f"--texts-stdin reads JSON from stdin: {shape}. This was not valid JSON.") from None
-    if not isinstance(data, dict) or not isinstance(data.get("title"), str):
+    if edit and isinstance(data, dict) and data:
+        pass  # any of the three texts; checked below
+    elif not isinstance(data, dict) or not isinstance(data.get("title"), str):
         raise Refused(f"--texts-stdin reads JSON with a title from stdin: {shape}")
     extra = set(data) - {"title", "note", "done_when"}
     if extra or any(not isinstance(v, str) for v in data.values()):
         raise Refused(f"--texts-stdin takes only texts for title, note and done_when: {shape}")
+    if edit:
+        return dict(data)
     return {k: v for k, v in data.items() if k == "title" or v}
 
 
@@ -897,6 +903,12 @@ def _ticket_parsers(sub, common):
     )
     x.add_argument("--note", help="a free note (empty clears)")
     x.add_argument("--done-when", help="what should be true when it is done (empty clears)")
+    x.add_argument(
+        "--texts-stdin",
+        action="store_true",
+        help='read the new title, note or done-when as JSON from stdin ({"note": ...}; an empty text clears '
+        "it), so they never show in the list of running programs",
+    )
     x.add_argument(
         "--parent", metavar="ID", help="put it under this ticket, e.g. an epic (empty takes it out)"
     )
@@ -1888,6 +1900,12 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "ticket" and sub == "edit":
         keys = ("owner", "due", "note", "done_when")
         fields = {k: getattr(args, k) for k in keys if getattr(args, k) is not None}
+        if args.texts_stdin:  # ORCH-3417: a refused password in a text never shows in the process list
+            if args.title is not None or args.note is not None or args.done_when is not None:
+                raise Refused("With --texts-stdin the title, note and done-when come only on stdin.")
+            texts = _ticket_texts_stdin(edit=True)
+            args.title = texts.pop("title", None)
+            fields.update(texts)
         if (
             args.title is None
             and not fields
