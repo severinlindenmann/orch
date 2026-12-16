@@ -166,17 +166,22 @@ const FAMILY = [
     ...(STATUSES[i % 6] === 'waiting' ? {questions:[{id:'q', text:'Which?'}]} : {}), ...(STATUSES[i % 6] === 'done' ? {done_at:at(i)} : {})})),
   {id:'x1', key:'X-1', title:'Alone one', status:'open', created_at:at(1)}, {id:'x2', key:'X-2', title:'Alone two', status:'review', created_at:at(2)},
 ];
+// ORCH-4223: Top tickets only now lives in the Show menu as "Sub-tickets" (ticked = shown).
+const tick = (root, id, on) => { const box = byKey(root, 'show-opt-' + id); box.checked = on; (box.listeners.change || []).forEach(fn => fn({currentTarget:box})); };
+const menuOf = c => byKey(h('div', {}, c.ticketFilters()), 'show-menu');
 test('O-14 D: Top tickets only is off at first; on, the list holds the epics and the tickets that stand alone, each epic with its count', () => {
   const c = listCtx(FAMILY);
   assert.equal(vm.runInContext('ticketTop', c), false, 'off until the person turns it on');
   assert.equal(c.filteredTickets().length, 37);
-  // improved 28 Nov: a switch with its words and the number it hides, at the end of the view row (not among the filters)
-  assert.equal(byKey(h('div', {}, c.ticketFilters()), 'ticket-top'), undefined, 'no longer among Part of and Person');
-  const field = byKey(c.viewChips(), 'ticket-top-field'), sw = byKey(field, 'ticket-top');
-  assert.equal(field.tag, 'label'); assert.equal(sw.tag, 'button'); assert.equal(sw.attrs.role, 'switch'); assert.match(sw.attrs.className, /\bswitch\b/);
-  assert.equal(sw.attrs['aria-checked'], 'false');
-  assert.equal(text(field), 'Top tickets onlyhides 30', 'its words and what it would hide: 30 sub-tickets');
-  sw.click();
+  // ORCH-4223: one Show menu beside the search: Sub-tickets ticked (shown) at first, with the number it would hide
+  assert.equal(byKey(c.viewChips(), 'ticket-top-field'), undefined, 'the old switch left the view row');
+  const menu = menuOf(c);
+  assert.equal(menu.tag, 'details');
+  assert.equal(text(byKey(menu, 'show-menu-label')), 'All tickets', 'nothing hidden yet');
+  assert.equal(byKey(menu, 'show-opt-subs').attrs.checked, '', 'Sub-tickets are shown at first');
+  assert.equal(text(byKey(menu, 'show-subs')), 'Sub-tickets (30)', 'its words and what it would hide: 30 sub-tickets');
+  assert.equal(byKey(menu, 'show-spaces'), undefined, 'no Space line where no ticket is in a Space');
+  tick(menu, 'subs', false);
   assert.equal(vm.runInContext('ticketTop', c), true);
   assert.equal(c.location.hash, '#tickets?top=1', 'the choice is on the address too (Back, a shared link)');
   assert.deepEqual(c.filteredTickets().map(t => t.id).sort(), ['e0', 'e1', 'e2', 'e3', 'e4', 'x1', 'x2']);
@@ -185,16 +190,17 @@ test('O-14 D: Top tickets only is off at first; on, the list holds the epics and
   assert.equal(text(byKey(table, 'parts-line-e0')), '6 tickets · 2 need you', 'one question and one result wait inside it');
   assert.equal(byKey(table, 'parts-line-x1'), undefined, 'a ticket that stands alone stays as it is');
   assert.equal(nodes(byKey(table, 'tree-e0')).find(n => n.tag === 'a').attrs.href, '#ticket/e0', 'the epic opens its ticket, with its sub-tickets');
-  const on = byKey(c.viewChips(), 'ticket-top');
-  assert.equal(on.attrs['aria-checked'], 'true'); assert.equal(text(byKey(c.viewChips(), 'ticket-top-count')), '30 hidden');
+  const on = menuOf(c);
+  assert.equal(byKey(on, 'show-opt-subs').attrs.checked, null); assert.equal(text(byKey(on, 'show-menu-label')), '30 hidden');
+  assert.equal(byKey(on, 'show-menu-btn').attrs['data-hiding'], 'true', 'the button is marked while it hides');
   assert.equal(byKey(c.viewChips(), 'view-chip-all').attrs['aria-current'], 'true', 'a how-to-show choice: All stays the view');
-  on.click();
-  assert.equal(vm.runInContext('ticketTop', c), false, 'one more click turns it off'); assert.equal(c.location.hash, '#tickets');
+  tick(on, 'subs', true);
+  assert.equal(vm.runInContext('ticketTop', c), false, 'one more tick shows them again'); assert.equal(c.location.hash, '#tickets');
 });
 test('O-14, improved 28 Nov: the last choice is kept for the person; an address with top= still wins', () => {
   const store = new Map(), c = listCtx(FAMILY, {localStorage:{getItem:k => store.get(k) ?? null, setItem:(k, v) => store.set(k, v)}});
   c.state = {...c.state, who:'Anna'};
-  byKey(c.viewChips(), 'ticket-top').click();
+  tick(menuOf(c), 'subs', false);
   assert.equal(store.get('orch.tickets.top:anna'), '1', 'kept for Anna');
   c.location.hash = '#tickets?layout=board'; c.syncTicketAddress();
   assert.equal(vm.runInContext('ticketTop', c), true, 'an address without top= opens as she left it');
@@ -204,7 +210,67 @@ test('O-14, improved 28 Nov: the last choice is kept for the person; an address 
   c.state = {...c.state, who:'Ben'}; c.location.hash = '#tickets?view=working'; c.syncTicketAddress();
   assert.equal(vm.runInContext('ticketTop', c), false, 'Ben has his own choice');
   const plain = listCtx(FAMILY.filter(t => !t.parent));
-  assert.equal(byKey(plain.viewChips(), 'ticket-top-field'), undefined, 'no switch where no ticket has sub-tickets');
+  assert.equal(menuOf(plain), undefined, 'no Show menu where no ticket has sub-tickets or a Space');
+});
+// ORCH-4223 (Spaces 2): Space tickets are hidden on the List, the Board and the Calendar until ticked; a question always shows.
+const SPACES = [{id:'s_fern01', name:'Fernscout Mini', icon:'🔭'}];
+const IN_SPACE = [
+  ...BASIC,
+  {id:'f1', key:'FM-1', title:'Camera uploads', status:'active', space:'s_fern01', created_at:at(1), due:'2026-12-18'},
+  {id:'f2', key:'FM-2', title:'Price page', status:'open', space:'s_fern01', created_at:at(2)},
+  {id:'f3', key:'FM-3', title:'Which payment provider?', status:'waiting', space:'s_fern01', questions:[{id:'q1', text:'Stripe or Twint?'}], created_at:at(3)},
+  {id:'g1', key:'OLD-1', title:'From a finished Space', status:'open', space:'s_gone99', created_at:at(4)},
+];
+test('ORCH-4223: Space tickets are hidden at first; one that needs you always shows, with a Space chip after its title', () => {
+  const c = listCtx(IN_SPACE);
+  c.state = {...c.state, spaces:SPACES};
+  assert.equal(vm.runInContext('ticketSpaces', c), false, 'hidden until the person ticks them');
+  const ids = c.filteredTickets().map(t => t.id).sort();
+  assert.deepEqual(ids, ['d', 'f3', 'g1', 'o', 'q', 'r', 'w'], 'FM-1 and FM-2 hidden; the question FM-3 stays; a finished Space hides nothing');
+  const menu = menuOf(c);
+  assert.equal(text(byKey(menu, 'show-menu-label')), '2 hidden');
+  assert.equal(byKey(menu, 'show-opt-spaces').attrs.checked, null, 'Space tickets unticked at first');
+  assert.equal(text(byKey(menu, 'show-spaces')), 'Space tickets (2)');
+  assert.match(text(menu), /A Space ticket that needs you always shows\./);
+  assert.equal(byKey(menu, 'show-subs'), undefined, 'no Sub-tickets line without sub-tickets');
+  const table = c.ticketTable(c.filteredTickets());
+  assert.equal(text(byKey(table, 'space-chip-f3')), '🔭Fernscout Mini Space', 'the chip: icon, name and a word for screen readers');
+  assert.equal(byKey(table, 'space-chip-g1'), undefined, 'no chip for a finished Space');
+  tick(menu, 'spaces', true);
+  assert.equal(vm.runInContext('ticketSpaces', c), true);
+  assert.equal(c.location.hash, '#tickets?spaces=1', 'on the address too');
+  assert.equal(c.filteredTickets().length, 9, 'every ticket once ticked');
+  assert.equal(text(byKey(menuOf(c), 'show-menu-label')), 'All tickets');
+  assert.ok(byKey(c.ticketTable(c.filteredTickets()), 'space-chip-f1'), 'each shown Space ticket carries its chip');
+});
+test('ORCH-4223: the Board and the Calendar leave the same Space tickets out; the phone rows name the Space', () => {
+  const c = listCtx(IN_SPACE);
+  c.state = {...c.state, spaces:SPACES};
+  const board = c.board(), cards = keys(board, 'card-').sort();
+  assert.ok(cards.includes('card-f3') && !cards.includes('card-f1') && !cards.includes('card-f2'), 'the Board hides FM-1 and FM-2, keeps the question');
+  assert.ok(byKey(board, 'space-chip-f3'), 'a Board card has the chip too');
+  assert.ok(!c.filteredTickets().some(t => t.id === 'f1'), 'the Calendar draws filteredTickets: FM-1 (due) is left out');
+  assert.equal(vm.runInContext("spaceWord(ticketOf('f1'))", c), '🔭 Fernscout Mini', 'phone rows and calendar rows say the Space in their fact line');
+  c.location.hash = '#tickets?spaces=1'; c.syncTicketAddress();
+  assert.ok(keys(c.board(), 'card-').includes('card-f1'), 'ticked, the Board shows them');
+});
+test('ORCH-4223: kept per person; the head counts what shows; nothing but Space tickets left says so with one click', () => {
+  const store = new Map(), c = listCtx(IN_SPACE, {localStorage:{getItem:k => store.get(k) ?? null, setItem:(k, v) => store.set(k, v)}});
+  c.state = {...c.state, spaces:SPACES, who:'Anna'};
+  tick(menuOf(c), 'spaces', true);
+  assert.equal(store.get('orch.tickets.spaces:anna'), '1', 'kept for Anna');
+  c.location.hash = '#tickets'; c.syncTicketAddress();
+  assert.equal(vm.runInContext('ticketSpaces', c), true, 'an address without spaces= opens as she left it');
+  c.state = {...c.state, who:'Ben'}; c.location.hash = '#tickets?layout=board'; c.syncTicketAddress();
+  assert.equal(vm.runInContext('ticketSpaces', c), false, 'Ben has his own choice');
+  const head = nodes(c.ticketTable(c.filteredTickets())).find(n => n.tag === 'th' && /^Ticket · /.test(text(n)));
+  assert.equal(text(head), 'Ticket · ' + c.filteredTickets().length, 'the head counts the rows that show, not the hidden Space tickets');
+  const only = listCtx(IN_SPACE.filter(t => t.space === 's_fern01' && !t.questions), {window:{DashHelpers:helpers, UI:{...UI, state:o => h('div', {'data-key':'empty'}, o.title, o.text, h('button', {}, o.action.label))}}, triageButton:() => null});
+  only.state = {...only.state, spaces:SPACES};
+  only.snapshot = false;
+  const page = only.list(), empty = byKey(page, 'empty');
+  assert.match(text(empty), /Every ticket here is in a Space/);
+  assert.match(text(empty), /Show Space tickets/);
 });
 test('O-14 D: it holds through a search, a status view and a refresh, and on the Board; a scoped Board still shows the parts', () => {
   const c = listCtx(FAMILY);

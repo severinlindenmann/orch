@@ -293,10 +293,10 @@ function needsToday() {
 // The one needs-you number (questions, results to check and work that stopped): the Review badge shows it (ORCH-1616:
 // only there), the Review page's line, the live bar's need-you end on a phone and the wall read the same one.
 // ORCH-3737: "All N tickets" counts what the Tickets list it opens shows (workCount in tickets.js), and opens it with
-// Top tickets only off, so the list's "Ticket · N" is the same N.
+// Top tickets only off and Space tickets shown (ORCH-4223), so the list's "Ticket · N" is the same N.
 function allTicketsLink() {
   const n = typeof workCount === 'function' ? workCount() : tickets().length;
-  return h('a', {className:'btn ghost sm', href:'#tickets?top=0', 'data-key':'all-tickets'}, 'All ' + n + (n === 1 ? ' ticket →' : ' tickets →'));
+  return h('a', {className:'btn ghost sm', href:'#tickets?top=0&spaces=1', 'data-key':'all-tickets'}, 'All ' + n + (n === 1 ? ' ticket →' : ' tickets →'));
 }
 function needsYouTotal() { return state ? needsToday().count : 0; }
 // ORCH-1687: the tickets the number counts beyond their own questions and results (a helper that could not start, work
