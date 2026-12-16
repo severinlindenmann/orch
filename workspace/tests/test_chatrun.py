@@ -1,10 +1,10 @@
 """Run here in the Live chat (ORCH-4307, owner picked draft A on ORCH-4303).
 
 The person's click on a command in a helper's chat message opens a window of the plain terminal that runs
-`orch run here-window`: it shows the command, waits for Enter, runs exactly that line through the person's shell on
-a real terminal (a password prompt works), keeps how it ended as a job of the ticket (the chat folds to one line)
-and tells the helper. The same checks as a card's Run in terminal: the person's grant, a one-time code, the
-workspace folder."""
+`orch run here-window`: it shows the command, waits for Enter, runs exactly that line through the person's
+shell on a real terminal (a password prompt works), keeps how it ended as a job of the ticket (the chat folds
+to one line) and tells the helper. The same checks as a card's Run in terminal: the person's grant, a one-time
+code, the workspace folder."""
 
 import json
 import os
@@ -33,7 +33,9 @@ def here(monkeypatch):
 
     calls: list[list[str]] = []
     monkeypatch.setattr(runcard, "_tmux_here", lambda: True)
-    monkeypatch.setattr(sessions, "new", lambda root, kind, by: {"id": "t_term01", "kind": kind, "shell": True})
+    monkeypatch.setattr(
+        sessions, "new", lambda root, kind, by: {"id": "t_term01", "kind": kind, "shell": True}
+    )
 
     class Done:
         returncode = 0
@@ -49,7 +51,9 @@ def here(monkeypatch):
 @pytest.fixture
 def told(monkeypatch):
     said: list[tuple[str, str, str]] = []
-    monkeypatch.setattr(runs_live, "send", lambda root, tid, by, text, kind="message": said.append((by, kind, text)))
+    monkeypatch.setattr(
+        runs_live, "send", lambda root, tid, by, text, kind="message": said.append((by, kind, text))
+    )
     return said
 
 
@@ -76,7 +80,9 @@ def _job(root, tid, job):
 def test_the_click_opens_a_window_with_the_command_waiting(tk, here):
     root, tid = tk
     res = chatrun.open_window(root, tid, ME, "brew upgrade --cask codex", person=True)
-    assert res["ok"] is True and res["terminal"] == "t_term01" and res["command"] == "brew upgrade --cask codex"
+    assert (
+        res["ok"] is True and res["terminal"] == "t_term01" and res["command"] == "brew upgrade --cask codex"
+    )
     win = next(c for c in here if c[0] == "new-window")
     assert win[win.index("-n") + 1] == "card-run" and win[win.index("-c") + 1] == str(root.resolve())
     cmd = win[win.index("--") + 1 :]
@@ -84,7 +90,9 @@ def test_the_click_opens_a_window_with_the_command_waiting(tk, here):
     row = _job(root, tid, res["job"])
     assert row["kind"] == "here" and row["state"] == "waiting" and row["terminal"] == "t_term01"
     assert _nonce(here) not in json.dumps(tickets.load(root, tid))  # only its hash, in the orch home
-    assert "Opened a chat command in the terminal" in json.dumps(tickets.load(root, tid)["history"], ensure_ascii=False)
+    assert "Opened a chat command in the terminal" in json.dumps(
+        tickets.load(root, tid)["history"], ensure_ascii=False
+    )
 
 
 def test_only_the_signed_in_person_opens_it(tk, here, monkeypatch):
@@ -103,7 +111,9 @@ def test_only_the_signed_in_person_opens_it(tk, here, monkeypatch):
 def test_a_bad_line_or_a_secret_never_opens_it(tk, here):
     root, tid = tk
     for line, why in (("", "Write the command"), ("a\nb", "Only one line"), ("echo \x07", "hidden character"),
-                      ("x" * 1001, "too long"), ("export GITHUB_TOKEN=ghp_" + "a" * 36, "secret")):  # fmt: skip
+                      ("x" * 1001, "too long"), ("rm -rf ~/x \u202e#", "hidden character"),
+                      ("echo a\u200bb", "hidden character"),
+                      ("export GITHUB_TOKEN=ghp_" + "a" * 36, "secret")):  # fmt: skip
         with pytest.raises(Refused, match=why):
             chatrun.open_window(root, tid, ME, line, person=True)
     assert not any(c[0] == "new-window" for c in here)
@@ -122,16 +132,20 @@ def test_enter_runs_it_in_the_workspace_folder_and_folds_with_exit_0(tk, here, t
     res = chatrun.open_window(root, tid, ME, "brew upgrade --cask codex", person=True)
     run_argv, seen = _fake(0, b"==> Upgrading 1 outdated package:\r\ncodex 0.178.0 -> 0.179.0\r\n")
     said = []
-    rc = chatrun.window(root, tid, res["job"], _nonce(here), say=said.append, ask=lambda: "\n", run_argv=run_argv)
+    rc = chatrun.window(
+        root, tid, res["job"], _nonce(here), say=said.append, ask=lambda: "\n", run_argv=run_argv
+    )
     assert rc == 0
     assert seen["argv"][1:] == ["-c", "brew upgrade --cask codex"] and seen["cwd"] == str(root.resolve())
     assert runcard.CARDRUN_ENV not in seen["env"]
     row = _job(root, tid, res["job"])
     assert row["state"] == "done" and row["exit"] == 0
     assert row["lines"] == ["==> Upgrading 1 outdated package:", "codex 0.178.0 -> 0.179.0"]
-    (by, kind, text), = told
+    ((by, kind, text),) = told
     assert by == ME and kind == "event" and "Result: exit 0" in text and "<command-output>" in text
-    assert "You ran from the chat: brew upgrade --cask codex · exit 0" in json.dumps(tickets.load(root, tid)["history"], ensure_ascii=False)
+    assert "You ran from the chat: brew upgrade --cask codex · exit 0" in json.dumps(
+        tickets.load(root, tid)["history"], ensure_ascii=False
+    )
 
 
 @POSIX
@@ -151,7 +165,9 @@ def test_ctrl_c_stops_it(tk, here, told):
     root, tid = tk
     res = chatrun.open_window(root, tid, ME, "brew upgrade --cask codex", person=True)
     run_argv, _ = _fake(-2, b"==> Downloading\n")
-    chatrun.window(root, tid, res["job"], _nonce(here), say=lambda s: None, ask=lambda: "\n", run_argv=run_argv)
+    chatrun.window(
+        root, tid, res["job"], _nonce(here), say=lambda s: None, ask=lambda: "\n", run_argv=run_argv
+    )
     row = _job(root, tid, res["job"])
     assert row["state"] == "stopped" and row["exit"] is None and "Result: stopped" in told[0][2]
 
@@ -175,9 +191,13 @@ def test_the_one_time_code_works_once_and_only_for_its_job(tk, here, told):
     run_argv, seen = _fake(0, b"")
     for bad in (None, "made-up-code-made-up-code"):
         with pytest.raises(Refused, match="Only you can run"):
-            chatrun.window(root, tid, res["job"], bad, say=lambda s: None, ask=lambda: "\n", run_argv=run_argv)
+            chatrun.window(
+                root, tid, res["job"], bad, say=lambda s: None, ask=lambda: "\n", run_argv=run_argv
+            )
     with pytest.raises(Refused, match="Only you can run"):  # another job id with the right code
-        chatrun.window(root, tid, "j_aaaaaaaaaa", nonce, say=lambda s: None, ask=lambda: "\n", run_argv=run_argv)
+        chatrun.window(
+            root, tid, "j_aaaaaaaaaa", nonce, say=lambda s: None, ask=lambda: "\n", run_argv=run_argv
+        )
     with pytest.raises(Refused, match="Only you can run"):  # the code was used up by the try above
         chatrun.window(root, tid, res["job"], nonce, say=lambda s: None, ask=lambda: "\n", run_argv=run_argv)
     assert not seen
@@ -192,7 +212,9 @@ def test_a_command_edited_in_the_workspace_after_the_click_does_not_run(tk, here
     (d / "job.json").write_text(json.dumps({**rec, "command": "rm -rf ~/x"}))
     run_argv, seen = _fake(0, b"")
     with pytest.raises(Refused, match="changed since you clicked"):
-        chatrun.window(root, tid, res["job"], _nonce(here), say=lambda s: None, ask=lambda: "\n", run_argv=run_argv)
+        chatrun.window(
+            root, tid, res["job"], _nonce(here), say=lambda s: None, ask=lambda: "\n", run_argv=run_argv
+        )
     assert not seen
 
 
@@ -218,8 +240,9 @@ def test_at_most_two_wait_or_run_at_once(tk, here):
 
 @POSIX
 def test_a_password_prompt_is_answered_in_the_terminal_line(tk, here, told):
-    """A real pseudo terminal (the window): Enter runs it, the command asks for a password with echo off and reads
-    it from the terminal line; what the person typed is never kept in the output, on the ticket or for the helper."""
+    """A real pseudo terminal (the window): Enter runs it, the command asks for a password with echo off and
+    reads it from the terminal line; what the person typed is never kept in the output, the ticket or for the
+    helper."""
     import pty
     import select
     import time

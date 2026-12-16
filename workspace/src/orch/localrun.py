@@ -52,7 +52,13 @@ WINDOW_START = 5 * 60  # seconds a chat Run here window has to start (runcard.SI
 JOB_ID = re.compile(r"j_[a-z0-9]{10}")
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 PERSON_REFUSAL = "Only you can run a command here, from the signed-in dashboard."
-STATES = ("waiting", "running", "done", "failed", "stopped")  # waiting: a chat Run here before Enter (ORCH-4307)
+STATES = (
+    "waiting",
+    "running",
+    "done",
+    "failed",
+    "stopped",
+)  # waiting: a chat Run here before Enter (ORCH-4307)
 NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)  # job files are never followed through a link (not on Windows)
 
 
@@ -338,7 +344,9 @@ def _public(rec: dict) -> dict:
     }
     out["kind"] = rec.get("kind") if rec.get("kind") in ("once", "allowed", "here") else "local"
     if out["kind"] == "here" and isinstance(rec.get("terminal"), str):
-        out["terminal"] = rec["terminal"]  # the chat mounts the window's terminal under the command (ORCH-4307)
+        out["terminal"] = rec[
+            "terminal"
+        ]  # the chat mounts the window's terminal under the command (ORCH-4307)
         out["folder"] = str(rec.get("folder") or "")[:500]
     if isinstance(rec.get("card"), dict):
         out["card"] = rec["card"].get("q")

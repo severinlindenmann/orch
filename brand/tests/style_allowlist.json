@@ -171,10 +171,6 @@
   "hex": 76,
   "style": 0
  },
- "workspace-addons/dashboard/mockup/focus/draft-4303/draft.css": {
-  "hex": 0,
-  "style": 0
- },
  "workspace-addons/dashboard/mockup/publish/publish.html": {
   "hex": 1,
   "style": 0
@@ -296,6 +292,14 @@
   "style": 0
  },
  "workspace-addons/insights/src/orch_insights/web/insights.css": {
+  "hex": 0,
+  "style": 0
+ },
+ "workspace-addons/dashboard/mockup/settings/settings-notify.html": {
+  "hex": 11,
+  "style": 0
+ },
+ "workspace-addons/dashboard/mockup/focus/run-here/run-here.css": {
   "hex": 0,
   "style": 0
  }

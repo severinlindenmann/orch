@@ -437,7 +437,10 @@ function liveHereJob(wrap) {
   }
   return j;
 }
-function liveHereHost(job, id) {
+// The live screen is mounted only for the workspace's open plain terminal (never a helper's or another session a job
+// record names: the record lives in the workspace), and typing in it starts at once only for the window this page
+// opened with the person's own click; any other is shown to watch, typing needs a click into it.
+function liveHereHost(job, id, mine) {
   let host = liveHereHosts.get(job);
   if (host) return host;
   const wait = h('div', {className:'term-b'}, h('div', {}, 'Opening the terminal\u2026'));
@@ -452,7 +455,7 @@ function liveHereHost(job, id) {
     if (ok) {
       if (wait.parentNode === host) wait.remove();
       if (typeof mounts === 'object' && mounts) mounts.set(host, {runTerm:true, update() {}, destroy() {}});  // a page redraw leaves it alone
-      window.LiveTerm.want(id);  // typing in it at once: the person's own click opened it
+      if (mine) window.LiveTerm.want(id);  // typing in it at once: the person's own click here opened it
     } else if (n < 20) setTimeout(() => tryMount(n + 1), 250);
     else host.replaceChildren(h('div', {className:'term-b'}, h('div', {}, 'This terminal shows in another pane. Close it there to see it here.')));
   };
@@ -465,7 +468,8 @@ function liveHereDraw(wrap) {
   const key = wrap.dataset.liveHere, tid = wrap.dataset.ticket, cmd = wrap.dataset.cmd, c = liveHereClicked.get(key);
   const row = liveHereJob(wrap), job = row?.job || null, open = liveHereOut.has(key), can = liveHereCan();
   const live = !!job && (job.state === 'waiting' || job.state === 'running'), opening = c?.state === 'opening';
-  const sig = [can, opening, c?.state === 'error' ? c.error : '', job ? [job.id, job.state, job.exit, (job.lines || []).length, job.terminal].join('/') : '', open].join('\u0001');
+  const shows = !!job?.terminal && liveTermsOpen().some(x => x.id === job.terminal);  // the plain terminal is open
+  const sig = [can, opening, c?.state === 'error' ? c.error : '', job ? [job.id, job.state, job.exit, (job.lines || []).length, job.terminal, shows].join('/') : '', open].join('\u0001');
   if (wrap.liveHereSig === sig) return;
   wrap.liveHereSig = sig;
   const fallback = wrap.dataset.fallback === '1', ended = !!job && !live;
@@ -493,7 +497,7 @@ function liveHereDraw(wrap) {
     const folder = job?.folder || '';
     kids.push(h('div', {className:'term run-out run-term' + (running ? '' : ' is-waiting'), role:'group', 'aria-label':'Terminal in this chat'},
       h('div', {className:'term-h'}, h('span', {className:'live-here-where'}, 'Terminal in this chat' + (folder ? ' \u00b7 ' + folder : '')), right),
-      job?.terminal ? liveHereHost(job.id, job.terminal) : h('div', {className:'term-b'}, h('div', {className:'c'}, '$ ' + cmd + ' \u258d'))));
+      shows ? liveHereHost(job.id, job.terminal, c?.state === 'opened' && c.job === job.id) : h('div', {className:'term-b'}, h('div', {className:'c'}, '$ ' + cmd + ' \u258d'))));
     if (!running && !opening) kids.push(h('p', {className:'meta live-here-help'}, 'Typed, not run yet. Click into the terminal and press Enter to run it.'));
   }
   if (ended) {

@@ -1,11 +1,11 @@
-"""Run here in the Live chat (ORCH-4307, owner picked draft A on ORCH-4303): a command in a helper's chat message
-runs in a small terminal right under it, after the person's Enter there.
+"""Run here in the Live chat (ORCH-4307, owner picked draft A on ORCH-4303): a command in a helper's chat
+message runs in a small terminal right under it, after the person's Enter there.
 
-`orch run here <ticket> -- "<command>"` (dashboard op `chat.term`, the person's click) opens a new window in the
-workspace's plain terminal, exactly as a card's Run in terminal does (runcard, ORCH-3600): the window starts
+`orch run here <ticket> -- "<command>"` (dashboard op `chat.term`, the person's click) opens a new window in
+the workspace's plain terminal, as a card's Run in terminal does (runcard, ORCH-3600): the window starts
 `orch run here-window <ticket> <job>`, which shows the folder and the command and waits for Enter. The command
-then runs through the person's shell (`-c`, one line) on its own pseudo terminal, so a password prompt (sudo) is
-answered in the terminal line and never passes through the chat, the ticket or the helper.
+then runs through the person's shell (`-c`, one line) on its own pseudo terminal, so a password prompt (sudo)
+is answered in the terminal line and never passes through the chat, the ticket or the helper.
 
 The run is a job of the ticket's command list (orch.localrun, kind "here"): the chat reads its state and last
 lines there (/api/jobs), so the message folds to "Ran at 11:42 · exit 0 · Show output" when it ends.
@@ -42,6 +42,17 @@ KIND = "here"
 CLAIM_KIND = "chatrun"
 PERSON_REFUSAL = "Only you can run a command here: click Run here in the chat of the signed-in dashboard."
 WINDOW_HEAD = "orch: {cwd}\norch: press Enter to run it, or Ctrl+C to leave it.\n"
+# what the chat shows must be what runs: no hidden, bidi or zero-width characters (localrun.check_line takes
+# the ASCII controls; these are the rest of msgtrust's hidden set, C1 controls and line separators included)
+_HIDDEN = re.compile("[\u0080-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]")
+
+
+def check(text) -> str:
+    """The line as it runs (localrun.check_line), refused when it holds a character that shows differently."""
+    line = localrun.check_line(text)
+    if _HIDDEN.search(line):
+        raise Refused("The command has a hidden character. Ask the helper to write it again.")
+    return line
 
 
 def _now() -> str:
@@ -69,7 +80,7 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
         raise Refused(PERSON_REFUSAL)
     t = tickets.load(root, tid)
     tid = t["id"]
-    line = localrun.check_line(text)
+    line = check(text)
     localrun._no_secret(root, line)  # noqa: SLF001
     if why := runcard.cardrun_blocked(root):
         raise Refused(why.replace("a card cannot run", "the chat cannot run"))
@@ -110,7 +121,9 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
             _drop(d)
             raise Refused("The terminal could not open the command. Copy it and run it in your own terminal.")
     with contextlib.suppress(Refused, OSError):
-        tickets.note_history(root, tid, by, f"Opened a chat command in the terminal: {line[:200]}", "dashboard")
+        tickets.note_history(
+            root, tid, by, f"Opened a chat command in the terminal: {line[:200]}", "dashboard"
+        )
     return {"ok": True, "terminal": term["id"], "job": job, "command": line}
 
 
@@ -135,8 +148,8 @@ def _end_words(state: str, code) -> str:
 
 def window(root: Path, tid: str, job: str, nonce: str | None, *, say=print, ask=None, wait=None,
            timeout: float = runcard.CARDRUN_TIMEOUT, run_argv=None) -> int:  # fmt: skip
-    """`orch run here-window` in the window Run here opened: check the click's claim, show the command, wait
-    for Enter, run it on this terminal, keep how it ended and tell the helper. Returns 0 when it ended well."""
+    """`orch run here-window` in the window Run here opened: check the click's claim, show the command,
+    wait for Enter, run it on this terminal, keep how it ended and tell the helper. 0: it ended well."""
     from orch import tickets
 
     tid = tickets.load(root, tid)["id"]
@@ -154,10 +167,10 @@ def window(root: Path, tid: str, job: str, nonce: str | None, *, say=print, ask=
     d = localrun.jobs_dir(root, tid) / job
     rec = localrun._read(d)  # noqa: SLF001
     line = str(taken.get("command") or "")
-    # the record lives in the workspace: what runs is the claim's command, and the record must still say the same
+    # the record lives in the workspace: what runs is the claim's command; the record must still say the same
     if rec.get("command") != line or rec.get("by") != taken["by"] or rec.get("state") != "waiting":
         raise Refused("This command changed since you clicked. Click Run here again.")
-    line = localrun.check_line(line)
+    line = check(line)
     cwd = str(Path(root).resolve())
     localrun._write(d, {**rec, "watcher": os.getpid()})  # noqa: SLF001  a closed window counts as ended
     if ask is None:
@@ -200,12 +213,14 @@ def window(root: Path, tid: str, job: str, nonce: str | None, *, say=print, ask=
 
 
 def _tell(root: Path, tid: str, rec: dict, text: str, word: str) -> None:
-    """The ticket's history line, and the helper hears how it ended (live: as a message; else on its next start)."""
+    """The ticket's history line; the helper hears how it ended (live: a message, else at its next start)."""
     from orch import runs_live, tickets
 
     cmd = rec["command"][:300]
     with contextlib.suppress(Exception):
-        tickets.note_history(root, tid, rec["by"], f"You ran from the chat: {cmd[:200]} · {word}", "dashboard")
+        tickets.note_history(
+            root, tid, rec["by"], f"You ran from the chat: {cmd[:200]} · {word}", "dashboard"
+        )
     tail = [x[:300] for x in text.rstrip("\n").split("\n")[-localrun.TAIL_LINES :]] if text.strip() else []
     body = "\n".join(tail) or "(no output)"
     body = re.sub(r"(?i)<(/?)command-output", r"<\1command output", body)  # the output cannot close the frame
