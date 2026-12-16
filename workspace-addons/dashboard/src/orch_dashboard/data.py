@@ -1909,7 +1909,9 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
                 "consent": _consent(r),
                 **_requires(r, manifests),
                 "detail": _addon_detail(root, r["name"]),
-                "removable": r["name"] not in _core_addons(),  # core says: part of orch, only turned off
+                **_tier(r),
+                # core says: part of orch, only turned off; so does the Built in tier of the marketplace index
+                "removable": r["name"] not in _core_addons() and r.get("tier") != "built-in",
                 # the add-on page of a live-session add-on carries the Typing switch
                 **(
                     {"page": {"live_session": True}}
@@ -1931,6 +1933,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
                 "about": _about(r),
                 "panel": _panel(r),
                 "recommended": r.get("recommended") is True,
+                **_tier(r),
                 "background": r.get("background") is True,
                 "consent": _consent(r),
                 **_requires(r, manifests),
@@ -1938,6 +1941,19 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
             for r in _addon_rows(rows)
             if r.get("installed") is False
         ],
+    }
+
+
+def _tier(r: dict) -> dict:
+    """Where an add-on comes from (ORCH-4319, orch's marketplace index): tier built-in | orch (None: from a folder),
+    the reason, and whether it is suggested. An older orch without the index gives none of them."""
+    tier = r.get("tier") if r.get("tier") in ("built-in", "orch") else None
+    dash = r.get("dashboard") if isinstance(r.get("dashboard"), dict) else {}
+    return {
+        "tier": tier,
+        "tier_why": str(r.get("tier_why") or "")[:160],
+        "suggested": r.get("suggested") is True,
+        "preview": dash.get("stage") == "preview",  # not finished yet: the list says Preview
     }
 
 
