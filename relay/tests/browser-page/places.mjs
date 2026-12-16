@@ -48,7 +48,7 @@ try {
   await wsCall(orch, 'PUT', '/v1/me/pins', { items: [{ kind: 'app', title: 'Review', url: 'https://apps.example.org/a/review' }, { kind: 'app', title: 'Merge queue and checks', url: 'https://apps.example.org/a/queue' }, { kind: 'app', title: 'Usage', url: 'https://apps.example.org/a/usage' }] });
   await wsCall(mgmt, 'PUT', '/v1/me/pins', { items: [{ kind: 'app', title: 'Servers', url: 'https://apps.example.org/a/servers' }] });
   const rights = Object.fromEntries([fern, orch, mgmt, demo, personal, site].map((w) => [w.id, 'owner']));
-  const anna = await makePerson('Severin', rights);
+  const anna = await makePerson('Sev Lind', rights); // a name of its own: run.sh's earlier parts added others
 
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await ctx.newPage();
