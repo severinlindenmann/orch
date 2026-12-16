@@ -16,8 +16,10 @@ the second open right after (warm), and every read or add-on file that answered 
   fastest run failed on +0.2..0.6 s pages while every page stayed far under the owner's limits.
 - A read that answers 400 or more fails the run in both modes: that is a broken page, not a slow one (the Files
   page answered 502 and showed nothing).
-A miss is measured once more and the better number of the two counts (as check_limits.py). Writes
-<base>/out/page-times.json and adds the table to the GitHub job summary.
+Every page is read SAMPLES times (each a new browser and sign-in link, the dashboard started once) and the middle
+time counts (check_limits.middle, as the limits job does); a miss gets MORE_ON_MISS more reads and the middle of all
+of them counts (ORCH-4168). Writes <base>/out/page-times.json (and pages-<n>.json per read) and adds the table to
+the GitHub job summary.
 """
 
 from __future__ import annotations
@@ -45,6 +47,12 @@ PAGE_ADDONS = (
 # ORCH-3933: below this a page's difference against develop is runner noise (develop's own runs differ by up to 0.75 s
 # on one page). A real regression of a page is larger; the owner's limits (3 s cold, 1 s warm) still decide nightly.
 PAGE_FLOOR_SECONDS = 0.5
+# ORCH-4168: one read of a page is not a number on GitHub's runners. On unchanged develop Tickets list (warm) took
+# 0.33 to 1.30 s (median 0.73 s, 4 of 14 reads over the owner's 1 s), Factory (warm) 0.33 to 1.24 s. Nightly run
+# 49188760322 and queue group run 49368131663 failed on one or two high reads of one page and passed on a rerun.
+# The middle of three reads drops one high read; a miss gets two more and the middle of all five counts.
+SAMPLES = 3
+MORE_ON_MISS = 2
 
 
 def turn_on(ws: Path, orch: str, names: tuple[str, ...]) -> None:
@@ -74,8 +82,10 @@ def finished_ticket(ws: Path) -> str:
     return files[0].stem
 
 
-def measure(ws: Path, orch: str, out: Path) -> dict:
-    """One run of every page, cold and warm, on a new browser with a new sign-in link."""
+def measure(ws: Path, orch: str, out: Path, stop: bool = True) -> dict:
+    """One run of every page, cold and warm, on a new browser with a new sign-in link. stop=False leaves the
+    dashboard running for the next read: started again for each read, its First load took 1.2-2.0 s instead of
+    0.7-0.9 s (develop's perf runs 49698744857, 49698737548, 49688731870), the time of a restart, not of the page."""
     r = baseline.sh([orch, "start", "--print-launch-url", "--no-open", "--json"], ws, timeout=300)
     launch = next(x["url"] for x in json.loads(r.stdout)["launch"] if x.get("addon") == "dashboard")
     tid = finished_ticket(ws)
@@ -84,7 +94,8 @@ def measure(ws: Path, orch: str, out: Path) -> dict:
                      "--timeout-ms", "60000", "--addons", ",".join(PAGE_ADDONS), "--warm", "--out", str(out)],
                     ws, timeout=1800)  # fmt: skip
     finally:
-        baseline.sh([orch, "stop"], ws, check=False, timeout=120)
+        if stop:
+            baseline.sh([orch, "stop"], ws, check=False, timeout=120)
     return json.loads(out.read_text())
 
 
@@ -138,18 +149,13 @@ def main(argv: list[str] | None = None) -> int:
     develop = check_limits._develop(a.against, a.also) if a.against else None
     try:
         turn_on(ws, orch, ("dashboard", *PAGE_ADDONS))
-        dash = measure(ws, orch, out / "pages-1.json")
-        missed = check(lim, dash)[1] if a.against is None else _against(dash, develop)
-        if missed:
-            print(f"{len(missed)} missed: measuring once more, the better number counts.", flush=True)
-            again = measure(ws, orch, out / "pages-2.json")
-            _, dash = check_limits.better({}, dash, {}, again)
-            # a read that failed in either run stays failed: a broken page is not noise
-            seen = {r["page"]: r for r in again.get("rows", [])}
-            dash["rows"] = [
-                {**r, "failed": (r.get("failed") or []) + ((seen.get(r["page"]) or {}).get("failed") or [])}
-                for r in dash["rows"]
-            ]
+        try:
+            dash = sampled(
+                lambda n: measure(ws, orch, out / f"pages-{n}.json", stop=False),
+                (lambda d: check(lim, d)[1]) if a.against is None else (lambda d: _against(d, develop)),
+            )
+        finally:
+            baseline.sh([orch, "stop"], ws, check=False, timeout=120)  # once, after the last read
     finally:
         baseline.stand_in_end(stand_in)
     lines, over = check(lim, dash)
@@ -170,6 +176,32 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print("Every page is within its limit and every read answered.")
     return 0
+
+
+def sampled(take, missed) -> dict:
+    """The middle of SAMPLES reads per page (take(n) is read n); when `missed` finds a slow or broken page,
+    MORE_ON_MISS more reads and the middle of all of them. A read that failed in any run stays failed: a broken
+    page is not noise."""
+    runs = [take(n) for n in range(1, SAMPLES + 1)]
+    dash = _middle(runs)
+    miss = missed(dash)
+    if miss:
+        print(
+            f"{len(miss)} missed: reading every page {MORE_ON_MISS} more times, the middle of all counts.",
+            flush=True,
+        )
+        runs += [take(n) for n in range(SAMPLES + 1, SAMPLES + MORE_ON_MISS + 1)]
+        dash = _middle(runs)
+    return dash
+
+
+def _middle(runs: list[dict]) -> dict:
+    got = check_limits.middle(runs)
+    failed: dict[str, list] = {}
+    for run in runs:
+        for r in run.get("rows", []):
+            failed.setdefault(r["page"], []).extend(r.get("failed") or [])
+    return {**got, "rows": [{**r, "failed": failed.get(r["page"], [])} for r in got.get("rows", [])]}
 
 
 def _against(dash: dict, develop: dict | None) -> list[str]:
