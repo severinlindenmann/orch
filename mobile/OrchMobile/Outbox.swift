@@ -145,14 +145,19 @@ struct OutboxItem: Codable, Sendable, Equatable, Identifiable {
     /// 408 / 429 / 503: the relay is busy. The item stays queued and is not tried again before this time (ISO).
     var retryAfter: String? = nil
     var throttleCount: Int? = nil
-    /// An extra voice take of a new topic whose workspace has not acked the first message yet: client_id of that first message.
-    /// Kept (not sent) until `resolveJoins` finds its ticket, then sent as a plain topic message.
+    /// An extra take of a new topic whose workspace has not acked the first message yet: client_id of that first message.
+    /// ORCH-3546: it waits only until the relay stored that first message (`joinMessageId`), then goes with `join` and
+    /// `reply_to` = that id, in the first message's lane; when the ticket is known first (`resolveJoins`) it goes to the ticket.
     var joinAfter: String? = nil
+    /// The relay id of the first message of `joinAfter` once the relay stored it (ORCH-3546).
+    var joinMessageId: String? = nil
 
     var id: String { clientId }
     var isNewTopic: Bool { kind == .send && ticket == nil && !general && joinAfter == nil }
     /// A voice memo whose words are still being written down: shown, not sent yet (ORCH-3434).
     var isWritingDown: Bool { voice?.writing == true }
+    /// May leave now as far as its topic goes: not an extra take, or its first message is stored on the relay (ORCH-3546).
+    var joinReady: Bool { joinAfter == nil || joinMessageId != nil }
     var isWaiting: Bool { sentMessageId == nil && failure == nil }
     /// A review verdict can still be changed while it only lives on this phone (M4): not stored by the relay yet, and no
     /// request that may have been stored is on its way or unanswered (ORCH-2126).
@@ -602,6 +607,8 @@ final class Outbox {
         var r = SendRequest(to: item.workspace, clientId: item.clientId, text: item.text, ticket: item.ticket,
                             general: item.general ? true : nil, replyTo: item.replyTo)
         r.humanReview = item.isNewTopic ? item.humanReview : nil
+        // ORCH-3546: an extra take whose first message the relay stored goes with it before the ack (join + reply_to)
+        if item.ticket == nil, !item.general, item.joinAfter != nil, let first = item.joinMessageId { r.join = true; r.replyTo = first }
         if let m = item.mentions, !m.isEmpty { r.team = TeamChoice(mentions: m) }
         if !item.files.isEmpty {
             r.attachments = try item.files.map { MessageAttachment(blobId: try blob($0), kind: $0.kind, name: $0.name, size: $0.size, mime: $0.mime, duration: $0.duration) }
@@ -625,6 +632,7 @@ final class Outbox {
         if item.kind == .answer { return "a|" + item.clientId }
         if let t = item.ticket { return "t|\(item.workspace)|\(t)" }
         if item.general { return "g|" + item.workspace }
+        if let first = item.joinAfter { return "n|" + first }   // an extra take goes right after its first message (ORCH-3546)
         return "n|" + item.clientId
     }
     /// Bytes this item still has to upload.
@@ -653,7 +661,7 @@ final class Outbox {
         var big: [Task<Void, Never>] = []                       // lanes uploading a big file beside the rest
         for id in items.filter(\.isWaiting).map(\.clientId) {
             guard !pass.stopped else { break }
-            guard let item = self.item(clientId: id), item.isWaiting, item.joinAfter == nil, !item.isWritingDown else { continue }
+            guard let item = self.item(clientId: id), item.isWaiting, item.joinReady, !item.isWritingDown else { continue }
             let lane = Self.lane(of: item)
             guard !busyLanes.contains(lane) else { wantedLanes.insert(lane); continue }
             // a lane with a big file anywhere in it runs beside the rest (its small items keep their place in it)
@@ -674,7 +682,7 @@ final class Outbox {
         defer { busyLanes.remove(lane); wantedLanes.remove(lane) }
         var tried: Set<String> = []
         while !pass.stopped || wantedLanes.remove(lane) != nil {
-            guard let item = items.first(where: { $0.isWaiting && !tried.contains($0.clientId) && $0.joinAfter == nil && !$0.isWritingDown && Self.lane(of: $0) == lane }) else { return }
+            guard let item = items.first(where: { $0.isWaiting && !tried.contains($0.clientId) && $0.joinReady && !$0.isWritingDown && Self.lane(of: $0) == lane }) else { return }
             let id = item.clientId
             tried.insert(id)
             if !item.isDue(now: now) { pass.stop(nil); return }      // backing off: the relay is busy, everything waits
@@ -707,16 +715,30 @@ final class Outbox {
         }
     }
 
-    /// Gives every waiting extra take its topic once `ticketFor(firstClientId)` knows it; returns true when something changed.
+    /// Gives every waiting extra take its topic once `ticketFor(firstClientId)` knows it, else the relay id of its first message
+    /// once `messageFor(firstClientId)` knows it (ORCH-3546: it may leave then); returns true when something changed.
     @discardableResult
-    func resolveJoins(ticketFor: (String) -> String?) -> Bool {
+    func resolveJoins(ticketFor: (String) -> String?, messageFor: (String) -> String? = { _ in nil }) -> Bool {
         var changed = false
         for i in items.indices {
-            guard let first = items[i].joinAfter, let t = ticketFor(first) else { continue }
-            items[i].ticket = t; items[i].joinAfter = nil; changed = true
+            guard let first = items[i].joinAfter else { continue }
+            if let t = ticketFor(first) {
+                items[i].ticket = t; items[i].joinAfter = nil; items[i].joinMessageId = nil; changed = true
+            } else if items[i].joinMessageId == nil, let m = item(clientId: first)?.sentMessageId ?? messageFor(first) {
+                items[i].joinMessageId = m; changed = true
+            }
         }
         if changed { save() }
         return changed
+    }
+
+    /// The relay stored the first message of a new topic: its waiting extra takes may leave now (ORCH-3546).
+    private func joinStored(firstClientId: String, messageId: String) {
+        var changed = false
+        for i in items.indices where items[i].joinAfter == firstClientId && items[i].ticket == nil && items[i].joinMessageId == nil {
+            items[i].joinMessageId = messageId; changed = true
+        }
+        if changed { save() }
     }
 
     /// The answer value inside a 409 "already answered" message ("This question was already answered: Blue." -> "Blue").
@@ -785,6 +807,7 @@ final class Outbox {
         req.envelope = try signature(for: req, item: fresh)
         let r = try await client.send(req)
         mark(item.clientId) { $0.sentMessageId = r.id; $0.retryAfter = nil; $0.throttleCount = nil }
+        joinStored(firstClientId: item.clientId, messageId: r.id)   // its extra takes may leave now (ORCH-3546)
         return .sent(clientId: item.clientId, messageId: r.id, duplicate: r.duplicate ?? false)
     }
 

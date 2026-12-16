@@ -349,6 +349,8 @@ struct TextBody: Codable, Sendable, Equatable {
     var move: ItemMove? = nil
     /// This phone asked for a ticket's full page (`body.load`, ORCH-3541, Load on open): never a bubble.
     var isLoad: Bool = false
+    /// This phone's extra take of the new topic its reply_to started (`body.join`, ORCH-3546): shown in that topic.
+    var join: Bool? = nil
     /// Workspace texts that only update a card and never show as a chat bubble.
     var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting || isLoad }
     /// Empty when the text only carries attachments, a voice memo, a location or feedback.
@@ -392,7 +394,7 @@ struct TextBody: Codable, Sendable, Equatable {
     }
     private enum CodingKeys: String, CodingKey {
         case text, update, clientId, general, speak, attachments, voice, location, feedback, ticketView, proposalResult, reviewResult, takenBack, toolAlert
-        case sorted, move, load
+        case sorted, move, load, join
         case group, groupEvent, by, via, phone, day, origin, echoOf, toPerson, task, sharedFiles
     }
     init(from d: Decoder) throws {
@@ -410,6 +412,7 @@ struct TextBody: Codable, Sendable, Equatable {
         sorted = try? c.decodeIfPresent(SortedLine.self, forKey: .sorted)
         move = try? c.decodeIfPresent(ItemMove.self, forKey: .move)
         isLoad = c.contains(.load)
+        join = try? c.decodeIfPresent(Bool.self, forKey: .join)
         text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
         update = try? c.decodeIfPresent(TextUpdate.self, forKey: .update)
         clientId = try? c.decodeIfPresent(String.self, forKey: .clientId)
@@ -440,6 +443,7 @@ struct TextBody: Codable, Sendable, Equatable {
         try c.encodeIfPresent(toolAlert, forKey: .toolAlert)
         try c.encodeIfPresent(sorted, forKey: .sorted); try c.encodeIfPresent(move, forKey: .move)
         if isLoad { try c.encode(true, forKey: .load) }
+        try c.encodeIfPresent(join, forKey: .join)
         if !text.isEmpty { try c.encode(text, forKey: .text) }
         try c.encodeIfPresent(update, forKey: .update); try c.encodeIfPresent(clientId, forKey: .clientId)
         try c.encodeIfPresent(general, forKey: .general); try c.encodeIfPresent(speak, forKey: .speak)
@@ -1143,8 +1147,10 @@ struct SendRequest: Codable, Sendable, Equatable {
     var move: ItemMove? = nil
     /// Load on open (ORCH-3541): the person opened this ticket; the workspace sends its full page. Only with a ticket.
     var load: Bool? = nil
+    /// An extra take of the new topic `replyTo` started, sent before its ack (ORCH-3546). Only with replyTo, no ticket, no general.
+    var join: Bool? = nil
 
-    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove, badLoad }
+    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove, badLoad, badJoin }
     static let maxBlobBytes = 25 * 1024 * 1024
     static func isClientId(_ s: String) -> Bool { s.range(of: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", options: .regularExpression) != nil }
 
@@ -1157,6 +1163,10 @@ struct SendRequest: Codable, Sendable, Equatable {
                   feedback == nil, team == nil, humanReview == nil, SortedRules.isMoveTarget(m.to),
                   m.item.range(of: "^m_[a-z0-9]{1,32}$", options: .regularExpression) != nil else { throw Problem.badMove }
             return
+        }
+        if let j = join {
+            guard j, ticket == nil, general != true, let r = replyTo, r.range(of: "^m_[a-z0-9]{1,32}$", options: .regularExpression) != nil,
+                  move == nil, load == nil, feedback == nil, team == nil, humanReview == nil else { throw Problem.badJoin }
         }
         if let l = load {
             guard l, let t = ticket, t.range(of: "^t_[a-z0-9]{6,16}$", options: .regularExpression) != nil, general != true,

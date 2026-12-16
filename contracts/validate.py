@@ -3474,7 +3474,7 @@ def build_phone_text(phone, req):
     body = {"client_id": req["client_id"]} if "client_id" in req else {}
     if req.get("general") is True:
         body["general"] = True
-    for k in ("text", "attachments", "voice", "location", "feedback", "load"):
+    for k in ("text", "attachments", "voice", "location", "feedback", "load", "join"):
         if k in req:
             body[k] = req[k]
     m["body"] = body
