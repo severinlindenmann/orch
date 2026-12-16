@@ -16,7 +16,6 @@ final class TouchRulesTests: XCTestCase {
         XCTAssertTrue(ScrubRules.scrubs(CGSize(width: -12, height: 4)))
         XCTAssertFalse(ScrubRules.scrubs(CGSize(width: 2, height: 12)), "a vertical swipe scrolls the chat")
         XCTAssertFalse(ScrubRules.scrubs(CGSize(width: 8, height: -8)), "a diagonal swipe belongs to the scroll")
-        XCTAssertGreaterThan(ScrubRules.start, 0, "a still finger is a tap, not a scrub")
         XCTAssertEqual(ScrubRules.fraction(x: 50, width: 200), 0.25)
         XCTAssertEqual(ScrubRules.fraction(x: -10, width: 200), 0)
         XCTAssertEqual(ScrubRules.fraction(x: 260, width: 200), 1)

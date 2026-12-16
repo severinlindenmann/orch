@@ -19,7 +19,17 @@ private struct EdgeSwipeBack: UIViewControllerRepresentable {
         override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); attach() }
         override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); attach() }
         override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); attach() }
-        private func attach() { if let nav = navigationController { EdgeSwipeBackDelegate.attach(to: nav) } }
+        private func attach() { if let nav = navigationController ?? Self.nav(above: view) { EdgeSwipeBackDelegate.attach(to: nav) } }
+        /// SwiftUI does not always make this probe a child controller: then the responder chain still leads from its
+        /// view up to the navigation controller the screen sits in.
+        private static func nav(above view: UIView) -> UINavigationController? {
+            var next: UIResponder? = view.next
+            while let responder = next {
+                if let nav = responder as? UINavigationController { return nav }
+                next = responder.next
+            }
+            return nil
+        }
     }
 }
 
@@ -38,6 +48,13 @@ private struct EdgeSwipeBack: UIViewControllerRepresentable {
         // The recognizer holds its delegate weakly: the navigation controller keeps ours alive as long as it lives.
         objc_setAssociatedObject(nav, &key, delegate, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         pop.delegate = delegate
+    }
+
+    /// As UIKit's own delegate does: a scroll view in the screen waits until the edge swipe has said no (at once, when the
+    /// finger did not start at the edge), so the chat's scroll does not take a swipe that starts at the edge.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        otherGestureRecognizer.view is UIScrollView
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

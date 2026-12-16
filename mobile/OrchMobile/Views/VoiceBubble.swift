@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import AVFoundation
 import MediaPlayer
 import Observation
@@ -38,8 +39,6 @@ struct Waveform: View {
 /// ORCH-4236: a waveform inside the chat scrolls like the rest of the chat. It scrubs only once a drag clearly goes
 /// sideways; a swipe up or down that starts on it scrolls the chat and leaves the position alone. A tap still jumps there.
 enum ScrubRules {
-    /// How far the finger moves before the drag counts (a still finger is a tap).
-    static let start: CGFloat = 8
     /// Decided once, on the drag's first move: sideways scrubs, anything steeper belongs to the scroll.
     static func scrubs(_ translation: CGSize) -> Bool { abs(translation.width) > abs(translation.height) * 1.2 }
     /// Where on the memo a finger at `x` points, 0...1.
@@ -49,18 +48,44 @@ enum ScrubRules {
 private struct WaveformScrub: ViewModifier {
     let width: CGFloat
     let seek: (Double) -> Void
-    /// The drag's direction, decided on its first move; reset by SwiftUI when the drag ends or the scroll takes it.
-    @GestureState private var decided: Bool? = nil
 
     func body(content: Content) -> some View {
         content.contentShape(Rectangle())
             .onTapGesture(coordinateSpace: .local) { point in seek(ScrubRules.fraction(x: point.x, width: width)) }
-            // Simultaneous, never exclusive: the chat's scroll keeps every touch that starts here (SwipeToHide does the same).
-            .simultaneousGesture(DragGesture(minimumDistance: ScrubRules.start, coordinateSpace: .local)
-                .updating($decided) { value, state, _ in if state == nil { state = ScrubRules.scrubs(value.translation) } }
-                .onChanged { value in
-                    if decided ?? ScrubRules.scrubs(value.translation) { seek(ScrubRules.fraction(x: value.location.x, width: width)) }
-                })
+            // A UIKit pan, not a SwiftUI DragGesture: since iOS 18 any DragGesture inside a ScrollView (simultaneous too)
+            // keeps the scroll from starting. This pan refuses to start on a vertical move, so the scroll gets it.
+            .gesture(SidewaysPan(width: width, seek: seek))
+    }
+}
+
+/// The pan behind `waveformScrub`: begins only when the finger's first move goes sideways (`ScrubRules.scrubs`).
+private struct SidewaysPan: UIGestureRecognizerRepresentable {
+    let width: CGFloat
+    let seek: (Double) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        guard recognizer.state == .began || recognizer.state == .changed else { return }
+        seek(ScrubRules.fraction(x: context.converter.localLocation.x, width: width))
+    }
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+            let moved = pan.translation(in: pan.view)
+            return ScrubRules.scrubs(CGSize(width: moved.x, height: moved.y))
+        }
+        /// The chat's scroll waits until this pan has said no (it says so on the first move), so a sideways scrub is
+        /// never taken by the scroll and a vertical swipe still scrolls at once.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            otherGestureRecognizer.view is UIScrollView
+        }
     }
 }
 
