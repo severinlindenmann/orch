@@ -484,7 +484,8 @@ function chatSorted(m, readOnly) {
 // the item's sorted line wherever it is shown: today's Chat or an earlier day opened above it
 function chatSortedOf(id) {
   const days = [...(typeof chatArchive !== 'undefined' ? chatArchive.values() : [])].flatMap(d => chatObjects(d?.data?.messages));
-  return [...chatObjects(state?.chat?.messages), ...days].find(x => x.sorted?.id === id)?.sorted || null;
+  const dms = [...(typeof chatDm !== 'undefined' ? chatDm.threads.values() : [])].flatMap(t => chatObjects(t?.messages));  // ORCH-3471
+  return [...chatObjects(state?.chat?.messages), ...days, ...dms].find(x => x.sorted?.id === id)?.sorted || null;
 }
 function chatNeedsYou(messages) { return chatObjects(messages).filter(m => m.sorted?.unsure).length; }
 // to: a ticket id, 'chat' or 'new'; label: the words for the toast; Undo moves it back to where it was before.
@@ -501,6 +502,7 @@ async function chatMove(id, to, label) {
   window.orch.toast(said, 'ok', back !== to ? () => chatMove(id, back, backLabel) : undefined);
   // an earlier day is read once: read the day of this item again so its line follows
   for (const [day, d] of [...chatArchive]) if (chatObjects(d?.data?.messages).some(x => x.sorted?.id === id)) { chatArchive.delete(day); chatLoad(day); }
+  if (chatDmId(chatUi.open)) chatDmLoad(true);  // a workspace thread: read it again so the line follows (ORCH-3471)
   render();
 }
 function chatMovePick(id) {
@@ -1211,7 +1213,9 @@ function chatDmLine(m, prev, c, title, last, byId) {
     : who.mine && status && !m.task && (warn || last || !['Sent', 'Delivered'].includes(status.label)) ? h('p', {className:'msg-state chat-delivery' + (warn ? ' saved' : '')}, clean(status.label),
       status.label === 'Answered' ? fragment(' · ', chatDmAnswerLink(chatUi.open, m)) : null)
     : typed && last ? h('p', {className:'msg-state chat-delivery'}, 'Delivered') : null;
-  const note = !who.mine && m.note && (last || !/^Picked up/.test(m.note)) ? chatText('p', 'msg-state', m.note) : null;
+  // ORCH-3471: a text from the other workspace that orch sorted shows the Sorted for you line with Move in place of 'Picked up'
+  const sorted = !who.mine && m.sorted ? chatSorted(m, snapshot) : null;
+  const note = !who.mine && !sorted && m.note && (last || !/^Picked up/.test(m.note)) ? chatText('p', 'msg-state', m.note) : null;
   const task = m.task ? h('div', {className:'banner', 'data-key':key + '-task'}, h('div', {className:'grow'}, h('div', {className:'stack-sm'},
       chatText('span', 'eyebrow', who.mine ? 'Task you handed over' + (m.task.from ? ' · from ticket ' + clean(m.task.from) : '') : 'Task from ' + clean(title)),
       chatText('strong', '', m.task.title), m.task.note ? chatText('p', '', m.task.note) : null)),
@@ -1221,7 +1225,7 @@ function chatDmLine(m, prev, c, title, last, byId) {
     h('div', {className:'thread-line-body'}, grouped ? null : h('div', {className:'thread-line-head'}, who.name, chatText('span', 'meta', at ? time(at) : '')),
       typeof m.text === 'string' && m.text ? chatBody(m.text, {helper:who.helper, who:who.name, when:at ? time(at) : '', key, cut:m.cut, status:who.mine ? status : null, note:m.note, detail:m.detail}) : null,
       m.file ? chatText('span', 'chat-file-chip', clean(m.file.name) + (m.file.size ? ' · ' + clean(m.file.size) : '')) : null,
-      task, state, note, who.mine ? null : chatDmAnswers(chatUi.open, m, byId)));
+      task, state, note, sorted, who.mine ? null : chatDmAnswers(chatUi.open, m, byId)));
 }
 // One id map per render (a line looks up the message a reply answers); both our own id and the relay's id find it.
 let chatDmIndex = {list:null, map:null};

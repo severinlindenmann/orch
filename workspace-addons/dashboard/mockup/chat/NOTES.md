@@ -109,3 +109,6 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
   A click on a picture opens it large with Previous and Next over every picture of the chat; Chat info lists the
   same pictures (Media) and files (Files), and a file the helper names is called by its name. Master: `UI.msgMedia`
   (widgets.js/css, gallery "Chat media"). Before, a photo showed as a line with a file path.
+- `chat-workspace.html` (ORCH-3471, owner 16 Dec): a text from another workspace that orch sorted carries the same
+  Sorted for you line with Move as a phone text in `chat.html`, in place of "Picked up". The key in the "Where does
+  this go?" card buttons uses the kit's `.key` (never wraps at 390).
