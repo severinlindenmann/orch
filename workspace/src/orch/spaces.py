@@ -75,7 +75,7 @@ def files_dir(root: Path, sid: str, *, make: bool = False) -> Path:
     return cur
 
 
-FILE_RE = re.compile(r"^[^/\\\x00]{1,120}$")
+FILE_RE = re.compile(r'^[^/\\\x00-\x1f<>:"|?*]{1,120}$')  # no path, no drive, no name Windows refuses
 
 
 def file_ok(name) -> bool:
@@ -92,8 +92,9 @@ def _file(root: Path, sid: str, name) -> Path | None:
     """The stored file of a to-do, or None for a name that is not a plain file name or a link."""
     if not file_ok(name):
         return None
-    p = files_dir(root, sid) / name
-    return None if p.is_symlink() else p
+    d = files_dir(root, sid)
+    p = d / name
+    return None if p.parent != d or p.is_symlink() else p
 
 
 def _drop_file(root: Path, sid: str, name) -> None:

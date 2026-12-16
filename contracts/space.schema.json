@@ -32,7 +32,7 @@
           "done": { "type": "boolean" },
           "done_at": { "$ref": "#/$defs/time" },
           "created_at": { "$ref": "#/$defs/time" },
-          "files": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[^./\\\\\\u0000][^/\\\\\\u0000]*$" }, "description": "Plain names of files in .orch/spaces/<id>/files/ (never a path, never starting with a dot)." },
+          "files": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[^./\\\\\\u0000-\\u001f<>:\"|?*][^/\\\\\\u0000-\\u001f<>:\"|?*]*$" }, "description": "Plain names of files in .orch/spaces/<id>/files/ (never a path, never starting with a dot)." },
           "ticket": { "$ref": "#/$defs/tid", "description": "Optional. The ticket this to-do was made into (later steps)." }
         }
       }

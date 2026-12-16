@@ -412,6 +412,7 @@ def test_file_names_from_the_space_file_never_reach_outside(proj, run, space_ok)
     assert "damaged" in refused(run, "space", "remove", sp["id"], "d1")
     assert victim.read_text(encoding="utf-8") == "mine"
     assert spaces.problems(doc) and not spaces.file_ok("..") and not spaces.file_ok("a/b")
+    assert not spaces.file_ok("C:keep.txt") and not spaces.file_ok("a\\b") and spaces.file_ok("visa-2.txt")
 
 
 def test_a_linked_files_folder_is_refused(proj, run, tmp_path_factory):
