@@ -100,9 +100,8 @@ def sync(root: Path, now: datetime | None = None) -> list[str]:
         except Exception as exc:  # noqa: BLE001
             relay.log_send_failure(root, f"warning {r['id']} not sent", exc)
             continue
-        # Settings > Notifications (ORCH-4150): the row says which switch it falls under (`notify`, e.g. the
-        # budget add-on's "budget"); any warning waits in quiet hours. Not sent now = never sent on its own (the
-        # summary after quiet hours counts it).
+        # Settings > Notifications (ORCH-4150): the row says which switch it falls under (`notify`); any
+        # warning waits in quiet hours. Not sent now = never sent on its own (the summary counts it).
         kind = _kind(r)
         g = notify.may_send(root, kind, now)
         if g != notify.SEND:
