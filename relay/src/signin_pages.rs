@@ -47,6 +47,7 @@ pub fn router() -> Router<AppState> {
         .route("/signin/:flow", get(flow_page))
         .route("/signin/:flow/password", post(password_step))
         .route("/signin/:flow/code", post(code_step))
+        .route("/signin/:flow/continue", post(continue_step))
         .route("/signin/:flow/with/:provider", get(oidc_begin))
 }
 
@@ -342,6 +343,7 @@ fn code_page(
 async fn flow_page(
     State(app): State<AppState>,
     Path(flow): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
     h: HeaderMap,
 ) -> Response {
     let c = app.db.lock().unwrap();
@@ -351,7 +353,107 @@ async fn flow_page(
     if f.step == "code" && cookie_matches(&h, &flow_cookie(&f.id), f.browser_hash.as_deref()) {
         return code_page(&app, &c, &f, None, StatusCode::OK);
     }
+    if q.get("other").map(String::as_str) != Some("1") {
+        if let Some(person) = may_continue(&c, &f, &h) {
+            return continue_page(&app, &c, &f, &person);
+        }
+    }
     start_page(&app, &c, &f, "", None, StatusCode::OK)
+}
+
+// ---------- one-click continue (ORCH-4249) ----------
+
+/// The person who may continue this flow with one click: this browser holds a live web-app session of theirs with
+/// an authenticator code from the last 7 days (`webapp::continue_of`), the flow is a workspace's (not the web
+/// app's own), it has not passed the password step, it goes back exactly to the workspace's dashboard address
+/// (never 127.0.0.1: a code sent to "this computer" would land on whatever runs there), and the person has a right
+/// on that workspace.
+fn may_continue(c: &Connection, f: &Flow, h: &HeaderMap) -> Option<String> {
+    if f.workspace == crate::webapp::APP_FLOW || f.step == "code" {
+        return None;
+    }
+    let dash: Option<String> = c
+        .query_row(
+            "SELECT dashboard_url FROM workspaces WHERE id=?1",
+            [&f.workspace],
+            |r| r.get(0),
+        )
+        .ok()
+        .flatten();
+    let back = url::Url::parse(&f.return_to).ok()?;
+    if back.scheme() != "https" || Some(back.origin().ascii_serialization()) != dash {
+        return None;
+    }
+    let (person, _dev) = crate::webapp::continue_of(c, h).ok().flatten()?;
+    si::right_of(c, &person, &f.workspace).ok().flatten()?;
+    Some(person)
+}
+
+fn continue_page(app: &AppState, c: &Connection, f: &Flow, person: &str) -> Response {
+    let ws = store::ws_name(c, &f.workspace).unwrap_or_else(|| "your workspace".into());
+    let who: String = c
+        .query_row("SELECT name FROM people WHERE id=?1", [person], |r| {
+            r.get(0)
+        })
+        .unwrap_or_default();
+    let body = format!(
+        "<form class=\"door-card door-continue\" method=\"post\" action=\"/signin/{flow}/continue\">\
+         <p class=\"door-continue-ws\"><strong>{ws}</strong><span class=\"door-key\">{host}</span></p>\
+         <button class=\"btn primary lg\" type=\"submit\">Continue as {who}</button>\
+         <a class=\"btn ghost sm door-quiet\" href=\"/signin/{flow}?other=1\">Use another account</a></form>",
+        flow = esc(&f.id),
+        ws = esc(&ws),
+        host = esc(&host_of(&f.return_to)),
+        who = esc(&who),
+    );
+    secure(
+        html(
+            StatusCode::OK,
+            &format!("Sign in with {}", relay_name(app)),
+            &body,
+        ),
+        // the form's answer sends the browser on to the dashboard: CSP form-action must allow that address
+        origin_of(&f.return_to).as_deref(),
+        None,
+    )
+}
+
+/// `POST /signin/<flow>/continue`: the click on "Continue as <name>" (same origin only; everything checked again).
+async fn continue_step(
+    State(app): State<AppState>,
+    Path(flow): Path<String>,
+    h: HeaderMap,
+) -> Response {
+    if !same_origin(&app, &h) {
+        return refused_origin();
+    }
+    let c = app.db.lock().unwrap();
+    let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
+        return ended();
+    };
+    let Some(person) = may_continue(&c, &fl, &h) else {
+        return see_other(&format!("/signin/{}?other=1", fl.id), None, None);
+    };
+    let (pname, ws) = (
+        c.query_row("SELECT name FROM people WHERE id=?1", [&person], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap_or_default(),
+        store::ws_name(&c, &fl.workspace).unwrap_or_default(),
+    );
+    crate::webapp::history(
+        &c,
+        "signin_continue",
+        &pname,
+        &format!("{pname} continued to {ws} with one click"),
+    );
+    done(
+        &c,
+        &fl,
+        &person,
+        &["web".to_string(), "otp".to_string()],
+        &h,
+    )
 }
 
 async fn password_step(

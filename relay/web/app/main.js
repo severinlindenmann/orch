@@ -171,16 +171,18 @@
       } catch (_) { toast('This file could not be fetched. Open it on the computer.', true); }
       return;
     }
-    if (d.signout !== undefined) {
+    if (d.signout !== undefined || d.signoutAll !== undefined) {
       $$('details[open]').forEach((x) => { x.open = false; });
+      V.signoutAll = d.signoutAll !== undefined;
+      $('#signout-h').textContent = V.signoutAll ? 'Sign out on every browser?' : 'Sign out of this browser?';
       const waiting = P.out.length ? (P.out.length === 1 ? ' The text that waits for the connection is deleted too.' : ` The ${P.out.length} texts that wait for the connection are deleted too.`) : '';
-      $('[data-signout-text]').textContent = (SHARED ? 'Nothing stays on this computer.' : 'Nothing stays in this browser. You can sign in again with your relay account.') + waiting;
+      $('[data-signout-text]').textContent = (V.signoutAll ? 'Every browser where you use orch signs out, this one too. You can sign in again with your relay account.' : SHARED ? 'Nothing stays on this computer.' : 'Nothing stays in this browser. You can sign in again with your relay account.') + waiting;
       return $('#signout').showModal();
     }
     if (d.closeDialog !== undefined) return el.closest('dialog').close();
     if (d.signoutYes !== undefined) {
       $$('dialog[open]').forEach((x) => x.close());
-      try { await api('POST', DEV.web ? '/app/signout' : '/v1/phone/signout'); } catch (x) {
+      try { await api('POST', DEV.web ? (V.signoutAll ? '/app/signout-all' : '/app/signout') : '/v1/phone/signout'); } catch (x) {
         // 401 = the relay already cut it off. Anything else: the token still works, so stay and say it.
         if (!(x instanceof Cut)) { toast('Sign-out did not work. Check the connection and try again.', true); return; }
       }

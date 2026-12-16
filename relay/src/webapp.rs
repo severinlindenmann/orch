@@ -35,6 +35,11 @@ use std::net::SocketAddr;
 
 pub const SESSION_COOKIE: &str = "__Host-orch_app";
 pub const FLOW_COOKIE: &str = "__Host-orch_app_flow";
+/// One-click continue (ORCH-4249): a second cookie of a web session, readable only on the relay's sign-in pages
+/// (`Path=/signin`) and sent on a link from a dashboard (`SameSite=Lax`; the session cookie stays Strict). It
+/// works while its session lives and an authenticator code was typed in this browser in the last `CONTINUE_SECS`.
+pub const CONT_COOKIE: &str = "__Secure-orch_cont";
+pub const CONTINUE_SECS: i64 = 7 * 86400;
 /// `signin_flows.workspace` of a relay-own flow (the web app signs in to the relay, not to a workspace).
 pub const APP_FLOW: &str = "relay:app";
 /// A session lives at most this long, and ends after this long unused (then a fresh sign-in with the code).
@@ -87,6 +92,12 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS web_sessions_dev ON web_sessions(device);
         CREATE TABLE IF NOT EXISTS relay_history(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
             kind TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL);",
+    )?;
+    // ORCH-4249: the continue cookie's hash (only on a session that is not on a shared computer)
+    let _ = c.execute("ALTER TABLE web_sessions ADD COLUMN cont_hash TEXT", []);
+    c.execute(
+        "CREATE INDEX IF NOT EXISTS web_sessions_cont ON web_sessions(cont_hash)",
+        [],
     )?;
     // Old browser links: what the admin gave them stays as their grant; their reach is cut down from it.
     c.execute(
@@ -440,6 +451,66 @@ pub fn session_cookie(value: &str, shared: bool) -> String {
 
 pub fn clear_cookie(name: &str) -> String {
     format!("{name}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0")
+}
+
+/// The continue cookie (ORCH-4249), and the line that removes it.
+pub fn continue_cookie(value: &str) -> String {
+    format!("{CONT_COOKIE}={value}; Path=/signin; HttpOnly; Secure; SameSite=Lax; Max-Age={CONTINUE_SECS}")
+}
+pub fn clear_continue() -> String {
+    format!("{CONT_COOKIE}=; Path=/signin; HttpOnly; Secure; SameSite=Lax; Max-Age=0")
+}
+
+/// Who may continue with one click on this browser (ORCH-4249): `(person, device)` of the web session whose
+/// continue cookie this is, when that session is live, not on a shared computer, and an authenticator code was
+/// typed in it in the last `CONTINUE_SECS`. Reads only; the sign-in pages call it.
+pub fn continue_of(c: &Connection, h: &HeaderMap) -> rusqlite::Result<Option<(String, String)>> {
+    let Some(v) = cookie_named(h, CONT_COOKIE) else {
+        return Ok(None);
+    };
+    if v.is_empty() || v.len() > 100 {
+        return Ok(None);
+    }
+    type Row = (
+        String,
+        String,
+        i64,
+        bool,
+        i64,
+        i64,
+        Option<i64>,
+        Option<i64>,
+    );
+    let row: Option<Row> = c
+        .query_row(
+            "SELECT s.device, s.person, s.gen, s.shared=1, s.created_at, s.last_used, s.stepup_at, p.gen
+             FROM web_sessions s LEFT JOIN people p ON p.id=s.person WHERE s.cont_hash=?1",
+            [token_hash(&v)],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((dev, person, gen, shared, created, used, code_at, pgen)) = row else {
+        return Ok(None);
+    };
+    let t = now();
+    let live = !shared
+        && created + SESSION_MAX > t
+        && used + SESSION_IDLE > t
+        && pgen == Some(gen)
+        && store::phone_exists(c, &dev)
+        && code_at.is_some_and(|a| t - a <= CONTINUE_SECS);
+    Ok(live.then_some((person, dev)))
 }
 
 /// device, person, gen, shared, created_at, last_used, the person's gen now
@@ -831,6 +902,7 @@ pub fn router() -> Router<AppState> {
         .route("/app/key", post(register_key))
         .route("/app/stepup", post(step_up))
         .route("/app/signout", post(signout))
+        .route("/app/signout-all", post(signout_all))
         .route("/app/shared", post(set_shared))
 }
 
@@ -937,7 +1009,7 @@ async fn finish(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<R
     };
     let shared = v["shared"].as_bool().unwrap_or(false);
     let bind = cookie_named(&h, FLOW_COOKIE).map(|b| token_hash(&b));
-    let (person, pid, name, pname, sv) = {
+    let (person, pid, name, pname, sv, cont) = {
         let c = app.db.lock().unwrap();
         // spent on the first try, whatever goes wrong after
         let row: Option<(String, String, String, String, i64, String)> = c
@@ -994,9 +1066,11 @@ async fn finish(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<R
         params![pid, name, serde_json::to_string(&reach).unwrap(), token_hash(&rand_token("web_", 32)), t, person],
     )?;
         let sv = rand_token("", 32);
+        // ORCH-4249: one-click continue only after a typed code, never on a shared computer
+        let cont = (typed_code && !shared).then(|| rand_token("", 32));
         c.execute(
-        "INSERT INTO web_sessions(hash,device,person,gen,shared,created_at,last_used,stepup_at) VALUES(?1,?2,?3,?4,?5,?6,?6,?7)",
-        params![token_hash(&sv), pid, person, gen, shared as i64, t, typed_code.then_some(t)],
+        "INSERT INTO web_sessions(hash,device,person,gen,shared,created_at,last_used,stepup_at,cont_hash) VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8)",
+        params![token_hash(&sv), pid, person, gen, shared as i64, t, typed_code.then_some(t), cont.as_deref().map(token_hash)],
     )?;
         history(
             &c,
@@ -1008,13 +1082,15 @@ async fn finish(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<R
             store::bump_and_hint(&c, &app.key, &reach)?;
         }
         tx.commit()?;
-        (person, pid, name, pname, sv)
+        (person, pid, name, pname, sv, cont)
     };
     new_browser_note(&app, &person, &pid, &name).await;
+    let mut cookies = vec![session_cookie(&sv, shared), clear_cookie(FLOW_COOKIE)];
+    cookies.push(cont.as_deref().map_or_else(clear_continue, continue_cookie));
     Ok(json_with_cookies(
         StatusCode::OK,
         json!({"device": pid, "name": name, "person": pname}),
-        &[session_cookie(&sv, shared), clear_cookie(FLOW_COOKIE)],
+        &cookies,
     ))
 }
 
@@ -1142,7 +1218,7 @@ async fn register_key(State(app): State<AppState>, h: HeaderMap, body: Bytes) ->
 }
 
 /// POST /app/stepup `{code}`: a fresh authenticator (or recovery) code; good for `STEP_UP_SECS`.
-async fn step_up(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Json<Value>> {
+async fn step_up(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Response> {
     let v = parse_body(&body)?;
     let c = app.db.lock().unwrap();
     let (dev, person) = device_of(&c, &h)?;
@@ -1164,7 +1240,23 @@ async fn step_up(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<
         "UPDATE web_sessions SET stepup_at=?2 WHERE device=?1",
         params![dev, now()],
     )?;
-    Ok(Json(json!({"until": fmt_time(now() + STEP_UP_SECS)})))
+    // ORCH-4249: a fresh code starts the 7 days of one-click continue again (a new cookie; not on a shared computer)
+    let cont = (!shared_session(&c, &dev)).then(|| rand_token("", 32));
+    if let Some(v) = &cont {
+        c.execute(
+            "UPDATE web_sessions SET cont_hash=?2 WHERE device=?1 AND shared=0",
+            params![dev, token_hash(v)],
+        )?;
+    }
+    Ok(json_with_cookies(
+        StatusCode::OK,
+        json!({"until": fmt_time(now() + STEP_UP_SECS)}),
+        &cont
+            .as_deref()
+            .map(continue_cookie)
+            .into_iter()
+            .collect::<Vec<_>>(),
+    ))
 }
 
 /// POST /app/shared `{on}`: the person changes "This is a shared computer" in Settings (ORCH-4141). On: this
@@ -1209,6 +1301,11 @@ async fn set_shared(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> R
     // a shared computer keeps nothing, so it gets no notifications either (ORCH-4142)
     if on {
         c.execute("UPDATE phones SET web_push=NULL WHERE id=?1", [&dev])?;
+        // and no one-click continue (ORCH-4249)
+        c.execute(
+            "UPDATE web_sessions SET cont_hash=NULL WHERE device=?1",
+            [&dev],
+        )?;
     }
     let dname: String = c
         .query_row("SELECT name FROM phones WHERE id=?1", [&dev], |r| r.get(0))
@@ -1234,7 +1331,11 @@ async fn set_shared(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> R
     Ok(json_with_cookies(
         StatusCode::OK,
         json!({"shared": on}),
-        &[session_cookie(&value, on)],
+        &if on {
+            vec![session_cookie(&value, on), clear_continue()]
+        } else {
+            vec![session_cookie(&value, on)]
+        },
     ))
 }
 
@@ -1308,7 +1409,37 @@ async fn signout(State(app): State<AppState>, h: HeaderMap) -> Res<Response> {
     Ok(json_with_cookies(
         StatusCode::OK,
         json!({"signed_out": true}),
-        &[clear_cookie(SESSION_COOKIE)],
+        &[clear_cookie(SESSION_COOKIE), clear_continue()],
+    ))
+}
+
+/// POST /app/signout-all (ORCH-4249): "Sign out on every browser": every web-app browser of this person ends at
+/// once, this one too (and with them one-click continue). Phones and dashboards keep their own sign-ins.
+async fn signout_all(State(app): State<AppState>, h: HeaderMap) -> Res<Response> {
+    let c = app.db.lock().unwrap();
+    let (_, person) = device_of(&c, &h)?;
+    let devs: Vec<String> = c
+        .prepare("SELECT id FROM phones WHERE kind='web' AND person_id=?1")?
+        .query_map([&person], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for d in &devs {
+        end_device(&c, d, Some(&app.key))?;
+    }
+    let pname: String = c
+        .query_row("SELECT name FROM people WHERE id=?1", [&person], |r| {
+            r.get(0)
+        })
+        .unwrap_or_default();
+    history(
+        &c,
+        "web_signout",
+        &pname,
+        &format!("{pname} signed out on every browser ({})", devs.len()),
+    );
+    Ok(json_with_cookies(
+        StatusCode::OK,
+        json!({"signed_out": devs.len()}),
+        &[clear_cookie(SESSION_COOKIE), clear_continue()],
     ))
 }
 

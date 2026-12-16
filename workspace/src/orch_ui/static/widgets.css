@@ -3010,6 +3010,10 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .door-codes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0;padding:12px;list-style:none;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);font-family:var(--font-mono);text-align:center}
 .door-auth{display:grid;justify-items:center;gap:12px}
 .door-key{font-family:var(--font-mono);color:var(--text);letter-spacing:.08em;word-break:break-all}
+.door-continue-ws{display:grid;gap:var(--s1);margin:0;text-align:center}
+.door-continue-ws strong{font-size:var(--fs-title);line-height:1.25}
+.door-continue-ws .door-key{font-size:var(--fs-body);letter-spacing:0;color:var(--text-muted)}
+.door-continue .door-quiet{justify-self:center}
 .door-who{display:flex;align-items:center;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--border)}
 .door-center{text-align:center;justify-self:center;margin:0}
 .door-center-row{justify-content:center;gap:8px}
