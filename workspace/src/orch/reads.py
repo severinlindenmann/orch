@@ -144,6 +144,26 @@ def record_query(root: Path, argv: list[str]) -> dict:
     return cli_record.query(root, args, cached=True)
 
 
+def activity(root: Path, argv: list[str]) -> dict:
+    """`orch activity [--since T] [--ticket ID] --json` (ORCH-4231): the same answer, in this process (the
+    dashboard's /api/activity asks every 2 s while a page follows). Anything else is NotHere."""
+    from orch import feed
+
+    opts: dict[str, str] = {}
+    rest = list(argv)
+    while rest:
+        flag = rest.pop(0)
+        if flag not in ("--since", "--ticket") or not rest or flag in opts:
+            raise NotHere(" ".join(["activity", *argv]))
+        opts[flag] = rest.pop(0)
+    try:
+        since = feed.parse_time(opts.get("--since"))
+        ticket = tickets.resolve(root, opts["--ticket"]) if "--ticket" in opts else None
+        return feed.read(root, since, ticket=ticket)
+    except feed.FeedError as e:
+        raise Refused(str(e)) from None
+
+
 def _plain(root: Path, data):
     """As the command prints it with --json: tickets shown as provable here, then through JSON (a copy that
     shares nothing with the core's own objects)."""
@@ -203,6 +223,8 @@ def _answer(root: Path, argv: list[str]):
         return {"screens": runwatch.tails(root, a[2:-2], int(a[-1]))}
     if a[:2] == ["record", "query"]:
         return record_query(root, a)
+    if a[:1] == ["activity"] and "--follow" not in a:
+        return activity(root, a[1:])
     if a == ["needs"]:
         from orch import needs
 

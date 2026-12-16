@@ -1605,6 +1605,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(200, json.dumps(body).encode(), "application/json", hdr)
         if path == "/api/events":
             return self._events()
+        if path == "/api/activity":  # the workspace's activity since a time, and live (ORCH-4231)
+            return self._activity(query)
         if path == "/api/ref-file":
             q = parse_qs(query)
             if "evidence" in q:  # the current file behind a task's evidence copy (ORCH-1874)
@@ -2050,6 +2052,75 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             pass
         finally:
             revisions.leave()
+
+    def _activity_viewer(self) -> tuple[bool, str | None]:
+        """(the owner reads, the sign-in person id or None) for /api/activity: the sign-in link's session and its
+        frames are the owner; any other sign-in is the owner only when the sign-in record says so
+        (tokenlogin.is_owner, never from the request)."""
+        frame = getattr(self, "_frame", None)
+        tok = (
+            getattr(self, "_frame_tok", None)
+            if frame is not None
+            else tokenlogin.current(self, need_page=True)
+        )
+        if frame is not None and not getattr(self, "_frame_owner", None):
+            return True, None  # a frame pass of the sign-in link's own session (as _vouch_person)
+        if frame is None and self._launch_session():
+            return True, None
+        person = tok.get("person") if isinstance(tok, dict) and tok.get("door") == "password" else None
+        return tokenlogin.is_owner(self, tok), person if isinstance(person, str) else None
+
+    def _activity(self, query: str):
+        """GET /api/activity?since=&ticket=[&follow=1]: orch.feed/1 as JSON, or with follow=1 as server-sent
+        events (activity.stream). A page that comes back sends Last-Event-ID (the last line's time)."""
+        from . import activity
+
+        try:
+            since, ticket, follow = activity.params(parse_qs(query))
+            if follow and self.headers.get("Last-Event-ID"):
+                since, _, _ = activity.params({"since": [self.headers.get("Last-Event-ID")]})
+        except activity.Bad as e:
+            return self._send(400, str(e).encode(), "text/plain; charset=utf-8")
+        owner, person = self._activity_viewer()
+
+        def view(answer: dict) -> dict:
+            return activity.for_viewer(answer, owner, person)
+
+        if not follow:
+            answer = activity.read(self.orch_bin, self.root, since, ticket)
+            if answer is None:
+                return self._send(503, b"The activity cannot be read just now.", "text/plain; charset=utf-8")
+            body = json.dumps(view(answer), ensure_ascii=False).encode()
+            return self._send(200, body, "application/json", {"Cache-Control": "no-store"})
+        if not activity.join():
+            return self._send(503, b"Too many open pages.", "text/plain")
+
+        def write(b: bytes) -> None:
+            self.wfile.write(b)
+            self.wfile.flush()
+
+        def gone() -> bool:  # the page closed, or its sign-in ended
+            return _client_gone(getattr(self, "connection", None)) or not (self._frame or self._signed_in())
+
+        sock = getattr(self, "connection", None)
+        if (
+            sock is not None
+        ):  # a page that stops reading: a write gives up, the stream ends, its place is free
+            sock.settimeout(30)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            if getattr(self, "_frame_cors", False):
+                self.send_header("Access-Control-Allow-Origin", "null")
+                self.send_header("Vary", "Origin")
+            self.end_headers()
+            activity.stream(self.orch_bin, self.root, since, ticket, view, write, gone)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            activity.leave()
 
     def _refuse(self):
         self._send(405, b"read only", "text/plain")
