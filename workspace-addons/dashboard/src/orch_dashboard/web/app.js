@@ -462,6 +462,12 @@ function sync(target, source) {
     if (target.type === 'checkbox') target.checked = source.checked;
     else if (target.value !== source.value) target.value = source.value;
   }
+  // ORCH-4150: a Settings list shows the value in force after a redraw (a value is a property, not an
+  // attribute), unless the person is in that list right now
+  if (target.matches('[data-setting-num],[data-setting-pick],[data-quiet]') && target !== document.activeElement && target.value !== source.value) {
+    target.value = source.value;
+    window.UI?.select?.sync?.();  // the kit's label (kit/select.js) follows a change event, not a value set here
+  }
 }
 // ORCH-2557: a node moved in the document loses what lives on it: the field with the keyboard is left (a task's edit
 // field saves half-typed on that blur and closes) and an open menu in the top layer closes. A redraw never moves a

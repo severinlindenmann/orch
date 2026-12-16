@@ -2804,10 +2804,10 @@ def _questions_to_phone(root, tid: str, q: dict) -> bool:
     try:
         if notify.questions_allowed(root):
             return True
-        if onesend.relay_ready(root):
-            notify.hold_question(root, tid, q["id"])
     except (Refused, OSError, ValueError):
         return True  # a broken setting never keeps a question from the phone
+    if onesend.relay_ready(root):
+        notify.hold_question(root, tid, q["id"])  # a failure here is said; the question is still saved
     return False
 
 

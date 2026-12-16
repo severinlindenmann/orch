@@ -874,7 +874,8 @@ SETTING_CHOICES = {
     },
 }
 _MACHINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}")  # as orch.config._PROTECTED_RE, any case
-_QUIET = re.compile(r"([01]\d|2[0-3]):00-([01]\d|2[0-3]):00")  # Notifications > Quiet hours: whole hours here
+# Notifications > Quiet hours, as orch.config._QUIET: the page offers whole hours plus a time set at the terminal
+_QUIET = re.compile(r"((?:[01]\d|2[0-3]):[0-5]\d)-((?:[01]\d|2[0-3]):[0-5]\d)")
 
 
 def _setting_set(a):

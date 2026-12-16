@@ -143,3 +143,56 @@ def test_orch_ask_keeps_a_question_off_the_phone_in_quiet_hours(proj, run, monke
     assert code == 0, err
     assert sent == []
     assert notify._held(proj)["questions"] == [[tid, "q1"]]
+
+
+def test_a_held_question_whose_send_fails_stays_for_the_next_pass(proj, monkeypatch):
+    from orch import addons, phone_view, relay, tickets
+
+    (proj / ".orch" / "secrets").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(addons, "active", lambda root: {"relay": {}})
+    monkeypatch.setattr(phone_view, "_paired", lambda root: ["ph_x"])
+    monkeypatch.setattr(relay, "log_send_failure", lambda *a: None)
+    monkeypatch.setattr(
+        tickets, "load", lambda root, tid: {"id": tid, "questions": [{"id": "q1", "answer": None}]}
+    )
+    tries = []
+
+    def send(root, t, q, *a, **k):
+        tries.append(q["id"])
+        if len(tries) == 1:
+            raise OSError("the relay is not reachable")
+        return {"sent": True}
+
+    monkeypatch.setattr(relay, "send_question", send)
+    notify.hold_question(proj, "t_1", "q1")
+    notify.sync(proj)
+    assert notify._held(proj)["questions"] == [["t_1", "q1"]]  # kept
+    notify.sync(proj)
+    assert tries == ["q1", "q1"] and not os.path.exists(notify._path(proj))
+
+
+def test_the_summary_keeps_what_was_held_while_it_was_sent(proj, monkeypatch):
+    from orch import addons, phone_view, relay
+
+    (proj / ".orch" / "secrets").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(addons, "active", lambda root: {"relay": {}})
+    monkeypatch.setattr(phone_view, "_paired", lambda root: ["ph_x"])
+    monkeypatch.setattr(relay, "scan_outgoing", lambda root, body: None)
+    sent = []
+
+    def message(root, to, kind, body, **kw):
+        sent.append((kw["mid"], body["text"]))
+        notify.hold(proj, "budget")  # arrives while the summary goes out
+        return {"sent": True}
+
+    monkeypatch.setattr(relay, "_message", message)
+    notify.hold(proj, "logins")
+    notify.hold(proj, "logins")
+    assert notify.sync(proj)
+    assert sent[0][1] == "While it was quiet: 2 login warnings. Open orch to see them."
+    assert notify._held(proj)["kinds"] == {"budget": 1}  # the late one waits for the next summary
+    notify.sync(proj)
+    assert (
+        sent[1][1] == "While it was quiet: 1 budget warning. Open orch to see them."
+        and sent[1][0] != sent[0][0]
+    )

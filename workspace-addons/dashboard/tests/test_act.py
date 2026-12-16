@@ -2797,11 +2797,31 @@ def test_a_long_paste_goes_as_a_markdown_file_with_the_message():
 
 def test_quiet_hours_op_takes_whole_hours_or_off():
     """ORCH-4150: Notifications > Quiet hours: "HH:00-HH:00" (a span past midnight is fine) or "off"."""
-    for v in ("22:00-07:00", "12:00-13:00", "off"):
+    for v in ("22:00-07:00", "12:00-13:00", "22:30-07:00", "off"):
         argv = actions.build_argv("setting.set", {"key": "notify.quiet", "value": v})
         assert argv[:3] == ["config", "set", "notify.quiet"] and argv[-2:] == ["--", v]
-    for bad in ("22:00-22:00", "22:30-07:00", "24:00-07:00", "", None, 5, "22:00"):
+    for bad in ("22:00-22:00", "22:60-07:00", "24:00-07:00", "", None, 5, "22:00"):
         with pytest.raises(actions.BadRequest):
             actions.build_argv("setting.set", {"key": "notify.quiet", "value": bad})
     with pytest.raises(actions.BadRequest):
         actions.build_argv("setting.set", {"key": "notify.budget", "value": "soon"})
+
+
+def test_quiet_hours_page_reads_terminal_times_and_offers_them():
+    """ORCH-4150: a quiet-hours time set at the terminal off the hour (22:30) shows in the lists, so changing the
+    other end sends a value setting.set takes."""
+    from pathlib import Path
+
+    web = Path(actions.__file__).parent / "web" / "pages" / "settings-limits.js"
+    code = (
+        "const vm=require('vm'),fs=require('fs');const c={module:{exports:{}},array:v=>Array.isArray(v)?v:[]};"
+        "vm.createContext(c);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),c);const e=c.module.exports;"
+        "console.log(JSON.stringify([e.slQuiet('22:30-07:00'),e.slQuiet('off'),e.slQuiet('25:00-07:00'),"
+        "e.slHourList('22:30','07:00').length,e.slHourList('22:30').includes('22:30')]));"
+    )
+    out = json.loads(
+        subprocess.run(["node", "-e", code, str(web)], capture_output=True, text=True, check=True).stdout
+    )
+    assert out == [["22:30", "07:00"], None, None, 25, True]
+    argv = actions.build_argv("setting.set", {"key": "notify.quiet", "value": "22:30-06:00"})
+    assert argv[-1] == "22:30-06:00"

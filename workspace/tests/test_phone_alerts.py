@@ -201,3 +201,29 @@ def test_notifications_logins_switch_and_quiet_hours_keep_only_today(tmp_path, m
     monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: True)
     assert notify.gate(tmp_path, "logins", now, urgent=True) == notify.SEND
     assert notify.gate(tmp_path, "logins", now) == notify.HOLD
+
+
+def test_a_held_login_goes_out_once_it_runs_out_today(tmp_path, wired, monkeypatch):
+    """ORCH-4150: in quiet hours a login that does not run out today is counted for the summary; when it does
+    run out today (still quiet) it goes out on its own."""
+    from orch import notify
+
+    _seed(wired, VECTORS["workspace"][0])
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: True)
+    monkeypatch.setattr(phone_alerts, "_today", lambda ends_at, now, tz: False)
+    assert phone_alerts.sync(tmp_path, now=NOW, tz=UTC) == []
+    assert phone_alerts.sync(tmp_path, now=NOW, tz=UTC) == []  # counted once
+    assert notify._held(tmp_path)["kinds"] == {"logins": 1} and wired["sent"] == []
+    monkeypatch.setattr(phone_alerts, "_today", lambda ends_at, now, tz: True)
+    assert len(phone_alerts.sync(tmp_path, now=NOW, tz=UTC)) == 1
+
+
+def test_a_login_kept_off_by_its_switch_goes_out_when_it_is_on_again(tmp_path, wired):
+    from orch import config, notify
+
+    _seed(wired, VECTORS["workspace"][0])
+    config.set_notify(tmp_path, "logins", False)
+    assert phone_alerts.sync(tmp_path, now=NOW, tz=UTC) == [] and wired["sent"] == []
+    assert notify._held(tmp_path)["kinds"] == {}  # off is not held: no summary
+    config.set_notify(tmp_path, "logins", True)
+    assert len(phone_alerts.sync(tmp_path, now=NOW, tz=UTC)) == 1

@@ -79,6 +79,10 @@ def sync(root: Path, now: datetime | None = None) -> list[str]:
         sent.pop(k)
     if gone:
         net.write_json(path, sent, private=True)
+    # ORCH-4150: a row kept off while its switch was off goes out once the switch is on again (still live)
+    for k in [k for k, v in sent.items() if isinstance(v, dict) and v.get("held") == notify.SKIP]:
+        if notify.gate(root, "budget" if k.split(":", 1)[0] == "usage" else "other", now) == notify.SEND:
+            sent.pop(k)
     ids = []
     for r in [r for r in found if r["id"] not in sent][:PER_PASS]:
         body = {"text": text(r)}

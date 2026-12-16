@@ -183,6 +183,16 @@ def sync(root: Path, now: datetime | None = None, tz: tzinfo | None = None) -> l
     path = _state_path(root)
     sent = net.read_json(path, {})
     sent = sent if isinstance(sent, dict) else {}
+    # ORCH-4150: a warning kept back is sent on its own once it may go: a skipped one when the switch is on
+    # again, a held one when the login now stopped or runs out today (the summary counted it too)
+    for n, r in list(sent.items()):
+        if not isinstance(r, dict) or not r.get("held"):
+            continue
+        urgent = r.get("state") == "renew" or _today(r.get("ends_at"), now, tz)
+        if notify.gate(root, "logins", now, urgent=urgent) == notify.SEND and (
+            r["held"] == notify.SKIP or urgent
+        ):
+            sent.pop(n)
     ids = []
     for body in due(known(root, doc["items"]), sent, tz):
         a = body["tool_alert"]
@@ -202,6 +212,7 @@ def sync(root: Path, now: datetime | None = None, tz: tzinfo | None = None) -> l
                 "ends_at": a["ends_at"],
                 "id": None,
                 "at": now.strftime(_TIME),
+                "held": g,
             }
             net.write_json(path, sent, private=True)
             if g == notify.HOLD:
