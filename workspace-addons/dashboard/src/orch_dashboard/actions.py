@@ -411,8 +411,17 @@ def _new_texts(a) -> dict:
     return texts
 
 
+def _edit_texts(a) -> dict:
+    """The new title, note and done-when of a ticket.edit, checked (an empty note or done-when clears it).
+    ORCH-3417: like a new ticket's texts they go to `orch ticket edit` on stdin, never as arguments."""
+    return {k: _text(a[k], k, empty=k != "title") for k in ("title", "note", "done_when") if k in a}
+
+
 def new_ticket_input(op, a) -> str | None:
-    """The JSON of a new ticket's texts for stdin (ticket.new, ticket.paste), or None for any other op."""
+    """The JSON of a ticket's texts for stdin (ticket.new, ticket.paste, ticket.edit), or None for any other op
+    (and for an edit that changes no text)."""
+    if op == "ticket.edit":
+        return json.dumps(_edit_texts(a), ensure_ascii=False) if _edit_texts(a) else None
     if op == "ticket.paste":
         a = _paste_args(a)
     elif op != "ticket.new":
@@ -608,12 +617,14 @@ def _ticket_edit(a):
         if not isinstance(a["release"], bool):
             raise BadRequest("release is true or false.")
         flags.append(f"--release={'yes' if a['release'] else 'no'}")
-    for k in ("title", "owner", "due", "note", "done_when"):
+    for k in ("owner", "due"):
         if k in a:
-            v = _text(a[k], k, empty=k != "title")
+            v = _text(a[k], k, empty=True)
             if k == "due" and not DAY.fullmatch(v):
                 raise BadRequest("The due day must look like 2026-11-30 or 2026-11-30 18:30.")
-            flags.append(f"--{k.replace('_', '-')}={v}")
+            flags.append(f"--{k}={v}")
+    if _edit_texts(a):  # checked here, sent on stdin (new_ticket_input)
+        flags.append("--texts-stdin")
     if not flags:
         raise BadRequest("Nothing to change.")
     rev = _rev(a.get("if_revision"))

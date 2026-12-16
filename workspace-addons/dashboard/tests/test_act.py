@@ -293,7 +293,7 @@ def test_argv_snapshot_per_op(act_server, act_orch):
                 "t_abcdef",
                 "--owner=Marco",
                 "--due=2026-11-30",
-                "--note=-n",
+                "--texts-stdin",  # ORCH-3417: the note goes on stdin
                 "--if-revision=2",
                 *common,
             ],
@@ -2306,6 +2306,31 @@ def test_new_ticket_texts_go_on_stdin(act_server, act_orch):
     assert got[0] == {"title": f"Login {pw}", "note": note, "done_when": f"no {pw}"}
     assert got[1] == {"title": "Pasted", "note": f"Pasted\n{pw}"}
     assert [g["title"] for g in got[2:]] == ["Epic", f"Part {pw}"]
+
+
+def test_ticket_edit_texts_go_on_stdin(act_server, act_orch):
+    """ORCH-3417: the ticket page's new title, note and done-when never go to orch as arguments either; an
+    edit of only the owner or due day sends no stdin."""
+    pw = "Hunt3r" + "Tw0Secret9"
+    body = {
+        "op": "ticket.edit",
+        "args": {
+            "ticket": "t_abcdef",
+            "title": f"Login {pw}",
+            "note": f"pw={pw}",
+            "done_when": "",
+            "owner": "Sam",
+        },
+    }
+    s, text, _ = _post_raw(act_server, body)
+    assert s == 200, text
+    s, text, _ = _post_raw(act_server, {"op": "ticket.edit", "args": {"ticket": "t_abcdef", "owner": "Ann"}})
+    assert s == 200, text
+    edits = [c for c in acts(act_orch) if c[:2] == ["ticket", "edit"]]
+    assert len(edits) == 2 and "--texts-stdin" in edits[0] and "--owner=Sam" in edits[0]
+    assert "--texts-stdin" not in edits[1]
+    assert not any(pw in a for c in calls(act_orch) for a in c)
+    assert _stdin_texts(act_orch) == [{"title": f"Login {pw}", "note": f"pw={pw}", "done_when": ""}]
 
 
 def test_epic_in_one_request_answers_with_every_ticket(act_server, act_orch):

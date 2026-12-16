@@ -220,7 +220,10 @@ def test_ticket_edit_accepts_a_title_and_never_an_empty_one():
     from orch_dashboard import actions
 
     argv = actions.build_argv("ticket.edit", {"ticket": "t_abcdef", "title": "New name"})
-    assert "--title=New name" in argv
+    assert "--texts-stdin" in argv and not any("New name" in a for a in argv)  # ORCH-3417: on stdin
+    assert actions.new_ticket_input("ticket.edit", {"ticket": "t_abcdef", "title": "New name"}) == (
+        '{"title": "New name"}'
+    )
     with pytest.raises(actions.BadRequest):
         actions.build_argv("ticket.edit", {"ticket": "t_abcdef", "title": "  "})
 
