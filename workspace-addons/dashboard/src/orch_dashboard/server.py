@@ -92,6 +92,8 @@ SETTINGS_OPS = (
     "config.agent",
     "live.set",
     "setting.set",  # ORCH-4150
+    "askwhen.set",
+    "askwhen.reset",
     "workflow.set",
     "reviewer.set",
     "reviewer.kinds",

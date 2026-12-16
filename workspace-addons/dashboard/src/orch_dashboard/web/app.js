@@ -1457,6 +1457,10 @@ main.addEventListener('click', async event => {
   if (action === 'setting-machines-edit') { settingMachinesEdit(true); return; }
   if (action === 'setting-machines-cancel') { settingMachinesEdit(false); return; }
   if (action === 'setting-machines-save') { await settingMachinesSave(); return; }
+  if (action === 'ask-when-edit') { askWhenEdit(true); return; }
+  if (action === 'ask-when-cancel') { askWhenEdit(false); return; }
+  if (action === 'ask-when-save') { await askWhenSave(); return; }
+  if (action === 'ask-when-reset') { askWhenReset(); return; }
   if (action === 'auto-update-set') { await autoUpdateSwitch(); return; }
   if (action === 'update-check-report') { reportOpen(); return; }
   if (action === 'update-check-ok') { const r = await act('update.check.dismiss', {}); if (!r.ok) window.orch.toast(r.text, 'error'); return; }

@@ -1116,6 +1116,7 @@ function settingsPage() {
     panel('agent', [h('p', {className:'meta'}, 'Pick the helper tool to use. It is saved right away.'), h('div', {className:'stack'}, h('div', {className:'agent-cards', role:'radiogroup', 'aria-label':'Helper tool'}, agents),
       snapshot ? null : h('div', {className:'agent-foot', 'data-key':'settings-add-slot'}, h('button', {type:'button', className:'btn ghost sm', 'data-key':'settings-add-agent', 'data-action':'agent-add'}, '+ Add your own helper'))),
       helperNeedsCard(), h('p', {className:'meta', 'data-key':'settings-agent-rules'}, 'What a helper may do without asking: ', h('a', {href:'#settings/rules'}, 'What helpers may do')),
+      typeof modelKindsCard === 'function' ? modelKindsCard(settings) : null,
       namedSection('prepare', 'New tickets', prepareCard(settings)),
       h('p', {className:'meta', 'data-key':'settings-agent-limits'}, 'How many helpers work at once: ', h('a', {href:'#settings/limits'}, 'Limits'))]),
     phoneAddon ? panel('phone', phonePanel(phoneAddon, settings)) : null,

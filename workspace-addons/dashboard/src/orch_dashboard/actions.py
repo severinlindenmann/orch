@@ -866,6 +866,11 @@ SETTING_CHOICES = {
     "workflow.dispatcher": ("on", "off"),
     "workflow.sort": ("suggest", "off"),
     "diag.report_tickets": ("on", "off"),
+    # Your helper > Model for each kind of work: "auto" = orch picks from the ticket's text
+    **{
+        f"models.{k}": ("auto", "haiku", "sonnet", "opus", "fable")
+        for k in ("small_bug", "bug", "small_feature", "feature", "draft", "other")
+    },
 }
 _MACHINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}")  # as orch.config._PROTECTED_RE, any case
 
@@ -895,6 +900,28 @@ def _setting_set(a):
     else:
         raise BadRequest("This setting cannot be changed here.")
     return ["config", "set", key], [], [v]
+
+
+ASK_WHEN_LINES, ASK_WHEN_LINE = 30, 200
+
+
+def _ask_when_set(a):
+    """What helpers may do > When helpers ask you (ORCH-4150): `orch config ask-when set -- <line>...`."""
+    _only(a, ("lines",))
+    lines = a.get("lines")
+    if (
+        not isinstance(lines, list)
+        or not 1 <= len(lines) <= ASK_WHEN_LINES
+        or not all(isinstance(x, str) and 0 < len(x.strip()) <= ASK_WHEN_LINE for x in lines)
+    ):
+        raise BadRequest(f"Write 1 to {ASK_WHEN_LINES} lines, each under {ASK_WHEN_LINE} characters.")
+    return ["config", "ask-when", "set"], [], [" ".join(x.split()) for x in lines]
+
+
+def _ask_when_reset(a):
+    """Back to orch's default list; the workspace's own list is kept as a copy."""
+    _only(a, ())
+    return ["config", "ask-when", "reset"], [], []
 
 
 COPY_MODES = ("off", "together", "always")
@@ -2179,6 +2206,8 @@ OPS = {
     "review.undo": _review_undo,
     "live.set": _live_set,
     "setting.set": _setting_set,
+    "askwhen.set": _ask_when_set,
+    "askwhen.reset": _ask_when_reset,
     "diag.set": _diag_set,
     "typing.set": _typing_set,
     "terminal-typing.set": _terminal_typing_set,
@@ -2797,6 +2826,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             "review.undo",
             "live.set",
             "setting.set",
+            "askwhen.set",
+            "askwhen.reset",
             "copies.set",
             "copies.clean",
             "copies.remove_orphaned",

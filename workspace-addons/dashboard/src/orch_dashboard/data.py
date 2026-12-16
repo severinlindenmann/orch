@@ -1725,6 +1725,29 @@ def _setting_rules(root) -> list[dict]:
         return []
 
 
+def _ask_when(root) -> dict | None:
+    """When helpers ask you (ORCH-4150): the list helpers read before they ask, and whether it is the workspace's
+    own. None with an older core."""
+    try:
+        from orch import askwhen
+    except ImportError:  # pragma: no cover
+        return None
+    try:
+        return askwhen.read(root)
+    except Exception:  # noqa: BLE001  never let the file break the Settings page
+        return None
+
+
+def _budget(root) -> dict | None:
+    """Budget for this workspace (ORCH-4150): the week as the dispatcher paces it; None when nothing reports."""
+    try:
+        from orch import dispatcher
+
+        return dispatcher.budget_summary(root)
+    except Exception:  # noqa: BLE001  an older core or a broken budget file: no line
+        return None
+
+
 def _ws_tags(root: Path) -> list[str]:
     """The workspace's own tags; [] with an older core that has none."""
     from orch import config
@@ -1851,6 +1874,8 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "copies_max": copies_max(root),
         "live_max": live_max(root),  # Settings > Helper > Helpers at once: None = no limit (the default)
         "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
+        "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
+        "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
         "copy_setup": copy_setup(root) or "",
         "ws_name": workspace_name(root) or "",
         "ws_description": workspace_description(root) or "",

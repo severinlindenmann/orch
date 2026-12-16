@@ -27,6 +27,16 @@
   change it), from the core's one table (`orch.settingrules`), the same that `orch config set` checks.
 - Pages are the product as it renders (click-through demo, 16 Dec), put into the mockup shell.
 
+## New parts (ORCH-4150 part B)
+
+- Limits starts with **Budget for this workspace**: one read-only line, "N % of this week's budget used, on pace"
+  while Usage reports the accounts, else "Each account has its own limit."; "Change in Usage" when Usage is on.
+- Your helper: **Model for each kind of work**, one row per kind (orch picks, or Small / Big / Biggest / Design
+  model with the model's name). Only you. A model picked on a ticket still comes first.
+- What helpers may do: **When helpers ask you**, the list helpers read before they ask (`.orch/ask-when.md`);
+  orch's default list until you edit it; Edit (one rule per line), Save / Cancel, Back to orch's default list
+  (asks once, keeps a copy). Only you; a helper may only propose a line.
+
 ## settings-general.html — General (before layout M; kept for the history)
 
 - One "Workspace profile" card comes first: name, one description (the same text goes to the relay as a proposal), tags (kept in the workspace, shown without a relay too; with a relay on they go along as a proposal), icon and colour; until a person sets them, a helper may fill in name, description, tags, icon and colour (the starter task of a first `orch init`, ORCH-7); the relay rows (name on relay, waiting for relay approval / live on relay) appear only when the relay is on; folder paths sit behind Details (SN-08, SN-15, SN-17; BP-49, BP-79).

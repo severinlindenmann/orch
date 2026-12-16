@@ -25,7 +25,7 @@ const SH_TABS = ['home', 'rules', 'limits', 'safety', 'agent', 'copies', 'people
 const SH_PAGES = {
   agent:['Your helper', 'Which program does the work and what it needs.'],
   rules:['What helpers may do', 'What a helper does without asking, and when it asks you first.'],
-  limits:['Limits', 'Every cap in one place: helpers at once, tickets per day, background work.'],
+  limits:['Limits', 'Every cap in one place: money, helpers at once, tickets per day.'],
   safety:['Safety rules', 'What no helper may ever touch, whatever else you allow.'],
   copies:['Working copies', 'Several helpers at once, each in its own copy of your folder.'],
   people:['People', 'Who works here and what each one may do.'],
@@ -266,6 +266,7 @@ function settingsRulesPage(settings) {
   const pr = settings.pull_requests === true || settings.reviewer_on;
   return [...rulesTable(settings), allowedCard(),
     pr ? namedSection('rules-more', 'More about finished work', reviewerCard(settings)) : null,
+    typeof askWhenCard === 'function' ? askWhenCard(settings) : null,
     typeof finishingReviewCard === 'function' ? finishingReviewCard(settings) : null];
 }
 
