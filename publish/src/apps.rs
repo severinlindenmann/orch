@@ -2380,12 +2380,9 @@ pub(crate) fn content_type(p: &FsPath) -> &'static str {
     }
 }
 
-/// The Range header of a request (passed on for files in S3).
+/// The Range header of a request (ORCH-4245: files on the disk and in S3 answer one byte range).
 fn range_of(req: &Request) -> Option<String> {
-    req.headers()
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string)
+    crate::ranges::range_header(req.headers())
 }
 
 /// A static app's file. `st` finds a big file the mover put in S3 (ORCH-4026): it streams from there, or
@@ -2452,19 +2449,10 @@ async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String
     let Ok(file) = tokio::fs::File::open(&p).await else {
         return text(404, "Not found.");
     };
-    let len = file.metadata().await.map(|m| m.len()).ok();
-    let mut r = (
-        [
-            (header::CONTENT_TYPE, content_type(&p)),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file)),
-    )
-        .into_response();
-    if let Some(n) = len {
-        r.headers_mut().insert(header::CONTENT_LENGTH, n.into());
-    }
-    r
+    let Ok(len) = file.metadata().await.map(|m| m.len()) else {
+        return text(404, "Not found.");
+    };
+    crate::ranges::file_response(file, len, range.as_deref(), content_type(&p)).await
 }
 
 #[cfg(test)]
