@@ -1,5 +1,5 @@
 # ORCH-4319 Marketplace, the CLI journey (A-MKT1) on Windows. Run it on a Windows test VM from a Mac checkout:
-#   git archive --format=zip -o orch-src.zip HEAD workspace workspace-addons marketplace
+#   git archive --format=zip -o orch-src.zip HEAD workspace workspace-addons marketplace contracts
 #   winvm push <vm> orch-src.zip C:/Users/dev/orch-src.zip; winvm run <vm> --detach e2e/winvm/marketplace.ps1
 # It installs orch from that zip into its own folder under %USERPROFILE%\.orch-test (fresh tool folder and orch home).
 # On Windows an add-on change finishes after orch exits, so every command waits while orch says it is updating.
