@@ -3,7 +3,8 @@ instead of keeping their own copy of read / write / lock, so one fix reaches the
 
 - `read_json`: a file saved by Windows Notepad (a byte order mark first) reads like any other; a
   missing, broken, too big or linked file gives the default, and a broken one adds one plain-words
-  line to `notes`, so the caller can show it instead of silently starting over.
+  line to `notes`, so the caller can show it instead of silently starting over. On Windows a file that
+  another writer is renaming into place is waited for, not reported broken.
 - `write_json` / `write_text`: a new file next to the target, then a rename (R8.2: a reader never
   sees half a file). On Windows a reader holding the target open refuses the rename for a moment;
   that is waited out (`procs.replace`).
@@ -67,7 +68,9 @@ def read_json(
     try:
         if _is_link(p):
             return bad("it is a link")
-        fd = os.open(p, os.O_RDONLY | _NOFOLLOW | getattr(os, "O_BINARY", 0))
+        # Windows: a writer renaming a new file over this one makes open refuse for a moment; wait that out
+        # (procs.FILE_BUSY_SECONDS) so a busy file is never reported as a broken one (ORCH-4343)
+        fd = procs._wait_free(lambda: os.open(p, os.O_RDONLY | _NOFOLLOW | getattr(os, "O_BINARY", 0)))
     except FileNotFoundError:
         return default
     except OSError as e:

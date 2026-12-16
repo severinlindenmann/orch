@@ -346,8 +346,24 @@ def open_relay_session(root: Path, person: dict, device: str = "") -> dict | Non
             "gen": person.get("gen"),
             "relay_checked": now,
         }
+        handover = person.get("handover")  # the relay's id of this sign-in for `places` (ORCH-4249)
+        if isinstance(handover, str) and re.fullmatch(r"sh_[A-Za-z0-9_-]{3,100}", handover):
+            entry["handover"] = handover  # kept in the session record only: never shown, never logged
         _add_session(d, entry, now)
     return {"sid": sid, "cookie": cookie, "page": page, "expires": until(entry)}
+
+
+def relay_handover(root: Path, sid) -> str | None:
+    """The relay's hand-over id kept with the relay session `sid` (for orch.signin_relay.places), or None."""
+    try:
+        d = _dir(root, create=False)
+        for s in _load(d, _SESSIONS, "sessions"):
+            if s.get("sid") == sid and _door(s) == "relay":
+                h = s.get("handover")
+                return h if isinstance(h, str) else None
+    except (Refused, OSError):
+        return None
+    return None
 
 
 def relay_checked(root: Path, sid, name: str, right: str, now: int) -> None:

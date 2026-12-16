@@ -74,6 +74,7 @@ it with `orch personal calendar source way:outlook-calendar`); you cannot ask th
     orch personal mail find "Offerte"
     orch personal mail draft <id> --text "..." --request <your-id>   # a reply in the person's Drafts; never sent
     orch personal messages need-me | attached | show <id> | find "..." | draft <id> --text "..."
+    orch personal mail inbox <id>            # the person: Send to Inbox (a copy; the mail is only read)
 
 Read rule "Only in a ticket you attach it to": only `attached`, then `show` and `draft` on those ids; "Sources you
 opened to helpers": `need-me`, `list` and `find` too, for the sources the person opened. Reply rule "Never": no

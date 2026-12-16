@@ -183,3 +183,79 @@ def test_w043_a_question_whose_cause_was_the_pause_closes_when_automation_runs_a
         read("t_p0000003")["questions"][0]["answer"] is None
     )  # another cause: it still waits for the person
     assert Scheduler(ws).tick(T(8, 2)) == [] and runs_started(ws) == ["t_p0000002"]  # never twice
+
+
+# ORCH-4353 (owner, 16 Dec): a start an add-on holds (Monitor: busy computer) asks nothing and starts once lifted.
+def _lift(ws, tid):
+    """What Monitor's lift does in core: the ticket is back where it was."""
+    p = ws / ".orch" / "tickets" / f"{tid}.json"
+    t = json.loads(p.read_text())
+    t["status"], t["waiting_on"] = "ready", None
+    p.write_text(json.dumps(t))
+    (ws / f"ended-{tid}").write_text("")  # no helper runs on it
+
+
+def _asks(ws):
+    return [c for c in calls(ws) if c["args"][:1] == ["ask"] and "--take-back" not in c["args"]]
+
+
+def test_orch4353_a_held_start_asks_nothing_and_starts_once_the_hold_is_lifted(ws):
+    _wake(ws)
+    (ws / "held-t_wake0001").write_text("")
+    s = Scheduler(ws)
+    assert s.tick(T(8)) == []
+    assert _asks(ws) == [], "the ticket already shows why it waits: no question, no phone notice"
+    assert runs_started(ws) == ["t_wake0001"]  # the attempt core held
+    assert s.tick(T(8, 1)) == [] and runs_started(ws) == ["t_wake0001"], "still held: not tried again"
+    (ws / "held-t_wake0001").unlink()
+    _lift(ws, "t_wake0001")
+    assert s.tick(T(8, 2)) == ["t_wake0001"]
+    assert runs_started(ws) == ["t_wake0001"] * 2
+    assert s.tick(T(8, 3)) == [] and runs_started(ws) == ["t_wake0001"] * 2, "never twice"
+    assert not any("Not started" in c["args"][2] for c in _asks(ws))
+
+
+def test_orch4353_a_held_repeat_starts_after_the_lift_and_a_closed_ticket_does_not(ws):
+    tid = _repeat(ws)
+    (ws / f"held-{tid}").write_text("")
+    s = Scheduler(ws)
+    assert s.tick(T(8)) == [] and _asks(ws) == []
+    (ws / f"held-{tid}").unlink()
+    _lift(ws, tid)
+    assert s.tick(T(8, 1)) == [tid]
+    _wake(ws)
+    (ws / "held-t_wake0001").write_text("")
+    s.tick(T(9))
+    p = ws / ".orch" / "tickets" / "t_wake0001.json"
+    t = json.loads(p.read_text())
+    t["status"], t["waiting_on"] = "done", None  # the person closed it while it was held
+    p.write_text(json.dumps(t))
+    assert s.tick(T(9, 1)) == [] and runs_started(ws).count("t_wake0001") == 1  # only the held attempt
+
+
+def test_orch4353_other_failures_still_ask_also_on_a_held_ticket(ws):
+    hold = {"kind": "external", "ref": "Monitor: busy", "hold": "monitor"}
+    add_ticket(ws, "t_h0000001", status="waiting", waiting_on=hold)
+    Scheduler(ws).fail("t_h0000001", "This ticket already ran 20 times on its own today")
+    assert [c["args"][2] for c in _asks(ws)] == [
+        "The helper could not start: This ticket already ran 20 times on its own today."
+    ]
+
+
+def test_orch4353_an_old_held_question_is_taken_back_and_its_start_tried(ws):
+    _failure(
+        ws,
+        "t_h0000002",
+        "The helper could not start: Not started: Monitor: Processor overloaded: new helpers wait: "
+        "This computer load_per_core 1.1.",
+    )
+    _failure(ws, "t_h0000003", "The helper could not start: Not started on altyca: the credit is empty.")
+    (ws / "ended-t_h0000002").write_text("")
+    s = Scheduler(ws)
+    assert s.tick(T(8)) == ["t_h0000002"]  # taken back, so the start it stood for is tried at once
+    back = [c["args"] for c in calls(ws) if "--take-back" in c["args"]]
+    assert [(a[1], a[a.index("--take-back") + 1]) for a in back] == [("t_h0000002", "q1")]
+    read = lambda tid: json.loads((ws / ".orch" / "tickets" / f"{tid}.json").read_text())
+    assert read("t_h0000002")["questions"][0]["answer"].startswith("Taken back: It starts by itself")
+    assert read("t_h0000003")["questions"][0]["answer"] is None, "a refused credit still needs the person"
+    assert s.tick(T(8, 1)) == [] and runs_started(ws) == ["t_h0000002"]  # never twice

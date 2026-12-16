@@ -34,6 +34,7 @@ import hashlib
 import hmac
 import html
 import ipaddress
+import json
 import re
 import threading
 import time
@@ -314,3 +315,36 @@ def name_of(tok: dict | None) -> str | None:
         return None
     n = tok.get("name")
     return n if isinstance(n, str) and n else None
+
+
+def computer_name() -> str:
+    """This computer's name as the switcher says it ("On <name>"): the host name without its domain."""
+    import socket
+    import unicodedata
+
+    try:
+        raw = socket.gethostname().split(".", 1)[0]
+    except OSError:
+        raw = ""
+    clean = "".join(c for c in raw if unicodedata.category(c) not in ("Cc", "Cf", "Zl", "Zp")).strip()
+    return clean[:40] or "this computer"
+
+
+def places_get(h) -> None:
+    """GET /api/places (ORCH-4249): `{relay: [workspace] | null, relay_name, relay_url, computer}` for the workspace switcher.
+    `relay` is the person's workspaces at the relay (orch.signin_relay.places), only for a session of the door
+    "relay"; every other session, and an older relay, gets null (the switcher then looks as before). The
+    request fence ran (same origin); the list is the one the relay gave for THIS session's hand-over."""
+    out = {"relay": None, "relay_name": None, "relay_url": None, "computer": computer_name()}
+    tok = tokenlogin.current(h, need_page=False)  # a read: the session cookie is enough, like /api/state
+    if tok and tok.get("door") == "relay":
+        try:
+            from orch import signin_relay as sr
+
+            out["relay"] = sr.places(h.root, tok)
+            if out["relay"] is not None:
+                out["relay_name"] = sr.relay_name(h.root)
+                out["relay_url"] = sr.relay_web_url(h.root)
+        except Exception:  # noqa: BLE001  a list that cannot be made: the switcher looks as before
+            out["relay"] = None
+    h._send(200, json.dumps(out).encode(), "application/json", {"Cache-Control": "no-store"})

@@ -88,7 +88,7 @@ _PV_KEYS = {
     "doc": {"type", "heading", "paras", "steps"},
     "table": {"type", "cols", "rows"},
     "compare": {"type", "note", "before", "after"},
-    "options": {"type", "options", "before"},
+    "options": {"type", "options", "before", "file"},
 }
 _OPT_KEYS = {"id", "title", "text", "preview"}
 
@@ -300,6 +300,8 @@ def _walk_preview(pv, where: str, refs: list[tuple[dict, str]], depth: int = 0) 
                 _walk_preview(o["preview"], f"{where}.options[{i}].preview", refs, depth + 1)
         if pv.get("before") is not None:  # how it is today, shown beside the options (not one to pick)
             _walk_preview(pv["before"], f"{where}.before", refs, depth + 1)
+        if pv.get("file") is not None:  # ORCH-4241: a file about the whole question, once above the options
+            _walk_preview(pv["file"], f"{where}.file", refs, depth + 1)
     return pv
 
 
@@ -512,6 +514,7 @@ def card_files_of(card: dict) -> list[str]:
         pv = json.loads(json.dumps(card["preview"]))
         if pv.get("type") == "options":
             pv.pop("before", None)  # not on the phone's card (wire_card)
+            pv.pop("file", None)
         _walk_preview(pv, "preview", refs)
     out: list[str] = []
     for d, k in refs:
@@ -558,8 +561,8 @@ def wire_card(card: dict, refs: dict) -> dict:
             p = _plain_doc(p)
         o = {}
         for k, v in p.items():
-            if v is None or v == "" or (k == "before" and p.get("type") == "options"):
-                continue  # the phone shows a choice's options only (its card has no Today picture yet)
+            if v is None or v == "" or (k in ("before", "file") and p.get("type") == "options"):
+                continue  # the phone shows a choice's options only (no Today picture, no question file yet)
             if k == "src":
                 o[k] = src(v)
             elif k in ("before", "after"):
@@ -1436,7 +1439,75 @@ def _check_why(
             return "Everything you asked for is done and tested."
         if len(open_parts) < sum(1 for st, _, _ in rows if st != "Won't do"):
             return "Everything else you asked for is done and tested."
-    return "The helper says this is ready for your check."
+    return ""  # ORCH-4241: no generic line ("ready for your check" on every card said nothing); the parts do
+
+
+def _proof_chips(c: dict) -> list[dict]:
+    """ORCH-4241: a task's proof as short chips (a pull request, a run, a file, a link); notes are words."""
+    out: list[dict] = []
+    for ev in c.get("evidence") or []:
+        if not isinstance(ev, dict):
+            continue
+        kind, ref = ev.get("type") or ev.get("kind"), str(ev.get("ref") or ev.get("text") or "").strip()
+        if kind == "pr":
+            m = _PR_NUMBER.search(ref)
+            chip = {"text": f"Pull request #{m.group(1)}" if m else "Pull request", "tone": "info"}
+        elif kind == "command":
+            failed = isinstance(ev.get("exit"), int) and ev["exit"] != 0
+            chip = {"text": "Check failed" if failed else "Check passed", "tone": "bad" if failed else "ok"}
+        elif kind in ("file", "url", "commit"):
+            name = ref.rstrip("/").rsplit("/", 1)[-1] if ref else kind
+            chip = {
+                "text": _clip({"url": "Link", "commit": f"Commit {name[:7]}"}.get(kind, name), 60),
+                "tone": "info",
+            }
+        else:
+            continue
+        if chip not in out:
+            out.append(chip)
+    return out[:3]
+
+
+def check_parts(ticket: dict) -> list[dict]:
+    """ORCH-4241 (owner picked draft 3 of ORCH-4233): one row per Done-when part. asked = the part; got = what
+    the tasks that cover it say; proof = chips; state ok (a covering task is done with proof), fail (its
+    newest run failed) or missing (no task covers it, or it is not done yet: nothing is guessed as done). A
+    part that says what must not happen is never asked for (ORCH-3271). [] when there is no Done when."""
+    done_when = ticket.get("done_when")
+    if not isinstance(done_when, str) or not done_when.strip():
+        return []
+    items = [c for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do")]
+    out: list[dict] = []
+    for part in tickets.done_when_parts(done_when)[:12]:
+        if tickets._is_guard(part):
+            continue
+        by = [
+            c
+            for c in items
+            if (isinstance(c.get("covers"), str) and tickets._covered(part, tickets._norm_words(c["covers"])))
+            or any(
+                isinstance(q, str) and tickets._covered(part, tickets._norm_words(q))
+                for q in c.get("proves") or []
+            )
+        ] or [
+            c for c in items if isinstance(c.get("text"), str) and tickets._loosely_named(part, [c["text"]])
+        ]
+        done = [c for c in by if c.get("done") and c.get("evidence")]
+        failed = any(
+            tickets._ev_failed([e for e in c.get("evidence") or [] if isinstance(e, dict)]) for c in by
+        )
+        state = "fail" if failed else "ok" if done and len(done) == len(by) else "missing"
+        got = " · ".join(x for x in (_step_evidence(c) for c in done) if x)
+        proof: list[dict] = []
+        for c in done:
+            proof += [x for x in _proof_chips(c) if x not in proof]
+        row = {"asked": _clip(part, 200), "state": state}
+        if got:
+            row["got"] = _clip(got, 300)
+        if proof:
+            row["proof"] = proof[:3]
+        out.append(row)
+    return out
 
 
 def check_card(ticket: dict, root: Path | None = None) -> dict:
@@ -1488,12 +1559,14 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     card = {
         "kind": "check",
         "title": ticket.get("title", ticket["id"]),
-        "why": _check_why(problem, rows, open_parts, bool(uncovered), failed, left_why or ask),
         "then": _accept_then(ticket, root, bool(uncovered)),
         "ok_label": CHECK_OK_LABEL,
         "no_label": CHECK_NO_LABEL,
         "no_then": CHECK_KEEP,
     }
+    why = _check_why(problem, rows, open_parts, bool(uncovered), failed, left_why or ask)
+    if why:
+        card["why"] = why
     if ask:  # ORCH-3597: the Reviewer's words lead the card; the page keeps the ticket's name beside them
         card["ask"] = ask
     left = check_left(ticket, uncovered)
@@ -1518,6 +1591,22 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
         card["need"] = blocked.split(". ")[0]  # "A question on this ticket still waits for your answer"
     if open_parts:  # R6 A (owner, 25 Nov): "You asked for / You got" for each part still open, on top
         card["open_parts"] = open_parts[:5]
+    parts = check_parts(ticket)
+    if parts:  # ORCH-4241: one row per Done-when part; a part with no proof makes Keep working the filled one
+        card["parts"] = parts
+        miss = [p["asked"] for p in parts if p["state"] != "ok"]
+        if (
+            miss
+        ):  # the strip above the buttons says the same (it replaces ORCH-3271's "a note" for these parts)
+            card["suggest"] = "no"
+            if card["left"]["tone"] == "ok":
+                n = len(miss)
+                card["left"] = {
+                    "tone": "warn",
+                    "title": "1 part has no evidence yet" if n == 1 else f"{n} parts have no evidence yet",
+                    "text": "; ".join(_clip(m, 120) for m in miss[:3]) + ("…" if n > 3 else ""),
+                    "fill": "\n".join(miss[:5]),
+                }
     url = _check_open(ticket)
     if url:
         card["open"] = url

@@ -1764,6 +1764,24 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/inbox/file/(m_[a-z0-9]{16})/([^/]{1,200})", path)
         if m:  # one item's file: pictures inline, everything else only as a download (safe previews)
             return self._inbox_file(m.group(1), unquote(m.group(2)))
+        if path == "/api/spaces":  # ORCH-4224: the Spaces page (every space, its counts and ticket ids)
+            from .data import load_spaces_page
+
+            d = load_spaces_page(self.root)
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
+        m = re.fullmatch(r"/api/space/(s_[a-z0-9]{6,16})", path)
+        if m:  # ORCH-4224: one Space page (rows by stage, its tickets, every file)
+            from .data import load_space
+
+            d = load_space(self.root, m.group(1))
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
+        m = re.fullmatch(r"/api/space/(s_[a-z0-9]{6,16})/file/([^/]{1,200})", path)
+        if m:  # a to-do's file: pictures inline, everything else only as a download (like the Inbox)
+            return self._space_file(m.group(1), unquote(m.group(2)), "dl=1" in query.split("&"))
         if path == "/api/chat/days":  # History: the days that have texts, newest first
             d = load_chat_days(self.root, self.orch_bin)
             return self._send(200, json.dumps(d if d is not None else []).encode(), "application/json")
@@ -1806,6 +1824,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(
                 200, json.dumps({"jobs": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
             )
+        if path == "/api/places":  # ORCH-4249: the person's other workspaces, for the switcher
+            return relaylogin.places_get(self)
         if path == "/api/allowed":  # ORCH-3274: the commands helpers may run without asking here, read only
             from orch import runonce
 
@@ -1959,7 +1979,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|spaces|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2556,6 +2576,44 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         }
         return self._send(200, raw, mime if inline else "application/octet-stream", hdr)
 
+    def _space_file(self, sid: str, name: str, download: bool = False):
+        """ORCH-4224: a to-do's file in its space's folder, byte for byte. Only a picture is shown inline (sandboxed,
+        never sniffed); any other file is a download."""
+        try:
+            from orch import spaces
+        except ImportError:
+            return self._send(404, b"not found", "text/plain")
+        try:
+            p = spaces._file(self.root, sid, name)
+            raw = p.read_bytes() if p is not None and p.is_file() and not p.is_symlink() else None
+        except Exception:  # noqa: BLE001 - a bad name or an unreadable file: not found
+            raw = None
+        if raw is None:
+            return self._send(404, b"not found", "text/plain")
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        mime = {
+            "png": "image/png",
+            "jpg": "image/jpeg",
+            "jpeg": "image/jpeg",
+            "gif": "image/gif",
+            "webp": "image/webp",
+        }.get(ext)
+        magic = {
+            "image/png": raw[:8] == b"\x89PNG\r\n\x1a\n",
+            "image/jpeg": raw[:3] == b"\xff\xd8\xff",
+            "image/gif": raw[:6] in (b"GIF87a", b"GIF89a"),
+            "image/webp": raw[:4] == b"RIFF" and raw[8:12] == b"WEBP",
+        }
+        inline = bool(mime) and magic.get(mime, False) and not download
+        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "file"
+        hdr = {
+            "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe}"',
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "private, no-store",
+        }
+        return self._send(200, raw, mime if inline else "application/octet-stream", hdr)
+
     def do_POST(self):
         self._trace()
         path = self.path.split("?", 1)[0]
@@ -2907,6 +2965,10 @@ def act_reply(body: dict, extra) -> dict:
         reply["renew_result"] = renew
     if body.get("op") == "chat.send_ws" and isinstance(extra, dict):
         reply["chat_dm_result"] = extra
+    if body.get("op") == "space.new" and isinstance(extra, dict) and isinstance(extra.get("space"), dict):
+        sid = extra["space"].get("id")  # ORCH-4224: the page opens the new space
+        if isinstance(sid, str) and re.fullmatch(r"s_[a-z0-9]{6,16}", sid):
+            reply["space"] = {"id": sid}
     if (
         body.get("op") == "run.start"
         and isinstance(extra, dict)
