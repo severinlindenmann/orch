@@ -1414,7 +1414,9 @@ async fn signout(State(app): State<AppState>, h: HeaderMap) -> Res<Response> {
 }
 
 /// POST /app/signout-all (ORCH-4249): "Sign out on every browser": every web-app browser of this person ends at
-/// once, this one too (and with them one-click continue). Phones and dashboards keep their own sign-ins.
+/// once, this one too (and with them one-click continue), and the person's generation goes up like at a Reset
+/// (password and authenticator stay): every dashboard ends its relay sign-in at its next check (at most 10
+/// minutes) and the switcher lists end. The phone keeps its own pairing.
 async fn signout_all(State(app): State<AppState>, h: HeaderMap) -> Res<Response> {
     let c = app.db.lock().unwrap();
     let (_, person) = device_of(&c, &h)?;
@@ -1425,6 +1427,7 @@ async fn signout_all(State(app): State<AppState>, h: HeaderMap) -> Res<Response>
     for d in &devs {
         end_device(&c, d, Some(&app.key))?;
     }
+    c.execute("UPDATE people SET gen=gen+1 WHERE id=?1", [&person])?;
     let pname: String = c
         .query_row("SELECT name FROM people WHERE id=?1", [&person], |r| {
             r.get(0)

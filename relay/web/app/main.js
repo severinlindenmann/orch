@@ -176,7 +176,7 @@
       V.signoutAll = d.signoutAll !== undefined;
       $('#signout-h').textContent = V.signoutAll ? 'Sign out on every browser?' : 'Sign out of this browser?';
       const waiting = P.out.length ? (P.out.length === 1 ? ' The text that waits for the connection is deleted too.' : ` The ${P.out.length} texts that wait for the connection are deleted too.`) : '';
-      $('[data-signout-text]').textContent = (V.signoutAll ? 'Every browser where you use orch signs out, this one too. You can sign in again with your relay account.' : SHARED ? 'Nothing stays on this computer.' : 'Nothing stays in this browser. You can sign in again with your relay account.') + waiting;
+      $('[data-signout-text]').textContent = (V.signoutAll ? 'This browser, your other browsers and the dashboards you opened with your relay account sign out. You sign in again with your name, password and code.' : SHARED ? 'Nothing stays on this computer.' : 'Nothing stays in this browser. You can sign in again with your relay account.') + waiting;
       return $('#signout').showModal();
     }
     if (d.closeDialog !== undefined) return el.closest('dialog').close();

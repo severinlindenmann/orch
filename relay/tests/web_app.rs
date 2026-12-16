@@ -1731,7 +1731,7 @@ async fn continue_as_opens_a_dashboard_with_one_click_only_on_its_own_address_an
     let ticket: Value = serde_json::from_str(v["ticket"].as_str().unwrap()).unwrap();
     assert_eq!(
         (ticket["sub"].as_str(), ticket["amr"].clone()),
-        (Some(p.id.as_str()), json!(["web", "otp"]))
+        (Some(p.id.as_str()), json!(["web"]))
     );
     // the flow is spent: a second click does nothing
     let r = press_continue(&t, &path, &cont, ORIGIN).await;
@@ -1797,6 +1797,16 @@ async fn continue_as_opens_a_dashboard_with_one_click_only_on_its_own_address_an
         .contains("Max-Age=0"));
     assert_eq!(phone_ws(&t, &sess).await.0, 401);
     assert_eq!(phone_ws(&t, &sess_b).await.0, 401);
+    // and the person's generation went up: dashboards end their relay sign-in at their next check
+    let (_, v) = t
+        .call(
+            &a,
+            "POST",
+            "/v1/signin/check",
+            Some(json!({"people": [p.id]})),
+        )
+        .await;
+    assert_eq!(v["people"][&p.id]["gen"], 1);
     for ck in [&cont2, &cont_b] {
         assert!(!flow_page(&t, &path2, Some(ck))
             .await

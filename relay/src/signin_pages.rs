@@ -451,7 +451,8 @@ async fn continue_step(
         &c,
         &fl,
         &person,
-        &["web".to_string(), "otp".to_string()],
+        // not "otp": the code was typed in this browser up to 7 days ago, not now
+        &["web".to_string()],
         &h,
     )
 }
