@@ -3989,7 +3989,7 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .mkt-src-box{display:grid;gap:2px}
 .mkt-src-box p{margin:0}
 .mkt-acts{justify-content:flex-start}
-@media(max-width:720px){.mkt-find{max-width:none;flex-basis:100%}.mkt-row-h{padding-right:var(--s3)}.mkt-row-a{padding-left:var(--s3)}.mkt-row-b{padding:0 var(--s3) var(--s3)}}
+@media(max-width:720px){.mkt-find{max-width:none;flex-basis:100%}.mkt-tools .segmented .btn{min-width:44px}.mkt-row-h{padding-right:var(--s3)}.mkt-row-a{padding-left:var(--s3)}.mkt-row-b{padding:0 var(--s3) var(--s3)}}
 
 /* Inbox drop cards (ORCH-4002, the owner's look M on ORCH-3997): one card per drop with big tiles (a picture, the words
    of a note or a voice note, a file), the proposal line (proposed ticket, how sure, one reason) and ONE main button
