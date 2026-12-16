@@ -28,6 +28,7 @@ function startFacts(t, o = {}) {
   return {name:window.DashHelpers.ticketKey(t) || clean(t.title), sessions:startSessions(t.id, array(t.sessions).length > 0 || state?.runs?.[t.id]?.running === true), runs:state?.runs || {}, settings:state?.settings || {},
     unavailable:Object.fromEntries(window.DashHelpers.needItems(state?.logins).filter(i => i.helper).map(i => [i.helper, window.DashHelpers.helperStartReason(state?.logins, i.helper)])),
     line:state?.start_line || {}, agents:state?.settings?.agents || [], model:t.model || null, hasSessions:array(t.sessions).length > 0,
+    holdReason:array(t.questions).some(q => q && q.answer == null && q.kind == null && String(q.text || '').trim()) ? 'Answer the question first.' : '',
     running:o.running !== undefined ? o.running : run?.running === true, fix:startSignIn(t)};
 }
 // ORCH-3732: under a start greyed because the helper tool is not signed in, the one Sign in action (pages/renew.js)

@@ -253,7 +253,7 @@ if (typeof module === 'object' && module.exports) {
     }
     // The helpers working (of how many may), under the choices (draft D): a new helper takes one, or waits in line when all are taken.
     function placesLine() {
-      const p = typeof liveStartPlaces === 'function' ? liveStartPlaces(state?.runs, state?.settings, state?.start_line) : null;
+      const p = typeof liveStartPlaces === 'function' ? liveStartPlaces(state?.runs, state?.settings, state?.start_line, state?.counts) : null;
       if (!p || typeof liveWallPlaces !== 'function') return null;
       return h('p', {className:'meta', 'data-key':'lbar-new-places'}, liveWallPlaces(p));
     }
@@ -413,6 +413,7 @@ if (typeof module === 'object' && module.exports) {
       else b.dataset.liveTab = bar.open || sheetOpen() ? 'open' : 'shut';
       const tab = document.querySelector('#tabbar [data-tab="live"]');
       tab?.setAttribute('aria-expanded', String(b.dataset.liveTab === 'open'));
+      if (was !== b.dataset.liveTab) window.repaintTabbar?.();  // E2E r12 #24: one marked tab while the sheet is open
       if (was === b.dataset.liveTab) return;
       // the keyboard was in the bar or the sheet that is now put away (Esc, Minimise): it goes to the Live tab
       if (tab && inBar && b.dataset.liveTab === 'shut' && !act.getClientRects().length) tab.focus({preventScroll:true});

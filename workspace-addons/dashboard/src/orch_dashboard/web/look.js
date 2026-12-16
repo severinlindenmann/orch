@@ -393,7 +393,8 @@
 
   window.addEventListener('orch:state', e => {
     look = e.detail && e.detail.look ? e.detail.look : null;
-    name = clean(e.detail && e.detail.workspace) || 'Workspace';
+    // E2E r12 #20: the workspace's own name (Settings > Workspace) like the header, the folder only without one
+    name = clean(e.detail && e.detail.settings && e.detail.settings.ws_name) || clean(e.detail && e.detail.workspace) || 'Workspace';
     const fill = !editing;
     if (fill) ws = {name: clean(e.detail && e.detail.settings && e.detail.settings.ws_name), description: clean(e.detail && e.detail.settings && e.detail.settings.ws_description), tags: (Array.isArray(e.detail && e.detail.settings && e.detail.settings.ws_tags) ? e.detail.settings.ws_tags : []).filter(t => typeof t === 'string').map(tagClean).filter(Boolean).slice(0, TAGMAX)};
     if (fill && !saving && e.detail && e.detail.settings) resumePending();

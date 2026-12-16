@@ -265,7 +265,7 @@ def test_shadowed_skill_wording(answer, shadow_first):
     row = next(row for row in view["rows"] if row["name"] == "Newsletter writing")
     assert row["source"] == "This workspace"
     assert row["also"] == "Also in your admin's shared items; this one is used"
-    assert rows(answer, "skills")["Orch"]["also"] is None
+    assert rows(answer, "skills")["Tickets"]["also"] is None  # the skill "orch" (E2E r12 #23: plain names)
 
 
 @pytest.mark.parametrize(

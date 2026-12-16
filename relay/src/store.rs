@@ -122,6 +122,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::feed::init(c)?;
     crate::idle::init(c)?;
     crate::signin::init(c)?;
+    crate::webapp::init(c)?;
     Ok(())
 }
 
@@ -804,6 +805,7 @@ pub fn phones_of(c: &Connection, ws: &str) -> rusqlite::Result<Vec<Value>> {
     for row in rows {
         let (id, name, list, last, kind) = row?;
         if parse_list(&list).iter().any(|w| w == ws) {
+            let kind = crate::webapp::outward_kind(&kind);
             let mut p = json!({"id": id, "name": name, "kind": kind, "online": online(last), "last_seen": last.map(fmt_time)});
             p["msg"] = crate::msgv2::caps_or_v1(c, &id);
             crate::phonekeys::add_to_card(c, &mut p);
@@ -1113,21 +1115,34 @@ fn num(x: f64) -> Value {
     }
 }
 
+/// Read-aloud use in `month` that counts against `pid`'s limit (ORCH-4143): the sum over every device of the same
+/// person when `pid` belongs to one, else `pid`'s own.
+pub fn tts_used_counted(c: &Connection, pid: &str, month: &str) -> f64 {
+    c.query_row(
+        "SELECT COALESCE(SUM(s.tts_used_usd), 0) FROM phone_settings s
+         WHERE s.tts_month=?2 AND (s.phone=?1 OR s.phone IN (
+           SELECT o.id FROM phones o JOIN phones me ON me.id=?1
+           WHERE me.person_id IS NOT NULL AND o.person_id=me.person_id))",
+        params![pid, month],
+        |r| r.get(0),
+    )
+    .unwrap_or(0.0)
+}
+
 /// `{speak, swiss_german, tts_cap_usd, tts_used_usd_month}` of a phone (defaults when it never changed them).
 /// `tts_used_usd` / `tts_month` are written by the speech route: usage counts only while `tts_month` is this month.
 pub fn phone_settings(c: &Connection, pid: &str) -> Value {
-    let row: Option<(String, bool, f64, f64, String)> = c
+    let row: Option<(String, bool, f64)> = c
         .query_row(
-            "SELECT speak,swiss_german,tts_cap_usd,tts_used_usd,tts_month FROM phone_settings WHERE phone=?1",
+            "SELECT speak,swiss_german,tts_cap_usd FROM phone_settings WHERE phone=?1",
             [pid],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .ok()
         .flatten();
-    let (speak, swiss, cap, used, month) =
-        row.unwrap_or(("auto".into(), false, 10.0, 0.0, String::new()));
-    let used = if month == month_key(now()) { used } else { 0.0 };
+    let (speak, swiss, cap) = row.unwrap_or(("auto".into(), false, 10.0));
+    let used = tts_used_counted(c, pid, &month_key(now()));
     json!({"speak": speak, "swiss_german": swiss, "tts_cap_usd": num(cap), "tts_used_usd_month": num(used),
         "mute_all_until": mute_all_until(c, pid), "group_mutes": group_mutes(c, pid)})
 }

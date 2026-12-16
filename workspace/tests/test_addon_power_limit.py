@@ -31,7 +31,6 @@ THROUGH_THE_DOOR = {
     ("pull-requests/src/orch_pull_requests/cli.py", "start_runner"),
     ("pull-requests/src/orch_pull_requests/service.py", "start"),
     ("services/src/orch_services/service.py", "start"),
-    ("sheets/src/orch_sheets/service.py", "start"),
     ("skills/src/orch_skills/service.py", "start"),
     ("sync/src/orch_sync/orchcli.py", "spawn"),
     ("usage/src/orch_usage/service.py", "start"),
@@ -46,6 +45,10 @@ OWN_RULE = {
     ("automation/src/orch_automation/scripts.py", "_run_script"): (
         "a person's own script, waited for (not detached) by `script run`, with the repeat's time limit that "
         "stops its whole process group (ORCH-3791)"
+    ),
+    ("automation/src/orch_automation/orchcli.py", "relay_since"): (
+        "the listener's one relay long poll, waited for (not detached) with a time limit; its own process "
+        "group only so the loop's stop ends it and what it started (ORCH-3599)"
     ),
     ("browse/src/orch_browse/cli.py", "_start_broker"): (
         "one browser broker per ticket (its state file), started by a browse command on that ticket and "

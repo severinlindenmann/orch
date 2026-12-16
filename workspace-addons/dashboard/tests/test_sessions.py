@@ -399,3 +399,14 @@ def test_a_ticket_no_session_was_ever_on_reads_not_started(tmp_path):
     assert sessions.session(_t(13), None, True, None)["started"] is True  # in line: its start is on the way
     state = {"tickets": [t], "runs": {t["id"]: run}}
     assert sessions.build(tmp_path, "orch", state) == []
+
+
+def test_needs_follows_the_one_needs_you_count():
+    # ORCH-4161: an idle session on a ticket in Review is in the Needs you band only when the Review badge counts it
+    # (a result the merge queue holds is not), so Live's "need you" and the badge are one number
+    t = _t(21, status="review")
+    assert sessions.session(t, _run("idle", "Idle"), False, None)["needs"] is True
+    assert sessions.session(t, _run("idle", "Idle"), False, None, set())["needs"] is False
+    assert sessions.session(t, _run("idle", "Idle"), False, None, {t["id"]})["needs"] is True
+    assert sessions._counted({"counts": {"needs_you": {"tickets": [t["id"], 3]}}}) == {t["id"]}
+    assert sessions._counted({}) is None and sessions._counted({"counts": None}) is None

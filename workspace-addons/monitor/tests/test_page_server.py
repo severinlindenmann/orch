@@ -53,3 +53,12 @@ def test_the_dashboard_shows_the_monitor_page():
 
     m = tomllib.loads(resources.files("orch_monitor").joinpath("orch-addon.toml").read_text(encoding="utf-8"))
     assert m["page"]["path"] == "/" and m["background"] is True
+
+
+def test_facts_show_plainly_without_a_details_toggle():
+    # E2E r12 #23: owner rule, no "Details" toggles: the facts under the numbers are shown as they are
+    from pathlib import Path
+
+    js = (Path(server.__file__).parent / "web" / "monitor.js").read_text(encoding="utf-8")
+    assert "h('details'" not in js and "'Details'" not in js
+    assert "h('div', {className: 'mon-details'}," in js

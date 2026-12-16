@@ -169,7 +169,7 @@
   .chat-page .chat-thread-head{padding:var(--s2) var(--s3)}
   .chat-page .chat-head-top{flex-wrap:wrap}  /* the buttons go under the title, never squeeze it to one letter (ORCH-2538) */
   /* Status and Start helper stack, so neither is squeezed beside the back link (ORCH-2527). */
-  .chat-page .chat-head-meta{flex-direction:column;align-items:flex-start}
+  .chat-page .chat-head-meta{flex-direction:column;align-items:flex-start;white-space:normal}  /* a workspace's description wraps above its tags, never cut (E2E r12 #24) */
   .chat-page .chat-log{padding:var(--s3)}
   .chat-page .chat-composer-area{padding:var(--s2) var(--s3) var(--s3)}
   .chat-page .chat-prompts{grid-template-columns:1fr}

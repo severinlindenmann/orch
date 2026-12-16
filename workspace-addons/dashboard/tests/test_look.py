@@ -161,6 +161,8 @@ def test_load_look_reads_show_status_and_profile(tmp_path, ws):
     assert by_name["Pilatus"]["here"] is True and by_name["Pilatus"]["url"] == "http://127.0.0.1:8421"
     assert by_name["Home"]["url"] is None  # only a link to this computer is kept
     assert by_name["Garden"]["url"] is None and by_name["Garden"]["icon"] is None
+    # E2E r12 #20: each row carries its folder, shown under the name in the switcher
+    assert all(isinstance(w["folder"], str) and w["folder"] for w in d["workspaces"])
 
 
 def test_load_look_without_a_service_has_no_description_target(tmp_path, ws):

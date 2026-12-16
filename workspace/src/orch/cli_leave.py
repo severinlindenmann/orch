@@ -98,10 +98,18 @@ def _launcher_row() -> dict:
         if problem == "blocked"
         else "orch.exe is not on your PATH."
     )
+    if procs.plain_orch_shim():  # install.ps1 put a plain orch ahead of the exe (ORCH-4107)
+        return _row(
+            "orch on the PATH",
+            True,
+            f"{fact} Plain orch still works: it starts orch through its own Python, which is safe, needs no "
+            "admin rights and changes nothing on this computer.",
+        )
     return _row(
         "orch on the PATH",
         False,
-        f"{fact} orch still works through Python: the dashboard, add-ons and helpers do not need orch.exe.",
+        f"{fact} orch still works through Python: the dashboard, add-ons and helpers do not need orch.exe. "
+        "That way is safe: it needs no admin rights and changes nothing on this computer.",
         f"Type {py} instead of orch, for example: {py} doctor"
         if problem == "blocked"
         else f"Open a new terminal window or run the install line again; until then type {py} for orch.",
@@ -791,6 +799,12 @@ def _uninstall_text(root: Path, res: dict) -> str:
     out.append(
         f"Kept your tickets and settings in {root / '.orch'}. "
         f"To uninstall orch itself: uv tool uninstall {TOOL}"
+        + (
+            ' (right after an install Windows can still hold orch\'s files: if it says "Access is denied", '
+            "wait a minute and run it again)"
+            if sys.platform == "win32"
+            else ""
+        )
     )
     if res.get("orch_home"):
         out.append(res["orch_home"])

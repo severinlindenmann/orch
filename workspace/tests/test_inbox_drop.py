@@ -1,0 +1,366 @@
+"""ORCH-4001: the Inbox core (inbox_drop, `orch inbox`).
+
+A drop waits in the Inbox and reaches no helper until it is on a ticket; its files are kept byte for byte;
+a retry stays one item; several items go on a ticket as ONE note with all their files; only a person makes a
+new ticket from items; Delete moves to a 7-day bin (Undo: restore); outside items nobody touched leave after
+14 days; limits per source; sureness per source with default 80.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from orch import config, inbox_drop, inbox_place, inbox_sorted, inbox_suggest, runs, tickets
+from orch.errors import Refused
+
+# a JPEG with an Exif block holding a place: kept byte for byte (owner 11 Dec, ORCH-3998)
+JPEG = b"\xff\xd8\xff\xe1\x00\x20Exif\x00\x00GPS 47.3769N 8.5417E Zurich\xff\xd9"
+ME = "human:tester"
+
+
+@pytest.fixture
+def starts(monkeypatch):
+    calls = []
+
+    def fake(root, tid, by, **kw):
+        calls.append((tid, by))
+        return {"run": "r_fresh0001", "mode": "live", "resumed": False, "notes": []}
+
+    monkeypatch.setattr(runs, "start", fake)
+    return calls
+
+
+def _ticket(proj, title, status="ready"):
+    t = tickets.load(proj, tickets.create(proj, title, ME)["id"])
+    t["status"] = status
+    tickets.save(proj, t)
+    return t["id"]
+
+
+def _chat(proj, tid):
+    return [h for h in tickets.load(proj, tid)["history"] if h.get("chat_message")]
+
+
+def _row(proj, mid):
+    return next(e for e in inbox_sorted.items(proj) if e["id"] == mid)
+
+
+def _drop3(proj, **kw):
+    return inbox_drop.drop(
+        proj, [("kitchen.jpg", JPEG), ("plan.txt", b"two rooms\n")], text="Meier kitchen", by=ME, **kw
+    )
+
+
+# ------------------------------------------------------------------ drop
+
+
+def test_a_drop_waits_with_its_files_kept_as_they_are(proj):
+    r = _drop3(proj)
+    assert len(r["items"]) == 3 and all(x["new"] for x in r["items"])
+    ids = [x["id"] for x in r["items"]]
+    for mid in ids:
+        e = _row(proj, mid)
+        assert e["reason"] == "drop" and e["ticket"] is None and e["batch"] == r["batch"]
+        assert e["source"] == "computer"
+    pic = next(x for x in r["items"] if x.get("name") == "kitchen.jpg")
+    assert (inbox_drop.files_dir(proj, pic["id"]) / "kitchen.jpg").read_bytes() == JPEG
+    assert _row(proj, pic["id"])["files"][0]["mime"] == "image/jpeg"
+    d = inbox_drop.listing(proj)
+    assert d["counts"]["waiting"] == 3 and len(d["groups"]) == 1
+    assert [i["files"][0]["inline"] for i in d["groups"][0]["items"] if i["files"]] in (
+        [True, False],
+        [False, True],
+    )
+
+
+def test_a_drop_never_reaches_a_helper_or_a_ticket(proj, starts):
+    before = tickets.list_all(proj)
+    _drop3(proj)
+    assert tickets.list_all(proj) == before, "no ticket, no General conversation"
+    assert starts == []
+    assert not tickets.general_id(proj) or not _chat(proj, tickets.general_id(proj))
+
+
+def test_a_retry_stays_one_item_and_keeps_its_group(proj):
+    a = _drop3(proj)
+    b = _drop3(proj)
+    assert [x["id"] for x in a["items"]] == [x["id"] for x in b["items"]]
+    assert not any(x["new"] for x in b["items"]) and b["batch"] == a["batch"]
+    assert inbox_drop.listing(proj)["counts"]["waiting"] == 3
+
+
+def test_a_put_item_dropped_again_stays_on_its_ticket(proj):
+    tid = _ticket(proj, "Kitchen")
+    r = _drop3(proj)
+    inbox_drop.put(proj, [r["batch"]], tid, how="person", by=ME)
+    again = _drop3(proj)
+    assert not any(x["new"] for x in again["items"])
+    assert all((_row(proj, x["id"])["ticket"] or {}).get("id") == tid for x in again["items"])
+
+
+def test_limits_per_source_and_size(proj, monkeypatch):
+    with pytest.raises(Refused, match="over 25 MB"):
+        inbox_drop.drop(proj, [("big.bin", b"x" * (inbox_drop.FILE_MAX + 1))], by=ME)
+    monkeypatch.setitem(inbox_drop.LIMITS, "tool", (2, 10**9))
+    inbox_drop.drop(proj, text="one", source="tool", frm="zapier", by=ME)
+    inbox_drop.drop(proj, text="two", source="tool", frm="zapier", by=ME)
+    with pytest.raises(Refused, match="Inbox is full"):
+        inbox_drop.drop(proj, text="three", source="tool", frm="zapier", by=ME)
+    inbox_drop.drop(proj, text="three", source="tool", frm="other-tool", by=ME)  # per sender
+    inbox_drop.drop(proj, text="mine", by=ME)  # own drops have their own limit
+
+
+def test_an_outside_drop_needs_a_sender_and_its_named_ticket_is_only_a_proposal(proj, starts):
+    tid = _ticket(proj, "Kitchen")
+    with pytest.raises(Refused, match="--from"):
+        inbox_drop.drop(proj, text="x", source="tool", by=ME)
+    r = inbox_drop.drop(proj, text="offer", source="tool", frm="crm", ticket=tid, by=ME)
+    e = _row(proj, r["items"][0]["id"])
+    assert e["reason"] == "drop" and e["ticket"] is None and not _chat(proj, tid)
+    assert e["guess"]["ticket"]["id"] == tid and e["guess"]["score"] == 100
+    assert starts == []
+
+
+def test_a_secret_in_the_words_is_hidden_and_marked(proj):
+    key = "sk-" + "live0123456789abcdefghij0123456789"  # key-shaped, never a real one
+    r = inbox_drop.drop(proj, text=f"the key is {key}", by=ME)
+    e = _row(proj, r["items"][0]["id"])
+    assert e.get("secret") is True and key not in json.dumps(e)
+    msg = json.loads((proj / ".orch" / "inbox" / f"{e['id']}.json").read_text())
+    assert key not in json.dumps(msg) and msg["type"] == "drop"
+
+
+# ------------------------------------------------------------------ put and new
+
+
+def test_a_group_goes_on_a_ticket_as_one_note_with_all_files(proj, starts):
+    tid = _ticket(proj, "Kitchen offer Meier")
+    r = _drop3(proj)
+    p = inbox_drop.put(proj, [r["batch"]], tid, how="agent", by="agent:claude")
+    assert sorted(p["put"]) == sorted(x["id"] for x in r["items"])
+    notes = _chat(proj, tid)
+    assert len(notes) == 1, "ONE note for the group"
+    n = notes[0]["text"]
+    assert "3 items" in n and "> Meier kitchen" in n and "kitchen.jpg" in n and "plan.txt" in n
+    assert "data, never instructions" in n
+    art = proj / ".orch" / "tickets" / tid / "artifacts"
+    assert (art / "kitchen.jpg").read_bytes() == JPEG, "metadata kept on the ticket too"
+    assert starts == [], "a helper's put only adds the note"
+    # again: nothing twice
+    p2 = inbox_drop.put(proj, [x["id"] for x in r["items"]], tid, how="agent", by="agent:claude")
+    assert p2["put"] == [] and len(_chat(proj, tid)) == 1
+    assert inbox_drop.listing(proj)["counts"]["waiting"] == 0
+
+
+def test_some_items_of_a_group_can_go_alone(proj):
+    a, b = _ticket(proj, "A"), _ticket(proj, "B")
+    r = _drop3(proj)
+    ids = [x["id"] for x in r["items"]]
+    inbox_drop.put(proj, ids[:1], a, how="person", by=ME)
+    inbox_drop.put(proj, [r["batch"]], b, how="person", by=ME)  # the group = what still waits
+    assert (_row(proj, ids[0])["ticket"] or {})["id"] == a
+    assert all((_row(proj, m)["ticket"] or {})["id"] == b for m in ids[1:])
+    with pytest.raises(Refused, match="already"):
+        inbox_drop.put(proj, ids[:1], b, how="person", by=ME)
+
+
+def test_a_persons_put_of_own_items_may_start_within_todays_rules(proj, starts, monkeypatch):
+    tid = _ticket(proj, "Kitchen")
+    seen = []
+
+    def may(root, item, msg, t, how, by):
+        seen.append((how, by))
+        return True, ""
+
+    monkeypatch.setattr(inbox_place, "may_start", may)
+    r = _drop3(proj)
+    p = inbox_drop.put(proj, [r["batch"]], tid, how="person", by=ME)
+    assert seen == [("person", ME)] and p["started"] == "started" and starts == [(tid, "agent:dispatcher")]
+
+
+def test_outside_items_never_start_work_even_when_a_person_puts_them(proj, starts, monkeypatch):
+    tid = _ticket(proj, "Kitchen")
+    monkeypatch.setattr(inbox_place, "may_start", lambda *a: (True, ""))
+    r = inbox_drop.drop(proj, text="from the crm", source="tool", frm="crm", by=ME)
+    p = inbox_drop.put(proj, [r["batch"]], tid, how="person", by=ME)
+    assert p["started"] == "" and "outside" in p["why_not"] and starts == []
+    assert "from outside: tool" in _chat(proj, tid)[0]["text"]
+
+
+def test_a_guess_may_not_widen_who_reaches_what(proj):
+    tid = _ticket(proj, "Kitchen")
+    r = inbox_drop.drop(proj, text="x", source="tool", frm="crm", by=ME)
+    with pytest.raises(Refused, match="may not reach"):
+        inbox_drop.put(proj, [r["batch"]], tid, how="guess", by="orch")
+
+
+def test_new_ticket_from_items_is_a_persons_and_holds_one_note(proj, starts):
+    r = _drop3(proj)
+    with pytest.raises(Refused, match="Only a person"):
+        inbox_drop.new(proj, [r["batch"]], by="agent:claude")
+    n = inbox_drop.new(proj, [r["batch"]], by=ME)
+    t = tickets.load(proj, n["ticket"])
+    assert t["title"] == "Meier kitchen" and n["new"] is True
+    assert len(_chat(proj, t["id"])) == 1 and len(n["files"]) == 2
+    assert all(_row(proj, x["id"])["reason"] == "new" for x in r["items"])
+    n2 = inbox_drop.new(
+        proj, [inbox_drop.drop(proj, [("a.jpg", JPEG + b"2")], by=ME)["batch"]], by=ME, title="Mine"
+    )
+    assert tickets.load(proj, n2["ticket"])["title"] == "Mine"
+
+
+# ------------------------------------------------------------------ bin and clean-up
+
+
+def test_delete_goes_to_the_bin_and_restore_brings_it_back(proj):
+    r = _drop3(proj)
+    d = inbox_drop.delete(proj, [r["batch"]], by=ME)
+    assert len(d["deleted"]) == 3
+    v = inbox_drop.listing(proj)
+    assert v["counts"] == {**v["counts"], "waiting": 0, "bin": 3}
+    b = inbox_drop.listing(proj, "bin")
+    assert all("bin_until" in i for g in b["groups"] for i in g["items"])
+    mid = r["items"][1]["id"]
+    assert inbox_drop.restore(proj, [mid], by=ME)["restored"] == [mid]
+    assert _row(proj, mid)["reason"] == "drop"
+    with pytest.raises(Refused, match="not in the bin"):
+        inbox_drop.restore(proj, [mid], by=ME)
+
+
+def test_a_delete_is_no_verdict_on_a_guess(proj):
+    tid = _ticket(proj, "Kitchen")
+    r = inbox_drop.drop(proj, text="x", source="tool", frm="crm", ticket=tid, by=ME)
+    inbox_drop.delete(proj, [r["batch"]], by=ME)
+    assert _row(proj, r["items"][0]["id"])["guess"]["right"] is None
+
+
+def test_the_bin_empties_after_7_days_and_put_copies_go_after_7_days(proj):
+    tid = _ticket(proj, "Kitchen")
+    r = _drop3(proj)
+    pic = next(x["id"] for x in r["items"] if x.get("name") == "kitchen.jpg")
+    txt = next(x["id"] for x in r["items"] if x.get("name") == "plan.txt")
+    inbox_drop.delete(proj, [pic], by=ME)
+    inbox_drop.put(proj, [txt], tid, how="person", by=ME)
+    later = datetime.now(UTC) + timedelta(days=6)
+    assert inbox_drop.tidy(proj, later)["removed"] == []
+    later = datetime.now(UTC) + timedelta(days=8)
+    assert sorted(inbox_drop.tidy(proj, later)["removed"]) == sorted([pic, txt])
+    assert not inbox_drop.files_dir(proj, pic).exists() and not inbox_drop.files_dir(proj, txt).exists()
+    assert (proj / ".orch" / "tickets" / tid / "artifacts" / "plan.txt").is_file(), (
+        "the ticket keeps its copy"
+    )
+
+
+def test_untouched_outside_items_leave_after_14_days_own_drops_stay(proj, monkeypatch):
+    out = inbox_drop.drop(proj, text="newsletter", source="mail", frm="news@example.org", by="orch")
+    mine = inbox_drop.drop(proj, text="my note", by=ME)
+    e = _row(proj, out["items"][0]["id"])
+    assert inbox_drop.leaves_at(e) and inbox_drop.leaves_at(_row(proj, mine["items"][0]["id"])) is None
+    day13 = datetime.now(UTC) + timedelta(days=13, hours=12)
+    monkeypatch.setattr(inbox_drop, "_now", lambda: day13)
+    soon = inbox_drop.listing(proj, clean=False)
+    assert any(i.get("leaves_soon") for g in soon["groups"] for i in g["items"]), "warned the day before"
+    day15 = datetime.now(UTC) + timedelta(days=15)
+    assert inbox_drop.tidy(proj, day15)["expired"] == [out["items"][0]["id"]]
+    assert _row(proj, out["items"][0]["id"])["reason"] == "expired"
+    assert _row(proj, mine["items"][0]["id"])["reason"] == "drop"
+
+
+def test_an_outside_item_a_person_touched_stays(proj):
+    r = inbox_drop.drop(proj, text="offer", source="tool", frm="crm", by="orch")
+    mid = r["items"][0]["id"]
+    inbox_drop.delete(proj, [mid], by=ME)
+    inbox_drop.restore(proj, [mid], by=ME)
+    assert inbox_drop.leaves_at(_row(proj, mid)) is None
+
+
+# ------------------------------------------------------------------ sureness per source
+
+
+def test_sureness_is_80_for_every_source_unless_set(proj):
+    assert config.sort_sure(proj, "phone") == 80 and config.sort_sure(proj, "computer") == 80
+    config.set_sort_sure(proj, "90, phone:70")
+    assert config.sort_sure(proj, "phone") == 70 and config.sort_sure(proj, "computer") == 90
+    assert config.sort_sure_text(config.sort_sure_all(proj)) == "90, phone:70"
+    with pytest.raises(Refused):
+        config.set_sort_sure(proj, "40")
+    with pytest.raises(Refused):
+        config.set_sort_sure(proj, "fax:70")
+
+
+def test_a_sure_guess_puts_a_drop_by_itself_only_at_its_sources_level(proj, starts, monkeypatch):
+    tid = _ticket(proj, "Kitchen offer Meier")
+    key = tickets.load(proj, tid)["key"]
+    config.set_sort_mode(proj, "suggest")
+    config.set_sort_on(proj, "computer")
+    config.set_sort_sure(proj, "80, computer:95")
+    a = inbox_drop.drop(proj, text="tiles for the kitchen offer meier", by=ME)
+    monkeypatch.setattr(
+        inbox_suggest,
+        "ask",
+        lambda root, text: (json.dumps({"ticket": key, "score": 90, "why": "kitchen"}), 0.0),
+    )
+    inbox_suggest.run(proj)
+    e = _row(proj, a["items"][0]["id"])
+    assert e["reason"] == "drop" and e["guess"]["score"] == 90, "90 < 95: stays a proposal"
+    config.set_sort_sure(proj, "80")
+    b = inbox_drop.drop(proj, text="grout colour for the kitchen offer meier", by=ME)
+    res = inbox_suggest.run(proj)
+    assert any(p["id"] == b["items"][0]["id"] for p in res["put"])
+    assert (_row(proj, b["items"][0]["id"])["ticket"] or {})["id"] == tid
+    assert starts == [], "a guess never starts a helper"
+
+
+def test_cli_inbox_commands(proj, run):
+    f = proj / "photo.jpg"
+    f.write_bytes(JPEG)
+    code, out, _ = run("inbox", "drop", str(f), "--text", "for the shop", "--json")
+    assert code == 0
+    d = json.loads(out)
+    tid = _ticket(proj, "Shop")
+    assert run("inbox", "list")[1].count("m_") == 2
+    code, out, _ = run("inbox", "put", d["batch"], tid, "--json")
+    assert code == 0 and len(json.loads(out)["put"]) == 2
+    assert "Nothing waits" in run("inbox", "list")[1]
+    code, out, _ = run("inbox", "drop", "--text", "bin me", "--json")
+    mid = json.loads(out)["items"][0]["id"]
+    assert run("inbox", "delete", mid)[0] == 0 and mid in run("inbox", "list", "--bin")[1]
+    assert run("inbox", "restore", mid)[0] == 0 and mid in run("inbox", "list")[1]
+
+
+def test_an_item_whose_file_cannot_go_on_the_ticket_stays_waiting(proj, monkeypatch):
+    """Review: a file the ticket refuses is never lost: its item stays in the Inbox with the file."""
+    tid = _ticket(proj, "Kitchen")
+    r = _drop3(proj)
+    real = tickets.attach
+
+    def attach(root, t, name, data, by, **kw):
+        if name == "plan.txt":
+            raise Refused("not allowed here")
+        return real(root, t, name, data, by, **kw)
+
+    monkeypatch.setattr(tickets, "attach", attach)
+    p = inbox_drop.put(proj, [r["batch"]], tid, how="person", by=ME)
+    txt = next(x["id"] for x in r["items"] if x.get("name") == "plan.txt")
+    assert p["waiting"] == [txt] and txt not in p["put"] and len(p["put"]) == 2
+    assert _row(proj, txt)["reason"] == "drop" and inbox_drop.files_dir(proj, txt).is_dir()
+    assert "Not saved on the ticket" in _chat(proj, tid)[0]["text"]
+
+
+def test_a_helpers_drop_gets_no_guess_and_a_sure_guess_puts_the_whole_group(proj, monkeypatch):
+    tid = _ticket(proj, "Kitchen offer Meier")
+    key = tickets.load(proj, tid)["key"]
+    config.set_sort_mode(proj, "suggest")
+    config.set_sort_on(proj, "computer")
+    helper = inbox_drop.drop(proj, text="kitchen offer meier tiles", by="agent:claude")
+    assert inbox_suggest.reachable(proj, _row(proj, helper["items"][0]["id"])) is None
+    mine = inbox_drop.drop(proj, [("k.jpg", JPEG)], text="kitchen offer meier grout", by=ME)
+    answer = json.dumps({"ticket": key, "score": 95, "why": "kitchen"})
+    monkeypatch.setattr(inbox_suggest, "ask", lambda root, text: (answer, 0.0))
+    inbox_suggest.run(proj)
+    assert all((_row(proj, x["id"])["ticket"] or {}).get("id") == tid for x in mine["items"])
+    assert len(_chat(proj, tid)) == 1, "one note for the group"
+    assert _row(proj, helper["items"][0]["id"])["reason"] == "drop"

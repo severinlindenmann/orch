@@ -3938,6 +3938,8 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
         from orch import phone_view
 
         return phone_view.queue_load(root, str(msg.get("ticket") or ""), frm, mid), ""
+    if body.get("drop") is True:  # ORCH-4001: a share into the Inbox: it waits there, no helper reads it
+        return _phone_drop(root, msg, who, final)
     by = _by_relay(frm)
     # A phone may address General by ticket id instead of body.general; both belong in the Chat day log.
     general = (body.get("general") is True and not msg.get("ticket")) or _is_general(root, msg.get("ticket"))
@@ -3997,6 +3999,40 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
     _ack_once(root, mid, frm, tid, False, f"Got it: {tickets.load(root, tid)['title']}"[:300])
     _sorted(root, msg, tid, "new", who)
     return f"new ticket {tid}", tid
+
+
+def _phone_drop(root: Path, msg: dict, who: str, final: bool) -> tuple[str, str]:
+    """ORCH-4001: a phone's share (body.drop) becomes Inbox items, never a text in Chat: no helper sees it
+    until a person puts it on a ticket (or the person picked a ticket in the share sheet). Files are kept as
+    they are. A file that cannot be fetched yet is tried again (Transient); the last try goes on without
+    it."""
+    from orch import inbox_drop
+
+    mid, frm = msg["id"], msg["from"]
+
+    def fetch(att):
+        try:
+            return _fetch_blob(root, att.get("blob_id"), att.get("size"), att.get("sha256"))
+        except Transient:
+            if not final:
+                raise
+            return None
+
+    try:
+        r = inbox_drop.from_phone(root, msg, who, fetch, final)
+    except Transient:
+        raise
+    except Refused as e:  # e.g. the Inbox is full today: the phone hears why, nothing is kept
+        _ack_once(root, mid, frm, "", True, f"Not saved in the Inbox: {e}"[:300])
+        return f"refused: {e}", ""
+    n = len(r["items"])
+    put = r.get("put") or {}
+    if put.get("put"):
+        text = f"On {put['key']}: {n} item{'s' if n != 1 else ''}"
+    else:
+        text = f"In the Inbox: {n} item{'s' if n != 1 else ''}"
+    _ack_once(root, mid, frm, put.get("ticket") or "", not put.get("put"), text)
+    return text, put.get("ticket") or ""
 
 
 SORTED_DAYS = 3  # the phone's General texts of the last days get their "where it went" line (ORCH-3430)

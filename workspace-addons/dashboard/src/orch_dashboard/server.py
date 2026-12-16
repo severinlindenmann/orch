@@ -110,7 +110,7 @@ MID_BODY = (
     400 * 1024
 )  # an add-on click: a Save carries its text (at most 160 KB as UTF-8, escaped twice as JSON)
 MID_OPS = ("addon.act", "app.env.set")  # app.env.set: an 8 KB value may double when escaped as JSON
-BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.share")
+BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.share", "inbox.drop")
 _BIG_READS = threading.BoundedSemaphore(1)
 # ORCH-3705: a big body waits at most BIG_WAIT s for the slot and must arrive within BIG_GRACE s plus 16 KB/s
 BIG_WAIT, BIG_GRACE, BIG_MIN_RATE = 30.0, 30.0, 16 * 1024
@@ -1731,6 +1731,17 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if path == "/api/inbox":  # ORCH-4001: the Inbox grouped by drop (view waiting, put, bin or all)
+            from .data import load_inbox
+
+            view = (parse_qs(query).get("view") or ["waiting"])[0]
+            d = load_inbox(self.root, self.orch_bin, view)
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
+        m = re.fullmatch(r"/api/inbox/file/(m_[a-z0-9]{16})/([^/]{1,200})", path)
+        if m:  # one item's file: pictures inline, everything else only as a download (safe previews)
+            return self._inbox_file(m.group(1), unquote(m.group(2)))
         if path == "/api/chat/days":  # History: the days that have texts, newest first
             d = load_chat_days(self.root, self.orch_bin)
             return self._send(200, json.dumps(d if d is not None else []).encode(), "application/json")
@@ -1926,7 +1937,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2500,6 +2511,28 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             {"Set-Cookie": cookie_line + tokenlogin.secure_attr(self), "Cache-Control": "no-store"},
         )
 
+    def _inbox_file(self, mid: str, name: str):
+        """ORCH-4001: the Inbox copy of a file, byte for byte. Only a picture orch itself recognised is shown
+        inline; any other file (PDF, office, HTML, text) is a download, sandboxed, never run on the page."""
+        from orch import inbox_drop
+        from orch.errors import Refused
+
+        try:
+            p, inline = inbox_drop.file_info(self.root, mid, name)
+            raw = p.read_bytes()
+        except (Refused, OSError):
+            return self._send(404, b"not found", "text/plain")
+        mime = inbox_drop._mime(raw[:200000], name)
+        inline = inline and mime in inbox_drop.INLINE
+        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "file"
+        hdr = {
+            "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe}"',
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "private, no-store",
+        }
+        return self._send(200, raw, mime if inline else "application/octet-stream", hdr)
+
     def do_POST(self):
         self._trace()
         path = self.path.split("?", 1)[0]
@@ -2516,8 +2549,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return pwlogin.post(self, path)
         if path == relaylogin.START:  # sign in through the outside sign-in page (ORCH-3033)
             return relaylogin.start_post(self)
-        if path == relaylogin.KEY:  # the page key for the way back's one-time code (ORCH-3724)
-            return relaylogin.key_post(self)
+        if path == relaylogin.FINISH:  # the way back's page finishes the sign-in (ORCH-3867)
+            return relaylogin.finish_post(self)
         if path == "/session/profile":  # the profile picker is retired (ORCH-3034)
             return self._send(410, tokenlogin.PROFILE_RETIRED.encode(), "text/plain; charset=utf-8")
         if path in ("/session/logout", "/session/end"):
@@ -3030,6 +3063,11 @@ def warm(srv) -> None:
     tickets; the first page would wait for all of it). Only the started server (cli.main) calls it."""
 
     def build():
+        # the page and its script bundles are made before the first link opens, not by the first request (r12 #37:
+        # the first paint took 4 s on Windows, every later one under 1 s)
+        for page in ("index.html", "signin.html"):
+            with contextlib.suppress(Exception):
+                versioned_page(web_file(page))
         try:
             # the last run's copy first, served to the first pages while this builds (ORCH-3652), then the build
             srv.state_cache.warm()

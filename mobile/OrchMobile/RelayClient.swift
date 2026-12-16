@@ -199,7 +199,12 @@ struct URLSessionRelayClient: RelayAPI {
         return try JSONCoding.decoder.decode(ListResponse<PhoneMessage>.self, from: try await request("GET", path))
     }
     func updates() async throws -> [TicketUpdate] {
-        try JSONCoding.decoder.decode(ListResponse<TicketUpdate>.self, from: try await request("GET", "/v1/phone/updates")).items
+        let data = try await request("GET", "/v1/phone/updates")
+        let key = base.absoluteString + "|" + (credentials?.phoneId ?? "")
+        if let hit = DecodeCache.updates.hit(key, data) { return hit }
+        let items = try JSONCoding.decoder.decode(ListResponse<TicketUpdate>.self, from: data).items
+        DecodeCache.updates.store(key, data, items)
+        return items
     }
     func answer(_ r: AnswerRequest) async throws -> SendReceipt {
         try JSONCoding.decoder.decode(SendReceipt.self, from: try await request("POST", "/v1/phone/answer", body: r, keepURLError: true))
@@ -412,3 +417,18 @@ enum Thumbnail {
     }
     static func evictAll() { cache.removeAllObjects() }
 }
+
+/// The last answer of a list endpoint and what it decoded to (ORCH-3460). With 30 workspaces x 200 chats a quiet refresh
+/// spent most of its 640 ms decoding every ticket update again; the same bytes now return the same array (one byte
+/// compare, and `updates != new` is then a pointer check). Keyed by relay and phone, so a new pairing never reuses it.
+final class UnchangedDecode<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: (key: String, data: Data, value: T)?
+    func hit(_ key: String, _ data: Data) -> T? {
+        lock.lock(); defer { lock.unlock() }
+        guard let last, last.key == key, last.data == data else { return nil }
+        return last.value
+    }
+    func store(_ key: String, _ data: Data, _ value: T) { lock.lock(); last = (key, data, value); lock.unlock() }
+}
+enum DecodeCache { static let updates = UnchangedDecode<[TicketUpdate]>() }
