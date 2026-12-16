@@ -1091,7 +1091,7 @@ def _lead_stale(root: Path, rec: dict, at: float) -> str | None:
     except (KeyError, ValueError):
         idle = 0
     if idle > lease_seconds():
-        return f"the lead helper of its space gave no sign for {int(lease_seconds() // 60)} minutes"
+        return f"the lead helper of its space was silent for {int(lease_seconds() // 60)} minutes"
     try:
         t = tickets.load(root, rec["ticket"])
     except Exception:  # noqa: BLE001 - a ticket that cannot be read is held by nobody

@@ -698,7 +698,7 @@ window.DOCS_SAMPLE = {
      "detail": "It takes each one the same way every helper takes a ticket, so no ticket ever has two helpers. It counts as one helper.",
      "branch": [
       {
-       "if": "The lead stops, gives no sign for 30 minutes, or a ticket is finished",
+       "if": "The lead stops, is silent for 30 minutes, or a ticket is finished",
        "then": "That ticket is free again"
       }
      ]
