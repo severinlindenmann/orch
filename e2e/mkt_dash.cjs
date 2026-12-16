@@ -43,9 +43,19 @@ async function dash(base, launch, dir, plan) {
   page.on('pageerror', e => out.errors.push(e.message));
   const key = k => page.locator(`[data-key="${k}"]`);
   await signIn(page, launch, WAIT);
+  // back to Settings > Add-ons: an add-on page (a frame of its own server) can keep the old page's load open, so
+  // wait for the address only, then for the list; once more with a fresh load when orch was just restarting
   const home = async () => {
-    await page.goto(base + '/#settings');
-    await key('settings-home').waitFor({ timeout: WAIT });
+    for (let i = 0; ; i++) {
+      try {
+        await page.goto(base + '/#settings', { waitUntil: 'commit', timeout: WAIT });
+        await key('settings-home').waitFor({ timeout: WAIT });
+        return;
+      } catch (e) {
+        if (i >= 1) throw e;
+        await page.goto('about:blank');
+      }
+    }
   };
   // a row stays open while the page lives: open it only when it is closed
   const openRow = async name => {
@@ -88,9 +98,10 @@ async function dash(base, launch, dir, plan) {
     // it works after the add: its page opens in the dashboard (add-ons without a page have no address)
     if (a.page) {
       await page.goto(base + '/#addon/' + a.name);
-      await page.waitForTimeout(1500);
+      // its page has drawn: a heading or its own frame in the main area, and no Page not found
+      const drawn = await page.locator('main h1, main iframe.embed').first().waitFor({ timeout: WAIT }).then(() => true, () => false);
       const notFound = await page.getByText('Page not found').count();
-      step.page = notFound ? 'not found' : 'opens';
+      step.page = notFound ? 'not found' : drawn ? 'opens' : 'blank';
       await shoot(page, dir, `${a.name}-page`);
     }
     // and it goes again: Remove for one from orch, the switch for a built-in one (no Remove)
