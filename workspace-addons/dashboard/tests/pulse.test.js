@@ -98,3 +98,19 @@ test('Pause keeps new lines aside, Go on draws them; a line comes once', () => {
   for (const e of c.pulseUi.pending) c.pulseTake(e);
   assert.equal(c.pulseUi.list.length, 2);
 });
+
+test('a stream the server closed for good is not opened again on every draw; Try again does', () => {
+  let made = 0;
+  function EventSource() { made++; this.readyState = 0; this.addEventListener = () => {}; this.close = () => {}; }
+  const c = load({EventSource});
+  c.pulseConnect();
+  assert.equal(made, 1);
+  const src = c.pulseUi.src;
+  src.readyState = 2; src.onerror();
+  assert.equal(c.pulseUi.state, 'offline');
+  c.pulseConnect(); c.pulseConnect();
+  assert.equal(made, 1, 'no new stream after a hard failure until Try again');
+  c.pulseUi.failed = false;
+  c.pulseConnect();
+  assert.equal(made, 2);
+});

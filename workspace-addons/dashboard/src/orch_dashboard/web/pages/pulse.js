@@ -18,7 +18,7 @@ const PULSE_WORKING = 4 * PULSE_MIN; // a helper line this young: the ticket is 
 const PULSE_KEEP = 3 * 60 * PULSE_MIN; // what the page holds (the widest time choice)
 const PULSE_SEEN = 'orch.pulse.seen';  // when the person last looked at the page (this browser)
 const pulseUi = {byId:new Map(), list:[], pending:[], paused:false, state:'idle', src:null, last:60, f:'all', open:null, sel:null,
-  fold:false, needsAll:false, seen:null, since:null, timer:null, fresh:new Set(), drawn:0};
+  fold:false, needsAll:false, seen:null, since:null, timer:null, fresh:new Set(), drawn:0, failed:false};
 
 // ---- the stream -----------------------------------------------------------------------------------------------
 const pulseAt = e => { const t = Date.parse(e?.at); return Number.isNaN(t) ? null : t; };
@@ -43,7 +43,10 @@ function pulseTake(e) {
   if (pulseAdd(e)) pulseUi.fresh.add(e.id);
 }
 function pulseConnect() {
-  if (pulseUi.src || snapshot || typeof EventSource !== 'function') return;
+  if (pulseUi.src || snapshot) return;
+  if (typeof EventSource !== 'function') { pulseUi.state = 'offline'; return; }
+  // a stream the server closed for good is opened again only by Try again (never on every draw)
+  if (pulseUi.failed) { pulseUi.state = 'offline'; return; }
   // the since-you-left line needs what happened since the last look (at most a day), the traces the last 3 h
   const seen = pulseSeen(), back = seen ? Math.min(24 * 60, Math.max(180, Math.ceil((Date.now() - seen) / PULSE_MIN) + 1)) : 180;
   pulseUi.since = Date.now() - back * PULSE_MIN;
@@ -53,7 +56,7 @@ function pulseConnect() {
   src.addEventListener('activity', m => { try { pulseTake(JSON.parse(m.data)); } catch (_) { return; } pulseUi.state = 'live'; pulseSoon(); });
   src.addEventListener('problem', () => { pulseUi.state = 'offline'; pulseSoon(); });
   src.onopen = () => { if (pulseUi.state !== 'live') { pulseUi.state = 'live'; pulseSoon(); } };
-  src.onerror = () => { if (src.readyState === 2) { pulseUi.src = null; } pulseUi.state = 'offline'; pulseSoon(); };
+  src.onerror = () => { if (src.readyState === 2) { pulseUi.src = null; pulseUi.failed = true; } pulseUi.state = 'offline'; pulseSoon(); };
 }
 function pulseClose() {
   pulseUi.src?.close();
@@ -66,7 +69,7 @@ let pulseDraw = 0;
 function pulseSoon() {
   if (pulseDraw) return;
   // a burst of lines is drawn once; the page waits while a line is open, so nothing moves under the reader
-  pulseDraw = setTimeout(() => { pulseDraw = 0; if (route().kind === 'pulse') render(); }, 250);
+  pulseDraw = setTimeout(() => { pulseDraw = 0; if (route().kind === 'pulse' && (!pulseUi.sel || pulseUi.state !== 'live')) render(); }, 250);
 }
 function pulseSeen() {
   if (pulseUi.seen != null) return pulseUi.seen;
@@ -372,7 +375,7 @@ function pulsePage() {
   if (pulseUi.state === 'loading' && !pulseUi.list.length) return fragment(head, notice, window.UI.state({kind:'loading'}));
   const since = pulseSince(pulseUi.list, pulseSeen() || now - 60 * PULSE_MIN, {questions:needs.filter(i => i.question).length, results:needs.filter(i => !i.question).length}, now);
   const sinceLine = h('p', {className:'since-line', 'data-key':'pulse-since', role:'status'}, window.UI.statusIcon(since.tone), h('span', {}, since.text));
-  if (!pulseUi.list.length && !needs.length && pulseUi.state !== 'offline') {
+  if (!pulseUi.list.length && !needs.length && pulseUi.state === 'live') {
     return fragment(head, sinceLine, window.UI.pageEmpty({title:'All quiet', text:'No helper worked in the last 3 hours and nothing waits for you. New lines show up here by themselves.', dataKey:'pulse-empty'}));
   }
   pulseUi.fresh.clear();
@@ -392,7 +395,7 @@ globalThis.document?.addEventListener?.('click', ev => {
   else if (what === 'needs-all') pulseUi.needsAll = true;
   else if (what === 'needs-few') pulseUi.needsAll = false;
   else if (what === 'goto-needs') { pulseUi.needsAll = true; render(); document.getElementById('pulse-needs')?.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); return; }
-  else if (what === 'retry') { pulseUi.src?.close(); pulseUi.src = null; pulseConnect(); }
+  else if (what === 'retry') { pulseUi.src?.close(); pulseUi.src = null; pulseUi.failed = false; pulseConnect(); }
   else if (what === 'open') {
     const mark = ev.target.closest('.pulse-mark');
     if (mark) { pulseUi.open = b.dataset.tk; pulseUi.sel = mark.dataset.id; }
@@ -400,4 +403,4 @@ globalThis.document?.addEventListener?.('click', ev => {
   } else return;
   render();
 });
-globalThis.addEventListener?.('keydown', ev => { if (ev.key === 'Escape' && route().kind === 'pulse' && (pulseUi.sel || pulseUi.open) && !document.querySelector('dialog[open]')) { pulseUi.sel = null; pulseUi.open = null; render(); } });
+globalThis.addEventListener?.('keydown', ev => { if (ev.key === 'Escape' && !ev.defaultPrevented && !ev.target?.closest?.('input, textarea, select, [contenteditable]') && route().kind === 'pulse' && (pulseUi.sel || pulseUi.open) && !document.querySelector('dialog[open]')) { pulseUi.sel = null; pulseUi.open = null; render(); } });
