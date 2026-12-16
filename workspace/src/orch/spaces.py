@@ -59,8 +59,48 @@ def path(root: Path, sid: str) -> Path:
     return folder(root) / f"{sid}.json"
 
 
-def files_dir(root: Path, sid: str) -> Path:
-    return path(root, sid).parent / sid / "files"
+def files_dir(root: Path, sid: str, *, make: bool = False) -> Path:
+    """The space's files folder. A link or a file anywhere on the way from .orch is refused; `make` creates
+    the missing parts one at a time."""
+    path(root, sid)  # a real space id
+    cur = Path(root) / ".orch"
+    for part in ("spaces", sid, "files"):
+        cur = cur / part
+        if cur.is_symlink():
+            raise Refused("The files folder of this space is a link. orch will not use it.")
+        if cur.exists() and not cur.is_dir():
+            raise Refused("The files folder of this space is blocked by a file. Move that file away.")
+        if make and not cur.exists():
+            cur.mkdir()
+    return cur
+
+
+FILE_RE = re.compile(r"^[^/\\\x00]{1,120}$")
+
+
+def file_ok(name) -> bool:
+    """A to-do file name as stored: a plain name inside the files folder, never a path."""
+    return (
+        isinstance(name, str)
+        and bool(FILE_RE.match(name))
+        and name not in (".", "..")
+        and not name.startswith(".")
+    )
+
+
+def _file(root: Path, sid: str, name) -> Path | None:
+    """The stored file of a to-do, or None for a name that is not a plain file name or a link."""
+    if not file_ok(name):
+        return None
+    p = files_dir(root, sid) / name
+    return None if p.is_symlink() else p
+
+
+def _drop_file(root: Path, sid: str, name) -> None:
+    with contextlib.suppress(OSError, Refused):
+        p = _file(root, sid, name)
+        if p is not None:
+            p.unlink()
 
 
 @contextlib.contextmanager
@@ -168,8 +208,9 @@ def problems(doc) -> list[str]:
             out.append(f"to-do {d['id']} has no stage")
         if not isinstance(d.get("done"), bool):
             out.append(f"to-do {d['id']} has no done")
-        if not isinstance(d.get("files", []), list):
-            out.append(f"to-do {d['id']} files is not a list")
+        fl = d.get("files", [])
+        if not isinstance(fl, list) or len(fl) > MAX_TODO_FILES or not all(file_ok(f) for f in fl):
+            out.append(f"to-do {d['id']} files is not a list of plain file names")
     stage = doc.get("stage")
     if not isinstance(stage, dict) or any(v not in STAGES for v in stage.values()):
         out.append("stage is not a map of ticket ids to stages")
@@ -571,8 +612,7 @@ def remove(root: Path, ref, item: str, by: str) -> tuple[dict, dict]:
 
         sp = update(root, sp["id"], fn, by, f"Deleted the to-do {item}")
         for name in gone.get("files") or []:
-            with contextlib.suppress(OSError):
-                (files_dir(root, sp["id"]) / name).unlink()
+            _drop_file(root, sp["id"], name)
         return sp, {"kind": "todo", "todo": gone}
     with _parents_lock(root):
         sp = resolve(root, ref)
@@ -670,8 +710,8 @@ def _move_to(root: Path, ref, item: str, to, st: str | None, by: str) -> dict:
             d = dict(_todo(src_sp, item))
             names = []
             for name in d.get("files") or []:
-                src = files_dir(root, sp["id"]) / name
-                if src.is_file():
+                src = _file(root, sp["id"], name)
+                if src is not None and src.is_file():
                     names.append(_copy_in(root, dest["id"], src))
 
             def put(s):
@@ -688,13 +728,11 @@ def _move_to(root: Path, ref, item: str, to, st: str | None, by: str) -> dict:
                 dest = update(root, dest["id"], put, by, f"Took a to-do from {sp['name']}")
             except Exception:
                 for name in names:  # not saved there: its copied files go too
-                    with contextlib.suppress(OSError):
-                        (files_dir(root, dest["id"]) / name).unlink()
+                    _drop_file(root, dest["id"], name)
                 raise
             update(root, sp["id"], take, by, f"Moved the to-do {item} to {dest['name']}")
             for name in moved.get("files") or []:
-                with contextlib.suppress(OSError):
-                    (files_dir(root, sp["id"]) / name).unlink()
+                _drop_file(root, sp["id"], name)
             return dest
         t = _member(root, sp, item)
         if t.get("parent") and (_lookup(root, t["parent"]) or {}).get("space") == sp["id"]:
@@ -765,8 +803,7 @@ def _next_todo_id(s: dict) -> str:
 def _copy_in(root: Path, sid: str, src: Path) -> str:
     """Copy one file into the space's files folder; the name it got (a number added when taken)."""
     name = tickets.attach_name(src.name, originals=True)
-    d = files_dir(root, sid)
-    d.mkdir(parents=True, exist_ok=True)
+    d = files_dir(root, sid, make=True)
     stem, _, ext = name.rpartition(".")  # attach_name always keeps an extension
     for n in range(1, 1000):
         target = d / (name if n == 1 else f"{stem}-{n}.{ext}")
@@ -871,8 +908,7 @@ def todo(
         )
     except Exception:
         for name in names:  # the to-do was not saved: its copied files go too
-            with contextlib.suppress(OSError):
-                (files_dir(root, sp["id"]) / name).unlink()
+            _drop_file(root, sp["id"], name)
         raise
     return sp, out
 

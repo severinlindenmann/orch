@@ -398,3 +398,27 @@ def test_a_name_is_checked_under_the_names_lock(proj, run):
     for th in threads:
         th.join()
     assert len(made) == 1 and all("open already" in e for e in errors)
+
+
+def test_file_names_from_the_space_file_never_reach_outside(proj, run, space_ok):
+    sp = new_space(run)
+    ok(run, "space", "todo", sp["id"], "X")
+    p = proj / ".orch" / "spaces" / f"{sp['id']}.json"
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    victim = proj / "keep.txt"
+    victim.write_text("mine", encoding="utf-8")
+    doc["todos"][0]["files"] = ["../../../keep.txt"]
+    p.write_text(json.dumps(doc), encoding="utf-8")
+    assert "damaged" in refused(run, "space", "remove", sp["id"], "d1")
+    assert victim.read_text(encoding="utf-8") == "mine"
+    assert spaces.problems(doc) and not spaces.file_ok("..") and not spaces.file_ok("a/b")
+
+
+def test_a_linked_files_folder_is_refused(proj, run, tmp_path_factory):
+    sp = new_space(run)
+    outside = tmp_path_factory.mktemp("outside")
+    (proj / ".orch" / "spaces" / sp["id"]).mkdir()
+    (proj / ".orch" / "spaces" / sp["id"] / "files").symlink_to(outside, target_is_directory=True)
+    (proj / "visa.txt").write_text("x", encoding="utf-8")
+    assert "is a link" in refused(run, "space", "todo", sp["id"], "X", "--file", "visa.txt")
+    assert not list(outside.iterdir())
