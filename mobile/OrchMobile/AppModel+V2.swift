@@ -41,23 +41,33 @@ extension AppModel {
     /// One pull of the feed now (Load on open waits for its page this way between the live stream's items).
     func pullItemsNow() async { await loadItems() }
 
+    /// One pull at a time (ORCH-4237): the refresh, a ticket opening and a decision each pulled, two pulls started
+    /// from the same fold, and the later end put an older fold back (cards appeared, vanished and came back).
     private func loadItems() async {
+        await feedFlight.run { [weak self] in await self?.loadItemsPass() }
+    }
+
+    private func loadItemsPass() async {
         if feedState != false {
             if await loadFeed() { return }
         }
         guard !v2Missing else { return }
-        var fold = v2, cursor = v2Cursor, pages = 0
+        let generation = dataGeneration
+        var pulled: [V2Message] = [], cursor = v2Cursor, pages = 0
         while pages < 10 {
             let page: PhoneItemsPage
             do { page = try await relayClient.items(after: cursor, limit: 200) }
-            catch RelayError.api(404, _, _) { v2Missing = true; return }
+            catch RelayError.api(404, _, _) { if generation == dataGeneration { v2Missing = true }; return }
             catch { break }
-            for item in page.items { if let m = V2Message(item) { fold.apply(m) } }
+            pulled += page.items.compactMap { V2Message($0) }
             if let n = page.next { cursor = n }
             pages += 1
             if page.more != true { break }
         }
+        guard generation == dataGeneration else { return }   // signed out or paired again meanwhile
         v2Cursor = cursor
+        var fold = v2   // what changed during the pull stays: the pages go on top of the fold as it is now
+        for m in pulled { fold.apply(m) }
         settle(fold)
     }
 
@@ -67,25 +77,32 @@ extension AppModel {
         // Live items that come during the pull wait for its end and then go on top, without those the pull already had
         // (applied again they could undo a newer ticket snapshot, and their cursor would move back).
         var pulled = Set<String>()
+        let generation = dataGeneration
         feedPulling = true
-        defer { feedPulling = false; flushLive(skipping: pulled) }
-        var fold = v2, cursor = feedCursor, pages = 0
+        defer { feedPulling = false; if generation == dataGeneration { flushLive(skipping: pulled) } }
+        // ORCH-4237: the pages are applied at the end on top of the fold as it is then, not on a copy taken before the
+        // awaits (that copy put back an older state). `restart`: the relay did not know the cursor, so read from scratch.
+        var items: [V2Message] = [], restart = false, cursor = feedCursor, pages = 0
         while pages < 10 {
             let page: PhoneItemsPage
             do { page = try await relayClient.feed(after: cursor, limit: 200) }
             catch RelayError.api(404, _, _) where feedState == nil { feedState = false; return false }
-            catch RelayError.api(422, _, _) where cursor != nil { cursor = nil; fold = V2Fold(); continue }   // a cursor of another relay: read it again
+            catch RelayError.api(422, _, _) where cursor != nil { cursor = nil; items = []; pulled = []; restart = true; continue }   // a cursor of another relay: read it again
             catch { if feedState == nil { return false } else { break } }   // not known yet: ask again with the next refresh
+            guard generation == dataGeneration else { return true }   // signed out or paired again meanwhile
             feedState = true
             for item in page.items {
                 if let id = item.message["id"]?.string { pulled.insert(id) }
-                if let m = V2Message(item) { fold.apply(m) }
+                if let m = V2Message(item) { items.append(m) }
             }
             if let n = page.next { cursor = n }
             pages += 1
             if page.more != true { break }
         }
+        guard generation == dataGeneration else { return true }
         feedCursor = cursor
+        var fold = restart ? V2Fold() : v2
+        for m in items { fold.apply(m) }
         settle(fold)
         return true
     }
@@ -106,7 +123,9 @@ extension AppModel {
     func followFeedLive() async {
         guard !useMock || watchInMock else { return }
         var failures = 0
-        while !Task.isCancelled, failures < 5 {
+        let generation = dataGeneration
+        defer { liveUp = false }
+        while !Task.isCancelled, failures < 5, generation == dataGeneration {
             if feedState == false { return }   // an older relay: push and the pull only
             guard feedState == true else {
                 try? await Task.sleep(for: .seconds(10)); failures += 1; continue   // the first pull decides
@@ -118,16 +137,19 @@ extension AppModel {
             do {
                 flushLive()
                 let stream = try await relayClient.feedLive(after: feedCursor)
+                liveUp = true
                 for try await item in stream {
                     failures = 0
+                    guard generation == dataGeneration else { return }   // an item of the old pairing: never shown
                     queueLive(item)
                     if Task.isCancelled { flushLive(); return }
                 }
+                liveUp = false
                 flushLive()
                 failures = Self.liveFailures(failures, cleanEndAfter: Date().timeIntervalSince(opened))
-            } catch RelayError.unauthorized { flushLive(); return }
+            } catch RelayError.unauthorized { liveUp = false; flushLive(); return }
             catch RelayError.api(let status, _, _) where status == 404 || status == 429 { flushLive(); return }
-            catch { flushLive(); failures += 1 }
+            catch { liveUp = false; flushLive(); failures += 1 }
             try? await Task.sleep(for: .seconds(2 << min(failures, 4)))
         }
     }

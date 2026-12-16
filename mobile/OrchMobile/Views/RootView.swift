@@ -5,7 +5,9 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// ORCH-3542 (owner pick D1): the bottom bar with Chats and Start. `-startTab start` opens on Start (screenshots).
     @State private var mainTab: MainTab = UserDefaults.standard.string(forKey: "startTab") == "start" ? .start : .chats
-    private var watching: Bool { model.phase == .ready && scenePhase == .active }
+    /// ORCH-4237: a short inactive moment (Control Center, a notification, the app switcher, a call) keeps the poll and
+    /// the live stream; only the background ends them.
+    private var watching: Bool { model.phase == .ready && scenePhase != .background }
     var body: some View {
         Group {
             if model.phase == .ready {
@@ -28,14 +30,18 @@ struct RootView: View {
         .task { await model.finishPendingSignOut() }   // a sign-out the relay has not heard yet (ORCH-3695)
         .task(id: watching) {
             guard watching else { return }
-            // the 10 s pull and, on a relay with the feed, its live stream; both end when the app leaves the foreground
+            // the 10 s pull (its first one at once) and, on a relay with the feed, its live stream; both end in the background
             await withTaskGroup(of: Void.self) { group in
                 group.addTask { await model.watchWhileOpen() }
                 group.addTask { await model.followFeedLive() }
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.reloadCredentialsIfNeeded(); Task { await model.finishPendingSignOut() } }
+            if phase == .active {
+                model.reloadCredentialsIfNeeded(); Task { await model.finishPendingSignOut() }
+                // fresh within a moment of coming back (ORCH-4237), unless the watch loop's first pass just ran
+                if model.phase == .ready { Task { await model.refreshIfStale() } }
+            }
             else if model.phase == .ready { model.sendChosenAnswersNow(); model.persistForBackground() }
         }
         .onChange(of: model.answerTick + model.sendTick + model.errorTick + model.noticeTick) { _, _ in
