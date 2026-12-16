@@ -1225,6 +1225,8 @@ def _dashboard_addresses(workspaces: list[str]) -> list[list]:
             table = config.read(Path(ws)).get("dashboard")
             host = str(ipaddress.IPv4Address(str(table["listen"]).strip()))
             port = table["listen_port"]
+            if host == "0.0.0.0" and table.get("listen_all") is not True:
+                continue  # an older default, now the private network address only (ORCH-4310): never all
         except Exception:
             continue
         if isinstance(port, int) and not isinstance(port, bool) and 1024 <= port <= 65535:
