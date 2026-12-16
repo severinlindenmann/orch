@@ -37,6 +37,33 @@ class FakeRelay:
             None  # a function that changes the hand-over before it is sealed (tests of the checks)
         )
         self.calls = []
+        self.handover = "sh_abc123"  # None: an older relay that sends none
+        self.items = [
+            {
+                "id": "ws_pilatus",
+                "name": "Pilatus",
+                "icon": "code",
+                "color": "indigo",
+                "current": True,
+                "dashboard_url": ORIGIN,
+                "online": True,
+                "last_seen": 1700000000,
+                "web_app": False,
+            },
+            {
+                "id": "ws_rigi",
+                "name": "Rigi",
+                "icon": None,
+                "color": None,
+                "current": False,
+                "dashboard_url": None,
+                "online": False,
+                "last_seen": None,
+                "web_app": True,
+            },
+        ]
+        self.ended = False
+        self.sent = []  # (path, headers, body) of the places calls
 
     def pub(self, sk=None) -> str:
         raw = (
@@ -78,7 +105,15 @@ class FakeRelay:
             if self.ticket_edit:
                 t = self.ticket_edit(t)
             text = json.dumps(t, separators=(",", ":"))
-            return 200, {"ticket": text, "sig": b64u(self.sk.sign(text.encode())), "key": self.pub()}
+            got = {"ticket": text, "sig": b64u(self.sk.sign(text.encode())), "key": self.pub()}
+            return 200, {**got, "handover": self.handover} if self.handover else got
+        if path == "/v1/signin/places":
+            self.sent.append((path, dict(headers), body))
+            if self.ended:
+                err = Refused("handover_ended")
+                err.status = 403
+                raise err
+            return 200, {"items": self.items}
         if path == "/v1/signin/check":
             return 200, {"people": {pid: self.people.get(pid) for pid in body["people"]}}
         raise AssertionError(path)
@@ -159,6 +194,7 @@ def test_happy_path_signs_in_and_pins_the_key(tws):
         "iss": RELAY,
         "gen": 0,
         "origin": ORIGIN,
+        "handover": "sh_abc123",
     }
     assert signin_relay.status(tws)["key_pinned"]
     # nothing secret of the flow is left on disk; the browser value only ever as its hash
@@ -643,3 +679,146 @@ def test_callers_with_no_known_address_share_one_budget(tws):
     with pytest.raises(signin_relay.TooMany):
         signin_relay.start(tws, ORIGIN, signin_relay.UNKNOWN)
     signin_relay.start(tws, ORIGIN, "198.51.100.7")
+
+
+# ---- the person's other workspaces (ORCH-4249) ----
+
+
+def _places_session(tws):
+    signin_relay.forget_places()
+    return dashlogin.open_relay_session(tws, _sign_in(tws), "Firefox on Linux")
+
+
+def test_the_handover_is_kept_in_the_session_only_and_never_shown(tws):
+    s = _places_session(tws)
+    assert dashlogin.relay_handover(tws, s["sid"]) == "sh_abc123"
+    got = dashlogin.session(tws, s["cookie"], s["page"])
+    assert "handover" not in got and "sh_abc123" not in json.dumps(dashlogin.list_sessions(tws))
+
+
+@pytest.mark.parametrize("bad", ["x_abc123", "sh_", "sh_ab", "sh_" + "a" * 101, "sh_a b c", 5, ["sh_abc"]])
+def test_a_badly_formed_handover_is_dropped(tws, bad):
+    fake(tws).handover = bad
+    p = _sign_in(tws)
+    assert "handover" not in p
+    s = dashlogin.open_relay_session(tws, p, "")
+    assert dashlogin.relay_handover(tws, s["sid"]) is None
+    assert signin_relay.places(tws, {"sid": s["sid"]}) is None
+
+
+def test_an_older_relay_without_a_handover_gives_no_places(tws):
+    fake(tws).handover = None
+    s = dashlogin.open_relay_session(tws, _sign_in(tws), "")
+    assert signin_relay.places(tws, {"sid": s["sid"]}) is None
+    assert not fake(tws).sent
+
+
+def test_places_asks_with_the_handover_and_checks_every_field(tws):
+    s = _places_session(tws)
+    rows = signin_relay.places(tws, {"sid": s["sid"]})
+    assert [r["name"] for r in rows] == ["Pilatus", "Rigi"]
+    assert rows[0] == {
+        "id": "ws_pilatus",
+        "name": "Pilatus",
+        "icon": "code",
+        "color": "indigo",
+        "current": True,
+        "dashboard_url": ORIGIN,
+        "online": True,
+        "last_seen": 1700000000,
+        "web_app": False,
+    }
+    assert rows[1]["dashboard_url"] is None and rows[1]["web_app"] is True
+    assert fake(tws).sent[0][2] == {"handover": "sh_abc123"}
+
+
+def test_places_drops_what_does_not_fit(tws):
+    base = dict(fake(tws).items[0])
+    fake(tws).items = [
+        {**base, "id": "a", "dashboard_url": "http://evil.example.org"},  # not https: the address goes
+        {**base, "id": "b", "dashboard_url": "https://user:pw@x.example.org"},
+        {**base, "id": "c", "dashboard_url": "https://X.Example.org:443/path?q=1"},
+        {**base, "id": "d", "icon": "Not An Icon", "color": "x" * 40},
+        {**base, "id": "bad id"},
+        {**base, "id": "e", "name": "\u202eevil\n" + "n" * 100},
+        {**base, "id": "f", "name": 5},
+        "nope",
+    ]
+    s = _places_session(tws)
+    rows = {r["id"]: r for r in signin_relay.places(tws, {"sid": s["sid"]})}
+    assert sorted(rows) == ["a", "b", "c", "d", "e"]
+    assert rows["a"]["dashboard_url"] is None and rows["b"]["dashboard_url"] is None
+    assert rows["c"]["dashboard_url"] == "https://x.example.org"
+    assert rows["d"]["icon"] is None and rows["d"]["color"] is None
+    assert rows["e"]["name"].startswith("evil") and len(rows["e"]["name"]) == 60
+
+
+def test_places_has_at_most_200_rows(tws):
+    base = fake(tws).items[0]
+    fake(tws).items = [{**base, "id": f"w{i}", "name": f"W{i}"} for i in range(260)]
+    s = _places_session(tws)
+    assert len(signin_relay.places(tws, {"sid": s["sid"]})) == 200
+
+
+def test_places_are_kept_for_ten_minutes_per_session(tws, monkeypatch):
+    s = _places_session(tws)
+    signin_relay.places(tws, {"sid": s["sid"]})
+    signin_relay.places(tws, {"sid": s["sid"]})
+    assert len(fake(tws).sent) == 1
+    clock = [time.monotonic() + signin_relay.PLACES_FRESH + 1]
+    monkeypatch.setattr(signin_relay.time, "monotonic", lambda: clock[0])
+    signin_relay.places(tws, {"sid": s["sid"]})
+    assert len(fake(tws).sent) == 2
+
+
+def test_places_keep_the_last_good_list_while_offline_for_at_most_24_hours(tws, monkeypatch):
+    s = _places_session(tws)
+    first = signin_relay.places(tws, {"sid": s["sid"]})
+    fake(tws).down = True
+    start = time.monotonic()
+    clock = [start + signin_relay.PLACES_FRESH + 1]
+    monkeypatch.setattr(signin_relay.time, "monotonic", lambda: clock[0])
+    assert signin_relay.places(tws, {"sid": s["sid"]}) == first
+    clock[0] = start + signin_relay.OFFLINE_MAX + 5
+    assert signin_relay.places(tws, {"sid": s["sid"]}) is None
+
+
+def test_places_after_a_failure_wait_a_minute_before_asking_again(tws, monkeypatch):
+    s = _places_session(tws)
+    fake(tws).down = True
+    clock = [time.monotonic()]
+    monkeypatch.setattr(signin_relay.time, "monotonic", lambda: clock[0])
+    signin_relay.places(tws, {"sid": s["sid"]})
+    tries = len(fake(tws).calls)
+    signin_relay.places(tws, {"sid": s["sid"]})
+    assert len(fake(tws).calls) == tries  # no new request within PLACES_RETRY
+    fake(tws).down = False
+    clock[0] += signin_relay.PLACES_RETRY + 1
+    assert signin_relay.places(tws, {"sid": s["sid"]})
+
+
+def test_places_without_any_list_and_no_answer_is_none(tws):
+    s = _places_session(tws)
+    fake(tws).down = True
+    assert signin_relay.places(tws, {"sid": s["sid"]}) is None
+
+
+def test_an_ended_handover_drops_the_list_and_keeps_the_session(tws, monkeypatch):
+    s = _places_session(tws)
+    assert signin_relay.places(tws, {"sid": s["sid"]})
+    fake(tws).ended = True
+    later = time.monotonic() + 700
+    monkeypatch.setattr(signin_relay.time, "monotonic", lambda: later)
+    assert signin_relay.places(tws, {"sid": s["sid"]}) == []
+    assert dashlogin.session(tws, s["cookie"], s["page"]) is not None  # /v1/signin/check decides that
+
+
+def test_places_is_none_while_the_door_is_off(tws):
+    s = _places_session(tws)
+    signin_relay.turn_off(tws)
+    assert signin_relay.places(tws, {"sid": s["sid"]}) is None
+
+
+def test_places_for_a_session_that_is_not_a_relay_session_is_none(tws):
+    assert signin_relay.places(tws, {"sid": "nope"}) is None
+    assert signin_relay.places(tws, {}) is None

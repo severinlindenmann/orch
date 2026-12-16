@@ -89,6 +89,7 @@ pub fn router(app: AppState) -> Router {
             crate::phone::router()
                 .merge(crate::feed::device_router())
                 .merge(crate::webapp::router())
+                .merge(crate::places::app_router())
                 .route_layer(axum::middleware::from_fn_with_state(
                     app.clone(),
                     crate::phone::same_origin_only,
@@ -432,6 +433,8 @@ pub fn app_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         }
     };
     Router::new()
+        // ORCH-4249: the relay's sign-in page for people = the web app, whose home is "Your workspaces"
+        .route("/login", get(crate::places::login))
         .route(
             "/app",
             get(|| async { app_file("text/html; charset=utf-8", include_str!("../web/app.html")) }),

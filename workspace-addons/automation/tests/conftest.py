@@ -112,6 +112,11 @@ elif args[:2] == ["run", "start"]:
         print(json.dumps({{"error": "No agent found; set one later: orch config set workspace.agent <name>"}})); sys.exit(2)
     if (root / ("capped-" + tid)).exists():
         print(json.dumps({{"error": "This ticket already ran 20 times on its own today; start it yourself or wait until tomorrow."}})); sys.exit(2)
+    if (root / ("held-" + tid)).exists():  # like core when Monitor says new helpers wait (ORCH-4047 hold)
+        t = load(tid); t["status"] = "waiting"
+        t["waiting_on"] = {{"kind": "external", "ref": "Monitor: Processor overloaded", "hold": "monitor", "was": "ready"}}
+        save(t)
+        print(json.dumps({{"error": "Not started: Monitor: Processor overloaded: new helpers wait: This computer load_per_core 1.1"}})); sys.exit(2)
     if (root / ("busy-" + tid)).exists():
         print(json.dumps({{"error": "An agent is already working on this ticket.", "pending": "--text" in args}})); sys.exit(2)
     log = ".orch/run/logs/" + tid + "-r1.log"
@@ -137,6 +142,8 @@ elif args[0] == "ask" and "--take-back" in args:  # like core: the question is s
     for q in t.get("questions", []):
         if q["id"] == qid and q["answer"] is None:
             q["answer"] = "Taken back: " + reason; q["taken_back"] = {{"by": by, "reason": reason}}
+    if t.get("status") == "waiting" and not any(q["answer"] is None for q in t.get("questions", [])):
+        t["status"], t["waiting_on"] = "ready", None  # like core: a ticket that waited only on it stops waiting
     note(t, "Taken back: " + reason); save(t); print("{{}}")
 elif args[0] == "ask":
     t = load(args[1]); qs = t.setdefault("questions", [])

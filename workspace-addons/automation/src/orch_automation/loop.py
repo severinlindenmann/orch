@@ -72,6 +72,28 @@ def paused_cause(text) -> bool:
     return isinstance(text, str) and PAUSED_WORDS in text.lower()
 
 
+# ORCH-4353 (owner, 16 Dec): a start an add-on holds (Monitor: the computer is busy; Usage: a limit) needs no person
+# either. Core already shows the ticket Waiting with the reason and the add-on lifts the hold when its reason ends
+# (ORCH-4047), so no question is asked (it went to Review and the phone in every workspace) and the start is tried
+# again once the hold is gone. A question asked for it before is taken back.
+HELD = "held_start"  # automation state: when a start of this ticket was held
+FAILED = "The helper could not start: "
+HELD_REFUSAL = "Not started: "  # core refusing a held start (runs.py); a refused credit says "Not started on"
+HELD_WORDS = FAILED + HELD_REFUSAL  # how a question asked for a held start read
+HELD_OVER = "It starts by itself once new helpers may start again, so this needs no answer."
+
+
+def start_held(t: dict | None) -> bool:
+    """Core holds the ticket's start on an add-on's wait: Waiting, an outside wait that names the add-on."""
+    w = (t or {}).get("waiting_on") or {}
+    return (
+        (t or {}).get("status") == "waiting"
+        and isinstance(w, dict)
+        and w.get("kind") == "external"
+        and isinstance(w.get("hold"), str)
+    )
+
+
 GENERAL_NOTE = "General conversation"  # `orch relay inbox` note of a phone text in General
 DOCTOR_EVERY = 60  # seconds between two asks for the scheduled health checks (core runs them every 15 min)
 SKILL_REVIEW_EVERY = 3600  # seconds between two looks at the skills' review-by dates (core, no AI)
@@ -372,7 +394,58 @@ class Scheduler:
         automation is paused (W-043): the pause is the cause, and the person already knows about it."""
         if paused_cause(reason):
             return
-        ask_failure(self.root, tid, f"The helper could not start: {reason.rstrip('.')}.")
+        # ORCH-4353: core's hold refusal, and the ticket shows why: no question, tried again once the hold ends
+        if reason.startswith(HELD_REFUSAL) and start_held(orchcli.ticket(self.root, tid)):
+            update_state(self.root, tid, **{HELD: fmt(datetime.now(UTC))})
+            return
+        ask_failure(self.root, tid, f"{FAILED}{reason.rstrip('.')}.")
+
+    def close_held(self, now: datetime) -> None:
+        """ORCH-4353: an open automation:failure question asked for a held start (by a loop before this rule) is
+        taken back with that reason; the start it stood for is tried again by held_starts. No new one is asked, so
+        this looks on the first pass and then once an hour (one ticket list), not every pass."""
+        last = getattr(self, "_held_looked", None)
+        if last and now - last < timedelta(hours=1):
+            return
+        self._held_looked = now
+        for t in read_tickets(self.root):
+            for q in t.get("questions") or []:
+                text = q.get("text")
+                if (
+                    q.get("kind") not in KINDS
+                    or q.get("answer") is not None
+                    or not isinstance(text, str)
+                    or not text.startswith(HELD_WORDS)
+                ):
+                    continue
+                if (
+                    orchcli.call(self.root, "ask", t["id"], "--take-back", str(q.get("id")), HELD_OVER)
+                    is not None
+                ):
+                    update_state(self.root, t["id"], **{HELD: fmt(now)})
+
+    def held_starts(self, now: datetime, skip: list[str]) -> list[str]:
+        """ORCH-4353: a start an add-on held is tried once more as soon as the hold is gone (the add-on lifted it,
+        or `orch run tend` let it expire). Still held: nothing. A ticket closed, waiting on something else, switched
+        off here or already running in the meantime is left alone. A start held again is noted again by fail()."""
+        started = []
+        for tid, st in load_state(self.root).items():
+            if not isinstance(st, dict) or not st.get(HELD) or tid in skip:
+                continue
+            t = orchcli.ticket(self.root, tid)
+            if t is None or start_held(t):
+                continue  # still held (the add-on lifts it), or not readable now: look again next pass
+            update_state(self.root, tid, **{HELD: None})  # first: never started twice for one hold
+            if (
+                t.get("status") not in OPEN
+                or t.get("status") == "waiting"
+                or not self.may_start(t)
+                or orchcli.run_running(self.root, tid) is True
+            ):
+                continue
+            if self.start_due(tid, "new helpers may start again", now) == "started":
+                started.append(tid)
+        return started
 
     def close_paused(self, now: datetime) -> list[str]:
         """W-043: automation runs again, so every open automation:failure question whose cause was the pause is
@@ -708,6 +781,8 @@ class Scheduler:
             self.wake.clear()
             return []
         started: list[str] = self.close_paused(now)
+        self.close_held(now)
+        started += self.held_starts(now, started)
         started += [t for t in self.act_on_answers(now) if t not in started]
         self.limit_waits(now)
         started += self.phone_tickets(now)
@@ -1031,7 +1106,9 @@ class Scheduler:
                 if self.start_run(tid, f"phone text{' ' + mid if mid else ''}", now, phone=True) == "started"
                 else None
             )
-        if kind == "webhook":
+        if (
+            kind == "webhook" and body.get("inbox") is not True
+        ):  # an Inbox address call waits there (ORCH-4006)
             wid = body.get("webhook_id")
             for t in read_tickets(self.root):
                 w = t.get("waiting_on") or {}

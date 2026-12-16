@@ -42,6 +42,8 @@ class FakeRelay:
         self.flows, self.codes = {}, {}
         self.people = {"rp_anna1": {"name": "Anna", "right": "member", "gen": 0}}
         self.down = False
+        self.handover = "sh_test123"  # None: an older relay
+        self.places_asked = []
 
     def call_json(self, method, url, headers=None, body=None, timeout=120, redirects=True, retry=True):
         assert headers["X-Orch-Workspace"] == WS
@@ -64,7 +66,13 @@ class FakeRelay:
             t = {"v": 1, "iss": RELAY, "aud": WS, "sub": pid, "name": p["name"], "right": p["right"]}
             t.update(nonce=flow["nonce"], iat=now, exp=now + 60, amr=["pwd", "otp"], gen=p.get("gen", 0))
             text = json.dumps(t, separators=(",", ":"))
-            return 200, {"ticket": text, "sig": b64u(seal(self.KEY, text.encode())), "key": b64u(self.KEY)}
+            got = {"ticket": text, "sig": b64u(seal(self.KEY, text.encode())), "key": b64u(self.KEY)}
+            return 200, {**got, "handover": self.handover} if self.handover else got
+        if path == "/v1/signin/places":
+            self.places_asked.append(body)
+            row = {"id": "ws_a", "name": "Alpha", "icon": None, "color": "teal", "current": True}
+            row.update(dashboard_url="https://alpha.example.org", online=True, last_seen=None, web_app=False)
+            return 200, {"items": [row]}
         if path == "/v1/signin/check":
             return 200, {"people": {pid: self.people.get(pid) for pid in body["people"]}}
         raise AssertionError(path)
@@ -99,6 +107,7 @@ def live(tmp_path, monkeypatch):
     monkeypatch.setattr(net, "call_json", relay.call_json)
     monkeypatch.setattr(signin_relay, "_verify", lambda key, text, got: got == seal(key, text))
     signin_relay.reset_memory()
+    signin_relay.forget_places()
     import subprocess
 
     def no_child(argv, *a, **k):
@@ -638,3 +647,65 @@ def test_a_flow_without_its_kept_check_does_not_sign_in(live):
     assert r.status == 403 and b"has ended" in out
     assert not any(k.startswith(("orch_dash", "orch_relay_flow")) for k in b.jar)
     assert code in relay.codes  # the relay was not asked
+
+
+def test_places_lists_the_relay_workspaces_for_a_relay_session(live):
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    _back(b, relay)
+    r, out = b.req("GET", "/api/places")
+    got = json.loads(out)
+    assert r.status == 200 and r.getheader("Cache-Control") == "no-store"
+    assert [w["name"] for w in got["relay"]] == ["Alpha"] and got["relay"][0]["current"] is True
+    assert got["relay_name"] == "relay.example.org" and got["computer"]
+    assert got["relay_url"] == RELAY
+    assert relay.places_asked == [{"handover": "sh_test123"}]
+    assert "sh_test123" not in out.decode()  # the hand-over never reaches the page
+    b.req("GET", "/api/places")
+    assert len(relay.places_asked) == 1  # kept for ten minutes
+
+
+def test_places_reads_with_the_session_cookie_alone(live):
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    _back(b, relay)
+    b.page = None  # a plain fetch of the page sends no page key
+    _r, out = b.req("GET", "/api/places")
+    assert [w["name"] for w in json.loads(out)["relay"]] == ["Alpha"]
+
+
+def test_places_is_null_for_an_older_relay_without_a_handover(live):
+    root, port, relay = live
+    _on(root)
+    relay.handover = None
+    b = Browser(port)
+    _back(b, relay)
+    r, out = b.req("GET", "/api/places")
+    got = json.loads(out)
+    assert r.status == 200 and got["relay"] is None and got["relay_name"] is None
+    assert relay.places_asked == []
+
+
+def test_places_needs_a_sign_in_from_another_computer(live):
+    _root, port, _relay = live
+    r, out = Browser(port).req("GET", "/api/places")
+    assert r.status == 401 and b"alpha" not in out.lower()
+
+
+def test_places_is_refused_from_another_site(live):
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    _back(b, relay)
+    r, _ = b.req("GET", "/api/places", origin=False)
+    assert r.status in (200, 403)
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    h = {
+        "Host": HOST,
+        "Origin": "https://evil.example",
+        "Cookie": "; ".join(f"{k}={v}" for k, v in b.jar.items()),
+    }
+    c.request("GET", "/api/places", None, h)
+    assert c.getresponse().status == 403
