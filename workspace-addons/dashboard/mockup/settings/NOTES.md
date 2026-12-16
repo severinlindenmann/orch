@@ -27,6 +27,13 @@
   change it), from the core's one table (`orch.settingrules`), the same that `orch config set` checks.
 - Pages are the product as it renders (click-through demo, 16 Dec), put into the mockup shell.
 
+## Notifications (ORCH-4150)
+
+- `settings-notify.html`: **Tell me about** (Questions that wait for me, Budget nearly used, Logins that run out;
+  each a switch, on by default, Only you), **Where** (one line: your phone when the relay is on and a phone is
+  paired, else how to get one) and **Quiet hours** (Off, or from / to in whole hours; nothing is sent then except
+  a login that runs out today, one summary follows; questions wait and arrive after).
+
 ## New parts (ORCH-4150 part B)
 
 - Limits starts with **Budget for this workspace**: one read-only line, "N % of this week's budget used, on pace"

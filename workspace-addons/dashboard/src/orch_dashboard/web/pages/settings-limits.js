@@ -30,6 +30,11 @@ const SL = {
   ...Object.fromEntries([['small_bug', 'Small bug'], ['bug', 'Bug'], ['small_feature', 'Small feature'], ['feature', 'New feature'], ['draft', 'Draft or design'], ['other', 'Other']]
     .map(([k, n]) => ['models.' + k, {n, pick:[['auto', 'orch picks'], ['haiku', 'Small model · Haiku'], ['sonnet', 'Big model · Sonnet'], ['opus', 'Biggest model · Opus'], ['fable', 'Design model · Fable']]}])),
   'diag.report_tickets': {n:'Problem reports become tickets', say:'A saved problem report opens a ticket, so a helper looks into it.', sw:['on', 'off']},
+  // Notifications: what your phone is told about (orch.notify)
+  'notify.questions': {n:'Questions that wait for me', say:'A question a helper asked you.', sw:['on', 'off']},
+  'notify.budget': {n:'Budget nearly used', say:'Usage’s warning when an account runs out soon or every account is at its limit.', sw:['on', 'off']},
+  'notify.logins': {n:'Logins that run out', say:'A login, connection or key a helper needs stops working or ends soon.', sw:['on', 'off']},
+  'notify.quiet': {n:'Quiet hours', say:'Nothing is sent then, except a login that runs out today. One summary follows.'},
 };
 const slRule = (settings, key) => array(settings?.setting_rules).find(r => r && r.key === key) || null;
 const slBusy = key => snapshot || settingsBusy.has('set:' + key);
@@ -231,4 +236,69 @@ async function settingMachinesSave() {
   if (result?.ok) settingMachinesEdit(false);
 }
 
-if (typeof module === 'object' && module.exports) module.exports = {SL, SL_WHO, SL_MODEL_KEYS, slChoices, slMachineList, slMinutes};
+// Settings > Notifications (ORCH-4150): what your phone is told about, where it goes, and quiet hours.
+const SL_NOTIFY_KEYS = ['notify.questions', 'notify.budget', 'notify.logins'];
+const SL_HOURS = Array.from({length:24}, (_, i) => String(i).padStart(2, '0') + ':00');
+// "22:00-07:00" -> ['22:00', '07:00']; off -> null. A time set at the terminal off the hour (22:30) is kept.
+function slQuiet(v) {
+  const m = /^((?:[01]\d|2[0-3]):[0-5]\d)-((?:[01]\d|2[0-3]):[0-5]\d)$/.exec(String(v || ''));
+  return m ? [m[1], m[2]] : null;
+}
+// the whole hours, with a time in force that is not one of them (set at the terminal) in its place
+const slHourList = (...have) => [...new Set([...SL_HOURS, ...have.filter(Boolean)])].sort();
+function notifyWhere(settings) {
+  // as the Phone page (settings.js relayInfo): the add-on that brings that page, and its saved connection
+  const phoneAddon = typeof addons === 'function' ? addons().find(a => a.dashboard?.panel === 'phone') : null;
+  const row = phoneAddon ? array(settings?.addons).find(a => a.name === phoneAddon.name) : null;
+  const connected = !!(row?.active && row?.detail?.connected);
+  const phones = array(settings?.people_list?.phones).filter(p => !p.cut);
+  const address = String(row?.detail?.address || '');
+  const admin = connected && /^https?:\/\//.test(address) ? address.replace(/\/+$/, '') + '/admin' : '';
+  const line = connected && phones.length ? (phones.length === 1 ? 'Your phone' : 'Your ' + phones.length + ' phones')
+    : connected ? 'No phone yet. Phones are paired on the relay admin page.' : 'Nowhere yet: turn on the relay and pair a phone to get these.';
+  return h('div', {className:'card-row', 'data-key':'set-row-notify-where'},
+    h('div', {className:'grow'}, h('h3', {}, 'Where'), settingsText('p', {className:'meta', 'data-key':'set-notify-where'}, line)),
+    connected && !phones.length && admin && !snapshot ? h('a', {className:'btn outline sm', href:admin, target:'_blank', rel:'noopener', 'data-key':'set-notify-admin'}, 'Open the relay admin page')
+      : !connected && phoneAddon && !snapshot ? h('a', {className:'btn outline sm', href:'#settings/phone', 'data-key':'set-notify-phone'}, 'Set up') : null);
+}
+function quietRow(settings) {
+  const key = 'notify.quiet';
+  if (!slRule(settings, key)) return null;
+  const q = slQuiet(slNow(settings, key));
+  const sel = (which, value, options) => {
+    const s = h('select', {className:'input copies-max', 'aria-label':which === 'from' ? 'Quiet hours from' : 'Quiet hours until', 'data-quiet':which, 'data-key':'set-quiet-' + which, disabled:slBusy(key)},
+      options.map(([v, words]) => h('option', {value:v}, words)));
+    s.value = value;
+    return s;
+  };
+  const hours = slHourList(...(q || [])).map(t => [t, t]);
+  return h('div', {className:'card-row', 'data-key':'set-row-' + key},
+    h('div', {className:'grow'}, h('h3', {}, SL[key].n, ' ', settingsSaving('set:' + key)), settingsText('p', {className:'meta'}, SL[key].say), slWho(settings, key)),
+    h('div', {className:'row'}, sel('from', q ? q[0] : 'off', [['off', 'Off'], ...hours]),
+      q ? settingsText('span', {className:'meta'}, 'to') : null, q ? sel('to', q[1], hours) : null));
+}
+function settingsNotifyPage(settings) {
+  const rows = SL_NOTIFY_KEYS.map(k => slRow(settings, k)).filter(Boolean);
+  return [
+    rows.length ? namedSection('notify-what', 'Tell me about', h('div', {className:'card'}, ...rows, notifyWhere(settings))) : null,
+    slRule(settings, 'notify.quiet') ? h('div', {className:'stack', 'data-key':'settings-section-notify-quiet'}, h('div', {className:'card'}, quietRow(settings))) : null,
+  ];
+}
+// From "Off" to a time starts quiet hours until 07:00 (or the hour after, when it starts at 07:00); "Off" ends them.
+async function settingQuiet(select) {
+  const key = 'notify.quiet';
+  if (slBusy(key)) { render(); return; }
+  const q = slQuiet(slNow(state.settings, key)), v = select.value, which = select.dataset.quiet;
+  const list = slHourList(...(q || []));
+  let next;
+  if (which === 'from') {
+    if (v === 'off') next = 'off';
+    else if (list.includes(v)) { const to = q ? q[1] : '07:00'; next = v + '-' + (to === v ? SL_HOURS[(Number(v.slice(0, 2)) + 1) % 24] : to); }
+  } else if (q && list.includes(v)) next = v === q[0] ? null : q[0] + '-' + v;
+  if (!next || next === (q ? q.join('-') : 'off')) { render(); return; }  // snaps back (the same start and end is no span)
+  await settingSave(key, next);
+  // the keyboard stays on the list it used (the page was drawn again); Off leaves only the first one
+  document.querySelector('[data-key="set-quiet-' + (next === 'off' ? 'from' : which) + '"]')?.focus();
+}
+
+if (typeof module === 'object' && module.exports) module.exports = {SL, SL_WHO, SL_MODEL_KEYS, SL_NOTIFY_KEYS, slChoices, slMachineList, slMinutes, slQuiet, slHourList};
