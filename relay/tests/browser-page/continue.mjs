@@ -47,6 +47,7 @@ try {
   // the dashboard sends the browser to the relay: Continue as Cora
   await page.goto(await flowUrl(ws));
   await page.getByRole('button', { name: 'Continue as Cora Lind' }).waitFor();
+  await page.waitForTimeout(600); // the door card fades in
   must(await page.getByText('ORCH Development').isVisible() && await page.getByText('studio.example.org').isVisible(), 'the workspace and its address are shown large');
   await makeSnap(page, { c: 'continue' })('c'); // SNAP=<folder>: the mockup's Continue screen
   await page.screenshot({ path: `${OUT}/continue-1280.png` });
