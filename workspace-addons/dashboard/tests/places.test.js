@@ -333,3 +333,15 @@ test('merge: bad input gives an empty list and never throws', () => {
   assert.deepEqual(P.merge(null, undefined, 'x', null), []);
   assert.deepEqual(P.merge([{}], [{}], [{}], {}).length >= 0, true);
 });
+
+test('merge: review guards: two relay workspaces on one address stay two; a saved 127.0.0.1 place does not join this computer off a local page; a name never makes a row current', () => {
+  const two = P.merge([{id: 'a', name: 'A', dashboard_url: 'https://x.example'}, {id: 'b', name: 'B', dashboard_url: 'https://x.example'}], [], [], {});
+  assert.equal(two.length, 2);
+  const saved = [{id: 's1', name: 'Mine', url: 'http://127.0.0.1:8080', kind: 'dashboard'}];
+  const local = [{name: 'Lab', url: 'http://127.0.0.1:8080', here: false}];
+  assert.equal(P.merge([], local, saved, {pageLocal: false}).length, 2);
+  assert.equal(P.merge([], local, saved, {pageLocal: true}).length, 1);
+  const byName = P.merge([{id: 'r1', name: 'Home', current: true}], [{name: 'Home', url: 'http://127.0.0.1:9', here: false}], [], {pageLocal: true});
+  assert.equal(byName.length, 2);
+  assert.equal(byName.filter(r => r.here).length, 1);
+});

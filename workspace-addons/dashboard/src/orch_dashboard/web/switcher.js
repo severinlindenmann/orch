@@ -99,7 +99,7 @@
     if (!j || typeof j !== 'object') return null;
     const list = Array.isArray(j.relay) ? j.relay.slice(0, 200).filter(r => r && typeof r.id === 'string' && typeof r.name === 'string').map(r => {
       const u = typeof r.dashboard_url === 'string' ? P.address(r.dashboard_url) : null;
-      return {id: r.id.slice(0, 64), name: r.name.slice(0, 60), icon: LOOKID.test(r.icon) ? r.icon : null, color: LOOKID.test(r.color) ? r.color : null,
+      return {id: r.id.slice(0, 64), name: r.name.slice(0, 60), icon: typeof r.icon === 'string' && LOOKID.test(r.icon) ? r.icon : null, color: typeof r.color === 'string' && LOOKID.test(r.color) ? r.color : null,
         current: r.current === true, online: r.online !== false, dashboard_url: u && u.ok && /^https:/.test(u.url) ? u.url : null};
     }) : null;
     const relayUrl = typeof j.relay_url === 'string' ? P.address(j.relay_url) : null;
@@ -111,7 +111,7 @@
     relBusy = true;
     try {
       const res = await fetch('/api/places', {cache: 'no-store'});
-      if (res.ok) { rel = takeRel(await res.json()); relAt = now(); if (menu) draw(); }
+      if (res.ok) { rel = takeRel(await res.json()); relAt = rel && Array.isArray(rel.relay) ? now() : 0; if (menu) draw(); }  // no list yet: ask again at the next open
     } catch (_) { /* no list: the menu stays as it is */ } finally { relBusy = false; }
   }
   const relayMode = () => !!(P && rel && Array.isArray(rel.relay) && rel.relay.length);

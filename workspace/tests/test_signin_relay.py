@@ -783,6 +783,20 @@ def test_places_keep_the_last_good_list_while_offline_for_at_most_24_hours(tws, 
     assert signin_relay.places(tws, {"sid": s["sid"]}) is None
 
 
+def test_places_after_a_failure_wait_a_minute_before_asking_again(tws, monkeypatch):
+    s = _places_session(tws)
+    fake(tws).down = True
+    clock = [time.monotonic()]
+    monkeypatch.setattr(signin_relay.time, "monotonic", lambda: clock[0])
+    signin_relay.places(tws, {"sid": s["sid"]})
+    tries = len(fake(tws).calls)
+    signin_relay.places(tws, {"sid": s["sid"]})
+    assert len(fake(tws).calls) == tries  # no new request within PLACES_RETRY
+    fake(tws).down = False
+    clock[0] += signin_relay.PLACES_RETRY + 1
+    assert signin_relay.places(tws, {"sid": s["sid"]})
+
+
 def test_places_without_any_list_and_no_answer_is_none(tws):
     s = _places_session(tws)
     fake(tws).down = True

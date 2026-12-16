@@ -238,17 +238,21 @@
   function merge(relay, local, saved, opts) {
     const o = opts || {}, computer = SHORT(o.computer) || 'this computer';
     const rows = [];
+    // A loopback address means this computer for its own list but the browser's computer for a saved place: they
+    // are the same machine only when this page is open at 127.0.0.1 too, so only then do they join on it.
+    const urlKey = u => { const k = u && norm(u); return k && (o.pageLocal || !isLocal(u)) ? 'u:' + k : null; };
     const keysOf = {
-      relay: r => [r.id && 'r:' + r.id, r.dashboard_url && norm(r.dashboard_url) && 'u:' + norm(r.dashboard_url), r.current && 'here'],
-      computer: w => [w.here && 'here', w.url && norm(w.url) && 'u:' + norm(w.url)],
-      saved: p => [p.wsid && 'w:' + p.wsid, norm(p.url) && 'u:' + norm(p.url), ((o.hereWsid && p.wsid === o.hereWsid) || (o.hereUrl && norm(p.url) === norm(o.hereUrl))) && 'here'],
+      relay: r => [r.id && 'r:' + r.id, urlKey(r.dashboard_url), r.current && 'here'],
+      computer: w => [w.here && 'here', urlKey(w.url)],
+      saved: p => [p.wsid && 'w:' + p.wsid, urlKey(p.url), ((o.hereWsid && p.wsid === o.hereWsid) || (o.hereUrl && norm(p.url) === norm(o.hereUrl))) && 'here'],
     };
     function add(kind, item) {
       const keys = keysOf[kind](item).filter(Boolean);
-      const hits = rows.filter(r => keys.some(k => r.keys.has(k)));
+      // never two items of one source in one row (two relay workspaces behind one address stay two rows)
+      const hits = rows.filter(r => !r.parts[kind] && keys.some(k => r.keys.has(k)));
       let row = hits[0];
       if (!row) { row = {keys: new Set(), parts: {}, sources: {relay: false, computer: false, saved: false}}; rows.push(row); }
-      for (const extra of hits.slice(1)) {  // one item that ties two rows together: they were one workspace
+      for (const extra of hits.slice(1).filter(x => !Object.keys(x.parts).some(k => row.parts[k]))) {  // one item that ties two rows together: they were one workspace
         extra.keys.forEach(k => row.keys.add(k));
         Object.assign(row.parts, extra.parts);
         for (const k of Object.keys(row.sources)) row.sources[k] = row.sources[k] || extra.sources[k];
@@ -269,7 +273,7 @@
     const once = (list, name) => list.filter(r => nameOf(r) === name).length === 1;
     for (const a of relayOnly) {
       const name = nameOf(a), b = name && once(relayOnly, name) && computerOnly.find(r => nameOf(r) === name);
-      if (!b || !once(computerOnly, name)) continue;
+      if (!b || !once(computerOnly, name) || a.keys.has('here') !== b.keys.has('here')) continue;  // never makes a row current by name
       b.keys.forEach(k => a.keys.add(k));
       Object.assign(a.parts, b.parts);
       a.sources.computer = a.sources.computer || b.sources.computer;

@@ -711,6 +711,8 @@ def _recheck(root: Path, s: dict) -> str:
 _PLACES: dict[str, tuple[float, list]] = {}  # sid -> (when asked, rows): the last good list of a session
 _PLACES_LOCK = threading.Lock()
 _PLACES_ASKING: set[str] = set()
+_PLACES_FAILED: dict[str, float] = {}  # sid -> when the relay last failed (not asked again for PLACES_RETRY)
+PLACES_RETRY = 60
 
 
 def _text(v, n: int):
@@ -785,7 +787,7 @@ def places(root: Path, s: dict) -> list | None:
         hit = _PLACES.get(sid)
         if hit and now - hit[0] < PLACES_FRESH:
             return hit[1]
-        if sid in _PLACES_ASKING:
+        if sid in _PLACES_ASKING or now - _PLACES_FAILED.get(sid, -PLACES_RETRY) < PLACES_RETRY:
             return hit[1] if hit and now - hit[0] < OFFLINE_MAX else None
         _PLACES_ASKING.add(sid)
     try:
@@ -818,11 +820,14 @@ def _ask_places(root: Path, sid: str, handover: str, hit) -> list | None:
                 _PLACES.pop(sid, None)
                 _PLACES[sid] = (time.monotonic(), [])
             return []
+        _failed(sid)
         return stale
     rows = _rows(got)
     if rows is None:
+        _failed(sid)
         return stale
     with _PLACES_LOCK:
+        _PLACES_FAILED.pop(sid, None)
         _PLACES.pop(sid, None)
         _PLACES[sid] = (time.monotonic(), rows)
         while len(_PLACES) > 200:
@@ -830,8 +835,16 @@ def _ask_places(root: Path, sid: str, handover: str, hit) -> list | None:
     return rows
 
 
+def _failed(sid: str) -> None:
+    with _PLACES_LOCK:
+        _PLACES_FAILED[sid] = time.monotonic()
+        while len(_PLACES_FAILED) > 200:
+            _PLACES_FAILED.pop(next(iter(_PLACES_FAILED)), None)
+
+
 def forget_places() -> None:
     """Forget the kept lists (tests)."""
     with _PLACES_LOCK:
+        _PLACES_FAILED.clear()
         _PLACES.clear()
         _PLACES_ASKING.clear()
