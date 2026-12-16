@@ -1,0 +1,75 @@
+{
+ "automation": {
+  "tier": "built-in",
+  "why": "Waking and repeating tickets is part of the ticket flow"
+ },
+ "browse": {
+  "tier": "orch",
+  "why": "Downloads a browser program"
+ },
+ "context": {
+  "tier": "orch",
+  "why": "Preview: not finished yet"
+ },
+ "dashboard": {
+  "tier": "built-in",
+  "why": "Draws every page and every add-on view"
+ },
+ "factory": {
+  "tier": "orch",
+  "why": "Big runs from an idea; not every workspace needs it"
+ },
+ "files": {
+  "tier": "orch",
+  "why": "Preview: not finished yet"
+ },
+ "focus": {
+  "tier": "built-in",
+  "why": "Watching and answering helpers is the main loop of orch"
+ },
+ "insights": {
+  "tier": "orch",
+  "why": "Read-only counts; nice to have"
+ },
+ "lessons": {
+  "tier": "built-in",
+  "why": "Part of how helpers work in a workspace"
+ },
+ "monitor": {
+  "tier": "built-in",
+  "why": "Keeps the computer safe; refuses helper starts when it is full"
+ },
+ "personal": {
+  "tier": "orch",
+  "why": "Private sources; only on request"
+ },
+ "publish": {
+  "tier": "built-in",
+  "why": "Inside the orch package; off until turned on"
+ },
+ "pull-requests": {
+  "tier": "orch",
+  "why": "Only for teams that use GitHub pull requests"
+ },
+ "relay": {
+  "tier": "built-in",
+  "why": "Inside the orch package; off until turned on"
+ },
+ "services": {
+  "tier": "orch",
+  "why": "Background jobs for people who run their own programs"
+ },
+ "skills": {
+  "tier": "built-in",
+  "why": "Shows what helpers get and turns it off"
+ },
+ "sync": {
+  "suggested": true,
+  "tier": "orch",
+  "why": "Needs a place to copy to; many teams already have git"
+ },
+ "usage": {
+  "tier": "built-in",
+  "why": "Every helper start asks it which account to use"
+ }
+}

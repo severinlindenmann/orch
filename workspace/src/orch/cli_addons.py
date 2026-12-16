@@ -124,13 +124,20 @@ def dispatch(args, root: Path) -> bool:
         have = [r for r in rows if r["installed"]]
         avail = [r for r in rows if not r["installed"]]
         w = addons.name_width(r["name"] for r in rows)
+        # ORCH-4319: where each add-on comes from (marketplace index): Built in / From orch / From a folder
+        tw = 2 + max(len(v) for v in (*addons.TIER_LABELS.values(), "From a folder"))
+
+        def where(r) -> str:
+            return addons.TIER_LABELS.get(r.get("tier"), "From a folder")
+
         text = "\n".join(
-            f"  {r['name']:<{w}}{'on' if r['active'] else 'off':<6}{r['description']}" for r in have
+            f"  {r['name']:<{w}}{'on' if r['active'] else 'off':<6}{where(r):<{tw}}{r['description']}"
+            for r in have
         )
         text = text or "No add-ons are installed. Turn one on with: orch addon add <name>"
         if avail:
             text += "\n\nAvailable (not installed yet; add one with: orch addon add <name>)\n" + "\n".join(
-                f"  {r['name']:<{w}}{r['description']}" for r in avail
+                f"  {r['name']:<{w}}{where(r):<{tw}}{r['description']}" for r in avail
             )
         _out(args, rows, text)
     elif sub == "check":

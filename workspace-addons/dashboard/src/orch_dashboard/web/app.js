@@ -1446,6 +1446,7 @@ main.addEventListener('click', async event => {
   if (snapshot) return;
   if (action === 'settings-tab') { settingsGo(control.dataset.tab); return; }
   if (action === 'settings-filter') { shFilter = control.dataset.filter; render(); return; }
+  if (action === 'settings-addon-open') { settingsAddonOpen(control.dataset.name); return; }  // ORCH-4319: a row of the add-on list opens in place
   if (action === 'settings-rule') { await ruleSet(control.dataset.rule, control.dataset.val); return; }
   if (action === 'settings-preset') { rulePresetShow(Number(control.dataset.preset)); return; }
   if (action === 'settings-preset-apply') { await rulePresetApply(); return; }

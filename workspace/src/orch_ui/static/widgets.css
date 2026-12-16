@@ -3918,8 +3918,8 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 @media(prefers-reduced-motion:reduce){.msg-pending,.msg-dots i{animation:none}}
 
 /* Settings home (ORCH-4149, layout M picked on ORCH-4146, tabs like draft C on q4): every page of Settings is a tab
-   in a column on the left (a row of tabs on a phone); the Add-ons tab holds shortcuts for common jobs and add-on cards
-   grouped by what a person wants; "What helpers may do" is one line per thing a helper may do with only the choices
+   in a column on the left (a row of tabs on a phone); the Add-ons tab is the add-on list (see "Add-on list" below);
+   "What helpers may do" is one line per thing a helper may do with only the choices
    that exist. Gallery: "Settings home". Tokens only. */
 .settings-wide{width:100%}
 .settings .settings-layout.set-layout{grid-template-columns:200px minmax(0,1fr);gap:32px}
@@ -3930,32 +3930,9 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .settings .set-rail a[aria-current=page]{color:var(--text);background:var(--surface-2);border-left-color:var(--brand);font-weight:500}
 .set-page-h{margin:0}
 .settings .stack-sm>.btn,.settings .card.pad>.btn{justify-self:start;align-self:flex-start}
-.set-more{color:var(--text-muted);font-size:13px;line-height:18px;text-decoration:underline;text-underline-offset:3px}
-.set-more:hover{color:var(--text)}
-@media (max-width:720px){.set-more{display:inline-flex;align-items:center;min-height:44px}}
 .settings .ui-select:has(>.copies-max){flex:none}
 .settings .ui-select:has(>.copies-max) .ui-select-trigger{white-space:nowrap}
 .set-home{gap:24px}
-.set-jobs{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px}
-.set-job{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px;color:var(--text);text-decoration:none;text-align:left;font:inherit;cursor:pointer}
-.set-job:hover,.set-card:hover{border-color:var(--border-strong)}
-.set-job strong{font-size:14px;line-height:20px}
-.set-job-s{margin-top:auto;padding-top:6px}
-.set-job-go{color:var(--brand);font-size:13px;line-height:18px}
-.set-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.set-tools button.chip{cursor:pointer;font-family:inherit}
-.set-explain{margin:0;max-width:76ch}
-.set-n{color:var(--text-faint);font-variant-numeric:tabular-nums}
-.set-group-h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}
-.set-group-h h2{margin:0}
-.set-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(264px,1fr));gap:12px}
-.set-card{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:14px 16px;color:var(--text);text-decoration:none;text-align:left;font:inherit;cursor:pointer;width:100%}
-.set-card-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.set-card-h strong{font-size:16px;line-height:22px}
-.set-card-l{color:var(--text-muted);font-size:13px;line-height:18px}
-.set-card-f{color:var(--warning)}
-.set-card.is-off{background:transparent}
-.set-card.is-off .set-card-h strong{color:var(--text-muted)}
 .may-sum{padding:12px 16px;display:grid;gap:12px}
 .may-sum-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .may-sum-h h3{margin:0;font-size:14px;line-height:20px}
@@ -3984,7 +3961,35 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
   .settings .set-rail a[aria-current=page]{background:none;border-bottom-color:var(--brand)}
 }
 @media(max-width:720px){.may-row{grid-template-columns:minmax(0,1fr)}.settings .card-row.name-row:has(>.switch) .set-ctl,.settings .card-row.name-row:has(>.switch)>.grow{flex:1 1 0}}
-@media(max-width:520px){.set-jobs{grid-template-columns:repeat(2,minmax(0,1fr))}.set-job{padding:10px 12px}.set-job .meta{display:none}}
+
+/* Add-on list (ORCH-4319, the Marketplace: owner's pick B on ORCH-3575): Settings' Add-ons tab is one list of every
+   add-on, one card per tier (.mkt-group: Built in, From orch, From a folder). A row (.mkt-row) is a button that opens
+   in place (.mkt-row-a, chevron) with the name, one line and where it comes from in words (.mkt-src, never a colour),
+   then its switch (.mkt-sw) or an Add button; an open row (.is-open, .mkt-row-b) says why and holds its settings
+   link and Remove. Find box and All / On / Not added above (.mkt-tools, .mkt-find). Gallery: "Settings home". */
+.mkt-tools{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap}
+.mkt-find{flex:1 1 240px;max-width:480px}
+.mkt-find .input{width:100%}
+.mkt-group-h{gap:var(--s1) var(--s3);flex-wrap:wrap}
+.mkt-group-h h3{font-size:var(--fs-body);line-height:20px;margin:0}
+.mkt-row+.mkt-row{border-top:1px solid var(--border)}
+.mkt-row-h{display:flex;align-items:center;gap:var(--s3);padding-right:var(--s4);min-height:56px}
+.mkt-row-a{display:flex;align-items:center;gap:var(--s3);flex:1;min-width:0;min-height:56px;padding:var(--s2) 0 var(--s2) var(--s4);background:none;border:0;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.mkt-row-a:hover strong{text-decoration:underline}
+.mkt-row-a:focus-visible{outline:none;box-shadow:inset var(--focus-ring)}
+.mkt-row-a .grow{display:grid;gap:2px;min-width:0}
+.mkt-row-a[aria-expanded=false] .chev{transform:rotate(-90deg)}
+.mkt-row-a .chev{color:var(--text-muted)}
+.mkt-row-n{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s1) var(--s2)}
+.mkt-row-n strong{font-weight:500}
+.mkt-src{color:var(--text-faint);font-size:12px;line-height:16px}
+.mkt-sw{display:inline-flex;align-items:center;gap:var(--s2);flex:none}
+.mkt-row.is-open{background:var(--surface-2)}
+.mkt-row-b{display:grid;gap:var(--s3);padding:0 var(--s4) var(--s4) 44px}
+.mkt-src-box{display:grid;gap:2px}
+.mkt-src-box p{margin:0}
+.mkt-acts{justify-content:flex-start}
+@media(max-width:720px){.mkt-find{max-width:none;flex-basis:100%}.mkt-row-h{padding-right:var(--s3)}.mkt-row-a{padding-left:var(--s3)}.mkt-row-b{padding:0 var(--s3) var(--s3)}}
 
 /* Inbox drop cards (ORCH-4002, the owner's look M on ORCH-3997): one card per drop with big tiles (a picture, the words
    of a note or a voice note, a file), the proposal line (proposed ticket, how sure, one reason) and ONE main button

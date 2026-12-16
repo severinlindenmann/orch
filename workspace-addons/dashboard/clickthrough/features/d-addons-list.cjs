@@ -20,11 +20,12 @@ module.exports = {
     must(installed.length >= ON.length, 'the state lists ' + installed.length + ' add-ons');
 
     const drawn = async how => {
-      const panel = page.locator('#settings-panel-addons');
+      // ORCH-4319: the one add-on list is the Add-ons tab itself (#settings, and #settings/addons shows it too)
+      const panel = page.locator('#settings-panel-home');
       await page.getByRole('heading', { name: 'Add-ons', exact: true }).waitFor({ timeout: 20000 });
-      must(/#settings\/addons$/.test(page.url()), how + ': not the Add-ons page: ' + page.url());
+      must(/#settings(\/addons)?$/.test(page.url()), how + ': not the Add-ons page: ' + page.url());
       for (const name of installed) {
-        const row = panel.locator(`[data-key="settings-addon-${name}"]`);
+        const row = panel.locator(`[data-key="settings-row-${name}"]`);
         must(await row.count() === 1, `${how}: no row for ${name}`);
         await row.evaluate(el => el.scrollIntoView({ block: 'center' }));
         // what the window draws at the row's own spot is the row (or inside it): not covered, not without a size
@@ -38,10 +39,11 @@ module.exports = {
       }
     };
 
-    await open('#settings');
-    await page.locator('[data-key="settings-addon-switches"]').click();
+    await open('#settings/about');
+    await page.locator('#settings-panel-about').waitFor();
+    await page.locator('[data-key="settings-tab-home"]').click();
     await settle();
-    await drawn('a click on its link on the Settings home');
+    await drawn('a click on the Add-ons tab');
     await page.waitForTimeout(2500);  // at least one redraw from the next state
     await drawn('after a redraw');
     await open('#settings/about');
