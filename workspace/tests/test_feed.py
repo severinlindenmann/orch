@@ -476,3 +476,23 @@ def test_two_wrong_codes_in_one_second_are_two_lines(ws, monkeypatch):
         if e["kind"] == "signin"
     ]
     assert len(lines) == 2 and len({e["id"] for e in lines}) == 2
+
+
+def test_a_file_outside_the_workspace_is_named_only_by_a_plain_name(ws):
+    root, t = ws
+    w = RecordWriter(root, hider=HIDER)
+    for n, text in enumerate(("Write feed.py", "Write ls -la x.py", "Edit /etc/hosts", "Edit t_abc123.json")):
+        line = step(t["id"], n, 10 - n, "Write" if text.startswith("Write") else "Edit", files=[])
+        line["text"] = text
+        w.append(line)
+    texts = [
+        e["text"]
+        for e in feed.read(root, NOW - timedelta(minutes=30), now=NOW)["events"]
+        if e["kind"] == "step"
+    ]
+    assert texts == [
+        "Claude wrote feed.py",
+        "Claude wrote a file",
+        "Claude edited a file",
+        "Claude edited a file",
+    ]
