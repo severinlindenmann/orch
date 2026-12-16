@@ -7132,3 +7132,26 @@ def children_counts(all_: list[dict], tid: str) -> dict:
 
 def open_children(root: Path, tid: str) -> list[dict]:
     return [k for k in children_of(list_all(root), tid) if k.get("status") not in CLOSED]
+
+
+def children_wait(root: Path, t: dict) -> dict | None:
+    """ORCH-4302: an open ticket whose own steps are finished and whose sub-tickets are still open (an epic
+    whose work goes on in them) waits for them: {"kind": "tickets", "what": "its sub-tickets (3 of 12 done)"},
+    else None. Its helper is then On hold, never Blocked or reminded. Counted from the ticket index."""
+    if t.get("status") in (*CLOSED, "review") or not t.get("id"):
+        return None
+    if any(not c.get("done") and not c.get("wont_do") for c in t.get("checklist") or []):
+        return None
+    from orch import ticketindex
+
+    try:
+        c = ticketindex.children_counts(ticketindex.rows(root)).get(t["id"])
+    except (OSError, ValueError):
+        return None
+    if not c or c["open"] <= 0:
+        return None
+    return {
+        "kind": "tickets",
+        "what": f"its sub-tickets ({c['closed']} of {c['total']} done)",
+        "ref": t["id"],
+    }

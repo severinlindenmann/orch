@@ -78,7 +78,8 @@ BEFORE_LIMIT = 5 * 60  # a stuck helper starts fresh this long before any `orch 
 GONE = ("done", "dropped")  # nothing is left: no reason to keep the session warm
 RESTART_EVERY = 6 * 3600  # at most one fresh start per ticket in this time
 FINISHED = runs_live.FINISHED
-WAIT_KINDS = ("person", "time", "ticket", "pr")  # something wakes these; "external" is only left alone
+# something wakes these ("tickets": an epic's sub-tickets, ORCH-4302); "external" is only left alone
+WAIT_KINDS = ("person", "time", "ticket", "pr", "tickets")
 STATE_MAX = 256 * 1024
 # ORCH-642: "working" this long with no hook: look whether it stopped on the limit
 STUCK_WORKING_SECONDS = 2 * 60
