@@ -357,9 +357,7 @@ def _step_words(e: dict, helper: str) -> list[tuple[str, str, dict]]:
     if not files and (low in _WRITE_TOOLS or low in _READ_TOOLS):
         # a file outside the workspace is not in `files` (activity.md); a file tool line is "<Tool> <name>":
         # a plain file name is taken from it, anything else (a path, a command) never
-        m = re.fullmatch(
-            re.escape(name) + r" ([\w][\w.-]{0,78}\.[A-Za-z0-9]{1,8})", str(e.get("text") or "")
-        )
+        m = re.fullmatch(re.escape(name) + r" ([\w][\w.-]{0,78}\.[A-Za-z0-9]{1,8})", str(e.get("text") or ""))
         if m and not _ID_LIKE.search(m.group(1)):
             files = [m.group(1)]
     first = _base(files[0]) if files else ""
