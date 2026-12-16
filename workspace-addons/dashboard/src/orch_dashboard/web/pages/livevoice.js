@@ -8,7 +8,7 @@
 //   Then: "Writing down your words…", then the words in the box with draft D's line under it. A refusal (microphone
 //   blocked, nothing heard, the relay said no) is one plain sentence in the same place.
 const LIVE_VOICE_MAX_SECS = 120;   // the relay's limit for one recording (relay-api.md /v1/transcribe: 2 min)
-const LIVE_VOICE_TEXT = 2000;      // run.send's limit (LIVE_MSG_MAX in livegroups.js); a box with a lower maxlength wins
+const LIVE_VOICE_TEXT = 2000;      // run.send's limit (LIVE_MSG_MAX in livegroups.js); a box's own maxlength wins, none (-1) keeps all
 const LIVE_VOICE_SAY = {
   blocked:'The microphone is blocked for this page; allow it in the browser, then try again.',
   none:'No microphone was found on this computer; connect one and press Speak again, or type your message.',
@@ -29,7 +29,8 @@ function liveVoiceOn(st, isSnapshot) {
 function liveVoiceJoin(typed, words, max = LIVE_VOICE_TEXT) {
   const a = String(typed || '').replace(/\s+$/, ''), b = String(words || '').trim();
   if (!b) return String(typed || '');
-  return (a ? a + ' ' + b : b).slice(0, max > 0 ? max : LIVE_VOICE_TEXT);
+  const joined = a ? a + ' ' + b : b;  // max -1: a box with no maxlength, a long text goes whole as a file (ORCH-4280)
+  return max < 0 ? joined : joined.slice(0, max > 0 ? max : LIVE_VOICE_TEXT);
 }
 const liveVoiceClock = n => Math.floor(Math.max(0, n) / 60) + ':' + String(Math.max(0, n) % 60).padStart(2, '0');
 
@@ -120,7 +121,7 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
     if (box) {
       box.value = liveVoiceJoin(box.value, text, box.maxLength);
       box.dispatchEvent(new Event('input', {bubbles:true}));
-    } else if (typeof liveMsgDraft === 'object') liveMsgDraft.set(id, liveVoiceJoin(liveMsgDraft.get(id), text));
+    } else if (typeof liveMsgDraft === 'object') liveMsgDraft.set(id, liveVoiceJoin(liveMsgDraft.get(id), text, -1));
     end(id, {kind:'done', text:LIVE_VOICE_DONE}, null);
     if (box) requestAnimationFrame(() => { box.focus({preventScroll:true}); box.setSelectionRange(box.value.length, box.value.length); });
   }

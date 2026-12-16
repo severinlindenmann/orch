@@ -887,3 +887,34 @@ def test_an_id_that_is_both_a_helper_and_the_plain_terminal_counts_as_the_shell(
             x.close()
         termbridge._WATCHES.clear()
         tm("kill-server")
+
+
+def test_a_real_long_paste_reaches_a_raw_mode_program_whole(helper, tmp_path):
+    """ORCH-4280: a long paste in the Live terminal is not cut. A program in raw mode (as a helper's TUI) reads every
+    byte: 70000 characters with line ends, letters of two bytes and ';' at part ends, as xterm sends a bracketed paste,
+    in the two requests term.js makes of it (MAX_INPUT 60000 there, 64 K here)."""
+    line = "Zeile ä; " * 7 + "\n"
+    text = (line * (70000 // len(line) + 1))[:70000]
+    data = "\x1b[200~" + text.replace("\n", "\r") + "\x1b[201~"
+    want = data.encode("utf-8")
+    out = tmp_path / "got.bin"
+    tm(
+        "respawn-pane",
+        "-k",
+        "-t",
+        f"={TID}:",
+        f"sh -c 'stty raw -echo; head -c {len(want)} > {out}; sleep 30'",
+    )
+    time.sleep(0.4)
+    pane = tm("display-message", "-p", "-t", f"={TID}:", "#{pane_id}").stdout.strip()
+    w = termbridge.Watch(SOCK[0], TID)
+    w.pages, w.pane = 1, pane
+    termbridge._WATCHES[(SOCK[0], TID)] = w
+    try:
+        cut = 60000  # term.js MAX_INPUT: one request each
+        assert termbridge.type_text(TID, data[:cut]) == (200, "{}")
+        assert termbridge.type_text(TID, data[cut:]) == (200, "{}")
+        assert wait(lambda: out.exists() and out.stat().st_size >= len(want), timeout=20)
+        assert out.read_bytes() == want
+    finally:
+        del termbridge._WATCHES[(SOCK[0], TID)]
