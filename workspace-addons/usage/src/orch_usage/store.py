@@ -28,7 +28,8 @@ address. Schema `orch.usage/1`:
 An account with `workspace` set is seen only in that workspace (load() keeps the others aside and writes them back
 untouched): subscriptions belong to the computer user (ORCH-943), an API credit to the workspace it was added in.
 With `workspace_key` the workspace is known by its own id, not its folder (ORCH-4313): a moved folder keeps its
-credits, and a new workspace made in the old folder does not get them. An older account with only the folder is
+credits, and a new workspace made in the old folder does not get them. A copy (the old folder still holds the same
+id) does not get them either; they stay with the original, as its keys do (orch.home: a copy is refused). An older account with only the folder is
 given the id the first time its workspace loads it (written with the next change).
 
 History line: {"at", "who" (human:<name> | agent:<name> | usage), "what", "account", "before", "after",
@@ -347,9 +348,22 @@ def mine(a: dict, root: Path, here: str | None = None, key: str | None = "?") ->
         return True
     if key == "?":
         key = workspace_key(root)
+    here = here or workspace_id(root)
     if a.get("workspace_key"):
-        return a["workspace_key"] == key
-    return _same_folder(w, here or workspace_id(root))
+        if a["workspace_key"] != key:
+            return False
+        return _same_folder(w, here) or not _still_there(w, key)  # moved: yes; a copy of a live folder: no
+    return _same_folder(w, here)
+
+
+def _still_there(folder: str, key: str | None) -> bool:
+    """Does `folder` still hold the workspace with this id? Then this is a copy of it, not the folder moved."""
+    if not key:
+        return False
+    try:
+        return (Path(folder) / ".orch" / ".local-id").read_text(encoding="utf-8").strip() == key
+    except (OSError, ValueError):
+        return False
 
 
 def load(root: Path) -> dict:

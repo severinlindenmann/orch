@@ -83,11 +83,15 @@ ONLY_KEYS_WHY = "this workspace starts helpers only on its API keys"
 def only_keys(root: Path) -> bool:
     """[usage] only_keys in .orch/config.toml: true = helpers here never start on a subscription (ORCH-4314)."""
     try:
+        text = (root / ".orch" / "config.toml").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    try:
         import tomllib
 
-        v = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8")).get("usage", {})
-    except (OSError, ValueError, ImportError):
-        return False
+        v = tomllib.loads(text).get("usage", {})
+    except (ValueError, ImportError):
+        return "only_keys" in text  # a broken file that names it: closed, never a subscription by mistake
     return isinstance(v, dict) and v.get("only_keys") is True
 
 

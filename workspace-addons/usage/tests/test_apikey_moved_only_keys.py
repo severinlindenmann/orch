@@ -197,3 +197,20 @@ def test_on_a_helper_tool_on_its_own_sign_in_is_not_used(two):
     assert two["run_a"]("only-keys", "on")[0] == 0
     ans = routing.decide(two["a"], req())
     assert ans["go"] is False and routing.ONLY_KEYS_WHY in ans["why"]
+
+
+def test_a_copy_of_a_live_workspace_does_not_take_its_credits(two):
+    import shutil
+
+    assert add_keyed(two["run_a"])[0] == 0
+    copy = two["a"].parent / "kunde-a-copy"
+    shutil.copytree(two["a"], copy)  # the same .local-id, and the original folder is still there
+    assert labels(copy) == []
+    assert labels(two["a"]) == ["Claude API kunde-a"]
+
+
+def test_a_broken_config_that_names_only_keys_counts_as_on(two):
+    (two["a"] / ".orch" / "config.toml").write_text("[usage]\nonly_keys = tru\n")
+    assert routing.only_keys(two["a"]) is True
+    (two["a"] / ".orch" / "config.toml").write_text("[workspace\nname = 'x'\n")
+    assert routing.only_keys(two["a"]) is False
