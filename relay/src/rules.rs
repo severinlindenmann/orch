@@ -105,6 +105,12 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
             "`move` is sent only by a phone (POST /v1/phone/send). Send the text without it.",
         ));
     }
+    // ORCH-3546: an extra take of a new topic is the person's, sent only by a phone (POST /v1/phone/send).
+    if msg["body"].get("join").is_some() {
+        return Err(invalid(
+            "`join` is sent only by a phone (POST /v1/phone/send). Send the text without it.",
+        ));
+    }
     // ORCH-3541: Load on open is the person's, sent only by a phone (POST /v1/phone/send).
     if msg["body"].get("load").is_some() {
         return Err(invalid(
