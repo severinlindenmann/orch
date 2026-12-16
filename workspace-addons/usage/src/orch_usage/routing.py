@@ -26,6 +26,10 @@
 8. The account's rule may narrow the model (`model`: small = the small model only; first = small first, the big one
    once orch or the helper moved the ticket up). Never wider than orch's pick; a model a person set always wins.
 
+10. Only API keys (ORCH-4314, `[usage] only_keys = true` in .orch/config.toml, `orch usage only-keys on`): this
+   workspace's helpers never start on a subscription login. Subscriptions are left out of the choice, and when no
+   API credit with a helper tool has room the start waits (it never goes on as usual on the tool's own sign-in).
+
 9. Time (ORCH-3870): the core waits 15 s for the answer (orch startask.TIMEOUT), Python's own start included. A start
    uses the Usage loop's last look when it is fresh (switching.last_found) and runs no switcher then; else one read
    of at most READ_SECONDS. A switch before a start waits at most LOCK_SECONDS for the computer's switch lock and
@@ -70,6 +74,20 @@ class _Clock:
 
     def give(self, most: float) -> float:
         return max(0.0, min(most, self.left()))
+
+
+ONLY_KEYS_WHY = "this workspace starts helpers only on its API keys"
+
+
+def only_keys(root: Path) -> bool:
+    """[usage] only_keys in .orch/config.toml: true = helpers here never start on a subscription (ORCH-4314)."""
+    try:
+        import tomllib
+
+        v = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8")).get("usage", {})
+    except (OSError, ValueError, ImportError):
+        return False
+    return isinstance(v, dict) and v.get("only_keys") is True
 
 
 def kind_of(req: dict) -> str:
@@ -351,6 +369,9 @@ def decide(
         if a.get("keyname") and not apikey.has_key(root, a):
             continue  # an API credit whose key is not in this workspace's key store
         usable.append(a)
+    only = only_keys(root)
+    if only:
+        usable = [a for a in usable if a["type"] != "subscription"]
     subs = _Subs(root, at, clock)
     reasons: list[str] = []
     wakes: list[str] = []
@@ -368,11 +389,13 @@ def decide(
         if wake:
             wakes.append(wake)
     if (
-        subs.stale
+        subs.stale and not only
     ):  # no account had room, but one Usage cannot judge (old numbers): it never holds a start back
         _room_again(root, kind, at)
         return {"go": True}
-    if not usable:
+    if not usable and only:
+        reasons.append(ONLY_KEYS_WHY + ", and none is set up for this")
+    elif not usable:
         full = _full_subscriptions(accounts, req, req.get("agent"), subs)
         if full is None:
             _room_again(root, kind, at)

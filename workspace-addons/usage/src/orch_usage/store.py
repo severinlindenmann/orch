@@ -15,6 +15,8 @@ address. Schema `orch.usage/1`:
         "workspace": "<workspace path>",                         # optional (ORCH-2746): an API credit or helper
                                                                  # tool added in one workspace belongs to it;
                                                                  # without it every workspace sees the account
+        "workspace_key": "<32 hex>",                             # optional (ORCH-4313): that workspace's own id
+                                                                 # (.orch/.local-id); it moves with the folder
         "on": true, "order": 1,
         "rule": {"limits": [{"value": 95, "unit": "%", "period": "5h"}], "for": [], "ends": null,
                  "model": "small" | "first",                     # optional: which model its kinds may use
@@ -25,6 +27,9 @@ address. Schema `orch.usage/1`:
 
 An account with `workspace` set is seen only in that workspace (load() keeps the others aside and writes them back
 untouched): subscriptions belong to the computer user (ORCH-943), an API credit to the workspace it was added in.
+With `workspace_key` the workspace is known by its own id, not its folder (ORCH-4313): a moved folder keeps its
+credits, and a new workspace made in the old folder does not get them. An older account with only the folder is
+given the id the first time its workspace loads it (written with the next change).
 
 History line: {"at", "who" (human:<name> | agent:<name> | usage), "what", "account", "before", "after",
 "workspace" (the name of the workspace the change came from)}.
@@ -258,10 +263,15 @@ def _check_account(a) -> bool:
         return False
     if a.get("workspace") is not None and (not isinstance(a["workspace"], str) or not a["workspace"].strip()):
         return False
+    if a.get("workspace_key") is not None and (
+        not isinstance(a["workspace_key"], str) or not _LOCAL_ID.fullmatch(a["workspace_key"])
+    ):
+        return False
     return _check_rule(a.get("rule")) and (a.get("prev") is None or _check_rule(a["prev"]))
 
 
 _KEYNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # a key-store name (orch.keystore.NAME_RE)
+_LOCAL_ID = re.compile(r"[0-9a-f]{32}")  # a workspace's own id (orch.addons.ID_RE)
 
 
 def _check_gateway(a: dict) -> bool:
@@ -295,6 +305,29 @@ def workspace_id(root: Path) -> str:
         return str(Path(root).absolute())
 
 
+def workspace_key(root: Path, create: bool = False) -> str | None:
+    """The workspace's own id (the core's .orch/.local-id; it moves with the folder, a clone has none), or None.
+    create: make it when there is none (a person adds a credit here)."""
+    try:
+        from orch import addons
+        from orch.errors import Refused as CoreRefused
+    except ImportError:
+        return None
+    try:
+        return addons.workspace_id(Path(root), create=create)
+    except (CoreRefused, OSError, ValueError):  # a damaged .orch folder or .local-id: the folder names it
+        return None
+
+
+def owner(root: Path) -> dict:
+    """The fields that make an account this workspace's own: its folder and its own id (ORCH-4313)."""
+    out = {"workspace": workspace_id(root)}
+    k = workspace_key(root, create=True)
+    if k:
+        out["workspace_key"] = k
+    return out
+
+
 def _same_folder(a: str, b: str) -> bool:
     return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
 
@@ -306,10 +339,17 @@ def computer_wide(root: Path) -> bool:
     return computer.shared_dir(root) is not None
 
 
-def mine(a: dict, root: Path, here: str | None = None) -> bool:
-    """Does this workspace see the account: one kept for every workspace, or one added here (ORCH-2746)."""
+def mine(a: dict, root: Path, here: str | None = None, key: str | None = "?") -> bool:
+    """Does this workspace see the account: one kept for every workspace, or one added here (ORCH-2746). An
+    account that holds a workspace's own id belongs to that id wherever its folder is now (ORCH-4313)."""
     w = a.get("workspace")
-    return w is None or _same_folder(w, here or workspace_id(root))
+    if w is None:
+        return True
+    if key == "?":
+        key = workspace_key(root)
+    if a.get("workspace_key"):
+        return a["workspace_key"] == key
+    return _same_folder(w, here or workspace_id(root))
 
 
 def load(root: Path) -> dict:
@@ -337,14 +377,20 @@ def load(root: Path) -> dict:
     ):
         out["unreadable"] = 1
         return out
-    here = workspace_id(root)
+    here, key = workspace_id(root), workspace_key(root)
     for a in data["accounts"]:
         if _check_account(a):
             a.setdefault("source", {})
             a.setdefault("provider", "")
             a.setdefault("prev", None)
             a["rule"].setdefault("for", [])
-            out["accounts" if mine(a, root, here) else "others"].append(a)
+            own = mine(a, root, here, key)
+            if own and a.get("workspace") is not None:  # kept with the next change (ORCH-4313)
+                if key and not a.get("workspace_key"):
+                    a["workspace_key"] = key
+                if not _same_folder(a["workspace"], here):
+                    a["workspace"] = here  # the folder moved: name where it is now
+            out["accounts" if own else "others"].append(a)
         else:
             out["unreadable"] += 1
             out["kept"].append(a)
@@ -1163,10 +1209,12 @@ def add_account(
     tool: str | None = None,
     first: bool = False,
     workspace: str | None = None,
+    workspace_key: str | None = None,
 ) -> dict:
     """An API credit or helper tool, added by a person: its label, provider, kinds of work, limit and the NAME the
     credit skill already uses to find its key (never the key: a name or label that looks like one is refused).
-    workspace: the workspace it belongs to (workspace_id); None keeps it for every workspace on the computer."""
+    workspace: the workspace it belongs to (workspace_id); None keeps it for every workspace on the computer.
+    workspace_key: that workspace's own id (owner()), so the credit stays with it when its folder moves."""
     label = (label or "").strip()
     provider = (provider or "").strip().lower()
     if type_ not in MONEY_TYPES:
@@ -1213,6 +1261,8 @@ def add_account(
         a["tool"] = tool
     if workspace:
         a["workspace"] = workspace
+        if workspace_key:
+            a["workspace_key"] = workspace_key
     accounts.append(a)
     _renumber(accounts)
     rows.append(_line(who, "account added", a, None, {"label": label, "order": a["order"]}))
@@ -1233,6 +1283,7 @@ def add_gateway(
     limit: float | None = None,
     first: bool = False,
     workspace: str | None = None,
+    workspace_key: str | None = None,
 ) -> dict:
     """A model gateway account (an API credit its helper tool runs through, gateway.py). Its address and token are
     in the key store under `keyname`; Usage keeps only that name, the label and where orch logs the spend of the
@@ -1265,6 +1316,8 @@ def add_gateway(
     }
     if workspace:
         a["workspace"] = workspace
+        if workspace_key:
+            a["workspace_key"] = workspace_key
     accounts.append(a)
     _renumber(accounts)
     rows.append(_line(who, "gateway added", a, None, {"label": label, "order": a["order"]}))
