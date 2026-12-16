@@ -5,8 +5,8 @@ import XCTest
 /// ORCH-4235 (step 1a of the smoothness plan): each signature is checked once, the verdict is reused only while the
 /// key that signed it holds, the time rules still apply, and the list poll rests while the live stream is up.
 final class SignatureVerdictsTests: XCTestCase {
-    private let me = "ph_verdict01"
-    private let ws = "ws_verdict01"
+    private let me = "ph_verdict001"
+    private let ws = "ws_verdict001"
 
     private func sealed(_ key: Curve25519.Signing.PrivateKey, text: String = "Hello", createdMs: Int64 = MessageSigner.nowMs(),
                         relayKey: String? = "VD-1") throws -> TextMessage {
