@@ -1258,6 +1258,8 @@ def _run_relay(args, root: Path, out) -> None:
                 f"{len(waiting)} message(s) wait for the sender's key; the next pull checks them again. "
                 "Next: orch relay refresh"
             )
+        if not shown:  # ORCH-4288: a reply another reader passed on to a ticket: say where it went
+            shown = _passed_on_lines(root)
         out(args, data, "\n".join(shown) or "No new messages.")
     elif sub == "done":
         r = relay.done(root, args.id)
@@ -1372,6 +1374,28 @@ def _run_relay(args, root: Path, out) -> None:
         else:
             relay.webhook_delete(root, args.id)
             out(args, {"ok": True}, f"Deleted webhook {args.id}.")
+
+
+def _passed_on_lines(root: Path) -> list[str]:
+    """ORCH-4288: "No new messages." plus the texts of the last 30 minutes passed on to a ticket as its input
+    (by the automation's own inbox pull, say), so a helper waiting for a reply reads it there."""
+    rows = []
+    with contextlib.suppress(Refused, OSError, ValueError, TypeError):
+        rows = relay.passed_on_recently(root)
+    by_ticket: dict[str, list[str]] = {}
+    for r in rows:
+        by_ticket.setdefault(r["ticket"], []).append(relay.name_of(root, str(r.get("from") or "")))
+    if not by_ticket:
+        return []
+    lines = ["No new messages."]
+    for tid, froms in by_ticket.items():
+        key, n = _ticket_word(root, tid), len(froms)
+        who = ", ".join(dict.fromkeys(froms))
+        lines.append(
+            f"{n} message{'s' if n != 1 else ''} from {who} passed on to {key} in the last 30 minutes, "
+            f"as its input: orch run input {key}"
+        )
+    return lines
 
 
 def _ticket_word(root: Path, tid: str) -> str:

@@ -1833,6 +1833,46 @@ def test_settings_page_rows_match_the_core_table_and_the_save_op():
     assert machines[:3] == ["config", "set", "workspace.protected_machines"]
 
 
+def test_ask_when_ops_argv_and_refusals():
+    """ORCH-4150: When helpers ask you: the lines go after `--`, one per argument; bad shapes are refused."""
+    common = ["--by", actions.actor(), "--json"]
+    assert actions.build_argv("askwhen.set", {"lines": ["Money", "  New   words "]}) == [
+        "config",
+        "ask-when",
+        "set",
+        *common,
+        "--",
+        "Money",
+        "New words",
+    ]
+    assert actions.build_argv("askwhen.reset", {}) == ["config", "ask-when", "reset", *common]
+    for bad in (
+        {"lines": []},
+        {"lines": ["x" * 201]},
+        {"lines": [" "]},
+        {"lines": "Money"},
+        {"lines": ["a"] * 31},
+    ):
+        with pytest.raises(actions.BadRequest):
+            actions.build_argv("askwhen.set", bad)
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("askwhen.reset", {"lines": ["x"]})
+
+
+def test_settings_carry_ask_when_and_budget(tmp_path):
+    from orch import askwhen
+
+    from orch_dashboard.data import load_settings
+
+    ws = tmp_path / "ws"
+    (ws / ".orch").mkdir(parents=True)
+    s = load_settings(ws, None)
+    assert s["ask_when"]["own"] is False and s["ask_when"]["lines"] == list(askwhen.DEFAULT)
+    assert s["budget"] is None
+    askwhen.save(ws, ["Money"])
+    assert load_settings(ws, None)["ask_when"] == {"lines": ["Money"], "own": True, "other": True}
+
+
 def test_check_wont_do_argv():
     common = ["--by", actions.actor(), "--json"]
     args = {"ticket": "t_abcdef", "check": "c1"}
