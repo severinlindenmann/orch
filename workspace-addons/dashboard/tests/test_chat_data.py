@@ -287,6 +287,11 @@ def test_chat_polls_start_no_orch_process_until_something_arrives(ws, orch, monk
     for _ in range(10):
         data.load_chat_contacts(ws, orch)
     assert len(calls) == 4
+    # ORCH-3471: a Move changes only the sorted list; the thread is read again so its line follows
+    (inbox / "sorted").mkdir(exist_ok=True)
+    (inbox / "sorted" / "2026-12.jsonl").write_text("{}\n")
+    data.load_chat_thread(ws, orch, contact["ws"])
+    assert len(calls) == 5
 
 
 def test_person_chat_reads_run_without_agent_variables(ws, monkeypatch):

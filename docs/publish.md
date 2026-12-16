@@ -205,9 +205,14 @@ Host setup on the VPS (Linux only):
    [Service]
    Environment=ORCH_PUBLISH_PRIVATE_LISTEN=<private-network IP>:80
    Environment=ORCH_PUBLISH_PRIVATE_URL=http://publish-vps.office.internal
+   CapabilityBoundingSet=CAP_NET_BIND_SERVICE
    AmbientCapabilities=CAP_NET_BIND_SERVICE
+   PrivateUsers=false
    ```
-   then `systemctl daemon-reload && systemctl restart orch-publish`. In the plain sandbox mode (`ORCH_PUBLISH_SANDBOX`
+   The shipped unit's sandbox (ORCH-4311) drops every capability and gives the service its own user namespace, in
+   which a capability does not count for the host's ports; the last three lines open exactly this one right again.
+   Without them the bind fails. A private port above 1024 needs no drop-in at all.
+   Then `systemctl daemon-reload && systemctl restart orch-publish`. In the plain sandbox mode (`ORCH_PUBLISH_SANDBOX`
    unset) app processes inherit `CAP_NET_BIND_SERVICE`; container mode and `systemd` mode do not.
 3. Firewall: a host may already allow port 80 from anywhere, so deny it on the public side first, and allow it in on the
    private-network interface:

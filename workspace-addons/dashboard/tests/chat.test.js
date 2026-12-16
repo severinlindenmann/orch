@@ -384,6 +384,9 @@ test('an unsure item gets one card with up to three tickets, New ticket and Keep
   const moves = nodes(card, n => n.attrs?.['data-chat-action'] === 'move');
   assert.deepEqual(moves.map(b => b.attrs['data-to']), ['t_1', 't_2', 't_3', 'new', 'chat']);
   assert.equal(moves.filter(b => /primary/.test(b.attrs.className)).length, 0, 'not sure: no answer is filled');
+  // ORCH-3471: the ticket key in each button keeps to one line at 390 (the kit's .key does not wrap)
+  const keys = nodes(card, n => /\bkey\b/.test(n.attrs?.className || ''));
+  assert.deepEqual(keys.map(k => k.textContent), ['· PIL-1', '· PIL-2', '· PIL-3']);
   c.state.chat.messages = [m, {id:'m_c', by:'you', text:'hi'}];
   assert.equal(c.chatNeedsYou(c.state.chat.messages), 1);
   const box = c.chatComposer(null);
