@@ -3036,6 +3036,7 @@ const ticketDropOurs = e => {
   const host = ticketDropHost(), types = [...(e.dataTransfer?.types || [])];
   return host && mounts.get(host) && types.some(x => x === 'Files' || x === 'text/uri-list' || x === 'text/plain') ? host : null;
 };
+if (typeof document === 'object' && typeof document.addEventListener === 'function') {
 document.addEventListener('dragstart', () => { ticketDropInside = true; });
 document.addEventListener('dragend', () => { ticketDropInside = false; });
 document.addEventListener('dragenter', e => { const host = ticketDropOurs(e); if (!host) return; e.preventDefault(); ticketDropDepth++; host.setAttribute('data-drag', ''); });
@@ -3062,6 +3063,7 @@ document.addEventListener('paste', e => {
   if (pasted.length) m.comp.add(pasted); else m.addText(words);
   host.scrollIntoView?.({block:'nearest'});
 });
+}
 // ORCH-70 (owner 16 Nov, as drawn): while a helper runs the line above the title holds key, the ORCH-61 state word,
 // the helper and minutes. The bar: Watch live, Stop, Ticket chat, Actions. No helper bar and no Live session card.
 const ticketHelperLive = (t, run) => !snapshot && window.DashHelpers.helperAlive(t, run) && run?.claim?.mode !== 'oneshot' && !questions(t).length && !ticketPreparing(t);
