@@ -38,6 +38,13 @@ def text(row: dict) -> str:
     return _line(f"{title}. {row.get('text') or ''}", TEXT_MAX)
 
 
+def _kind(row: dict) -> str:
+    """The Settings > Notifications switch a row falls under: its `notify` ("budget", "logins"), else "other"
+    (no switch; it still waits in quiet hours). A row never claims the questions switch."""
+    k = row.get("notify")
+    return k if k in ("budget", "logins") else "other"
+
+
 def _state_path(root: Path) -> Path:
     return net.secrets_dir(root) / "needs-alerts.json"
 
@@ -81,7 +88,7 @@ def sync(root: Path, now: datetime | None = None) -> list[str]:
         net.write_json(path, sent, private=True)
     # ORCH-4150: a row kept off while its switch was off goes out once the switch is on again (still live)
     for k in [k for k, v in sent.items() if isinstance(v, dict) and v.get("held") == notify.SKIP]:
-        if notify.gate(root, "budget" if k.split(":", 1)[0] == "usage" else "other", now) == notify.SEND:
+        if notify.may_send(root, str(sent[k].get("kind") or "other"), now) == notify.SEND:
             sent.pop(k)
     ids = []
     for r in [r for r in found if r["id"] not in sent][:PER_PASS]:
@@ -93,14 +100,16 @@ def sync(root: Path, now: datetime | None = None) -> list[str]:
         except Exception as exc:  # noqa: BLE001
             relay.log_send_failure(root, f"warning {r['id']} not sent", exc)
             continue
-        # Settings > Notifications (ORCH-4150): Usage's warnings are "Budget nearly used"; any warning waits
-        # in quiet hours. Not sent now = never sent on its own (the summary after quiet hours counts it).
-        g = notify.gate(root, "budget" if r["id"].split(":", 1)[0] == "usage" else "other", now)
+        # Settings > Notifications (ORCH-4150): the row says which switch it falls under (`notify`, e.g. the
+        # budget add-on's "budget"); any warning waits in quiet hours. Not sent now = never sent on its own (the
+        # summary after quiet hours counts it).
+        kind = _kind(r)
+        g = notify.may_send(root, kind, now)
         if g != notify.SEND:
-            sent[r["id"]] = {"id": None, "at": now.strftime(_TIME), "held": g}
+            sent[r["id"]] = {"id": None, "at": now.strftime(_TIME), "held": g, "kind": kind}
             net.write_json(path, sent, private=True)
             if g == notify.HOLD:
-                notify.hold(root, "budget" if r["id"].split(":", 1)[0] == "usage" else "other", now)
+                notify.hold(root, kind, now)
             continue
         rec = {"id": relay.new_id(), "at": now.strftime(_TIME)}
         sent[r["id"]] = rec

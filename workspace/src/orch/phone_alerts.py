@@ -189,7 +189,7 @@ def sync(root: Path, now: datetime | None = None, tz: tzinfo | None = None) -> l
         if not isinstance(r, dict) or not r.get("held"):
             continue
         urgent = r.get("state") == "renew" or _today(r.get("ends_at"), now, tz)
-        if notify.gate(root, "logins", now, urgent=urgent) == notify.SEND and (
+        if notify.may_send(root, "logins", now, urgent=urgent) == notify.SEND and (
             r["held"] == notify.SKIP or urgent
         ):
             sent.pop(n)
@@ -203,7 +203,7 @@ def sync(root: Path, now: datetime | None = None, tz: tzinfo | None = None) -> l
             continue
         # Settings > Notifications (ORCH-4150): "Logins that run out" off = never sent; in quiet hours only a
         # login that stopped or runs out today goes out, the others are counted for the summary after.
-        g = notify.gate(
+        g = notify.may_send(
             root, "logins", now, urgent=a["state"] == "renew" or _today(a.get("ends_at"), now, tz)
         )
         if g != notify.SEND:

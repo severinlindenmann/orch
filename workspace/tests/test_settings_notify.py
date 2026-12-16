@@ -51,14 +51,14 @@ def test_quiet_hours_wrap_past_midnight(proj, utc):
     assert notify.in_quiet(proj, at(12, 30)) and not notify.in_quiet(proj, at(13))
 
 
-def test_gate_and_summary_words(proj, utc):
+def test_may_send_and_summary_words(proj, utc):
     config.set_notify(proj, "questions", False)
-    assert notify.gate(proj, "questions") == notify.SKIP
+    assert notify.may_send(proj, "questions") == notify.SKIP
     config.set_quiet_hours(proj, "22:00-07:00")
     night = datetime(2026, 12, 4, 23, tzinfo=UTC)
-    assert notify.gate(proj, "budget", night) == notify.HOLD
-    assert notify.gate(proj, "logins", night, urgent=True) == notify.SEND
-    assert notify.gate(proj, "other", night) == notify.HOLD
+    assert notify.may_send(proj, "budget", night) == notify.HOLD
+    assert notify.may_send(proj, "logins", night, urgent=True) == notify.SEND
+    assert notify.may_send(proj, "other", night) == notify.HOLD
     assert notify.summary_text({}) == ""
     assert notify.summary_text({"budget": 2, "logins": 1}) == (
         "While it was quiet: 2 budget warnings, 1 login warning. Open orch to see them."

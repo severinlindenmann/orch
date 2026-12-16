@@ -199,8 +199,8 @@ def test_notifications_logins_switch_and_quiet_hours_keep_only_today(tmp_path, m
     assert not phone_alerts._today("2026-12-06T09:00:00Z", now, UTC)
     assert not phone_alerts._today(None, now, UTC)
     monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: True)
-    assert notify.gate(tmp_path, "logins", now, urgent=True) == notify.SEND
-    assert notify.gate(tmp_path, "logins", now) == notify.HOLD
+    assert notify.may_send(tmp_path, "logins", now, urgent=True) == notify.SEND
+    assert notify.may_send(tmp_path, "logins", now) == notify.HOLD
 
 
 def test_a_held_login_goes_out_once_it_runs_out_today(tmp_path, wired, monkeypatch):

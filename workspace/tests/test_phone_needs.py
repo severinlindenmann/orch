@@ -16,6 +16,7 @@ NOW = datetime(2026, 12, 4, 15, 0, 0, tzinfo=UTC)
 
 def row(rid="usage:runs-out:2026-12-04T14:00:00Z", phone=True, **kw):
     r = {
+        "notify": "budget",
         "id": rid,
         "source": "usage",
         "kind": "usage:runs-out",

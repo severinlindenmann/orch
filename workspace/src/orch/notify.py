@@ -5,7 +5,7 @@ wait for the person, budget nearly used (the Usage add-on's own warnings) and lo
 switched-off kind is never sent. During quiet hours (config.quiet_hours, this computer's time, off by default)
 nothing is sent, except a login that runs out today; what was held is counted here, and the first pass after
 quiet hours sends ONE summary text instead of the held warnings. The senders (phone_alerts, phone_needs) ask
-`gate` before each send.
+`may_send` before each send.
 
 Questions (owner, ORCH-4150 q4) stay off the phone until later: while their switch is off or in quiet hours
 a new question is not sent (`hold_question`; cards wait in phone_view.sync_cards by themselves), and once
@@ -44,7 +44,7 @@ def in_quiet(root: Path, now: datetime | None = None) -> bool:
     return a <= m < b if a < b else (m >= a or m < b)
 
 
-def gate(root: Path, kind: str, now: datetime | None = None, urgent: bool = False) -> str:
+def may_send(root: Path, kind: str, now: datetime | None = None, urgent: bool = False) -> str:
     """SEND, SKIP (its switch is off: never sent) or HOLD (quiet hours: counted for the summary).
     `urgent` (a login that runs out today) is sent in quiet hours too. `kind` "other" (another add-on's
     warning) has no switch but is held in quiet hours."""
@@ -89,7 +89,7 @@ def hold(root: Path, kind: str, now: datetime | None = None) -> None:
 
 
 def questions_allowed(root: Path, now: datetime | None = None) -> bool:
-    return gate(root, "questions", now) == SEND
+    return may_send(root, "questions", now) == SEND
 
 
 def hold_question(root: Path, ticket: str, question: str) -> None:
