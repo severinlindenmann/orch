@@ -416,27 +416,42 @@ function runCardTypedAt(k) {
 // answer goes through the same answer as Review's (op review.answer, verdict no).
 // ORCH-3274: a command orch did not check gets Run once (op card.once): the job's output shows in the ticket's chat (the
 // live layer opens it on Home and the ticket page); the card closes by itself when it ends with exit 0.
+// ORCH-3863: Run once and Run in terminal's own window (ops card.once, card.term) run only from the sign-in link's
+// session (ORCH-3279); the plain terminal's typing switch is the owner's at that session too. A browser signed in
+// another way (password, relay, an old token) does not get those buttons: the card says how to get the sign-in link
+// instead of a refusal after the click. Before the sign-in answer is here the server decides (as liveBangRefused).
+const RUN_CARD_LINK_ONLY = 'Run once works only in the dashboard opened with the sign-in link. At the computer orch runs on, run orch login in your own terminal or click Open dashboard in the orch menu, then answer this card there.';
+const RUN_CARD_LINK_ONLY_BOTH = 'Run once and Run in terminal work only in the dashboard opened with the sign-in link. At the computer orch runs on, run orch login in your own terminal or click Open dashboard in the orch menu, then answer this card there.';
+function runCardLinkOnly(login = window.orchLogin) {
+  const kind = typeof login?.kind === 'function' ? login.kind() : undefined;
+  return typeof kind === 'string' && kind !== 'link';
+}
+// Run in terminal types into the plain terminal: any signed-in browser may while its typing is on; only the sign-in
+// link turns it on (terminal-typing.set).
+const runCardTypeAllowed = () => !runCardLinkOnly() || state?.settings?.terminal_typing_on === true;
 const runCardOnce = new Map();  // ticket + card -> when Run once started here (the card says so until the jobs list knows)
 function runCardNode(ticketId, q, o = {}) {
   if (!window.UI?.runCard || !q?.card || q.card.kind !== 'run' || !q.card.run) return null;
   const card = q.card, key = String(q.id || ''), held = {node:null}, typedKey = ticketId + ' ' + key;
   const onceAt = runCardOnce.get(typedKey) || 0, started = !!o.started || Date.now() - onceAt < 4000;
+  const linkOnly = !snapshot && runCardLinkOnly(), typeOk = runCardTypeInOk() && runCardTypeAllowed();
   held.node = window.UI.runCard(card, {
     typing: q.run_terminal === true ? runCardTyping(q, held) : undefined,
     primary: false, last: q.run_last && typeof q.run_last === 'object' ? q.run_last : undefined,
     terminal: q.run_terminal === true, underway: q.run_login && typeof q.run_login === 'object' ? q.run_login : undefined,
     show: runCardTerminal,
-    typeIn: runCardTypeInOk() ? async cmd => {
+    typeIn: typeOk ? async cmd => {
       const r = await runCardTypeIn(cmd);
       if (r?.ok && r.terminal) runCardTypedIn.set(typedKey, r.terminal);
       return r;
     } : undefined,
-    typed: runCardTypeInOk() ? runCardTypedAt(typedKey) : undefined,
+    typed: typeOk ? runCardTypedAt(typedKey) : undefined,
     run: ({confirmed}) => runCardClick({ticket:ticketId, key, digest:q.digest, confirmed}),
-    termRun: runCardTermOk(q) ? () => runCardTermRun({ticket:ticketId, key, digest:q.digest}) : undefined,
-    mount: runCardTermOk(q) ? runCardMount : undefined,
+    termRun: runCardTermOk(q) && !linkOnly ? () => runCardTermRun({ticket:ticketId, key, digest:q.digest}) : undefined,
+    mount: runCardTermOk(q) && !linkOnly ? runCardMount : undefined,
     ticket: (typeof ticketOf === 'function' && ticketOf(ticketId)?.key) || undefined,
-    once: snapshot ? undefined : async () => {
+    refused: linkOnly && q.card.run.class === 'copy' ? (typeOk ? RUN_CARD_LINK_ONLY : RUN_CARD_LINK_ONLY_BOTH) : undefined,
+    once: snapshot || linkOnly ? undefined : async () => {
       const r = await act('card.once', {ticket:ticketId, key, digest:q.digest, confirmed:true}, {quiet:true});
       if (!r.ok) return {ok:false, error:String(r.text || 'It did not start. Try again.').slice(0, 300)};
       runCardOnce.set(typedKey, Date.now());
@@ -546,13 +561,13 @@ function reviewApi() {
     },
     showTerminal: id => runCardTerminal(id),
     // Run in terminal (ORCH-3600): the card's own window, the command waiting for Enter; the card mounts the terminal
-    termRun: snapshot ? undefined : async ({id, digest}) => {
+    termRun: snapshot || runCardLinkOnly() ? undefined : async ({id, digest}) => {
       const m = REVIEW_ID.exec(String(id || ''));
       if (!m || !m[1]) return {ok:false, error:'That card is not here any more.'};
       return runCardTermRun({ticket:m[1], key:m[2], digest});
     },
     mountTerminal: snapshot ? undefined : (host, id) => runCardMount(host, id),
-    typeIn: runCardTypeInOk() ? cmd => runCardTypeIn(cmd) : undefined,
+    typeIn: runCardTypeInOk() && runCardTypeAllowed() ? cmd => runCardTypeIn(cmd) : undefined,
     typing: row => runCardTyping(row, {node:null}),
     hold: (it, verdict) => { reviewHold(it); acceptHold(it, verdict); },
     release: it => { reviewUnhold(it, true); acceptRelease(it, false); },

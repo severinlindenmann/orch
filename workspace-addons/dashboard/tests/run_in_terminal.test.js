@@ -126,3 +126,70 @@ test('a card drawn again after Run in terminal starts as typed while that termin
   c.runCardNode('t_abc123', q);
   assert.equal(made[3].typed, undefined, 'the terminal was closed: Run in terminal again');
 });
+
+// ORCH-3863: Run once and the card's own terminal window run only from the sign-in link (ORCH-3279).
+// A browser signed in another way does not get those buttons; the card says how to get the sign-in link. The owner saw the server's
+// refusal after the click.
+function cardFor(kind, {typing = false} = {}) {
+  const c = review({typing});
+  const made = [];
+  c.window.UI = {runCard:(card, o) => { made.push(o); return {}; }};
+  c.window.LiveTerm = {mount() { return true; }};
+  c.window.orchLogin = {kind:() => kind};
+  c.liveTermsOpen = () => [];
+  c.runCardNode('t_abc123', {id:'q1', run_terminal:true, card:{kind:'run', run:{command:'kill 8674', class:'copy'}}});
+  return {o:made[0], api:c.reviewApi(), c};
+}
+
+test('the sign-in link gets Run once and Run in terminal, no refusal line', () => {
+  const {o, api} = cardFor('link');
+  assert.equal(typeof o.once, 'function');
+  assert.equal(typeof o.termRun, 'function');
+  assert.equal(typeof o.typeIn, 'function');
+  assert.equal(o.refused, undefined);
+  assert.equal(typeof api.termRun, 'function');
+});
+
+test('another sign-in (password, relay, old token): no Run once, no terminal window, the line says how', () => {
+  for (const kind of ['password', 'relay', 'token']) {
+    const {o, api, c} = cardFor(kind);
+    assert.equal(o.once, undefined, kind);
+    assert.equal(o.termRun, undefined, kind);
+    assert.equal(o.typeIn, undefined, kind + ': typing is off and only the sign-in link turns it on');
+    assert.equal(o.refused, vm.runInContext("RUN_CARD_LINK_ONLY_BOTH", c), kind);
+    assert.match(o.refused, /orch login/);
+    assert.equal(api.termRun, undefined, kind);
+    assert.equal(api.typeIn, undefined, kind);
+  }
+  const on = cardFor('password', {typing:true});
+  assert.equal(typeof on.o.typeIn, 'function', 'typing already on: Run in terminal types there (ORCH-3197)');
+  assert.equal(on.o.refused, vm.runInContext("RUN_CARD_LINK_ONLY", on.c));
+});
+
+test('before the sign-in answer is here, or reading only, the server decides (buttons stay)', () => {
+  for (const kind of [undefined, null]) {
+    const {o} = cardFor(kind);
+    assert.equal(typeof o.once, 'function', String(kind));
+    assert.equal(o.refused, undefined, String(kind));
+  }
+});
+
+test('the page\'s line names the server\'s rule: the sign-in link (orch login)', () => {
+  const server = fs.readFileSync(path.join(WEB, '../actions.py'), 'utf8');
+  assert.match(server, /LOCAL_RUN_OPS = frozenset\(\s*\{[^}]*"card\.once"[^}]*"card\.term"/);
+  assert.match(server, /from their own sign-in \(orch login\)/);
+});
+
+// ORCH-3863: the ticket page's question said its text twice (eyeline and heading) when the card's title is the question.
+test('the eyeline does not repeat the question', () => {
+  const src = read('pages/ticket.js');
+  const fn = /function ticketEyeline\([\s\S]*?\n}\n/.exec(src)[0];
+  const ctx = {};
+  vm.createContext(ctx); vm.runInContext(fn, ctx);
+  const q = 'I passed the Restart button idea to ORCH Development; until it exists, run this to stop the old dashboard?';
+  assert.equal(ctx.ticketEyeline(q, q, true), 'Next step');
+  assert.equal(ctx.ticketEyeline(q.slice(0, 40) + '…', q, true), 'Next step', 'a cut copy of the question');
+  assert.equal(ctx.ticketEyeline(q, q, false), 'Your answer');
+  assert.equal(ctx.ticketEyeline('Stop the old dashboard', q, true), 'Next step · Stop the old dashboard');
+  assert.equal(ctx.ticketEyeline('', q, false), 'Your answer');
+});

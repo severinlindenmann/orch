@@ -38,7 +38,8 @@ UI.commandCopy=(command,o)=>{o=o||{};command=String(command||'');const box=el('d
        Run in terminal; the page opens a terminal of its own and types the command there, never Enter), typed (that terminal's id:
        the command is typed there already, the card starts as typed; a page that draws its cards again keeps the state, ORCH-3225),
        once({confirmed:true}) -> Promise<{ok, id, error}> (ORCH-3274: a copy-only card's Run once; after a confirm with orch's words the page runs the
-       exact command as a job, its output shows in the chat and the card closes when it ends with exit 0), started (that job's id: the card starts as started)}.
+       exact command as a job, its output shows in the chat and the card closes when it ends with exit 0), started (that job's id: the card starts as started),
+       refused (ORCH-3863: one sentence why this browser may not run it here and how it can; the host leaves out the buttons it may not use)}.
    States (data-state): waiting, confirm (a command that is not orch's own: one way out, Cancel), running, done, failed,
    left, login (copy only: orch cannot sign in for you), once (Run once asks: orch's words and Cancel), started (Run once runs it; the chat shows the output), terminal (the sign-in runs in the Focus terminal; the card answers itself once
    it ended and its login check is green), copy (copy only: run it in your own terminal), phone (copy only), typed (Run in terminal typed it into the page's
@@ -101,6 +102,7 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};if((item.run||{}).class==='copy'&&!o
   if(st==='login')body.push(el('p','run-help',canType?'This is a sign-in: Run in terminal types it into a terminal here. Press Enter there and follow the steps.':'This is a sign-in: run it in your terminal.'));
   if(st==='copy'&&canOnce)body.push(el('p','meta run-unchecked','orch did not check this command. Read it first: Run once runs it here, with your account\u2019s rights.'+(canType?' Run in terminal types it into a terminal here: press Enter there.':'')));
   else if(st==='copy')body.push(el('p','meta run-unchecked',canType?'orch did not check this command. Run in terminal types it into a terminal here: read it, then press Enter there.':'orch did not check this command. Read it before you run it in your terminal.'));
+  if(o.refused&&(st==='copy'||st==='login')){const n=el('p','run-help run-refused',String(o.refused));n.dataset.refused='';body.push(n)}
   if(st==='typed'){const s=el('p','run-help','Typed into the terminal on this page. Read it, press Enter there and follow what it asks.');s.setAttribute('role','status');body.push(s);
    if(o.show){const d=el('div','run-row'),b=btn('outline sm','Show terminal',()=>o.show(termId));b.dataset.act='show';d.append(b);body.push(d)}}
   if(typeErr&&canType){const e=el('p','run-help run-error',typeErr);e.setAttribute('role','alert');body.push(e)}
