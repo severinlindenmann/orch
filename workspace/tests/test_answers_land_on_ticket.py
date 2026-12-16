@@ -329,3 +329,53 @@ def test_each_message_says_where_it_landed_and_why(proj, run, rel, new_ticket):
     lines = run("relay", "pickups")[1]
     assert f"to {key} (it names this ticket)" in lines
     assert json.loads(run("relay", "pickups", "--json")[1])[0]["rule"] == "named"
+
+
+# ------------------------------------------- ORCH-4288: the helper waiting for the reply is told where it is
+
+
+def test_the_send_and_a_later_inbox_point_to_the_tickets_input(proj, run, rel, new_ticket, monkeypatch):
+    connect(run, rel)
+    tid = new_ticket("Week texts from Reports")
+    _run_of(proj, tid, monkeypatch)
+    key = tickets.load(proj, tid).get("key") or tid
+    code, out, err = run("relay", "send", PEER, "Which texts for next week?")
+    assert code == 0, err
+    said = out + err
+    assert f"orch run input {key}" in said and "shows in: orch relay inbox" not in said
+
+    asked = _sent(rel, "Which texts for next week?")
+    rel.inbox.append(msg("m_answ000000004288", {"text": "Here they are"}, reply_to=asked["id"]))
+    run("relay", "inbox")  # the first reader (the automation's own pull) passes it on to the ticket
+    code, out, err = run("relay", "inbox")  # the helper looks later: nothing new, but told where it went
+    assert code == 0, err
+    assert out.startswith("No new messages.")
+    assert f"1 message from {relay.name_of(proj, PEER)} passed on to {key}" in out
+    assert f"orch run input {key}" in out
+    assert json.loads(run("relay", "inbox", "--json")[1]) == []  # the data stays the same for programs
+
+
+def test_an_old_pass_on_is_not_named_again(proj, run, rel, new_ticket, monkeypatch):
+    connect(run, rel)
+    tid = new_ticket("Old reply")
+    _run_of(proj, tid, monkeypatch)
+    run("relay", "send", PEER, "Anything?")
+    asked = _sent(rel, "Anything?")
+    rel.inbox.append(msg("m_answ000000014288", {"text": "Yes"}, reply_to=asked["id"]))
+    run("relay", "inbox")
+    monkeypatch.setattr(relay, "PASSED_ON_RECENT_S", -1)
+    out = run("relay", "inbox")[1]
+    assert out.startswith("No new messages.") and "passed on to" not in out
+
+
+def test_a_helper_is_told_only_about_its_own_ticket(proj, run, rel, new_ticket, monkeypatch):
+    connect(run, rel)
+    tid, other = new_ticket("Mine"), new_ticket("Other")
+    _run_of(proj, other, monkeypatch)
+    run("relay", "send", PEER, "For the other ticket?")
+    asked = _sent(rel, "For the other ticket?")
+    rel.inbox.append(msg("m_answ000000024288", {"text": "Yes"}, reply_to=asked["id"]))
+    run("relay", "inbox")
+    _run_of(proj, tid, monkeypatch)  # another helper, on its own ticket
+    out = run("relay", "inbox")[1]
+    assert out.startswith("No new messages.") and "passed on to" not in out

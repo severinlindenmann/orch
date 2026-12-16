@@ -5830,6 +5830,29 @@ def pickups(root: Path, waiting: bool = False) -> list[dict]:
     ]
 
 
+PASSED_ON_RECENT_S = 30 * 60  # ORCH-4288: how far back `orch relay inbox` names texts passed on to a ticket
+
+
+def passed_on_recently(root: Path, seconds: int | None = None) -> list[dict]:
+    """ORCH-4288: texts from other workspaces passed on to a ticket (not Chat) in the last `seconds`, oldest
+    first; never a new request or one held for the person's OK, and in a helper's run only its own ticket.
+    Another reader (the automation's inbox pull) may have handled them, so a helper waiting for a reply sees
+    in `orch relay inbox` where it went instead of only "No new messages"."""
+    import time
+
+    since = time.time() - (PASSED_ON_RECENT_S if seconds is None else seconds)
+    own = os.environ.get("ORCH_TICKET") if os.environ.get("ORCH_RUN") else None  # a helper: own ticket only
+    return [
+        r
+        for r in pickups(root)
+        if not r.get("general")
+        and not r.get("new")  # a new request made its own ticket: that is no reply to anyone's send
+        and not r.get("hold")  # it waits for the person's OK, no input yet
+        and (own is None or r["ticket"] == own)
+        and _epoch(r.get("at")) >= since
+    ]
+
+
 def _pickups_edit(root: Path, fn) -> None:
     p = _pickups_path(root)
     data = net.read_json_for_write(p, {})  # unreadable right now: OSError, never saved over (ORCH-3981)
