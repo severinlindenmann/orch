@@ -106,6 +106,7 @@ extension AppModel {
     func followFeedLive() async {
         guard !useMock || watchInMock else { return }
         var failures = 0
+        defer { liveUp = false }
         while !Task.isCancelled, failures < 5 {
             if feedState == false { return }   // an older relay: push and the pull only
             guard feedState == true else {
@@ -118,16 +119,18 @@ extension AppModel {
             do {
                 flushLive()
                 let stream = try await relayClient.feedLive(after: feedCursor)
+                liveUp = true
                 for try await item in stream {
                     failures = 0
                     queueLive(item)
                     if Task.isCancelled { flushLive(); return }
                 }
+                liveUp = false
                 flushLive()
                 failures = Self.liveFailures(failures, cleanEndAfter: Date().timeIntervalSince(opened))
-            } catch RelayError.unauthorized { flushLive(); return }
-            catch RelayError.api(let status, _, _) where status == 404 || status == 429 { flushLive(); return }
-            catch { flushLive(); failures += 1 }
+            } catch RelayError.unauthorized { liveUp = false; flushLive(); return }
+            catch RelayError.api(let status, _, _) where status == 404 || status == 429 { liveUp = false; flushLive(); return }
+            catch { liveUp = false; flushLive(); failures += 1 }
             try? await Task.sleep(for: .seconds(2 << min(failures, 4)))
         }
     }

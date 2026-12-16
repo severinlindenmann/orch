@@ -337,15 +337,24 @@ struct URLSessionRelayClient: RelayAPI {
         var d = Data()
         if expected > 0 { d.reserveCapacity(Int(expected)) }
         var nextReport = 256 * 1024
-        for try await b in bytes {
-            d.append(b)
+        // ORCH-4235: bytes are gathered in 64 KB chunks; one `Data.append` per byte made a 25 MB file 25 million appends
+        let chunk = 64 * 1024
+        var buf: [UInt8] = []
+        buf.reserveCapacity(chunk)
+        func land() throws {
+            d.append(contentsOf: buf); buf.removeAll(keepingCapacity: true)
             if d.count > BlobID.maxBytes { throw RelayError.api(status: 413, code: "too_large", message: "Image too large.") }   // stop reading
             if expected > 0, d.count >= nextReport {
-                nextReport += 256 * 1024
+                nextReport = d.count + 256 * 1024
                 let f = Double(d.count) / Double(expected)
                 Task { @MainActor in TransferProgress.shared.set(id, f) }
             }
         }
+        for try await b in bytes {
+            buf.append(b)
+            if buf.count >= chunk { try land() }
+        }
+        try land()
         return d
     }
 }

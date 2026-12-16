@@ -22,6 +22,8 @@ struct LocalSnapshot: Codable, Equatable {
     var messagesNext: String?
     /// The device feed read so far (ORCH-3535, issue 4459): nil in a file from before, then the feed is read from the start.
     var feed: KeptFeed? = nil
+    /// Signature verdicts of the kept rows (ORCH-4235): nil in a file from before, then each row is checked once more.
+    var verdicts: [String: SignatureVerdicts.Saved]? = nil
 }
 
 /// Where the phone stopped reading the device feed (`/v1/feed`) and the fold that reading made: a start goes on from the
@@ -58,6 +60,7 @@ enum BlobDiskCache {
     static func read(_ id: String, in dir: URL) -> Data? {
         guard let url = file(id, in: dir) else { return nil }
         PerfCount.add(.diskRead)
+        if Thread.isMainThread { PerfCount.add(.mainThreadDisk) }
         let sp = PerfSignpost.begin("BlobDiskCache.read"); defer { PerfSignpost.end(sp) }
         return try? Data(contentsOf: url)
     }
@@ -65,6 +68,7 @@ enum BlobDiskCache {
     static func write(_ data: Data, id: String, in dir: URL) {
         guard let url = file(id, in: dir) else { return }
         PerfCount.add(.diskWrite)
+        if Thread.isMainThread { PerfCount.add(.mainThreadDisk) }
         let sp = PerfSignpost.begin("BlobDiskCache.write"); defer { PerfSignpost.end(sp) }
         let fm = FileManager.default
         if !fm.fileExists(atPath: dir.path) {
@@ -72,6 +76,8 @@ enum BlobDiskCache {
             BackupExclusion.exclude(dir)   // a copy of what the relay holds: never in a device or iCloud backup
         }
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        // ORCH-4235: the folder is listed once in `trimEvery` writes (and at the first write of a start), not on every write
+        guard trimDue() else { return }
         let keys: [URLResourceKey] = [.contentModificationDateKey]
         guard let all = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys), all.count > limit else { return }
         let dated = all.map { ($0, (try? $0.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast) }
@@ -79,6 +85,16 @@ enum BlobDiskCache {
     }
 
     static func delete(_ dir: URL) { try? FileManager.default.removeItem(at: dir) }
+
+    /// Writes between two looks at the folder: it may hold up to `limit + trimEvery - 1` files for a moment.
+    static let trimEvery = 20
+    private final class Writes: @unchecked Sendable { let lock = NSLock(); var count = 0 }
+    private static let writes = Writes()
+    private static func trimDue() -> Bool {
+        writes.lock.lock(); defer { writes.lock.unlock() }
+        writes.count += 1
+        return writes.count % trimEvery == 1
+    }
 }
 
 /// Files that only mirror the relay or wait to be sent (blob cache, last lists, outbox) stay out of the device and
