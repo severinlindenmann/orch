@@ -260,6 +260,12 @@ test('waitWords: a date with a reason, another ticket, the outside, nothing', ()
   const signin = 'Waits for the sign-in: Codex is not signed in yet';
   assert.equal(w({kind:'external', ref:signin, signin:true}), signin);
   assert.equal(helpers.startFailure({status:'waiting', waiting_on:{kind:'external', ref:signin, signin:true}}, null, {}), null);
+  // ORCH-4159 (e2e r12 #6): the helper that ran and stopped, as its person wrote it; never the chosen one, never capitalised
+  const own = {agents:[{name:'r12fake', label:'r12fake', chosen:true}, {name:'r12crash', label:'r12crash'}]};
+  const crashed = {status:'waiting', waiting_on:{kind:'external', ref:'The agent stopped before it got going: exit code 3', start:true, agent:'r12crash'}};
+  assert.equal(helpers.startFailure(crashed, null, own).text, 'r12crash could not start: it stopped right away');
+  assert.equal(helpers.startFailure({...crashed, waiting_on:{...crashed.waiting_on, agent:undefined}}, null, own).text, 'r12fake could not start: it stopped right away');
+  assert.equal(helpers.agentLabel({}, {agent:'codex'}), 'Codex');
 });
 test('ORCH-255/475: a start (Continue, or Start helper with no earlier session) is on the ticket page in every state but Review while no helper runs', () => {
   const label = (patch, st) => { const cc = st ? ctx({state:st}) : ctx(); const strip = nodes(cc.detail({...base, ...patch})).find(n => /(^| )strip( |$)/.test(n.attrs.className || '')); return nodes(strip).filter(n => n.tag === 'button').map(text); };

@@ -381,7 +381,11 @@ def login_checks(root: Path) -> list[dict]:
         if st not in ("renew", "unreachable") or (st == "unreachable" and kind == "connection"):
             continue
         label = it.get("label") or it.get("name")
-        if st == "renew":
+        if st == "renew" and health.never_signed_in(it):  # ORCH-4159: it never worked here, nothing "stopped"
+            fact = f"{label} is not signed in yet, so helpers on it cannot start."
+            if it.get("chosen"):
+                fact += " No new work starts until you sign in."
+        elif st == "renew":
             fact = f"The {label} {kind} no longer works, so helpers on it stop."
             if it.get("chosen"):
                 fact += " No new work starts until it is renewed."

@@ -263,7 +263,7 @@ def flow_b(e):
     n.tick(M)
     mt = n.ticket(M, t)
     hist = _hist(mt)
-    check(any(h.startswith("Message from Fernscout: Finished: B write the release notes") and "finished all 2 tasks" in h
+    check(any(h.startswith("Message from Fernscout: Finished: B write the release notes") and "finished 2 tasks" in h
               for h in hist), f"the result did not come back to Management's ticket: {hist}")
     check(any(h.startswith("File from Fernscout: result.md") for h in hist), f"the result file did not come back: {hist}")
     cont = [ln for ln in n.log(M) if ln.startswith("continue: ") and "result: Finished: B write the release notes" in ln]
