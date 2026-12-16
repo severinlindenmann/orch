@@ -171,3 +171,46 @@ def test_waiting_epic_helper_is_on_hold(proj, epic, run, child):
     rec = _idle_live(proj, eid, child)
     waits = runwatch.waiting_on(proj, rec, tickets.load(proj, eid), [])
     assert [w["kind"] for w in waits] == ["tickets"] and runwatch.signal(rec, waits) == "waiting"
+
+
+def test_asking_again_while_it_waits_adds_no_second_line(proj, epic, run):
+    eid, _ = epic
+    assert (
+        run("ticket", "status", eid, "done", "--summary", "made the sub-tickets", "--by", "agent:helper")[0]
+        == 0
+    )
+    n = len(tickets.load(proj, eid)["history"])
+    assert (
+        run("ticket", "status", eid, "done", "--summary", "made the sub-tickets", "--by", "agent:helper")[0]
+        == 0
+    )
+    t = tickets.load(proj, eid)
+    assert t["status"] == "waiting" and len([h for h in t["history"][n:] if "sub-tickets" in h["text"]]) == 0
+
+
+def test_helper_watcher_moves_a_missed_epic_to_review(proj, epic, run):
+    """The last sub-ticket was finished while the epic's helper set it Waiting (two locks, no order)."""
+    eid, kids = epic
+    assert (
+        run("ticket", "status", eid, "done", "--summary", "made the sub-tickets", "--by", "agent:helper")[0]
+        == 0
+    )
+    tickets.apply_op(proj, kids[1], lambda t: t.update(status="done"), by=tickets.SYSTEM)
+    tickets.apply_op(  # the race: the epic is Waiting again after the sub-ticket's hook looked
+        proj, eid, lambda t: t.update(status="waiting", waiting_on={"kind": "tickets", "ref": eid}),
+        by=tickets.SYSTEM,
+    )  # fmt: skip
+    assert [r["action"] for r in tend._wakes(proj) if r["ticket"] == eid] == ["kids"]
+    tend.run(proj)
+    assert tickets.load(proj, eid)["status"] == "review"
+
+
+def test_a_new_open_kid_keeps_it_waiting(proj, epic, run, new_ticket):
+    eid, kids = epic
+    assert (
+        run("ticket", "status", eid, "done", "--summary", "made the sub-tickets", "--by", "agent:helper")[0]
+        == 0
+    )
+    tickets.set_parent(proj, new_ticket("Third server"), eid, "human:tester")
+    assert run("ticket", "status", kids[1], "done", "--by", "human:tester")[0] == 0
+    assert tickets.load(proj, eid)["status"] == "waiting"

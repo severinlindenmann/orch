@@ -1944,8 +1944,9 @@ def _finish_status(root: Path, ticket: dict, status: str, by: str, person: bool 
             _check_can_finish(ticket, root)
         kids = _kids_count(root, ticket["id"])
         if kids["open"]:  # ORCH-4302: the epic stays in sight and waits; the last sub-ticket sends it on
-            ticket["waiting_on"] = {"kind": "tickets", "ref": ticket["id"]}
-            add_history(ticket, by, f"{by} finished its own work; {KIDS_WAIT.format(**kids)}")
+            if not waits_for_kids(ticket):  # asked again while it waits: no second line
+                ticket["waiting_on"] = {"kind": "tickets", "ref": ticket["id"]}
+                add_history(ticket, by, f"{by} sent it on; {KIDS_WAIT.format(**kids)}")
             return "waiting", by
     if status == "waiting" and by.startswith("agent:") and not hidden_kind(ticket):
         _check_waits_on_something(ticket)
@@ -7177,8 +7178,8 @@ def kids_finished(root: Path, parent: str) -> dict | None:
             return None
 
         def op(ticket):
-            if not waits_for_kids(ticket):
-                return
+            if not waits_for_kids(ticket) or _kids_count(root, parent)["open"]:
+                return  # counted again under the lock: a sub-ticket made or reopened meanwhile
             ticket["status"], ticket["waiting_on"] = "review", None
             add_history(ticket, SYSTEM, KIDS_DONE)
 

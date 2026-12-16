@@ -473,6 +473,9 @@ def _wakes(root: Path) -> list[dict]:
     out = []
     for t in tickets.list_all(root):
         w = t.get("waiting_on") if t.get("status") == "waiting" else None
+        if tickets.waits_for_kids(t) and tickets.children_wait(root, {**t, "status": "active"}) is None:
+            out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
+            continue
         if not isinstance(w, dict) or w.get("kind") not in ("ticket", "pr") or runs.read(root, t["id"]):
             continue
         if w["kind"] == "pr":
@@ -713,6 +716,10 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             with contextlib.suppress(Exception):
                 if startwhen.ask(root, row["t"], row["w"], row["why"], row["other"], BY):
                     done.append({**public, "done": True, "text": ""})
+        elif action == "kids":
+            if tickets.kids_finished(root, tid):  # its last sub-ticket was finished while it was set Waiting
+                done.append({**public, "done": True, "text": tickets.KIDS_DONE})
+            continue
         elif action == "wake":
             if row.get("kind") == "pr":
                 tickets.wait(root, tid, None, None, BY, clear=True)  # it is Working again: never woken twice
@@ -894,6 +901,7 @@ WORDS = {
     "restart": "started fresh",
     "leave": "left for a person",
     "wake": "started again (what it waited on is finished)",
+    "kids": "moved to Review (all its sub-tickets are finished)",
     "limit": "held until the usage limit resets",
     "resume": "started again (the usage limit reset)",
     "carry": "sent on (the account was switched at the usage limit)",
