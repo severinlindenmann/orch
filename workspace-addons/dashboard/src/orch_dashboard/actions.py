@@ -2286,8 +2286,16 @@ TERMINAL_OWNER_ONLY = "Only the owner can turn typing into the plain terminal on
 # add-on page's pass (security review ORCH-3279).
 # ORCH-3274: Run once and the list of commands allowed without asking are the same kind of power
 LOCAL_RUN_OPS = frozenset(
-    {"run.local", "run.local.stop", "card.once", "card.term", "chat.term", "chat.term.stop", "run.allow",
-     "run.allow.remove"}
+    {
+        "run.local",
+        "run.local.stop",
+        "card.once",
+        "card.term",
+        "chat.term",
+        "chat.term.stop",
+        "run.allow",
+        "run.allow.remove",
+    }
 )
 LOCAL_RUN_OWNER_ONLY = (
     'Only the owner can run a "!" command, from their own sign-in (orch login). Ask the owner to run it.'
