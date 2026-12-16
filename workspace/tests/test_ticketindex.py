@@ -533,4 +533,20 @@ def test_index_of_the_older_version_is_rebuilt_with_done_times(proj, run):
     p.write_text(json.dumps(data), encoding="utf-8")
     rows = {r["id"]: r for r in ticketindex.rows(proj)}
     assert "done_at" in rows[a] and "closed_at" in rows[a]
-    assert json.loads(p.read_text(encoding="utf-8"))["version"] == ticketindex.VERSION == 7
+    assert json.loads(p.read_text(encoding="utf-8"))["version"] == ticketindex.VERSION == 8
+
+
+def test_index_of_version_7_is_rebuilt_with_the_space(proj, run):
+    """ORCH-4222: rows carry the ticket's space; an index made before it is rebuilt."""
+    assert run("init")[0] == 0
+    a = _new(run, "Look at me")
+    tickets._write(proj, {**tickets.load(proj, a), "space": "s_abc123"})
+    p = ticketindex.index_path(proj)
+    ticketindex.rows(proj)
+    data = json.loads(p.read_text(encoding="utf-8"))
+    data["version"] = 7
+    for f in data["files"].values():
+        if isinstance(f.get("row"), dict):
+            f["row"].pop("space", None)
+    p.write_text(json.dumps(data), encoding="utf-8")
+    assert {r["id"]: r for r in ticketindex.rows(proj)}[a]["space"] == "s_abc123"

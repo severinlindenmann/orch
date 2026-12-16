@@ -470,6 +470,28 @@ def _chat_points(data, args) -> str:
     return f"look at the points: orch chat sorted --source call {cid}".rstrip()
 
 
+def _space_ref(d) -> str:
+    sp = (d or {}).get("space") if isinstance(d, dict) else None
+    return f'"{sp["name"]}"' if isinstance(sp, dict) and sp.get("name") else "<space>"
+
+
+def _space_new(d, args) -> str:
+    """ORCH-4222: a new space fills with tickets and to-dos."""
+    ref = _space_ref(d)
+    return f'put tickets in it: orch space add {ref} <ticket>, or a to-do: orch space todo {ref} "<text>"'
+
+
+def _space_show(d, args) -> str:
+    ref = f'"{d["name"]}"' if isinstance(d, dict) and d.get("name") else "<space>"
+    if isinstance(d, dict) and not d.get("rows"):
+        return f'orch space todo {ref} "<text>"  or  orch space add {ref} <ticket>'
+    return f"orch ticket show <ticket>  (a ticket of it), or tick a to-do off: orch space done {ref} <to-do>"
+
+
+def _space_show_again(d, args) -> str:
+    return f"orch space show {_space_ref(d)}"
+
+
 HINTS = {
     "chat daily": _chat_daily,
     "chat points": _chat_points,
@@ -751,6 +773,16 @@ HINTS = {
     "skill show": "orch skill check <name>",
     "skill credits": "after you change an api-credits file: orch skill check",
     "skill review-due": "orch ticket list",
+    "space new": _space_new,
+    "space list": lambda d, a: (
+        "open one: orch space show <space>"
+        if (d or {}).get("spaces")
+        else 'make one: orch space new "<name>"'
+    ),
+    "space show": _space_show,
+    "space finish": "orch space list  (orch space reopen <space> opens it again)",
+    "space reopen": _space_show_again,
+    "space *": _space_show_again,
 }
 
 

@@ -73,6 +73,7 @@ def validator(name):
 
 V = {
     "ticket": validator("ticket"),
+    "space": validator("space"),
     "message": validator("message"),
     "workspaces": validator("workspaces"),
     "addon-manifest": validator("addon-manifest"),
@@ -96,7 +97,7 @@ V["agent-config"] = Draft202012Validator(
 )
 # Core schemas never name an add-on or an agent tool (provider agnostic, core works alone). Older core files that
 # predate this rule (message, workspaces, addon-manifest's reserved names) are not listed here.
-CORE_CLEAN = ["ticket", "run", "run-pending", "needs", "agent-adapter"]
+CORE_CLEAN = ["ticket", "space", "run", "run-pending", "needs", "agent-adapter"]
 TOOL_NAMES = re.compile(r"scheduler|automation|focus|relay|dashboard|publish|claude|codex", re.I)
 # Add-on ext schemas, keyed by ext name. A ticket's ext.<name> is checked with it (as the CLI does for installed add-ons).
 EXT = {
