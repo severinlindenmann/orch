@@ -1550,7 +1550,19 @@ def dm_conversation(root: Path, ws: str, by: str | None = None) -> dict:
                     at = i
                     break
         rows.insert(at, {**e, "state": "delivered"})
-    return {**data, "messages": rows[-500:]}
+    rows = rows[-500:]
+    # ORCH-3471 (owner, 16 Dec): what the other workspace sent gets the same Sorted for you line as a phone text
+    # (where it went, why, Move); the line comes from the one stored list (inbox_chat.attach). Ours never has one.
+    with contextlib.suppress(Exception):  # the line is an addition: without it the thread still reads
+        from orch import inbox_chat
+
+        lined = {
+            m["id"]: m
+            for m in inbox_chat.attach(root, [m for m in rows if m.get("by") == ws])
+            if "sorted" in m
+        }
+        rows = [lined.get(m.get("id"), m) for m in rows]
+    return {**data, "messages": rows}
 
 
 def _dm_tell_read(data: dict) -> str | None:
