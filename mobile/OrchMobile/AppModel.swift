@@ -788,6 +788,8 @@ final class AppModel {
         catch RelayError.unauthorized { handle(RelayError.unauthorized); return }
         catch { return }
         merge(page.items)
+        // the relay answers again: the earlier-messages row may try again, at most once a minute
+        if olderFailed, Date().timeIntervalSince(olderFailedAt ?? .distantPast) >= olderRetryAfter { olderFailed = false }
         if messagesNext == nil || page.next == nil || messages.count <= page.items.count { messagesNext = page.next }
         // A message we sent can be beyond the first page (lots of other traffic): page on until it is listed, at most 5 more pages.
         var cursor = page.next, extra = 0
@@ -974,10 +976,15 @@ final class AppModel {
     /// Messages per page (tests make it small).
     var pageSize = 100
 
-    /// An older page is being fetched / the last try failed (the list then offers "Try again").
+    /// An older page is being fetched / the last try failed. A failed try hides the row at the top of the chat (no
+    /// error line, ORCH-4335: it showed in almost every chat); the next good refresh of the newest page lets it try again.
     private(set) var loadingOlder = false
     private(set) var olderFailed = false
+    private var olderFailedAt: Date?
+    /// After a failed older page the row stays hidden this long (a refresh every few seconds must not make it blink).
+    var olderRetryAfter: TimeInterval = 60
     /// Scrolling up: the next older page. No-op when everything is loaded or a page is already on its way.
+    /// A cancelled try (the row scrolled away, the chat closed) is no failure: the row tries again when it shows.
     func loadOlderMessages() async {
         guard let cursor = messagesNext, !loadingOlder else { return }
         loadingOlder = true; olderFailed = false
@@ -986,7 +993,9 @@ final class AppModel {
             let page = try await client.messages(after: cursor, limit: pageSize)
             merge(page.items); messagesNext = page.next
             scheduleSnapshot()
-        } catch RelayError.unauthorized { handle(RelayError.unauthorized) } catch { olderFailed = true }
+        } catch RelayError.unauthorized { handle(RelayError.unauthorized) } catch {
+            if !Task.isCancelled && !(error is CancellationError) { olderFailed = true; olderFailedAt = Date() }
+        }
     }
     var hasOlderMessages: Bool { messagesNext != nil }
 
