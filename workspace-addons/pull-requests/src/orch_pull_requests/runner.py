@@ -129,6 +129,10 @@ LABEL_LINE = (
 NO_ROOM = "this computer's GitHub write limit had no room for the group"
 # what a look at one pull request found
 OK, GONE_MERGED, LEAVE, AGAIN, UNKNOWN = "ok", "merged", "out", "again", "unknown"
+HOLD = (
+    "hold"  # waits in its place for something outside the queue (its security review, ORCH-4287); no try used
+)
+SECURITY_LOOK_SECS = 300  # how often a pull request that waits for its security review is looked at again
 MERGED_ON_GITHUB = "MERGED"
 # ORCH-1118: what the owner changes when GitHub does not count the queue's review on a code-owned change
 NOT_OWNER = (
@@ -709,6 +713,9 @@ class Runner:
             return v, LEAVE, f"{u}: {review}; it left the merge queue. Add it again when that is done.", ""
         if e.get("head") and v.get("headRefOid") != e["head"]:
             return v, AGAIN, f"{u} got a new commit", ""
+        held = security_hold(self.root, e, v)
+        if held:  # never into a group (nor merged) without an OK for the very head it would merge
+            return v, HOLD, held, str(v.get("headRefOid") or "")  # for HOLD, the last item is the head
         return v, OK, "", ""
 
     def settle(self, e: dict, kind: str, line: str, status: str) -> None:
@@ -717,6 +724,8 @@ class Runner:
             self.finish(e, MERGED, line, status)
         elif kind == LEAVE:
             self.finish(e, OUT, line, status)
+        elif kind == HOLD:
+            self.hold_for(e, line, status)
         elif kind == AGAIN:  # a pause, so the members that did not change go on without it
             if _state(self.root, e["url"]) == RUNNING:
                 store.back_to_front(
@@ -724,6 +733,23 @@ class Runner:
                 )
         else:
             self.retry([e], line)
+
+    def hold_for(self, e: dict, why: str, head: str) -> None:
+        """ORCH-4287: waits in its place (a running one goes back to the front) until what it waits for is there;
+        no try used. Its ticket hears it once per head and reason, so the person sees why it does not merge."""
+        u, later = e["url"], self.clock() + SECURITY_LOOK_SECS
+        if _state(self.root, u) == RUNNING:
+            store.back_to_front(self.root, [u], why, not_before=later)
+        told = f"{head}:{why}"
+        row = store.set_state(self.root, u, WAITING, why, not_before=later)
+        if not row or row.get("held_told") == told:
+            return
+        store.set_state(self.root, u, WAITING, why, held_told=told)
+        self.log(f"{u} {why}.")
+        if e.get("ticket"):
+            _tell_ticket(
+                self.root, e["ticket"], u, f"{u} {why}; it keeps its place in the merge queue.", "", False
+            )
 
     def check_members(self, entries: list[dict], base: str) -> list[dict]:
         """Look at each entry again; those still mergeable come back, the others are settled."""
@@ -2231,6 +2257,42 @@ def _fix_target(labels) -> int | None:
         return releasekeeper.fix_target(labels)
     except Exception:  # noqa: BLE001 - an older orch: no fix lane, it waits its turn
         return None
+
+
+def security_hold(root: Path, e: dict, v: dict) -> str | None:
+    """ORCH-4287: the reason a pull request the release keeper sends to a security review waits (no OK recorded
+    for the head it would merge), or None. The rule is the core's (secreview.queue_gate), so the queue and the
+    release keeper never disagree on what needs a review. An orch too old to say, or a read that fails, holds
+    it: the queue never merges such a change unchecked."""
+    try:
+        from orch import secreview
+
+        gate = secreview.queue_gate
+    except (ImportError, AttributeError):  # an older orch: hold only where the release keeper reviews
+        return (
+            "waits for its security review: this orch cannot check it; update orch"
+            if _keeper_on(root)
+            else None
+        )
+    repo = str(e.get("repo") or "")
+    if not repo:
+        parts = str(e.get("url") or "").split("/")
+        repo = "/".join(parts[3:5]) if len(parts) > 4 else ""
+    try:
+        return gate(root, repo, str(v.get("baseRefName") or ""), int(v.get("number") or e.get("number") or 0),
+                    str(v.get("headRefOid") or ""), v.get("files"))  # fmt: skip
+    except Exception as x:  # noqa: BLE001 - never merged unchecked; the reason says what went wrong
+        return f"waits for its security review: its state could not be read ({x.__class__.__name__})"
+
+
+def _keeper_on(root: Path) -> bool:
+    """The release keeper is named in this workspace's settings (read without the core's newer parts)."""
+    try:
+        from orch import config
+
+        return bool((config.read(root).get("github") or {}).get("release_keeper"))
+    except Exception:  # noqa: BLE001 - settings unreadable: hold, never merge unchecked
+        return True
 
 
 def review_problem(v: dict) -> str | None:

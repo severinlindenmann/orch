@@ -1057,3 +1057,76 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
         for k in old[: len(sec["prs"]) - KEEP]:
             sec["prs"].pop(k, None)
     return lines, holds
+
+
+# ---------------------------------------------------------------- the merge queue's gate (ORCH-4287)
+
+QUEUE_BASE = "develop"  # the keeper reviews open pull requests into develop only (World.open_prs)
+QUEUE_WAIT = "waits for its security review"
+QUEUE_NEXT = "the release keeper starts it at its next pass"
+
+
+def _review_open(root: Path, tid: str | None) -> tuple[bool, str]:
+    """(still worked on, its key) of a review ticket; a ticket that cannot be read counts as ended."""
+    if not tid:
+        return False, ""
+    try:
+        t = tickets.load(root, tid)
+    except (Refused, OSError, ValueError):
+        return False, ""
+    ended = str(t.get("status") or "") in ("done", "dropped", "wontdo", "archived")
+    return not ended, str(t.get("key") or tid)
+
+
+def queue_gate(root: Path, repo: str, base: str, number: int, head: str, files) -> str | None:
+    """ORCH-4287: why the merge queue must not take pull request #number into a group now, or None.
+
+    The queue holds what the release keeper would send to a security review (its repository, into develop, a
+    changed file on the security paths, a file list GitHub cut short or did not give, or the linked fix of a
+    finding) until an OK (or the owner's "Release anyway") is recorded for exactly `head`. A "problems"
+    verdict with a linked fix lets it in: the fix needs it merged first, and the release still waits for the
+    fix. Nothing here starts a review: the keeper starts one for every such open pull request at each pass,
+    so the reason says what it waits for. With the keeper off here, nothing is held (no review would come)."""
+    from orch import releasekeeper
+
+    cfg = releasekeeper.Cfg(root)
+    if releasekeeper.missing(cfg) or str(cfg.repo).lower() != str(repo or "").lower():
+        return None
+    if str(base or "") != QUEUE_BASE:
+        return None
+    verdicts = read_verdicts(root)
+    n = int(number or 0)
+    if n <= 0:
+        return f"{QUEUE_WAIT}: GitHub did not say its number"
+    if isinstance(files, list):
+        hits = open_hits({"files": files}, patterns(cfg.security_paths))
+        if not hits and n in _fixers(verdicts):
+            hits = [f"(fix of #{_fixers(verdicts)[n]})"]
+    else:
+        hits = ["(file list unknown)"]
+    if not hits:
+        return None
+    head = str(head or "").strip().lower()
+    if not head:
+        return f"{QUEUE_WAIT}: GitHub did not say which commit it would merge"
+    e = ((releasekeeper.read_state(cfg).get("security") or {}).get("prs") or {}).get(str(n))
+    e = e if isinstance(e, dict) else {}
+    v = verdicts.get(str(n)) or {}
+    if str(e.get("owner_ok") or "").lower() == head:
+        return None
+    if str(v.get("sha") or "").lower() == head:
+        if v.get("verdict") == "ok":
+            return None
+        if v.get("verdict") == "problems":
+            if int(v.get("fixed_by") or 0) > 0:
+                return None
+            line = " ".join(str(v.get("line") or "").split())[:160]
+            return f"{QUEUE_WAIT}: it found problems in this commit" + (f" ({line})" if line else "")
+    if str(e.get("sha") or "").lower() != head:
+        return f"{QUEUE_WAIT}: none has started for this commit yet; {QUEUE_NEXT}"
+    running, key = _review_open(root, e.get("tid"))
+    if running:
+        return f"{QUEUE_WAIT} ({key or e.get('key') or 'its review ticket'} is on it)"
+    if int(e.get("tries") or 1) >= 2:
+        return f"{QUEUE_WAIT}: it ended twice without a verdict; a person needs to look at {key or 'it'}"
+    return f"{QUEUE_WAIT}: the last one ended without a verdict; {QUEUE_NEXT.replace('it at', 'it again at')}"

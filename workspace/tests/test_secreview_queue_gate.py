@@ -1,0 +1,135 @@
+"""ORCH-4287: the merge queue holds a pull request the release keeper sends to a security review until an
+OK is recorded for the very head it would merge (PR #5081 and #5086 sat in the queue with a review of an
+older head or a problems verdict). secreview.queue_gate is the rule; the queue asks it before every group
+and merge."""
+
+import json
+
+import pytest
+
+from orch import releasekeeper as rk
+from orch import runs, secreview, tickets
+
+REPO = "acme/app"
+HEAD = "a" * 40
+OLD = "b" * 40
+SECRET = [{"path": "relay/src/auth.rs"}]
+PLAIN = [{"path": "workspace/src/orch/ui.py"}]
+
+
+@pytest.fixture
+def keeper(proj):
+    """A workspace with the release keeper on for acme/app."""
+    (proj / ".orch").mkdir(exist_ok=True)
+    toml = f'[github]\nrelease_keeper = "ORCH-79"\nrelease_repo = "{REPO}"\n'
+    (proj / ".orch" / "config.toml").write_text(
+        toml + f'release_clone = "{proj.as_posix()}"\n', encoding="utf-8"
+    )
+    return proj
+
+
+def _entry(root, n, **e):
+    cfg = rk.Cfg(root)
+    st = rk.read_state(cfg)
+    st.setdefault("security", {}).setdefault("prs", {})[str(n)] = e
+    rk._write_state(cfg, st)
+
+
+def _verdict(root, n, **v):
+    p = runs.run_dir(root) / "security-verdicts.json"
+    data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    data[str(n)] = v
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data), encoding="utf-8")
+
+
+def gate(root, files=SECRET, head=HEAD, base="develop", repo=REPO, n=7):
+    return secreview.queue_gate(root, repo, base, n, head, files)
+
+
+def test_nothing_is_held_while_the_keeper_is_off(proj):
+    assert gate(proj) is None
+
+
+def test_nothing_is_held_outside_what_the_keeper_reviews(keeper):
+    assert gate(keeper, files=PLAIN) is None  # no security file
+    assert gate(keeper, files=[{"path": "relay/tests/test_auth.rs"}]) is None  # tests never count
+    assert gate(keeper, repo="other/repo") is None  # another repository
+    assert gate(keeper, base="main") is None  # the keeper reviews pull requests into develop only
+
+
+def test_a_security_change_with_no_review_yet_waits_and_says_who_starts_it(keeper):
+    why = gate(keeper)
+    assert why.startswith(secreview.QUEUE_WAIT)
+    assert "none has started for this commit yet" in why and "release keeper" in why
+
+
+def test_an_unknown_or_cut_file_list_counts_as_a_security_change(keeper):
+    assert gate(keeper, files=None).startswith(secreview.QUEUE_WAIT)
+    many = [{"path": f"docs/page{i}.md"} for i in range(secreview.TRUNCATED)]
+    assert gate(keeper, files=many).startswith(secreview.QUEUE_WAIT)
+
+
+def test_an_ok_for_the_head_lets_it_in(keeper):
+    _entry(keeper, 7, sha=HEAD, tid=None)
+    _verdict(keeper, 7, sha=HEAD, verdict="ok", line="nothing found")
+    assert gate(keeper) is None
+    assert gate(keeper, head=HEAD.upper()) is None  # the same commit, written in capitals
+
+
+def test_an_ok_for_an_older_head_does_not_count(keeper):
+    """#5086: the review was of an older head; the head it would merge has none."""
+    _entry(keeper, 7, sha=OLD, tid=None)
+    _verdict(keeper, 7, sha=OLD, verdict="ok", line="nothing found")
+    assert "none has started for this commit yet" in gate(keeper)
+
+
+def test_the_owners_release_anyway_for_the_head_counts(keeper):
+    _entry(keeper, 7, sha=HEAD, owner_ok=HEAD)
+    _verdict(keeper, 7, sha=HEAD, verdict="problems", line="token in a log")
+    assert gate(keeper) is None
+
+
+def test_problems_on_the_head_wait_and_name_the_finding(keeper):
+    _entry(keeper, 7, sha=HEAD)
+    line = "High: the webhook takes files without sign-in"
+    _verdict(keeper, 7, sha=HEAD, verdict="problems", line=line)
+    assert gate(keeper) == f"{secreview.QUEUE_WAIT}: it found problems in this commit ({line})"
+
+
+def test_problems_with_a_linked_fix_let_it_in_the_release_still_waits_for_the_fix(keeper):
+    _entry(keeper, 7, sha=HEAD)
+    _verdict(keeper, 7, sha=HEAD, verdict="problems", line="High: x", fixed_by=8)
+    assert gate(keeper) is None
+    # the fix itself is held until it has its own OK, whatever files it changes
+    assert gate(keeper, n=8, files=PLAIN).startswith(secreview.QUEUE_WAIT)
+
+
+def test_a_running_review_is_named(keeper):
+    tid = tickets.create(keeper, "Security review: pull request #7", "human:t", ready=True)["id"]
+    key = tickets.load(keeper, tid)["key"]
+    _entry(keeper, 7, sha=HEAD, tid=tid)
+    assert gate(keeper) == f"{secreview.QUEUE_WAIT} ({key} is on it)"
+
+
+def test_a_review_that_ended_without_a_verdict(keeper):
+    tid = tickets.create(keeper, "Security review: pull request #7", "human:t", ready=True)["id"]
+    tickets.set_status(keeper, tid, "done", "human:t")
+    _entry(keeper, 7, sha=HEAD, tid=tid)
+    assert "ended without a verdict; the release keeper starts it again" in gate(keeper)
+    _entry(keeper, 7, sha=HEAD, tid=tid, tries=2)  # the keeper gives up after two: a person looks
+    assert "ended twice without a verdict; a person needs to look" in gate(keeper)
+
+
+def test_no_commit_or_number_from_github_waits(keeper):
+    assert "did not say which commit" in gate(keeper, head="")
+    assert "did not say its number" in gate(keeper, n=0)
+
+
+def test_the_gate_matches_what_the_keeper_reviews():
+    """Parity: the gate uses the keeper's own matching, so they cannot drift apart."""
+    pats = secreview.patterns(None)
+    for files in (SECRET, PLAIN, [{"path": ".github/workflows/ci.yml"}], [{"path": "relay/tests/x.rs"}]):
+        assert bool(secreview.open_hits({"files": files}, pats)) == bool(
+            secreview.matched([f["path"] for f in files], pats)
+        )

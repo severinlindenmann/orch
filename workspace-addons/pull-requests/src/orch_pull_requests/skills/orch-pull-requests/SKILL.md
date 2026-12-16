@@ -42,6 +42,12 @@ so it goes ahead of the line and alone, still checked in its own group on top of
 queue builds no groups of several, and a pull request that fails only in the checks develop fails waits for the fix
 instead of leaving the queue.
 
+Your pull request changes what the release keeper sends to a security review (servers, sign-in, secrets, ways
+in from outside): add it the same way. It keeps its place in line and goes into no group until
+`orch review security` recorded ok (or the owner said release anyway) for the very commit it would merge; the line
+says "waits for its security review" and why. The keeper starts the review by itself at its next pass. A new push
+needs a new ok.
+
 Your pull request changes CI (`.github/`) or the merge queue itself: add it the same way. It runs alone in its own
 queue group and counts only once that run is green. A change to a CI workflow file (`.github/workflows/`) is only
 checked by the queue: on green the queue makes the owner's Merge card on your ticket and the owner merges it. Do
