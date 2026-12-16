@@ -1861,14 +1861,16 @@ function ticketPhone(q) {
 // on it; `ticket.changes` for a ticket in Review). Ticket chat, Review and the session panes send through it (O-07, 28 Nov:
 // the write box left the ticket's Overview).
 const TALK_SEND_MAX = 2000;  // run.send's limit (actions.MAX_TEXT)
-const TALK_TYPED_MAX = 1500;  // what the box takes; the rest is the line that names the files
+const TALK_TYPED_MAX = 1500;  // longer words go whole as a file (ORCH-4280, as New ticket's note.md): the message stays short
 const TALK_TYPES = ['txt', 'md', 'csv', 'tsv', 'json', 'log', 'yml', 'yaml', 'toml', 'ini', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'webm', 'ogg', 'm4a', 'mp3', 'wav',
   'pdf', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'rtf'];  // orch ticket attach (ORCH-2742: PDF and Office documents too)
 const TALK_AUDIO = /\.(webm|ogg|m4a|mp3|wav)$/i;
 const TALK_FILE_MAX = 25 * 1024 * 1024, TALK_FILES = 10;
 // The one feedback box (ORCH-422): words, a pasted screenshot, a dropped or picked file and a voice note, on Send back,
 // Add note and Add to this ticket alike. Same limits as every ticket file (orch ticket attach decides).
-const FEEDBACK_BOX = {accept:TALK_TYPES, maxFiles:TALK_FILES, maxBytes:TALK_FILE_MAX, voice:true,
+// longText (ORCH-4280): a paste over TALK_TYPED_MAX is never cut; Send adds it whole as a markdown file and the helper
+// is told to read it (ticketTalkText). Every box with files that spreads this box gets it: Ticket chat, Chat, Live.
+const FEEDBACK_BOX = {accept:TALK_TYPES, maxFiles:TALK_FILES, maxBytes:TALK_FILE_MAX, voice:true, longText:TALK_TYPED_MAX,
   acceptError:'Only text files, pictures, voice recordings, PDF and Office documents can be added.', attachLabel:'Add file'};
 // What the helper is told: the person's words, then one line naming the files (they are on the ticket already).
 // where: a session without a ticket is told the folder its files are in instead (ORCH-1755).
@@ -1969,7 +1971,7 @@ function ticketChangesEditor(t) {
     host.replaceChildren(h('div', {className:'stack-sm'}, h('p', {className:'ticket-ask-label'}, 'What should change?'), box, h('div', {className:'row'}, cancel)));
     if (!window.UI?.composer) return;
     comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'Write, paste a picture or record', sendLabel:'Keep working',
-      interrupt:false, maxLength:TALK_TYPED_MAX, hint:'', emptyError:'Write what should change, or add a file or a voice note.', dropTarget:host, dropLabel:'Drop to keep working with this', sendingText:'Sending…',
+      interrupt:false, hint:'', emptyError:'Write what should change, or add a file or a voice note.', dropTarget:host, dropLabel:'Drop to keep working with this', sendingText:'Sending…',
       onSend:async message => {
         sending = true;
         try {
