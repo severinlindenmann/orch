@@ -94,10 +94,19 @@ def _interface_addresses() -> list[str]:
             ).stdout
         except (OSError, subprocess.SubprocessError):
             continue
-        found = re.findall(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])", out)
+        found = own_addresses(out)
         if found:
             return found
     return []
+
+
+_IP = r"(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])"
+
+
+def own_addresses(text: str) -> list[str]:
+    """The computer's own IPv4 addresses in the output of ip, ifconfig or ipconfig: the `inet <address>` and
+    `IPv4 Address ...: <address>` fields only, never a broadcast, peer, mask or gateway address."""
+    return re.findall(rf"\binet (?:addr:)?{_IP}", text) + re.findall(rf"IPv4[^:\n]*:\s*{_IP}", text)
 
 
 def _name_addresses(name: str) -> list[str]:
@@ -166,6 +175,8 @@ def settings(root: Path) -> dict | None:
     url = _gateway(table.get("listen_url")) if table.get("listen_url") not in (None, "") else None
     if listen.startswith("127.") and url is None:
         raise Invalid("Listening on this computer only needs the gateway's address: set listen_url.")
+    if url is not None and not listen.startswith("127."):
+        raise Invalid("A gateway's address (listen_url) goes with listen = 127.0.0.1 only.")
     if listen == ALL and table.get("listen_all") is not True:
         # an older orch saved all addresses as its default (MGMT-118): only the private network now
         listen = private_address(name)
@@ -199,6 +210,10 @@ def turn_on(
     if listen in (None, ""):
         listen = "127.0.0.1" if u else private_address(n)
     a = _address(listen)
+    if u is not None and not a.startswith("127."):
+        raise Invalid(
+            "A gateway on this computer passes it on over 127.0.0.1: leave out --listen with --url."
+        )
     if a.startswith("127.") and u is None:
         raise Invalid(
             "That address is this computer only; other computers cannot reach it. Behind a gateway on this"

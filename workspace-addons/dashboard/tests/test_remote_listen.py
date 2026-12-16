@@ -306,6 +306,47 @@ def test_a_gateway_alone_listens_on_this_computer_only(ws, capsys):
     assert s["listen"] == "127.0.0.1" and remote.url(s) == GATEWAY + ":8443"
 
 
+IP_OUT = """1: lo    inet 127.0.0.1/8 scope host lo
+3: wt0    inet 100.73.60.197/16 brd 100.73.255.255 scope global wt0
+2: eth0    inet 192.168.1.20/24 brd 192.168.1.255 scope global eth0
+"""
+IFCONFIG_OUT = """utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1280
+\tinet 100.73.60.197 --> 100.73.60.198 netmask 0xffff0000
+en0: flags=8863<UP,BROADCAST> mtu 1500
+\tinet 192.168.1.20 netmask 0xffffff00 broadcast 100.64.255.255
+"""
+IPCONFIG_OUT = """   IPv4 Address. . . . . . . . . . . : 100.73.60.197
+   Subnet Mask . . . . . . . . . . . : 255.255.0.0
+   Default Gateway . . . . . . . . . : 100.64.0.1
+"""
+
+
+@pytest.mark.parametrize("out", [IP_OUT, IFCONFIG_OUT, IPCONFIG_OUT])
+def test_only_the_computers_own_addresses_are_read_never_broadcast_peer_or_gateway(out):
+    got = remote.own_addresses(out)
+    assert PRIVATE in got
+    assert not {"100.73.255.255", "100.73.60.198", "100.64.255.255", "100.64.0.1", "255.255.0.0"} & set(got)
+
+
+@pytest.mark.parametrize("listen", ["0.0.0.0", PRIVATE])
+def test_a_gateway_goes_with_loopback_only(ws, private_net, listen):
+    argv = ["remote", "on", "--port", "8791", "--listen", listen, "--url", GATEWAY]
+    assert cli.main(["--dir", str(ws), *argv]) == 2
+    assert remote.settings(ws) is None
+    (ws / ".orch" / "config.toml").write_text(
+        f'[dashboard]\nlisten = "{listen}"\nlisten_port = 8791\nlisten_all = true\nlisten_url = "{GATEWAY}"\n'
+    )
+    assert cli._listen(ws)[0] is None and pagelaunch.remote_base(ws, "dashboard") is None
+
+
+def test_status_of_all_addresses_has_no_link(ws, capsys):
+    assert cli.main(["--dir", str(ws), "remote", "on", "--port", "8791", "--listen", "0.0.0.0"]) == 0
+    capsys.readouterr()
+    assert cli.main(["--dir", str(ws), "remote", "status", "--json"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["on"] and got["url"] is None and got["listen"] == "0.0.0.0"
+
+
 def test_a_loopback_setting_without_a_gateway_stays_local(ws):
     (ws / ".orch" / "config.toml").write_text('[dashboard]\nlisten = "127.0.0.1"\nlisten_port = 8791\n')
     listen, why = cli._listen(ws)

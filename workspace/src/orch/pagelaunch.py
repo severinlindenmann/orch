@@ -98,7 +98,7 @@ def remote_base(root: Path, server: str) -> str | None:
     if not isinstance(table, dict) or not table.get("listen"):
         return None
     if table.get("listen_url") not in (None, ""):  # a gateway on this computer (ORCH-4310): its address only
-        return gateway_url(table.get("listen_url"))
+        return gateway_url(table.get("listen_url")) if str(table.get("listen")).startswith("127.") else None
     name, port = table.get("listen_name"), table.get("listen_port")
     if not isinstance(name, str) or len(name) > 253 or not _HOST_NAME.fullmatch(name.lower()):
         return None
@@ -118,7 +118,7 @@ def gateway_url(v: object) -> str | None:
     name, port = m.group(1).lower().rstrip("."), m.group(2)
     if len(name) > 253 or not _HOST_NAME.fullmatch(name):
         return None
-    if port is not None and not 1 <= int(port) <= 65535:
+    if port is not None and (port.startswith("0") or not 1 <= int(port) <= 65535):
         return None
     return f"https://{name}" + (f":{int(port)}" if port and int(port) != 443 else "")
 
