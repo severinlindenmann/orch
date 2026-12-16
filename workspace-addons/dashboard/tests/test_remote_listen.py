@@ -190,9 +190,16 @@ def test_off_by_default_no_second_socket(ws):
 
 
 def test_the_setting_turns_on_and_off(ws, capsys):
-    assert cli.main(["--dir", str(ws), "remote", "on", "--port", "8791", "--name", "My-Server.example"]) == 0
-    assert "after the sign-in" in capsys.readouterr().out
-    assert remote.settings(ws) == {"listen": "0.0.0.0", "port": 8791, "name": "my-server.example"}
+    argv = ["remote", "on", "--port", "8791", "--name", "My-Server.example", "--listen", "0.0.0.0"]
+    assert cli.main(["--dir", str(ws), *argv]) == 0
+    out = capsys.readouterr().out
+    assert "after the sign-in" in out and "all addresses, also the local network" in out
+    assert remote.settings(ws) == {
+        "listen": "0.0.0.0",
+        "port": 8791,
+        "name": "my-server.example",
+        "url": None,
+    }
     assert cli._listen(ws) == (("0.0.0.0", 8791), None)
     assert pagelaunch.remote_base(ws, "dashboard") == "http://my-server.example:8791"
     assert pagelaunch.remote_base(ws, "focus") is None
@@ -201,6 +208,146 @@ def test_the_setting_turns_on_and_off(ws, capsys):
     assert cli.main(["--dir", str(ws), "remote", "off"]) == 0
     assert remote.settings(ws) is None and pagelaunch.remote_base(ws, "dashboard") is None
     assert "[dashboard]" in (ws / ".orch" / "config.toml").read_text()  # the table stays, the keys go
+    assert "listen_all" not in (ws / ".orch" / "config.toml").read_text()
+
+
+PRIVATE = "100.73.60.197"
+
+
+@pytest.fixture
+def private_net(monkeypatch):
+    """This computer's interface list and names, faked: one private network address it can bind, a home LAN one."""
+    got = {"ifaces": ["127.0.0.1", "192.168.1.20", PRIVATE, "255.0.0.0"], "names": {}}
+    monkeypatch.setattr(remote, "_interface_addresses", lambda: list(got["ifaces"]))
+    monkeypatch.setattr(remote, "_name_addresses", lambda name: got["names"].get(name, []))
+    monkeypatch.setattr(remote, "_bindable", lambda ip: ip in ("127.0.0.1", "192.168.1.20", *got["ifaces"]))
+    return got
+
+
+def test_remote_on_listens_on_the_private_network_address_by_default(ws, private_net, capsys):
+    """MGMT-118: never all addresses by default; the home network (192.168.x) is not the private network."""
+    assert cli.main(["--dir", str(ws), "remote", "on", "--port", "8791"]) == 0
+    assert remote.settings(ws)["listen"] == PRIVATE
+    assert cli._listen(ws) == ((PRIVATE, 8791), None)
+    assert pagelaunch.remote_base(ws, "dashboard") is None  # no name given: the address itself
+    assert f"http://{PRIVATE}:8791" in capsys.readouterr().out
+    assert "listen_all" not in (ws / ".orch" / "config.toml").read_text()
+
+
+def test_the_name_picks_the_private_address_it_stands_for(ws, private_net):
+    private_net["ifaces"].append("100.64.9.9")  # a second private address: the name says which
+    private_net["names"]["dev.nb.example"] = ["100.64.9.9"]
+    assert cli.main(["--dir", str(ws), "remote", "on", "--port", "8791", "--name", "dev.nb.example"]) == 0
+    assert remote.settings(ws)["listen"] == "100.64.9.9"
+    assert pagelaunch.remote_base(ws, "dashboard") == "http://dev.nb.example:8791"
+
+
+@pytest.mark.parametrize(
+    "ifaces,why",
+    [
+        (["127.0.0.1", "192.168.1.20"], "No private network address"),
+        (["100.64.0.5", "100.73.60.197"], "several private network addresses (100.64.0.5, 100.73.60.197)"),
+    ],
+)
+def test_no_single_private_address_is_refused_never_all_addresses(ws, private_net, capsys, ifaces, why):
+    private_net["ifaces"] = ifaces
+    assert cli.main(["--dir", str(ws), "remote", "on", "--port", "8791"]) == 2
+    err = capsys.readouterr().err
+    assert why in err
+    assert remote.settings(ws) is None
+
+
+def test_an_old_all_addresses_default_now_means_the_private_network(ws, private_net):
+    """A 0.0.0.0 that an older orch saved as its default (no listen_all) is read as the private address; with
+    none, the dashboard stays local and says why. Typed explicitly (listen_all), all addresses stay."""
+    cfg = ws / ".orch" / "config.toml"
+    cfg.write_text('[dashboard]\nlisten = "0.0.0.0"\nlisten_port = 8791\n')
+    assert cli._listen(ws) == ((PRIVATE, 8791), None)
+    private_net["ifaces"] = ["192.168.1.20"]
+    listen, why = cli._listen(ws)
+    assert listen is None and "No private network address" in why
+    cfg.write_text('[dashboard]\nlisten = "0.0.0.0"\nlisten_port = 8791\nlisten_all = true\n')
+    assert cli._listen(ws) == (("0.0.0.0", 8791), None)
+
+
+GATEWAY = "https://dash.example.org"
+
+
+def test_loopback_behind_a_gateway_and_every_link_uses_the_gateway(ws, capsys):
+    """MGMT-118 (2): --listen 127.0.0.1 --url <gateway>: the gateway on this computer is the way in, and every
+    printed or sent link (status, login --status, setup link, link for another device) names it."""
+    argv = [
+        "remote",
+        "on",
+        "--port",
+        "8791",
+        "--listen",
+        "127.0.0.1",
+        "--url",
+        "HTTPS://Dash.Example.org:443/",
+    ]
+    assert cli.main(["--dir", str(ws), *argv]) == 0
+    out = capsys.readouterr().out
+    assert GATEWAY in out and "127.0.0.1" in out
+    assert remote.settings(ws) == {"listen": "127.0.0.1", "port": 8791, "name": None, "url": GATEWAY}
+    assert cli._listen(ws) == (("127.0.0.1", 8791), None)
+    assert pagelaunch.remote_base(ws, "dashboard") == GATEWAY
+    assert pagelaunch.printable_launch_url(ws, "dashboard", GATEWAY).startswith(GATEWAY + "/#launch=")
+    assert cli.main(["--dir", str(ws), "remote", "status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["url"] == GATEWAY
+    assert cli.main(["--dir", str(ws), "remote", "off"]) == 0
+    assert "listen_url" not in (ws / ".orch" / "config.toml").read_text()
+    assert pagelaunch.remote_base(ws, "dashboard") is None
+
+
+def test_a_gateway_alone_listens_on_this_computer_only(ws, capsys):
+    assert cli.main(["--dir", str(ws), "remote", "on", "--port", "8791", "--url", GATEWAY + ":8443"]) == 0
+    s = remote.settings(ws)
+    assert s["listen"] == "127.0.0.1" and remote.url(s) == GATEWAY + ":8443"
+
+
+def test_a_loopback_setting_without_a_gateway_stays_local(ws):
+    (ws / ".orch" / "config.toml").write_text('[dashboard]\nlisten = "127.0.0.1"\nlisten_port = 8791\n')
+    listen, why = cli._listen(ws)
+    assert listen is None and "listen_url" in why
+
+
+@pytest.fixture
+def gateway(ws):
+    """The dashboard with its port for other computers on 127.0.0.1, as behind a gateway on this computer."""
+    srv = make_server(ws, 0, orch_bin=pagesession.SELF, remote=("127.0.0.1", 0))
+    assert srv.remote_server is not None, srv.remote_error
+    rport = srv.remote_server.server_address[1]
+    for s in (srv, srv.remote_server):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield ws, srv.server_address[1], rport
+    srv.remote_server.shutdown()
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_behind_a_gateway_the_loopback_remote_port_still_trusts_nothing(gateway):
+    """The gateway connects from 127.0.0.1 and sends forwarded headers: neither is a sign-in."""
+    root, _port, rport = gateway
+    host = "dash.example.org"
+    h = {
+        "Host": host,
+        "Origin": f"https://{host}",
+        "Content-Type": "application/json",
+        "Sec-Fetch-Site": "same-origin",
+        "X-Forwarded-For": "127.0.0.1",
+        "X-Forwarded-Host": "127.0.0.1",
+        "X-Forwarded-Proto": "https",
+    }
+    assert req(rport, "GET", "/api/state", h)[0] == 401
+    assert req(rport, "GET", "/api/state", {**h, "Host": f"127.0.0.1:{rport}"})[0] == 401
+    st, _, body = req(rport, "POST", "/api/act", h, {"op": "answer", "args": ANS})
+    assert st == 403 and body.decode().startswith("Sign in to ")
+    # the sign-in link names the gateway and opens the session there (Origin https://<gateway>)
+    url = pagelaunch.printable_launch_url(root, "dashboard", f"https://{host}")
+    st, ck, body = req(rport, "POST", "/session", h, {"token": url.split("#launch=")[1]})
+    assert st == 200, body
+    assert req(rport, "GET", "/api/state", {**h, "Cookie": ck.split(";")[0]})[0] == 200
 
 
 @pytest.mark.parametrize(
@@ -209,7 +356,14 @@ def test_the_setting_turns_on_and_off(ws, capsys):
         ["remote", "on"],  # no port
         ["remote", "on", "--port", "80"],
         ["remote", "on", "--port", "8791", "--listen", "not-an-address"],
-        ["remote", "on", "--port", "8791", "--listen", "127.0.0.1"],  # this computer only
+        ["remote", "on", "--port", "8791", "--listen", "127.0.0.1"],  # this computer only, no gateway
+        ["remote", "on", "--port", "8791", "--listen", "::"],
+        ["remote", "on", "--port", "8791", "--listen", "localhost"],
+        ["remote", "on", "--port", "8791", "--url", "http://dash.example"],  # a gateway speaks https
+        ["remote", "on", "--port", "8791", "--url", "https://u@dash.example"],
+        ["remote", "on", "--port", "8791", "--url", "https://dash.example/sub"],
+        ["remote", "on", "--port", "8791", "--url", "https://dash.example?x=1"],
+        ["remote", "on", "--port", "8791", "--url", "https://bad name"],
         ["remote", "on", "--port", "8791", "--name", "evil.example:1/x"],
         ["remote", "on", "--port", "8791", "--name", "bad name"],
     ],
@@ -231,10 +385,10 @@ def test_only_a_person_lets_other_computers_in(ws, monkeypatch):
 
     monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
     monkeypatch.setattr(pagelaunch, "is_test_workspace", lambda root: False)
-    assert cli.main(["--dir", str(ws), "remote", "on", "--port", "8791"]) == 2
+    assert cli.main(["--dir", str(ws), "remote", "on", "--port", "8791", "--listen", "0.0.0.0"]) == 2
     assert remote.settings(ws) is None
     monkeypatch.setattr(pagelaunch, "is_test_workspace", lambda root: True)  # a test folder may (e2e lane)
-    assert cli.main(["--dir", str(ws), "remote", "on", "--port", "8791"]) == 0
+    assert cli.main(["--dir", str(ws), "remote", "on", "--port", "8791", "--listen", "0.0.0.0"]) == 0
 
 
 def _go(port, secret, host):

@@ -96,7 +96,11 @@ def main(argv: list[str] | None = None) -> int:
     op.add_argument("--json", action="store_true")
     rm = sub.add_parser("remote", help="let other computers open the dashboard (after the sign-in)")
     rm.add_argument("action", nargs="?", choices=("on", "off", "status"), default="status")
-    rm.add_argument("--listen", default="0.0.0.0", help="address to listen on (default 0.0.0.0: all)")
+    rm.add_argument(
+        "--listen",
+        help="address to listen on (default: the private network address; 127.0.0.1 with --url; 0.0.0.0: all)",
+    )
+    rm.add_argument("--url", help="the https address of a gateway on this computer in front of the dashboard")
     rm.add_argument("--port", help="the fixed port other computers use")
     rm.add_argument("--name", help="the name other computers use for this computer")
     rm.add_argument("--json", action="store_true")
@@ -169,6 +173,8 @@ def main(argv: list[str] | None = None) -> int:
     elif srv.remote_server is not None:
         threading.Thread(target=srv.remote_server.serve_forever, daemon=True, name="remote").start()
         print(f"Other computers: port {listen[1]} on {listen[0]} (sign in with a link from orch)", flush=True)
+        if listen[0] == remote.ALL:
+            print("Other computers: listening on all addresses, also the local network", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -209,7 +215,7 @@ def _remote(args, root: Path) -> int:
         if args.action == "on":
             if not args.port:
                 raise remote.Invalid("Say which port other computers use: --port <number>.")
-            s = remote.turn_on(root, args.listen, args.port, args.name)
+            s = remote.turn_on(root, args.listen, args.port, args.name, args.url)
         elif args.action == "off":
             remote.turn_off(root)
             s = None
@@ -229,9 +235,16 @@ def _remote(args, root: Path) -> int:
             f"Other computers can open the dashboard at {where} after the sign-in."
             " How people sign in there: orch login --status."
         )
+        if s["listen"] == remote.ALL:
+            text += (
+                " It listens on all addresses, also the local network."
+                f" Only the private network: orch dashboard remote on --port {s['port']}"
+            )
+        elif s.get("url"):
+            text += f" The gateway passes it on to port {s['port']} on {s['listen']}."
     if args.action != "status":
         text += " Restart the dashboard to apply it: orch stop, then orch start."
-    out({"on": s is not None, **({"url": remote.url(s), **s} if s else {})}, text)
+    out({"on": s is not None, **({**s, "url": remote.url(s)} if s else {})}, text)
     return 0
 
 

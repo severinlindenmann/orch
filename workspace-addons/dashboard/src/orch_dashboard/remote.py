@@ -3,11 +3,15 @@
 The setting is the [dashboard] table of .orch/config.toml:
 
     [dashboard]
-    listen = "0.0.0.0"          # the address to listen on for other computers (an IPv4 address; 0.0.0.0 = all)
+    listen = "100.73.60.197"    # the address to listen on for other computers (an IPv4 address)
     listen_port = 8791          # a fixed port, so a link or bookmark keeps working across restarts
     listen_name = "my-server"   # the name other computers use for this computer (in sign-in links)
+    listen_url = "https://dash.example"  # a gateway on this computer in front of it (listen = 127.0.0.1)
+    listen_all = true           # only with listen = "0.0.0.0": all addresses were asked for by name
 
-No `listen` = off. The loopback server stays as it was (its own port, the local links); the second socket shares
+No `listen` = off. Never all addresses by default (ORCH-4310, MGMT-118): `remote on` takes the private network
+address of this computer (100.64.0.0/10), or 127.0.0.1 behind a gateway (`--url`); 0.0.0.0 only when typed. A
+0.0.0.0 saved by an older orch (its default) without `listen_all` is read as the private network address. The loopback server stays as it was (its own port, the local links); the second socket shares
 its sign-in. On that socket nothing counts as "this computer": every page and action needs the person's session,
 which only a sign-in link gives (Settings > Sign-in > Create sign-in link, a person only, single use). No pairing here.
 """
@@ -15,9 +19,15 @@ which only a sign-in link gives (Settings > Sign-in > Create sign-in link, a per
 from __future__ import annotations
 
 import ipaddress
+import re
+import shutil
+import socket
+import subprocess
 from pathlib import Path
 
 TABLE = "dashboard"
+ALL = "0.0.0.0"
+PRIVATE_NET = ipaddress.IPv4Network("100.64.0.0/10")  # the private network's addresses
 
 
 class Invalid(ValueError):
@@ -60,8 +70,86 @@ def _name(v: object) -> str:
     return name
 
 
+def _bindable(ip: str) -> bool:
+    """This computer has the address (a socket can be bound to it)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind((ip, 0))
+        return True
+    except OSError:
+        return False
+
+
+def _interface_addresses() -> list[str]:
+    """IPv4 addresses named by the computer's interface list (ip, ifconfig or ipconfig); unchecked."""
+    for argv in (["ip", "-4", "-o", "addr", "show"], ["ifconfig", "-a"], ["ipconfig"]):
+        exe = shutil.which(argv[0]) or next(
+            (p for p in (f"/sbin/{argv[0]}", f"/usr/sbin/{argv[0]}") if Path(p).is_file()), None
+        )
+        if not exe:
+            continue
+        try:
+            out = subprocess.run(
+                [exe, *argv[1:]], capture_output=True, text=True, timeout=5, check=False
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        found = re.findall(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])", out)
+        if found:
+            return found
+    return []
+
+
+def _name_addresses(name: str) -> list[str]:
+    try:
+        return [i[4][0] for i in socket.getaddrinfo(name, None, socket.AF_INET, socket.SOCK_STREAM)]
+    except (OSError, UnicodeError):
+        return []
+
+
+def _private(addrs: list[str]) -> list[str]:
+    out = []
+    for a in addrs:
+        try:
+            ip = ipaddress.IPv4Address(a)
+        except ValueError:
+            continue
+        if ip in PRIVATE_NET and str(ip) not in out and _bindable(str(ip)):
+            out.append(str(ip))
+    return out
+
+
+def private_address(name: str | None = None) -> str:
+    """This computer's private network address: the one `name` stands for, else the only one of its
+    interfaces. Refused (Invalid) when there is none or more than one, never all addresses."""
+    if name:
+        hit = _private(_name_addresses(name))
+        if hit:
+            return hit[0]
+    hit = _private(_interface_addresses())
+    if len(hit) == 1:
+        return hit[0]
+    if hit:
+        raise Invalid(
+            f"This computer has several private network addresses ({', '.join(hit)}). Say which: --listen <address>."
+        )
+    raise Invalid(
+        "No private network address found on this computer. Say where: --listen <address>, or behind a gateway"
+        " on this computer: --listen 127.0.0.1 --url https://<gateway address>."
+    )
+
+
+def _gateway(v: object) -> str:
+    from orch import pagelaunch
+
+    u = pagelaunch.gateway_url(v)
+    if u is None:
+        raise Invalid(f"'{v}' is not a gateway address (an address such as https://dash.example).")
+    return u
+
+
 def settings(root: Path) -> dict | None:
-    """{"listen", "port", "name"} when remote listening is on and valid; None when off. A broken setting
+    """{"listen", "port", "name", "url"} when remote listening is on and valid; None when off. A broken setting
     raises Invalid (the server then stays local and says why)."""
     config = _config()
     if config is None:
@@ -74,16 +162,29 @@ def settings(root: Path) -> dict | None:
         raise Invalid("Remote listening needs a fixed port: set listen_port.")
     port = _port(table.get("listen_port"))
     raw_name = table.get("listen_name")
-    name = _name(raw_name) if raw_name not in (None, "") else (None if listen == "0.0.0.0" else listen)
-    return {"listen": listen, "port": port, "name": name}
+    name = _name(raw_name) if raw_name not in (None, "") else None
+    url = _gateway(table.get("listen_url")) if table.get("listen_url") not in (None, "") else None
+    if listen.startswith("127.") and url is None:
+        raise Invalid("Listening on this computer only needs the gateway's address: set listen_url.")
+    if listen == ALL and table.get("listen_all") is not True:
+        # an older orch saved all addresses as its default (MGMT-118): only the private network now
+        listen = private_address(name)
+    if name is None and listen != ALL and not listen.startswith("127."):
+        name = listen
+    return {"listen": listen, "port": port, "name": name, "url": url}
 
 
 def url(s: dict) -> str | None:
-    """The address other computers open, or None when no name is known (listening on all addresses)."""
+    """The address other computers open: the gateway's, else this computer's name and port; None when no name
+    is known (listening on all addresses)."""
+    if s.get("url"):
+        return s["url"]
     return f"http://{s['name']}:{s['port']}" if s.get("name") else None
 
 
-def turn_on(root: Path, listen: str, port: object, name: str | None) -> dict:
+def turn_on(
+    root: Path, listen: str | None, port: object, name: str | None, gateway: str | None = None
+) -> dict:
     config = _config()
     if config is None:
         raise Invalid("This dashboard runs without orch; other computers cannot be let in from here.")
@@ -92,18 +193,28 @@ def turn_on(root: Path, listen: str, port: object, name: str | None) -> dict:
 
     if tickets.agent_tool() is not None and not pagelaunch.is_test_workspace(root):
         raise Invalid("Only a person can let other computers in. Run this in your own terminal.")
-    s = {"listen": _address(listen), "port": _port(port), "name": _name(name) if name else None}
-    if s["listen"].startswith("127."):
-        raise Invalid("That address is this computer only; other computers cannot reach it.")
-    config.set_key(root, TABLE, "listen", s["listen"])
-    config.set_key(root, TABLE, "listen_port", s["port"])
-    config.set_key(root, TABLE, "listen_name", s["name"])
-    return settings(root) or s
+    p = _port(port)
+    n = _name(name) if name else None
+    u = _gateway(gateway) if gateway else None
+    if listen in (None, ""):
+        listen = "127.0.0.1" if u else private_address(n)
+    a = _address(listen)
+    if a.startswith("127.") and u is None:
+        raise Invalid(
+            "That address is this computer only; other computers cannot reach it. Behind a gateway on this"
+            " computer, give its address: --url https://<gateway address>."
+        )
+    config.set_key(root, TABLE, "listen", a)
+    config.set_key(root, TABLE, "listen_port", p)
+    config.set_key(root, TABLE, "listen_name", n)
+    config.set_key(root, TABLE, "listen_url", u)
+    config.set_key(root, TABLE, "listen_all", True if a == ALL else None)
+    return settings(root) or {"listen": a, "port": p, "name": n, "url": u}
 
 
 def turn_off(root: Path) -> None:
     config = _config()
     if config is None:
         return
-    for key in ("listen", "listen_port", "listen_name"):
+    for key in ("listen", "listen_port", "listen_name", "listen_url", "listen_all"):
         config.set_key(root, TABLE, key, None)

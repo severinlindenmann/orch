@@ -97,12 +97,30 @@ def remote_base(root: Path, server: str) -> str | None:
         return None
     if not isinstance(table, dict) or not table.get("listen"):
         return None
+    if table.get("listen_url") not in (None, ""):  # a gateway on this computer (ORCH-4310): its address only
+        return gateway_url(table.get("listen_url"))
     name, port = table.get("listen_name"), table.get("listen_port")
     if not isinstance(name, str) or len(name) > 253 or not _HOST_NAME.fullmatch(name.lower()):
         return None
     if isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 65535:
         return None
     return f"http://{name.lower()}:{port}"
+
+
+def gateway_url(v: object) -> str | None:
+    """`https://<name>[:<port>]` of a gateway in front of the dashboard (ORCH-4310), lower case, without a
+    path, a user, a query or the default port; None when it is not such an address."""
+    if not isinstance(v, str) or len(v) > 300:
+        return None
+    m = re.fullmatch(r"https://([^/:?#@\s]+)(?::(\d{1,5}))?/?", v.strip(), re.IGNORECASE)
+    if not m:
+        return None
+    name, port = m.group(1).lower().rstrip("."), m.group(2)
+    if len(name) > 253 or not _HOST_NAME.fullmatch(name):
+        return None
+    if port is not None and not 1 <= int(port) <= 65535:
+        return None
+    return f"https://{name}" + (f":{int(port)}" if port and int(port) != 443 else "")
 
 
 # ---- The standing sign-in link (a bookmark, `/go/<secret>`) is retired (ORCH-3034, Login 4). The dashboard
