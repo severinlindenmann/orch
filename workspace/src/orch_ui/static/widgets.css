@@ -4085,3 +4085,24 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .source-row .source-more .ic{width:14px;height:14px}
 .source-row .source-more .progress{width:56px}
 @media(max-width:720px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}}
+/* Connection speed chip (ORCH-3592, owner picked draft A on ORCH-3572): a .topbar-chip with a dot, the delay and the
+   data per second (a phone: dot and delay); its details panel says one plain sentence why, then four rows, then
+   Details (requests, slowest answer, delay graph) and Copy for a problem report. Built by the dashboard's speed.js. */
+.dot.warn{background:var(--warning)}
+.speed-chip>summary{font-variant-numeric:tabular-nums;white-space:nowrap}
+.speed-chip[data-tone=slow]>summary{color:var(--warning);border-color:var(--warning)}
+.speed-chip[data-tone=bad]>summary{color:var(--danger);border-color:var(--danger)}
+.speed-chip>.menu-pop.speed-pop{min-width:min(360px,calc(100vw - var(--s6)));width:max-content;max-width:calc(100vw - var(--s6));gap:0}
+.speed-pop .speed-lead{margin:0;padding:var(--s1) var(--s2) var(--s2);color:var(--text)}
+.speed-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--s2) var(--s4);margin:0;padding:var(--s1) var(--s2) var(--s2)}
+.speed-kv dt{color:var(--text-muted)}
+.speed-kv dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;color:var(--text);overflow-wrap:anywhere}
+.speed-pop .speed-kv dd .meta{display:block;padding:0;white-space:nowrap}
+.speed-more>summary{padding:var(--s1) var(--s2);cursor:pointer;color:var(--text-muted)}
+.speed-spark{padding:0 var(--s2) var(--s2)}
+.speed-spark .spark{height:var(--s6)}
+@media(max-width:599px){
+  .speed-chip .speed-rate{display:none}
+  .speed-chip.topbar-chip{position:static}
+  .speed-chip>.menu-pop.speed-pop{min-width:0;width:auto;left:var(--s2);right:var(--s2);top:calc(100% - var(--s1))}
+}
