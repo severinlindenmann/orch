@@ -47,6 +47,12 @@ async function dash(base, launch, dir, plan) {
     await page.goto(base + '/#settings');
     await key('settings-home').waitFor({ timeout: WAIT });
   };
+  // a row stays open while the page lives: open it only when it is closed
+  const openRow = async name => {
+    const b = key('settings-row-open-' + name);
+    if ((await b.getAttribute('aria-expanded')) !== 'true') await b.click();
+    await key('settings-why-' + name).waitFor({ timeout: WAIT });
+  };
   await home();
   // the Marketplace: every add-on of the plan has a row that says where it comes from
   for (const a of plan) {
@@ -76,8 +82,7 @@ async function dash(base, launch, dir, plan) {
     await sw.waitFor({ timeout: WAIT });
     for (const end = Date.now() + WAIT; (await sw.getAttribute('aria-checked')) !== 'true' && Date.now() < end;) await page.waitForTimeout(500);
     step.on = (await sw.getAttribute('aria-checked')) === 'true';
-    await key('settings-row-open-' + a.name).click();
-    await key('settings-why-' + a.name).waitFor({ timeout: WAIT });
+    await openRow(a.name);
     await key('settings-row-' + a.name).scrollIntoViewIfNeeded();
     await shoot(page, dir, `${a.name}-added`);
     // it works after the add: its page opens in the dashboard (add-ons without a page have no address)
@@ -90,8 +95,7 @@ async function dash(base, launch, dir, plan) {
     }
     // and it goes again: Remove for one from orch, the switch for a built-in one (no Remove)
     await home();
-    await key('settings-row-open-' + a.name).click();
-    await key('settings-why-' + a.name).waitFor({ timeout: WAIT });
+    await openRow(a.name);
     if (a.tier === 'built-in') {
       step.noRemove = !(await key('settings-remove-' + a.name).count());
       await key('settings-switch-' + a.name).click();
