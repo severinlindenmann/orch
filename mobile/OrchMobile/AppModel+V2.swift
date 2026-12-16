@@ -48,11 +48,11 @@ extension AppModel {
     }
 
     private func loadItemsPass() async {
-        if feedState != false {
-            if await loadFeed() { return }
-        }
-        guard !v2Missing else { return }
         let generation = dataGeneration
+        if feedState != false {
+            if await loadFeed(generation) { return }
+        }
+        guard !v2Missing, generation == dataGeneration else { return }
         var pulled: [V2Message] = [], cursor = v2Cursor, pages = 0
         while pages < 10 {
             let page: PhoneItemsPage
@@ -72,12 +72,12 @@ extension AppModel {
     }
 
     /// One pull of `/v1/feed` from the cursor (§12.2). false = this relay has no feed (404): use the older list.
-    private func loadFeed() async -> Bool {
+    /// `generation`: a sign-out or new pairing meanwhile drops the pull, also a 404 of the old relay (ORCH-4237).
+    private func loadFeed(_ generation: Int) async -> Bool {
         flushLive()   // live items still waiting go first, so the pull goes on from their cursor
         // Live items that come during the pull wait for its end and then go on top, without those the pull already had
         // (applied again they could undo a newer ticket snapshot, and their cursor would move back).
         var pulled = Set<String>()
-        let generation = dataGeneration
         feedPulling = true
         defer { feedPulling = false; if generation == dataGeneration { flushLive(skipping: pulled) } }
         // ORCH-4237: the pages are applied at the end on top of the fold as it is then, not on a copy taken before the
@@ -86,9 +86,15 @@ extension AppModel {
         while pages < 10 {
             let page: PhoneItemsPage
             do { page = try await relayClient.feed(after: cursor, limit: 200) }
-            catch RelayError.api(404, _, _) where feedState == nil { feedState = false; return false }
+            catch RelayError.api(404, _, _) where feedState == nil {
+                guard generation == dataGeneration else { return true }
+                feedState = false; return false
+            }
             catch RelayError.api(422, _, _) where cursor != nil { cursor = nil; items = []; pulled = []; restart = true; continue }   // a cursor of another relay: read it again
-            catch { if feedState == nil { return false } else { break } }   // not known yet: ask again with the next refresh
+            catch {
+                guard generation == dataGeneration else { return true }
+                if feedState == nil { return false } else { break }   // not known yet: ask again with the next refresh
+            }
             guard generation == dataGeneration else { return true }   // signed out or paired again meanwhile
             feedState = true
             for item in page.items {

@@ -741,8 +741,11 @@ final class AppModel {
         guard phase == .ready || phase == .notifyStep, credentials != nil else { return }
         if !quiet { isLoading = true }
         defer { if !quiet { isLoading = false } }
-        await refreshFlight.run { [weak self] in await self?.refreshPass(retry: retry) }
+        if retry { refreshRetry = true }   // a call that joins a run keeps its cold-start retry for the next pass
+        await refreshFlight.run { [weak self] in await self?.refreshPass() }
     }
+    /// Some caller of the pass to come asked for the one quiet retry of a network that is not ready yet.
+    @ObservationIgnored private var refreshRetry = false
 
     /// Back in the app (ORCH-4237): fresh at once unless a refresh just ended (the watch loop's first pass, a push).
     func refreshIfStale(olderThan seconds: TimeInterval = 2) async {
@@ -751,7 +754,9 @@ final class AppModel {
         await refresh(quiet: true)
     }
 
-    private func refreshPass(retry: Bool) async {
+    private func refreshPass() async {
+        let retry = refreshRetry
+        refreshRetry = false
         guard phase == .ready || phase == .notifyStep, credentials != nil else { return }
         let generation = dataGeneration
         defer { if generation == dataGeneration { lastRefreshAt = Date() } }
