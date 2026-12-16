@@ -1,5 +1,6 @@
-"""ORCH-4349: a role (a ticket an add-on starts on a schedule) whose run is over sits quiet until its next start.
-It is not a stuck helper: no Blocked row on Home, no reminder and no fresh start; its warm session ends."""
+"""ORCH-4349: a role (a ticket an add-on starts on a schedule) whose run is over sits quiet until its next
+start. It is not a stuck helper: no Blocked row on Home, no reminder and no fresh start; its warm session
+ends."""
 
 import subprocess
 import time
