@@ -2767,3 +2767,29 @@ def test_inbox_drop_sends_each_file_through_orch_on_stdin(tmp_path, monkeypatch)
         actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "", "files": []}, session=True)
     with pytest.raises(actions.BadRequest):
         actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "ticket": "t_abcdef"}, session=True)
+
+
+def test_a_long_paste_goes_as_a_markdown_file_with_the_message():
+    """ORCH-4280: a message box hands a text over 1500 characters on as message-<day>.md (composer longText). The
+    file is taken whole by ticket.attach; the message then names it, well inside MAX_TEXT, which the words alone pass."""
+    import base64
+
+    text = ("Zeile ä 🙂; " + "x" * 80 + "\n") * 150
+    assert len(text) > actions.MAX_TEXT
+    name = "message-2026-12-16.md"
+    files = [{"name": name, "data": base64.b64encode(text.encode("utf-8")).decode()}]
+    assert actions.attachments("ticket.attach", {"ticket": "t_abcdef", "files": files}) == [
+        (name, text.encode("utf-8"))
+    ]
+    # the words alone would be refused: this is why the box makes a file of them
+    with pytest.raises(actions.BadRequest, match="too long"):
+        actions.OPS["run.send"]({"ticket": "t_abcdef", "text": text})
+    said = f"I added a file to this ticket: {name}. Read it and carry on."
+    assert actions.OPS["run.send"]({"ticket": "t_abcdef", "text": said})[2] == ["t_abcdef", said]
+    assert actions.OPS["chat.say"]({"text": said, "ticket": "t_abcdef"})[2] == [said]
+    # Chat with the helper: the file goes on the Chat ticket first, the message may then have no words
+    assert actions.OPS["chat.say"]({"text": "", "files": [name]}) == (
+        ["chat", "say"],
+        [f"--file={name}"],
+        [""],
+    )

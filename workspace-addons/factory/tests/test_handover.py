@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from conftest import needs_links
 from test_flow import CONTRACTS, core, edit
 from test_watch import runs
 
@@ -112,6 +113,7 @@ def test_freeze_refuses_unknown_task_and_missing_file(ws, run, directory):
     )
 
 
+@needs_links
 def test_freeze_refuses_a_symlinked_file(ws, run, directory):
     (ws / "brief" / "header.md").unlink()
     (ws / "brief" / "header.md").symlink_to(ws / "brief" / "old-header.png")

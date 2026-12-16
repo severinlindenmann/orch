@@ -37,6 +37,8 @@ def check_listable(p: Path) -> None:
             os.scandir(p).close()
         except PermissionError as e:
             raise _denied(p, e) from e
+        except NotADirectoryError:  # a file in its place: the caller refuses it as "not a folder"
+            pass
 
 
 def run_dir(root: Path, name: str) -> Path:
