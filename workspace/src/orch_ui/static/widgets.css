@@ -4132,13 +4132,14 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .space-card-new:hover{color:var(--text);background:var(--surface)}
 .space-fin-row{gap:var(--s3);padding-block:var(--s3)}
 .space-fin-text{display:grid;gap:2px;min-width:0}
+.space-fin-text>a{line-height:24px}
 /* one space: head, helper cards, tabs */
 .space-head{display:flex;align-items:center;gap:var(--s3)}
 .space-head-main{flex:1;min-width:0;display:grid;gap:2px}
 .space-head-main p{margin:0}
-.space-head-main a{color:var(--text-muted)}
+.space-head-main a{display:inline-block;min-height:24px;color:var(--text-muted)}
 .space-head-main a:hover{color:var(--text)}
-.space-goal{font-size:var(--fs-4);line-height:28px;color:var(--text)}
+.space-goal{margin:0;font-size:var(--fs-4);line-height:28px;font-weight:600;color:var(--text)}
 .space-head-prog{width:calc(var(--s9)*3);flex:none}
 .space-head-acts{display:flex;align-items:center;gap:var(--s2);flex:none}
 .space-tabs{position:sticky;top:var(--topbar-height,0);z-index:15;background:var(--bg);flex-wrap:nowrap}
@@ -4192,7 +4193,7 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .plan-row-glyph{display:grid;place-items:center;width:28px;height:28px;color:var(--info)}
 .plan-row-glyph[data-kind=done]{color:var(--success)}
 .plan-row-main{min-width:0;display:grid;gap:2px}
-.plan-row-t{justify-self:start;max-width:100%;padding:0;border:0;background:none;font:inherit;font-size:var(--fs-body);line-height:20px;color:var(--text);text-align:left;overflow-wrap:anywhere;cursor:pointer;border-radius:var(--r1)}
+.plan-row-t{justify-self:start;max-width:100%;min-height:24px;padding:2px 0;border:0;background:none;font:inherit;font-size:var(--fs-body);line-height:20px;color:var(--text);text-align:left;overflow-wrap:anywhere;cursor:pointer;border-radius:var(--r1)}
 .plan-row-t:hover{text-decoration:underline}
 .plan-row-t:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .plan-row-sub{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;margin:0}
@@ -4249,7 +4250,7 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .space-file+.space-file{border-top:1px solid var(--border)}
 .space-file-pic{width:var(--s5);height:var(--s5);object-fit:cover;border:1px solid var(--border);border-radius:var(--r1)}
 .space-file-ic{display:grid;place-items:center;color:var(--text-muted)}
-.space-file-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.space-file-name{min-width:0;line-height:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
 .space-file-size,.space-file-when{white-space:nowrap}
 .space-notes-box{display:block;width:calc(100% - var(--s4)*2);margin:var(--s3) var(--s4) var(--s4);min-height:calc(var(--s9)*2);resize:vertical;line-height:20px}
 @media(min-width:1600px){.space-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}

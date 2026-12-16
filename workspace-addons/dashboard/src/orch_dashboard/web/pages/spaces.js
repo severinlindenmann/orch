@@ -168,7 +168,7 @@ function spacePage(r) {
   const head = h('section', {className:'space-head', 'aria-label':'About this space', 'data-key':'space-head'},
     spIcon(d),
     h('div', {className:'space-head-main'},
-      h('p', {className:'space-goal'}, clean(d.goal || d.name)),
+      h('h1', {className:'space-goal'}, clean(d.goal || d.name), d.goal ? h('span', {className:'sr-only'}, ' · ' + clean(d.name)) : null),
       h('p', {className:'meta'}, [finished ? 'Finished ' + date(d.finished_at) : spEnds(d), openN + ' open', helpers.length ? helpers.length + (helpers.length === 1 ? ' helper at work' : ' helpers at work') : 'No helper at work'].join(' · ')),
       ids.size ? h('p', {className:'meta'}, 'Its tickets are hidden on the Tickets list · ', h('a', {href:'#tickets?spaces=1', 'data-key':'space-show-tickets'}, 'Show them')) : null),
     h('div', {className:'progress-labeled space-head-prog'}, h('span', {className:'progress'}, spVar(h('span'), '--value', Math.round(100 * doneN / Math.max(1, rows.length)) + '%')),
