@@ -135,7 +135,8 @@ orch start                   # opens the dashboard in your browser
 ```
 
 Windows (PowerShell): `irm https://raw.githubusercontent.com/severinlindenmann/orch/main/install.ps1 | iex`.
-No admin rights, no git and no `.exe` needed. Then just tell your agent what you want: it makes the ticket itself.
+No admin rights and no git needed. orch is a plain Python tool: it never installs or needs an `.exe` or a Mac app.
+Then just tell your agent what you want: it makes the ticket itself.
 
 <p align="center"><img src="docs/images/readme/orch-terminal.svg" alt="A terminal: orch init, a new ticket, a task, a question for a person, and orch needs listing what waits for you" width="760"></p>
 
