@@ -48,8 +48,10 @@ ends it by itself.
     orch manager status             # on or off, and the terminal command to join it (orch run attach <id>)
     orch manager stop               # its conversation is kept for the next start
 
-**Sessions without a ticket**: the bar's New menu starts an empty helper, the chat helper, a plain terminal or the
-Manager; one of each, a second New goes to the open one. Only when the person asks:
+**Sessions without a ticket**: New (in the bar and in the Live page's heading) starts "Chat with a helper" (an empty
+helper), a plain terminal or the Manager. A chat or a terminal opens another one next to the open ones (empty helper 2,
+plain terminal 2 ...); the Manager is one, New goes to it. A pane of an empty helper or a plain terminal has "Link to a
+ticket" (the same as `orch session bind`). Only when the person asks:
 
     orch session new <empty|chat|terminal|manager>   # already open: nothing new starts
     orch session list                                # which ones exist and are open

@@ -8,9 +8,9 @@ function liveFocusOn() {
 function livePageOf(id) {
   return addons().find(a => a.name === id && a.page?.live_session === true) || null;
 }
-// Sessions without a ticket (ORCH-364): one Start menu under the wall's counts (ORCH-3738, UX audit 10 Dec: what needs
-// the person comes first, a start is a secondary choice that says its cost). It is the bar's New menu
-// (pages/livebar.js window.LiveNew), opened under this button; the open ones show on the wall, pinned until unpinned (ORCH-361).
+// Sessions without a ticket (ORCH-364): one New in the page heading (ORCH-3972, Severin picked draft A of ORCH-3975).
+// It is the bar's New menu (pages/livebar.js window.LiveNew), opened under this button; the open ones show on the
+// wall, pinned until unpinned (ORCH-361). livewall.js liveWallRepaintNew draws its host again.
 const liveWin = () => (typeof window === 'object' ? window : {});
 function liveStartMenu() {
   return typeof liveWin().LiveNew?.startMenu === 'function' ? liveWin().LiveNew.startMenu() : null;
@@ -23,10 +23,11 @@ function liveSignIn() {
 function liveNextPage(r) {
   const a = livePageOf(r.id), label = addonLabel(a);
   // One top (D1) with its one sentence and the add-on's Settings button (D6).
-  const top = () => heading(label, a?.dashboard?.subtitle || '', {settings:typeof addonSettingsHref === 'function' ? addonSettingsHref(a?.name) : null});
+  const top = (start = false) => heading(label, a?.dashboard?.subtitle || '', {settings:typeof addonSettingsHref === 'function' ? addonSettingsHref(a?.name) : null,
+    actions:start ? h('div', {'data-key':'wall-new-host'}, liveStartMenu()) : null});
   if (!liveFocusOn()) return fragment(top(), h('p', {className:'meta', 'data-key':'live-next-copy'}, 'Live sessions show only on the computer the helpers work on.'));
   window.LiveSessions?.sync();
-  return fragment(top(),
+  return fragment(top(true),
     h('section', {'data-key':'live-next', 'data-path':r.path || '', 'aria-label':'Sessions'}, liveWall()));
 }
 // One ticket's address (#addon/<page>/t/<ticket>, as Home, a ticket page or an old link names it): the page

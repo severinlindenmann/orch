@@ -331,8 +331,7 @@ function liveWallHead() {
     // no "0 sessions" while the list is still being read
     ready ? h('p', {className:'meta', 'data-key':'wall-total'}, liveWallTotal(liveWallCounts(sessions).total,
       typeof liveStartPlaces === 'function' ? liveStartPlaces(state?.runs, state?.settings, state?.start_line, state?.counts) : null)) : null,
-    // ORCH-3738: one Start menu after the counts (pages/live.js); Runs on and the cost are in its menu (pages/livebar.js)
-    typeof liveStartMenu === 'function' ? liveStartMenu() : null,
+    // ORCH-3972: New sits in the page heading (pages/live.js); the sign-in line stays here, under the counts
     typeof liveSignIn === 'function' ? liveSignIn() : null);
 }
 // The bands under the filter, or the one state that stands for them (loading, error, empty, no match).
@@ -374,9 +373,15 @@ function liveWallBeforePin() {
   liveWallMoving = host && window.orch?.flip ? {rects:window.orch.rects(host, '[data-tile]', 'data-tile'), at:Date.now()} : null;
 }
 // Only the summary on top (the Start menu opened, closed or changed: pages/livebar.js); the tiles stay as they are.
+// The heading's New (ORCH-3972, pages/live.js liveNewHost) is drawn again with the head.
+function liveWallRepaintNew() {
+  const host = typeof document === 'object' ? document.querySelector('main [data-key="wall-new-host"]') : null;
+  if (host && typeof reconcile === 'function' && typeof liveStartMenu === 'function') reconcile(host, h('div', {}, liveStartMenu()));
+}
 function liveWallRepaintHead() {
   const head = typeof document === 'object' ? document.querySelector('main [data-key="wall-head"]') : null;
   if (head && typeof reconcile === 'function') reconcile(head, h('div', {}, liveWallHead()));
+  liveWallRepaintNew();
 }
 function liveWallRepaint() {
   const host = document.querySelector('main [data-key="wall-body"]');
@@ -385,6 +390,7 @@ function liveWallRepaint() {
   liveWallMoving = null;
   const head = document.querySelector('main [data-key="wall-head"]');
   if (head) reconcile(head, h('div', {}, liveWallHead()));
+  liveWallRepaintNew();
   reconcile(host, h('div', {}, liveWallBody()));
   if (typeof resultsFillAll === 'function') resultsFillAll(host);
   if (typeof armLoadMore === 'function') armLoadMore(document.querySelector('main'));  // a band's "Loading more…" mark

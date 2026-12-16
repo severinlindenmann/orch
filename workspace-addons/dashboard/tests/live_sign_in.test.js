@@ -14,7 +14,7 @@ const WALL = fs.readFileSync(path.join(PAGES, 'livewall.js'), 'utf8');
 
 test('ORCH-3732: the New/Start menu greys every row but the terminal while signed out, and a start does nothing', () => {
   assert.match(BAR, /const liveNeedsHelper = kind => kind !== 'terminal';/);
-  assert.match(BAR, /disabled:!!bar\.busy \|\| !!\(off && !open && liveNeedsHelper\(n\.kind\)\)/, 'a row is a real disabled button');
+  assert.match(BAR, /disabled:!!bar\.busy \|\| !!\(off && n\.kind !== 'terminal' && !extra\.open\)/, 'a row is a real disabled button');
   assert.match(BAR, /if \(!open && liveNeedsHelper\(kind\) && liveSignedOut\(\)\) return;/, 'startNew refuses too');
   assert.match(BAR, /H\.helperStartReason\(state\?\.logins, tool\)/, 'the sentence of the Runs on tool (helpers.js)');
 });

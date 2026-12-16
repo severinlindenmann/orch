@@ -1442,11 +1442,6 @@ body[data-live-narrow] .chat-page .chat-back{display:inline-flex;border:0;backgr
 body[data-live-narrow] .chat-page .chat-head-top{flex-wrap:nowrap}
 body[data-live-narrow] .chat-page .chat-prompts{grid-template-columns:1fr}
 body[data-live-narrow] .review-side{display:none}
-/* ORCH-1664: the wall's summary takes its phone layout there too: the start buttons go under the counts, which kept
-   0 px beside them at 1280 with the layer on the right */
-body[data-live-narrow] .wall-sum:has(>.actions){grid-template-columns:minmax(0,1fr)}
-body[data-live-narrow] .wall-sum>.actions{grid-column:1;grid-row:auto;justify-content:flex-start;margin-top:var(--s2)}
-body[data-live-narrow] .wall-sum>.live-end .live-pop{right:auto;left:0}
 /* ORCH-1643: beside the right panel under 1100 px (the side split at 1920) the rail (Auto Reviewer, All cards) stacks
    above the list as one row of cards instead of squeezing it */
 body[data-live-stack] .review-layout{grid-template-columns:minmax(0,1fr)}
@@ -1577,13 +1572,28 @@ body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-he
 .wall-body{display:contents}
 .wall-sum{display:grid;gap:var(--s1)}
 .wall-sum>.meta{margin:0}
-/* the one Start menu right of the counts (ORCH-3738; was four buttons, ORCH-1568); under them on a phone. Its menu
-   opens below it, in the page, at its right edge (left edge on a phone) */
-.wall-sum:has(>.actions){grid-template-columns:minmax(0,1fr) auto;column-gap:var(--s4)}
-.wall-sum>:not(.actions){grid-column:1}
-.wall-sum>.actions{grid-column:2;grid-row:1/span 2;align-self:center;justify-content:flex-end;margin:0}
-.wall-sum>.live-end .live-pop{top:calc(100% + var(--s1));bottom:auto;right:0}
-.wall-sum>.banner{grid-column:1/-1;margin:var(--s2) 0 0}  /* ORCH-3732: the helper tool is not signed in, under the Start */
+/* ORCH-3972 (Severin picked draft A of ORCH-3975): the Live page's one New sits in its heading (was a Start menu
+   right of the counts, ORCH-3738). Its menu opens under it at its right edge; on a phone from the bottom of the screen.
+   Groups (Helpers, Terminals) with their cost on the right, two-line rows, the Manager under a line, and the
+   "Helpers run on" chip at the foot, which shows the tools and models in the menu's place */
+.live-new-wrap{z-index:20}  /* above the wall's tiles, which come later in the page */
+.live-new-wrap .live-pop{top:calc(100% + var(--s1));bottom:auto;right:0}
+.live-new{width:min(340px,calc(100vw - var(--s5)));max-height:min(72dvh,640px);overflow:auto;overscroll-behavior:contain;gap:0;padding:var(--s2)}
+.live-new .live-opt{border-color:transparent}
+.live-new>[data-lbar-view]{justify-self:start}  /* Back, at the left */
+.live-new>.lbar-newfail,.live-new>p.meta,.live-new>.banner{margin:var(--s1) var(--s3)}
+.live-row{gap:var(--s3);min-height:var(--touch)}
+.live-row>.ic{flex:none;color:var(--text-muted)}
+.live-row .live-opt-t strong{font-weight:500}
+.live-row .live-opt-t .meta{white-space:normal}
+.live-row-r{white-space:nowrap}
+.live-row[aria-checked=true]>.ic{color:var(--brand)}
+.live-gh{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s2);margin:0;padding:var(--s2) var(--s3) var(--s1)}
+.live-hr{width:100%;margin:var(--s1) 0;border:0;border-top:1px solid var(--border)}
+.live-new-foot{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin-top:var(--s1);padding:var(--s2) var(--s3) var(--s1);border-top:1px solid var(--border)}
+.live-new-foot .chip-btn{min-height:28px;padding:2px var(--s2);border-color:transparent;background:transparent;cursor:pointer}
+.live-new-foot .chip-btn:hover{background:var(--surface-3)}
+.wall-sum>.banner{margin:var(--s2) 0 0}  /* ORCH-3732: the helper tool is not signed in, under the counts */
 .live-prow .start-run{margin:0}
 .wall-hero{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s4);margin:0}
 .wall-hero .wall-st{font-size:var(--fs-4);line-height:28px;font-weight:600}
@@ -1643,9 +1653,11 @@ body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-he
 }
 @media(max-width:720px){
   .wall-tools .input{max-width:none}
-  .wall-sum:has(>.actions){grid-template-columns:minmax(0,1fr)}
-  .wall-sum>.actions{grid-column:1;grid-row:auto;justify-content:flex-start;margin-top:var(--s2)}
-  .wall-sum>.live-end .live-pop{right:auto;left:0}
+  .live-bind-wrap .live-word{display:none}  /* the phone's pane header: the link icon (the key in its label) */
+  /* its menu: the full width of the pane, under the header (the header is the box it is placed in) */
+  .live-ctl:has(.live-bind-wrap .live-pop),.live-bind-wrap{position:static}
+  .live-bind-wrap .live-pop{top:calc(100% + var(--s1));left:var(--s2);right:var(--s2);width:auto;z-index:70}
+  .live-new-wrap .live-pop{position:fixed;inset:auto 0 0 0;z-index:70;width:auto;max-height:82dvh;border-width:1px 0 0;border-radius:var(--radius-card) var(--radius-card) 0 0;padding-bottom:calc(var(--s4) + env(safe-area-inset-bottom,0px))}
   .wall-tiles{grid-template-columns:minmax(0,1fr)}
   .wall-bands[data-many] .wall-lines[data-many]{max-height:none}
   .wall-lopen{flex-wrap:wrap}
@@ -1909,6 +1921,10 @@ button.gtree-row:hover{background:var(--surface-2)}
 @media(prefers-reduced-motion:reduce){.gtree-row{transition:none}}
 /* ORCH-817: Stop and End session in the pane header, a wall tile's More and the bar; the idle note of a helper pane */
 .live-end-menu,.live-end-ask{width:min(300px,calc(100vw - var(--s5)))}
+/* ORCH-3972: Link to a ticket in a pane header: its menu opens under the button, above the terminal screen */
+.live-bind-wrap{z-index:20}
+.live-bind-wrap .live-pop{top:calc(100% + var(--s1));bottom:auto;right:0;background:var(--surface)}
+.live-bind-wrap .live-pop select{width:100%}
 .live-end-ask p{margin:0}
 .live-end-opt{align-items:flex-start;min-height:var(--touch)}
 .live-end-opt .ic-wrap{margin-top:2px}

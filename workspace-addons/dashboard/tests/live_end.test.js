@@ -134,3 +134,23 @@ test('ORCH-3976: Plain terminal 2 and Empty helper 3 end and start only themselv
   const one = liveEndModel({id:'t_ter111', kind:'terminal', number:1, status:'idle', lines:[]});
   assert.deepEqual(plain(one.endOp), ['session.end', {kind:'terminal'}]);
 });
+
+// ORCH-3972 (owner on ORCH-3976 q1): a chat with a helper or a terminal is linked to a ticket by a click in its pane.
+test('ORCH-3972: Link to a ticket: only an open empty helper or terminal, open tickets only, words per kind', () => {
+  const E = require('../src/orch_dashboard/web/pages/live-end.js');
+  assert.equal(E.liveBindable({id:'t_a', kind:'empty', status:'idle'}), true);
+  assert.equal(E.liveBindable({id:'t_a', kind:'terminal', status:'idle'}), true);
+  assert.equal(E.liveBindable({id:'t_a', kind:'terminal', status:'closed'}), false, 'an ended one is not linked');
+  assert.equal(E.liveBindable({id:'t_a', kind:'manager', status:'idle'}), false, 'the Manager has no ticket');
+  assert.equal(E.liveBindable({id:'t_a', kind:'', status:'working'}), false, 'a ticket\'s helper has its ticket');
+  const list = E.liveBindChoices([{id:'t_a', key:'ORCH-1', title:'A', status:'open'}, {id:'t_b', status:'done'}, {id:'t_c', status:'dropped'},
+    {id:'t_d', status:'open', session:'empty'}, {id:'t_e', status:'review', key:'ORCH-5', title:'E'}, null]);
+  assert.deepEqual(list, [{id:'t_a', key:'ORCH-1', title:'A'}, {id:'t_e', key:'ORCH-5', title:'E'}], 'open tickets, never a session\'s own hidden one');
+  assert.equal(E.liveBindChoices(Array.from({length:300}, (_, i) => ({id:'t_' + i, status:'open'}))).length, E.LIVE_BIND_MAX);
+  assert.match(E.liveBindWhy('terminal'), /terminal shows on that ticket/);
+  assert.match(E.liveBindWhy('empty'), /helper tracks its work/);
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../src/orch_dashboard/web/pages/live-end.js'), 'utf8');
+  assert.match(src, /\['session\.bind', \{session:id, ticket\}\] : \['session\.unbind', \{session:id\}\]/, 'the dashboard actions of ORCH-3976');
+  const layer = require('fs').readFileSync(require('path').join(__dirname, '../src/orch_dashboard/web/pages/live-layer.js'), 'utf8');
+  assert.match(layer, /sess && typeof window\.liveBindButton === 'function' \? window\.liveBindButton\(key, label\) : null,\n\s*\.\.\.\(sess \? liveEndHere/, 'the button sits in the pane header');
+});

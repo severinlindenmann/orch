@@ -734,6 +734,8 @@ function livePane(key, where, s, o) {
       o.phone || typeof liveViewSwitch !== 'function' ? null : liveViewSwitch(sess),
       h('span', {className:'live-term-tools', 'data-live-term-tools':key}),  // the screen's keyboard icon and Copy (pages/liveterm.js)
       h('span', {className:'live-ctl'},
+        // ORCH-3972: a chat with a helper or a terminal without a ticket: Link to a ticket (its key once linked)
+        sess && typeof window.liveBindButton === 'function' ? window.liveBindButton(key, label) : null,
         ...(sess ? liveEndHere(key, label) : []),
         leave || (o.phone ? null : livePaneBtn('full', 'Full screen', 'full-screen', 'Full screen', {'data-key':'live-full'})),
         ...(o.phone ? [] : ['right', 'down'].map(dir => { const m = 'split:' + dir + ':' + key, on = s.menu === m || s.menu.startsWith(m + ':');

@@ -65,18 +65,32 @@ function liveQuietWord(seconds) {
   if (!Number.isFinite(s) || s < 60) return 'Quiet';
   return 'Quiet ' + (s < 3600 ? Math.floor(s / 60) + ' min' : s < 86400 ? Math.floor(s / 3600) + ' h' : Math.floor(s / 86400) + ' d');
 }
+// ORCH-3972 (owner on ORCH-3976 q1): a chat with a helper (an empty helper) or a terminal is linked to a ticket by a
+// click in its pane header (`session.bind` = `orch session bind`); a helper then tracks its work there. A linked one
+// shows the ticket's key on that button and can be unlinked. The tickets it can take: open ones, never a session's own
+// hidden ticket, at most LIVE_BIND_MAX in the list.
+const LIVE_BIND_SHUT = ['done', 'dropped', 'superseded'], LIVE_BIND_MAX = 200;
+const liveBindable = s => !!s && typeof s.id === 'string' && (s.kind === 'empty' || s.kind === 'terminal') && String(s.status || 'closed') !== 'closed';
+function liveBindChoices(tickets) {
+  return (Array.isArray(tickets) ? tickets : []).filter(t => t && typeof t.id === 'string' && !t.session && !t.hidden && !LIVE_BIND_SHUT.includes(t.status))
+    .slice(0, LIVE_BIND_MAX).map(t => ({id:t.id, key:String(t.key || ''), title:String(t.title || '')}));
+}
+const liveBindWhy = kind => kind === 'terminal' ? 'The terminal shows on that ticket.' : 'The helper tracks its work on that ticket.';
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {LIVE_END_KINDS, LIVE_END_IDLE_STOP, liveEndLogin, liveEndModel, liveEndWords, liveEndIdleText, liveQuietWord, liveFailText};
+  module.exports = {LIVE_END_KINDS, LIVE_END_IDLE_STOP, liveEndLogin, liveEndModel, liveEndWords, liveEndIdleText, liveQuietWord, liveFailText,
+    liveBindable, liveBindChoices, liveBindWhy, LIVE_BIND_MAX};
 } else {
   // --- the page ---
   // One menu at a time, wherever it is: 'pane:<id>', 'tile:<id>' or 'bar:<id>'; ask = the End question shows.
-  const liveEnd = {open:'', ask:false, busy:''};
+  const liveEnd = {open:'', ask:false, busy:'', bind:'', pick:''};  // bind: the session whose Link menu is open; pick: its chosen ticket
   const liveEndSession = id => (Array.isArray(window.LiveSessions?.list) ? window.LiveSessions.list : []).find(x => x && x.id === id) || null;
   // A session of the API, else what the layer knows (a ticket's pane before the first answer of the sessions API).
   const liveEndOf = id => liveEndSession(id) || (typeof liveLayerSession === 'function' ? (x => x && x.running ? {id:x.id, kind:x.kind || '', status:'working', lines:[]} : null)(liveLayerSession(id)) : null);
   const liveEndName = id => { const s = liveEndSession(id); return s ? (typeof liveName === 'function' ? liveName(s) : s.title) || s.key || '' : ''; };
-  window.liveEndKey = () => [liveEnd.open, liveEnd.ask, liveEnd.busy];
+  // a link that arrives with a later read of the sessions draws the pane header again (its button shows the key)
+  window.liveEndKey = () => [liveEnd.open, liveEnd.ask, liveEnd.busy, liveEnd.bind, liveEnd.pick,
+    (Array.isArray(window.LiveSessions?.list) ? window.LiveSessions.list : []).map(x => x && x.bound ? x.id + ':' + (x.bound.key || x.bound.id) : '').join()];
   function liveEndRepaint(focus) {
     if (typeof liveLayerPaint === 'function') liveLayerPaint();
     if (typeof liveWallRepaint === 'function') liveWallRepaint();
@@ -85,6 +99,58 @@ if (typeof module === 'object' && module.exports) {
   }
   const ic = name => { const s = h('span', {className:'ic-wrap', 'aria-hidden':'true'}); s.innerHTML = icon(name, 18); return s; };
   // The pane header's two buttons: Stop (one click, greyed when nothing runs) and End session (opens the question).
+  // Link to a ticket (ORCH-3972): the button, and its menu with the open tickets and Link (Unlink when linked).
+  window.liveBindButton = liveBindButton;
+  function liveBindButton(id, label) {
+    const s = liveEndSession(id);
+    if (!liveBindable(s)) return null;
+    const bound = s.bound && typeof s.bound.id === 'string' ? s.bound : null, open = liveEnd.bind === id, busy = liveEnd.busy === id;
+    return h('span', {className:'live-end live-bind-wrap', 'data-key':'live-bind-wrap'},
+      h('button', {type:'button', className:'btn sm ghost live-pbtn', 'data-live-bind':'menu', 'data-id':id, 'data-key':'live-bind',
+        'aria-expanded':String(open), 'aria-haspopup':'true', 'aria-label':bound ? label + ' is linked to ' + (bound.key || bound.title) + '. Change' : 'Link ' + label + ' to a ticket',
+        title:bound ? 'Linked to ' + [bound.key, bound.title].filter(Boolean).join(' ') : 'Link to a ticket'},
+      ic(bound ? 'ticket' : 'link'), h('span', {className:'live-word'}, bound ? bound.key || 'Linked' : 'Link to a ticket')),
+      open ? h('div', {className:'live-pop live-end-menu', role:'group', 'aria-label':'Link to a ticket', 'data-key':'live-bind-menu'},
+        h('p', {className:'live-pop-h'}, bound ? 'Linked to ' + [bound.key, bound.title].filter(Boolean).join(' · ') : 'Link to a ticket'),
+        h('p', {className:'meta'}, liveBindWhy(s.kind)),
+        h('select', {'aria-label':'Ticket', 'data-live-bind-pick':id, 'data-key':'live-bind-pick', disabled:busy},
+          h('option', {value:'', selected:liveEnd.pick ? null : ''}, 'Choose a ticket'),
+          liveBindChoices(typeof state === 'object' ? state?.tickets : []).filter(t => t.id !== bound?.id)
+            .map(t => h('option', {value:t.id, selected:liveEnd.pick === t.id ? '' : null}, [t.key, t.title].filter(Boolean).join(' ')))),
+        h('div', {className:'row live-end-row'},
+          h('button', {type:'button', className:'btn primary sm', 'data-live-bind':'go', 'data-id':id, 'data-key':'live-bind-go', disabled:busy || !liveEnd.pick, 'aria-busy':busy ? 'true' : null}, 'Link'),
+          bound ? h('button', {type:'button', className:'btn ghost sm', 'data-live-bind':'off', 'data-id':id, 'data-key':'live-bind-off', disabled:busy}, 'Unlink') : null)) : null);
+  }
+  document.addEventListener('change', e => {
+    const sel = e.target.closest?.('[data-live-bind-pick]');
+    if (!sel) return;
+    liveEnd.pick = sel.value; liveEndRepaint('[data-key="live-bind-pick"]');
+  });
+  document.addEventListener('click', async e => {
+    const b = e.target.closest?.('[data-live-bind]');
+    if (!b) {
+      if (liveEnd.bind && !e.target.closest?.('[data-key="live-bind-menu"]')) { liveEnd.bind = ''; liveEnd.pick = ''; liveEndRepaint(); }
+      return;
+    }
+    if (b.disabled) return;
+    e.preventDefault(); e.stopPropagation();
+    const id = b.dataset.id, what = b.dataset.liveBind;
+    if (what === 'menu') {
+      liveEnd.bind = liveEnd.bind === id ? '' : id; liveEnd.pick = '';
+      liveEndRepaint(liveEnd.bind ? '[data-key="live-bind-pick"]' : '[data-key="live-bind"]');
+      return;
+    }
+    const ticket = liveEnd.pick, op = what === 'go' ? ['session.bind', {session:id, ticket}] : ['session.unbind', {session:id}];
+    if (what === 'go' && !ticket) return;
+    const again = () => { liveEnd.bind = id; liveEnd.pick = ticket; liveEndRepaint(); };
+    const r = await liveEndRun(id, op);
+    if (r.ok) {
+      liveEnd.bind = ''; liveEnd.pick = '';
+      const t = (typeof state === 'object' && Array.isArray(state?.tickets) ? state.tickets : []).find(x => x && x.id === ticket);
+      toast(what === 'go' ? 'Linked to ' + (t?.key || 'the ticket') + '.' : 'Unlinked. It has no ticket now.', 'ok');
+    } else window.liveFail(r.text, what === 'go' ? 'Could not link it to the ticket.' : 'Could not unlink it.', again);
+    liveEndRepaint('[data-key="live-bind"]');
+  }, true);
   window.liveEndButtons = function liveEndButtons(id, label) {
     const m = liveEndModel(liveEndOf(id));
     if (!m.on) return [];
@@ -205,6 +271,7 @@ if (typeof module === 'object' && module.exports) {
     }
   }
   document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && liveEnd.bind) { e.stopPropagation(); liveEnd.bind = ''; liveEnd.pick = ''; liveEndRepaint('[data-key="live-bind"]'); return; }
     if (e.key !== 'Escape' || !liveEnd.open) return;
     const where = liveEnd.open.replace(/["\\]/g, '');
     e.stopPropagation(); liveEnd.open = ''; liveEnd.ask = false;

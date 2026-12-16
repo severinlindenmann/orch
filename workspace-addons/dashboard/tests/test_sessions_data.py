@@ -20,7 +20,7 @@ def test_sessions_are_read_from_the_hidden_tickets_in_menu_order(ws):
     _ticket(ws, "t_oddkind1", session="ticket")
     rows = load_sessions(ws)
     assert [(r["kind"], r["id"], r["title"]) for r in rows] == [
-        ("empty", "t_empty001", "Empty helper"),
+        ("empty", "t_empty001", "Chat with a helper"),
         ("chat", "t_general1", "Chat helper"),
         ("terminal", "t_term0001", "Plain terminal"),
         ("manager", "t_manager1", "Manager"),
@@ -72,8 +72,8 @@ def test_several_terminals_and_empty_helpers_are_listed_by_number(ws):
     _ticket(ws, "t_empty001", session="empty")
     rows = load_sessions(ws)
     assert [(r["id"], r["number"], r["title"]) for r in rows] == [
-        ("t_empty001", 1, "Empty helper"),
-        ("t_empty002", 2, "Empty helper 2"),
+        ("t_empty001", 1, "Chat with a helper"),
+        ("t_empty002", 2, "Chat with a helper 2"),
         ("t_term0001", 1, "Plain terminal"),
         ("t_term0003", 3, "Plain terminal 3"),
     ]

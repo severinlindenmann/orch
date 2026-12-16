@@ -128,7 +128,38 @@ test('sessions without a ticket (ORCH-364): open ones join the bar by their titl
   assert.equal(bar.liveBarNewMade(null, null, 'terminal'), null);
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/livebar.js'), 'utf8');
   assert.match(src, /if \(r\.ok && !made\) \{[^}]*LiveSessions\?\.refresh/, 'a start that worked reads the sessions again before it gives up');
-  assert.deepEqual(bar.LIVEBAR_NEW.map(n => n.title), ['Empty helper', 'Chat helper', 'Plain terminal', 'Manager'], 'draft D words, in its order');
+  assert.deepEqual(bar.LIVEBAR_NEW.map(n => n.title), ['Chat with a helper', 'New terminal', 'Manager'], 'draft A words, in its order (ORCH-3972)');
+});
+
+// ORCH-3972 (Severin picked draft A of ORCH-3975): one New; Chat with a helper is an empty helper (q2: merged with the
+// helper with no task); every open terminal is a row of its own; a chat or a terminal opens another one next to the open.
+test('ORCH-3972: draft A New menu: open terminals by number, another one, the new one found, the Runs on chip', () => {
+  const sessions = [{id:'t_t2', kind:'terminal', number:2, open:true}, {id:'t_t1', kind:'terminal', number:1, open:true},
+    {id:'t_t3', kind:'terminal', number:3, open:false}, {id:'t_e1', kind:'empty', number:1, open:false}, {id:'t_m', kind:'manager', open:true}];
+  assert.deepEqual(bar.liveBarOpenOf(sessions, 'terminal').map(s => s.id), ['t_t1', 't_t2'], 'open ones only, by number');
+  assert.deepEqual(bar.liveBarOpenOf(null, 'terminal'), []);
+  assert.equal(bar.liveBarTermName({number:2, title:'Plain terminal 2'}), 'Plain terminal 2', 'orch\'s own name');
+  assert.equal(bar.liveBarTermName({number:3}), 'Plain terminal 3');
+  assert.equal(bar.liveBarTermName({}), 'Plain terminal');
+  assert.equal(bar.liveBarNewAnother(sessions, 'terminal'), true, 'one is open: New terminal opens another');
+  assert.equal(bar.liveBarNewAnother(sessions, 'empty'), false, 'none open: the first one');
+  assert.equal(bar.liveBarNewAnother(sessions, 'manager'), false, 'the Manager is one: New goes to it');
+  const before = new Set(['t_t1', 't_t2']);
+  const after = [...sessions, {id:'t_t4', kind:'terminal', number:3, open:true}];
+  assert.equal(bar.liveBarNewFound(after, [], 'terminal', before).id, 't_t4', 'the new one, never an open one from before');
+  assert.equal(bar.liveBarNewFound(sessions, [], 'terminal', before), null, 'not listed yet: look again');
+  assert.equal(bar.liveBarNewFound([], [{id:'t_t4', kind:'terminal'}], 'terminal', before).id, 't_t4', 'found in the live list (#1531)');
+  const agents = [{name:'claude', label:'Claude', models:true, chosen:true}];
+  assert.equal(bar.liveBarRunsWord(bar.liveBarRunsOn([], agents, null)), 'Claude · Sonnet');
+  assert.equal(bar.liveBarRunsWord(bar.liveBarRunsOn([], agents, {tool:'claude', model:'opus'})), 'Claude · Opus');
+  assert.equal(bar.liveBarRunsWord(bar.liveBarRunsOn([], [{name:'codex', label:'Codex'}], null)), 'Codex', 'a tool that picks its own model');
+  assert.equal(bar.liveBarRunsWord(null), '');
+  const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/livebar.js'), 'utf8');
+  const menu = src.slice(src.indexOf('function newMenu(where)'), src.indexOf('function newButton('));
+  assert.ok(menu.indexOf("menuGroup('Helpers'") < menu.indexOf("menuGroup('Terminals'") && menu.indexOf("menuGroup('Terminals'") < menu.indexOf('start(K.manager'), 'Helpers, Terminals, then the Manager');
+  assert.match(menu, /'data-lbar-go':t\.id/, 'an open terminal is one click away');
+  assert.match(menu, /'data-lbar-view':'runs'/, 'the Runs on chip at the foot');
+  assert.match(src, /\.\.\.\(another \? \{another:true\} : \{\}\)/, 'another one is asked for, never the open one reused');
 });
 
 // ORCH-365: the Focus button on every ticket says what pressing it does, from the same session states as the bar.
@@ -188,42 +219,39 @@ test('Runs on: the usual tool and model preselected, a pick sent only when it ch
   assert.deepEqual(bar.liveBarNewArgs('chat', {tool:'codex', model:'haiku'}, codex, sessions), {kind:'chat', agent:'codex'}, 'another tool, which takes no model');
   assert.deepEqual(bar.liveBarNewArgs('empty', {tool:'claude', model:''}, usual, sessions), {kind:'empty'}, 'the usual tool is not named');
   assert.deepEqual(bar.liveBarNewArgs('terminal', {tool:'codex', model:'haiku'}, codex, sessions), {kind:'terminal'}, 'a plain terminal runs no helper');
-  assert.deepEqual(bar.LIVEBAR_NEW.map(n => n.say), ['Start a helper', 'Start a chat', 'Open a terminal', 'Start the manager'], 'buttons say what they do (ORCH-2528)');
   assert.deepEqual(bar.LIVEBAR_MODELS.map(m => m[0]), ['sonnet', 'opus', 'haiku', 'fable']);
 });
 
 test('the New menu has one Runs on row and the helper places, and no model line of its own (ORCH-1660)', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/livebar.js'), 'utf8');
   const menu = src.slice(src.indexOf('function newMenu(where)'), src.indexOf('function newButton('));
-  assert.ok(menu.includes('runsOn()') && menu.includes('placesLine()'), 'the menu shows Runs on and the helper places');
+  assert.ok(menu.includes('runsView()') && menu.includes('liveBarRunsWord(r)') && menu.includes('placesLine()'), 'the menu shows Runs on (a chip, its own view) and the helper places');
   assert.ok(!/Empty helper runs on|Empty helper: this tool/.test(src), 'no stray model line for one kind only');
   // ORCH-3738: the wall has no Runs on row of its own; its one Start menu is this menu (window.LiveNew.startMenu)
   assert.ok(src.includes('startMenu: wallStart') && /open \? newMenu\('wall'\) : null/.test(src), 'the wall opens the same menu');
   const wall = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/livewall.js'), 'utf8');
-  assert.ok(!wall.includes('runsOn') && wall.includes('liveStartMenu()'), 'the wall draws one Start menu, not Runs on');
+  assert.ok(!wall.includes('runsOn') && wall.includes('liveStartMenu()'), 'the wall draws one New menu, not Runs on');
 });
 
 // ORCH-3738 (UX audit 10 Dec, finding 7): Live led with four equal start buttons, a terminal for everyone, and on a
 // phone they came before "10 need you". Now: the counts first, one secondary Start menu whose rows say the cost, and
 // the plain terminal only where the owner lets people type into it.
 test('ORCH-3738: one Start menu after what needs you, each start says its cost, the terminal only with typing on', () => {
-  assert.deepEqual(bar.liveBarNewKinds({}).map(n => n.kind), ['empty', 'chat', 'manager'], 'no terminal while typing is off');
-  assert.deepEqual(bar.liveBarNewKinds(null).map(n => n.kind), ['empty', 'chat', 'manager']);
-  assert.deepEqual(bar.liveBarNewKinds({terminal_typing_on:'yes'}).map(n => n.kind), ['empty', 'chat', 'manager'], 'only a real true turns it on');
-  assert.deepEqual(bar.liveBarNewKinds({terminal_typing_on:true}).map(n => n.kind), ['empty', 'chat', 'terminal', 'manager']);
+  assert.deepEqual(bar.liveBarNewKinds({}).map(n => n.kind), ['empty', 'manager'], 'no terminal while typing is off');
+  assert.deepEqual(bar.liveBarNewKinds(null).map(n => n.kind), ['empty', 'manager']);
+  assert.deepEqual(bar.liveBarNewKinds({terminal_typing_on:'yes'}).map(n => n.kind), ['empty', 'manager'], 'only a real true turns it on');
+  assert.deepEqual(bar.liveBarNewKinds({terminal_typing_on:true}).map(n => n.kind), ['empty', 'terminal', 'manager']);
   assert.equal(bar.liveBarNewCost('empty'), 'uses paid helper time');
   assert.equal(bar.liveBarNewCost('manager'), 'uses paid helper time');
   assert.equal(bar.liveBarNewCost('terminal'), 'no helper time');
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/livebar.js'), 'utf8');
-  assert.match(src, /liveBarNewKinds\(state\?\.settings\)\.map\(n => \{/, 'the menu lists only the kinds offered here');
-  assert.match(src, /\+ ' · ' \+ liveBarNewCost\(n\.kind\);/, 'each row says its cost');
-  assert.match(src, /className:'btn outline sm', 'data-lbar-new':'wall'/, 'the wall\'s Start is one secondary button');
-  const wall = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/livewall.js'), 'utf8');
-  const head = wall.slice(wall.indexOf('function liveWallHead()'), wall.indexOf('function liveWallBody()'));
-  const hero = head.indexOf("'wall-hero'"), start = head.indexOf('liveStartMenu()');
-  assert.ok(hero >= 0 && start >= 0, 'the wall head draws both what needs you and Start');
-  assert.ok(hero < start, 'what needs you comes before Start');
+  assert.match(src, /has\('terminal'\) \? \[menuGroup\('Terminals'/, 'the menu lists only the kinds offered here');
+  assert.match(src, /menuGroup\('Helpers', 'Uses paid helper time'/, 'each group says its cost');
+  assert.match(src, /menuGroup\('Terminals', 'No helper time'/);
+  // ORCH-3972 (draft A): New is the page's one filled button, in its heading; the counts stay first in the page
+  assert.match(src, /className:'btn primary', 'data-lbar-new':'wall'/, 'the Live page\'s New is its filled button');
   const live = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/live.js'), 'utf8');
+  assert.match(live, /actions:start \? h\('div', \{'data-key':'wall-new-host'\}, liveStartMenu\(\)\) : null/, 'New sits in the page heading');
   assert.ok(!live.includes('data-live-new'), 'no four buttons left');
   const css = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
   assert.ok(!css.includes('.wall-sum:has(>.wall-runs)>.actions{grid-row:1'), 'no rule puts Start above the counts on a phone');
@@ -252,8 +280,9 @@ test('W-047: a start says Starting…, opens its pane, keeps an error with Try a
   const start = src.slice(src.indexOf('async function startNew(kind)'), src.indexOf("// the wall's Start menu (pages/livewall.js)"));
   assert.match(start, /if \(!a \|\| bar\.busy\) return;/, 'a second click while one starts does nothing');
   assert.match(start, /bar\.busy = kind; bar\.fail = null;\n\s*if \(layer\) bar\.menu = false;\n\s*paint\(true\); wallPaint\(\);\n\s*if \(layer\) layer\.starting\(kind, title, again\);/, 'the pane opens at the click, the bar is drawn again at once');
-  assert.match(src, /const what = starting \? 'Starting…' :/);
+  assert.match(src, /starting \? 'Starting…' : n\.what/);
   assert.match(src, /'aria-busy':starting \? 'true' : null, disabled:!!bar\.busy \|\| /, 'every row is off while one starts');
+  assert.match(src, /'data-lbar-go':t\.id, 'data-key':'lbar-go-' \+ t\.id, disabled:!!bar\.busy/, 'an open terminal\'s row too');
   // found late: a fixed number of looks, then a plain line; never a loop that runs on
   assert.match(start, /for \(let i = 0; i < LIVEBAR_FIND_TRIES && !made; i\+\+\)/);
   assert.match(src, /const LIVEBAR_FIND_TRIES = 6, LIVEBAR_FIND_WAIT = 500;/);
@@ -261,7 +290,7 @@ test('W-047: a start says Starting…, opens its pane, keeps an error with Try a
   assert.match(start, /if \(!layer\) \{ bar\.fail = fail; bar\.menu = !made; \}/, 'without the layer the menu stays open until the pane can open');
   assert.match(start, /else if \(made\) openSession\(a, made\.id\);/);
   assert.doesNotMatch(start, /\.toast\?*\.?\(|liveFail\)?\(/, 'the error is in the menu, not a toast that goes away');
-  assert.match(src, /'data-lbar-kind':n\.kind, 'data-key':'lbar-new-again-' \+ n\.kind\}, 'Try again'\)/);
+  assert.match(src, /'data-lbar-kind':kind, 'data-key':'lbar-new-again-' \+ kind\}, 'Try again'\)/);
   // while it starts, a click beside the menu, on New or Escape does not close it
   assert.match(src, /if \(bar\.menu && !bar\.busy && !menuWrap\(\)\?\.contains\(e\.target\)\)/);
   assert.match(src, /if \(bar\.busy\) return;  \/\/ a start is running/);

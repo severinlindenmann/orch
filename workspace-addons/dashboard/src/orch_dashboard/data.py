@@ -1189,8 +1189,10 @@ def load_general(root: Path) -> dict | None:
 
 
 # Sessions without a ticket (ORCH-364, core sessions.py): the hidden tickets that hold one, in the New menu's order.
+# ORCH-3972 (Severin's pick of ORCH-3975, q2): the empty helper is "Chat with a helper" on the page, the New menu's
+# word; the command line keeps its own name (core sessions.TITLES).
 SESSION_TITLES = {
-    "empty": "Empty helper",
+    "empty": "Chat with a helper",
     "chat": "Chat helper",
     "terminal": "Plain terminal",
     "manager": "Manager",

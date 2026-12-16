@@ -1957,8 +1957,9 @@ async function permModes(page, dash, width) {
 // in workspace/tests/test_sessions.py) and the next state lists it in state.sessions, a helper with its run; the live
 // sessions API (/api/sessions) lists the open ones with their kind, as sessions.py no_ticket builds them. Everything
 // else is the real page: the bar's New menu, the buttons at the top of Focus, the layer, the pins.
-const NO_TICKET = [['empty', 'Empty helper', 't_ntempty01'], ['chat', 'Chat helper', 't_ntchat001'],
-  ['terminal', 'Plain terminal', 't_ntterm001'], ['manager', 'Manager', 't_ntmanag01']];
+// ORCH-3972 (Severin's pick, draft A of ORCH-3975): Chat with a helper (an empty helper), New terminal, the Manager.
+const NO_TICKET = [['empty', 'Chat with a helper', 't_ntempty01'], ['terminal', 'Plain terminal', 't_ntterm001'], ['manager', 'Manager', 't_ntmanag01']];
+const NO_TICKET_ROW = {empty:'Chat with a helper', terminal:'New terminal', manager:'Manager'};
 async function noTicket(page, dash, width) {
   const phone = width <= 720;
   const live = { name: 'focus', label: 'Focus', icon: 'target', active: true, removable: true, shipped: false,
@@ -2008,11 +2009,13 @@ async function noTicket(page, dash, width) {
     await page.waitForSelector('#live-bar [data-key="lbar-new-menu"]', { timeout: 5000 });
     return page.$$eval('#live-bar [data-lbar-kind]', els => els.map(el => [el.dataset.lbarKind, el.innerText.replace(/\s+/g, ' ').trim()]));
   };
-  // the New menu: four choices with draft D's words; Esc closes it
+  // the New menu: three choices with draft A's words, in its groups; Esc closes it
   const first = await menu();
   const words = first.map(x => x[1]).join(' | ');
-  for (const [kind, title] of NO_TICKET) if (!first.some(x => x[0] === kind && x[1].startsWith(title))) throw new Error(`the New menu has no ${title}: ${words}`);
-  if (!/A helper with no ticket and no task yet/.test(words) || !/Looks after all helpers/.test(words)) throw new Error(`the New menu does not say what each one does: ${words}`);
+  for (const [kind] of NO_TICKET) if (!first.some(x => x[0] === kind && x[1].startsWith(NO_TICKET_ROW[kind]))) throw new Error(`the New menu has no ${NO_TICKET_ROW[kind]}: ${words}`);
+  if (!/Ask anything, no ticket/.test(words) || !/Looks after all helpers/.test(words)) throw new Error(`the New menu does not say what each one does: ${words}`);
+  const groups = await page.textContent('#live-bar [data-key="lbar-new-menu"]');
+  if (!/Uses paid helper time/.test(groups) || !/No helper time/.test(groups) || !/Helpers run on/.test(groups)) throw new Error(`the New menu has not its groups and Runs on: ${groups}`);
   await page.keyboard.press('Escape');
   await page.waitForSelector('#live-bar [data-key="lbar-new-menu"]', { state: 'detached', timeout: 5000 });
   // start each one from the menu: it opens in the layer and is pinned by itself
@@ -2029,37 +2032,37 @@ async function noTicket(page, dash, width) {
     if (await page.$(`#live-dock .live-pane[data-session="${id}"] [data-key="live-open-ticket"]`)) throw new Error(`the ${title} offers Open ticket`);
     if (stat) await page.keyboard.press('Escape');
   }
-  if (calls.join() !== 'empty,chat,terminal,manager') throw new Error(`the start calls were ${calls.join()}`);
+  if (calls.join() !== 'empty,terminal,manager') throw new Error(`the start calls were ${calls.join()}`);
   // the bar's Helpers menu lists them by name (ORCH-2198), on a wide screen and on a phone
   await page.click('#live-bar [data-lbar-list="helpers"]');
   await page.waitForSelector('#live-bar [data-key="lbar-pop"]', { timeout: 5000 });
   const barText = await page.textContent('#live-bar [data-key="lbar-pop"]');
   for (const [, title] of NO_TICKET) if (!barText.includes(title)) throw new Error(`the Helpers menu does not show the ${title}`);
   await page.keyboard.press('Escape');
-  // the menu now offers to go to the open ones; a second New starts nothing
-  const again = await menu();
-  if (!again.every(x => /Already open: go to it/.test(x[1]))) throw new Error(`the New menu does not say they are open: ${again.map(x => x[1]).join(' | ')}`);
+  // the menu now offers to go to the open terminal and the Manager; a second New of the Manager starts nothing
+  await menu();
+  const goTerm = await page.$eval('#live-bar [data-lbar-go="t_ntterm001"]', el => el.innerText.replace(/\s+/g, ' ').trim()).catch(() => '');
+  if (!/Plain terminal/.test(goTerm) || !/go to it/.test(goTerm)) throw new Error(`the New menu does not offer the open terminal: ${goTerm}`);
+  const man = await page.$eval('#live-bar [data-lbar-kind="manager"]', el => el.innerText.replace(/\s+/g, ' ').trim());
+  if (!/Open · go to it/.test(man)) throw new Error(`the New menu does not say the Manager is open: ${man}`);
   await page.click('#live-bar [data-lbar-kind="manager"]');
   await page.waitForSelector('#live-bar [data-key="lbar-new-menu"]', { state: 'detached', timeout: 5000 });
-  if (calls.length !== 4) throw new Error('a second New of the Manager started another one');
-  // the same four behind one Start menu at the top of Focus (ORCH-3738), after what needs the person; the open sessions on the page
+  if (calls.length !== 3) throw new Error('a second New of the Manager started another one');
+  // the same menu behind New, the filled button in the heading of Focus (ORCH-3972); what needs you first in the page
   await minLayer(page);
   await page.evaluate(() => { location.hash = '#addon/focus'; });
-  await page.waitForSelector('[data-key="wall-start"] [data-lbar-new="wall"]', { timeout: 10000 });
-  const order = await page.$eval('[data-key="wall-sum"]', el => [...el.children].map(c => c.dataset.key));
-  if (order.indexOf('wall-hero') !== 0 || order.indexOf('wall-start') < 1) throw new Error(`the top of Focus is not need-you first: ${order.join(', ')}`);
-  await page.click('[data-key="wall-start"] [data-lbar-new="wall"]');
+  await page.waitForSelector('[data-key="wall-new-host"] [data-lbar-new="wall"]', { timeout: 10000 });
+  await page.click('[data-key="wall-new-host"] [data-lbar-new="wall"]');
   await page.waitForSelector('[data-key="wall-start-menu"]', { timeout: 5000 });
-  const buttons = await page.$$eval('[data-key="wall-start-menu"] [data-lbar-kind]', els => els.map(el => el.innerText.replace(/\s+/g, ' ').trim()));
-  // all four are open by now, so each row says it goes to the open one
-  if (buttons.length !== 4 || !buttons.every(b => /Already open: go to it/.test(b))) throw new Error(`the Start menu of Focus has ${buttons.join(' | ')}`);
+  const kinds = await page.$$eval('[data-key="wall-start-menu"] [data-lbar-kind]', els => els.map(el => el.dataset.lbarKind));
+  if (kinds.join() !== 'empty,terminal,manager') throw new Error(`the New menu of Focus has ${kinds.join(', ')}`);
   // the wall shows them in the Pinned band (a session without a ticket is pinned until it is unpinned, ORCH-361)
   for (const [, title, id] of NO_TICKET) {
     if (!await page.$(`[data-band="pin"] [data-tile="${id}"]`)) throw new Error(`the wall does not show the ${title} as pinned`);
   }
-  await page.click('[data-key="wall-start-menu"] [data-lbar-kind="chat"]');
-  await page.waitForSelector('#live-dock .live-pane[data-session="t_ntchat001"]', { timeout: 10000 });
-  if (calls.length !== 4) throw new Error('the Chat helper row on Focus started a second one');
+  await page.click('[data-key="wall-start-menu"] [data-lbar-go="t_ntterm001"]');
+  await page.waitForSelector('#live-dock .live-pane[data-session="t_ntterm001"]', { timeout: 10000 });
+  if (calls.length !== 3) throw new Error('the open terminal\'s row on Focus started a second one');
   await menu();  // the picture: Focus with the New menu open, as in draft D
   await noSideways(page);
 }
@@ -3147,10 +3150,10 @@ const STEPS = [
   },
   {
     n: 15, pic: 'fd-15-no-ticket', area: 'sessions', title: 'Sessions without a ticket', feature: [6],
-    do: ['Open the New menu in the bar.', 'Start an Empty helper, a Chat helper, a Plain terminal and the Manager.',
-      'Open Focus and press one of the four buttons at its top.'],
-    see: ['The four choices are at the top of Focus and in the New menu.', 'Each new session opens in the layer and is pinned by itself.',
-      'One that is open already says "Already open: go to it" and is not started twice.'],
+    do: ['Open the New menu in the bar.', 'Start a Chat with a helper, a Plain terminal and the Manager.',
+      'Open Focus, press New in its heading and pick the open terminal.'],
+    see: ['The same three choices are behind New in the heading of Focus and in the bar.', 'Each new session opens in the layer and is pinned by itself.',
+      'An open terminal and the Manager say "Open · go to it" and are not started twice.'],
     async run({ page, dash, width }) {
       await noTicket(page, dash, width);
     },
