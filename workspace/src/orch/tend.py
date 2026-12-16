@@ -50,6 +50,7 @@ from pathlib import Path
 
 from orch import (
     adapters,
+    addons,
     bgwork,
     brake,
     dispatcher,
@@ -391,6 +392,12 @@ def plan(root: Path, now: float | None = None, only: str | None = None) -> list[
         if quiet is None:
             continue
         row = {"ticket": tid, "key": _key(t), "run": rec["run"], "idle_seconds": quiet, "rec": rec, "t": t}
+        if addons.scheduled_by_addon(t):
+            # ORCH-4349: a role's run is over when it goes quiet; never reminded or started fresh, its schedule
+            # starts the next run. Its warm session ends like a finished ticket's.
+            if quiet >= (END_FINISHED_MINUTES * 60 if crowded else limit):
+                out.append({**row, "action": "end", "why": "scheduled"})
+            continue
         if t.get("status") in FINISHED:
             # ORCH-3974: a closed ticket keeps its warm session until the cache runs out, unless full
             if quiet >= (END_FINISHED_MINUTES * 60 if crowded else limit):
@@ -739,6 +746,8 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
         elif action == "end" and _end(root, row):
             if row["why"] == "finished":
                 line = f"Ended the helper's session: the ticket is finished and it was quiet for {quiet}."
+            elif row["why"] == "scheduled":
+                line = f"Ended the helper's session: its run is over and it was quiet for {quiet}; the next run starts on schedule."
             else:
                 line = (
                     f"Ended the helper's session while it waits on {row['waits']} (quiet for {quiet}); it "
