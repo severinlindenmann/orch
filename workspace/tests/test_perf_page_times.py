@@ -196,3 +196,12 @@ def test_a_failed_read_in_any_sample_stays_failed():
     runs[1]["rows"][0]["failed"] = [["/addon/files/api/tickets", 502]]
     dash = pt.sampled(lambda n: runs[n - 1], lambda d: pt.check(lim, d)[1])
     assert pt.check(lim, dash)[1] == ["Files: /addon/files/api/tickets answered 502"]
+
+
+def test_the_reads_share_one_running_dashboard():
+    # ORCH-4168: a dashboard started again for each read made First load 1.2-2.0 s instead of 0.7-0.9 s,
+    # and the queue group run 49706217199 failed on it (1.44 s against develop's 0.88 s).
+    src = (PERF / "page_times.py").read_text(encoding="utf-8")
+    assert 'measure(ws, orch, out / f"pages-{n}.json", stop=False)' in src
+    # once after the last read, and in measure() when asked
+    assert src.count('baseline.sh([orch, "stop"]') == 2
