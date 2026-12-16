@@ -109,6 +109,17 @@ def _add(args, root: Path) -> None:
         and not addons.installed_here(names[0])
         and (listed := addongit.listed_source(root, names[0])) is not None
     ):  # a teammate added it from a link: the same commit, with the full card here
+        if args.job:
+            raise Refused("Add an add-on from a link without --job.")
+        if args.yes and not args.expect and not args.preview:
+            # a file of the workspace names this code: --yes alone is no yes to it; the card's hash is
+            c = addongit.preview(listed)
+            err = Refused(
+                f"{_card_lines(c)}\n\nThis workspace lists it. To add it, read the card above, then run: "
+                f"orch addon add {names[0]} --yes --expect {c['hash']}"
+            )
+            err.confirm = True
+            raise err
         _add_link(args, root, listed)
         return
     if args.preview or args.expect:

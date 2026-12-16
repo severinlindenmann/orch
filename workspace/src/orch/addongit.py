@@ -124,6 +124,10 @@ def label(link: str) -> str:
     m = URL_RE.fullmatch(link) or SCP_RE.fullmatch(link)
     if not m:
         raise Refused("That is not a git link. Use an https, ssh or file link to a git repository.")
+    if link.startswith("https://") and m["user"]:  # a token in the link would be kept in shared files
+        raise Refused(
+            "Leave the user name or token out of an https link: orch fetches with your own git sign-in."
+        )
     path = m["path"].lstrip("/").removesuffix("/").removesuffix(".git")
     if not path or ".." in path.split("/") or path.startswith("-") or m["host"].startswith("-"):
         raise Refused("That git link has no repository path.")

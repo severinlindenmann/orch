@@ -112,7 +112,7 @@ def test_parse_link(text, link, name, ref, label):
 
 @pytest.mark.parametrize(
     "text",
-    ["", "-oProxyCommand=x", "http://github.com/a/b", "git://host/a", "https://host", "file://relative/x",
+    ["", "-oProxyCommand=x", "https://ghp_token@github.com/a/b", "https://user:pw@host/a", "http://github.com/a/b", "git://host/a", "https://host", "file://relative/x",
      "https://h/a b", "https://h/a#Bad_Name", "https://h/a#ticket", "https://h/a@-x", "ext::sh -c x"],
 )  # fmt: skip
 def test_parse_refuses(text):
@@ -355,7 +355,11 @@ def test_teammate_adds_the_listed_commit(ws, repo, run):
     (ws / ".orch/addons.json").write_text(json.dumps(data), encoding="utf-8")
     repo.edit(MANIFEST, 'version = "0.1.0"', 'version = "0.3.0"')
     repo.push("newer")  # the teammate gets the listed commit, not the newest
-    code, out, err = run("addon", "add", "printer", "--yes")
+    code, out, err = run("addon", "add", "printer", "--yes")  # a file names the code: --yes alone is no yes
+    assert code == 2 and "--expect" in err + out
+    assert not addons.installed_here("printer")
+    h = (err + out).split("--expect ")[1].split()[0]
+    code, out, err = run("addon", "add", "printer", "--yes", "--expect", h)
     assert code == 0, err
     e = next(e for e in addons.registry() if e["name"] == "printer")
     assert e["git"]["commit"] == commit and e["version"] == "0.1.0"
