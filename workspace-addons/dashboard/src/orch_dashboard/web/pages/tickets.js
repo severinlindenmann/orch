@@ -1371,11 +1371,14 @@ const calIcon = t => window.UI.statusIcon(SHORT_ICON[ticketColumn(t)] || 'todo')
 const calWord = t => statusWord(shown(t));
 const calTone = t => overdue(t) ? 'late' : shown(t).status === 'done' ? 'done' : CAL().dayOf(t.due) === today() ? 'today' : '';
 const calWasDue = t => 'Was due ' + CAL().dayShort(CAL().dayOf(t.due)) + (CAL().time(t.due) ? ', ' + CAL().time(t.due) : '');
-const calLabel = t => [[typeof t.key === 'string' ? t.key : '', clean(t.title)].filter(Boolean).join(' '), calWord(t), name(t.owner), overdue(t) ? calWasDue(t) : dueText(t)].filter(Boolean).join(', ');
+// ORCH-4346: a Waiting ticket without a due date sits on the day it waits until; its time reads "Until 09:00".
+const calWake = t => CAL().dayOf(t.due) ? '' : CAL().wake(t, shown(t).status);
+const calUntil = t => calWake(t) ? 'Until ' + CAL().time(calWake(t)) : '';
+const calLabel = t => [[typeof t.key === 'string' ? t.key : '', clean(t.title)].filter(Boolean).join(' '), calWord(t), name(t.owner), overdue(t) ? calWasDue(t) : calWake(t) ? 'Until ' + CAL().dayShort(CAL().dayOf(calWake(t))) + ', ' + CAL().time(calWake(t)) : dueText(t)].filter(Boolean).join(', ');
 const calKey = t => window.DashHelpers.keyTag(t, h);
 // A ticket as one line on a day: status icon, key and title, then time and person (with the status word on the phone).
 function calChip(t, o = {}) {
-  const meta = o.meta === false ? '' : [o.word ? calWord(t) : '', CAL().time(t.due), name(t.owner)].filter(Boolean).join(' · ');
+  const meta = o.meta === false ? '' : [o.word ? calWord(t) : '', calUntil(t) || CAL().time(t.due), name(t.owner)].filter(Boolean).join(' · ');
   return h('a', {className:'cal-chip', href:href(t.id), 'data-tone':calTone(t) || null, title:clean(t.title), 'aria-label':calLabel(t), 'data-key':'cal-chip-' + (o.at || '') + t.id},
     calIcon(t), h('span', {className:'cal-chip-t'}, calKey(t), clean(t.title)), spaceChip(t, true), meta ? h('span', {className:'cal-chip-m'}, meta) : null);
 }
@@ -1386,12 +1389,12 @@ function calCard(t) {
   return h('a', {className:'cal-card', href:href(t.id), 'data-tone':tone || null, 'data-key':'cal-card-' + t.id},
     h('span', {className:'cal-card-s'}, pill), h('span', {className:'cal-card-t'}, calKey(t), clean(t.title), spaceChip(t)),
     h('span', {className:'cal-card-who'}, who ? [h('span', {className:'avatar sm', 'aria-hidden':'true'}, initials(t.owner)), who] : null),
-    h('span', {className:'cal-card-due'}, tone === 'today' ? chip(time ? 'Due ' + time : 'Today', 'warning') : time && tone !== 'done' ? h('span', {className:'cal-time'}, time) : null));
+    h('span', {className:'cal-card-due'}, tone === 'today' ? chip(time ? 'Due ' + time : 'Today', 'warning') : calUntil(t) ? h('span', {className:'cal-time'}, calUntil(t)) : time && tone !== 'done' ? h('span', {className:'cal-time'}, time) : null));
 }
 // A row of a day's whole list and of the phone groups (the master short row).
 const calRow = (t, fact, side = null) => ({key:typeof t.key === 'string' ? t.key : '', title:clean(t.title), href:href(t.id), fact:[spaceWord(t), fact].filter(Boolean).join(' · '), side, dataKey:'cal-row-' + t.id});
 const calLateRow = t => calRow(t, [name(t.owner), calWord(t), calWasDue(t)].filter(Boolean).join(' · '), chip('Late', 'danger'));
-const calDueRow = t => calRow(t, [name(t.owner), calWord(t), CAL().time(t.due) ? 'Due ' + CAL().time(t.due) : ''].filter(Boolean).join(' · '),
+const calDueRow = t => calRow(t, [name(t.owner), calWord(t), calWake(t) ? 'Waits until ' + CAL().time(calWake(t)) : CAL().time(t.due) ? 'Due ' + CAL().time(t.due) : ''].filter(Boolean).join(' · '),
   calTone(t) === 'today' ? chip('Today', 'warning') : null);
 const calMore = (day, n) => h('button', {type:'button', className:'btn ghost xs cal-more', 'data-action':'cal-day', 'data-day':day, 'data-key':'cal-more-' + day}, '+' + n + ' more');
 const calNumText = day => CAL().num(day) === 1 ? '1 ' + CAL().dayShort(day).split(' ')[2] : String(CAL().num(day));
@@ -1443,7 +1446,7 @@ function calPhone(plan) {
     const days = w.days.filter(d => d.items.length);
     if (w.when === 'past' && plan.mode === 'month') {
       const ts = days.flatMap(d => d.items);
-      if (ts.length) out.push(calGroup('w' + w.mon, w.name === w.range ? w.range : w.name + ', ' + w.range, ts.map(t => calRow(t, [name(t.owner), calWord(t), 'Due ' + CAL().dayShort(CAL().dayOf(t.due))].filter(Boolean).join(' · '))), true, 'done'));
+      if (ts.length) out.push(calGroup('w' + w.mon, w.name === w.range ? w.range : w.name + ', ' + w.range, ts.map(t => calRow(t, [name(t.owner), calWord(t), (calWake(t) ? 'Until ' : 'Due ') + CAL().dayShort(CAL().dayOf(calWake(t) || t.due))].filter(Boolean).join(' · '))), true, 'done'));
       continue;
     }
     out.push(h('div', {className:'cal-pwk', 'data-key':'cal-pwk-' + w.mon}, h('h3', {}, w.name), w.name === w.range ? null : h('span', {className:'meta'}, w.range)));

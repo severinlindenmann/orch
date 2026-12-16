@@ -97,3 +97,26 @@ for (const TZ of ['Europe/Zurich', 'America/New_York', 'Australia/Sydney', 'UTC'
     assert.equal(r.title, '28 Dec – 3 Jan 2027');
   });
 }
+
+test('ORCH-4346: a Waiting ticket without a due date sits on the day it waits until, never late', () => {
+  const until = d => new Date(d).toISOString();  // the core stores the wake time as an ISO time
+  const items = [
+    {key:'W-1', status:'waiting', waiting_on:{kind:'time', until:until(new Date(2026, 10, 25, 9, 0))}},
+    {key:'W-2', status:'waiting', waiting_on:{kind:'time', until:until(new Date(2026, 10, 18, 9, 0))}},
+    {key:'W-3', status:'waiting', due:'2026-11-26', waiting_on:{kind:'time', until:until(new Date(2026, 10, 25, 9, 0))}},
+    {key:'W-4', status:'waiting', waiting_on:{kind:'question'}},
+    {key:'W-5', status:'ready', waiting_on:{kind:'time', until:until(new Date(2026, 10, 25, 9, 0))}},
+    {key:'W-6', status:'waiting', waiting_on:{kind:'time', until:'not a time'}},
+  ];
+  const plan = C.plan(items, {now});
+  assert.deepEqual(keys(day(plan, '2026-11-25').items), ['W-1'], 'on its wake day');
+  assert.deepEqual(keys(day(plan, '2026-11-18').items), ['W-2'], 'a wake time that passed is not late');
+  assert.deepEqual(keys(day(plan, '2026-11-26').items), ['W-3'], 'a due date wins over the wake time');
+  assert.deepEqual(plan.late, []);
+  assert.equal(plan.noDue, 3, 'a question, a ticket that no longer waits and a broken time stay off the calendar');
+  assert.equal(C.at(items[0]), '2026-11-25T09:00');
+  assert.equal(C.wake(items[0], 'done'), '', 'the status as shown counts');
+  // a wait months ahead shows when its month is opened
+  const feb = C.plan([{key:'W-7', status:'waiting', waiting_on:{kind:'time', until:until(new Date(2027, 1, 22, 0, 0))}}], {now, mode:'week', day:'2027-02-24'});
+  assert.deepEqual(keys(feb.weeks[0].days[0].items), ['W-7']);
+});
