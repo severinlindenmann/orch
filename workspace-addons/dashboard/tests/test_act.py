@@ -2766,7 +2766,57 @@ def test_inbox_drop_sends_each_file_through_orch_on_stdin(tmp_path, monkeypatch)
     with pytest.raises(actions.BadRequest):
         actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "", "files": []}, session=True)
     with pytest.raises(actions.BadRequest):
-        actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "ticket": "t_abcdef"}, session=True)
+        actions.run_op(
+            tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "ticket": "not a ticket"}, session=True
+        )
+    with pytest.raises(actions.BadRequest):
+        actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "by": "agent:x"}, session=True)
+
+
+def test_inbox_drop_on_a_ticket_puts_the_whole_group_as_one_note(tmp_path, monkeypatch):
+    """ORCH-4281: the drop place on a ticket page: words and files are dropped as one group, then that group is put
+    on the ticket once (one note with all its files); a failed put keeps the drop in the Inbox and says so."""
+    import base64
+
+    calls = []
+
+    class R:
+        stderr = b""
+
+        def __init__(self, out, code=0):
+            self.returncode = code
+            self.stdout = json.dumps(out).encode()
+
+    put_ok = {"v": True}
+
+    def fake(argv, **kw):
+        calls.append(argv)
+        if "put" in argv:
+            return R({"ticket": "t_abcdef", "note": True}) if put_ok["v"] else R({}, 2)
+        return R({"batch": "b_x", "items": [{"id": "m_" + "0" * 16, "new": True}]})
+
+    monkeypatch.setattr(actions, "_run", fake)
+    monkeypatch.setattr(actions, "human_env", lambda root, orch_bin: {})
+    pdf = {"name": "price-list.pdf", "data": base64.b64encode(b"%PDF-1.4").decode()}
+    args = {"text": "From: Marta\nAutumn prices", "files": [pdf], "ticket": "t_abcdef"}
+    code, _, out = actions.run_op(tmp_path, "/bin/orch", "inbox.drop", args, session=True)
+    assert code == 200
+    drops = [c for c in calls if "drop" in c]
+    puts = [c for c in calls if "put" in c]
+    assert len(drops) == 2 and len(puts) == 1, "each part dropped, then ONE put for the whole group"
+    assert not any("--ticket" in a for c in drops for a in c), (
+        "no put per part: that would make a note per file"
+    )
+    group = next(a.removeprefix("--group=") for a in drops[0] if a.startswith("--group="))
+    assert puts[0][puts[0].index("put") + 1 : puts[0].index("put") + 3] == [group, "t_abcdef"]
+    assert "--to-closed" in puts[0], "the ticket page adds to a closed ticket too (it stays closed)"
+    assert out["put"]["ticket"] == "t_abcdef" and "put_failed" not in out
+    calls.clear()
+    put_ok["v"] = False
+    code, _, out = actions.run_op(tmp_path, "/bin/orch", "inbox.drop", args, session=True)
+    assert code == 200 and "Inbox" in out["put_failed"] and "put" not in out, (
+        "kept in the Inbox, said plainly"
+    )
 
 
 def test_a_long_paste_goes_as_a_markdown_file_with_the_message():
@@ -2825,3 +2875,28 @@ def test_quiet_hours_page_reads_terminal_times_and_offers_them():
     assert out == [["22:30", "07:00"], None, None, 25, True]
     argv = actions.build_argv("setting.set", {"key": "notify.quiet", "value": "22:30-06:00"})
     assert argv[-1] == "22:30-06:00"
+
+
+def test_a_ticket_drop_answer_says_what_happened_and_names_what_was_refused():
+    """ORCH-4281: the page reads only drop_result: on the ticket or kept in the Inbox, whether its helper reads it,
+    the group id for Undo, and the parts orch refused (never a bare "Added" when one was left out)."""
+    from orch_dashboard.server import act_reply
+
+    out = {
+        "batch": "b_1a2b3c4d",
+        "items": [{"id": "m_" + "0" * 16}],
+        "failed": ["big.mov is over 25 MB. Choose a smaller file."],
+        "put": {"put": ["m_" + "0" * 16], "started": "woke", "failed": []},
+    }
+    d = act_reply({"op": "inbox.drop"}, out)["drop_result"]
+    assert d == {
+        "batch": "b_1a2b3c4d",
+        "put": True,
+        "helper": "woke",
+        "kept_in_inbox": False,
+        "failed": ["big.mov is over 25 MB. Choose a smaller file."],
+    }
+    kept = act_reply({"op": "inbox.drop"}, {"batch": "bad id", "items": [], "put_failed": "kept"})[
+        "drop_result"
+    ]
+    assert kept["batch"] is None and kept["put"] is False and kept["kept_in_inbox"] is True

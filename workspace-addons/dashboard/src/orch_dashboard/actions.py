@@ -1313,11 +1313,14 @@ def _inbox_sort(a):
 
 def inbox_drop(root: Path, orch_bin: str | None, args, session: bool = False) -> tuple[int, str, dict | None]:
     """Drag and drop onto the Inbox page (ORCH-4001): words and files become one group, each file through
-    `orch inbox drop --stdin` (kept as it is), the words in the first call. The person's own way in."""
+    `orch inbox drop --stdin` (kept as it is), the words in the first call. The person's own way in.
+    ticket (ORCH-4281, the drop place on a ticket page): the whole group then goes on that ticket as ONE note with
+    all its files (`orch inbox put <group> <ticket> --to-closed`), also on a closed (it stays closed) or working ticket."""
     import secrets
 
-    if not isinstance(args, dict) or set(args) - {"text", "files"}:
+    if not isinstance(args, dict) or set(args) - {"text", "files", "ticket"}:
         raise BadRequest("That drop could not be read. Try again.")
+    tid = _tid(args["ticket"]) if args.get("ticket") is not None else None
     text = args.get("text")
     text = _text(text, "text", empty=True) if text is not None else ""
     files = attachments("ticket.attach", {"files": args["files"]}) if args.get("files") else []
@@ -1366,6 +1369,27 @@ def inbox_drop(root: Path, orch_bin: str | None, args, session: bool = False) ->
             out["failed"].append(why.removeprefix("Refused: ")[:200] or "That file could not be dropped.")
     if not out["items"]:
         return 422, (out["failed"] or ["That did not work."])[0], None
+    if tid:
+        r = None
+        try:
+            r = _run(
+                [*argv0(orch_bin), "inbox", "put", group, tid, "--to-closed", "--by", actor(root), "--json"],
+                check=False,
+                cwd=root,
+                capture_output=True,
+                timeout=60,
+                env=human_env(root, orch_bin),
+            )
+            put = json.loads(r.stdout.decode("utf-8", "replace")) if r.returncode == 0 else None
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            put = None
+        if not isinstance(put, dict):
+            # the drop is kept in the Inbox (nothing lost); the page says so and links there
+            out["put_failed"] = (
+                "It is kept in the Inbox, but it could not be put on the ticket. Put it there from the Inbox."
+            )
+        else:
+            out["put"] = put
     return 200, "", out
 
 

@@ -371,3 +371,10 @@ Review. It gets that ticket's summary and results.", "ORCH-12 is Working now.", 
 `?s=other`: the other ticket, "Next: ORCH-61 · … starts when this is in Review." `?s=dropped`: the core's one question
 "ORCH-12 was dropped. Start ORCH-61 anyway, or drop it too?" in the question card. Looks: kit `.wait-card` (`.next`);
 product `pages/ticket.js` ticketStartWhenCard (`starts-when.js` here).
+
+## Drop place (ORCH-4281, owner picked draft A on 16 Dec)
+
+- ticket-working.html, ticket-idle.html, ticket-keys.html: the drop strip under the ticket's buttons (`.drop-strip`
+  around a `layout:'box'` composer, kit composer.css). At rest one row (words, Choose files, Record); a paste or a
+  file opens it in place with Add to ticket. After Add one line: "Added to <title>. Not sent to the helper." (or
+  "The helper reads it." / "The ticket stays closed.") with Undo. The three drafts are in `draft-4281/`.

@@ -475,10 +475,21 @@ def _note(root: Path, items: list[dict], attached: list[str], failed: list[str],
     return "\n".join(lines)
 
 
-def put(root: Path, refs: list[str], ref: str, *, how: str, by: str, reason: str | None = None) -> dict:
+def put(
+    root: Path,
+    refs: list[str],
+    ref: str,
+    *,
+    how: str,
+    by: str,
+    reason: str | None = None,
+    to_closed: bool = False,
+) -> dict:
     """Put Inbox items (ids or group ids) on ticket `ref` as ONE note with all their files. Items on this
     ticket already are skipped; an item on another ticket is refused (move it with orch chat move). Returns
-    {ticket, key, put: [ids], skipped: [ids], files: [names], failed: [names], started, why_not}."""
+    {ticket, key, put: [ids], skipped: [ids], files: [names], failed: [names], started, why_not}.
+    to_closed (ORCH-4281, the drop place on a ticket page): a person may add to a closed ticket too; it stays
+    closed and nothing starts or wakes for it."""
     from orch import inbox_place, inbox_suggest
 
     if how not in HOW:
@@ -492,7 +503,8 @@ def put(root: Path, refs: list[str], ref: str, *, how: str, by: str, reason: str
     key = t.get("key") or tid
     if t.get("general") is True:
         raise Refused("That is the Chat. Pick a ticket: orch ticket list")
-    if t.get("status") in tickets.CLOSED:
+    closed = t.get("status") in tickets.CLOSED
+    if closed and not (to_closed and how == "person"):
         raise Refused(f"{key} is closed. Open it again first, or pick another ticket: orch ticket list")
     rows = _rows(root)
     items = _expand(root, refs, rows)
@@ -571,6 +583,9 @@ def put(root: Path, refs: list[str], ref: str, *, how: str, by: str, reason: str
         res["why_not"] = "they were on this ticket already"
         return res
     first = todo[0]
+    if closed:  # ORCH-4281: a note on a closed ticket only; it stays closed
+        res["why_not"] = "the ticket is closed"
+        return res
     if any(e.get("source") not in OWN for e in todo):
         res["why_not"] = "from outside: a helper starts only when you press Start"
         return res

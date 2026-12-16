@@ -166,6 +166,26 @@ def test_a_group_goes_on_a_ticket_as_one_note_with_all_files(proj, starts):
     assert inbox_drop.listing(proj)["counts"]["waiting"] == 0
 
 
+def test_a_person_may_add_to_a_closed_ticket_from_its_page_and_it_stays_closed(proj, starts, monkeypatch):
+    """ORCH-4281: the drop place on a ticket page adds to a closed ticket too (to_closed, a person only):
+    one note with its files, the ticket stays closed, nothing starts.
+    Without to_closed, or not a person: refused."""
+    monkeypatch.setattr(inbox_place, "may_start", lambda *a: (True, ""))
+    tid = _ticket(proj, "Paper order", status="done")
+    r = _drop3(proj)
+    with pytest.raises(Refused, match="closed"):
+        inbox_drop.put(proj, [r["batch"]], tid, how="person", by=ME)
+    with pytest.raises(Refused, match="closed"):
+        inbox_drop.put(proj, [r["batch"]], tid, how="agent", by="agent:claude", to_closed=True)
+    p = inbox_drop.put(proj, [r["batch"]], tid, how="person", by=ME, to_closed=True)
+    assert len(p["put"]) == 3 and len(_chat(proj, tid)) == 1
+    assert (
+        tickets.load(proj, tid)["status"] == "done"
+        and starts == []
+        and p["why_not"] == "the ticket is closed"
+    )
+
+
 def test_some_items_of_a_group_can_go_alone(proj):
     a, b = _ticket(proj, "A"), _ticket(proj, "B")
     r = _drop3(proj)
@@ -336,6 +356,11 @@ def test_cli_inbox_commands(proj, run):
     code, out, _ = run("inbox", "put", d["batch"], tid, "--json")
     assert code == 0 and len(json.loads(out)["put"]) == 2
     assert "Nothing waits" in run("inbox", "list")[1]
+    shut = _ticket(proj, "Shop closed", status="done")
+    code, out, _ = run("inbox", "drop", "--text", "late note", "--json")
+    late = json.loads(out)["batch"]
+    assert run("inbox", "put", late, shut)[0] != 0, "a closed ticket needs --to-closed"
+    assert run("inbox", "put", late, shut, "--to-closed")[0] == 0
     code, out, _ = run("inbox", "drop", "--text", "bin me", "--json")
     mid = json.loads(out)["items"][0]["id"]
     assert run("inbox", "delete", mid)[0] == 0 and mid in run("inbox", "list", "--bin")[1]
