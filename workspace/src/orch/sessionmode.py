@@ -25,7 +25,8 @@ MODES = ("ask", "edits", "auto", "full")
 RANK = {m: i for i, m in enumerate(MODES)}
 KINDS = ("manager", "empty", "chat")  # the plain terminal runs no tool
 # a hidden ticket's kind (tickets.hidden_kind) -> the session kind here
-_FROM_HIDDEN = {"manager": "manager", "empty": "empty", "general": "chat"}
+# a space's lead (ORCH-4225) runs like the empty helper
+_FROM_HIDDEN = {"manager": "manager", "empty": "empty", "general": "chat", "space": "empty"}
 WORDS = {"ask": "Default", "edits": "Accept edits", "auto": "Auto", "full": "Bypass permissions"}
 FULL_KEY = "_full_warned"
 
