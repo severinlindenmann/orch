@@ -64,7 +64,7 @@ const screens=[['chats','Chats'],['pilatus','Pilatus'],['ticket','Board summary 
 const notes={
  chats:['Workspaces are the familiar main conversations; open tickets fold underneath.','Only tickets waiting on you rise into their own row. Counts, times and previews come from messages.','Pull down or scroll up to reveal search.'],
  pilatus:['A short answer stays text; a longer update pairs a summary with a memo.','The small started chip opens the right ticket. Follow-ups stay here.'],
- ticket:['A waiting ticket returns under its workspace once all questions are answered.','Decisions can queue with five seconds to undo; permissions require a connection.'],
+ ticket:['A waiting ticket returns under its workspace once all questions are answered.','Decisions can queue with two seconds to undo; permissions require a connection.'],
  rigi:['RIG-4 belongs to Rigi, including links and started chips.','Change Owner spoke below, then request the next memo: its language follows that chat.'],
  composer:['Follow-ups remain in the conversation.','A ticket exists only when a reply explicitly includes its started chip.'],
  record:['Hold and release to send; slide left to cancel or up to lock. The mic stays under your finger.','Transcripts appear automatically. Correct the language or edit before the message is read.'],
@@ -203,7 +203,7 @@ document.addEventListener('click',async e=>{const el=e.target.closest('[data-act
  case 'edit':if(m.state==='seen'){toast('This message has been seen.');break;}sheet('Edit transcript',`<textarea id="edit-text" class="caption-input" rows="5" aria-label="Transcript">${esc(m.transcript||transcripts[m.clip])}</textarea><button class="wide-btn primary" data-action="save-edit" data-value="${v}">Save</button>`);break;
  case 'save-edit':if(m.state==='seen')toast('This message has been seen.');else{m.transcript=$('#edit-text').value;persist();}closeModal();refreshMessages();break;
  case 'mini-play':if(activeVoice)playMemo(activeVoice.id);break;case 'mini-open':{const active=activeVoice;navigate(active.c);jumpTo(active.id);break;}case 'mini-close':audio.pause();activeVoice=null;renderMini();break;
- case 'answer':if(m.type==='allow'&&!online())break;state.answers[v]={value:el.dataset.answer,until:Date.now()+5000,queued:true};persist();refreshMessages();break;case 'undo':if(state.answers[v]?.until>Date.now()){delete state.answers[v];persist();refreshMessages();}break;
+ case 'answer':if(m.type==='allow'&&!online())break;state.answers[v]={value:el.dataset.answer,until:Date.now()+2000,queued:true};persist();refreshMessages();break;case 'undo':if(state.answers[v]?.until>Date.now()){delete state.answers[v];persist();refreshMessages();}break;
  case 'info':navigate('info');break;case 'chat-info':chat=v;navigate('info');break;case 'info-tab':tab=v;renderInfo();renderMini();break;case 'global-voice':scope='global';navigate('voice-settings');break;case 'chat-voice':scope='chat';navigate('voice-settings');break;
  case 'choice':if(scope==='global')state.settings[el.dataset.key]=v;else(state.chatSettings[chat]||={})[el.dataset.key]=v;persist();renderVoiceSettings();renderMini();break;case 'toggle-setting':state.settings[v]=!state.settings[v];persist();renderVoiceSettings();renderMini();break;case 'use-defaults':delete state.chatSettings[chat];persist();renderVoiceSettings();renderMini();break;
  case 'context-open':openContext(v);break;case 'reaction':findMessage(menuMessage).m.reaction=v;persist();closeModal();refreshMessages();break;
