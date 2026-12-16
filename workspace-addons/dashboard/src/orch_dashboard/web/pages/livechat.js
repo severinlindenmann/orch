@@ -156,6 +156,11 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = []) {
   for (const e of Array.isArray(t.history) ? t.history : []) {
     if (!e || typeof e !== 'object' || !Number.isFinite(liveChatTime(e.at))) continue;
     const by = String(e.by || '');
+    // ORCH-4227: a report line in a space lead's chat (orch.spacelead) is a report card (pages/spacechat.js)
+    if (e.report && typeof e.report === 'object' && typeof e.report.id === 'string') {
+      rows.push({w:'r', report:e.report, text:liveChatCut(String(e.text || '').replace(/^Report: /, '')), at:e.at});
+      continue;
+    }
     if (e.chat_message === true && clean0(e.text)) {
       // O-19 (owner, 28 Nov): a helper's long chat line keeps its whole text (and its own short line when it gave
       // one), so the pane shows a short entry with Open message (pages/chat.js chatBody) instead of a silent cut
@@ -649,6 +654,8 @@ function liveChatRow(r, tid = '') {
     return card;
   }
   if (r.w === 'j' && typeof window === 'object' && window.liveJobRow) return window.liveJobRow(r, tid);
+  if (r.w === 'r') return typeof window === 'object' && window.liveReportRow ? window.liveReportRow(r, tid)
+    : h('p', {className:'live-ev meta'}, r.text);  // ORCH-4227: a space lead's report card
   if (r.w === 's' && typeof window === 'object' && window.liveStoppedRow) return window.liveStoppedRow(r, tid);
   const stamp = typeof time === 'function' ? time(r.at) : '';
   if (r.w === 'plan') return h('div', {className:'live-chat-msg', 'data-w':'h', 'data-key':'live-plan-' + tid}, liveChatPlan(tid));
@@ -680,7 +687,9 @@ function liveChatSrc(id) {
 }
 // Written only when the rows change, so the scroll and a selection stay; follows the end while it is at the end.
 function liveChatFill(box) {
-  const id = box.dataset.liveChat, t = typeof ticketOf === 'function' ? ticketOf(id) : null;
+  // ORCH-4227: a space's lead helper has a hidden ticket the state does not list; the Space page hands it in
+  const id = box.dataset.liveChat, t = (typeof ticketOf === 'function' ? ticketOf(id) : null)
+    || (typeof window === 'object' && typeof window.liveExtraTicket === 'function' ? window.liveExtraTicket(id) : null) || {id};
   const st = typeof state === 'object' && state ? state : {};
   if (typeof fetch === 'function') liveTalkLoad(id, box);
   const talk = liveTalk.get(id)?.data || null;
@@ -691,7 +700,7 @@ function liveChatFill(box) {
     else if (s?.note?.kind === 'unqueued') queued.delete(livePrSame(s.note.url));
   }
   liveQueued.set(id, queued);
-  const base = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[id], liveChatSent.get(id)), talk, liveChatServices(t));
+  const base = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[id] || t.run, liveChatSent.get(id)), talk, liveChatServices(t));
   // ORCH-3272: a stopped helper's chat adds the "!" commands run here and the line where the helper stopped; what the
   // helper suggested before it stopped is greyed (no helper to type into)
   // (the commands stay in the chat after the helper goes on again)
@@ -706,7 +715,8 @@ function liveChatFill(box) {
     (t.checklist || []).map(c => c && (c.done ? 1 : 0) + (c.state || '') + (Array.isArray(c.evidence) ? c.evidence.length : 0)).join(','), (t.history || []).filter(e => /^Merged /.test(String(e?.text || ''))).length].join('\u0003');
   const sigs = [src + '\u0003' + tsig, ...rows.map(r => [r.w, r.at, r.text, (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
     (r.did || []).map(s => (s.id || '') + ':' + s.state + (s.note ? ':' + JSON.stringify(s.note) : '')).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : '',
-    r.old ? 'old' : '', r.pending ? 'p' + (r.slow ? 's' : '') : r.done ? 'd' : '', r.w === 'n' ? [r.state, r.end, r.name, r.teaser, r.since, r.text, JSON.stringify(r.tech || null)].join('\u0003') : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : ''].join('\u0001'))];
+    r.old ? 'old' : '', r.pending ? 'p' + (r.slow ? 's' : '') : r.done ? 'd' : '', r.w === 'n' ? [r.state, r.end, r.name, r.teaser, r.since, r.text, JSON.stringify(r.tech || null)].join('\u0003') : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : '',
+    r.w === 'r' && typeof window === 'object' && typeof window.liveReportSig === 'function' ? window.liveReportSig(r) : ''].join('\u0001'))];
   const was = box.liveChatSigs, sig = sigs.join('\u0002');
   if (was && was.join('\u0002') === sig && box.dataset.sig) return;
   // new rows at the end only: they are added, so a focused link or a selection in the older rows stays

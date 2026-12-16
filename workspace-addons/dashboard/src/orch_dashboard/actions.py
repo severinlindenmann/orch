@@ -2111,7 +2111,6 @@ def _app_domain(mode):
     return build
 
 
-
 # ---- Spaces (ORCH-4224): the Space page's clicks, each one `orch space ...` as the person ----------------------
 SID = re.compile(r"s_[a-z0-9]{6,16}")
 SPACE_ITEM = re.compile(r"(t_[a-z0-9]{6,16}|d[1-9][0-9]{0,5})")
@@ -2181,20 +2180,32 @@ def _space_todo(a):
     if a.get("note") is not None:
         flags.append(f"--note={_text(a['note'], 'note', empty=True, limit=2000)}")
     remove = a.get("remove") or []
-    if not isinstance(remove, list) or len(remove) > 20 or not all(isinstance(x, str) and 0 < len(x) <= 120 for x in remove):
+    if (
+        not isinstance(remove, list)
+        or len(remove) > 20
+        or not all(isinstance(x, str) and 0 < len(x) <= 120 for x in remove)
+    ):
         raise BadRequest("Those files could not be read.")
     flags += [f"--remove-file={x}" for x in remove]
     text = a.get("text")
     if text is None and a.get("item") is None:
         raise BadRequest("Please write the to-do.")
-    return ["space", "todo", _sid(a.get("space"))], flags, [_text(text, "to-do", limit=300)] if text is not None else []
+    return (
+        ["space", "todo", _sid(a.get("space"))],
+        flags,
+        [_text(text, "to-do", limit=300)] if text is not None else [],
+    )
 
 
 def _space_done(a):
     _only(a, ("space", "item", "undo"))
     if a.get("undo") not in (None, True, False):
         raise BadRequest("undo is true or false.")
-    return ["space", "done", _sid(a.get("space")), _space_item(a.get("item"))], ["--undo"] if a.get("undo") else [], []
+    return (
+        ["space", "done", _sid(a.get("space")), _space_item(a.get("item"))],
+        ["--undo"] if a.get("undo") else [],
+        [],
+    )
 
 
 def _space_move(a):
@@ -2220,6 +2231,15 @@ def _space_notes(a):
     if not isinstance(text, str) or len(text) > 20000:
         raise BadRequest("Notes are text of at most 20000 characters.")
     return ["space", "notes", _sid(a.get("space"))], [], [text]
+
+
+def _space_lead(a):
+    """ORCH-4227: the Chat tab starts or stops the space's lead helper (`orch space lead start|stop`)."""
+    _only(a, ("space", "cmd"))
+    cmd = a.get("cmd")
+    if cmd not in ("start", "stop"):
+        raise BadRequest("The lead helper starts or stops.")
+    return ["space", "lead", cmd, _sid(a.get("space"))], [], []
 
 
 def _space_plain(cmd):
@@ -2253,7 +2273,10 @@ def space_todo(root: Path, orch_bin: str | None, args, session: bool = False) ->
     try:
         paths = []
         for i, (hint, raw) in enumerate(files):
-            base = re.sub(r"[^A-Za-z0-9._ -]", "_", hint.replace("\\", "/").rsplit("/", 1)[-1]).strip(" .") or "file"
+            base = (
+                re.sub(r"[^A-Za-z0-9._ -]", "_", hint.replace("\\", "/").rsplit("/", 1)[-1]).strip(" .")
+                or "file"
+            )
             d = tmp / str(i)
             d.mkdir()
             (d / base[:120]).write_bytes(raw)
@@ -2348,6 +2371,7 @@ OPS = {
     "space.move": _space_move,
     "space.remove": _space_remove,
     "space.notes": _space_notes,
+    "space.lead": _space_lead,
     "space.finish": _space_plain("finish"),
     "space.reopen": _space_plain("reopen"),
     "check.add": _check_add,
