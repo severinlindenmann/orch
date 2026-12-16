@@ -280,6 +280,26 @@ async fn a_big_file_moves_to_s3_and_keeps_its_link() {
     assert_eq!(r.body, blob(5000, 1));
     assert!(r.headers.get("x-orch-expires-at").is_some());
     assert_eq!(r.headers["cache-control"], "no-store");
+    // ORCH-4245: one byte range streams from S3 (206); open and suffix ranges are read against the stored size
+    let url = format!("/f/{big}/blob");
+    for (range, from, to) in [
+        ("bytes=0-9", 0, 9),
+        ("bytes=4990-", 4990, 4999),
+        ("bytes=-3", 4997, 4999),
+    ] {
+        let r = call(&t.public, "GET", &url, &[("range", range)], vec![]).await;
+        assert_eq!(r.status, 206, "{range}");
+        assert_eq!(r.body, blob(5000, 1)[from..=to], "{range}");
+        assert_eq!(
+            r.headers["content-range"],
+            format!("bytes {from}-{to}/5000").as_str()
+        );
+        assert_eq!(r.headers["cache-control"], "no-store");
+        assert_eq!(r.headers["access-control-allow-origin"], "*");
+    }
+    let r = call(&t.public, "GET", &url, &[("range", "bytes=5000-")], vec![]).await;
+    assert_eq!(r.status, 416);
+    assert_eq!(r.headers["content-range"], "bytes */5000");
     // the page itself answers as before
     assert_eq!(
         call(&t.public, "GET", &format!("/f/{big}"), &[], vec![])
@@ -399,6 +419,18 @@ async fn static_app_files_move_and_are_served_under_the_same_address() {
     .await;
     assert_eq!(r.status, 206);
     assert_eq!(r.body, b"zzzzzzzzzz");
+    // ORCH-4245: a file of the app still on the disk answers a range too
+    let r = call(
+        &t.public,
+        "GET",
+        "/a/site/small.txt",
+        &[("range", "bytes=-1")],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 206);
+    assert_eq!(r.body, b"i");
+    assert_eq!(r.headers["content-range"], "bytes 1-1/2");
     // a picture of an app open to everyone: a short presigned redirect on the public address
     let r = call(&t.public, "GET", "/a/site/pic.png", &[], vec![]).await;
     assert_eq!(r.status, 302);
