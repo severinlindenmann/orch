@@ -91,6 +91,10 @@ def find(root: Path, ref: str, number: int | None = None) -> tuple[str, int]:
     kind = tickets.hidden_kind(t) if isinstance(t, dict) else None
     if kind is None:
         raise Refused(f"No such session without a ticket: {ref}. See them with: orch session list")
+    if kind == tickets.SPACE_LEAD:
+        raise Refused(
+            f"{ref} is the lead helper of a space. Start or stop it with: orch space lead start|stop <space>"
+        )
     kind = "chat" if kind == "general" else kind
     return kind, (tickets.session_number(t) if kind in NUMBERED else 1)
 

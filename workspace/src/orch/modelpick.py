@@ -88,6 +88,8 @@ def pick(ticket: dict, rules: dict | None = None) -> tuple[str, str]:
         return "sonnet", "orch's own routine check; it moves up when it turns hard"
     if ticket.get("session") == "empty":
         return EMPTY_HELPER, "the Empty helper has no task yet; it moves up when the work turns hard"
+    if ticket.get("session") == "space":  # a space's lasting lead (ORCH-4225): plans and talks, small first
+        return "sonnet", "the lead of a space keeps its plan; it moves up when the work turns hard"
     kind = kind_of(ticket)
     rule = (rules or {}).get(kind) if kind else None
     if rule in MODELS:
