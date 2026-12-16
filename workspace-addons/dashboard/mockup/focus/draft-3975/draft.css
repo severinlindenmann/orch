@@ -1,0 +1,202 @@
+/* ORCH-3975 Live start menu and chat, drafts A, B, C. The one draft sheet (DESIGN.md rule 3): tokens and components
+   from the master only (wall, menu, segmented, tabs, chip, composer box, live chat, term), every rule under the
+   drafts' own body class. What is here: where a start sits in each draft, the two-line menu row, the pane that holds
+   a session, the look of a message while it is sent, and the bottom sheet on a phone. */
+
+/* draft switcher (draft chrome, not part of the product) */
+.d3975 .lm-bar { display: flex; align-items: center; gap: var(--s1) var(--s2); flex-wrap: wrap; padding: var(--s2) var(--s3); border: 1px dashed var(--border-strong); border-radius: var(--radius-card); font-size: var(--fs-meta); color: var(--text-muted); }
+.d3975 .lm-bar a, .d3975 .lm-bar button { color: var(--text-muted); text-decoration: none; padding: var(--s1) var(--s2); border-radius: var(--s1); border: 0; background: none; font: inherit; cursor: pointer; }
+.d3975 .lm-bar button { border: 1px solid var(--border); }
+.d3975 .lm-bar a:hover, .d3975 .lm-bar button:hover { color: var(--text); background: var(--surface-2); }
+.d3975 .lm-bar a[aria-current], .d3975 .lm-bar button[aria-pressed=true] { color: var(--text); background: var(--surface-3); }
+.d3975 .lm-bar .lm-sep { width: 1px; height: var(--s4); background: var(--border); }
+.d3975 .lm-bar .grow { flex: 1; }
+
+.d3975 .lm-root { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
+.d3975 .lm-pane [hidden], .d3975 .lm-side[hidden], .d3975 .wall-tiles[hidden], .d3975 .wall-tile[hidden] { display: none; }
+.d3975 .page-heading .actions { display: flex; align-items: center; gap: var(--s2); }
+.d3975 .wall-tile[data-cur] { border-color: var(--brand); }
+
+/* ---------- one pop-up for every menu: under its button; from the bottom on a phone (see the end) ---------- */
+.d3975 .lm-anchor { position: relative; display: inline-flex; }
+.d3975 .lm-pop { z-index: 70; max-height: min(72dvh, calc(var(--s9) * 9)); overflow: auto; overscroll-behavior: contain; animation: d3975-pop var(--dur-base) var(--ease-enter); }
+.d3975 .lm-pop-left { left: 0; right: auto; }
+.d3975 .lm-menu { width: min(calc(var(--s9) * 5.5), calc(100vw - var(--s6))); }
+.d3975 .lm-sheet { width: min(calc(var(--s9) * 9), calc(100vw - var(--s6))); padding: var(--s3); gap: var(--s3); }
+.d3975 .lm-scrim { display: none; }
+@keyframes d3975-pop { from { opacity: 0; transform: translateY(calc(var(--s1) * -1)); } }
+@keyframes d3975-up { from { transform: translateY(var(--s6)); opacity: 0; } }
+
+/* a start row: icon, name, one quiet line under it, a word on the right */
+.d3975 .lm-row { gap: var(--s3); }
+.d3975 .lm-row > .ic { flex: none; color: var(--text-muted); }
+.d3975 .lm-row-t { display: grid; min-width: 0; }
+.d3975 .lm-row-t b { font-weight: 500; }
+.d3975 .lm-row-t .meta { white-space: normal; }
+.d3975 .lm-row-r { white-space: nowrap; }
+.d3975 .lm-row .grow { min-width: var(--s1); }
+.d3975 .lm-gh { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s2); margin: 0; padding: var(--s2) var(--s3) var(--s1); color: var(--text-muted); }
+.d3975 .lm-hr { width: 100%; margin: var(--s1) 0; border: 0; border-top: 1px solid var(--border); }
+.d3975 .lm-menu-foot { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s1); padding: var(--s2) var(--s3); border-top: 1px solid var(--border); }
+.d3975 .lm-note { margin: 0; padding: var(--s2) var(--s3); }
+.d3975 .lm-ck { display: inline-flex; color: var(--brand); }
+.d3975 .lm-pop .menu-item:disabled { color: var(--disabled-text); background: none; cursor: not-allowed; }
+.d3975 .lm-back { color: var(--text-muted); }
+
+/* the quiet "Claude · Sonnet" chip: one level under the word helper */
+.d3975 .lm-chip { min-height: var(--s5); padding: 0 var(--s2); border-color: transparent; background: transparent; font-size: var(--fs-meta); cursor: pointer; white-space: nowrap; }
+.d3975 .lm-chip:hover, .d3975 .lm-chip[aria-expanded=true] { background: var(--surface-3); }
+.d3975 .lm-chip .ic { color: var(--text-faint); }
+
+/* ---------- the pane of one session: header, Chat or Terminal, the box ---------- */
+.d3975 .lm-pane { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; min-height: 0; }
+.d3975 .lm-pane-h { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.d3975 .lm-pane-t { display: grid; flex: 1; min-width: 0; }
+.d3975 .lm-pane-t b, .d3975 .lm-pane-t .meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.d3975 .lm-pane-h > :not(.lm-pane-t) { flex: none; }
+.d3975 .lm-back-btn { display: none; }
+.d3975 .lm-pane-b { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.d3975 .lm-log { padding: var(--s1); }
+.d3975 .lm-tries { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.d3975 .lm-log > .lm-tries { margin-top: auto; }
+.d3975 .lm-ask-card { padding: var(--s3); border: 1px solid var(--needs-you); border-radius: var(--r1); background: var(--warning-soft); }
+
+/* a message while it goes out: there at once, faint, "Sending…", then "Sent"; "Not sent" has Retry */
+.d3975 .lm-msg.lm-new { animation: d3975-in var(--dur-settle) var(--ease-enter); }
+.d3975 .lm-msg p { transition: opacity var(--dur-settle) var(--ease-out); }
+.d3975 .lm-msg[data-state=sending] p, .d3975 .lm-msg[data-state=failed] p { opacity: .55; }
+.d3975 .lm-msg[data-state=failed] p { box-shadow: inset 0 0 0 1px var(--danger); }
+.d3975 .lm-st { display: inline-flex; align-items: center; gap: var(--s1); min-height: var(--s5); }
+.d3975 .lm-msg[data-state=failed] .lm-st { color: var(--danger); }
+.d3975 .lm-msg[data-state=sent] .lm-st { color: var(--text-muted); }
+.d3975 .lm-think { display: inline-flex; align-items: center; gap: var(--s2); color: var(--text-muted); }
+@keyframes d3975-in { from { opacity: 0; transform: translateY(var(--s2)); } }
+
+/* the terminal view: the master's .term with plain lines in it */
+.d3975 .lm-term { min-height: 0; }
+.d3975 .lm-term:focus-within { border-color: var(--brand); }
+.d3975 .lm-term .term-bar { justify-content: flex-start; padding-inline: var(--s3); }
+.d3975 .lm-lines { margin: 0; font: inherit; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.d3975 .lm-l[data-k=dim] { color: var(--text-muted); }
+.d3975 .lm-l[data-k=ok] { color: var(--success); }
+.d3975 .lm-l[data-k=warn] { color: var(--needs-you); }
+.d3975 .lm-l[data-k=tool] { color: var(--tok-func); }
+.d3975 .lm-l[data-k=you] { font-weight: 600; }
+.d3975 .lm-prompt { margin: 0; font: inherit; line-height: 1.5; white-space: pre-wrap; }
+.d3975 .lm-prompt::after { content: ""; display: inline-block; width: .6em; height: 1.1em; vertical-align: text-bottom; background: var(--text-muted); animation: d3975-blink 1s steps(1) infinite; }
+.d3975 .lm-cmd { display: flex; align-items: center; gap: var(--s2); }
+.d3975 .lm-cmd label { flex: none; font-weight: 600; }
+.d3975 .lm-cmd input { flex: 1; min-width: 0; padding: var(--s1) 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
+.d3975 .lm-cmd input::placeholder { color: var(--text-faint); }
+@keyframes d3975-blink { 50% { opacity: 0; } }
+
+/* ---------- A · One New menu: the session opens as a panel on the right ---------- */
+.d3975-a .lm-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); align-items: start; }
+.d3975-a .lm-side { display: flex; min-width: 0; padding: var(--s3); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.d3975-a .lm-side .lm-pane { flex: 1; min-width: 0; }
+@media (min-width: 1100px) {
+  /* the panel keeps its place while the page scrolls: the page only leaves its room free */
+  .d3975-a { --lm-side: clamp(calc(var(--s9) * 7), 34vw, calc(var(--s9) * 9)); }
+  .d3975-a[data-pane=open] .page { padding-right: calc(var(--page-gutter) + var(--lm-side) + var(--s5)); }
+  .d3975-a .lm-side { position: fixed; top: calc(var(--topbar-height) + var(--s4)); right: var(--page-gutter); bottom: var(--s4); width: var(--lm-side); }
+  .d3975-a[data-pane=open] .lm-main .wall-bands { grid-template-columns: minmax(0, 1fr); }
+  .d3975-a[data-pane=open] .lm-main .wall-bands .wall-band[data-band][data-band] { grid-column: auto; }
+}
+@media (max-width: 1099px) {
+  .d3975-a .lm-side { position: fixed; inset: 0 0 0 auto; z-index: 60; width: min(calc(var(--s9) * 7.5), 100%); border-width: 0 0 0 1px; border-radius: 0; box-shadow: var(--shadow); }
+}
+
+/* ---------- B · Ask box first: a large box on top, the session unfolds under it ---------- */
+.d3975-b .lm-root { gap: var(--s4); }
+.d3975-b .lm-ask, .d3975-b .lm-under, .d3975-b .lm-openrow { max-width: calc(var(--s9) * 14); }
+.d3975-b .lm-ask { display: grid; gap: var(--s3); scroll-margin-top: calc(var(--topbar-height) + var(--s3)); }
+.d3975 .lm-big { padding: var(--s3) var(--s4); }
+.d3975 .lm-big .composer-field { min-height: var(--s9); }
+.d3975 .lm-big[data-mode=term] :is(.composer-field, [type=submit], .composer-keys) { display: none; }
+.d3975 .lm-needline { display: flex; align-items: center; gap: var(--s2); width: fit-content; max-width: 100%; min-height: var(--s6); padding: 0; border: 0; border-radius: var(--r1); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.d3975 .lm-needline:hover .truncate { text-decoration: underline; }
+.d3975 .lm-needline > :not(.truncate) { flex: none; }
+.d3975 .lm-big .composer-foot { flex-wrap: wrap; }
+.d3975 .lm-box-top { display: flex; align-items: center; gap: var(--s2); }
+.d3975 .lm-cost { white-space: nowrap; }
+.d3975-b .lm-openrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.d3975-b .lm-openrow .chip-btn { cursor: pointer; }
+.d3975-b .lm-under { padding: var(--s3); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.d3975-b .lm-under:empty, .d3975-b .lm-ask [hidden] { display: none; }
+.d3975-b .lm-log { flex: 0 1 auto; max-height: min(52dvh, calc(var(--s9) * 7)); }
+.d3975-b .lm-term { flex: none; height: min(52dvh, calc(var(--s9) * 5.5)); }
+.d3975-b .lm-pane[data-kind=terminal] .lm-close { display: none; }
+
+/* ---------- C · Tabs: every terminal and helper is a tab; the plus opens three big choices ---------- */
+.d3975-c .lm-root { gap: var(--s4); }
+.d3975-c .lm-tabsrow { display: flex; align-items: center; gap: var(--s2); border-bottom: 1px solid var(--border); }
+.d3975-c .lm-strip { flex: 1; min-width: 0; flex-wrap: nowrap; gap: var(--s2); overflow-x: auto; border-bottom: 0; scrollbar-width: none; }
+.d3975-c .lm-tab { display: inline-flex; align-items: stretch; flex: none; }
+.d3975-c .lm-tab:has([aria-selected=true]) { box-shadow: inset 0 -2px var(--brand); }
+.d3975-c .lm-tab [role=tab] { padding-inline: var(--s2); border-bottom-color: transparent; white-space: nowrap; cursor: pointer; }
+.d3975-c .lm-tab .lm-x { justify-content: center; width: var(--s5); padding: 0; color: var(--text-faint); visibility: hidden; cursor: pointer; }
+.d3975-c .lm-tab:hover .lm-x, .d3975-c .lm-tab:has([aria-selected=true]) .lm-x, .d3975-c .lm-tab .lm-x:focus-visible { visibility: visible; }
+.d3975-c .lm-tab .lm-x:hover { color: var(--text); }
+.d3975-c .lm-tab .lm-x-gap { cursor: default; }
+.d3975-c .lm-seg-phone { display: none; }
+.d3975-c .lm-need { color: var(--needs-you); }
+.d3975-c .lm-plus { margin-bottom: var(--s1); }
+.d3975-c .lm-panel .lm-pane { height: max(calc(var(--s9) * 6.5), calc(100dvh - var(--topbar-height) - var(--s9) * 4.5)); }
+.d3975-c .lm-close, .d3975-c .lm-pane[data-kind=terminal] .lm-pane-h { display: none; }
+.d3975-c .lm-views { flex-wrap: nowrap; gap: var(--s4); border-bottom: 0; }
+.d3975-c .lm-views button { cursor: pointer; }
+.d3975 .lm-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
+.d3975 .lm-tile { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.d3975 .lm-tile:hover { border-color: var(--border-strong); }
+.d3975 .lm-tile-go { display: grid; flex: 1; align-content: start; justify-items: start; gap: var(--s1); padding: var(--s3); border: 0; border-radius: var(--radius-card); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.d3975 .lm-tile-go .ic { margin-bottom: var(--s1); color: var(--brand); }
+.d3975 .lm-tile-go .meta { white-space: normal; }
+.d3975 .lm-tile-f { display: grid; justify-items: start; gap: var(--s1); padding: 0 var(--s3) var(--s3); }
+.d3975 .lm-mgr { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1) var(--s2); margin: 0; }
+
+/* index: the three drafts side by side */
+.d3975 .lm-index { display: grid; gap: var(--s5); }
+.d3975 .lm-index h1, .d3975 .lm-index ul { margin: 0; }
+.d3975 .lm-index ul { display: grid; gap: var(--s1); padding-left: var(--s4); color: var(--text-muted); }
+.d3975 .lm-words { max-width: var(--reading-width); margin: 0; padding: var(--s3) var(--s4); border-left: 2px solid var(--border-strong); color: var(--text-muted); }
+.d3975 .lm-pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); }
+.d3975 .lm-pick .card { display: grid; grid-template-rows: auto auto 1fr auto; gap: var(--s2); }
+.d3975 .lm-pick h2 { display: flex; align-items: center; gap: var(--s2); margin: 0; font-size: var(--fs-4); }
+.d3975 .lm-pick p { margin: 0; }
+.d3975 .lm-pick .lm-links { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s2); }
+
+/* phone: every menu comes up from the bottom, 44 px tap targets, nothing scrolls sideways but the tab strip */
+@media (max-width: 720px) {
+  .d3975 .lm-bar { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+  .d3975 .lm-bar > * { flex: none; }
+  .d3975 .lm-bar a, .d3975 .lm-bar button { min-height: var(--s6); }
+  .d3975 .lm-pop { position: fixed; inset: auto 0 0 0; width: auto; min-width: 0; max-height: 82dvh; padding: var(--s3) var(--s3) calc(var(--s4) + env(safe-area-inset-bottom, 0px)); border-width: 1px 0 0; border-radius: var(--radius-card) var(--radius-card) 0 0; animation-name: d3975-up; }
+  .d3975 .lm-scrim { display: block; position: fixed; inset: 0; z-index: 65; background: var(--scrim); }
+  .d3975 .lm-pop .menu-item, .d3975 .chip-btn, .d3975 .lm-retry, .d3975 .segmented .btn, .d3975 .lm-pane-h .btn, .d3975 .lm-cmd input { min-height: var(--touch); }
+  .d3975 .lm-pane-h .btn.icon { min-width: var(--touch); }
+  .d3975 .composer-keys { display: none; }
+  .d3975 .lm-needline { min-height: var(--touch); }
+  .d3975 .lm-pane-t .meta { white-space: normal; }
+  .d3975 .lm-pick, .d3975 .lm-tiles { grid-template-columns: minmax(0, 1fr); }
+  .d3975 .lm-pick .btn { min-height: var(--touch); }
+  .d3975 .wall-bt, .d3975 .wall-tk { min-height: var(--touch); }
+  .d3975 .lm-tile-go { grid-template-columns: auto minmax(0, 1fr); column-gap: var(--s3); min-height: var(--touch); }
+  .d3975 .lm-tile-go .ic { grid-row: span 2; margin: 0; align-self: center; }
+  /* A: the panel is the whole screen, with Back in place of the close button */
+  .d3975-a .lm-side { width: 100%; border: 0; padding: var(--s3) var(--s3) calc(var(--s3) + env(safe-area-inset-bottom, 0px)); }
+  .d3975-a .lm-back-btn { display: inline-flex; }
+  .d3975-a .lm-close { display: none; }
+  /* B: the foot of the box keeps Send on the right; what it runs on and the cost share the row before it */
+  .d3975 .lm-big { padding: var(--s3); }
+  .d3975 .lm-big .lm-cost { order: 3; flex-basis: 100%; }
+  .d3975-b .lm-under { padding: var(--s2); }
+  /* C: a tab is a 44 px target; the close button of the open tab too */
+  .d3975-c .lm-tab [role=tab], .d3975-c .lm-tab .lm-x { min-height: var(--touch); }
+  .d3975-c .lm-tab .lm-x { width: var(--s6); }
+  .d3975-c .lm-plus { min-width: var(--touch); min-height: var(--touch); margin: 0; }
+  .d3975-c .lm-pane-h { flex-wrap: wrap; }
+  .d3975-c .lm-views { display: none; }
+  .d3975-c .lm-seg-phone { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1 1 100%; width: 100%; }
+  .d3975-c .lm-seg-phone .btn { justify-content: center; }
+  .d3975-c .lm-panel .lm-pane { height: max(calc(var(--s9) * 6), calc(100dvh - var(--s9) * 6)); }
+}
