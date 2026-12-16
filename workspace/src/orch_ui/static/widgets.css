@@ -3875,6 +3875,7 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .settings .stack-sm>.btn,.settings .card.pad>.btn{justify-self:start;align-self:flex-start}
 .set-more{color:var(--text-muted);font-size:13px;line-height:18px;text-decoration:underline;text-underline-offset:3px}
 .set-more:hover{color:var(--text)}
+@media (max-width:720px){.set-more{display:inline-flex;align-items:center;min-height:44px}}
 .settings .ui-select:has(>.copies-max){flex:none}
 .settings .ui-select:has(>.copies-max) .ui-select-trigger{white-space:nowrap}
 .set-home{gap:24px}
