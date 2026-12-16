@@ -13,7 +13,7 @@
 const SP_STAGES = [['now', 'Now'], ['next', 'Next'], ['later', 'Later'], ['idea', 'Ideas']];
 const SP_ID = /^s_[a-z0-9]{6,16}$/;
 const SP_FILE_MAX = 20 * 1024 * 1024;
-const spUi = {list:null, listAt:0, listLoading:false, listFailed:false, data:new Map(), at:new Map(), loading:new Set(), failed:new Set(),
+const spUi = {list:null, listAt:0, listLoading:false, listFailed:false, data:new Map(), at:new Map(), loading:new Set(), failed:new Set(), again:new Set(), listAgain:false,
   sig:new Map(), panel:null, doneOpen:false, addFiles:[], addStage:'next', busy:new Set(), drag:null};
 const spArr = v => Array.isArray(v) ? v : [];
 const spStageWord = s => (SP_STAGES.find(x => x[0] === s) || [s, s])[1];
@@ -24,18 +24,21 @@ const spChipWord = s => s === 'idea' ? 'Idea' : spStageWord(s);
 
 // ---- reading
 async function spacesLoad(force = false) {
-  if (snapshot || spUi.listLoading || (!force && (spUi.list || spUi.listFailed))) return;
+  if (snapshot) return;
+  if (spUi.listLoading) { if (force) spUi.listAgain = true; return; }
+  if (!force && (spUi.list || spUi.listFailed)) return;
   spUi.listLoading = true;
   try {
     const res = await fetch('/api/spaces', {cache:'no-store'});
     if (!res.ok) throw new Error(String(res.status));
     spUi.list = await res.json(); spUi.listFailed = false; spUi.listAt = Date.now();
-  } catch (_) { spUi.listFailed = true; }
-  finally { spUi.listLoading = false; }
+  } catch (_) { spUi.listFailed = true; spUi.listAt = Date.now(); }  // a failed read waits as long as a good one
+  finally { spUi.listLoading = false; if (spUi.listAgain) { spUi.listAgain = false; spacesLoad(true); } }
   if (['spaces', 'space'].includes(route().kind)) render();
 }
 async function spaceLoad(sid, force = false) {
-  if (snapshot || !SP_ID.test(sid) || spUi.loading.has(sid)) return;
+  if (snapshot || !SP_ID.test(sid)) return;
+  if (spUi.loading.has(sid)) { if (force) spUi.again.add(sid); return; }
   if (!force && (spUi.data.has(sid) || spUi.failed.has(sid))) return;
   spUi.loading.add(sid);
   try {
@@ -44,8 +47,8 @@ async function spaceLoad(sid, force = false) {
     else if (!res.ok) throw new Error(String(res.status));
     else { spUi.data.set(sid, await res.json()); spUi.failed.delete(sid); }
     spUi.at.set(sid, Date.now());
-  } catch (_) { spUi.failed.add(sid); }
-  finally { spUi.loading.delete(sid); }
+  } catch (_) { spUi.failed.add(sid); spUi.at.set(sid, Date.now()); }  // a failed read waits as long as a good one
+  finally { spUi.loading.delete(sid); if (spUi.again.delete(sid)) spaceLoad(sid, true); }
   if (route().kind === 'space' && route().id === sid) render();
 }
 // The live state moves on (a helper ticked a step, a question came, a ticket was done): read the space again when what
@@ -271,7 +274,7 @@ function spPanel(sid, x) {
     x.kind === 'todo' ? h('button', {type:'button', className:'task-file-x', 'data-sp-act':'unfile', 'data-space':sid, 'data-item':x.id, 'data-name':f.name, 'aria-label':'Remove ' + f.name}, iconEl('x')) : null);
   return h('div', {className:'task-panel', 'data-key':'panel-' + x.id, 'data-sp-panel':x.id},
     h('label', {className:'task-panel-l', for:'sp-note-' + x.id}, 'Notes'),
-    h('textarea', {className:'input task-panel-note', id:'sp-note-' + x.id, rows:'2', maxlength:x.kind === 'todo' ? '2000' : '20000', placeholder:'What whoever does this should know', 'data-sp-note':x.id, 'data-space':sid, 'data-kind':x.kind, 'data-key':'note-' + x.id}, x.note),
+    h('textarea', {className:'input task-panel-note', id:'sp-note-' + x.id, rows:'2', maxlength:'2000', placeholder:'What whoever does this should know', 'data-sp-note':x.id, 'data-space':sid, 'data-kind':x.kind, 'data-key':'note-' + x.id}, x.note),
     h('span', {className:'task-panel-l'}, 'Files and screenshots ', spCount(files.length)),
     h('div', {className:'drop-zone', 'data-sp-drop':x.id, 'data-space':sid, 'data-kind':x.kind, 'aria-busy':busy ? 'true' : null, 'data-key':'drop-' + x.id},
       files.length ? h('div', {className:'task-files'}, files.map(tile)) : null,
@@ -348,10 +351,10 @@ function spFilesTab(d) {
 }
 
 // ---- clicks and typing
-async function spDo(op, args, said, undo) {
+async function spDo(op, args, said, undo, sid = args.space) {
   const r = await act(op, args);
   if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); render(); return null; }
-  if (args.space) spaceLoad(args.space, true);
+  if (sid) spaceLoad(sid, true);
   spUi.list = null;
   if (said) window.orch.toast(said, 'ok', undo || undefined);
   return r;
@@ -373,13 +376,18 @@ async function spAttach(sid, id, kind, files) {
   spUi.busy.add('files:' + id); render();
   const op = kind === 'todo' ? 'space.todo' : 'ticket.attach', args = kind === 'todo' ? {space:sid, item:id, files:list} : {ticket:id, files:list};
   const x = spRowOf(sid, id), what = x ? '“' + (x.title.length > 28 ? x.title.slice(0, 27) + '…' : x.title) + '”' : 'the task';
-  await spDo(op, args, (list.length === 1 ? list[0].name : list.length + ' files') + ' added to ' + what);
+  await spDo(op, args, (list.length === 1 ? list[0].name : list.length + ' files') + ' added to ' + what, undefined, sid);
   spUi.busy.delete('files:' + id); render();
 }
 async function spAddTask(sid) {
   const input = document.querySelector('[data-sp-add-in="' + sid + '"]'), to = document.querySelector('[data-sp-add-to="' + sid + '"]');
   const text = String(input?.value || '').trim();
   if (!text) { input?.focus(); return; }
+  if (spUi.adding) return;
+  spUi.adding = true;
+  try { await spAddOne(sid, input, to, text); } finally { spUi.adding = false; }
+}
+async function spAddOne(sid, input, to, text) {
   const stage = to?.value || 'next', files = spUi.addFiles.map(f => f.file);
   const list = files.length ? await spReadFiles(files) : [];
   if (!list) return;
@@ -477,9 +485,9 @@ document.addEventListener('focusout', e => {
   const t = e.target;
   if (t?.matches?.('[data-sp-note]')) {
     const sid = t.dataset.space, id = t.dataset.spNote, x = spRowOf(sid, id);
-    if (!x || t.value === x.note) return;
+    if (!x || t.value.trim() === String(x.note || '').trim()) return;
     if (t.dataset.kind === 'todo') spDo('space.todo', {space:sid, item:id, note:t.value.trim()}, 'Note saved');
-    else spDo('ticket.edit', {ticket:id, note:t.value}, 'Note saved on ' + (x.key || 'the ticket'));
+    else spDo('ticket.edit', {ticket:id, note:t.value}, 'Note saved on ' + (x.key || 'the ticket'), undefined, sid);
   } else if (t?.matches?.('[data-sp-notes]')) {
     const sid = t.dataset.spNotes, sp = spUi.data.get(sid);
     if (!sp || t.value.trim() === (sp.notes || '').trim()) return;

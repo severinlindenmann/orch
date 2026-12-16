@@ -172,3 +172,10 @@ def test_a_name_outside_the_space_is_not_found(file_server):
     base, sid = file_server
     for name in ("..%2F..%2F.orch%2Fconfig.toml", "nothere.png"):
         assert _get(base, f"/api/space/{sid}/file/{name}")[0] == 404
+
+
+def test_text_that_starts_with_a_dash_is_never_a_flag():
+    argv = actions.build_argv("space.new", {"name": "--ends=2020-01-01"})
+    assert argv[-2:] == ["--", "--ends=2020-01-01"]
+    argv = actions.build_argv("space.todo", {"space": "s_abc123", "text": "- buy bus tickets"})
+    assert argv[-3:] == ["s_abc123", "--", "- buy bus tickets"]
