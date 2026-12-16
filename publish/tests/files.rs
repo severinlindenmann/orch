@@ -26,6 +26,9 @@ async fn files_upload_list_blob_delete() {
     assert_eq!(b.headers["content-type"], "application/octet-stream");
     assert_eq!(b.headers["content-length"], blob.len().to_string().as_str());
     assert_eq!(b.headers["x-content-type-options"], "nosniff");
+    // ORCH-4143: the relay web app's page frame may read the ciphertext (no cookies, nothing else opened)
+    assert_eq!(b.headers["access-control-allow-origin"], "*");
+    assert!(b.headers.get("access-control-allow-credentials").is_none());
     assert_eq!(
         b.headers["x-orch-expires-at"],
         j["expires_at"].as_str().unwrap()

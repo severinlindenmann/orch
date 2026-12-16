@@ -4,7 +4,7 @@
 
   function go(kind, id) {
     if (V.sending) return;
-    if (kind !== V.kind || id !== V.id) { V.staged = []; V.sendId = null; stopRec(true); }
+    if (kind !== V.kind || id !== V.id) { V.staged = []; V.sendId = null; V.mentions = []; stopRec(true); }
     V.kind = kind; V.id = id || null; V.gen += 1;
     if (kind === 'ticket') { D.thread = []; render(); loadThread().then(render).catch((x) => { if (x instanceof Cut) cut(); }); return; }
     if (kind === 'settings') loadSettings();
@@ -13,7 +13,7 @@
   }
   // the tab stays across a reload of this tab (sessionStorage ends with the tab)
   const TABKEY = 'orch.app.tab';
-  try { const k = sessionStorage.getItem(TABKEY); if (['chats', 'tickets', 'needs'].includes(k)) { V.tab = k; V.lastList = k; } } catch (_) { /* private window */ }
+  try { const k = sessionStorage.getItem(TABKEY); if (['chats', 'tickets', 'needs', 'start'].includes(k)) { V.tab = k; V.lastList = k; } } catch (_) { /* private window */ }
   function setTab(tab) {
     V.tab = tab;
     try { if (tab !== 'settings') sessionStorage.setItem(TABKEY, tab); } catch (_) { /* private window */ }
@@ -124,6 +124,7 @@
     const el = e.target.closest('button,a,[data-pick]');
     if (!el) return;
     const d = el.dataset;
+    if (moreClick(e, el, d)) return; // step 4's parts (more.js)
     if (d.signin !== undefined) return signIn();
     if (d.connRetry !== undefined) { F.tries = 0; return feedLive(); }
     if (d.tab) return setTab(d.tab);
@@ -241,11 +242,16 @@
     const text = f.elements.text.value.trim();
     if ((!text && !V.staged.length) || V.sending) return;
     // Everything is read once here: switching the conversation or picking another file while it sends changes nothing.
-    const t = V.kind === 'ticket' ? tById(V.id) : null, to = t ? t.ws : V.id, staged = V.staged.slice(), convo = V.kind + ':' + V.id;
+    const g = f.dataset.group ? groupByKey(f.dataset.group) : null;
+    const t = V.kind === 'ticket' ? tById(V.id) : null, to = g ? g.host : t ? t.ws : V.id, staged = V.staged.slice(), convo = V.kind + ':' + V.id;
+    // a group answer goes to the host's ticket and names its newest text; a ticket text carries the @ members
+    const where = g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket, ...teamField(text) } : {};
+    if (g && !where.reply_to) return;
     V.sending = true; f.querySelector('[type=submit]').disabled = true;
     f.elements.text.readOnly = true; // the text sent and a retry of it stay the same; nothing typed meanwhile is lost
     try {
-      const how = await sendText(to, { ...(text ? { text } : {}), ...(t ? { ticket: t.ticket } : {}) }, staged);
+      const how = await sendText(to, { ...(text ? { text } : {}), ...where }, staged);
+      V.mentions = [];
       if (how === 'queued') { toast(QUEUED_WORDS); render(); }
       V.staged = V.staged.filter((x) => !staged.includes(x));
       const box = V.kind + ':' + V.id === convo ? $('[data-composer] [name=text]') : null; if (box) { box.value = ''; box.readOnly = false; }
