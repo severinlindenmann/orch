@@ -2035,7 +2035,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
 
     def _activity_viewer(self) -> tuple[bool, str | None]:
         """(the owner reads, the sign-in person id or None) for /api/activity: the sign-in link's session and its
-        frames are the owner; a password or relay session is the owner only when the sign-in record says so
+        frames are the owner; any other sign-in is the owner only when the sign-in record says so
         (tokenlogin.is_owner, never from the request)."""
         frame = getattr(self, "_frame", None)
         tok = (
