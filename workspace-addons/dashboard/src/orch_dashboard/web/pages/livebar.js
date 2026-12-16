@@ -335,6 +335,9 @@ if (typeof module === 'object' && module.exports) {
       const K = Object.fromEntries(LIVEBAR_NEW.map(n => [n.kind, n]));
       const man = liveBarNewOpen(state.sessions, 'manager'), ended = man ? null : liveBarNewEnded(state.sessions, 'manager');
       const r = runsOnNow();
+      // a permission mode picked in the Runs on view stays in sight on the chip, so no start runs in a mode not shown
+      const pm = bar.perm ? permRow('manager')?.choices?.find(c => c.mode === bar.perm) : null;
+      const chipWord = liveBarRunsWord(r) + (pm ? ' · ' + pm.label : '');
       return h('div', attrs,
         where === 'wall' ? null : signInLine('lbar-sign-in'),  // the wall says it under its New button
         menuGroup('Helpers', 'Uses paid helper time', 'lbar-g-helpers'),
@@ -350,8 +353,8 @@ if (typeof module === 'object' && module.exports) {
           : start(K.manager, {open:!!man, right:man ? 'Open · go to it' : ''}),
         failLine('manager'),
         r ? h('div', {className:'live-new-foot', 'data-key':'lbar-runs-on'}, h('span', {className:'meta'}, 'Helpers run on'),
-          h('button', {type:'button', className:'chip-btn', 'data-lbar-view':'runs', 'data-key':'lbar-runs-chip', 'aria-label':'Helpers run on ' + liveBarRunsWord(r) + '. Change',
-            disabled:!!bar.busy}, h('span', {}, liveBarRunsWord(r)), iconEl('chevron-down'))) : null,
+          h('button', {type:'button', className:'chip-btn', 'data-lbar-view':'runs', 'data-key':'lbar-runs-chip', 'aria-label':'Helpers run on ' + chipWord + '. Change',
+            disabled:!!bar.busy}, h('span', {}, chipWord), iconEl('chevron-down'))) : null,
         placesLine());
     }
     function newButton(fold) {
@@ -395,7 +398,8 @@ if (typeof module === 'object' && module.exports) {
       // ORCH-3972: a chat with a helper or a terminal opens another one next to the open ones; the Manager is one
       const another = liveBarNewAnother(state.sessions, kind);
       const open = another ? null : liveBarNewOpen(state.sessions, kind), pr = permRow(kind);
-      const before = new Set([...liveBarOpenOf(state.sessions, kind), ...(window.LiveSessions?.list || []).filter(x => x && x.kind === kind)].map(x => x.id));
+      // only for another one: the open ones before it (a first start or a start again keeps its id, ORCH-3976)
+      const before = new Set(another ? [...liveBarOpenOf(state.sessions, kind), ...(window.LiveSessions?.list || []).filter(x => x && x.kind === kind)].map(x => x.id) : []);
       if (!open && liveNeedsHelper(kind) && liveSignedOut()) return;  // ORCH-3732: off while the tool is not signed in
       const pick = pr && bar.perm && pr.cur === bar.perm ? bar.perm : '';  // a mode this kind can take, else its own
       if (open && !(pick && pr.running && pick !== pr.running)) { bar.menu = false; paint(true); openSession(a, open.id); return; }
@@ -414,7 +418,7 @@ if (typeof module === 'object' && module.exports) {
       const r = await act('session.new', args);
       if (r.ok) { bar.perm = ''; bar.pick = {tool:'', model:''}; }
       wallPaint();
-      const found = () => liveBarNewFound(state.sessions, window.LiveSessions?.list, kind, before);
+      const found = () => another ? liveBarNewFound(state.sessions, window.LiveSessions?.list, kind, before) : liveBarNewMade(state.sessions, window.LiveSessions?.list, kind);
       let made = r.ok ? found() : null;
       if (r.ok && !made) {
         // #1531: orch started it but the answer's state does not list it yet: read the sessions once more, never

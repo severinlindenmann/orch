@@ -103,11 +103,11 @@ if (typeof module === 'object' && module.exports) {
   window.liveBindButton = liveBindButton;
   function liveBindButton(id, label) {
     const s = liveEndSession(id);
-    if (!liveBindable(s)) return null;
+    if (!liveBindable(s)) { if (liveEnd.bind === id) { liveEnd.bind = ''; liveEnd.pick = ''; } return null; }  // it ended: its menu is gone
     const bound = s.bound && typeof s.bound.id === 'string' ? s.bound : null, open = liveEnd.bind === id, busy = liveEnd.busy === id;
     return h('span', {className:'live-end live-bind-wrap', 'data-key':'live-bind-wrap'},
       h('button', {type:'button', className:'btn sm ghost live-pbtn', 'data-live-bind':'menu', 'data-id':id, 'data-key':'live-bind',
-        'aria-expanded':String(open), 'aria-haspopup':'true', 'aria-label':bound ? label + ' is linked to ' + (bound.key || bound.title) + '. Change' : 'Link ' + label + ' to a ticket',
+        'aria-expanded':String(open), 'aria-haspopup':'dialog', 'aria-label':bound ? label + ' is linked to ' + (bound.key || bound.title) + '. Change' : 'Link ' + label + ' to a ticket',
         title:bound ? 'Linked to ' + [bound.key, bound.title].filter(Boolean).join(' ') : 'Link to a ticket'},
       ic(bound ? 'ticket' : 'link'), h('span', {className:'live-word'}, bound ? bound.key || 'Linked' : 'Link to a ticket')),
       open ? h('div', {className:'live-pop live-end-menu', role:'group', 'aria-label':'Link to a ticket', 'data-key':'live-bind-menu'},
@@ -137,6 +137,7 @@ if (typeof module === 'object' && module.exports) {
     const id = b.dataset.id, what = b.dataset.liveBind;
     if (what === 'menu') {
       liveEnd.bind = liveEnd.bind === id ? '' : id; liveEnd.pick = '';
+      if (liveEnd.bind) { liveEnd.open = ''; liveEnd.ask = false; }  // one menu at a time
       liveEndRepaint(liveEnd.bind ? '[data-key="live-bind-pick"]' : '[data-key="live-bind"]');
       return;
     }
@@ -243,6 +244,7 @@ if (typeof module === 'object' && module.exports) {
       const where = b.dataset.where || 'pane:' + id;
       const again = liveEnd.open === where && (what === 'menu' ? !liveEnd.ask : liveEnd.ask || where.startsWith('pane:'));
       liveEnd.open = again ? '' : where; liveEnd.ask = !again && what === 'ask';
+      if (liveEnd.open) { liveEnd.bind = ''; liveEnd.pick = ''; }  // one menu at a time (ORCH-3972)
       liveEndRepaint(liveEnd.open ? (liveEnd.ask || where.startsWith('pane:') ? '[data-key="live-end-yes"]' : '[data-key="live-end-menu"] button:not([disabled])') : null);
       return;
     }
