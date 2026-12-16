@@ -2018,9 +2018,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         frames are the owner; a password or relay session is the owner only when the sign-in record says so
         (tokenlogin.is_owner, never from the request)."""
         frame = getattr(self, "_frame", None)
-        tok = getattr(self, "_frame_tok", None) if frame is not None else tokenlogin.current(self, need_page=True)
+        tok = (
+            getattr(self, "_frame_tok", None)
+            if frame is not None
+            else tokenlogin.current(self, need_page=True)
+        )
         if frame is not None and not getattr(self, "_frame_owner", None):
-            return True, None
+            return True, None  # a frame pass of the sign-in link's own session (as _vouch_person)
         if frame is None and self._launch_session():
             return True, None
         person = tok.get("person") if isinstance(tok, dict) and tok.get("door") == "password" else None
@@ -2058,6 +2062,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         def gone() -> bool:  # the page closed, or its sign-in ended
             return _client_gone(getattr(self, "connection", None)) or not (self._frame or self._signed_in())
 
+        sock = getattr(self, "connection", None)
+        if (
+            sock is not None
+        ):  # a page that stops reading: a write gives up, the stream ends, its place is free
+            sock.settimeout(30)
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")

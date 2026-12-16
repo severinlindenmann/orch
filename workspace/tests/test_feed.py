@@ -441,3 +441,38 @@ def test_the_dashboard_read_is_the_command_answer(ws):
         reads.answer(root, ["activity", "--follow", "--json"])
     with pytest.raises(Refused):
         reads.answer(root, ["activity", "--since", "nonsense", "--json"])
+
+
+# ---- found by the outside review ------------------------------------------------------------------------
+
+
+def test_seven_days_asked_a_moment_ago_still_reads(ws):
+    since = feed.parse_time("7d", NOW - timedelta(seconds=2))
+    assert feed.read(ws[0], since, now=NOW)["since"] == "2026-12-09T10:00:00Z"
+
+
+def test_every_time_has_one_form():
+    t = _ticket([{"at": "2026-12-16T10:41:00.500+02:00", "by": "agent:claude", "text": "Created"}])
+    e = feed._history_event(t, t["history"][0], 0, feed._Names(Path("/nonexistent")))
+    assert e["at"] == "2026-12-16T08:41:00Z"
+
+
+def test_a_parent_that_is_no_ticket_key_is_not_named():
+    for raw in ("ws_jp0vr5xh06", "c3", "t_q7pi62"):
+        t = _ticket([{"at": at(1), "by": "agent:claude", "text": f"Created under {raw}"}])
+        e = feed._history_event(t, t["history"][0], 0, feed._Names(Path("/nonexistent")))
+        assert e["text"] == "Claude made it as a sub-ticket of another ticket"
+
+
+def test_two_wrong_codes_in_one_second_are_two_lines(ws, monkeypatch):
+    from orch import signin
+
+    when = int((datetime.now(UTC) - timedelta(minutes=1)).timestamp())
+    same = {"at": when, "what": "wrong_code", "person": "p_max002"}
+    monkeypatch.setattr(signin, "log", lambda r, limit=50: [dict(same), dict(same)])
+    lines = [
+        e
+        for e in feed.read(ws[0], datetime.now(UTC) - timedelta(minutes=5))["events"]
+        if e["kind"] == "signin"
+    ]
+    assert len(lines) == 2 and len({e["id"] for e in lines}) == 2

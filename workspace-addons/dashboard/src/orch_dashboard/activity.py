@@ -152,7 +152,9 @@ def stream(
         if clock() - last_ping >= PING_SECONDS:
             write(b": ping\n\n")
             last_ping = clock()
-        asked = _iso(started - OVERLAP)
+        back = started - OVERLAP
+        # to 10 s: pages that follow at the same time ask the same, and share one read
+        asked = _iso(back.replace(second=back.second - back.second % 10, microsecond=0))
         floor = _iso(started - 2 * OVERLAP)
         for k in [k for k, at in sent.items() if at < floor]:
             sent.pop(k)

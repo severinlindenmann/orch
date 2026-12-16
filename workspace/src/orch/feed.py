@@ -96,6 +96,7 @@ _ORCH_NAMES = {
 }
 _ID_LIKE = re.compile(r"\b(?:t|ws|m|h|r|q|p|pr|ph|rp)_[A-Za-z0-9]{4,}\b|\bc\d{1,4}\b")
 _URL = re.compile(r"https?://\S+")
+_KEY = re.compile(r"[A-Z][A-Z0-9]{0,9}-\d{1,6}")  # a ticket key people use (WEB-12)
 _PR_URL = re.compile(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/(\d+)")
 _SIGNIN_WORDS = {
     "signed_in": "{who} signed in",
@@ -333,9 +334,10 @@ def _ticket_ref(t: dict) -> dict:
 
 
 def _event(eid, at, ticket, who, kind, text, data=None, needs_you=False) -> dict:
+    when = _when(at)
     return {
         "id": eid,
-        "at": at,
+        "at": _iso(when) if when else str(at),  # one form for every source: times compare as text
         "ticket": ticket,
         "who": who,
         "kind": kind,
@@ -482,7 +484,7 @@ def _history_event(t: dict, line: dict, n: int, names: _Names) -> dict | None:
     if text == "Created":
         return _event(eid, at, ref, who, "ticket", f"{say} made the ticket", {"how": "made"})
     if m := re.fullmatch(r"Created under (\S+).*", text, re.DOTALL):
-        parent = m.group(1) if not m.group(1).startswith("t_") else "another ticket"
+        parent = m.group(1) if _KEY.fullmatch(m.group(1)) else "another ticket"
         return _event(
             eid, at, ref, who, "ticket", f"{say} made it as a sub-ticket of {parent}", {"how": "made"}
         )
@@ -599,7 +601,7 @@ def _phone_events(root: Path, since: datetime, tickets_by_id) -> list[dict]:
     out = []
     with contextlib.suppress(Exception):
         for e in relay_view._sent(root):
-            if e.get("to") != "phones":
+            if e.get("to") != "phones" or not isinstance(e.get("id"), str):
                 continue
             at = _when(e.get("at"))
             if at is None or at < since:
@@ -625,12 +627,20 @@ def _phone_events(root: Path, since: datetime, tickets_by_id) -> list[dict]:
     return out
 
 
+def _signin_id(seen: dict[str, int], at: datetime, e: dict, pid) -> str:
+    """s:<time>:<what>:<person>, and :2, :3 ... for the same line again in the same second (wrong codes)."""
+    base = f"s:{int(at.timestamp())}:{e.get('what')}:{pid or '-'}"
+    seen[base] = seen.get(base, 0) + 1
+    return base if seen[base] == 1 else f"{base}:{seen[base]}"
+
+
 def _signin_events(root: Path, since: datetime, names: _Names) -> list[dict]:
     out = []
     with contextlib.suppress(Exception):
         from orch import signin
 
         log = signin.log(root, limit=200)
+        seen: dict[str, int] = {}
         for e in reversed(log):  # oldest first
             words = _SIGNIN_WORDS.get(str(e.get("what")))
             at = _when(e.get("at"))
@@ -648,7 +658,7 @@ def _signin_events(root: Path, since: datetime, names: _Names) -> list[dict]:
             )
             out.append(
                 _event(
-                    f"s:{int(at.timestamp())}:{e.get('what')}:{pid or '-'}",
+                    _signin_id(seen, at, e, pid),
                     _iso(at),
                     None,
                     {"kind": kind, "name": name if kind == "person" else "orch"},
@@ -690,8 +700,9 @@ def read(
     now = now or datetime.now(UTC)
     if since > now:
         since = now
-    if now - since > MAX_WINDOW:
+    if now - since > MAX_WINDOW + timedelta(minutes=1):
         raise FeedError("Ask for at most the last 7 days.")
+    since = max(since, now - MAX_WINDOW)  # "7d" asked a moment ago is still 7 days
     names = _Names(root)
     loaded = _changed_tickets(root, since)
     cache: dict[str, dict | None] = dict(loaded)
