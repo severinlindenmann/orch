@@ -53,7 +53,11 @@ def add_parsers(sub, common) -> None:
     q.add_argument("--item", metavar="TODO", help="change this to-do (d1, d2, ...) instead of adding one")
     q.add_argument("--note", help='a note for whoever does it ("" takes it away)')
     q.add_argument(
-        "--remove-file", action="append", default=[], metavar="NAME", help="take this file off the to-do (with --item)"
+        "--remove-file",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="take this file off the to-do (with --item)",
     )
     q = ps.add_parser("done", parents=[common], help="tick a to-do off")
     q.add_argument("space", help="its name or id")

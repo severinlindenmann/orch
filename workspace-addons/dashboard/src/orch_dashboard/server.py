@@ -2589,7 +2589,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if raw is None:
             return self._send(404, b"not found", "text/plain")
         ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-        mime = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}.get(ext)
+        mime = {
+            "png": "image/png",
+            "jpg": "image/jpeg",
+            "jpeg": "image/jpeg",
+            "gif": "image/gif",
+            "webp": "image/webp",
+        }.get(ext)
         magic = {
             "image/png": raw[:8] == b"\x89PNG\r\n\x1a\n",
             "image/jpeg": raw[:3] == b"\xff\xd8\xff",

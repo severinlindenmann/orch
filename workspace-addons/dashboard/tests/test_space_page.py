@@ -10,8 +10,8 @@ import urllib.request
 from pathlib import Path
 
 import pytest
-
 from orch import spaces
+
 from orch_dashboard import actions, data
 
 BY = "human:Severin"
@@ -30,21 +30,27 @@ def space(tmp_path):
 
 
 def test_new_space_sends_name_goal_and_end():
-    argv = actions.build_argv("space.new", {"name": "Fernscout Mini", "goal": "Live by March", "ends": "2027-03-31"})
+    argv = actions.build_argv(
+        "space.new", {"name": "Fernscout Mini", "goal": "Live by March", "ends": "2027-03-31"}
+    )
     assert argv[:2] == ["space", "new"]
     assert "--goal=Live by March" in argv and "--ends=2027-03-31" in argv
     assert argv[-1] == "Fernscout Mini"
 
 
 def test_add_line_sends_stage_then_space_and_text_last():
-    argv = actions.build_argv("space.todo", {"space": "s_abc123", "text": "Ask the shop for its logo", "stage": "now"})
+    argv = actions.build_argv(
+        "space.todo", {"space": "s_abc123", "text": "Ask the shop for its logo", "stage": "now"}
+    )
     assert argv[:2] == ["space", "todo"]
     assert argv[-2:] == ["s_abc123", "Ask the shop for its logo"]
     assert argv.index("--stage=now") < argv.index("s_abc123")
 
 
 def test_a_to_do_note_and_a_file_taken_off():
-    argv = actions.build_argv("space.todo", {"space": "s_abc123", "item": "d1", "note": "", "remove": ["wall.png"]})
+    argv = actions.build_argv(
+        "space.todo", {"space": "s_abc123", "item": "d1", "note": "", "remove": ["wall.png"]}
+    )
     assert "--item=d1" in argv and "--note=" in argv and "--remove-file=wall.png" in argv
 
 
@@ -54,7 +60,9 @@ def test_a_ticket_row_is_never_changed_as_a_to_do():
 
 
 def test_drag_sends_the_stage_and_the_row_it_lands_before():
-    argv = actions.build_argv("space.move", {"space": "s_abc123", "item": "d2", "stage": "later", "before": "t_abcdef"})
+    argv = actions.build_argv(
+        "space.move", {"space": "s_abc123", "item": "d2", "stage": "later", "before": "t_abcdef"}
+    )
     assert "--stage=later" in argv and "--before=t_abcdef" in argv
 
 
@@ -86,7 +94,11 @@ def test_space_clicks_need_the_page_session(tmp_path):
 def test_pasted_files_go_to_orch_as_files_and_the_copy_is_removed(tmp_path, act_orch):
     files = [{"name": "wall.png", "data": base64.b64encode(PNG).decode()}]
     status, _text, _ = actions.run_op(
-        tmp_path, str(act_orch), "space.todo", {"space": "s_abc123", "text": "Solar panel", "stage": "now", "files": files}, session=True
+        tmp_path,
+        str(act_orch),
+        "space.todo",
+        {"space": "s_abc123", "text": "Solar panel", "stage": "now", "files": files},
+        session=True,
     )
     assert status == 200
     call = json.loads((act_orch.parent / "calls.jsonl").read_text().splitlines()[-1])
@@ -103,7 +115,15 @@ def test_the_space_page_has_its_rows_and_every_file(space):
     root, sid = space
     pic = root / "wall.png"
     pic.write_bytes(PNG)
-    spaces.todo(root, sid, BY, text="Solar panel or power outlet", stage="now", files=[str(pic)], note="No outlet outside.")
+    spaces.todo(
+        root,
+        sid,
+        BY,
+        text="Solar panel or power outlet",
+        stage="now",
+        files=[str(pic)],
+        note="No outlet outside.",
+    )
     view = data.load_space(root, sid)
     todo = next(r for r in view["rows"] if r.get("id") == "d1")
     assert todo["note"] == "No outlet outside." and todo["stage"] == "now"

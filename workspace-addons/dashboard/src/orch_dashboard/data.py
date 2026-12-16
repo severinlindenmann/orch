@@ -1095,7 +1095,10 @@ def load_spaces_page(root: Path) -> dict | None:
         todos = sp.get("todos") or []
         out.append(
             {
-                **{k: sp.get(k) for k in ("id", "name", "icon", "goal", "ends", "created_at", "updated_at", "finished_at")},
+                **{
+                    k: sp.get(k)
+                    for k in ("id", "name", "icon", "goal", "ends", "created_at", "updated_at", "finished_at")
+                },
                 "tickets": [t["id"] for t in mine],
                 "counts": {
                     "tickets": len(members),
@@ -1139,7 +1142,9 @@ def load_space(root: Path, sid: str) -> dict | None:
                 {
                     "name": name,
                     "size": st.st_size if st else 0,
-                    "mtime": datetime.fromtimestamp(st.st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if st else "",
+                    "mtime": datetime.fromtimestamp(st.st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    if st
+                    else "",
                     "here": st is not None,
                     "todo": d["id"],
                 }
@@ -1151,7 +1156,9 @@ def load_space(root: Path, sid: str) -> dict | None:
         except OSError:
             arts = []
         for a in arts[:200]:
-            files.append({"name": a["name"], "size": a["size"], "mtime": a["mtime"], "here": True, "ticket": t["id"]})
+            files.append(
+                {"name": a["name"], "size": a["size"], "mtime": a["mtime"], "here": True, "ticket": t["id"]}
+            )
         tickets_out.append(
             {
                 "id": t["id"],
@@ -1160,7 +1167,9 @@ def load_space(root: Path, sid: str) -> dict | None:
                 "status": t.get("status"),
                 "parent": t.get("parent"),
                 "note": t.get("note") or "",
-                "done_at": t.get("done_at") or t.get("updated_at") if t.get("status") in core.CLOSED else None,
+                "done_at": t.get("done_at") or t.get("updated_at")
+                if t.get("status") in core.CLOSED
+                else None,
                 "files": len(arts),
             }
         )
