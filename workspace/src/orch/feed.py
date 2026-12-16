@@ -20,6 +20,7 @@ its words: a plain question with an option called "Merge" is not costly, a merge
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import re
 import time
@@ -52,45 +53,50 @@ PING_SECONDS = 15.0
 TEXT_MAX = 160
 
 # Tools of a step that write the files they name (the record has no read/write flag: activity.md "Files").
-# Claude Code's file tools and the Codex mapping (collect_execjson names a file_change "Edit").
+# The helper tools' file tools, and the file_change mapping of collect_execjson (named "Edit").
 _WRITE_TOOLS = frozenset(
     {"write", "edit", "multiedit", "notebookedit", "apply_patch", "str_replace_based_edit_tool"}
 )
 _READ_TOOLS = frozenset({"read", "notebookread", "view"})
 _SEARCH_TOOLS = frozenset({"grep", "glob", "ls", "toolsearch", "search"})
-_SHELL_TOOLS = frozenset({"bash", "shell", "exec", "exec_command", "local_shell", "powershell", "monitor"})
+_SHELL_TOOLS = frozenset({"bash", "shell", "exec", "exec_command", "local_shell", "powershell"})
 _WEB_TOOLS = frozenset({"webfetch", "websearch", "web_search"})
 _HELPER_TOOLS = frozenset({"task", "agent"})
 _PLAN_TOOLS = frozenset({"todowrite", "update_plan", "exitplanmode", "enterplanmode"})
 _RECORD_KINDS = ("step", "helper.start", "helper.end")  # the rest is in the history already, or private
 
 # The helper tools orch runs (agents/base.json adapters); any other `agent:<name>` is orch or a part of it.
-_HELPER_NAMES = {
-    "claude": "Claude",
-    "codex": "Codex",
-    "copilot": "Copilot",
-    "gemini": "Gemini",
-    "cursor": "Cursor",
-}
+
+
+@functools.cache
+def _helper_names() -> dict[str, str]:
+    """{adapter name: its label} of the built-in helper tools (agents/base.json); core names no tool."""
+    try:
+        from orch import adapters
+
+        reg = adapters._registry()
+    except Exception:  # noqa: BLE001 - no adapter list: every helper is "A helper"
+        return {}
+    out = {}
+    for name, doc in reg.items():
+        label = str((doc or {}).get("label") or "")
+        if label and "{" not in label:
+            out[name.lower()] = label
+    return out
+
+
 _ORCH_NAMES = {
     "orch": "orch",
     "system": "orch",
-    "pull-requests": "Pull requests",
     "merge-queue": "Merge queue",
     "merge-when-green": "Merge queue",
     "reviewer": "The Reviewer",
     "security-reviewer": "The security review",
     "release-keeper": "Release keeper",
-    "automation": "Automation",
     "dispatcher": "orch",
-    "factory": "Factory",
     "helper-watcher": "orch",
-    "monitor": "Monitor",
     "relay": "Relay",
-    "sync": "Sync",
     "doctor": "orch",
-    "usage": "Usage",
-    "services": "Services",
     "manager": "The manager",
     "dev-expert": "Development expert",
 }
@@ -250,8 +256,8 @@ class _Names:
                 else "Another workspace",
             }
         head = re.split(r"[\s(]", name, maxsplit=1)[0].lower()
-        if head in _HELPER_NAMES:
-            return {"kind": "helper", "name": _HELPER_NAMES[head]}
+        if head in _helper_names():
+            return {"kind": "helper", "name": _helper_names()[head]}
         if head in _ORCH_NAMES:
             return {"kind": "orch", "name": _ORCH_NAMES[head]}
         if head in ("unknown", "x", ""):
@@ -407,7 +413,7 @@ def _record_events(root: Path, since: datetime, tickets_by_id: Callable[[str], d
         seen.add(key)
         t = tickets_by_id(e.get("ticket")) if e.get("ticket") else None
         ref = _ticket_ref(t) if t else None
-        helper = _HELPER_NAMES.get(str(e.get("harness") or "").lower(), "A helper")
+        helper = _helper_names().get(str(e.get("harness") or "").lower(), "A helper")
         if e.get("agent") not in (None, "main"):
             helper = f"{helper}'s helper"
         who = {"kind": "helper", "name": helper}
@@ -568,7 +574,7 @@ def _history_event(t: dict, line: dict, n: int, names: _Names) -> dict | None:
                 {"name": name, "how": "added"},
             )
         return None
-    if m := re.fullmatch(r"(Claude|Codex|Copilot|Gemini|Cursor) started", text):
+    if (m := re.fullmatch(r"(\w+) started", text)) and m.group(1) in _helper_names().values():
         return _event(
             eid,
             at,
