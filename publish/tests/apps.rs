@@ -1340,11 +1340,41 @@ async fn apps_refuse_cookie_writes_from_the_frame_address() {
     )
     .await;
     assert_eq!(r.status, 403);
-    // reading from the frame, or a write without cookies, is unchanged
+    // a page in the frame that hides its origin (no-referrer: Origin null) is still same-site
+    let r = call(
+        &t.public,
+        "POST",
+        "/a/echo/x",
+        &[
+            ("origin", "null"),
+            ("cookie", "session=1"),
+            ("sec-fetch-site", "same-site"),
+        ],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 403);
+    // reading from the frame, a write without cookies, the app's own sandboxed page (opaque origin,
+    // cross-site) and the public address itself are unchanged
     for (m, hdrs) in [
         ("GET", vec![("origin", frame), ("cookie", "session=1")]),
         ("POST", vec![("origin", frame)]),
-        ("POST", vec![("origin", "null"), ("cookie", "session=1")]),
+        (
+            "POST",
+            vec![
+                ("origin", "null"),
+                ("cookie", "session=1"),
+                ("sec-fetch-site", "cross-site"),
+            ],
+        ),
+        (
+            "POST",
+            vec![
+                ("origin", "https://publish.test"),
+                ("cookie", "session=1"),
+                ("sec-fetch-site", "same-origin"),
+            ],
+        ),
     ] {
         let r = call(&t.public, m, "/a/echo/x", &hdrs, vec![]).await;
         assert_ne!(r.status, 403, "{m} {hdrs:?}");

@@ -1725,9 +1725,11 @@ fn same_origin_write(req: &Request, origin: &str) -> bool {
         .is_none_or(|v| v.as_bytes() == b"same-origin" || v.as_bytes() == b"none")
 }
 
-/// A write (anything but GET/HEAD/OPTIONS) with cookies from the preview frame's own address (ORCH-4214).
+/// A write (anything but GET/HEAD/OPTIONS) with cookies that may come from the preview frame (ORCH-4214).
 /// The frame runs shared HTML; on a sibling name of the public address it is the same site, so the browser
 /// would send an app's SameSite=Lax cookies (orch's or the app's own) along. Such a write never reaches an app.
+/// A page can hide its origin (`Origin: null` with no-referrer), so a same-site write counts too: an app's own
+/// sandboxed page is an opaque origin (cross-site), and the public address itself is same-origin.
 fn from_frame_with_cookie(st: &State, req: &Request) -> bool {
     use axum::http::Method;
     let Some(frame) = st.cfg.frame_url.as_deref() else {
@@ -1738,8 +1740,11 @@ fn from_frame_with_cookie(st: &State, req: &Request) -> bool {
     }
     let h = req.headers();
     h.contains_key(header::COOKIE)
-        && h.get(header::ORIGIN)
+        && (h
+            .get(header::ORIGIN)
             .is_some_and(|o| o.as_bytes().eq_ignore_ascii_case(frame.as_bytes()))
+            || h.get("sec-fetch-site")
+                .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"same-site")))
 }
 
 /// `%XX` decoded; None for a broken escape or bytes that are not UTF-8.

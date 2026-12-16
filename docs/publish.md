@@ -264,7 +264,7 @@ less separate than a domain of its own: the frame shares the browser process wit
 that domain carry the domain's same-site cookies, and a page in it can set cookies for the whole domain. It still
 cannot read the file page, its key, its cookies or its storage (another origin). Writes to apps from the frame are
 refused (ORCH-4214): a POST, PUT, PATCH or DELETE to `/a/<name>/` that carries cookies and comes from the frame
-address gets 403, and a write with a private app's cookie is let through only from the public (or private-network)
+address, or that the browser marks as same-site (a page can hide its origin), gets 403, and a write with a private app's cookie is let through only from the public (or private-network)
 address itself. Cookies a page sets for the whole domain still reach every service on it, so the server warns at
 start when the frame shares its domain. For the strongest separation use a
 domain kept only for the frame (`https://view.example.net`). Caddy gets one block
