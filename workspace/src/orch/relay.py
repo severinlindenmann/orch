@@ -4747,6 +4747,8 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         if f.stem in done_ids:
             continue  # handled: not even read again
         m = net.read_json(f, None)
+        if isinstance(m, dict) and m.get("type") == "drop":
+            continue  # ORCH-4172: an Inbox drop waits for a person, never for a helper (a second guard)
         if isinstance(m, dict) and m.get("id") == f.stem and f"{m.get('from')}/{f.stem}" not in done_ids:
             pending.append(m)
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):

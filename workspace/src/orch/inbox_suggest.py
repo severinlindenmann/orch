@@ -386,6 +386,8 @@ def sorts_itself(sort_on: list[str], item: dict, t: dict | None, score: int, sur
 def _sort(root: Path, res: dict, item: dict, t: dict | None, score: int) -> None:
     if not sorts_itself(res["sort_on"], item, t, score, config.sort_sure(root, item.get("source"))):
         return
+    if item.get("reason") == "drop" and item.get("secret"):  # a person puts a secret (ORCH-4172 L2)
+        return
     from orch import inbox_drop, inbox_place
 
     try:

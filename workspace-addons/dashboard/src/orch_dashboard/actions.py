@@ -1244,7 +1244,7 @@ def inbox_drop(root: Path, orch_bin: str | None, args, session: bool = False) ->
     group = "b_" + secrets.token_hex(8)
     calls: list[tuple[list[str], bytes | None]] = []
     if text.strip():  # the words are their own item of the group: their own call, never lost with a file
-        calls.append(([f"--text={text}"], None))
+        calls.append((["--text-stdin"], text.encode("utf-8")))  # on stdin, never in the argv (ORCH-4172 L1)
     for name, raw in files:
         calls.append(([f"--stdin={name}"], raw))
     out: dict = {"batch": group, "items": [], "failed": []}

@@ -9,7 +9,8 @@ win).
   instructions.
 - **Files are kept as they are** (owner 11 Dec, ORCH-3998: metadata such as time, place and camera stay) under
   `.orch/inbox/files/<item>/` (gitignored with `.orch/inbox/`). The words of an item are in
-  `.orch/inbox/<item>.json` (type "drop", the stored-list readers know it).
+  `.orch/inbox/drops/<item>.json` (type "drop"), outside the folder the relay's readers list, so no
+  helper sees a waiting drop (security review ORCH-4172).
 - **A group** (`batch`): the parts of one drop (3 pictures and a voice note) share a batch id; each part can
   still be picked alone.
 - **A retry stays one item:** the item id is a hash of the source, the sender and the content.
@@ -43,6 +44,11 @@ OWN = ("computer", "phone")  # a person's own ways in: may name a ticket and sta
 OUTSIDE = ("tool", "mail", "webhook", "workspace")  # note only, leave after 14 days untouched
 SOURCES = OWN + OUTSIDE
 FILES = (".orch", "inbox", "files")
+DROPS = (
+    ".orch",
+    "inbox",
+    "drops",
+)  # the words of each item; out of the relay's folder, so no helper lists them
 FILE_MAX = 25 * 1024 * 1024
 TEXT_MAX = 20000  # the words of one item (the summary shows the first line)
 PARTS_MAX = 20  # files in one drop
@@ -181,8 +187,8 @@ def _check_limit(root: Path, rows: dict[str, dict], source: str, frm: str, n: in
 
 
 def _write_message(root: Path, msg: dict) -> None:
-    d = root / ".orch" / "inbox"
-    if d.is_symlink():
+    d = root.joinpath(*DROPS)
+    if d.parent.is_symlink() or d.is_symlink():
         raise Refused("The inbox folder is a link: nothing is saved.")
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"{msg['id']}.json"
@@ -339,9 +345,12 @@ def from_phone(root: Path, msg: dict, who: str, fetch, final: bool = False) -> d
     text = str(body.get("text") or "")
     if not text.strip() and isinstance(body.get("voice"), dict):
         text = str(body["voice"].get("transcript") or "")
-    files, missing = [], []
+    files, missing, over = [], [], 0
     for att in body.get("attachments") if isinstance(body.get("attachments"), list) else []:
         if not isinstance(att, dict):
+            continue
+        if len(files) >= PARTS_MAX:  # the cap holds before fetching, not after (security review ORCH-4172 L3)
+            over += 1
             continue
         raw = fetch(att)
         if raw is None:
@@ -350,13 +359,17 @@ def from_phone(root: Path, msg: dict, who: str, fetch, final: bool = False) -> d
         files.append((str(att.get("name") or "file"), raw))
     if missing and not text.strip():
         text = "Files that could not be fetched: " + ", ".join(missing)
+    if over:
+        text = (
+            text.rstrip() + "\n" if text.strip() else ""
+        ) + f"{over} more files were not taken (at most {PARTS_MAX})."
     batch = "b_" + hashlib.sha256(str(msg.get("id")).encode()).hexdigest()[:16]
     ticket = msg.get("ticket") if isinstance(msg.get("ticket"), str) else None
     if ticket and (not tickets.resolve(root, ticket) or tickets.load(root, ticket).get("general") is True):
         ticket = None
     return drop(
         root,
-        files[:PARTS_MAX],
+        files,
         text=text,
         source="phone",
         frm=str(msg.get("from") or ""),
@@ -393,7 +406,9 @@ def _expand(root: Path, refs: list[str], rows: dict[str, dict]) -> list[dict]:
 
 
 def _message(root: Path, mid: str) -> dict:
-    p = root / ".orch" / "inbox" / f"{mid}.json"
+    if not _MID.fullmatch(str(mid)):
+        return {}
+    p = root.joinpath(*DROPS) / f"{mid}.json"
     with contextlib.suppress(OSError, ValueError):
         m = json.loads(p.read_text(encoding="utf-8"))
         if isinstance(m, dict) and m.get("id") == mid:
@@ -445,8 +460,14 @@ def _note(root: Path, items: list[dict], attached: list[str], failed: list[str],
         lines.append("Files: " + ", ".join(attached))
     if failed:
         lines.append("Not saved on the ticket (still in the Inbox): " + ", ".join(failed))
-    if any(e.get("secret") for e in items):
+    if any(e.get("secret") and not e.get("files") for e in items):
         lines.append("A secret was found in this and is hidden in the words above.")
+    marked = [str(e["files"][0].get("name")) for e in items if e.get("secret") and e.get("files")]
+    if marked:
+        lines.append(
+            "A secret was found in " + ", ".join(marked) + ": the file is on the ticket unchanged. "
+            "Take it off before you share the ticket's files."
+        )
     why = {"guess": "guessed from the content", "agent": "put here by a helper"}.get(how, "put here by hand")
     if how == "named":
         why = "the sender picked this ticket"
@@ -485,6 +506,8 @@ def put(root: Path, refs: list[str], ref: str, *, how: str, by: str, reason: str
             raise Refused(
                 f"{e['id']} is on {(e.get('ticket') or {}).get('key') or on} already: orch chat move"
             )
+        if how in ("guess", "agent") and e.get("secret"):  # a person decides where a secret goes (ORCH-4172)
+            raise Refused(f"{e['id']} holds a secret: a person puts it on a ticket.")
         if how == "guess":
             reach = inbox_suggest.reachable(root, e)
             if reach is None or tid not in {x["id"] for x in reach}:
