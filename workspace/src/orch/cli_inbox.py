@@ -46,6 +46,11 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--group", default=None, metavar="b_...", help="add to this group (one drop in parts)")
     x = s.add_parser("put", parents=[common], help="put items on a ticket as one note with all their files")
     x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...), then the ticket last")
+    x.add_argument(
+        "--to-closed",
+        action="store_true",
+        help="a person only: also onto a closed ticket; it stays closed and no helper starts",
+    )
     x = s.add_parser("new", parents=[common], help="make one new ticket from items (a person only)")
     x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
     x.add_argument(
@@ -129,7 +134,7 @@ def dispatch(args, root: Path) -> bool:
         *items, ref = args.items
         tid = tickets.resolve_cli(root, ref, json_output=args.json)
         how = "person" if who.startswith("human:") else "agent"
-        r = inbox_drop.put(root, items, tid, how=how, by=who)
+        r = inbox_drop.put(root, items, tid, how=how, by=who, to_closed=args.to_closed)
         _out(args, r, inbox_drop.text_put(r))
     elif args.sub == "new":
         r = inbox_drop.new(root, args.items, title=args.title, by=who)

@@ -2769,6 +2769,7 @@ def test_inbox_drop_on_a_ticket_puts_the_whole_group_as_one_note(tmp_path, monke
     )
     group = next(a.removeprefix("--group=") for a in drops[0] if a.startswith("--group="))
     assert puts[0][puts[0].index("put") + 1 : puts[0].index("put") + 3] == [group, "t_abcdef"]
+    assert "--to-closed" in puts[0], "the ticket page adds to a closed ticket too (it stays closed)"
     assert out["put"]["ticket"] == "t_abcdef" and "put_failed" not in out
     calls.clear()
     put_ok["v"] = False

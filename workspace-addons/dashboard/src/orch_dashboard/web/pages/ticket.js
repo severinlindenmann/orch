@@ -2873,7 +2873,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
         h('div', {className:'t-meta strip-kicker', 'data-key':'ticket-state-line'}, head),
         h('h1', {className:'t-title title-clamp'}, inlineField(t, 'title')),
         h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), cost, railFacts(t),
-        ticketBar(t, run, main, menu, filled))),
+        ticketBar(t, run, main, menu, filled), ticketDropPlace(t))),
     tabs);
 }
 // W-028: "Your turn: look at the result." in the header is a link that jumps to Looks good / Send back under the result.
@@ -2959,6 +2959,109 @@ function ticketBar(t, run, main, menu, filled) {
   const cells = [first, ...main, chat, menu].filter(Boolean);
   return cells.length ? h('div', {className:'btn-bar ticket-bar', role:'group', 'aria-label':'Ticket actions', 'data-key':'ticket-actions'}, cells) : null;
 }
+// ORCH-4281 (owner picked draft A, 16 Dec): the drop place. A slim box under the ticket's buttons, on every tab and in
+// every state (also a working or a closed ticket): a pasted mail, a link, files or a voice note go on the ticket in one
+// drop, without Ticket chat. At rest one row (words, Choose files, Record); with something in it, it opens in place.
+// Paste or drag anywhere on the page lands in it. Add goes through the Inbox's own way in (inbox.drop with the ticket):
+// ONE note with all its files; a long paste is kept whole as a file (FEEDBACK_BOX longText). Whether the helper reads it
+// is orch's call (a running helper gets it; nothing starts on a closed ticket), and the line after Add says which.
+// The box is mounted once (mounts), so a redraw never empties a half-filled box. Kit: .drop-strip (composer.css).
+const DROP_WORDS = 'Drop a mail, a link or a file, or paste';
+function ticketDropPlace(t) {
+  if (snapshot || !t || !window.UI?.composer || typeof mounts !== 'object') return null;
+  return h('section', {className:'drop-strip', 'aria-label':'Add to this ticket', 'data-ticket-drop':t.id, 'data-key':'ticket-drop-' + t.id});
+}
+function ticketDropDone(line, words, undo, ok = true) {
+  const close = h('button', {type:'button', className:'btn ghost icon sm', 'aria-label':'Close', 'data-key':'ticket-drop-close'}, iconEl('x'));
+  close.onclick = () => { line.hidden = true; };
+  const undoBtn = undo ? h('button', {type:'button', className:'btn sm', 'data-key':'ticket-drop-undo'}, 'Undo') : null;
+  if (undoBtn) undoBtn.onclick = async () => { undoBtn.disabled = true; if (!(await undo())) undoBtn.disabled = false; };
+  line.replaceChildren(...[ok ? h('span', {className:'drop-strip-ok', 'aria-hidden':'true'}, iconEl('check')) : null, h('p', {className:'grow'}, words), undoBtn, close].filter(Boolean));
+  line.removeAttribute('data-state');
+  line.hidden = false;
+}
+function mountTicketDrops(main) {
+  for (const [host, m] of mounts) if (m?.ticketDrop && !host.isConnected) { m.destroy(); mounts.delete(host); }
+  main.querySelectorAll('[data-ticket-drop]').forEach(host => {
+    if (mounts.has(host)) return;
+    const tid = host.dataset.ticketDrop;
+    const line = h('div', {className:'drop-strip-done', role:'status', 'data-key':'ticket-drop-done'});
+    line.hidden = true;
+    const box = h('div', {id:'ticket-drop-box-' + tid.replace(/[^A-Za-z0-9_-]/g, '_')});
+    const say = h('p', {className:'drop-strip-drop', 'aria-hidden':'true'}, 'Drop to add to this ticket');
+    const quiet = h('div', {}); quiet.hidden = true;  // the strip marks a drag itself, not the kit's full-page layer
+    host.replaceChildren(line, box, say, quiet);
+    let comp = null;
+    const undoOf = (batch, message) => async () => {
+      const back = await act('inbox.back', {items:[batch]});
+      if (!back.ok) { window.orch.toast(back.text || 'It could not be taken back. Try again.', 'error'); return false; }
+      await act('inbox.delete', {items:[batch]});  // the Inbox copy goes to the bin (7 days), not back into the list
+      line.hidden = true;
+      comp?.restore?.(message);
+      return true;
+    };
+    comp = window.UI.composer(box, {...FEEDBACK_BOX, layout:'box', interrupt:false, hint:'', label:'Add to this ticket', placeholder:DROP_WORDS,
+      attachLabel:'Choose files', sendLabel:'Add to ticket', sendStyle:'outline', dropTarget:quiet, sendingText:'Adding…',
+      emptyError:'Paste or write something, or add a file.',
+      onSend:async message => {
+        const t = ticketOf(tid);
+        if (!t) return {ok:false, text:'This ticket is no longer here.'};
+        const files = array(message.files).map(f => ({name:f.name, data:String(f.url || '').slice(String(f.url || '').indexOf(',') + 1)}));
+        const text = String(message.text || '');
+        const r = await act('inbox.drop', {...(text.trim() ? {text} : {}), ...(files.length ? {files} : {}), ticket:tid});
+        if (!r.ok) return {ok:false, text:r.text || 'It was not added. Try again.'};
+        if (typeof artifactData !== 'undefined') artifactData.delete(tid);  // the Files tab counts the new files on the next draw
+        const d = r.state?.drop_result || {}, title = clean(t.title || '');
+        if (d.kept_in_inbox || !d.put) {
+          ticketDropDone(line, 'Kept in the Inbox: it could not be put on this ticket. Put it there from the Inbox.', null, false);
+          line.setAttribute('data-state', 'kept');
+          return {ok:true, text:''};
+        }
+        const after = d.helper ? 'The helper reads it.' : t.status === 'done' ? 'The ticket stays closed.' : 'Not sent to the helper.';
+        // Undo only while nothing read it: a helper that got it keeps it
+        ticketDropDone(line, 'Added to ' + title + '. ' + after, !d.helper && d.batch ? undoOf(d.batch, message) : null);
+        return {ok:true, text:''};
+      }});
+    const field = comp.field;
+    const addText = words => { field.value = (field.value.trim() ? field.value.replace(/\s+$/, '') + '\n\n' : '') + words; field.dispatchEvent(new Event('input', {bubbles:true})); };
+    mounts.set(host, {ticketDrop:true, comp, addText, update() {}, destroy() { comp.destroy?.(); }});
+  });
+}
+// Paste and drag anywhere on a ticket page go to its drop place: not into another field, not a drag that started on
+// the page (moving a task), not a drop another box took first (Keep working has its own).
+const ticketDropHost = () => route?.().kind === 'ticket' ? document.querySelector('[data-ticket-drop]') : null;
+let ticketDropInside = false, ticketDropDepth = 0;
+const ticketDropOurs = e => {
+  if (snapshot || ticketDropInside) return null;
+  const host = ticketDropHost(), types = [...(e.dataTransfer?.types || [])];
+  return host && mounts.get(host) && types.some(x => x === 'Files' || x === 'text/uri-list' || x === 'text/plain') ? host : null;
+};
+document.addEventListener('dragstart', () => { ticketDropInside = true; });
+document.addEventListener('dragend', () => { ticketDropInside = false; });
+document.addEventListener('dragenter', e => { const host = ticketDropOurs(e); if (!host) return; e.preventDefault(); ticketDropDepth++; host.setAttribute('data-drag', ''); });
+document.addEventListener('dragover', e => { if (ticketDropOurs(e)) e.preventDefault(); });
+document.addEventListener('dragleave', e => { const host = ticketDropOurs(e); if (!host) return; if (--ticketDropDepth <= 0) { ticketDropDepth = 0; host.removeAttribute('data-drag'); } });
+document.addEventListener('drop', e => {
+  const host = ticketDropOurs(e);
+  if (!host) return;
+  ticketDropDepth = 0; host.removeAttribute('data-drag');
+  if (e.defaultPrevented) return;
+  e.preventDefault();
+  const m = mounts.get(host);
+  if (e.dataTransfer.files.length) m.comp.add(e.dataTransfer.files);
+  else { const words = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'); if (words) m.addText(words); }
+  host.scrollIntoView?.({block:'nearest'});
+});
+document.addEventListener('paste', e => {
+  if (snapshot || e.target?.closest?.('textarea, input, select, [contenteditable]')) return;
+  const host = ticketDropHost(), m = host && mounts.get(host);
+  if (!m) return;
+  const pasted = window.UI?.pastedFiles ? window.UI.pastedFiles(e) : [], words = e.clipboardData?.getData('text/plain') || '';
+  if (!pasted.length && !words) return;
+  e.preventDefault();
+  if (pasted.length) m.comp.add(pasted); else m.addText(words);
+  host.scrollIntoView?.({block:'nearest'});
+});
 // ORCH-70 (owner 16 Nov, as drawn): while a helper runs the line above the title holds key, the ORCH-61 state word,
 // the helper and minutes. The bar: Watch live, Stop, Ticket chat, Actions. No helper bar and no Live session card.
 const ticketHelperLive = (t, run) => !snapshot && window.DashHelpers.helperAlive(t, run) && run?.claim?.mode !== 'oneshot' && !questions(t).length && !ticketPreparing(t);
@@ -2978,7 +3081,7 @@ function ticketWorkingStrip(t, run, m, quiet, menu, tabs) {
     h('div', {className:'strip-h'},
       h('div', {className:'grow ticket-strip-text'}, ticketBack(), kicker, h('h1', {className:'t-title'}, inlineField(t, 'title')),
         sentence ? h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, sentence) : null, railFacts(t),
-        ticketBar(t, run, [stop], menu, false))),
+        ticketBar(t, run, [stop], menu, false), ticketDropPlace(t))),
     tabs);
 }
 // "For developers", last in Actions while a helper runs: the two terminal commands (Watch is read only, Take over types).

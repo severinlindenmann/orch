@@ -1281,7 +1281,7 @@ def inbox_drop(root: Path, orch_bin: str | None, args, session: bool = False) ->
     """Drag and drop onto the Inbox page (ORCH-4001): words and files become one group, each file through
     `orch inbox drop --stdin` (kept as it is), the words in the first call. The person's own way in.
     ticket (ORCH-4281, the drop place on a ticket page): the whole group then goes on that ticket as ONE note with
-    all its files (`orch inbox put <group> <ticket>`), also on a closed or working ticket; no helper is started."""
+    all its files (`orch inbox put <group> <ticket> --to-closed`), also on a closed (it stays closed) or working ticket."""
     import secrets
 
     if not isinstance(args, dict) or set(args) - {"text", "files", "ticket"}:
@@ -1339,7 +1339,7 @@ def inbox_drop(root: Path, orch_bin: str | None, args, session: bool = False) ->
         r = None
         try:
             r = _run(
-                [*argv0(orch_bin), "inbox", "put", group, tid, "--by", actor(root), "--json"],
+                [*argv0(orch_bin), "inbox", "put", group, tid, "--to-closed", "--by", actor(root), "--json"],
                 check=False,
                 cwd=root,
                 capture_output=True,

@@ -58,3 +58,26 @@
 @keyframes composer-spin{to{transform:rotate(360deg)}}
 @keyframes composer-fade{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){[data-delivery][data-state=sending]::before{animation:none}[data-delivery][data-state=sent]{animation:none}}
+/* Drop strip (ORCH-4281, owner picked draft A): the ticket page's place to add a mail, a link or a file in one drop,
+   under the ticket's buttons on every tab. A UI.composer box: at rest one row (words, Choose files, Record); with words
+   or files it opens in place with Add to ticket inside; a drag over the page marks it ([data-drag]); after Add one
+   line with Undo (.drop-strip-done). */
+.drop-strip{position:relative;display:grid;gap:var(--s2);max-width:824px;margin:var(--s3) 0 0}
+.drop-strip .composer-box:not(:has(textarea:not(:placeholder-shown))):not(:has(.attachment-tile)):not(:has(.attachment-error:not(:empty))) form{display:flex;align-items:center;gap:var(--s2)}
+.drop-strip .composer-box:not(:has(textarea:not(:placeholder-shown))):not(:has(.attachment-tile)):not(:has(.attachment-error:not(:empty))) .composer-field{flex:1;width:auto;min-width:0}
+.drop-strip .composer-box:not(:has(textarea:not(:placeholder-shown))):not(:has(.attachment-tile)):not(:has(.attachment-error:not(:empty))) .composer-foot{flex:none}
+.drop-strip .composer-box:not(:has(textarea:not(:placeholder-shown))):not(:has(.attachment-tile)):not(:has(.attachment-error:not(:empty))) :is([type=submit],.composer-foot .grow,[data-delivery]:empty){display:none}
+.drop-strip .composer-box:has(textarea:not(:placeholder-shown)) .composer-field{min-height:calc(var(--s5) * 6)}
+.drop-strip .composer-box .composer-foot .btn{white-space:nowrap}
+.drop-strip-drop{display:none}
+.drop-strip[data-drag]{min-height:var(--s9)}
+.drop-strip[data-drag] .drop-strip-drop{position:absolute;inset:0;margin:0;display:grid;place-items:center;border:2px dashed var(--brand);border-radius:var(--radius-card);background:var(--brand-soft);color:var(--text);font-size:var(--fs-4);pointer-events:none}
+.drop-strip-done{display:flex;align-items:center;gap:var(--s2) var(--s3);padding:var(--s2) var(--s3);border-radius:var(--r1);background:var(--success-soft)}
+.drop-strip-done[hidden]{display:none}
+.drop-strip-done[data-state=kept]{background:var(--warning-soft)}
+.drop-strip-done p{margin:0;min-width:0;flex:1}
+.drop-strip-ok{display:inline-flex;color:var(--success)}
+@media(max-width:720px){
+.drop-strip .composer-foot :is([data-attach],.voice-record){width:var(--touch);padding:0;justify-content:center;gap:0;font-size:0}
+.drop-strip .composer-foot .voice-record span{display:none}
+.drop-strip-done .btn{min-height:var(--touch);min-width:var(--touch)}}
