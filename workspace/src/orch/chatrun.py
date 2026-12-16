@@ -108,7 +108,7 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
                "terminal": term["id"]}  # fmt: skip
         nonce = secrets.token_urlsafe(24)
         guard = {"ticket": tid, "job": job, "by": by, "command": line, "terminal": term["id"], "at": at,
-                 "state": "waiting"}  # fmt: skip
+                 "state": "waiting", "t0": time.time()}  # fmt: skip
         try:
             localrun._write(d, doc)  # noqa: SLF001
             _guard_write(root, tid, job, guard)
@@ -182,8 +182,18 @@ def vouched(root: Path, tid: str, row: dict) -> dict | None:
     if not g:
         return None
     out = {**row, "command": g.get("command"), "by": g.get("by"), "terminal": g.get("terminal")}
-    if g.get("state") in ("waiting", "running") and row.get("state") in ("stopped", "failed"):
-        return out  # its window is gone without an end (localrun._settle): not run, or stopped when orch did
+    for k in ("exit", "ended", "why"):
+        out.pop(k, None)  # how it ended comes only from orch's record, never the workspace's job.json
+    if g.get("state") in ("waiting", "running"):
+        from orch import services
+
+        age = time.time() - float(g.get("t0") or 0)
+        if not services.pid_alive(g.get("watcher")) and (g.get("watcher") or age > localrun.WINDOW_START):
+            # its window is gone without an end (closed, or the computer restarted): orch's own words
+            why = "Not run: the terminal closed." if g["state"] == "waiting" else "It stopped when orch did."
+            g = {**g, "state": "stopped", "exit": None, "ended": _now(), "why": why}
+            with contextlib.suppress(OSError):
+                _guard_write(root, tid, str(row.get("id")), g)
     for k in ("state", "exit", "ended", "why"):
         if k in g:
             out[k] = g[k]
@@ -262,6 +272,9 @@ def window(root: Path, tid: str, job: str, nonce: str | None, *, say=print, ask=
         "ticket": tid, "job": job, "by": taken["by"], "command": line, "terminal": taken.get("terminal"),
         "at": taken.get("at"),
     }  # fmt: skip
+    guard = {**guard, "watcher": os.getpid()}
+    with contextlib.suppress(OSError):
+        _guard_write(root, tid, job, guard)
     if not runcard._enter(ask):  # noqa: SLF001
         _drop(d)  # nothing ran: the message shows Run here again
         with contextlib.suppress(OSError):

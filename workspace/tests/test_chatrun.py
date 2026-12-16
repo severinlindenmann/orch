@@ -225,6 +225,8 @@ def test_a_window_that_closed_before_enter_shows_not_run(tk, here):
     d = localrun.jobs_dir(root, tid) / res["job"]
     rec = json.loads((d / "job.json").read_text())
     (d / "job.json").write_text(json.dumps({**rec, "watcher": 999_999_99}))  # a process that is gone
+    g = chatrun.guard_read(root, tid, res["job"])
+    chatrun._guard_write(root, tid, res["job"], {**g, "watcher": 999_999_99})  # orch's record says the same
     row = _job(root, tid, res["job"])
     assert row["state"] == "stopped" and row["why"].startswith("Not run")
 
@@ -343,3 +345,16 @@ def test_a_password_prompt_is_answered_in_the_terminal_line(tk, here, told):
     row = _job(root, tid, res["job"])
     assert row["state"] == "done" and "All stored." in row["lines"] and "s3cret" not in json.dumps(row)
     assert "s3cret" not in json.dumps(tickets.load(root, tid))
+
+
+@POSIX
+def test_a_helper_cannot_end_a_waiting_run_by_editing_its_record(tk, here):
+    root, tid = tk
+    res = chatrun.open_window(root, tid, ME, "codex --version", person=True)
+    d = localrun.jobs_dir(root, tid) / res["job"]
+    rec = json.loads((d / "job.json").read_text())
+    (d / "job.json").write_text(
+        json.dumps({**rec, "state": "failed", "exit": 1, "why": "It did not work: run x"})
+    )
+    row = _job(root, tid, res["job"])  # the window was just opened (no watcher yet, young): still waiting
+    assert row["state"] == "waiting" and not row.get("why") and row.get("exit") is None
