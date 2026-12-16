@@ -1989,11 +1989,19 @@ function ticketChangesEditor(t) {
   const stay = closing ? ticketButton('Not yet', 'outline sm', () => { doneAsked.delete(t.id); render(); }, {'data-key':'ticket-done-not-yet'}) : null;
   row.append(...[done, closing ? stay : open, unfinishedNote, askNote, uncovered, shown].filter(Boolean)); host.append(row); return host;
 }
+// ORCH-3863: the eyeline names the card; a title that is the question itself (or a cut copy of it) is not said twice.
+function ticketEyeline(title, words, next) {
+  const head = String(title || '').trim(), t0 = head.replace(/[\s….]+$/, '');
+  const w = String(words || '').trim(), same = !!t0 && (t0 === w.replace(/[\s….?]+$/, '') || (t0.length >= 20 && w.startsWith(t0)));
+  if (same) return next ? 'Next step' : 'Your answer';
+  return (next ? 'Next step · ' : '') + (head || 'Your answer');
+}
 function ticketQuestion(t, q, next = false) {
   const card = q.card && typeof q.card === 'object' ? q.card : null;
+  const words = clean(window.DashHelpers.questionWords ? window.DashHelpers.questionWords(q.text) : q.text);
   return h('section', {className:next ? 'card next-step next-question' : 'ticket-question'},
-    h('div', {className:'meta ticket-eyeline'}, (next ? 'Next step · ' : '') + clean((card && card.title) || q.title || 'Your answer'), ticketPhone(q)),
-    h('h2', {}, clean(window.DashHelpers.questionWords ? window.DashHelpers.questionWords(q.text) : q.text)), typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, card ? ticketCardShown(t, q, card) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
+    h('div', {className:'meta ticket-eyeline'}, ticketEyeline(clean((card && card.title) || q.title || ''), words, next), ticketPhone(q)),
+    h('h2', {}, words), typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, card ? ticketCardShown(t, q, card) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
     card || snapshot ? null : ticketAfterAnswer(t));
 }
 // ORCH-2140 W3: what happens after the answer, true with and without a running helper.

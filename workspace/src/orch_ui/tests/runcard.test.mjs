@@ -422,3 +422,19 @@ test('draft A: Run once stays on a card that has it (it leads to orch\'s confirm
   assert.deepEqual(c.btns().filter(b => b !== 'Copy'), ['Run in terminal', 'Run once', "Don't make the key"]);
   assert.equal(c.byAct('once').textContent, 'Run once');
 });
+
+// ORCH-3863: a browser that may not run it here (not the sign-in link) gets no Run once from its host and one line
+// saying how it can; Copy stays.
+test('refused: the card says how to run it, keeps Copy and shows no Run once', () => {
+  const {UI} = load();
+  const why = 'Run once works only in the dashboard opened with the sign-in link.';
+  const c = UI.runCard(copyItem(), {refused: why});
+  assert.equal(c.dataset.state, 'copy');
+  assert.ok(c.btns().includes('Copy'));
+  assert.ok(!c.btns().includes('Run once') && !c.btns().includes('Run in terminal'));
+  const line = c.all(n => 'refused' in n.dataset)[0];
+  assert.equal(line.textContent, why);
+  assert.equal(line.innerHTMLSets, 0);
+  const plain = UI.runCard(copyItem(), {once: () => Promise.resolve({ok: true})});
+  assert.equal(plain.all(n => 'refused' in n.dataset).length, 0, 'no line without a reason');
+});

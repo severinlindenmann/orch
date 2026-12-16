@@ -1058,32 +1058,14 @@ function settingsPage() {
   // Layout M (ORCH-4149) with tabs like draft C (owner, q4): every page of Settings is a tab on the left, a row of tabs
   // on a phone; Settings opens on the Add-ons tab (its home).
   const panel = (id, body) => h('section', {className:'set-sec', id:'settings-panel-' + id, 'data-key':'settings-panel-' + id, 'aria-label':SETTINGS_PAGE_NAMES[id] || 'Settings', hidden:settingsTab !== id}, body);
-  // One tidy aligned list: the same name as the sidebar, one plain line, the connection status, the switch.
-  const addonRow = addon => {
-    const d = addon.detail, connected = addon.active && d?.connected;
-    const status = !addon.active || !d ? null : connected ? h('span', {className:'on-dot ad-status'}, 'Connected') : h('span', {className:'off-dot ad-status'}, 'Not connected yet');
-    const about = connected && d.address ? settingsText('p', {className:'meta ad-about', 'data-key':'settings-addon-about-' + addon.name}, 'Connection address: ' + d.address) : null;
-    return h('div', {className:'card-row ad-row', 'data-key':'settings-addon-' + addon.name},
-      h('div', {className:'grow'}, addon.dashboard?.stage === 'preview' ? h('h3', {}, rowLabel(addon) + ' ', h('span', {className:'badge'}, 'Preview')) : settingsText('h3', {}, rowLabel(addon)), settingsText('p', {className:'meta'}, addon.description), status, about),
-      h('a', {className:'btn ghost sm', href:addonSettingsPlace(addon.name), 'data-key':'settings-addon-open-' + addon.name, 'aria-label':rowLabel(addon) + ' settings'}, 'Settings →'),
-      switchBusy(addon), h('span', {className:'switch-text', 'aria-hidden':'true'}, addon.active ? 'On' : 'Off'),
-      h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':!!addon.active, 'aria-label':rowLabel(addon) + ' on or off', 'data-key':'settings-switch-' + addon.name, 'data-action':'settings-addon', 'data-name':addon.name, disabled:snapshot || settingsBusy.has('addon-' + addon.name) || !!window.addonJobLive?.()}, addon.active ? 'On' : 'Off'));
-  };
-  const optional = array(settings.addons).filter(a => a.name !== 'dashboard');
-  const jobLive = !!window.addonJobLive?.();  // ORCH-1739: one add-on run at a time; the switches wait for it too
-  const addonsPanel = h('div', {className:'stack', 'data-key':'settings-addon-list'},
-    h('div', {className:'row between ad-head'}, settingsText('p', {className:'meta'}, 'Every add-on and its switch.'),
-      snapshot ? null : h('div', {className:'action-note'}, h('button', {type:'button', className:'btn primary sm', 'data-action':'addon-catalog', 'data-key':'settings-addon-catalog', disabled:jobLive}, 'Add add-ons'),
-        jobLive ? settingsText('p', {className:'meta', 'data-key':'settings-addon-busy'}, 'You can add more when this is done.') : null)),
-    typeof addonJobBanner === 'function' ? addonJobBanner() : null,
-    optional.length ? h('div', {className:'card'}, optional.map(addonRow))
-      : h('div', {className:'card pad empty-note', 'data-key':'settings-addons-empty'}, settingsText('h3', {}, 'No optional add-ons installed'), settingsText('p', {className:'meta'}, 'Add tools for schedules, shared links and more.')),
-    null);
   const detailAddon = settingsTab === 'addons' && settingsAddon ? array(settings.addons).find(a => a.name === settingsAddon && a.name !== 'dashboard') : null;
+  // ORCH-4319: the add-on list is the Add-ons tab itself (one list, draft B): #settings/addons without an add-on, or
+  // with one that is not here, shows it
+  if (settingsTab === 'addons' && !detailAddon) settingsTab = 'home';
   // W-059 (owner 28 Nov): an add-on's options are edited on that add-on's Settings page only (Backup, shared pages,
   // the phone); the Settings home shows their state on the add-on cards (layout M replaced "Everyday settings").
   const home = settingsTab === 'home', inDetail = settingsTab === 'addons' && !!detailAddon;
-  const pageName = home ? '' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[settingsTab] || '';
+  const pageName = home ? 'Add-ons' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[settingsTab] || '';
   // the tabs: the add-on list and an add-on's own page belong to the Add-ons tab
   const tabs = (typeof SH_TABS === 'object' ? SH_TABS : ['home', 'rules', 'limits', 'safety', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'])
     .filter(id => !(id === 'signin' && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function'))).flatMap(id => id === 'people' && phoneAddon ? [id, 'phone'] : [id]);
@@ -1121,7 +1103,7 @@ function settingsPage() {
       namedSection('prepare', 'New tickets', prepareCard(settings)),
       h('p', {className:'meta', 'data-key':'settings-agent-limits'}, 'How many helpers work at once: ', h('a', {href:'#settings/limits'}, 'Limits'))]),
     phoneAddon ? panel('phone', phonePanel(phoneAddon, settings)) : null,
-    panel('addons', detailAddon ? addonDetailPage(detailAddon) : addonsPanel),
+    panel('addons', detailAddon ? addonDetailPage(detailAddon) : []),
     panel('about', aboutPanel())))
   ));
 }
