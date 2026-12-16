@@ -827,11 +827,12 @@ test('R4 A: old and new wording side by side is never made bigger; pictures stil
   const b = deck([pics, words]);
   assert.ok(b.host.querySelector('.swipe-expand'), 'pictures open large');
 });
-test('R3: a release only you may make says Put it live and See the changes', () => {
+test('R3: a release only you may make says Put it live; its link says Open (ORCH-4241: one word for every file)', () => {
   const live = {id: 'l', kind: 'link', cardKind: 'put_live', kindLabel: 'Put it live', title: 'Release 50', okLabel: 'Merge', open: 'https://example.com/pull/50'};
   const {host, okBtn} = deck([live, draft('b')]);
   assert.equal(okBtn.querySelector('.act-word').textContent, 'Put it live');
-  assert.ok(host.querySelectorAll('a').some(a => a.textContent === 'See the changes'));
+  assert.ok(host.querySelectorAll('a').some(a => a.textContent === 'Open'));
+  assert.ok(!host.querySelectorAll('a').some(a => a.textContent === 'See the changes'));
 });
 test('R6 A: a part still open shows You asked for / You got on top; finished steps fold under What the helper did', () => {
   const open = check('a', {blocked: '1 step is not finished. Send it back to get it done.', openParts: [{asked: 'Pictures at three widths', got: 'two'}]});
@@ -926,4 +927,83 @@ test('ORCH-3775: the finish card words of widgets.js hold no yes-word', () => {
   const start = src.indexOf(' const TALLY='), end = src.indexOf(' /* drag */', start);
   assert.ok(start > 0 && end > start);
   assert.doesNotMatch(src.slice(start, end), /approv/i);
+});
+
+// ORCH-4241 (owner picked draft 3 of ORCH-4233): looking never picks; one big view per thing; spots only on pictures
+const plan = {type: 'doc', heading: 'files-plan-2026-12-15.md', paras: ['# Plan', 'What changes']};
+const rows = (extra = {}) => ({id: 'r', kind: 'choice', kindLabel: 'Choose', title: 'OK to add the name?', then: 'I add it.', preview: {type: 'options', file: plan, options: [
+  {id: 'A', title: 'Yes, with the add-on', suggested: true, why: 'the plan asked for a limit', preview: {type: 'doc', heading: 'steps.md', paras: ['1. Build']}},
+  {id: 'B', title: 'Yes, log only', text: 'No change to Caddy.'}, {id: 'C', title: 'Not now'}]}, ...extra});
+test('ORCH-4241: a choice with words is rows: a tap picks (radio), a file is its own Open row that never picks', () => {
+  const {d, host, okBtn} = deck([rows(), draft('x')]);
+  const opts = host.querySelector('.swipe-opts');
+  assert.ok(opts.classList.contains('rows'), 'words: rows, no columns');
+  assert.equal(host.querySelectorAll('.opt-radio').length, 3, 'a round pick button on each row');
+  const q = host.querySelector('.swipe-qfile');
+  assert.ok(q, 'the question file sits once above the options');
+  assert.equal(q.querySelector('.swipe-filerow-open').textContent, 'Open');
+  assert.equal(host.querySelectorAll('.opt-file').length, 1, 'only A has its own file');
+  assert.equal(host.querySelector('.swipe-expand'), null, 'no Make bigger on rows');
+  host.querySelector('.opt-file').querySelector('.swipe-filerow-open').click();
+  assert.ok(host.querySelector('.swipe-chooser'), 'Open opens the big view');
+  assert.equal(host.querySelector('.swipe-chooser').querySelector('strong').textContent, 'A · Yes, with the add-on');
+  assert.equal(okBtn.querySelector('.act-word').textContent, 'Pick one', 'opening a file never picks');
+  d.pick('B');
+  assert.equal(okBtn.querySelector('.act-word').textContent, 'Use B');
+  assert.ok(host.querySelector('.opt-why').textContent.startsWith('Suggested because the plan'), 'Suggested shows its reason');
+});
+test('ORCH-4241: the big view of a choice: tabs (file, options with files), Pick X and Use X in its foot, no Mark a spot on words', () => {
+  const {host, decided} = deck([rows(), draft('x')]);
+  host.querySelector('.swipe-qfile').querySelector('.swipe-filerow-open').click();
+  const v = host.querySelector('.swipe-chooser');
+  assert.deepEqual(v.querySelector('.swipe-chooser-tabs').querySelectorAll('button').map(b => b.textContent), ['The plan', 'A']);
+  assert.equal(v.querySelector('.swipe-chooser-this').hidden, true, 'the plan is no option: no Pick button');
+  assert.ok(!v.textContent.includes('Mark a spot'), 'no mode button');
+  assert.equal(v.querySelector('.swipe-viewer-body').classList.contains('pinning'), false, 'a text file takes no spot');
+  v.chooser.move(1);
+  const pk = v.querySelector('.swipe-chooser-this');
+  assert.equal(pk.hidden, false); assert.equal(pk.textContent, 'Pick A');
+  assert.equal(v.chooser.pickKey('c'), true, 'the key C picks C');
+  assert.equal(v.querySelector('.swipe-chooser-use').textContent, 'Use C');
+  v.querySelector('.swipe-chooser-use').click();
+  return wait(150).then(() => assert.equal(JSON.stringify(decided[0]), JSON.stringify({id: 'r', v: 'ok', note: {picked: 'C'}})));
+});
+test('ORCH-4241: columns only when every option has a picture; a picture takes a comment on a spot by a tap, zoom stays', () => {
+  const pics = {id: 'p', kind: 'choice', kindLabel: 'Choose', title: 'Which draft?', preview: {type: 'options', options: [
+    {id: 'A', title: 'One', preview: {type: 'img', src: '/a.png'}}, {id: 'B', title: 'Two', preview: {type: 'img', src: '/b.png'}}]}};
+  const {d, host} = deck([pics, draft('x')]);
+  assert.ok(!host.querySelector('.swipe-opts').classList.contains('rows'), 'pictures: columns');
+  const mixed = deck([choice, draft('x')]);
+  assert.ok(mixed.host.querySelector('.swipe-opts').classList.contains('rows'), 'C has no picture: rows');
+  const v = d.openChooser('opt:B');
+  assert.equal(v.el.querySelector('.swipe-viewer-body').classList.contains('pinning'), true, 'a picture takes a spot');
+  assert.ok(v.el.querySelectorAll('button').some(b => b.attrs['aria-label'] === 'Zoom in'), 'zoom stays');
+  const pop = v.askPin(10, 20);
+  pop.querySelector('input').value = 'Bigger';
+  pop.querySelectorAll('button').find(b => b.textContent === 'Add').click();
+  assert.equal(JSON.stringify(d.pins.p.map(x => [x.on, x.text])), JSON.stringify([['option B', 'Bigger']]));
+});
+test('ORCH-4241: a check shows one row per Done-when part; a part with no proof says so', () => {
+  const c = check('a', {parts: [{asked: 'the switch shows', got: 'PR #5', state: 'ok', proof: [{text: 'Pull request #5', tone: 'info'}]}, {asked: 'pytest passes', got: '', state: 'missing', proof: []}], checkSuggest: 'no'});
+  const {host, noBtn} = deck([c, check('b')]);
+  const rows_ = host.querySelectorAll('.swipe-part');
+  assert.equal(rows_.length, 2);
+  assert.ok(rows_[0].textContent.includes('You asked for: the switch shows'));
+  assert.ok(rows_[1].textContent.includes('You got: nothing recorded yet.'));
+  assert.ok(host.querySelector('.swipe-why').textContent.startsWith('1 of 2 parts have proof'));
+  assert.ok(noBtn.classList.contains('suggested'), 'a missing part: Keep working is the filled one');
+});
+test('ORCH-4241: a merge shows its checks and version as chips and the change as one Open row; a plan its points and Open', () => {
+  const m = {id: 'm', kind: 'link', kindLabel: 'Merge', title: 'Merge the CI fix?', okLabel: 'Merge', open: 'https://github.com/o/r/pull/9',
+    preview: {type: 'doc', heading: 'What goes out · 1 change', status: {tone: 'done', text: 'All 25 checks passed · checked 11:47'}, foot: 'Exact version: 76ac335', rows: [{title: 'CI fix', n: 9}]}};
+  const {host} = deck([m, draft('x')]);
+  assert.ok(host.querySelector('.swipe-merge').textContent.includes('All 25 checks passed · checked 11:47'));
+  assert.ok(host.querySelector('.swipe-merge').textContent.includes('Version 76ac335'));
+  const row = host.querySelector('.swipe-merge').querySelector('.swipe-filerow');
+  assert.equal(row.querySelector('.swipe-filerow-open').href, 'https://github.com/o/r/pull/9');
+  const p = {id: 'pl', kind: 'plan', kindLabel: 'Plan', title: 'Add two charts?', why: 'History only started today.', preview: {type: 'doc', heading: 'monitor-plan.md', md: true, paras: ['# Plan', '- How busy, 24 h\n- Disk free, 30 days\n- What Monitor did\n- No new look\n- Fifth']}};
+  const b = deck([p, draft('x')]);
+  assert.deepEqual(b.host.querySelector('.swipe-points').querySelectorAll('li').map(li => li.textContent), ['How busy, 24 h', 'Disk free, 30 days', 'What Monitor did', 'No new look']);
+  b.host.querySelector('.swipe-plan').querySelector('.swipe-filerow-open').click();
+  assert.ok(b.host.querySelector('.swipe-viewer.words'), 'the whole plan reads big, no spot');
 });

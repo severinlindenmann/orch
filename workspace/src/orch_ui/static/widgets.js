@@ -604,7 +604,16 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const plainOpts=it=>{const p=it&&it.preview;return !!(p&&p.type==='options'&&!p.before&&!(p.options||[]).some(op=>op.preview))};
  /* R4 A (owner, 25 Nov): only a picture, a page or a before/after opens large and takes a spot; words are never zoomed */
  const picSide=x=>!!x&&(x.type==='img'||x.type==='page');/* ORCH-2316: old and new wording side by side is words, never zoomed */
- const visual=it=>{const p=it&&it.preview;return !!p&&(p.type==='img'||p.type==='page'||(p.type==='compare'&&(picSide(p.before)||picSide(p.after)))||(p.type==='options'&&!plainOpts(it)))};
+ /* ORCH-4241 (owner picked draft 3 of ORCH-4233): columns only when every option is a picture; else rows */
+ const picOpts=it=>{const p=it&&it.preview,ops=p&&p.type==='options'?p.options||[]:[];return ops.length>1&&ops.every(op=>picSide(op.preview))};
+ const rowOpts=it=>isOpt(it)&&!picOpts(it);
+ const visual=it=>{const p=it&&it.preview;return !!p&&(p.type==='img'||p.type==='page'||(p.type==='compare'&&(picSide(p.before)||picSide(p.after)))||picOpts(it))};
+ /* ORCH-4241: one file row everywhere: its icon, its name, one word Open (never Read, Look, Steps or See the changes).
+    onOpen opens it big in the page; href (an outside address, a pull request) opens a new tab */
+ const fileName=pv=>String(pv&&pv.heading||'').trim()||(pv&&pv.type==='img'?'Picture':pv&&pv.type==='page'?'Page':'File');
+ const fileRow=(name,sub,onOpen,href,cls)=>{const r=el('div','swipe-filerow'+(cls?' '+cls:'')),t=el('span','swipe-filerow-text');r.append(ic('file',18));t.append(el('span','swipe-filerow-name',name));if(sub)t.append(el('span','meta',sub));r.append(t);
+  let b;if(href){b=el('a','btn ghost sm swipe-filerow-open','Open');b.href=href;b.target='_blank';b.rel='noopener'}else{b=btn('btn ghost sm swipe-filerow-open',['Open']);b.onclick=e=>{e.stopPropagation();onOpen&&onOpen(b)}}
+  b.setAttribute('aria-label','Open '+name);b.addEventListener('pointerdown',e=>e.stopPropagation());r.append(b);return r};
  /* ORCH-1847: a plain, reversible question (orch marks it one_tap): tapping the named answer answers it, as on Home;
     Undo, Comment, None of these and Later stay. Any other card keeps tap an option, then Use it. */
  const oneTap=it=>!!(it&&it.oneTap===true&&plainOpts(it)&&!it.blocked&&!ans[it.id]&&!ownAnswers(it)&&!isRun(it));
@@ -612,17 +621,34 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const answerPick=(it,id,tapAt)=>{if(!cur||overlay||busy||items[idx]!==it||!oneTap(it)||!id)return;if(tapAt!=null&&tapAt-shownAt<350)return;
   picked[it.id]=id;pick(it,id);const c=cur;busy=true;c.classList.add('leaving');setTimeout(()=>{busy=false;if(items[idx]===it&&!ans[it.id])commit('ok',{picked:id})},120)};
  /* Options A / B / C: tap to pick (ring + Picked). On the card a drag that starts on a tile still swipes; a tap picks. */
- const buildOptions=(it,big)=>{const p=it.preview,w=el('div','swipe-opts'+(big?' big':'')+(plainOpts(it)?' plain':''));w.style.setProperty('--n',String((p.options||[]).length+(p.before?1:0)));
+ /* ORCH-4241: rows (any option without a picture): a tap on the row picks it (the round button on its right); a file of
+    an option is its own Open row under its words and never picks; the question's own file (preview.file) and how it is
+    today sit once above the options as Open rows. The reason of the suggested one is its own line. */
+ const buildRows=it=>{const p=it.preview,f=document.createDocumentFragment(),tap=oneTap(it);
+  if(p.file)f.append(fileRow(fileName(p.file),'About the whole question',()=>openChooser(it,'file'),null,'swipe-qfile'));
+  if(p.before)f.append(fileRow('Today','How it is now',()=>openChooser(it,'before'),null,'swipe-qfile'));
+  const w=el('div','swipe-opts rows'+(plainOpts(it)?' plain':''));w.setAttribute('role','group');w.setAttribute('aria-label','Options');
+  (p.options||[]).forEach(op=>{const r=el('div','opt-row'),b=btn('swipe-opt',[]),lt=optLetter(op);r.dataset.opt=op.id;b.dataset.opt=op.id;b.dataset.on='option '+op.id;b.setAttribute('aria-pressed',String(picked[it.id]===op.id));
+   b.setAttribute('aria-label',(tap?'Answer ':lt?'Option '+lt+': ':'')+(op.title||op.id)+(op.suggested?' (suggested)':''));
+   if(lt)b.append(el('b','opt-letter',lt));const body=el('span','opt-body'),h=el('span','opt-h');h.append(el('span','opt-title',op.title||op.id));if(op.suggested)h.append(el('span','opt-sug','Suggested'));body.append(h);
+   if(op.text)body.append(el('span','opt-text',op.text));if(op.suggested&&op.why)body.append(el('span','opt-why','Suggested because '+op.why.replace(/^\s*(because\s+)/i,'').replace(/^./,c=>c.toLowerCase())));b.append(body);
+   if(!tap){const rd=el('span','opt-radio');rd.setAttribute('aria-hidden','true');rd.append(ic('check',14));b.append(rd)}
+   b.onclick=e=>{e.stopPropagation();const c=b.closest('.swipe-card');if(c&&c===cur&&e.detail!==0)return;/* the card's tap handler picks on pointer taps */
+    if(c&&c===cur&&tap)return answerPick(it,op.id);pick(it,picked[it.id]===op.id?null:op.id)};
+   r.append(b);if(op.preview)r.append(fileRow(fileName(op.preview),'',()=>openChooser(it,'opt:'+op.id),null,'opt-file'));w.append(r)});
+  f.append(w);return f};
+ const buildOptions=(it,big)=>{if(!picOpts(it))return buildRows(it);const p=it.preview,f=document.createDocumentFragment(),w=el('div','swipe-opts'+(big?' big':'')+(plainOpts(it)?' plain':''));w.style.setProperty('--n',String((p.options||[]).length+(p.before?1:0)));
+  if(p.file&&!big)f.append(fileRow(fileName(p.file),'About the whole question',()=>openChooser(it,'file'),null,'swipe-qfile'));
   if(p.before){const t=el('div','swipe-opt today');t.dataset.on='before';const h=el('span','opt-h');h.append(el('b','opt-letter',''),el('span','opt-title','Today'));h.firstChild.append(ic('clock',14));
    const th=el('span','opt-thumb');th.append(buildPreview({title:'Today',preview:p.before},big));t.append(h,th);if(p.beforeText)t.append(el('span','opt-text',p.beforeText));w.append(t)}
   (p.options||[]).forEach(op=>{const b=btn('swipe-opt',[]),lt=optLetter(op);b.dataset.opt=op.id;b.dataset.on='option '+op.id;b.setAttribute('aria-pressed',String(picked[it.id]===op.id));b.setAttribute('aria-label',(oneTap(it)?'Answer ':lt?'Option '+lt+': ':'')+(op.title||op.id)+(op.suggested?' (suggested)':''));
    const h=el('span','opt-h');if(lt)h.append(el('b','opt-letter',lt));h.append(el('span','opt-title',op.title||op.id));if(op.suggested)h.append(el('span','opt-sug','Suggested'));
-   b.append(h);if(op.preview){const th=el('span','opt-thumb');th.dataset.type=op.preview.type||'doc';th.append(buildPreview({title:op.title,preview:op.preview},big));b.append(th)}/* no picture: no empty box */
-   if(op.text)b.append(el('span','opt-text',op.text));const pk=el('span','opt-picked');pk.setAttribute('aria-hidden','true');pk.append(ic('check',14),'Picked');b.append(pk);
+   b.append(h);if(op.preview){const th=el('span','opt-thumb');th.dataset.type=op.preview.type||'doc';th.title='Open it big';th.append(buildPreview({title:op.title,preview:op.preview},big));b.append(th)}/* no picture: no empty box */
+   if(op.text)b.append(el('span','opt-text',op.text));if(op.suggested&&op.why)b.append(el('span','opt-why','Suggested because '+op.why.replace(/^\s*(because\s+)/i,'').replace(/^./,c=>c.toLowerCase())));const pk=el('span','opt-picked');pk.setAttribute('aria-hidden','true');pk.append(ic('check',14),'Picked');b.append(pk);
    b.onclick=e=>{e.stopPropagation();const c=b.closest('.swipe-card');if(c&&c===cur&&e.detail!==0)return;/* the card's tap handler picks on pointer taps */
     if(c&&c===cur&&oneTap(it))return answerPick(it,op.id);/* Enter or Space on the answer */pick(it,picked[it.id]===op.id?null:op.id)};
    w.append(b)});
-  return w};
+  f.append(w);return f};
  const pick=(it,id)=>{if(!it)return;if(id)picked[it.id]=id;else delete picked[it.id];
   host.querySelectorAll('.swipe-opt').forEach(b=>{const c=b.closest('.swipe-card,.swipe-viewer');if(c&&c.dataset.item===it.id)b.setAttribute('aria-pressed',String(b.dataset.opt===picked[it.id]))});
   host.querySelectorAll('.swipe-pair-ok').forEach(b=>{if(b.dataset.item===it.id)drawOk(b,it)});
@@ -654,7 +680,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(it.need)m.append(el('span','swipe-need'+(soon(it)?' soon':''),it.need));if(it.ticket)m.append(el('span','swipe-key',it.ticket));
   /* ORCH-3205: pictures the phone did not get (the phone's password check refused them) */
   if(it.phoneMissing>0)m.append(el('span','swipe-phone-missing',it.phoneMissing===1?'1 picture didn\'t reach your phone':it.phoneMissing+' pictures didn\'t reach your phone'));return m};
- const card=(it,layer)=>{const c=el('article','swipe-card'+(layer?' '+layer:'')+(!hasPreview(it)||plainOpts(it)?' short':''));/* no picture: as tall as its words (ORCH-421) */c.setAttribute('aria-label',it.title);c.dataset.item=it.id;if(layer){c.setAttribute('aria-hidden','true');c.inert=true}/* the cards behind are only a backdrop: no Tab stop, nothing read (ORCH-1360) */
+ const card=(it,layer)=>{const c=el('article','swipe-card'+(layer?' '+layer:'')+(!hasPreview(it)||rowOpts(it)?' short':''));/* no picture: as tall as its words (ORCH-421) */c.setAttribute('aria-label',it.title);c.dataset.item=it.id;if(layer){c.setAttribute('aria-hidden','true');c.inert=true}/* the cards behind are only a backdrop: no Tab stop, nothing read (ORCH-1360) */
   /* title first, then ONE quiet line: type · deadline · ticket key (ORCH-477 round 2: no routine time stamp, no group, no
      "Suggested" here; the one filled answer button is the suggestion) */
   const h=el('header','swipe-head'),m=metaLine(it),df=!layer&&decisionFirst();
@@ -672,15 +698,18 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(it.about)h.append(el('p','swipe-about','About: '+it.about));
   if(it.why)h.append(el('p','swipe-why',it.why));
   if(it.proposal){const p=it.proposal;h.append(el('p','swipe-why',(p.verdict==='accept'?'The Reviewer proposes to accept':'The Reviewer proposes to send it back')+(p.why?': '+p.why:'.')))}/* Reviewer mode "propose": its verdict, your click */
-  if(it.blocked&&it.kind==='check'){const b=el('div','banner slim attn swipe-open'),g=el('div','grow'),op=Array.isArray(it.openParts)?it.openParts:[];/* R6 A: You asked for / You got (ORCH-2316) */
+  if(it.kind==='check'&&!it.why&&hasParts(it)){const n=it.parts.length,ok=it.parts.filter(p=>p.state==='ok').length;h.append(el('p','swipe-why',ok===n?(n===1?'The part you asked for has proof.':'All '+n+' parts you asked for have proof.'):ok+' of '+n+' parts have proof, '+(n-ok)+(n-ok===1?' has':' have')+' none yet.'))}
+  if(it.blocked&&it.kind==='check'&&hasParts(it)){const b=el('div','banner slim attn swipe-open'),g=el('div','grow');g.append(el('p','',it.blocked));b.append(g);h.append(b)}/* the parts say what is open; why Close it is off stays */
+  if(it.blocked&&it.kind==='check'&&!hasParts(it)){const b=el('div','banner slim attn swipe-open'),g=el('div','grow'),op=Array.isArray(it.openParts)?it.openParts:[];/* R6 A: You asked for / You got (ORCH-2316) */
    g.append(el('strong','',op.length>1?op.length+' parts are still open':op.length?'One part is still open':'Still open'));op.forEach(x=>g.append(el('p','','You asked for: '+x.asked+'. You got: '+(x.got||'nothing yet')+'.')));g.append(el('p','',it.blocked));b.append(g);h.append(b)}/* R6 A: an open part sits on top, never only in the footer */
   /* ORCH-2182: the facts that decide it, in one box right under the decision; no facts, no box (never a guess) */
   const fx=df&&Array.isArray(it.facts)&&it.facts.length?factBox(it.facts):null;
   const ix=!layer&&isIdeas(it)?ideasBox(it):null;/* ORCH-2186: the ideas to sort take the place of their plain list */
-  const pv=!ix&&hasPreview(it)?el('div','swipe-preview'+(plainOpts(it)?' plain':'')):null;/* nothing to preview: no empty box */
+  const own=!ix&&!layer?ownBody(it):null;/* ORCH-4241: a check with its parts, a merge, a plan draw their own body */
+  const pv=!ix&&!own&&hasPreview(it)?el('div','swipe-preview'+(rowOpts(it)?' plain':'')):null;/* nothing to preview: no empty box */
   if(pv){pv.dataset.type=it.preview.type;if(!visual(it))pv.classList.add('no-zoom');pv.append(buildPreview(it,false));
-  if(visual(it)){const ex=btn('btn icon sm swipe-expand',[ic('expand',16)],'Make bigger');ex.onclick=e=>{e.stopPropagation();openViewer(null,it)};pv.append(ex)}
-  (pins[it.id]||[]).forEach((pn,i)=>pv.append(pinEl(pn,i)));}
+  if(visual(it)&&!isOpt(it)){const ex=btn('btn icon sm swipe-expand',[ic('expand',16)],'Make bigger');ex.onclick=e=>{e.stopPropagation();openViewer(null,it)};pv.append(ex)}
+  if(!isOpt(it))(pins[it.id]||[]).forEach((pn,i)=>pv.append(pinEl(pn,i)));}
   const fl=filesRow(it);
   const rb=isRun(it)&&!layer?runBox(it):null;
   const ft=el('footer','swipe-foot');/* "If you approve" is in the pinned answers bar (ORCH-477); why Looks good is off stays on the card (ORCH-548) */
@@ -689,7 +718,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   const row=el('div','swipe-foot-row');
   row.append(el('span','grow'));const pc=(pins[it.id]||[]).length;if(pc){const s=el('span','swipe-pins');s.append(ic('pin',14),pc+(pc===1?' spot marked':' spots marked'));row.append(s)}
   (it.links||[]).forEach(l=>{const a=el('a','btn ghost sm swipe-link');a.href=l.url;a.target='_blank';a.rel='noopener';a.append(ic('link',14),l.label);a.addEventListener('pointerdown',e=>e.stopPropagation());row.append(a)});/* the helper's links: a mockup, a reference */
-  if(it.open){const a=el('a','btn '+(isLive(it)?'outline':'ghost')+' sm');a.href=it.open;a.target='_blank';a.rel='noopener';a.append(ic('external',14),isLive(it)?'See the changes':'Open');a.addEventListener('pointerdown',e=>e.stopPropagation());row.append(a)}
+  if(it.open&&!isMerge(it)){const a=el('a','btn '+(isLive(it)?'outline':'ghost')+' sm');a.href=it.open;a.target='_blank';a.rel='noopener';a.append(ic('external',14),'Open');a.addEventListener('pointerdown',e=>e.stopPropagation());row.append(a)}/* a merge has its change as a file row (ORCH-4241) */
   /* ORCH-3443 (owner, 8 Dec): o.canDiscard(item) true: a question that no longer matters (superseded, old) is closed
      here without an answer and no helper starts; it waits the page's Undo time like any answer (verdict 'discard') */
   if(!layer&&typeof o.canDiscard==='function'&&o.canDiscard(it)){const d=btn('btn ghost sm swipe-discard',['Discard'],'Discard this question: it no longer matters');d.title='No longer needed: closes the question, no helper starts';
@@ -703,7 +732,35 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(df)moreMenu(row);/* ORCH-2182: the card's links and Open sit in one More menu; the answers stay in the bar */
   ft.append(row);if(row.children.length<2&&!it.blocked&&!it.hint)ft.classList.add('empty');/* nothing in it: no empty strip under a short card */
   const sd=df&&it.said?saidLine(it):null;/* ORCH-2183: what the person said, copied by orch from its record */
-  c.append(...(it.kind==='check'?[h,fx,sd,fl,pv,rb,ft]:[h,fx,sd,ix,pv,rb,fl,ft]).filter(Boolean));window.FileViewer?.linkify?.(c);return c};
+  c.append(...(it.kind==='check'?[h,fx,sd,own,fl,pv,rb,ft]:[h,fx,sd,ix,own,pv,rb,fl,ft]).filter(Boolean));window.FileViewer?.linkify?.(c);return c};
+ /* ORCH-4241: a check card shows one row per Done-when part: You asked for, You got, the proof as chips; a part with no
+    proof says so ("nothing recorded yet"), never done. The helper's steps stay one click away. */
+ const hasParts=it=>!!(it&&it.kind==='check'&&Array.isArray(it.parts)&&it.parts.length);
+ const isMerge=it=>!!(it&&it.kind==='link'&&it.open&&/^merge$/i.test(it.okLabel||'')&&it.preview&&it.preview.type==='doc');
+ const isPlan=it=>!!(it&&it.kind==='plan'&&it.preview&&it.preview.type==='doc'&&(it.preview.paras||[]).length+(it.preview.steps||[]).length>0);
+ const ownBody=it=>hasParts(it)?partsBox(it):isMerge(it)?mergeBox(it):isPlan(it)?planBox(it):null;
+ const partsBox=it=>{const b=el('section','swipe-parts');b.setAttribute('aria-label','You asked for, you got');b.addEventListener('pointerdown',e=>e.stopPropagation());
+  it.parts.forEach(p=>{const r=el('div','swipe-part '+p.state),st=el('span','swipe-part-st');st.append(UI.statusIcon(p.state==='ok'?'done':'needs'));st.setAttribute('aria-label',p.state==='ok'?'Has proof':p.state==='fail'?'A check failed':'No proof yet');
+   const tx=el('div','swipe-part-text'),a=el('p','swipe-part-asked');a.append(el('b','','You asked for: '),p.asked);tx.append(a);
+   tx.append(el('p','meta swipe-part-got','You got: '+(p.got||(p.state==='fail'?'a check failed.':'nothing recorded yet.'))));
+   if((p.proof||[]).length){const ch=el('div','swipe-part-proof');const T={ok:'success',bad:'danger',warn:'warning',info:'info'};p.proof.forEach(x=>ch.append(el('span','chip '+(T[x.tone]||'info'),x.text)));tx.append(ch)}
+   r.append(st,tx);b.append(r)});
+  const steps=(it.preview&&Array.isArray(it.preview.steps)?it.preview.steps:[]);if(steps.length){const dt=el('details','doc-steps'),ol=el('ol');dt.append(el('summary','meta','What the helper did: '+steps.length+(steps.length===1?' step':' steps')+', each with its evidence'));steps.forEach(x=>ol.append(el('li','',x)));dt.append(ol);b.append(dt)}
+  return b};
+ /* ORCH-4241: a merge card says what it changes in plain words (the card's own line), the checks as one chip with their
+    time, the exact version, and the change itself as one Open row (the pull request) */
+ const mergeBox=it=>{const p=it.preview,b=el('section','swipe-merge'),chips=el('div','doc-chips');b.addEventListener('pointerdown',e=>e.stopPropagation());
+  if(p.status&&p.status.text){const tone=p.status.tone==='failed'?'danger':p.status.tone==='working'?'warning':'success',s=el('span','chip '+tone);s.append(UI.statusIcon(p.status.tone==='failed'?'needs':p.status.tone==='working'?'working':'done'),el('span','',p.status.text));chips.append(s)}
+  const ver=/exact version:\s*([0-9a-f]{7,40})/i.exec(String(p.foot||''));if(ver)chips.append(el('span','chip info','Version '+ver[1].slice(0,7)));if(chips.children.length)b.append(chips);
+  b.append(UI.docBox(Object.assign({},p,{status:undefined,foot:undefined}),'h4'));
+  b.append(fileRow('The change',ver?'On GitHub · version '+ver[1].slice(0,7):'On GitHub',null,it.open));return b};
+ /* ORCH-4241: a plan card: its question, up to 4 points from the plan, and the whole plan as one Open row (read big) */
+ const planPoints=p=>{const out=[];(p.steps||[]).forEach(x=>{if(out.length<4)out.push(String(x))});
+  if(!out.length)(p.paras||[]).forEach(x=>String(x).split('\n').forEach(l=>{const m=/^\s*(?:[-*\u2022]|\d+[.)])\s+(.+)/.exec(l);if(m&&out.length<4)out.push(m[1].replace(/\*\*|__|`/g,'').trim())}));
+  return out.filter(Boolean).map(x=>x.length>160?x.slice(0,157).replace(/\s+\S*$/,'')+'…':x)};
+ const planBox=it=>{const p=it.preview,b=el('section','swipe-plan'),pts=planPoints(p);b.addEventListener('pointerdown',e=>e.stopPropagation());
+  if(pts.length){const ul=el('ul','swipe-points');pts.forEach(x=>ul.append(el('li','',x)));b.append(ul)}
+  const n=(p.paras||[]).length+(p.steps||[]).length;b.append(fileRow(fileName(p)==='File'?'The whole plan':fileName(p),n>8?'The whole plan':'',x=>openViewer(null,it,true)));return b};
  const decisionFirst=()=>!!(typeof o.decisionFirst==='function'?o.decisionFirst():o.decisionFirst);
  /* ORCH-2183 (Focused review B): "You said on 21 Nov: “…” · open", "<name> wrote ...", "Team rule, 21 Nov: ...";
     orch copied the words from a chat line, a history line or the team rules file. Out of date: one plain line under
@@ -861,8 +918,8 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
    id=e.pointerId;sx=e.clientX;sy=e.clientY;t0=performance.now();dx=dy=0;start=e.target;c.setPointerCapture(id)});
   c.addEventListener('pointermove',e=>{if(e.pointerId!==id)return;dx=e.clientX-sx;dy=e.clientY-sy});/* the card does not move: answers are buttons and keys (owner 16 Nov) */
   const end=e=>{pts.delete(e.pointerId);if(e.pointerId!==id)return;id=null;c.classList.remove('dragging');const dt=performance.now()-t0,dist=Math.hypot(dx,dy);
-   if(dist<8&&dt<400){reset(c);const opt=start&&start.closest&&start.closest('.swipe-opt');if(opt){if(oneTap(items[idx]))return answerPick(items[idx],opt.dataset.opt,t0);pick(items[idx],picked[items[idx].id]===opt.dataset.opt?null:opt.dataset.opt);return}
-    if(start&&start.closest&&start.closest('.swipe-preview:not(.plain)')&&visual(items[idx])){const pn=start.closest('.cmp-pane');openViewer(pn?pn.dataset.on:null)}return}/* words never open large (R4 A) */
+   if(dist<8&&dt<400){reset(c);const opt=start&&start.closest&&start.closest('.swipe-opt');if(opt&&picOpts(items[idx])&&start.closest('.opt-thumb')){openChooser(items[idx],'opt:'+opt.dataset.opt);return}if(opt){if(oneTap(items[idx]))return answerPick(items[idx],opt.dataset.opt,t0);pick(items[idx],picked[items[idx].id]===opt.dataset.opt?null:opt.dataset.opt);return}
+    if(start&&start.closest&&start.closest('.swipe-preview:not(.plain)')&&visual(items[idx])&&!start.closest('.swipe-filerow')){const pn=start.closest('.cmp-pane');openViewer(pn?pn.dataset.on:null)}return}/* words never open large (R4 A) */
    reset(c)};
   c.addEventListener('pointerup',end);c.addEventListener('pointercancel',e=>{pts.delete(e.pointerId);if(e.pointerId===id){id=null;c.classList.remove('dragging');reset(c)}})};
  /* a card's name in that line: its whole title when short; a long one goes by its ticket (PIL-8), never cut mid-word */
@@ -1014,11 +1071,11 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(about)setAbout(picked[it.id]||'all');drawClips();sync();openOverlay(scr,o.state?null:ta);return {mic,start,stop,ta,send:back,use,setAbout,sync}};
  /* Viewer: bigger, zoom, Open, and spots (tap “Spot”, tap the place, say or type what to change; the spot remembers
     which option or side it is on). */
- const openViewer=(side,item)=>{const it=item||items[idx];if(!it)return null;side=side==='before'||side==='after'?side:null;const v=el('div','swipe-viewer');v.dataset.item=it.id;v.setAttribute('role','dialog');v.setAttribute('aria-label',it.title);
+ const openViewer=(side,item,words)=>{const it=item||items[idx];if(!it)return null;if(isOpt(it))return openChooser(it,null);if(!words&&!visual(it))return null;side=side==='before'||side==='after'?side:null;const v=el('div','swipe-viewer');v.dataset.item=it.id;v.setAttribute('role','dialog');v.setAttribute('aria-label',it.title);
   const barEl=el('div','swipe-viewer-bar'),close=btn('btn ghost icon sm',[ic('x',18)],'Close');close.onclick=()=>{closeOverlay();render()};
   let z=1;const zo=btn('btn icon sm',[ic('minus',16)],'Zoom out'),zi=btn('btn icon sm',[ic('plus',16)],'Zoom in');
-  const pinBtn=btn('btn sm',[ic('pin',16),mode==='phone'?'Spot':'Mark a spot'],'Mark a spot and say what to change');pinBtn.setAttribute('aria-pressed','false');
-  barEl.append(close,el('strong','',it.title),zo,zi,pinBtn);
+  const spot=visual(it);/* ORCH-4241: comment on a spot only where there is one: a picture or a page, never words */
+  barEl.append(close,el('strong','',it.title));if(spot)barEl.append(zo,zi);
   if(it.open){const a=el('a','btn sm'+(mode==='phone'?' icon':''));a.href=it.open;a.target='_blank';a.rel='noopener';a.setAttribute('aria-label','Open');a.append(ic('external',16));if(mode!=='phone')a.append('Open');barEl.append(a)}
   const body=el('div','swipe-viewer-body'),zm=el('div','swipe-zoomed');zm.append(buildPreview(it,true));body.append(zm);
   const setZ=n=>{z=Math.max(1,Math.min(4,n));zm.style.transform=`scale(${z})`;zm.style.width=`calc(${100/z}% - 32px)`};zo.onclick=()=>setZ(z-.5);zi.onclick=()=>setZ(z+.5);
@@ -1029,22 +1086,65 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   const foot=el('div','swipe-viewer-foot'),list=el('div','swipe-pin-list'),hint=el('div','row');
   const drawList=()=>{list.replaceChildren();(pins[it.id]||[]).forEach((pn,i)=>{const r=el('div','swipe-pin-note');const rm=btn('btn ghost icon xs',[ic('x',12)],'Remove spot '+(i+1));rm.onclick=()=>{pins[it.id].splice(i,1);zm.querySelectorAll('.swipe-pin').forEach(p=>p.remove());pins[it.id].forEach((p,j)=>zm.append(pinEl(p,j)));drawList()};
     r.append(el('b','',String(i+1)),el('span','',(pn.on?'On '+pn.on+': ':'')+pn.text),rm);list.append(r)});
-   hint.replaceChildren(ic('pin',14),el('span','',(pins[it.id]||[]).length?'Your spots go with your answer. Close, then answer.':'Tap “'+(mode==='phone'?'Spot':'Mark a spot')+'”, then tap the place you mean.'))};
-  const pinning=on=>{pinBtn.setAttribute('aria-pressed',String(on));body.classList.toggle('pinning',on)};pinBtn.onclick=()=>pinning(pinBtn.getAttribute('aria-pressed')!=='true');
-  zm.addEventListener('click',e=>{if(!body.classList.contains('pinning')||e.target.closest('.swipe-pin-pop'))return;e.preventDefault();e.stopPropagation();const r=zm.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*100,y=(e.clientY-r.top)/r.height*100;
+   hint.hidden=!spot;hint.replaceChildren(ic('comment',14),el('span','',(pins[it.id]||[]).length?'Your comments go with your answer. Close, then answer.':'Tap the picture where you want a change, then write what.'))};
+  const pinning=()=>{body.classList.toggle('pinning',spot)};pinning();
+  zm.addEventListener('click',e=>{if(!body.classList.contains('pinning')||e.target.closest('.swipe-pin-pop,button,input,a,.cmp-handle'))return;/* a before/after's own controls keep their click */e.preventDefault();e.stopPropagation();const r=zm.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*100,y=(e.clientY-r.top)/r.height*100;
    const tgt=e.target.closest&&e.target.closest('[data-on]');askPin(x,y,'',tgt?tgt.dataset.on:'')},true);
   const askPin=(x,y,text,on)=>{zm.querySelector('.swipe-pin-pop')?.remove();zm.querySelector('.swipe-pin.tmp')?.remove();const pop=el('div','swipe-pin-pop');pop.style.left=`min(${x}%, calc(100% - 268px))`;pop.style.top=`calc(${y}% + 8px)`;
    const inp=el('input');inp.placeholder='What should change here?';inp.setAttribute('aria-label','What should change at this spot');if(text)inp.value=text;
    const row=el('div','row'),m=btn('btn sm',[ic('mic',14),'Talk']);m.onclick=()=>{inp.value=o.transcript||'Make this bigger.'};const add=btn('btn primary sm',['Add']),no=btn('btn ghost sm',['Cancel']);
    const tmp=pinEl({x,y,text:''},(pins[it.id]||[]).length);tmp.classList.add('tmp');zm.append(tmp);
-   add.onclick=()=>{if(!inp.value.trim())return;(pins[it.id]=pins[it.id]||[]).push({x,y,on:on||'',text:inp.value.trim()});pop.remove();tmp.classList.remove('tmp');tmp.title=inp.value.trim();pinning(false);drawList()};
+   add.onclick=()=>{if(!inp.value.trim())return;(pins[it.id]=pins[it.id]||[]).push({x,y,on:on||'',text:inp.value.trim()});pop.remove();tmp.classList.remove('tmp');tmp.title=inp.value.trim();drawList()};
    no.onclick=()=>{pop.remove();tmp.remove()};inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();add.click()}});
    if(o.voice)row.append(m);row.append(el('span','grow'),no,add);pop.append(inp,row);zm.append(pop);if(!o.state)inp.focus();return pop};
   (pins[it.id]||[]).forEach((pn,i)=>zm.append(pinEl(pn,i)));
-  foot.append(hint,list);drawList();v.append(barEl,body,foot);openOverlay(v,close);const cw=zm.querySelector('.swipe-compare');if(side&&cw)cw.view(side);return {askPin,pinning,setZ,compare:zm.querySelector('.swipe-compare')}};
+  foot.append(hint,list);drawList();v.append(barEl,body,foot);if(!spot)v.classList.add('words');openOverlay(v,close);const cw=zm.querySelector('.swipe-compare');if(side&&cw)cw.view(side);return {askPin,pinning,setZ,compare:zm.querySelector('.swipe-compare')}};
+ /* ORCH-4241 (owner picked draft 3 of ORCH-4233): a choice's big view shows one thing at a time, full height: the
+    question's file, how it is today and each option that has a file or picture, as tabs (← → move). Its foot holds the
+    pick (A B C, or the keys), "Pick A" for the option shown and "Use A". A picture or page takes a comment on a spot
+    (tap it: a numbered dot and the comment field), words never do; zoom stays for pictures. Esc closes. */
+ const chooserTabs=it=>{const p=it.preview||{},t=[];
+  if(p.file)t.push({key:'file',label:/plan/i.test(fileName(p.file))?'The plan':'The file',title:fileName(p.file),pv:p.file,on:'the question'});
+  if(p.before)t.push({key:'before',label:'Today',title:'Today',pv:p.before,on:'before'});
+  (p.options||[]).forEach(op=>{if(op.preview)t.push({key:'opt:'+op.id,label:optLetter(op)||op.title||op.id,title:(optLetter(op)?optLetter(op)+' · ':'')+(op.title||op.id),pv:op.preview,on:'option '+op.id,op})});return t};
+ const optName=op=>optLetter(op)||op.title||op.id;
+ const openChooser=(it,key)=>{const tabs=chooserTabs(it);if(!tabs.length)return null;let at=Math.max(0,tabs.findIndex(t=>t.key===key)),z=1;
+  const v=el('div','swipe-viewer swipe-chooser');v.dataset.item=it.id;v.setAttribute('role','dialog');v.setAttribute('aria-label',it.title);
+  const barEl=el('div','swipe-viewer-bar'),close=btn('btn ghost icon sm',[ic('x',18)],'Close');close.onclick=()=>{closeOverlay();render()};
+  const ttl=el('strong',''),zo=btn('btn icon sm',[ic('minus',16)],'Zoom out'),zi=btn('btn icon sm',[ic('plus',16)],'Zoom in'),tabRow=el('div','segmented swipe-chooser-tabs');tabRow.setAttribute('role','tablist');tabRow.setAttribute('aria-label','Show');
+  tabs.forEach((t,i)=>{const b=btn('btn sm',[t.label]);b.setAttribute('role','tab');b.dataset.tab=t.key;b.onclick=()=>show(i);tabRow.append(b)});if(tabs.length<2)tabRow.hidden=true;
+  barEl.append(close,ttl,zo,zi,tabRow);
+  const body=el('div','swipe-viewer-body'),zm=el('div','swipe-zoomed');body.append(zm);
+  const setZ=n=>{z=Math.max(1,Math.min(4,n));zm.style.transform=`scale(${z})`;zm.style.width=`calc(${100/z}% - 32px)`};zo.onclick=()=>setZ(z-.5);zi.onclick=()=>setZ(z+.5);
+  body.addEventListener('wheel',e=>{if(e.ctrlKey&&body.classList.contains('pinning')){e.preventDefault();setZ(z-e.deltaY*.01)}},{passive:false});
+  const foot=el('div','swipe-viewer-foot'),list=el('div','swipe-pin-list'),hint=el('div','row'),pickRow=el('div','swipe-chooser-pick'),seg=el('div','segmented swipe-chooser-seg');seg.setAttribute('role','radiogroup');seg.setAttribute('aria-label','Your pick');
+  const ops=(it.preview.options||[]);ops.forEach(op=>{const b=btn('btn sm',[optName(op)],'Pick '+(op.title||op.id));b.setAttribute('role','radio');b.dataset.opt=op.id;b.onclick=()=>{pick(it,op.id);sync()};seg.append(b)});
+  const pickBtn=btn('btn outline sm swipe-chooser-this',['']),use=btn('btn primary swipe-chooser-use',['']),then=el('p','swipe-then'),keys=el('p','meta swipe-chooser-keys');
+  pickBtn.onclick=()=>{const t=tabs[at];if(t&&t.op){pick(it,t.op.id);sync()}};
+  use.onclick=()=>{const p=picked[it.id];if(!p){then.textContent='Pick one first: tap A, B or C, or press its key.';return}closeOverlay(true);render();fly('ok')};
+  pickRow.append(el('span','meta','Your pick'),seg,pickBtn,el('span','grow'),use);
+  keys.textContent='Keys: ← → move · '+ops.map(optLetter).filter(Boolean).join(' ')+(ops.some(optLetter)?' pick · ':'')+'Esc close';
+  const sync=()=>{const p=picked[it.id],op=ops.find(o=>o.id===p);seg.querySelectorAll('button').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.opt===p)));
+   use.replaceChildren(op?'Use '+optName(op):'Pick one');use.classList.toggle('wait',!op);const t=tabs[at];pickBtn.hidden=!(t&&t.op)||(t&&t.op&&t.op.id===p);if(t&&t.op)pickBtn.textContent='Pick '+optName(t.op);
+   then.replaceChildren();if(it.then){then.append(el('b','',op?'If you use '+optName(op)+': ':'If you pick one: '),it.then)}};
+  const drawPins=()=>{zm.querySelectorAll('.swipe-pin').forEach(p=>p.remove());list.replaceChildren();const t=tabs[at],all=pins[it.id]||[];
+   all.forEach((pn,i)=>{if(pn.on===t.on)zm.append(pinEl(pn,i));const r=el('div','swipe-pin-note'),rm=btn('btn ghost icon xs',[ic('x',12)],'Remove comment '+(i+1));rm.onclick=()=>{all.splice(i,1);drawPins()};r.append(el('b','',String(i+1)),el('span','',(pn.on?'On '+pn.on+': ':'')+pn.text),rm);list.append(r)});
+   const sp=picSide(t.pv);hint.hidden=!sp;hint.replaceChildren(ic('comment',14),el('span','',all.length?'Your comments go with your answer.':'Tap the picture where you want a change, then write what.'))};
+  zm.addEventListener('click',e=>{if(!body.classList.contains('pinning')||e.target.closest('.swipe-pin-pop,button,input,a'))return;e.preventDefault();e.stopPropagation();const r=zm.getBoundingClientRect();askPin((e.clientX-r.left)/r.width*100,(e.clientY-r.top)/r.height*100)},true);
+  const askPin=(x,y)=>{zm.querySelector('.swipe-pin-pop')?.remove();zm.querySelector('.swipe-pin.tmp')?.remove();const t=tabs[at],pop=el('div','swipe-pin-pop');pop.style.left=`min(${x}%, calc(100% - 268px))`;pop.style.top=`calc(${y}% + 8px)`;
+   const inp=el('input');inp.placeholder='What should change here?';inp.setAttribute('aria-label','What should change at this spot');const row=el('div','row'),add=btn('btn primary sm',['Add']),no=btn('btn ghost sm',['Cancel']);
+   const tmp=pinEl({x,y,text:''},(pins[it.id]||[]).length);tmp.classList.add('tmp');zm.append(tmp);
+   add.onclick=()=>{if(!inp.value.trim())return;(pins[it.id]=pins[it.id]||[]).push({x,y,on:t.on,text:inp.value.trim()});pop.remove();drawPins()};no.onclick=()=>{pop.remove();tmp.remove()};
+   inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();add.click()}else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();no.click()}});row.append(el('span','grow'),no,add);pop.append(inp,row);zm.append(pop);if(!o.state)inp.focus();return pop};
+  const show=i=>{at=(i+tabs.length)%tabs.length;const t=tabs[at],sp=picSide(t.pv);ttl.textContent=t.title;tabRow.querySelectorAll('button').forEach((b,k)=>b.setAttribute('aria-selected',String(k===at)));
+   zm.replaceChildren(buildPreview({title:t.title,preview:t.pv},true));setZ(1);zo.hidden=zi.hidden=!sp;body.classList.toggle('pinning',sp);v.classList.toggle('words',!sp);body.scrollTop=0;drawPins();sync()};
+  v.chooser={move:d=>show(at+d),pickKey:k=>{const op=ops.find(x=>optLetter(x).toLowerCase()===k.toLowerCase());if(!op)return false;pick(it,op.id);sync();return true},use:()=>use.click()};
+  foot.append(hint,list,pickRow,then,keys);v.append(barEl,body,foot);openOverlay(v,close);show(at);return {show,askPin,setZ,el:v}};
  /* keys: only when the deck itself or the card has focus (a focused button keeps its own Space / Enter) */
  const gen=host.__deckGen=(host.__deckGen||0)+1;/* a deck built again on the same host: only the newest one answers keys (ORCH-2184) */
  host.addEventListener('keydown',e=>{if(host.__deckGen!==gen)return;if(e.key==='Tab')return;const t=e.target;
+  if(overlay&&overlay.chooser&&!t.closest('input,textarea')){const ch=overlay.chooser;if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();ch.move(e.key==='ArrowRight'?1:-1);return}
+   if(e.key.length===1&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&ch.pickKey(e.key)){e.preventDefault();return}}
   if(overlay){if(e.key==='Escape'){e.preventDefault();const wasViewer=overlay.classList.contains('swipe-viewer');closeOverlay();wasViewer?render():reset(cur);return}
    if((e.key==='b'||e.key==='B')&&!t.closest('input,textarea')){const w=overlay.querySelector('.swipe-compare');if(w){e.preventDefault();w.cycle()}}return}
   if(e.repeat)return;if(t!==host&&t.closest('button,a,input,textarea,select'))return;
@@ -1058,11 +1158,11 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   /* Esc: o.onEscape (a group on Review shows every card again, W-038), with the decision-first card or without */
   if(k==='Escape'&&typeof o.onEscape==='function'){e.preventDefault();o.onEscape();return}
   if(k==='ArrowRight'){e.preventDefault();fly('ok')}else if(k==='ArrowLeft'){e.preventDefault();fly('no')}else if(k==='ArrowDown'){e.preventDefault();fly('talk')}else if(k==='ArrowUp'){e.preventDefault();fly('later')}
-  else if(k===' '){e.preventDefault();cur&&visual(items[idx])&&openViewer()}else if(k==='z'||k==='Z'){e.preventDefault();undo()}else if(k==='o'||k==='O'){e.preventDefault();openOverview()}
+  else if(k===' '){e.preventDefault();cur&&(visual(items[idx])||isOpt(items[idx])&&chooserTabs(items[idx]).length)&&openViewer()}else if(k==='z'||k==='Z'){e.preventDefault();undo()}else if(k==='o'||k==='O'){e.preventDefault();openOverview()}
   else if((k==='b'||k==='B')&&cur){const w=cur.querySelector('.swipe-compare');if(w){e.preventDefault();w.cycle()}}});
  if(!o.start&&items[idx]&&ans[items[idx].id]){const w=waiting();idx=w.find(i=>!later.has(items[i].id))??w[0]??items.length}
  render();ready=true;Promise.resolve().then(()=>o.onChange&&o.onChange());
- return {jump,openOverview,answers:ans,items,fly,undo,syncUndo:()=>syncTop(),pick:id=>pick(items[idx],id),openComment,openViewer,show:(dx,dy)=>cur&&show(cur,dx,dy),pins,later,get busy(){return !!overlay||busy},get index(){return idx},
+ return {jump,openOverview,answers:ans,items,fly,undo,syncUndo:()=>syncTop(),pick:id=>pick(items[idx],id),openComment,openViewer,openChooser:key=>openChooser(items[idx],key),show:(dx,dy)=>cur&&show(cur,dx,dy),pins,later,get busy(){return !!overlay||busy},get index(){return idx},
   tick,compare,showPair,setPicking,drawList,tickBox,optionRefs,openFile,get ticked(){return ticked.slice()},get comparing(){return !!pairNow()},get picking(){return picking}}};
 /* Attention tiles (ORCH-2184, Focused review C; owner's words of 26 Nov). UI.attentionTiles(groups, o) -> .stat-row of three
    tile buttons (in a .attn-tiles-wrap with the deadline as one line under them on a phone): Quick look, Short decision, Take your time. groups: [{group, name, count, hold (cards that hold up work),
