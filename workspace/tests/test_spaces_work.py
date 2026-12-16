@@ -256,7 +256,7 @@ def test_space_limit_is_a_setting(proj, run, sent):
     sp = space(proj)
     a, b = tk(proj, sp, "A"), tk(proj, sp, "B")
     hold(proj, sp, a["key"])
-    with pytest.raises(Refused, match="1 helpers work in"):
+    with pytest.raises(Refused, match="1 helper works in"):
         spaces_work.send(proj, sp["id"], b["key"], "human:tester")
     assert "from 1 to 10" in refused(run, "config", "set", "spaces.max_helpers", "0")
 

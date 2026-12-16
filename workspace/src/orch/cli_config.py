@@ -746,7 +746,7 @@ def _config(args, root: Path) -> None:
         _out(
             args,
             {"spaces.max_helpers": n},
-            f"Saved: at most {n} helpers work in one space at once, its lead counted once.",
+            f"Saved: at most {n} helper{'s' if n != 1 else ''} at once in one space, its lead counted once.",
         )
     elif args.sub == "set" and args.key == "workflow.budget_cap_percent":
         v = args.value.strip().rstrip("%").strip()

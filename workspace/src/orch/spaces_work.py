@@ -75,7 +75,8 @@ def _room(root: Path, sp: dict) -> None:
     h = helpers(root, sp["id"])
     if h["count"] >= n:
         raise Refused(
-            f"{n} helpers work in {sp['name']} already, the most a space has at once"
+            f"{n} helper{'s work' if n != 1 else ' works'} in {sp['name']} already, "
+            "the most a space has at once"
             f"{' (its lead counts as one)' if h['lead'] else ''}. Wait until one is finished, or let one go. "
             "To allow more: orch config set spaces.max_helpers <number>."
         )
