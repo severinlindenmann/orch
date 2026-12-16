@@ -233,7 +233,8 @@ function pulseNeedsCard(items) {
   const rows = [];
   for (const i of items) {
     if (!pulseUi.needsAll && rows.length >= PULSE_NEEDS) break;
-    const row = i.question ? needQuestionRow(i, false) : needResultRow(i, false);
+    const fill = !rows.length;  // the page's one filled button: the first answer, as on Home
+    const row = i.question ? needQuestionRow(i, fill) : needResultRow(i, fill);
     if (row) { row.id = 'pulse-need-' + (i.ticket || '') + '-' + (i.question || 'r'); rows.push(row); }
   }
   const rest = items.length - rows.length;
@@ -390,7 +391,7 @@ globalThis.document?.addEventListener?.('click', ev => {
   } else if (what === 'fold') pulseUi.fold = !pulseUi.fold;
   else if (what === 'needs-all') pulseUi.needsAll = true;
   else if (what === 'needs-few') pulseUi.needsAll = false;
-  else if (what === 'goto-needs') { document.getElementById('pulse-needs')?.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); return; }
+  else if (what === 'goto-needs') { pulseUi.needsAll = true; render(); document.getElementById('pulse-needs')?.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); return; }
   else if (what === 'retry') { pulseUi.src?.close(); pulseUi.src = null; pulseConnect(); }
   else if (what === 'open') {
     const mark = ev.target.closest('.pulse-mark');
