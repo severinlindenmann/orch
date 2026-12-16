@@ -1309,9 +1309,9 @@ async fn apps_private_cookie_writes_only_from_the_public_address() {
     assert_eq!(n.status, 401);
 }
 
-/// ORCH-4214: with a frame address set, a write with cookies from it never reaches an app on the public
-/// address (orch's private-app cookie or the app's own cookies), public apps included; without cookies or
-/// from other origins nothing changes.
+/// ORCH-4214: with a frame address set, a write with cookies reaches an app on the public address only from
+/// that address itself (or from a client without browser headers): the frame, a page in it that hides its origin
+/// (no-referrer, or a redirect through another site) and sibling sites are refused, public apps included.
 #[tokio::test]
 async fn apps_refuse_cookie_writes_from_the_frame_address() {
     let t = setup_with(|c| c.frame_url = Some("https://publish-view.test".into()));
@@ -1327,61 +1327,39 @@ async fn apps_refuse_cookie_writes_from_the_frame_address() {
     .await;
     assert_eq!(r.status, 200, "{}", r.text());
     let frame = "https://publish-view.test";
-    let r = call(
-        &t.public,
-        "POST",
-        "/a/echo/x",
-        &[
-            ("origin", frame),
-            ("cookie", "session=1"),
+    let ck = ("cookie", "session=1");
+    // refused: 403, the app never sees it
+    for hdrs in [
+        vec![ck, ("origin", frame), ("sec-fetch-site", "same-site")],
+        vec![ck, ("origin", "null"), ("sec-fetch-site", "same-site")],
+        vec![ck, ("origin", "null"), ("sec-fetch-site", "cross-site")],
+        vec![ck, ("origin", "null")],
+        vec![
+            ck,
+            ("origin", "https://www.test"),
             ("sec-fetch-site", "same-site"),
         ],
-        vec![],
-    )
-    .await;
-    assert_eq!(r.status, 403);
-    // a page in the frame that hides its origin (no-referrer: Origin null) is still same-site
-    let r = call(
-        &t.public,
-        "POST",
-        "/a/echo/x",
-        &[
-            ("origin", "null"),
-            ("cookie", "session=1"),
-            ("sec-fetch-site", "same-site"),
-        ],
-        vec![],
-    )
-    .await;
-    assert_eq!(r.status, 403);
-    // reading from the frame, a write without cookies, the app's own sandboxed page (opaque origin,
-    // cross-site), a sibling site that names its origin, a client without browser headers and the public
-    // address itself still reach the app (it answers GET with 200 and has no POST: 501)
+        vec![ck, ("sec-fetch-site", "cross-site")],
+    ] {
+        for m in ["POST", "PUT", "DELETE"] {
+            let r = call(&t.public, m, "/a/echo/x", &hdrs, vec![]).await;
+            assert_eq!(r.status, 403, "{m} {hdrs:?}");
+        }
+    }
+    // reaching the app (it answers GET with 200 and has no POST: 501): reading, a write without cookies,
+    // a client without browser headers and the public address itself
     for (m, hdrs) in [
+        ("GET", vec![ck, ("origin", frame)]),
         (
             "POST",
-            vec![
-                ("origin", "https://www.test"),
-                ("cookie", "session=1"),
-                ("sec-fetch-site", "same-site"),
-            ],
+            vec![("origin", frame), ("sec-fetch-site", "same-site")],
         ),
-        ("POST", vec![("cookie", "session=1")]),
-        ("GET", vec![("origin", frame), ("cookie", "session=1")]),
-        ("POST", vec![("origin", frame)]),
+        ("POST", vec![ck]),
         (
             "POST",
             vec![
-                ("origin", "null"),
-                ("cookie", "session=1"),
-                ("sec-fetch-site", "cross-site"),
-            ],
-        ),
-        (
-            "POST",
-            vec![
+                ck,
                 ("origin", "https://publish.test"),
-                ("cookie", "session=1"),
                 ("sec-fetch-site", "same-origin"),
             ],
         ),
@@ -1390,6 +1368,31 @@ async fn apps_refuse_cookie_writes_from_the_frame_address() {
         let want = if m == "GET" { 200 } else { 501 };
         assert_eq!(r.status, want, "{m} {hdrs:?}");
     }
+}
+
+/// ORCH-4214: without a frame address nothing changes for public apps (an app's own cookies on writes from
+/// its sandboxed page, Origin null, still reach it).
+#[tokio::test]
+async fn apps_without_a_frame_address_keep_cookie_writes() {
+    let t = setup();
+    let ws = t.workspace("A", all_rights()).await;
+    let toml = py_toml("echo", "public = true");
+    let r = deploy(
+        &t,
+        &ws,
+        "echo",
+        &[("app.toml", &toml), ("main.py", ECHO_APP)],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let hdrs = [
+        ("cookie", "session=1"),
+        ("origin", "null"),
+        ("sec-fetch-site", "cross-site"),
+    ];
+    let r = call(&t.public, "POST", "/a/echo/x", &hdrs, vec![]).await;
+    assert_eq!(r.status, 501);
 }
 
 const COOKIE_APP: &str = r#"import os
@@ -1632,4 +1635,49 @@ async fn apps_restart_and_stop_need_the_apps_right() {
         .unwrap()
         .unwrap();
     assert_eq!(row.status, "running");
+}
+
+/// ORCH-4214: on the private-network address the allowed origin is that address, not the public one.
+#[tokio::test]
+async fn apps_cookie_writes_on_the_private_address_need_its_own_origin() {
+    let t = setup_with(|c| {
+        c.private_listen = Some("127.0.0.1:0".into());
+        c.private_url = Some("http://publish.internal".into());
+        c.frame_url = Some("https://publish-view.test".into());
+    });
+    let ws = t.workspace("A", all_rights()).await;
+    let toml = py_toml("echo", "public = true\nreach = \"private\"");
+    let r = deploy(
+        &t,
+        &ws,
+        "echo",
+        &[("app.toml", &toml), ("main.py", ECHO_APP)],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    // an open app on the private network: its secret address (the cap path) is where writes go
+    let g = call(
+        &t.private,
+        "GET",
+        "/a/echo/",
+        &[("host", "publish.internal")],
+        vec![],
+    )
+    .await;
+    assert_eq!(g.status, 302);
+    let loc = g.headers["location"].to_str().unwrap().to_string();
+    let url = format!("{loc}x");
+    for (origin, want) in [
+        ("http://publish.internal", 501),
+        ("https://publish.test", 403),
+    ] {
+        let hdrs = [
+            ("host", "publish.internal"),
+            ("cookie", "session=1"),
+            ("origin", origin),
+        ];
+        let r = call(&t.private, "POST", &url, &hdrs, vec![]).await;
+        assert_eq!(r.status, want, "{origin}");
+    }
 }

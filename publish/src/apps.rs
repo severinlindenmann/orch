@@ -1337,12 +1337,12 @@ async fn handle(st: State, name: String, rest: String, req: Request) -> Response
     if let Some(r) = moved_to_own_host(&st, &name, &req) {
         return r;
     }
-    if from_frame_with_cookie(&st, &req) {
+    if cross_origin_cookie_write(&st, &req) {
         return crate::web::notice(
             403,
             "lock",
             "Not allowed here",
-            "A shared page cannot send data to an app.",
+            "Open the app from its own link to send data.",
             false,
         );
     }
@@ -1725,30 +1725,17 @@ fn same_origin_write(req: &Request, origin: &str) -> bool {
         .is_none_or(|v| v.as_bytes() == b"same-origin" || v.as_bytes() == b"none")
 }
 
-/// A write (anything but GET/HEAD/OPTIONS) with cookies that may come from the preview frame (ORCH-4214).
-/// The frame runs shared HTML; on a sibling name of the public address it is the same site, so the browser
-/// would send an app's SameSite=Lax cookies (orch's or the app's own) along. Such a write never reaches an app.
-/// A page can hide its origin (`Origin: null` with no-referrer), so a same-site write with a hidden origin counts
-/// too: an app's own sandboxed page is an opaque origin (cross-site), the public address itself is same-origin, and
-/// a sibling site that names its own origin (a form on www.<domain>) still gets through.
-fn from_frame_with_cookie(st: &State, req: &Request) -> bool {
-    use axum::http::Method;
-    let Some(frame) = st.cfg.frame_url.as_deref() else {
-        return false;
-    };
-    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
-        return false;
-    }
-    let h = req.headers();
-    h.contains_key(header::COOKIE)
-        && (h
-            .get(header::ORIGIN)
-            .is_some_and(|o| o.as_bytes().eq_ignore_ascii_case(frame.as_bytes()))
-            || (h
-                .get("sec-fetch-site")
-                .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"same-site"))
-                && h.get(header::ORIGIN)
-                    .is_none_or(|o| o.as_bytes() == b"null")))
+/// With a preview frame address set (ORCH-4214): a write (anything but GET/HEAD/OPTIONS) with cookies that does
+/// not come from this address itself. The frame runs shared HTML; on a sibling name of the public address it is
+/// the same site, so the browser sends an app's SameSite=Lax cookies (orch's or the app's own) along. Headers
+/// alone cannot tell the frame apart once it hides its origin (`Origin: null` after no-referrer or a redirect
+/// through another site, `Sec-Fetch-Site` then says cross-site), so only same-origin writes, or clients that send
+/// no browser headers, may carry cookies to an app. An app's own sandboxed page signs in with a key its script
+/// sends (no cookie), or the app gets a host name of its own.
+fn cross_origin_cookie_write(st: &State, req: &Request) -> bool {
+    st.cfg.frame_url.is_some()
+        && req.headers().contains_key(header::COOKIE)
+        && !same_origin_write(req, &crate::config::origin_of(listener_url(st, req)))
 }
 
 /// `%XX` decoded; None for a broken escape or bytes that are not UTF-8.

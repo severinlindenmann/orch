@@ -263,10 +263,12 @@ A sub-domain of the public address's domain (as above) is the simple choice (own
 less separate than a domain of its own: the frame shares the browser process with the file page, requests from it to
 that domain carry the domain's same-site cookies, and a page in it can set cookies for the whole domain. It still
 cannot read the file page, its key, its cookies or its storage (another origin). Writes to apps from the frame are
-refused (ORCH-4214): a POST, PUT, PATCH or DELETE to `/a/<name>/` that carries cookies and comes from the frame
-address, or that the browser marks as same-site with a hidden origin (`Origin: null`), gets 403, and a write with a private app's cookie is let through only from the public (or private-network)
-address itself. Cookies a page sets for the whole domain still reach every service on it, so the server warns at
-start when the frame shares its domain. For the strongest separation use a
+refused (ORCH-4214): once a frame address is set, a POST, PUT, PATCH or DELETE to `/a/<name>/` that carries cookies
+gets 403 unless it comes from the public (or private-network) address itself, or from a client that sends no
+browser headers. This also stops a page that hides its origin and posts from a sibling site (`www.<domain>`). An app
+on `/a/<name>/` whose sandboxed page sends a cookie with its writes stops working then: let its script send a key
+instead of a cookie, or give the app a host name of its own. Cookies a page sets for the whole domain still reach
+every service on it, so the server warns at start when the frame shares its domain. For the strongest separation use a
 domain kept only for the frame (`https://view.example.net`). Caddy gets one block
 for it (see `deploy/publish.caddy`), and the DNS name points at the server. Unset: the frame stays on the public
 address as before. The private-network listener never uses it.
