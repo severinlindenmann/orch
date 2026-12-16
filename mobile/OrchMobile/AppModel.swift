@@ -1795,6 +1795,7 @@ final class AppModel {
 /// memory warning. Before, every picture seen stayed in memory until the app was killed.
 final class BlobBytes: @unchecked Sendable {
     private let cache = NSCache<NSString, NSData>()
+    var limit: Int { cache.totalCostLimit }
     init(limit: Int) { cache.totalCostLimit = limit }
     func get(_ id: String) -> Data? { cache.object(forKey: id as NSString) as Data? }
     func put(_ d: Data, _ id: String) { cache.setObject(d as NSData, forKey: id as NSString, cost: d.count) }

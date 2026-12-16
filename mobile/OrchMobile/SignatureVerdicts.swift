@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 
 /// Each signed message and question is checked once (ORCH-4235, step 1a of the smoothness plan). A poll used to run
 /// the full receiver check (Ed25519, strict JSON, field checks) on every listed row every 10 s on the main thread.
@@ -15,12 +16,14 @@ import Foundation
 final class SignatureVerdicts: @unchecked Sendable {
     typealias Verdict = SignedCheck.Verdict
 
-    /// What is saved with the snapshot for a shown row: a cold start shows it without a check while its key holds.
+    /// What is saved with the snapshot for a shown row: a cold start shows it without the signature check while its
+    /// key holds. The file is not trusted: `mac` (HMAC-SHA256 with this device's own key, `VerdictSeal`) proves this
+    /// phone checked these signed bytes and signature under `signer`, and the copy shown is rebuilt from the signed
+    /// bytes, never taken from the file.
     struct Saved: Codable, Sendable, Equatable {
         /// base64url raw key that verified it (an accepted key).
         let signer: String
-        let createdMs: Int64
-        let expiresMs: Int64?
+        let mac: String
     }
 
     enum Copy: Sendable { case text(TextMessage), question(QuestionMessage) }
@@ -36,6 +39,14 @@ final class SignatureVerdicts: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
     private var order: [String] = []
+    /// The device's key for `Saved.mac`; nil (keychain not readable yet): nothing is saved or restored.
+    private let seal: @Sendable () -> SymmetricKey?
+
+    init(seal: @escaping @Sendable () -> SymmetricKey? = VerdictSeal.key) { self.seal = seal }
+
+    private static func mac(_ k: String, signer: String, _ key: SymmetricKey) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: Data("orch.verdict/1|\(k)|\(signer)".utf8), using: key))
+    }
 
     // MARK: keys
 
@@ -111,13 +122,15 @@ final class SignatureVerdicts: @unchecked Sendable {
 
     /// The saved verdicts of the shown rows (ok only: a held or refused row is not in the lists).
     func saved(messages: [PhoneMessage], questions: [Question]) -> [String: Saved] {
+        guard let sealKey = seal() else { return [:] }
         lock.lock(); defer { lock.unlock() }
         var out: [String: Saved] = [:]
         func add(_ e: SignedEnvelope?, _ from: String, _ id: String, _ type: String) {
             guard let e else { return }
             let k = Self.key(e, from: from, id: id, type: type)
-            if case let .shown(.ok, signer, created, expires, _)? = entries[k] {
-                out[k] = Saved(signer: MessageSignature.b64urlEncode(signer), createdMs: created, expiresMs: expires)
+            if case let .shown(.ok, signer, _, _, _)? = entries[k] {
+                let text = MessageSignature.b64urlEncode(signer)
+                out[k] = Saved(signer: text, mac: Self.mac(k, signer: text, sealKey).base64EncodedString())
             }
         }
         for m in messages where !m.fromPhone { add(m.message.envelope, m.message.from, m.message.id, m.message.type) }
@@ -125,22 +138,34 @@ final class SignatureVerdicts: @unchecked Sendable {
         return out
     }
 
-    /// A cold start: the snapshot's rows are the copies that were shown (rebuilt from the signed bytes when they were
-    /// checked); each one whose saved key is still accepted is kept as checked, so nothing is checked again.
+    /// A cold start: each saved verdict whose seal holds is kept as checked (no Ed25519 again); the copy to show is
+    /// rebuilt from the row's signed bytes (a strict read only). The lookup then still asks that the key is accepted
+    /// and runs the time rules. A row with no saved verdict, a broken seal or bytes that do not read is checked in full.
     func restore(_ saved: [String: Saved], messages: [PhoneMessage], questions: [Question]) {
-        guard !saved.isEmpty else { return }
-        var copies: [String: Copy] = [:]
+        guard !saved.isEmpty, let sealKey = seal() else { return }
+        let sp = PerfSignpost.begin("SignatureVerdicts.restore"); defer { PerfSignpost.end(sp) }
+        func sealed(_ e: SignedEnvelope, _ from: String, _ id: String, _ type: String) -> (String, [UInt8], [String: MessageSignature.JSON])? {
+            let k = Self.key(e, from: from, id: id, type: type)
+            guard let s = saved[k], let mac = Data(base64Encoded: s.mac),
+                  HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: Data("orch.verdict/1|\(k)|\(s.signer)".utf8), using: sealKey),
+                  let signer = MessageSignature.b64urlDecodeStrict(s.signer), MessageSignature.keyId(signer) == e.keyId,
+                  let raw = MessageSignature.b64urlDecodeStrict(e.signed), let j = try? MessageSignature.readStrictJSON(raw),
+                  j["id"]?.string == id, j["from"]?.string == from, j["type"]?.string == type else { return nil }
+            return (k, signer, j)
+        }
+        var found: [(String, Entry)] = []
         for m in messages where !m.fromPhone {
-            if let e = m.message.envelope { copies[Self.key(e, from: m.message.from, id: m.message.id, type: m.message.type)] = .text(m.message) }
+            guard let e = m.message.envelope, let r = sealed(e, m.message.from, m.message.id, m.message.type),
+                  let copy = IncomingCheck.rebuilt(m.message, r.2), let created = r.2["created_ms"]?.int else { continue }
+            found.append((r.0, .shown(.ok, signer: r.1, createdMs: created, expiresMs: r.2["expires_ms"]?.int, copy: .text(copy))))
         }
         for q in questions {
-            if let e = q.message.envelope { copies[Self.key(e, from: q.message.from, id: q.message.id, type: q.message.type)] = .question(q.message) }
+            guard let e = q.message.envelope, let r = sealed(e, q.message.from, q.message.id, q.message.type),
+                  let copy = IncomingCheck.rebuilt(q.message, r.2), let created = r.2["created_ms"]?.int else { continue }
+            found.append((r.0, .shown(.ok, signer: r.1, createdMs: created, expiresMs: r.2["expires_ms"]?.int, copy: .question(copy))))
         }
         lock.lock(); defer { lock.unlock() }
-        for (k, s) in saved {
-            guard let copy = copies[k], let raw = MessageSignature.b64urlDecodeStrict(s.signer) else { continue }
-            insert(k, .shown(.ok, signer: raw, createdMs: s.createdMs, expiresMs: s.expiresMs, copy: copy))
-        }
+        for (k, e) in found { insert(k, e) }
     }
 
     func clear() {
@@ -205,5 +230,39 @@ final class SignatureVerdicts: @unchecked Sendable {
         guard let raw = MessageSignature.b64urlDecodeStrict(e.signed),
               let m = try? MessageSignature.readStrictJSON(raw), let created = m["created_ms"]?.int else { return nil }
         return (created, m["expires_ms"]?.int)
+    }
+}
+
+/// This device's own key for the saved verdicts (ORCH-4235): 256 random bits in the keychain, this device only, never
+/// in a backup. Without it a changed snapshot file could claim a row was checked. Read once per start.
+enum VerdictSeal {
+    private static let service = "io.severin.orch.mobile"
+    private static let account = "verdict-seal-v1"
+    private final class Memo: @unchecked Sendable { let lock = NSLock(); var key: SymmetricKey? }
+    private static let memo = Memo()
+
+    /// The key, made on first use; nil while the keychain cannot be read (a start before the first unlock).
+    static func key() -> SymmetricKey? {
+        memo.lock.lock(); defer { memo.lock.unlock() }
+        if let k = memo.key { return k }
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                   kSecAttrAccount as String: account]
+        var q = base
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: AnyObject?
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status == errSecSuccess, let d = out as? Data, d.count == 32 {
+            memo.key = SymmetricKey(data: d); return memo.key
+        }
+        guard status == errSecItemNotFound || status == errSecSuccess else { return nil }
+        SecItemDelete(base as CFDictionary)
+        let fresh = SymmetricKey(size: .bits256)
+        var add = base
+        add[kSecValueData as String] = fresh.withUnsafeBytes { Data($0) }
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else { return nil }
+        memo.key = fresh
+        return fresh
     }
 }

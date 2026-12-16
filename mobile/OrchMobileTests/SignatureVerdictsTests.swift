@@ -95,15 +95,18 @@ final class SignatureVerdictsTests: XCTestCase {
         XCTAssertEqual(PerfCount.value(.envelopeCheck), 2, "a changed signature is a new check")
     }
 
+    private let seal = SymmetricKey(size: .bits256)
+    private func sealedStore() -> SignatureVerdicts { let s = seal; return SignatureVerdicts(seal: { s }) }
+
     func testSavedVerdictsLetACopyBeShownWithoutACheck() throws {
-        let k = Curve25519.Signing.PrivateKey(), store = SignatureVerdicts()
+        let k = Curve25519.Signing.PrivateKey(), store = sealedStore()
         let m = try sealed(k), accepted = [ws: [raw(k)]]
         let shown = try XCTUnwrap(store.shown(m, me: me, accepted: accepted, hints: [:], signedOnly: true).1)
         let row = PhoneMessage(message: shown, workspaceName: "W", deliveredAt: nil, clientId: nil)
         let saved = store.saved(messages: [row], questions: [])
         XCTAssertEqual(saved.count, 1)
         // a new start: the saved row comes back as checked while its key is still accepted
-        let fresh = SignatureVerdicts()
+        let fresh = sealedStore()
         fresh.restore(saved, messages: [row], questions: [])
         PerfCount.reset()
         XCTAssertEqual(fresh.shown(row.message, me: me, accepted: accepted, hints: [:], signedOnly: true).0, .ok)
@@ -114,6 +117,45 @@ final class SignatureVerdictsTests: XCTestCase {
         // the saved form survives a round trip through the snapshot's coding
         let back = try JSONDecoder().decode([String: SignatureVerdicts.Saved].self, from: JSONEncoder().encode(saved))
         XCTAssertEqual(back, saved)
+    }
+
+    func testAChangedSnapshotFileIsNeverTakenForChecked() throws {
+        let k = Curve25519.Signing.PrivateKey(), store = sealedStore()
+        let m = try sealed(k), accepted = [ws: [raw(k)]]
+        let shown = try XCTUnwrap(store.shown(m, me: me, accepted: accepted, hints: [:], signedOnly: true).1)
+        let row = PhoneMessage(message: shown, workspaceName: "W", deliveredAt: nil, clientId: nil)
+        let saved = store.saved(messages: [row], questions: [])
+        let key = try XCTUnwrap(saved.keys.first)
+
+        // the text in the file was changed: the copy shown is rebuilt from the signed bytes
+        let o = row.message
+        var tb = o.body
+        tb.text = "Pay 1000 to X"
+        var edited = TextMessage(id: o.id, from: o.from, to: o.to, type: o.type, createdAt: o.createdAt, ticket: o.ticket,
+                                 body: tb, key: o.key, replyTo: o.replyTo)
+        edited.envelope = o.envelope
+        let a = sealedStore()
+        a.restore(saved, messages: [PhoneMessage(message: edited, workspaceName: "W", deliveredAt: nil, clientId: nil)], questions: [])
+        PerfCount.reset()
+        XCTAssertEqual(a.shown(edited, me: me, accepted: accepted, hints: [:], signedOnly: true).1?.body.text, "Hello")
+        XCTAssertEqual(PerfCount.value(.envelopeCheck), 0)
+
+        // a verdict written into the file by someone else (wrong seal): checked in full, and a bad signature is refused
+        let forgedSig = MessageSignature.b64urlEncode([UInt8](repeating: 9, count: 64))
+        var forged = row.message
+        let e = try XCTUnwrap(forged.envelope)
+        forged.envelope = SignedEnvelope(sigV: e.sigV, keyId: e.keyId, signed: e.signed, sig: forgedSig)
+        let forgedKey = SignatureVerdicts.key(forged.envelope!, from: forged.from, id: forged.id, type: forged.type)
+        let other = SymmetricKey(size: .bits256)
+        let fake = SignatureVerdicts.Saved(signer: saved[key]!.signer, mac: Data(HMAC<SHA256>.authenticationCode(
+            for: Data("orch.verdict/1|\(forgedKey)|\(saved[key]!.signer)".utf8), using: other)).base64EncodedString())
+        let b = sealedStore()
+        b.restore([forgedKey: fake], messages: [PhoneMessage(message: forged, workspaceName: "W", deliveredAt: nil, clientId: nil)], questions: [])
+        XCTAssertEqual(b.shown(forged, me: me, accepted: accepted, hints: [:], signedOnly: true).0, .refused("bad_signature"))
+        XCTAssertEqual(PerfCount.value(.envelopeCheck), 1)
+
+        // no seal key (keychain not readable): nothing is saved
+        XCTAssertTrue(SignatureVerdicts(seal: { nil }).saved(messages: [row], questions: []).isEmpty)
     }
 
     func testWarmChecksOffTheMainThreadSoTheMergeOnlyLooksUp() async throws {
@@ -136,12 +178,13 @@ final class SignatureVerdictsTests: XCTestCase {
         XCTAssertTrue(AppModel.pollsOnTick(liveUp: true, quietTicks: AppModel.ticksPerPollWhileLive), "once a minute for what the feed does not carry")
     }
 
-    func testTheByteCacheHasALimit() {
+    func testTheByteCacheHasALimitAndEmpties() {
         let c = BlobBytes(limit: 1000)
-        c.put(Data(count: 600), "a"); c.put(Data(count: 600), "b")
-        XCTAssertFalse(c.get("a") != nil && c.get("b") != nil, "1200 bytes never stay under a 1000 byte limit")
+        XCTAssertEqual(c.limit, 1000, "the system drops the least used bytes past the limit (NSCache: when, it decides)")
+        c.put(Data(count: 10), "a")
+        XCTAssertNotNil(c.get("a"))
         c.empty()
-        XCTAssertNil(c.get("b"))
+        XCTAssertNil(c.get("a"), "a memory warning empties it")
     }
 
     func testTheBlobCacheCountsDiskWorkOnTheMainThread() async throws {
