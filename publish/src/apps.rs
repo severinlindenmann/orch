@@ -1333,18 +1333,13 @@ fn sanitize_proxied(resp: &mut Response, app: &AppRow) {
     }
 }
 
-async fn handle(st: State, name: String, rest: String, req: Request) -> Response {
+async fn handle(st: State, name: String, rest: String, mut req: Request) -> Response {
     if let Some(r) = moved_to_own_host(&st, &name, &req) {
         return r;
     }
     if cross_origin_cookie_write(&st, &req) {
-        return crate::web::notice(
-            403,
-            "lock",
-            "Not allowed here",
-            "Open the app from its own link to send data.",
-            false,
-        );
+        // no cookie reaches the app (nor orch's private-app check): the write goes on as if signed out
+        req.headers_mut().remove(header::COOKIE);
     }
     let origin_null = req
         .headers()
@@ -1725,17 +1720,21 @@ fn same_origin_write(req: &Request, origin: &str) -> bool {
         .is_none_or(|v| v.as_bytes() == b"same-origin" || v.as_bytes() == b"none")
 }
 
-/// With a preview frame address set (ORCH-4214): a write (anything but GET/HEAD/OPTIONS) with cookies that does
-/// not come from this address itself. The frame runs shared HTML; on a sibling name of the public address it is
-/// the same site, so the browser sends an app's SameSite=Lax cookies (orch's or the app's own) along. Headers
-/// alone cannot tell the frame apart once it hides its origin (`Origin: null` after no-referrer or a redirect
-/// through another site, `Sec-Fetch-Site` then says cross-site), so only same-origin writes, or clients that send
-/// no browser headers, may carry cookies to an app. An app's own sandboxed page signs in with a key its script
-/// sends (no cookie), or the app gets a host name of its own.
+/// With a preview frame address set (ORCH-4214), on the public address: a write (anything but GET/HEAD/OPTIONS)
+/// with cookies that does not come from this address itself. The frame runs shared HTML; on a sibling name of the
+/// public address it is the same site, so the browser sends an app's SameSite=Lax cookies (orch's or the app's
+/// own) along. Headers alone cannot tell the frame apart once it hides its origin (`Origin: null` after
+/// no-referrer or a redirect through another site, `Sec-Fetch-Site` then says cross-site), so such a write loses
+/// its cookies: it reaches a public app signed out, a private app answers 401. Not a refusal, so a cookie a page
+/// tossed onto the whole domain cannot block apps. WebSockets are never forwarded (see `proxy`).
 fn cross_origin_cookie_write(st: &State, req: &Request) -> bool {
     st.cfg.frame_url.is_some()
+        && !matches!(
+            req.extensions().get::<crate::Listener>(),
+            Some(crate::Listener::Private)
+        )
         && req.headers().contains_key(header::COOKIE)
-        && !same_origin_write(req, &crate::config::origin_of(listener_url(st, req)))
+        && !same_origin_write(req, &st.cfg.public_origin())
 }
 
 /// `%XX` decoded; None for a broken escape or bytes that are not UTF-8.
