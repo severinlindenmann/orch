@@ -987,3 +987,127 @@ def run_bytes(
     if argv is None:
         return extra[0], b"", extra[1]
     return _raw_bytes(argv, cwd, timeout, None, root, extra or None, max_bytes)
+
+
+# ---------------------------------------------------------------- outside add-ons (ORCH-4320)
+# `orch addon add <git link>` fetches ONE commit of a repository the person names into a folder orch made
+# itself (never a workspace, never a copy). The calls below build their own fixed argv: the repository is
+# fresh (`git init` by orch), so it has no configuration, hooks or attributes of its own. Unlike every other
+# call here they may reach the network, and they keep the person's own login (their credential helper and
+# ssh setup from their global git configuration), so a private or company repository works without orch
+# ever holding a password. Only https, ssh and file links are fetched; submodules, tags and LFS are not.
+
+_REMOTE_DROP = {"protocol.allow=never", "core.sshCommand=", "credential.helper=", "core.askPass="}
+
+
+def _remote_args(true: str) -> list[str]:
+    base = base_args(true, False, _no_hooks())
+    out: list[str] = []
+    for i in range(0, len(base), 2):  # pairs of "-c", "key=value"
+        if base[i + 1] not in _REMOTE_DROP:
+            out += base[i : i + 2]
+    return [
+        *out,
+        "-c", "protocol.allow=never",
+        "-c", "protocol.https.allow=always",
+        "-c", "protocol.ssh.allow=always",
+        "-c", "protocol.file.allow=always",
+        "-c", "submodule.recurse=false",
+        "-c", "fetch.recurseSubmodules=false",
+        "-c", "core.symlinks=false",
+        "-c", "core.autocrlf=false",
+        "-c", "filter.lfs.smudge=",
+        "-c", "filter.lfs.process=",
+        "-c", "filter.lfs.required=false",
+        "-c", "http.followRedirects=initial",
+    ]  # fmt: skip
+
+
+def _remote(args: list[str], cwd: Path, timeout: float, max_bytes: int | None = None):
+    """(rc, stdout bytes, stderr) of one fixed git call for an outside add-on, in a folder orch made."""
+    true = trivial("true", cwd, None)
+    if true is None:
+        return (
+            REFUSED,
+            b"",
+            "orch could not find a trusted `true` program, so it did not run git." + _TRUE_HINT,
+        )
+    exe = git_exe(cwd, None)
+    if exe is None:
+        return 127, b"", "git is not installed"
+    environ = env(cwd, None, true)
+    environ["GIT_LFS_SKIP_SMUDGE"] = "1"
+    environ["GIT_ALLOW_PROTOCOL"] = "https:ssh:file"
+    if not sys.stdin or not sys.stdin.isatty():  # the dashboard's job: ssh must never wait for a person
+        environ["GIT_SSH_VARIANT"] = "ssh"
+        environ["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
+    try:
+        return _stream([exe, *_remote_args(true), *args], cwd, environ, timeout, None, max_bytes)
+    except FileNotFoundError:
+        return 127, b"", "git is not installed"
+    except subprocess.TimeoutExpired:
+        return 124, b"", f"git took longer than {int(timeout)} s"
+    except OSError as e:
+        return CANNOT_START, b"", str(e)
+
+
+def addon_fetch(link: str, ref: str | None, dest: Path, timeout: float = 180) -> tuple[int, str, str]:
+    """Fetch one commit of `link` (its default branch, or `ref`: a branch, tag or full commit id) into the new
+    folder `dest`, without checking anything out. (rc, commit id, stderr)."""
+    if link.startswith("-") or (ref or "").startswith("-"):
+        return REFUSED, "", "a link or version may not start with -"
+    dest.mkdir(parents=True, exist_ok=False)
+    rc, _, err = _remote(["init", "-q", "--", str(dest)], dest, 30)
+    if rc != 0:
+        return rc, "", err
+    want = ref or "HEAD"
+    rc, _, err = _remote(
+        ["fetch", "-q", "--depth", "1", "--no-tags", "--no-recurse-submodules", "--", link, want],
+        dest,
+        timeout,
+    )
+    if rc != 0:
+        return rc, "", err
+    rc, out, err = _remote(["rev-parse", "--verify", "--end-of-options", "FETCH_HEAD^{commit}"], dest, 30)
+    commit = out.decode("ascii", "replace").strip()
+    if rc != 0 or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+        return rc or 1, "", err or "the fetched version could not be read"
+    return 0, commit, ""
+
+
+def addon_tree(dest: Path, commit: str) -> tuple[int, bytes, str]:
+    """`git ls-tree -r -z --long <commit>` of a fetched add-on: every entry's mode, type, size and path, read
+    BEFORE anything is written to disk (links and submodules are refused from this list)."""
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+        return REFUSED, b"", "not a commit id"
+    return _remote(["ls-tree", "-r", "-z", "--long", "--end-of-options", commit], dest, 60, 8 * 1024 * 1024)
+
+
+def addon_checkout(dest: Path, commit: str) -> tuple[int, str]:
+    """Write the files of `commit` into `dest` (index + checkout-index: no attributes, filters or hooks)."""
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+        return REFUSED, "not a commit id"
+    for args in (["read-tree", "--end-of-options", commit], ["checkout-index", "-a", "-f"]):
+        rc, _, err = _remote(args, dest, 120)
+        if rc != 0:
+            return rc, err
+    return 0, ""
+
+
+def addon_remote_head(link: str, ref: str | None, cwd: Path, timeout: float = 60) -> tuple[int, str, str]:
+    """The commit id `link` has now for `ref` (or its default branch), by `git ls-remote`: no clone, no code.
+    (rc, commit id or "", stderr)."""
+    if link.startswith("-") or (ref or "").startswith("-"):
+        return REFUSED, "", "a link or version may not start with -"
+    if ref and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", ref):
+        return 0, ref, ""  # pinned to a commit: nothing newer to look for
+    want = [ref, f"refs/heads/{ref}", f"refs/tags/{ref}", f"refs/tags/{ref}^{{}}"] if ref else ["HEAD"]
+    rc, out, err = _remote(["ls-remote", "--", link, *want], cwd, timeout, 1024 * 1024)
+    if rc != 0:
+        return rc, "", err
+    rows = [ln.split("\t", 1) for ln in out.decode("utf-8", "replace").splitlines() if "\t" in ln]
+    found = {name: sha for sha, name in rows}
+    for name in [f"refs/tags/{ref}^{{}}", f"refs/tags/{ref}", f"refs/heads/{ref}", ref] if ref else ["HEAD"]:
+        if name in found and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", found[name]):
+            return 0, found[name], ""
+    return 1, "", "that version was not found"
