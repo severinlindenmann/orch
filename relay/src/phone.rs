@@ -2059,6 +2059,12 @@ async fn speech(
     let (pid, ws, settings) = {
         let c = app.db.lock().unwrap();
         let (pid, _, ws) = auth::phone(&c, &h)?;
+        // a browser of the web app also has a limit per device (ORCH-4143); the month's limit is the person's
+        if crate::webapp::vouched_device(&h).is_some()
+            && !crate::speech::web_rate_ok(&pid, crate::util::now())
+        {
+            return Err(crate::speech::web_rate_limited());
+        }
         let s = crate::speech::Settings::of(&c, &pid);
         (pid, ws, s)
     };

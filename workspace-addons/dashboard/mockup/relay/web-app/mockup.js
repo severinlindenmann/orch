@@ -1,10 +1,11 @@
 /* The web app mockup (ORCH-4141): snapshots of the running page (relay/tests/browser-page/screens.mjs with SNAP=this
-   folder). Only the way between the screens is wired here: tabs, rows and the top bar open the matching snapshot. */
+   folder, more.mjs for step 4: read aloud, a group, team chat, the viewer, Start, and install.mjs for step 3: notify, the
+   notifications row, and offline, a text that waits for the connection; ORCH-4144). Only the way between the screens is wired here: tabs, rows and the top bar open the matching snapshot. */
 (function () {
   'use strict';
-  const page = { chats: 'index.html', tickets: 'ticket.html', needs: 'needs.html', settings: 'settings.html', new: 'new.html' };
+  const page = { chats: 'index.html', tickets: 'ticket.html', needs: 'needs.html', settings: 'settings.html', new: 'new.html', start: 'start.html' };
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-tab], [data-go], [data-open-ticket], [data-open-chat], [data-signin]');
+    const t = e.target.closest('[data-tab], [data-go], [data-open-ticket], [data-open-chat], [data-signin], [data-open-group], [data-view], [data-team-open]');
     if (!t) return;
     e.preventDefault();
     let to = '';
@@ -13,6 +14,9 @@
     else if (t.hasAttribute('data-open-ticket')) to = 'ticket.html';
     else if (t.hasAttribute('data-open-chat')) to = 'index.html';
     else if (t.hasAttribute('data-signin')) to = 'index.html';
+    else if (t.hasAttribute('data-open-group')) to = 'group.html';
+    else if (t.hasAttribute('data-view')) to = 'viewer.html';
+    else if (t.hasAttribute('data-team-open')) to = 'team.html';
     if (to) location.href = to;
   });
 })();
