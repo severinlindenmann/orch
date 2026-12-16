@@ -2,10 +2,9 @@
 // The sign-in screen of a browser that is not signed in (behind a gateway, on another device): it never shows an
 // empty page. Which screen comes from GET /signin/door:
 // - the relay door (ORCH-3033), when the owner pinned it: only "Sign in with <relay>" (UI.doorRelay); a relay that
-//   cannot be reached is said in one line, never a silent fallback to another door. Back from the relay the server
-//   leaves a one-time code in a short cookie (orch_relay_code): session.js (the first script) drops the cookie and
-//   trades the code, with the verifier the start kept in this page's storage, for this page's key
-//   (POST /signin/relay/key, ORCH-3724).
+//   cannot be reached is said in one line, never a silent fallback to another door. Back from the relay, the way
+//   back's own page (relay-back.js) finishes the sign-in with the verifier the start kept in this tab's
+//   sessionStorage and keeps this page's key (POST /signin/relay/finish, ORCH-3724, ORCH-3867).
 // - the password door (ORCH-3035), once someone here signs in with a password: name + password, then the
 //   authenticator code or a recovery code (UI.doorPassword). After a sign-in with a recovery code the page asks for a
 //   new authenticator at once. A setup or invite link (`#setup=`) opens the setup steps (UI.doorSetup).
@@ -79,14 +78,16 @@
   }
 
   // the door through the relay (ORCH-3033): one button; the browser goes to the relay and comes back signed in
-  // ORCH-3724: a random verifier kept in this page's own storage (per origin, never a cookie); the start carries its
-  // sha256, and session.js needs the verifier to trade the way back's one-time code for the page key.
+  // ORCH-3724: a random verifier kept in this tab's own storage (per origin, never a cookie); the start carries its
+  // sha256, and the way back's page needs the verifier to finish. sessionStorage, not localStorage: per tab, so two
+  // tabs starting a sign-in at once each keep their own (ORCH-3867).
   async function relayCheck() {
     try {
       const v = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
         .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
       const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)));
-      localStorage.setItem('orch_relay_verifier', v);
+      sessionStorage.setItem('orch_relay_verifier', v);
+      try { localStorage.removeItem('orch_relay_verifier'); } catch (e) { /* the slot of before ORCH-3867 */ }
       return Array.from(d, x => x.toString(16).padStart(2, '0')).join('');
     } catch (e) { return ''; }  // no secure context or no storage: no relay sign-in in this browser
   }

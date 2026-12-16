@@ -2549,8 +2549,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return pwlogin.post(self, path)
         if path == relaylogin.START:  # sign in through the outside sign-in page (ORCH-3033)
             return relaylogin.start_post(self)
-        if path == relaylogin.KEY:  # the page key for the way back's one-time code (ORCH-3724)
-            return relaylogin.key_post(self)
+        if path == relaylogin.FINISH:  # the way back's page finishes the sign-in (ORCH-3867)
+            return relaylogin.finish_post(self)
         if path == "/session/profile":  # the profile picker is retired (ORCH-3034)
             return self._send(410, tokenlogin.PROFILE_RETIRED.encode(), "text/plain; charset=utf-8")
         if path in ("/session/logout", "/session/end"):
@@ -3061,6 +3061,11 @@ def warm(srv) -> None:
     tickets; the first page would wait for all of it). Only the started server (cli.main) calls it."""
 
     def build():
+        # the page and its script bundles are made before the first link opens, not by the first request (r12 #37:
+        # the first paint took 4 s on Windows, every later one under 1 s)
+        for page in ("index.html", "signin.html"):
+            with contextlib.suppress(Exception):
+                versioned_page(web_file(page))
         try:
             # the last run's copy first, served to the first pages while this builds (ORCH-3652), then the build
             srv.state_cache.warm()

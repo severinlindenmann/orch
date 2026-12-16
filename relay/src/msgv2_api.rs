@@ -79,6 +79,9 @@ pub async fn phone_send(
                 "An answer or decision from a phone needs its client_id.",
             ));
         }
+        if is_settle {
+            crate::webapp::check_step_up(&c, &app.key, &pid, &msg)?;
+        }
         let digest = sha256_hex(&serde_json::to_vec(&msg).unwrap());
         // the same client_id again: identical = duplicate, anything else = conflict (the relay compares, §3.1)
         if let Some(cid) = &cid {

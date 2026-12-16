@@ -1563,7 +1563,10 @@ def _launcher_plan() -> list[str]:
     cmd = procs.python_command_line()
     return [
         f"On this computer the orch command (orch.exe) does not start. Type every orch command as {cmd} "
-        f"instead of orch, for example {cmd} ticket show."
+        f"instead of orch, for example {cmd} ticket show. It is the same orch, started through its own "
+        "Python, which this computer allows: it needs no admin rights and changes nothing on the computer. "
+        "When the person must allow such a command, tell them plainly what it is: orch.exe is blocked here, "
+        "and this starts the same orch through Python instead."
     ]
 
 
@@ -3187,6 +3190,8 @@ def _wrap(
         return result
 
     turns = 0
+    base_env = env
+    env = _permission_env(root, tid, name, base_env)  # the first turn: planned by the caller just now
     while True:
         ids = list(item_ids or [])
         turn_items = [i for i in _pending_read(root, tid) if i["id"] in ids]
@@ -3214,6 +3219,7 @@ def _wrap(
                 prepare=bool(rec.get("prepare")),
             )  # fmt: skip
             argv, stdin, new_session, resumed = p["argv"], p["stdin"], p["session"], False
+            env = _permission_env(root, tid, name, base_env, p.get("permissions"))
             flags.clear()
             rc, out = collected(_run_turn(argv, work, stdin, log, env, None, on_proc, watch, flags, key))
         elif resumed and rc != 0 and adapters.session_missing(name, out, root):
@@ -3223,6 +3229,7 @@ def _wrap(
                 prepare=bool(rec.get("prepare")),
             )  # fmt: skip
             argv, stdin, new_session = p["argv"], p["stdin"], p["session"]
+            env = _permission_env(root, tid, name, base_env, p.get("permissions"))
             flags.clear()
             rc, out = collected(_run_turn(argv, work, stdin, log, env, None, on_proc, watch, flags, key))
         if flags.get("hung"):  # the last try hung too: no further try; this turn's input waits for the next
@@ -3299,8 +3306,28 @@ def _wrap(
             tickets.resume_after_start_wait(root, tid, f"agent:{name}")  # the extra turn is work again
         p = plan(root, tid, mode=mode, allow=allow, agent=name)  # input came in meanwhile: one more turn
         argv, stdin, resumed = p["argv"], p["stdin"], p["resumed"]
+        env = _permission_env(root, tid, name, base_env, p.get("permissions"))
         new_session = None if p["resumed"] else p["session"]
         item_ids = p["item_ids"]
+
+
+def _permission_env(root: Path, tid: str, name: str, env: dict, mode: str | None = None) -> dict:
+    """env for one turn: none of the adapter's permission settings from orch's own environment, then those of
+    the mode the turn was planned in (mode: plan's `permissions`; left out: worked out now as plan does, from
+    the ticket's kind, else the workspace). Fails closed: on an error the helper keeps its safety
+    questions."""
+    try:
+        drop = adapters.permission_env_keys(name, root)
+    except Exception:  # noqa: BLE001 - cannot tell which: drop every setting that names danger
+        drop = {k for k in env if "DANGEROUS" in k}
+    out = {k: v for k, v in env.items() if k not in drop}
+    try:
+        if mode is None:
+            perm = sessionmode.for_ticket(root, tickets.load(root, tid))
+            mode = sessionmode.tool_mode(name, perm, root) if perm else None
+        return {**out, **adapters.permission_env(name, root, mode)}
+    except Exception:  # noqa: BLE001
+        return out
 
 
 def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_session: str | None) -> int:
@@ -3329,6 +3356,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
 
         signal.signal(signal.SIGINT, signal.SIG_IGN)  # Escape/^C belong to the agent, not to this wrapper
     try:
+        env = _permission_env(root, tid, name, env)  # the mode the caller planned this start in, just now
         proc = subprocess.Popen(argv, cwd=workdir_for(root, rec, tid), env=env)
     except OSError as e:
         print(f"orch could not start the agent: {e}", file=sys.stderr)

@@ -160,6 +160,31 @@ function reviewPlainCard(c) {
   return {...c, text:p.goal + (p.meta ? '\n' + p.meta : ''), card, ...(links ? {links} : {}), ...(answers.length ? {answers} : {})};
 }
 function reviewAnswered() { return array(state?.review?.answered); }
+// ORCH-4161 (e2e r12 #15): "You're up to date" only after a good read. The deck gets null (the kit keeps what it
+// shows: the loading state, or the cards it has) while the card list is not read yet or could not be read (a busy
+// computer times it out: state.review.failed), and for a short while when the badge says things wait but no card
+// came yet (the next state brings them). After REVIEW_TRUST_MS the cards are believed, so a count no card stands for
+// never keeps the page loading.
+const REVIEW_TRUST_MS = 15000;
+let reviewOddSince = 0, reviewMain = null;  // reviewMain: the page the deck is mounted in (mountReview)
+// A list that keeps failing past that time is said as an error (the kit's Can't reach state), never as up to date.
+// A snapshot carries no card list: it is never waited for.
+function reviewStackReady(cards, total, now) {
+  if (snapshot) return true;
+  const failed = !state || !state.review || state.review.failed === true;
+  if (!failed && (cards.length || !(total > 0))) { reviewOddSince = 0; return true; }
+  if (!reviewOddSince) reviewOddSince = now;
+  if (now - reviewOddSince < REVIEW_TRUST_MS) return false;
+  if (failed) throw Object.assign(new Error('The Review list could not be read.'), {code:'error'});
+  return true;
+}
+function reviewStack() {
+  const cards = reviewCards(), total = typeof needsYouTotal === 'function' ? needsYouTotal() || 0 : 0;
+  // the subtitle follows the badge on every look of the deck too, not only when the deck changes
+  const sub = reviewMain?.isConnected ? reviewMain.querySelector('[data-key="heading"] p.muted') : null;
+  if (sub && sub.textContent !== reviewSubtitle()) sub.textContent = reviewSubtitle();
+  return reviewStackReady(cards, total, Date.now()) ? cards : null;
+}
 // The cards of the stack: work that stopped, every open question (an add-on's own too, e.g. Factory's Start?) and every result to check.
 function reviewCount() { return reviewCards().length; }
 // W-003 (owner, 28 Nov: menu badge 31, subtitle 27 in one picture): the subtitle reads THE needs-you number
@@ -174,7 +199,7 @@ function reviewSubtitle() {
   // that part instead of saying "Nothing waits" above cards (ORCH-420), and never another number than the badge
   if (!n) return 'Nothing new needs you. ' + shown + (shown === 1 ? ' card you put off is still here.' : ' cards you put off are still here.');
   // ORCH-2316 (R2 A, draft r2-a): "10 things need you. 2 hold up work now." (the second sentence only when any does)
-  const laneOf = window.UI?.review?.laneOf || (c => c?.card_kind?.lane), held = reviewCards().filter(c => laneOf(c) === 'holds_up').length;
+  const laneOf = window.UI?.review?.laneOf || (c => c?.card_kind?.lane), held = reviewCards().filter(c => laneOf(c) === 'holds_up' && !c.new_request).length;  // E2E r12 #21: a new request holds up nothing yet
   return n + (n === 1 ? ' thing needs you.' : ' things need you.') + (held ? ' ' + held + (held === 1 ? ' holds up work now.' : ' hold up work now.') : '');
 }
 // The words the "All cards" list shows for an answered card (the same as the deck's own summary).
@@ -484,7 +509,7 @@ function mountHomeResult(host) {
 function reviewApi() {
   return {
     get workspace() { return clean(state?.workspace || ''); },
-    stack: async () => reviewCards(),
+    stack: async () => reviewStack(),
     answered: async () => reviewAnswered(),
     fileUrl: (c, ref) => {
       if (typeof c?.ticket !== 'string') return '';
@@ -1113,6 +1138,8 @@ function reviewSetWaiting(main, deck) {
 }
 // Mount the kit page once per host (render() calls this after every reconcile; the mounted host is left alone).
 function mountReview(main) {
+  if (reviewMain !== main) reviewOddSince = 0;  // a new visit starts its wait afresh
+  reviewMain = main;
   // the list's place and the place of the Waiting / Answered switch are filled once and left alone by the paint
   main.querySelectorAll('[data-review-side],[data-review-nav]').forEach(s => { if (!mounts.has(s)) mounts.set(s, {destroy() {}}); });
   // a list place the paint just made (the window crossed a width, the right panel opened) is drawn from the deck on screen

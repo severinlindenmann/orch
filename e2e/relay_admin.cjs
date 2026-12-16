@@ -82,9 +82,9 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
 
   // Phones: a code that can reach A
   await p.goto(admin + '/admin#phones');
-  // (ORCH-3440: New code or link in the top bar opens a panel; a workspace it can reach is found by name and added)
-  await mainAction('New code or link').click();
-  const ph = p.locator('dialog.sheet[aria-label="New code or link"]');
+  // (ORCH-3440, ORCH-4140: New phone code in the top bar opens a panel; a workspace it can reach is found by name and added)
+  await mainAction('New phone code').click();
+  const ph = p.locator('dialog.sheet[aria-label="New phone code"]');
   await ph.getByLabel('Name', { exact: true }).fill('E2E phone');
   await ph.getByRole('searchbox', { name: 'Add a workspace' }).fill(A);
   await ph.getByRole('button', { name: `Add ${A}`, exact: true }).click();

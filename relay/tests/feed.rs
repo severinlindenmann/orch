@@ -33,7 +33,7 @@ async fn device(t: &T, ws: &[&Ws], kind: &str, seed: Option<u8>) -> Dev {
         .admin_json(
             "POST",
             "/admin/api/phones",
-            Some(json!({"name": format!("My {kind}"), "kind": kind, "workspaces": ids})),
+            Some(json!({"name": format!("My {kind}"), "kind": "phone", "workspaces": ids})),
         )
         .await;
     assert_eq!(s, 201, "{v}");
@@ -58,6 +58,9 @@ async fn device(t: &T, ws: &[&Ws], kind: &str, seed: Option<u8>) -> Dev {
         .unwrap();
     assert_eq!(r.status(), 201);
     let v: Value = r.json().await.unwrap();
+    if kind == "browser" {
+        t.as_old_browser(v["phone_id"].as_str().unwrap());
+    }
     Dev {
         id: v["phone_id"].as_str().unwrap().into(),
         token: v["token"].as_str().unwrap().into(),

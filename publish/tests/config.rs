@@ -42,3 +42,69 @@ fn idle_secs_default_by_mode() {
         std::env::remove_var(format!("ORCH_PUBLISH_{k}"));
     }
 }
+
+#[test]
+fn frame_url_must_be_a_bare_address_with_its_own_name() {
+    use orch_publish::config::parse_frame_url;
+    let pub_url = "https://publish.example.com";
+    assert_eq!(parse_frame_url("", pub_url).unwrap(), None);
+    assert_eq!(
+        parse_frame_url(" https://View.Example.NET/ ", pub_url)
+            .unwrap()
+            .as_deref(),
+        Some("https://view.example.net")
+    );
+    assert_eq!(
+        parse_frame_url("https://view.example.net:8443", pub_url)
+            .unwrap()
+            .as_deref(),
+        Some("https://view.example.net:8443")
+    );
+    for bad in [
+        "view.example.net",            // no scheme
+        "http://view.example.net",     // http on an https server
+        "https://publish.example.com", // the public address itself
+        "https://Publish.Example.com.",
+        "https://view.example.net/frame", // a path
+        "https://u@view.example.net",     // user info
+        "https://203.0.113.10",           // an IP address
+        "https://localhost",              // no dot
+        "https://vi_ew.example.net",      // not a host name
+    ] {
+        assert!(parse_frame_url(bad, pub_url).is_err(), "{bad} was taken");
+    }
+    // a sub-domain of the public address's domain is allowed (owner, 15 Dec: no new domain)
+    assert_eq!(
+        parse_frame_url("https://view.example.com", pub_url)
+            .unwrap()
+            .as_deref(),
+        Some("https://view.example.com")
+    );
+    // a test server on http may have an http frame address
+    assert!(parse_frame_url("http://view.frames.test", "http://publish.test").is_ok());
+}
+
+#[test]
+fn a_frame_address_that_is_an_app_host_stops_the_start() {
+    let mut c = Config::new("/tmp/x".into(), "t".into());
+    c.public_url = "https://publish.example.com".into();
+    c.frame_url = Some("https://view.example.net".into());
+    assert!(c.validate().is_ok());
+    assert!(!c.frame_shares_domain());
+    c.app_hosts = vec![orch_publish::config::AppHost {
+        host: "travel.example.net".into(),
+        app: "travel".into(),
+        workspace: "ws".into(),
+    }];
+    assert!(
+        c.validate().is_ok(),
+        "another name on the same domain is fine"
+    );
+    // the frame then shares its domain with an app host: it never clears that domain's cookies
+    assert!(c.frame_shares_domain());
+    c.app_hosts[0].host = "view.example.net".into();
+    assert!(c.validate().is_err());
+    let mut c = Config::new("/tmp/x".into(), "t".into());
+    c.frame_error = Some("ORCH_PUBLISH_FRAME_URL 'x' is not an address".into());
+    assert!(c.validate().is_err());
+}

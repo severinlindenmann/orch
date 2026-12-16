@@ -102,6 +102,7 @@ def budget(cands: list[Candidate], at: datetime) -> dict:
             "week_used": float(week.pct),
             "week_cap": caps.get("week", 100.0),
             "week_resets_at": week.resets_at,
+            "active": c.use.active is True,  # ORCH-4211: the dispatcher paces only the account helpers use
         }
         if short is not None and short.pct is not None:
             row.update(short_used=float(short.pct), short_cap=caps.get("5h", 100.0))

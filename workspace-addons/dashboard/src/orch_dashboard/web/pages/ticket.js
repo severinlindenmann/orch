@@ -2448,16 +2448,36 @@ function sinceThen(t) {
   return [...latest].filter(([ref, x]) => String(ref.view?.status || '').toLowerCase() === x.word).map(([ref, x]) => ({url:ref.url, number:refKey(ref.url).replace(/^#/, ''), word:x.word, at:x.at}));
 }
 function sinceThenLine(t) {
-  const rows = sinceThen(t);
+  let rows = sinceThen(t);
+  // E2E r12 #19: a Done ticket whose pull request shows merged says so even when no refresh line recorded when
+  if (!rows.length && t.status === 'done' && t.summary) rows = prRefs(t).filter(l => String(l.view?.status || '').toLowerCase() === 'merged').map(l => ({url:l.url, number:refKey(l.url).replace(/^#/, ''), word:'merged', at:null}));
   if (!rows.length) return null;
-  const said = x => 'pull request ' + x.number + (['merged', 'closed'].includes(x.word) ? ' ' + x.word : ' changed to ' + x.word) + ' on ' + localStamp(new Date(x.at).toISOString(), false);
+  const said = x => 'pull request ' + x.number + (['merged', 'closed'].includes(x.word) ? ' ' + x.word : ' changed to ' + x.word) + (x.at == null ? '' : ' on ' + localStamp(new Date(x.at).toISOString(), false));
   return h('p', {className:'meta', 'data-key':'since-then-' + t.id}, 'Since then: ', rows.flatMap((x, i) => [i ? ', ' : null, h('a', {href:safeHref(x.url), target:'_blank', rel:'noopener noreferrer'}, said(x))]), '.');
 }
 // "In short": the helper's summary as written, whole (no Show more toggle), and under it the computed "Since then"
 // line (W-033).
+// E2E r12 #19: once the ticket is Done, a sentence of the summary that says what is left ("Left: the queue's verdict")
+// is no longer true, so it is not shown; the rest stays as written.
+const LEFT_SENTENCE = /^(?:what(?:'s| is) left|still left|left(?: to do)?|remaining|to do|next)\s*:/i;
+const LEFT_ITEM = /^\s*(?:[-*\u2022]|\d+[.)])\s+/;  // a list line under a bare "Left:" goes with it
+function summaryShown(t) {
+  const said = String(t.summary || '');
+  if (t.status !== 'done') return said;
+  let inLeft = false;
+  return said.split('\n').flatMap(line => {
+    if (inLeft && LEFT_ITEM.test(line)) return [];
+    const parts = line.replace(/([.!?])[ \t]+/g, '$1\n').split('\n');  // its sentences (no look-behind: older Safari)
+    const kept = parts.filter(x => !LEFT_SENTENCE.test(x.trim())), last = parts[parts.length - 1].trim();
+    inLeft = LEFT_SENTENCE.test(last) && /:$/.test(last);
+    const out = kept.join(' ');
+    return out.trim() || !line.trim() ? [out] : [];
+  }).join('\n').trim();
+}
 function overviewInShort(t) {
   if (!t.summary) return null;
-  return [h('p', {className:'preserve-lines', 'data-key':'summary'}, h('strong', {}, 'In short. '), linkRefs(t, t.summary)), sinceThenLine(t)];
+  const shown = summaryShown(t);
+  return [shown ? h('p', {className:'preserve-lines', 'data-key':'summary'}, h('strong', {}, 'In short. '), linkRefs(t, shown)) : null, sinceThenLine(t)];
 }
 // ORCH-2140 W4 (owner accepted A) and O-07 / W-028 (28 Nov): one Result card, short enough that Close it / Keep working
 // are on the first screen. In short, the result (one file shows itself, the others are rows), one tasks line, the
@@ -2931,7 +2951,7 @@ function ticketBar(t, run, main, menu, filled) {
     // W-028 (owner chose A, 28 Nov): while it is your turn (a result waits for Looks good) the filled button is
     // Looks good under the result, so Open in Live is outlined
     const yourTurn = t.status === 'review' || ticketDoneAsked(t);
-    first = ticketButton([iconEl('target'), 'Open in ' + liveLayerName()], (filled || yourTurn ? 'outline' : 'primary') + ' sm', () => window.LiveLayer.open(t.id, true), {'data-key':'ticket-open-layer'});
+    first = ticketButton([iconEl('target'), 'Open in ' + liveLayerName()], (filled || yourTurn || ticketNoHelperTool() ? 'outline' : 'primary') + ' sm', () => window.LiveLayer.open(t.id, true), {'data-key':'ticket-open-layer'});
   }
   const chat = typeof ticketChatButton === 'function' ? ticketChatButton(t) : null;
   const cells = [first, ...main, chat, menu].filter(Boolean);
