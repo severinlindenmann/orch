@@ -108,3 +108,21 @@ fn a_frame_address_that_is_an_app_host_stops_the_start() {
     c.frame_error = Some("ORCH_PUBLISH_FRAME_URL 'x' is not an address".into());
     assert!(c.validate().is_err());
 }
+
+/// ORCH-4214: a frame address on the public address's domain starts, with a warning that names the domain and
+/// recommends a domain of its own; a separate domain starts without one.
+#[test]
+fn a_frame_address_on_the_same_domain_warns_at_start() {
+    let mut c = Config::new("/tmp/x".into(), "t".into());
+    c.public_url = "https://publish.example.com".into();
+    assert!(c.frame_same_site_warning().is_none());
+    c.frame_url = Some("https://view.example.net".into());
+    assert!(c.frame_same_site_warning().is_none());
+    c.frame_url = Some("https://publish-view.example.com".into());
+    assert!(c.validate().is_ok());
+    let w = c.frame_same_site_warning().unwrap();
+    assert!(
+        w.contains("example.com") && w.contains("domain of its own"),
+        "{w}"
+    );
+}

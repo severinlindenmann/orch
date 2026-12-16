@@ -12,9 +12,9 @@ own hooks call `orch run event --kind idle` (also when an error such as a usage 
 ended the turn: the tool then fires its failure hook instead of the normal one, ORCH-689), a generic agent
 calls `orch run done`. Any number of live sessions per workspace, unless Settings > Helper > Helpers at
 once (workspace.live_max) sets a limit; then a start waits in line for a slot. A session idle (or
-waiting for a person) for an hour (workspace.live_idle_minutes; 10 minutes once the ticket is in Review,
-Done or Dropped, and such a session does not count toward the limit, nor does one idle while it only waits for
-pull request checks), or on a ticket Done for that long,
+waiting for a person) for an hour (workspace.live_idle_minutes: the tool's prompt cache is gone then; 10
+minutes once the ticket is in Review, Done or Dropped and the sessions are full, about five open, ORCH-3974;
+such a session does not count toward the limit, nor does one idle while it only waits for pull request checks)
 is closed on the next `orch run` call (there is no daemon), but never while it runs a wait on pull request
 checks (that wait merges on green, ORCH-221); its session id stays on the ticket, so the next start
 continues it.
@@ -45,7 +45,7 @@ from orch import adapters, brake, diag, history, holders, modelpick, people, pro
 from orch.errors import Refused
 from orch.launchenv import TMUX_DIRS, person_dirs  # where a person's tmux sits (Homebrew, /usr/local)
 
-CROWDED_AT = 4  # with no limit set: this many open sessions make idle ones on finished tickets close early
+CROWDED_AT = 5  # with no limit set: this many open sessions make idle ones on finished tickets close early
 IDLE_SECONDS = 60 * 60
 FINISHED_IDLE_SECONDS = 10 * 60  # a session on a ticket in Review, Done or Dropped closes after this
 LOAD_STOP = 30.0  # no new helper while the 1-minute load average is above this (also with no limit set)
@@ -2600,10 +2600,10 @@ def stop_not_allowed(root: Path, people_ids=(), phones=()) -> list[str]:
 
 
 def cleanup(root: Path) -> list[str]:
-    """Close live sessions that have waited (idle, or for a person) for more than the limit, or whose ticket
-    has been Done that long (no daemon: this runs on every `orch run` call), and remove tmux sessions whose
-    claim is gone. The limit is [workspace] live_idle_minutes, an hour by default: the tool's prompt cache
-    is gone by then. The session id stays on the ticket, so Continue resumes."""
+    """Close live sessions that have waited (idle, or for a person) for more than the limit, never only
+    because their ticket closed (ORCH-3974; no daemon: this runs on every `orch run` call), and remove tmux
+    sessions whose claim is gone. The limit is [workspace] live_idle_minutes, an hour by default: the tool's
+    prompt cache is gone by then. The session id stays on the ticket, so Continue resumes."""
     limit = idle_seconds(root)
     closed = []
     for rec in records(root):
@@ -2634,7 +2634,8 @@ def cleanup(root: Path) -> list[str]:
         # the full hour, so Continue on a Review ticket keeps its session (fb4). Attention keeps the hour.
         short = live.get("state") == "idle" and _finished(root, tid) and _crowded(root)
         lim = min(limit, FINISHED_IDLE_SECONDS) if short else limit
-        if not (idle > lim or _done_for(root, tid, limit)):
+        # ORCH-3974: never closed only because its ticket closed; the cache keeps until the idle limit
+        if not idle > lim:
             continue  # not due: the costly looks below (its transcript, up to 16 MB) wait (ORCH-3723)
         if _runs_check_wait(rec):
             continue  # it waits for pull request checks on purpose: a close would kill the merge (ORCH-221)
@@ -2674,15 +2675,6 @@ def _unclaim_close(root: Path, rec: dict) -> None:
         now = runs.read(root, rec["ticket"])
         if now and now["run"] == rec["run"] and now.pop("closing", None):
             runs._write(root, now)
-
-
-def _done_for(root: Path, tid: str, limit: float) -> bool:
-    """True when the ticket has been Done for longer than limit seconds."""
-    with contextlib.suppress(Exception):
-        t = tickets.load(root, tid)
-        if t.get("status") == "done":
-            return time.time() - runs._parse(t["updated_at"]) > limit
-    return False
 
 
 def check_starting(
