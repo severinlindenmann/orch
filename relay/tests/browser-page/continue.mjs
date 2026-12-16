@@ -71,10 +71,10 @@ try {
   await page.getByRole('heading', { name: 'Chats' }).waitFor({ timeout: 20000 });
   await page.locator('.b-me summary').click();
   await page.getByRole('button', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: 'Sign out everywhere' }).waitFor();
-  await page.getByRole('button', { name: 'Sign out everywhere' }).scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: 'Sign out all browsers' }).waitFor();
+  await page.getByRole('button', { name: 'Sign out all browsers' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${OUT}/settings-signout-all-1280.png` });
-  await page.getByRole('button', { name: 'Sign out everywhere' }).click();
+  await page.getByRole('button', { name: 'Sign out all browsers' }).click();
   await page.getByRole('heading', { name: 'Sign out on every browser?' }).waitFor();
   await page.locator('[data-signout-yes]').click();
   await page.getByRole('heading', { name: 'You are signed out' }).waitFor();
