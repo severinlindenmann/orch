@@ -170,15 +170,36 @@
   }
 
   // ---- the Start tab: pinned pages and apps of each workspace, its dashboard in a new tab ----
+  function tilesHtml(tiles) {
+    return `<div class="x-tiles">${tiles.map((t) => (t.open === 'viewer'
+      ? `<button type="button" class="x-tile" data-view-pub="${esc(t.url)}" data-title="${esc(t.title)}"><span class="x-tile-ic" aria-hidden="true">${ic('page', 18)}</span><span class="truncate">${esc(t.title)}</span></button>`
+      : `<a class="x-tile" href="${esc(t.url)}" target="_blank" rel="noopener noreferrer"><span class="x-tile-ic" aria-hidden="true">${ic(t.kind === 'file' ? 'page' : 'globe', 18)}</span><span class="truncate">${esc(t.title)}</span>${ic('external', 14)}</a>`)).join('')}</div>`;
+  }
+  // ORCH-4249 "Your workspaces" (the relay page /login): every workspace the person has a right on, as even tiles:
+  // what needs them there, Open dashboard, its pins; Offline and Address not set say why it does not open.
+  function placesHtml() {
+    const { rows, summary } = R.placeRows(D.places, (id) => (wsById(id) ? wsNeeds(id) : null));
+    if (!rows.length) return `<div class="empty-state"><span class="ico">${ic('pinned', 20)}</span><strong>No workspace yet</strong><p>Your relay admin gives you the workspaces you may open.</p></div>`;
+    const at = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
+    return (summary ? `<p class="muted x-start-sum">${esc(summary)}</p>` : '') + `<div class="x-start-grid">${rows.map((r, i) => {
+      const w = wsById(r.id) || { name: r.name, c: COLORS[i % COLORS.length], last_seen: r.state === 'open' ? new Date().toISOString() : r.last_seen };
+      const sub = r.state === 'offline' ? 'Offline' : r.state === 'noaddress' ? 'Address not set' : r.needs > 0 ? r.needs + ' need you' : r.needs === 0 ? 'Nothing waiting' : '';
+      const why = r.state === 'offline' ? (r.last_seen ? 'Not heard from since ' + at(r.last_seen) : 'Not heard from yet') : r.state === 'noaddress' ? 'Your relay admin can set it' : '';
+      return `<section class="card x-start${r.state === 'open' ? '' : ' is-off'}" aria-label="${esc(r.name)}"><div class="card-h x-start-h">${wsb(w)}<span class="grow x-start-name"><strong class="truncate">${esc(r.name)}</strong>${sub ? `<span class="meta${r.needs > 0 && r.state === 'open' ? ' x-start-busy' : ''}">${esc(sub)}</span>` : ''}</span></div>
+        <div class="x-start-body">${r.state === 'open'
+          ? `<a class="btn outline x-start-open" href="${esc(r.dashboard)}" target="_blank" rel="noopener noreferrer" data-dashboard>${ic('external', 14)}Open dashboard</a>${r.local ? `<a class="meta x-start-local" href="${esc(r.local)}" target="_blank" rel="noopener noreferrer" title="${esc(r.local)}">Open on its own computer</a>` : ''}`
+          : `<p class="meta">${esc(why)}</p>`}</div>
+        ${r.state === 'open' && r.tiles.length ? tilesHtml(r.tiles) : ''}</section>`;
+    }).join('')}</div><p class="meta x-list-note">A dashboard opens in a new tab and asks for its own sign-in. Some are only on the private network.</p>`;
+  }
   function startHtml() {
+    if (Array.isArray(D.places)) return placesHtml();
     const rows = R.startRows(D.ws);
     if (!rows.length) return `<div class="empty-state"><span class="ico">${ic('pinned', 20)}</span><strong>Nothing pinned yet</strong><p>Pin pages in Publish on the computer. A workspace's dashboard shows here once your relay admin set its address.</p></div>`;
     return rows.map((r) => {
       const w = wsById(r.id) || { name: r.name, c: '' };
       return `<section class="card x-start" aria-label="${esc(r.name)}"><div class="card-h x-start-h">${wsb(w)}<strong class="grow truncate">${esc(r.name)}</strong>${r.dashboard ? `<a class="btn outline sm" href="${esc(r.dashboard)}" target="_blank" rel="noopener noreferrer" data-dashboard>${ic('external', 14)}Dashboard</a>` : ''}</div>
-        ${r.tiles.length ? `<div class="x-tiles">${r.tiles.map((t) => (t.open === 'viewer'
-          ? `<button type="button" class="x-tile" data-view-pub="${esc(t.url)}" data-title="${esc(t.title)}"><span class="x-tile-ic" aria-hidden="true">${ic('page', 18)}</span><span class="truncate">${esc(t.title)}</span></button>`
-          : `<a class="x-tile" href="${esc(t.url)}" target="_blank" rel="noopener noreferrer"><span class="x-tile-ic" aria-hidden="true">${ic(t.kind === 'file' ? 'page' : 'globe', 18)}</span><span class="truncate">${esc(t.title)}</span>${ic('external', 14)}</a>`)).join('')}</div>` : '<p class="meta x-start-none">Nothing pinned. Pin pages in Publish on the computer.</p>'}</section>`;
+        ${r.tiles.length ? tilesHtml(r.tiles) : '<p class="meta x-start-none">Nothing pinned. Pin pages in Publish on the computer.</p>'}</section>`;
     }).join('') + '<p class="meta x-list-note">A dashboard opens in a new tab and asks for its own sign-in. Some are only on the private network.</p>';
   }
 

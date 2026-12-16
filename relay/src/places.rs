@@ -217,7 +217,7 @@ pub async fn login() -> Response {
     (
         StatusCode::SEE_OTHER,
         [
-            (header::LOCATION, "/app"),
+            (header::LOCATION, "/app#start"),
             (header::CACHE_CONTROL, "no-store"),
         ],
     )

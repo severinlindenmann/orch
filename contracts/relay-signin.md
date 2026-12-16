@@ -41,7 +41,7 @@ a ticket signed by another key; connecting the relay again (`orch relay connect 
 
 ## Browser pages (relay public listener)
 
-- `GET /login` (ORCH-4249): `303` to `/app`, the web app, whose home is "Your workspaces" (`GET /app/places`, web
+- `GET /login` (ORCH-4249): `303` to `/app#start`, the web app, whose home is "Your workspaces" (`GET /app/places`, web
   session: every workspace the person has a right on, with its dashboard address, `online`, pins, `local_port` and
   how many things need the person there when the web app may show it).
 

@@ -13,3 +13,30 @@ for (const c of V.cases) {
     assert.deepStrictEqual(R[c.fn](...c.args), c.want);
   });
 }
+
+// ORCH-4249: Your workspaces (placeRows)
+test('placeRows: state, needs, local link, pins and the summary line', () => {
+  const pins = [{ kind: 'app', title: 'Bookings', url: 'https://pub.example/a/x' }, { kind: 'evil', title: 'x', url: 'javascript:alert(1)' }];
+  const places = [
+    { id: 'ws_a', name: 'Fernscout', dashboard_url: 'https://fern.example.com', online: true, local_port: 64381, pins },
+    { id: 'ws_b', name: 'ORCH\nDevelopment', dashboard_url: 'https://orch.example.com', online: true, local_port: 80 },
+    { id: 'ws_c', name: 'Personal', dashboard_url: 'https://p.example.com', online: false, local_port: 64000, last_seen: '2026-12-16T09:12:00Z' },
+    { id: 'ws_d', name: 'Publish site', dashboard_url: null, online: true },
+    { id: 'ws_e', name: 'Bad address', dashboard_url: 'http://plain.example.com', online: true },
+    { id: 5, name: 'no id' },
+  ];
+  const needs = { ws_a: 7, ws_b: 3, ws_d: 0 };
+  const { rows, summary } = R.placeRows(places, (id) => (id in needs ? needs[id] : null));
+  assert.deepStrictEqual(rows.map((r) => [r.id, r.state, r.needs]), [
+    ['ws_a', 'open', 7], ['ws_b', 'open', 3], ['ws_c', 'offline', null], ['ws_d', 'noaddress', 0], ['ws_e', 'noaddress', null],
+  ]);
+  assert.strictEqual(rows[0].local, 'http://127.0.0.1:64381/');
+  assert.strictEqual(rows[1].local, null, 'a port under 1024 is not taken');
+  assert.strictEqual(rows[2].local, null, 'offline: no local link');
+  assert.strictEqual(rows[1].name, 'ORCH Development');
+  assert.deepStrictEqual(rows[0].tiles.map((t) => t.title), ['Bookings']);
+  assert.strictEqual(summary, '10 things need you in 2 workspaces.');
+  assert.strictEqual(R.placeRows([{ id: 'x', name: 'X', dashboard_url: 'https://x.example', online: true }], () => 1).summary, '1 thing needs you in 1 workspace.');
+  assert.strictEqual(R.placeRows([], () => 0).summary, '');
+  assert.deepStrictEqual(R.placeRows(null).rows, []);
+});

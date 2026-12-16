@@ -1,6 +1,6 @@
 /* data: workspaces, tickets, questions and texts read over /v1/phone/*. */
   // ---- data ----
-  const D = { ws: [], tickets: [], questions: [], messages: [], thread: [], loaded: false };
+  const D = { ws: [], tickets: [], questions: [], messages: [], thread: [], places: null, loaded: false };
   const V = { id: null, shown: null, filter: 'all', answered: {}, answeredQ: {}, answerIds: {}, staged: null, sending: false, sendId: null, gen: 0 };
 
   // without a connection nothing is known to be online: the kept copy shows when each was last seen (ORCH-4144)
@@ -33,6 +33,8 @@
       api('GET', '/v1/phone/questions'),
       api('GET', '/v1/phone/messages?limit=200'),
     ]);
+    // ORCH-4249: Your workspaces (every right, not only the web app's); an old browser link has none
+    D.places = DEV && DEV.web ? await api('GET', '/app/places').then((r) => (Array.isArray(r && r.items) ? r.items : null), () => D.places) : null;
     D.ws = (Array.isArray(ws) ? ws : ws.items || []).map((w, i) => ({ ...w, c: COLORS[i % COLORS.length] }));
     D.tickets = (up.items || []).map((u) => ({
       id: u.workspace + '/' + u.ticket, ws: u.workspace, ticket: u.ticket, key: u.key || '',

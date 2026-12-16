@@ -1689,5 +1689,5 @@ async fn your_workspaces_lists_every_right_with_address_pins_and_local_port_and_
         .await
         .unwrap();
     assert_eq!(r.status(), 303);
-    assert_eq!(r.headers()["location"], "/app");
+    assert_eq!(r.headers()["location"], "/app#start");
 }
