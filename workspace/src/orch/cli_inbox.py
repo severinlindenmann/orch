@@ -27,6 +27,9 @@ def add_parsers(sub, common) -> None:
     x.add_argument("files", nargs="*", help="files to drop (kept as they are, with their metadata)")
     x.add_argument("--text", default="", help="words that go with the files (or alone)")
     x.add_argument("--stdin", metavar="NAME", help="read one file's bytes from stdin, under this name")
+    x.add_argument(
+        "--text-stdin", action="store_true", help="read the words from stdin (they stay off the command line)"
+    )
     x.add_argument("--ticket", help="the ticket it belongs to (from outside: a proposal only)")
     x.add_argument(
         "--from",
@@ -43,6 +46,11 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--group", default=None, metavar="b_...", help="add to this group (one drop in parts)")
     x = s.add_parser("put", parents=[common], help="put items on a ticket as one note with all their files")
     x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...), then the ticket last")
+    x.add_argument(
+        "--to-closed",
+        action="store_true",
+        help="a person only: also onto a closed ticket; it stays closed and no helper starts",
+    )
     x = s.add_parser("new", parents=[common], help="make one new ticket from items (a person only)")
     x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
     x.add_argument(
@@ -92,6 +100,14 @@ def dispatch(args, root: Path) -> bool:
         _out(args, d, inbox_drop.text_list(d))
     elif args.sub == "drop":
         files = [_read(f) for f in args.files]
+        text = args.text
+        if args.text_stdin:  # ORCH-4172 L1: words that may hold a secret never sit in the process list
+            if args.stdin or text:
+                raise Refused("--text-stdin goes alone: not with --stdin or --text.")
+            raw = sys.stdin.buffer.read(inbox_drop.FILE_MAX + 1)
+            if len(raw) > inbox_drop.FILE_MAX:
+                raise Refused("The words are over 25 MB. Make them shorter.")
+            text = raw.decode("utf-8", "replace")
         if args.stdin:
             raw = sys.stdin.buffer.read(inbox_drop.FILE_MAX + 1)
             if len(raw) > inbox_drop.FILE_MAX:
@@ -104,7 +120,7 @@ def dispatch(args, root: Path) -> bool:
         r = inbox_drop.drop(
             root,
             files,
-            text=args.text,
+            text=text,
             source=source,
             frm=args.sender,
             batch=args.group,
@@ -118,7 +134,7 @@ def dispatch(args, root: Path) -> bool:
         *items, ref = args.items
         tid = tickets.resolve_cli(root, ref, json_output=args.json)
         how = "person" if who.startswith("human:") else "agent"
-        r = inbox_drop.put(root, items, tid, how=how, by=who)
+        r = inbox_drop.put(root, items, tid, how=how, by=who, to_closed=args.to_closed)
         _out(args, r, inbox_drop.text_put(r))
     elif args.sub == "new":
         r = inbox_drop.new(root, args.items, title=args.title, by=who)

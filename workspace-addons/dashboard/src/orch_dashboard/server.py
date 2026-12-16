@@ -91,6 +91,9 @@ SETTINGS_OPS = (
     "config.permissions",
     "config.agent",
     "live.set",
+    "setting.set",  # ORCH-4150
+    "askwhen.set",
+    "askwhen.reset",
     "workflow.set",
     "reviewer.set",
     "reviewer.kinds",
@@ -1937,7 +1940,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2652,6 +2655,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if body.get("op") in actions.LOCAL_RUN_OPS and (self._frame is not None or not launch):
             # a "!" line is a shell with the owner's logins and keys: the sign-in link's session only (ORCH-3279)
             return self._send(403, actions.LOCAL_RUN_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
+        if body.get("op") in actions.OWNER_ONLY_OPS and (self._frame is not None or not launch):
+            return self._send(403, actions.WEB_APP_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
         if tok is not None:  # a password, outside-account or (retired) token sign-in acts as its own person
             if body.get("op") in ("person.set", "person.add"):  # never the computer's "You: ..."
@@ -2998,6 +3003,21 @@ def act_reply(body: dict, extra) -> dict:
                 for f in (failed if isinstance(failed, list) else [])[:50]
                 if isinstance(f, dict) and type(f.get("index")) is int
             ],
+        }
+    if body.get("op") == "inbox.drop" and isinstance(extra, dict):
+        # ORCH-4281: the drop place on a ticket page says in one line what happened: on the ticket (and whether its
+        # helper reads it now), or kept in the Inbox; Undo takes the group back by its id
+        put = extra.get("put") if isinstance(extra.get("put"), dict) else None
+        started = put.get("started") if put else None
+        batch = extra.get("batch")
+        reply["drop_result"] = {
+            "batch": batch if isinstance(batch, str) and re.fullmatch(r"b_[a-z0-9]{6,32}", batch) else None,
+            "put": bool(put and put.get("put")),
+            "helper": started if started in ("woke", "started") else None,
+            "kept_in_inbox": isinstance(extra.get("put_failed"), str),
+            # parts orch refused (a file too big, a kind it does not take): the page names them, never "Added" alone
+            "failed": [str(x)[:200] for x in (extra.get("failed") or [])[:10] if isinstance(x, str)]
+            + [str(x)[:200] for x in ((put or {}).get("failed") or [])[:10] if isinstance(x, str)],
         }
     if body.get("op") in BIG_OPS and isinstance(extra, dict) and isinstance(extra.get("attached"), dict):
         att = extra["attached"]  # which files were kept with the new ticket (names are orch's own)

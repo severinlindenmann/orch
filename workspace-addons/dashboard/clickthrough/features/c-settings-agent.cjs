@@ -26,21 +26,20 @@ module.exports = {
     // choosing a helper by hand (config.agent): the page only offers the built-in agent tools as radios besides it, and
     // picking those would make Start run the real tool, so the add above (which sends config.agent) is the click.
 
-    // what a helper may do: pick "Asks for risky things", reload, back to what it was
-    const perm = async () => {
-      for (const m of ['ask', 'auto']) if (await k('settings-permissions-' + m).isChecked()) return m;
-      return 'ask';
-    };
+    // what a helper may do (layout M: Settings › What helpers may do, line Change files): Asks first, reload, back
+    await open('#settings/rules');
+    const perm = async () => (await k('rule-files-ask').getAttribute('aria-pressed')) === 'true' ? 'ask' : 'alone';
     const was = await perm();
-    const other = was === 'auto' ? 'ask' : 'auto';
-    await act('config.permissions', () => k('settings-permissions-' + other).check({ force: true }));
+    const other = was === 'alone' ? 'ask' : 'alone';
+    await act('config.permissions', () => k('rule-files-' + other).click());
     await reload();
     must((await perm()) === other, 'the permission choice did not stay after a reload');
-    await act('config.permissions', () => k('settings-permissions-' + was).check({ force: true }));
+    await act('config.permissions', () => k('rule-files-' + was).click());
     await reload();
     must((await perm()) === was, 'the permission choice did not go back');
+    await open('#settings/limits');
 
-    // helpers at once: 3, reload, back to No limit
+    // helpers at once (on Limits since ORCH-4150): 3, reload, back to No limit
     const sel = k('settings-live-max');
     await act('live.set', () => sel.selectOption('3'));
     await reload();
@@ -48,6 +47,7 @@ module.exports = {
     await act('live.set', () => sel.selectOption('none'));
     await reload();
     must((await sel.inputValue()) === 'none', 'Helpers at once did not go back to No limit');
+    await open('#settings/helper');
 
     // Prepare tickets when I save (ORCH-741): on by default; off, reload, back on
     const prep = k('settings-switch-prepare');

@@ -1742,6 +1742,33 @@ def test_live_set_builds_the_helpers_at_once_argv_and_refuses_odd_values():
             build_argv("live.set", bad)
 
 
+def test_setting_set_builds_config_argv_for_terminal_only_settings_and_refuses_the_rest():
+    """ORCH-4150: one op for Limits, Safety rules and the review switches; the value travels after --."""
+    from orch_dashboard.actions import BadRequest, build_argv
+
+    argv = build_argv("setting.set", {"key": "workspace.auto_max", "value": 3})
+    assert argv[:3] == ["config", "set", "workspace.auto_max"] and argv[-2:] == ["--", "3"]
+    assert build_argv("setting.set", {"key": "workspace.ios_builds", "value": "ci"})[-1] == "ci"
+    argv = build_argv(
+        "setting.set", {"key": "workspace.protected_machines", "value": ["shop.example", "db1"]}
+    )
+    assert argv[-1] == "shop.example,db1"
+    assert build_argv("setting.set", {"key": "workspace.protected_machines", "value": []})[-1] == ""
+    assert "--by" in argv  # the core decides who may change it
+    for bad in (
+        {"key": "workspace.auto_max", "value": 11},
+        {"key": "workspace.auto_max", "value": "3"},
+        {"key": "workspace.auto_max", "value": True},
+        {"key": "workspace.ios_builds", "value": "both"},
+        {"key": "workspace.protected_machines", "value": ["-x"]},
+        {"key": "workspace.protected_machines", "value": "a,b"},
+        {"key": "workspace.agent", "value": "x"},
+        {"key": "workspace.auto_max", "value": 2, "extra": 1},
+    ):
+        with pytest.raises(BadRequest):
+            build_argv("setting.set", bad)
+
+
 def test_helpers_at_once_survives_load_settings(tmp_path):
     from orch import config
 
@@ -1752,6 +1779,98 @@ def test_helpers_at_once_survives_load_settings(tmp_path):
     assert load_settings(ws, None)["live_max"] is None  # no limit by default
     config.set_live_max(ws, "3")
     assert load_settings(ws, None)["live_max"] == 3
+
+
+def test_settings_carry_who_may_change_each_terminal_only_setting(tmp_path):
+    """ORCH-4150: the page reads each setting's rule and value from the core's one table."""
+    from orch import config
+
+    from orch_dashboard.data import load_settings
+
+    ws = tmp_path / "ws"
+    (ws / ".orch").mkdir(parents=True)
+    config.set_auto_max(ws, "4")
+    rows = {r["key"]: r for r in load_settings(ws, None)["setting_rules"]}
+    assert rows["workspace.auto_max"]["value"] == 4
+    assert rows["workspace.auto_max"]["who"] == "Helpers may only make it stricter"
+    assert rows["workspace.protected_machines"]["who"] == "Only you"
+    assert rows["workflow.decision_first"]["who"] == "Helpers may change it"
+
+
+def test_settings_page_rows_match_the_core_table_and_the_save_op():
+    """ORCH-4150: every row of pages/settings-limits.js is a setting of orch.settingrules, and every value it can
+    send passes setting.set (the numbers it offers lie in the op's range, its switches and choices are the op's)."""
+    from pathlib import Path
+
+    from orch import settingrules
+
+    web = Path(actions.__file__).parent / "web" / "pages" / "settings-limits.js"
+    code = (
+        "const vm=require('vm'),fs=require('fs');const c={module:{exports:{}},array:v=>Array.isArray(v)?v:[]};"
+        "vm.createContext(c);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),c);"
+        "const S=c.module.exports.SL;console.log(JSON.stringify(Object.fromEntries(Object.entries(S).map("
+        "([k,d])=>[k,{o:d.o||null,sw:d.sw||null,pick:d.pick?d.pick.map(p=>p[0]):null}]))));"
+    )
+    rows = json.loads(
+        subprocess.run(["node", "-e", code, str(web)], capture_output=True, text=True, check=True).stdout
+    )
+    assert set(rows) <= set(settingrules.RULES)
+    for key, d in rows.items():
+        if d["o"]:
+            lo, hi = actions.SETTING_NUMBERS[key]
+            assert all(lo <= v <= hi for v in d["o"]), key
+            for v in d["o"]:
+                assert actions.build_argv("setting.set", {"key": key, "value": v})[:3] == [
+                    "config",
+                    "set",
+                    key,
+                ]
+        for v in d["sw"] or d["pick"] or []:
+            assert v in actions.SETTING_CHOICES[key], key
+    machines = actions.build_argv(
+        "setting.set", {"key": "workspace.protected_machines", "value": ["a.example.com"]}
+    )
+    assert machines[:3] == ["config", "set", "workspace.protected_machines"]
+
+
+def test_ask_when_ops_argv_and_refusals():
+    """ORCH-4150: When helpers ask you: the lines go after `--`, one per argument; bad shapes are refused."""
+    common = ["--by", actions.actor(), "--json"]
+    assert actions.build_argv("askwhen.set", {"lines": ["Money", "  New   words "]}) == [
+        "config",
+        "ask-when",
+        "set",
+        *common,
+        "--",
+        "Money",
+        "New words",
+    ]
+    assert actions.build_argv("askwhen.reset", {}) == ["config", "ask-when", "reset", *common]
+    for bad in (
+        {"lines": []},
+        {"lines": ["x" * 201]},
+        {"lines": [" "]},
+        {"lines": "Money"},
+        {"lines": ["a"] * 31},
+    ):
+        with pytest.raises(actions.BadRequest):
+            actions.build_argv("askwhen.set", bad)
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("askwhen.reset", {"lines": ["x"]})
+
+
+def test_settings_carry_ask_when_and_budget(tmp_path):
+    from orch import askwhen
+
+    from orch_dashboard.data import load_settings
+
+    ws = tmp_path / "ws"
+    (ws / ".orch").mkdir(parents=True)
+    s = load_settings(ws, None)
+    assert s["ask_when"]["own"] is False and s["ask_when"]["lines"] == list(askwhen.DEFAULT)
+    assert s["budget"] is None
+    askwhen.save(ws, ["Money"])
+    assert load_settings(ws, None)["ask_when"] == {"lines": ["Money"], "own": True, "other": True}
 
 
 def test_check_wont_do_argv():
@@ -2637,12 +2756,115 @@ def test_inbox_drop_sends_each_file_through_orch_on_stdin(tmp_path, monkeypatch)
         session=True,
     )
     assert code == 200 and len(calls) == 2, "the words, then each file"
-    (words, _), (argv, stdin) = calls
-    assert "--text=Kitchen" in words and stdin == pic, "the bytes as they are"
+    (words, said), (argv, stdin) = calls
+    assert "--text-stdin" in words and said == b"Kitchen", "the words on stdin, never in the argv (ORCH-4172)"
+    assert not any("Kitchen" in a for a in words)
+    assert stdin == pic, "the bytes as they are"
     assert "--stdin=a.jpg" in argv and not any(a.startswith("--text") for a in argv)
     groups = {a for c, _ in calls for a in c if a.startswith("--group=b_")}
     assert len(groups) == 1, "one group for the whole drop"
     with pytest.raises(actions.BadRequest):
         actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "", "files": []}, session=True)
     with pytest.raises(actions.BadRequest):
-        actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "ticket": "t_abcdef"}, session=True)
+        actions.run_op(
+            tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "ticket": "not a ticket"}, session=True
+        )
+    with pytest.raises(actions.BadRequest):
+        actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "by": "agent:x"}, session=True)
+
+
+def test_inbox_drop_on_a_ticket_puts_the_whole_group_as_one_note(tmp_path, monkeypatch):
+    """ORCH-4281: the drop place on a ticket page: words and files are dropped as one group, then that group is put
+    on the ticket once (one note with all its files); a failed put keeps the drop in the Inbox and says so."""
+    import base64
+
+    calls = []
+
+    class R:
+        stderr = b""
+
+        def __init__(self, out, code=0):
+            self.returncode = code
+            self.stdout = json.dumps(out).encode()
+
+    put_ok = {"v": True}
+
+    def fake(argv, **kw):
+        calls.append(argv)
+        if "put" in argv:
+            return R({"ticket": "t_abcdef", "note": True}) if put_ok["v"] else R({}, 2)
+        return R({"batch": "b_x", "items": [{"id": "m_" + "0" * 16, "new": True}]})
+
+    monkeypatch.setattr(actions, "_run", fake)
+    monkeypatch.setattr(actions, "human_env", lambda root, orch_bin: {})
+    pdf = {"name": "price-list.pdf", "data": base64.b64encode(b"%PDF-1.4").decode()}
+    args = {"text": "From: Marta\nAutumn prices", "files": [pdf], "ticket": "t_abcdef"}
+    code, _, out = actions.run_op(tmp_path, "/bin/orch", "inbox.drop", args, session=True)
+    assert code == 200
+    drops = [c for c in calls if "drop" in c]
+    puts = [c for c in calls if "put" in c]
+    assert len(drops) == 2 and len(puts) == 1, "each part dropped, then ONE put for the whole group"
+    assert not any("--ticket" in a for c in drops for a in c), (
+        "no put per part: that would make a note per file"
+    )
+    group = next(a.removeprefix("--group=") for a in drops[0] if a.startswith("--group="))
+    assert puts[0][puts[0].index("put") + 1 : puts[0].index("put") + 3] == [group, "t_abcdef"]
+    assert "--to-closed" in puts[0], "the ticket page adds to a closed ticket too (it stays closed)"
+    assert out["put"]["ticket"] == "t_abcdef" and "put_failed" not in out
+    calls.clear()
+    put_ok["v"] = False
+    code, _, out = actions.run_op(tmp_path, "/bin/orch", "inbox.drop", args, session=True)
+    assert code == 200 and "Inbox" in out["put_failed"] and "put" not in out, (
+        "kept in the Inbox, said plainly"
+    )
+
+
+def test_a_long_paste_goes_as_a_markdown_file_with_the_message():
+    """ORCH-4280: a message box hands a text over 1500 characters on as message-<day>.md (composer longText). The
+    file is taken whole by ticket.attach; the message then names it, well inside MAX_TEXT, which the words alone pass."""
+    import base64
+
+    text = ("Zeile ä 🙂; " + "x" * 80 + "\n") * 150
+    assert len(text) > actions.MAX_TEXT
+    name = "message-2026-12-16.md"
+    files = [{"name": name, "data": base64.b64encode(text.encode("utf-8")).decode()}]
+    assert actions.attachments("ticket.attach", {"ticket": "t_abcdef", "files": files}) == [
+        (name, text.encode("utf-8"))
+    ]
+    # the words alone would be refused: this is why the box makes a file of them
+    with pytest.raises(actions.BadRequest, match="too long"):
+        actions.OPS["run.send"]({"ticket": "t_abcdef", "text": text})
+    said = f"I added a file to this ticket: {name}. Read it and carry on."
+    assert actions.OPS["run.send"]({"ticket": "t_abcdef", "text": said})[2] == ["t_abcdef", said]
+    assert actions.OPS["chat.say"]({"text": said, "ticket": "t_abcdef"})[2] == [said]
+    # Chat with the helper: the file goes on the Chat ticket first, the message may then have no words
+    assert actions.OPS["chat.say"]({"text": "", "files": [name]}) == (
+        ["chat", "say"],
+        [f"--file={name}"],
+        [""],
+    )
+
+
+def test_a_ticket_drop_answer_says_what_happened_and_names_what_was_refused():
+    """ORCH-4281: the page reads only drop_result: on the ticket or kept in the Inbox, whether its helper reads it,
+    the group id for Undo, and the parts orch refused (never a bare "Added" when one was left out)."""
+    from orch_dashboard.server import act_reply
+
+    out = {
+        "batch": "b_1a2b3c4d",
+        "items": [{"id": "m_" + "0" * 16}],
+        "failed": ["big.mov is over 25 MB. Choose a smaller file."],
+        "put": {"put": ["m_" + "0" * 16], "started": "woke", "failed": []},
+    }
+    d = act_reply({"op": "inbox.drop"}, out)["drop_result"]
+    assert d == {
+        "batch": "b_1a2b3c4d",
+        "put": True,
+        "helper": "woke",
+        "kept_in_inbox": False,
+        "failed": ["big.mov is over 25 MB. Choose a smaller file."],
+    }
+    kept = act_reply({"op": "inbox.drop"}, {"batch": "bad id", "items": [], "put_failed": "kept"})[
+        "drop_result"
+    ]
+    assert kept["batch"] is None and kept["put"] is False and kept["kept_in_inbox"] is True

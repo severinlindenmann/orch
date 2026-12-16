@@ -128,8 +128,11 @@ enum ConversationRules {
         let summary = normalized(summary)
         guard !summary.isEmpty else { return false }
         return items.contains { item in
-            guard item.label == "Result" else { return false }
-            let text = normalized(item.text)
+            // ORCH-4159 (e2e r12 #10): the workspace's own "Ready for your review: <title>\n<summary>" text is the
+            // result too; the summary above it then showed the same words twice.
+            let readyText = item.side == .them && item.text.lowercased().hasPrefix("ready for your review")
+            guard item.label == "Result" || readyText else { return false }
+            let text = normalized(readyText ? ConversationRules.withoutReviewHeadline(item.text) : item.text)
             return !text.isEmpty && (text.contains(summary) || summary.contains(text))
         }
     }

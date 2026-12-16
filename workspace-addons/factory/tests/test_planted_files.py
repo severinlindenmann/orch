@@ -2,21 +2,19 @@
 
 import os
 
-import pytest
+from conftest import needs_links, posix_only
 
 from orch_factory import runfiles, service
 
-posix = pytest.mark.skipif(os.name == "nt", reason="FIFOs are POSIX")
 
-
-@posix
+@posix_only
 def test_a_fifo_in_place_of_the_record_never_hangs_status_or_stop(ws, run):
     os.mkfifo(runfiles.run_dir(ws, "factory") / "factory.json")
     assert run("status", code=1) == {"running": False}  # the fixture's timeout fails a hang
     assert run("stop") == {"stopped": False}
 
 
-@posix
+@posix_only
 def test_a_fifo_in_place_of_the_log_refuses_start_instead_of_hanging(ws, run):
     os.mkfifo(runfiles.run_dir(ws, "factory") / "factory.log")
     refused = run("start", code=2)
@@ -30,6 +28,7 @@ def test_a_folder_in_place_of_the_log_refuses_start(ws, run):
     assert "not a regular file" in refused["error"] and "administrator" not in refused["error"]
 
 
+@needs_links
 def test_a_linked_run_folder_is_refused_with_what_to_do(ws, run, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()

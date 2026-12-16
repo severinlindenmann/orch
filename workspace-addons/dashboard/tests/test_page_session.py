@@ -662,6 +662,9 @@ ACT_ARGS = {
     "review.undo": {"ticket": TID},
     "pause.resume": {},
     "live.set": {"max": 3},
+    "setting.set": {"key": "workflow.decision_first", "value": "on"},
+    "askwhen.set": {"lines": ["Money"]},
+    "askwhen.reset": {},
     "copies.set": {"mode": "off"},
     "workspace.set": {"field": "name", "text": "Demo"},
     "workspace.propose": {},
@@ -679,6 +682,7 @@ ACT_ARGS = {
     "relay.connect": {
         "line": "orch relay connect https://relay.example --workspace ws_abcdefghij --token orn_" + "x" * 20
     },
+    "relay.web_app": {"off": True},
     "copies.approve": {"ticket": TID, "tip": "a" * 40, "control_paths": 0, "paths_hash": "12345678"},
     "look.set": {"icon": "bolt", "color": "auto"},
     "look.shared": {"on": False},

@@ -149,7 +149,60 @@ def whoami(root: Path) -> dict:
     from orch import onesend
 
     onesend.note_serves(root, who)  # what the relay serves (§12: send once to person, a chat or a workspace)
+    note_web_app(root, who)
     return who
+
+
+# Web app (ORCH-4190): the relay admin turns the browser app on per workspace; whoami says so. The answer is
+# kept in a small file so the dashboard shows it without a network call. An older relay has no `web_app`.
+def _web_app_path(root: Path) -> Path:
+    return root / ".orch" / "run" / "relay" / "web-app.json"
+
+
+def _web_app_clean(raw) -> dict | None:
+    """The web_app object of the relay, field by field (short strings, booleans), or None."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("on"), bool):
+        return None
+
+    def text(v, n):
+        return v[:n] if isinstance(v, str) else None
+
+    return {
+        "on": raw["on"],
+        "by": text(raw.get("by"), 40),
+        "at": text(raw.get("at"), 40),
+        "off_here": raw.get("off_here") is True,
+        "url": text(raw.get("url"), 300),
+    }
+
+
+def note_web_app(root: Path, doc) -> dict | None:
+    """Keep the `web_app` of a whoami answer for the dashboard. Never fails the caller."""
+    state = _web_app_clean(doc.get("web_app") if isinstance(doc, dict) else None)
+    with contextlib.suppress(OSError, Refused):
+        p = _web_app_path(root)
+        if state is None:
+            p.unlink(missing_ok=True)
+        elif net.read_json(p, None) != state:
+            net.write_json(p, state)
+    return state
+
+
+def web_app_state(root: Path) -> dict | None:
+    """What whoami last said about the Web app, or None (an older relay, or not read yet)."""
+    return _web_app_clean(net.read_json(_web_app_path(root), None))
+
+
+def web_app_off(root: Path, off: bool) -> dict:
+    """Turn the Web app off (or on again) for this workspace alone: `PUT /v1/me/web-app {"off": bool}`.
+    Returns the relay's web_app object."""
+    if not isinstance(off, bool):
+        raise Refused("Choose to turn the Web app off or on again.")
+    ans = _api(root, "PUT", "/v1/me/web-app", {"off": off})[1]
+    state = note_web_app(root, {"web_app": ans.get("web_app", ans) if isinstance(ans, dict) else None})
+    if state is None:
+        raise Refused("The relay did not say whether the Web app is on. Try again later.")
+    return state
 
 
 # After a relay upgrade (ORCH-3266) the workspace notices the new release by itself: at most every
@@ -4694,6 +4747,8 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         if f.stem in done_ids:
             continue  # handled: not even read again
         m = net.read_json(f, None)
+        if isinstance(m, dict) and m.get("type") == "drop":
+            continue  # ORCH-4172: an Inbox drop waits for a person, never for a helper (a second guard)
         if isinstance(m, dict) and m.get("id") == f.stem and f"{m.get('from')}/{f.stem}" not in done_ids:
             pending.append(m)
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
@@ -5772,6 +5827,29 @@ def pickups(root: Path, waiting: bool = False) -> list[dict]:
     ]
     return [
         r for r in rows if not waiting or not r.get("run") and not r.get("not_started") and not r.get("hold")
+    ]
+
+
+PASSED_ON_RECENT_S = 30 * 60  # ORCH-4288: how far back `orch relay inbox` names texts passed on to a ticket
+
+
+def passed_on_recently(root: Path, seconds: int | None = None) -> list[dict]:
+    """ORCH-4288: texts from other workspaces passed on to a ticket (not Chat) in the last `seconds`, oldest
+    first; never a new request or one held for the person's OK, and in a helper's run only its own ticket.
+    Another reader (the automation's inbox pull) may have handled them, so a helper waiting for a reply sees
+    in `orch relay inbox` where it went instead of only "No new messages"."""
+    import time
+
+    since = time.time() - (PASSED_ON_RECENT_S if seconds is None else seconds)
+    own = os.environ.get("ORCH_TICKET") if os.environ.get("ORCH_RUN") else None  # a helper: own ticket only
+    return [
+        r
+        for r in pickups(root)
+        if not r.get("general")
+        and not r.get("new")  # a new request made its own ticket: that is no reply to anyone's send
+        and not r.get("hold")  # it waits for the person's OK, no input yet
+        and (own is None or r["ticket"] == own)
+        and _epoch(r.get("at")) >= since
     ]
 
 

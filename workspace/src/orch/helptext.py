@@ -195,6 +195,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "config get": ("orch config get", "orch config get workspace.name"),
     "config set": ('orch config set workspace.name "Web team"',),
     "config propose": ("orch config propose",),
+    "config ask-when": ("orch config ask-when", 'orch config ask-when set -- "Anything that costs money"'),
     "config agent": ("orch config agent add <name> --command <command>",),
     "agents": ("orch agents test <name>",),
     "agents test": ("orch agents test <name>",),

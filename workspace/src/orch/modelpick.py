@@ -75,13 +75,25 @@ def _text(ticket: dict) -> str:
     return " ".join(str(ticket.get(k) or "") for k in ("title", "note", "description", "done_when")).strip()
 
 
-def pick(ticket: dict) -> tuple[str, str]:
-    """(model, why in one plain line) from the ticket alone: Sonnet or Opus, never Haiku or Fable (a person's
-    choice only). Opus unless the work is clearly small."""
+def kind_of(ticket: dict) -> str | None:
+    k = ticket.get("kind")
+    return k.get("name") if isinstance(k, dict) else None
+
+
+def pick(ticket: dict, rules: dict | None = None) -> tuple[str, str]:
+    """(model, why in one plain line). A person's rule for the ticket's kind of work (Settings, Model for each
+    kind of work: `rules` = config.model_rules) comes first; any model there is the person's choice. Else from
+    the ticket alone: Sonnet or Opus, never Haiku or Fable. Opus unless the work is clearly small."""
     if ticket.get(HINT) == "small":  # orch's own routine ticket (Reviewer second look, daily review)
         return "sonnet", "orch's own routine check; it moves up when it turns hard"
     if ticket.get("session") == "empty":
         return EMPTY_HELPER, "the Empty helper has no task yet; it moves up when the work turns hard"
+    kind = kind_of(ticket)
+    rule = (rules or {}).get(kind) if kind else None
+    if rule in MODELS:
+        from orch.tickets import KINDS
+
+        return rule, f"your rule for {KINDS.get(kind, kind).lower()} tickets"
     text = _text(ticket)
     hard = _HARD.search(text)
     if hard:

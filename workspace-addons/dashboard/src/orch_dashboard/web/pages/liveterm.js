@@ -146,7 +146,8 @@ function liveTermMount(host, id, label, plain = false) {
 // Opens the session's stream (once; again after it closed and LIVE_TERM_RETRY passed).
 function liveTermOpen(id, t) {
   if (t.es || typeof EventSource !== 'function' || Date.now() < t.retry) return;
-  if (liveTermAway() || liveTermStreams() >= LIVE_STREAMS_MOST) return;  // opened by a later tick, once shown or one is free
+  if (liveTermAway()) return;  // opened by a later tick, once shown
+  if (liveTermStreams() >= LIVE_STREAMS_MOST) { t.ui.show('held'); return; }  // ORCH-4294: says so, no grey lines for good
   const es = new EventSource('/api/term/stream?ticket=' + encodeURIComponent(id));
   t.es = es; t.ended = false;
   es.addEventListener('hello', e => {

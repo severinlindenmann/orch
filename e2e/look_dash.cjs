@@ -20,7 +20,8 @@ const WAIT = 60000;  // a computer busy with other helpers answers slowly (load 
     if (w === 1280 && launch) {  // sign in the way a person does: the page hands the one-time token over and reloads
       await signIn(p, launch, WAIT);
     }
-    await p.goto(base + '/#settings');
+    // the profile and its look sit on the General tab; Settings itself opens on Add-ons (tabs, ORCH-4149)
+    await p.goto(base + '/#settings/general');
     await p.waitForSelector('[data-testid=settings-profile]');
     if (w === 1280) {
       // pick Wallet / Amber from Money

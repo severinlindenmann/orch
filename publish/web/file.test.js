@@ -167,3 +167,9 @@ test("markdown: forged placeholders and hostile urls/alts cannot break out of at
   }
   assert.ok(P.renderMarkdown('![say "hi"](https://y.example/i.png)').includes('alt="say &quot;hi&quot;"'));
 });
+
+test("ORCH-4159: a refused link is dropped whole, parentheses included", () => {
+  assert.equal(P.renderMarkdown("[click](javascript:alert(1))").replace(/<\/?p>/g, "").trim(), "click");
+  const h = P.renderMarkdown("[wiki](https://e.example/Foo_(bar)) and ![y](javascript:alert(1)) done");
+  assert.ok(h.includes('href="https://e.example/Foo_(bar)"') && !h.includes(")) ") && h.includes("[y] done"), h);
+});

@@ -536,9 +536,9 @@ function pageRoute() {
   // All add-ons (ORCH-3903, pages/addons.js): every add-on, on ones with a live line, off ones with Turn on
   if (hash === '#addons' && !snapshot && typeof window.DashAddons === 'object') return {kind:'addons', hash:'#addons'};
   if (hash === '#new') { if (!snapshot) return {kind:'new', hash:'#new'}; history.replaceState(null, '', '#home'); return {kind:'home', hash:'#home'}; }
-  // #settings is General; #settings/<tab> opens that tab (r.hash stays #settings so switching tabs is not a page change).
-  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
-  if (settingsHash && !snapshot && state?.settings) { const [named, addon] = (settingsHash[1] || 'general').split('/'), tab = {helper:'agent', contacts:'phone'}[named] || named; return {kind:'settings', hash:'#settings', tab, addon:addon || null}; }
+  // #settings is the Settings home (layout M, ORCH-4149); #settings/<page> opens that page (r.hash stays #settings).
+  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|rules|limits|safety|copies|problems|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
+  if (settingsHash && !snapshot && state?.settings) { const [named, addon] = (settingsHash[1] || 'home').split('/'), tab = {helper:'agent', contacts:'phone'}[named] || named; return {kind:'settings', hash:'#settings', tab, addon:addon || null}; }
   // the Documentation page (book icon next to Settings, pages/docs.js): #docs, #docs/<page>, #docs/g-<group>
   const docsHash = /^#docs(?:\/([a-z][a-z0-9-]{1,41}))?$/.exec(hash);
   if (docsHash && !snapshot) return {kind:'docs', at:docsHash[1] || '', hash};
@@ -763,7 +763,8 @@ function render(arrived = new Set()) {
   if (typeof resultsFillAll === 'function') resultsFillAll(document);  // result widgets on tiles, in chat and on the ticket page
   if (r.kind === 'review') mountReview(main);
   if (r.kind === 'docs') mountDocs(main, r);
-  if (r.kind === 'chat' && typeof mountChatBoxes === 'function') mountChatBoxes(main);  // the Chat message box (pages/chat.js)
+  if (r.kind === 'chat' && typeof mountChatBoxes === 'function') mountChatBoxes(main);
+  if (r.kind === 'ticket' && typeof mountTicketDrops === 'function') mountTicketDrops(main);  // the drop place (pages/ticket.js, ORCH-4281)  // the Chat message box (pages/chat.js)
   if (typeof mountLiveBrowse === 'function') mountLiveBrowse(main);
   if (r.kind === 'new') mountNewTicket(main);
   if (typeof startMount === 'function') startMount(main);  // every Start button (pages/start.js)
@@ -1329,6 +1330,10 @@ main.addEventListener('change', async event => {
   if (whose) { await peopleTie(whose); return; }
   const cap = event.target.closest('[data-key="settings-copies-max"]');
   if (cap) { if (!snapshot && !settingsBusy.has('copies')) settingsSend('copies.set', {max:Number(cap.value)}, 'copies'); return; }
+  const num = event.target.closest('[data-setting-num]');  // ORCH-4150: Limits (pages/settings-limits.js)
+  if (num) { await settingNumber(num); return; }
+  const pick = event.target.closest('[data-setting-pick]');
+  if (pick) { await settingChoice(pick); return; }
   const most = event.target.closest('[data-key="settings-live-max"]');
   if (most) {
     if (snapshot) return;
@@ -1432,6 +1437,10 @@ main.addEventListener('click', async event => {
   }
   if (snapshot) return;
   if (action === 'settings-tab') { settingsGo(control.dataset.tab); return; }
+  if (action === 'settings-filter') { shFilter = control.dataset.filter; render(); return; }
+  if (action === 'settings-rule') { await ruleSet(control.dataset.rule, control.dataset.val); return; }
+  if (action === 'settings-preset') { rulePresetShow(Number(control.dataset.preset)); return; }
+  if (action === 'settings-preset-apply') { await rulePresetApply(); return; }
   // Share, the copies switch, Clean up now and "Helpers may mark tickets Done" first show a review (settings.js).
   if (action === 'settings-share') { settingsReviewOpen('share', control); return; }
   if (action === 'workflow-set') { settingsReviewOpen('workflow', control); return; }
@@ -1444,6 +1453,14 @@ main.addEventListener('click', async event => {
   if (action === 'away-set') { await reviewSwitch('away'); return; }
   if (action === 'reviewer-mode-set') { await reviewSwitch('propose'); return; }
   if (action === 'diag-set') { await diagSwitch(); return; }
+  if (action === 'setting-switch') { await settingSwitch(control); return; }
+  if (action === 'setting-machines-edit') { settingMachinesEdit(true); return; }
+  if (action === 'setting-machines-cancel') { settingMachinesEdit(false); return; }
+  if (action === 'setting-machines-save') { await settingMachinesSave(); return; }
+  if (action === 'ask-when-edit') { askWhenEdit(true); return; }
+  if (action === 'ask-when-cancel') { askWhenEdit(false); return; }
+  if (action === 'ask-when-save') { await askWhenSave(); return; }
+  if (action === 'ask-when-reset') { askWhenReset(); return; }
   if (action === 'auto-update-set') { await autoUpdateSwitch(); return; }
   if (action === 'update-check-report') { reportOpen(); return; }
   if (action === 'update-check-ok') { const r = await act('update.check.dismiss', {}); if (!r.ok) window.orch.toast(r.text, 'error'); return; }
@@ -1499,6 +1516,7 @@ main.addEventListener('click', async event => {
   if (action === 'addon-catalog') { if (!snapshot) addonCatalog(undefined, control.dataset.name || null); return; }
   if (action === 'relay-reconnect') { await relayReconnect(control); return; }
   if (action === 'relay-connect') { await relayConnect(); return; }
+  if (action === 'relay-web-app') { await relayWebApp(control); return; }
   if (action === 'relay-note') { await relayNote(); return; }
   if (action === 'addon-shared') { if (!settingsBusy.has('shared')) await settingsSend('look.shared', {on:control.dataset.on === 'true'}, 'shared'); return; }
   if (action === 'settings-addon') {

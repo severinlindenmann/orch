@@ -1627,6 +1627,9 @@ def _addon_detail(root: Path, name: str) -> dict | None:
     )[:50]:
         if isinstance(w, dict) and isinstance(w.get("name"), str):
             out["workspaces"].append({"name": w["name"][:60], "online": w.get("online") is True})
+    web_app = mobile.web_app_detail(root, name) if url else None
+    if web_app:
+        out["web_app"] = web_app
     return out
 
 
@@ -1707,6 +1710,42 @@ def copies_disk(root: Path) -> dict | None:
 def copies_disk_forget(root: Path) -> None:
     with _DISK_LOCK:
         _DISK.pop(str(root), None)
+
+
+def _setting_rules(root) -> list[dict]:
+    """Each setting of orch.settingrules with its rule, the page words and its value (ORCH-4150). An older core
+    without the table: an empty list, and the page shows nothing new."""
+    try:
+        from orch import settingrules
+    except ImportError:  # pragma: no cover
+        return []
+    try:
+        return settingrules.table(root)
+    except Exception:  # noqa: BLE001  never let one setting break the Settings page
+        return []
+
+
+def _ask_when(root) -> dict | None:
+    """When helpers ask you (ORCH-4150): the list helpers read before they ask, and whether it is the workspace's
+    own. None with an older core."""
+    try:
+        from orch import askwhen
+    except ImportError:  # pragma: no cover
+        return None
+    try:
+        return askwhen.read(root)
+    except Exception:  # noqa: BLE001  never let the file break the Settings page
+        return None
+
+
+def _budget(root) -> dict | None:
+    """Budget for this workspace (ORCH-4150): the week as the dispatcher paces it; None when nothing reports."""
+    try:
+        from orch import dispatcher
+
+        return dispatcher.budget_summary(root)
+    except Exception:  # noqa: BLE001  an older core or a broken budget file: no line
+        return None
 
 
 def _ws_tags(root: Path) -> list[str]:
@@ -1834,6 +1873,9 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "copies": copies_mode(root),
         "copies_max": copies_max(root),
         "live_max": live_max(root),  # Settings > Helper > Helpers at once: None = no limit (the default)
+        "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
+        "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
+        "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
         "copy_setup": copy_setup(root) or "",
         "ws_name": workspace_name(root) or "",
         "ws_description": workspace_description(root) or "",
@@ -1859,6 +1901,10 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
                 "label": _label(r),  # the menu name from the add-on toml, same as the sidebar
                 "icon": _icon(r),  # its menu icon, for the All add-ons page (ORCH-3903)
                 "description": str(r.get("description") or "")[:200],
+                # how the Settings home shows it (ORCH-4149): group, can, until, turn_on; its native card
+                # (phone, links, ...) is how the page finds it without its name
+                "about": _about(r),
+                "panel": _panel(r),
                 "active": r.get("active") is True,
                 "consent": _consent(r),
                 **_requires(r, manifests),
@@ -1882,6 +1928,8 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
                 "icon": _icon(r),
                 "description": str(r.get("description") or "")[:200],
                 "version": str(r.get("version") or "")[:20],
+                "about": _about(r),
+                "panel": _panel(r),
                 "recommended": r.get("recommended") is True,
                 "background": r.get("background") is True,
                 "consent": _consent(r),
@@ -1950,6 +1998,23 @@ def _manifests(rows) -> dict:
         return {**addons.bundled_manifests(), **addons.discover()}
     except Exception:  # noqa: BLE001  without the manifests the core still names a missing add-on plainly
         return {}
+
+
+def _about(r: dict) -> dict:
+    """The manifest's [about] (ORCH-4149) as the Settings home reads it: only its known keys, short plain text."""
+    a = r.get("about") if isinstance(r.get("about"), dict) else {}
+    out = {k: a[k][:90] for k in ("can", "until") if isinstance(a.get(k), str) and a[k].strip()}
+    if a.get("group") in ("helper", "tickets", "share", "safe", "computer"):
+        out["group"] = a["group"]
+    if a.get("turn_on") == "person":
+        out["turn_on"] = "person"
+    return out
+
+
+def _panel(r: dict) -> str:
+    """The manifest's dashboard.panel (a fixed set: repeats, links, phone, browser), "" when it has none."""
+    d = r.get("dashboard") if isinstance(r.get("dashboard"), dict) else {}
+    return d.get("panel") if d.get("panel") in ("repeats", "links", "phone", "browser") else ""
 
 
 def _label(r: dict) -> str:

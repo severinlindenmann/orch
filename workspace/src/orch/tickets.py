@@ -2394,6 +2394,8 @@ def wait_for_start(root: Path, tid: str, reason: str, by: str) -> None:
         ticket["status"] = "waiting"
         ref = (reason.strip() or "The agent did not start")[:200]
         ticket["waiting_on"] = {"kind": "external", "ref": ref, "start": True}
+        if by.startswith("agent:") and by[6:].strip():  # ORCH-4159: the page names the helper that ran
+            ticket["waiting_on"]["agent"] = by[6:].strip()[:60]
         add_history(ticket, by, "Waiting: the agent is not up")
 
     try:
@@ -3879,7 +3881,7 @@ def set_model(root: Path, tid: str, name: str, by: str) -> dict:
     return apply_op(root, tid, op, by=by)[0]
 
 
-def _kept_model(ticket: dict) -> str | None:
+def _kept_model(ticket: dict, rules: dict | None = None) -> str | None:
     """The model that stays as it is: a person's choice, or Opus once a helper ran on it (never down by
     itself: a ticket picked or moved up to Opus does not drop to Sonnet in the middle of its work)."""
     from orch import modelpick
@@ -3887,19 +3889,19 @@ def _kept_model(ticket: dict) -> str | None:
     cur = modelpick.chosen(ticket)
     if not cur:
         return None
-    if modelpick.by_person(ticket) or cur["name"] == modelpick.pick(ticket)[0]:
+    if modelpick.by_person(ticket) or cur["name"] == modelpick.pick(ticket, rules)[0]:
         return cur["name"]
     if cur["name"] == "opus" and (cur.get("up") or ticket.get("sessions")):
         return "opus"
     return None
 
 
-def next_model(ticket: dict) -> str:
+def next_model(ticket: dict, rules: dict | None = None) -> str:
     """The model the next start runs on, read only (pick_model without writing): what a page shows before
-    the person starts a helper (the Empty helper's New menu, ORCH-710)."""
+    the person starts a helper (the Empty helper's New menu, ORCH-710). `rules`: config.model_rules."""
     from orch import modelpick
 
-    return _kept_model(ticket) or modelpick.pick(ticket)[0]
+    return _kept_model(ticket, rules) or modelpick.pick(ticket, rules)[0]
 
 
 def pick_model(root: Path, tid: str, by: str) -> str:
@@ -3908,18 +3910,19 @@ def pick_model(root: Path, tid: str, by: str) -> str:
     from orch import modelpick
 
     out: dict = {}
+    rules = config.model_rules(root)
 
     def op(ticket):
-        kept = _kept_model(ticket)
+        kept = _kept_model(ticket, rules)
         if kept:
             out["name"] = kept
             return
-        name, why = modelpick.pick(ticket)
+        name, why = modelpick.pick(ticket, rules)
         out["name"] = name
         ticket["model"] = {"name": name, "by": modelpick.BY_ORCH, "why": why[:200]}
         add_history(ticket, by, f"Model picked: {modelpick.LABELS[name]} ({why[:200]})")
 
-    kept = _kept_model(load(root, tid))
+    kept = _kept_model(load(root, tid), rules)
     if kept:
         return kept  # nothing to write
     apply_op(root, tid, op, by=by)

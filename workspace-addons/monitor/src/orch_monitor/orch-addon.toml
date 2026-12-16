@@ -15,6 +15,12 @@ background = true                           # the check loop and its JSON API: o
 before_start = true                         # new helpers wait while a built-in hold rule fires
 needs = true                                # holds, alerts and suggestions on Home and the phone
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "computer"
+can = "Watch this computer and stop programs that run away"
+until = "Nothing watches this computer"
+
 [dashboard]
 label = "Monitor"
 subtitle = "This computer's processor, memory, disks and helper programs, and what the rules did."

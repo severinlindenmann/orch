@@ -22,9 +22,17 @@ const DEMO_EXT=['png','jpg','jpeg','webp','pdf','txt','md','csv','docx','xlsx'];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const mb=n=>Math.round(n/1048576);
 const size=n=>n<1048576?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toFixed(1)+' MB';
+/* A long text as the markdown file Send hands on (longText): UTF-8, as a data URL like a picked file. */
+UI.composerLongFile=(text,now=new Date())=>{const bytes=new TextEncoder().encode(String(text));let bin='';for(let i=0;i<bytes.length;i+=32768)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+32768));
+const two=n=>String(n).padStart(2,'0'),day=now.getFullYear()+'-'+two(now.getMonth()+1)+'-'+two(now.getDate());
+return{name:'message-'+day+'.md',size:bytes.length,type:'text/markdown',url:'data:text/markdown;base64,'+btoa(bin)}};
 UI.composer=(root,options={})=>{
 const ext=(options.accept||DEMO_EXT).map(e=>String(e).toLowerCase()),maxFiles=options.maxFiles||10,maxBytes=options.maxBytes||100*1024*1024;
-const interrupt=options.interrupt!==false,maxLength=options.maxLength||0;
+/* longText:n (ORCH-4280): a box that takes files never cuts a long paste: over n characters Send hands the whole text
+   on as a markdown file (message-<day>.md) with the other files and no words, as New ticket keeps a long text
+   (note.md); maxLength is then not used, and the sent message names the file (ticketTalkText). */
+const longAt=options.longText>0&&options.attach!==false?options.longText:0;
+const interrupt=options.interrupt!==false,maxLength=longAt?0:options.maxLength||0;
 const hint=options.hint!=null?`<p class="meta">${esc(options.hint)}</p>`:'<p class="meta">Read after the current operation · Cmd/Ctrl+V to paste screenshots.<br>Images (PNG, JPG, WebP), PDF, TXT, MD, CSV, DOCX, XLSX. Local demo uploads.</p>';
 const row=options.layout==='row',attrs=o=>Object.entries(o||{}).map(([k,v])=>` ${esc(k)}="${esc(v)}"`).join('');
 const sendBtn=`<button class="btn ${options.sendStyle==='outline'?'outline':'primary'} sm" type="submit"${attrs(options.sendAttrs)}>${esc(options.sendLabel||'Queue instruction')}</button>`;
@@ -52,7 +60,9 @@ target.addEventListener('dragenter',onEnter);target.addEventListener('dragover',
 let voice=null;if(options.voice&&UI.voiceRecorder){voice=UI.voiceRecorder({lang:options.lang,onError:m=>{error.textContent=m},onDone:(file,words)=>{add([file]);if(words){field.value=(field.value.trim()?field.value.replace(/\s+$/,'')+'\n':'')+'Voice note: '+words;field.dispatchEvent(new Event('input',{bubbles:true}))}}});if(voice){const slot=root.querySelector('[data-voice-slot]');slot.replaceWith(voice.button)}}
 function clear(){field.value='';files=[];draw();options.onDraft?.('')}
 async function send(stop){if(busy){if(options.optimistic)error.textContent=options.busyText||'Still sending the last message. Send this one in a moment.';return}if(files.some(f=>f.progress<100||f.failed)){error.textContent='Wait for the files to finish uploading.';return}if(!field.value.trim()&&!files.length){error.textContent=options.emptyError||'Write an instruction or attach a file.';field.focus();return}
-error.textContent='';const sent=files.slice(),message={text:field.value,files:files.map(({name,size,type,url})=>({name,size,type,url})),interrupt:stop};
+error.textContent='';const typed=field.value,long=longAt>0&&typed.length>longAt?UI.composerLongFile(typed):null;/* the text's file counts as one of the files and keeps their size limit */
+if(long&&files.length>=maxFiles){error.textContent=`Your text goes as a file: remove a file first (up to ${maxFiles} at a time).`;return}if(long&&long.size>maxBytes){error.textContent=`This text is larger than ${mb(maxBytes)} MB. Send it in parts.`;return}
+const sent=files.slice(),message={text:long?'':typed,files:files.map(({name,size,type,url})=>({name,size,type,url})).concat(long?[long]:[]),interrupt:stop};
 if(!options.onSend){UI.toast?.('Attached to this ticket in the demo.');clear();demoStatus(stop);return}
 if(options.optimistic){/* the box empties at once; the status line says Sending… then Sent; a failure puts the words and files back */
 const was=field.value;files=files.filter(f=>!sent.includes(f));field.value='';options.onDraft?.('');busy=true;draw();field.focus();clearTimeout(sentTimer);
@@ -63,7 +73,7 @@ delivery.textContent='';delete delivery.dataset.state;if(!(r&&r.dropFiles))files
 let result;busy=true;draw();delivery.textContent=options.sendingText||'';
 try{result=await options.onSend(message)}catch(err){result={ok:false,text:String(err?.message||err)}}finally{busy=false}
 if(result===undefined){clear();demoStatus(stop);return}  // a mockup's onSend: the old demo lines
-if(result&&result.ok){/* only what was sent goes: words typed or files added while it was on its way stay */const same=field.value===message.text;files=files.filter(f=>!sent.includes(f));if(same)field.value='';draw();if(same)options.onDraft?.('');delivery.textContent=result.text||''}else{if(result&&result.dropFiles)files=[];draw();delivery.textContent='';error.textContent=(result&&result.text)||'That did not work. Try again.'}}
+if(result&&result.ok){/* only what was sent goes: words typed or files added while it was on its way stay */const same=field.value===typed;files=files.filter(f=>!sent.includes(f));if(same)field.value='';draw();if(same)options.onDraft?.('');delivery.textContent=result.text||''}else{if(result&&result.dropFiles)files=[];draw();delivery.textContent='';error.textContent=(result&&result.text)||'That did not work. Try again.'}}
 function demoStatus(stop){delivery.textContent=stop?'Stopping… Completed actions cannot be undone.':'Queued · Read after the current operation';if(stop)setTimeout(()=>delivery.textContent='Stopped in this demo · Instruction received',600)}
 root.querySelector('form').onsubmit=e=>{e.preventDefault();send(false)};root.querySelector('[data-interrupt]')?.addEventListener('click',()=>send(true));
 field.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey||(options.enterSends&&!e.shiftKey&&!e.isComposing))){e.preventDefault();send(false)}});
@@ -115,4 +125,4 @@ UI.voiceRecorder=(o={})=>{
  button.onclick=()=>rec?stop():start();
  return {button,start,stop,cancel,secs:()=>rec?secs():0,get recording(){return !!rec},destroy(){gone=true;asking=false;reqs++;if(rec&&rec.state!=='inactive')rec.stop();release()}};
 };
-document.addEventListener('DOMContentLoaded',()=>document.querySelectorAll('[data-composer-demo]').forEach(root=>UI.composer(root,root.dataset.composerDemo==='voice'?{voice:true,accept:[...DEMO_EXT,'webm','ogg','m4a'],attachLabel:'Add file'}:root.dataset.composerDemo==='box'?{layout:'box',interrupt:false,enterSends:true,sendLabel:'Send',placeholder:'Message your helper',hint:'Enter to send'}:root.dataset.composerDemo==='row'?{layout:'row',interrupt:false,attachLabel:'Add files',sendLabel:'Send',placeholder:'Message the helper',hint:'Paste a screenshot or drop files here · up to 10 files, 25 MB each'}:{})));})();
+document.addEventListener('DOMContentLoaded',()=>document.querySelectorAll('[data-composer-demo]').forEach(root=>UI.composer(root,root.dataset.composerDemo==='voice'?{voice:true,accept:[...DEMO_EXT,'webm','ogg','m4a'],attachLabel:'Add file'}:root.dataset.composerDemo==='box'?{layout:'box',interrupt:false,enterSends:true,sendLabel:'Send',placeholder:'Message your helper',hint:'Enter to send'}:root.dataset.composerDemo==='strip'?{layout:'box',voice:true,interrupt:false,sendStyle:'outline',sendLabel:'Add to ticket',attachLabel:'Choose files',placeholder:'Drop a mail, a link or a file, or paste',hint:''}:root.dataset.composerDemo==='row'?{layout:'row',interrupt:false,attachLabel:'Add files',sendLabel:'Send',placeholder:'Message the helper',hint:'Paste a screenshot or drop files here · up to 10 files, 25 MB each'}:{})));})();

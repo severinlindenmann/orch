@@ -766,3 +766,34 @@ test('ORCH-3594: Cmd+C and Copy work on a plain http address (no navigator.clipb
     Object.defineProperty(globalThis, 'navigator', {value: nav, configurable: true});
   }
 });
+
+// ORCH-4294: the grey loading lines never stay for good, and no box stays empty
+const noteOf = ui => ui.el.find(n => n.tag === 'p' && String(n.className).includes('term-state'));
+const skelOf = ui => ui.el.find(n => String(n.className) === 'term-state');
+test('ORCH-4294: waiting for the first screen longer than LATE_MS replaces the grey lines with a word', async () => {
+  const ui = T({label: 'ORCH-5'});
+  assert.equal(skelOf(ui).hidden, false);
+  assert.equal(noteOf(ui).hidden, true);
+  await wait(T.LATE_MS + 300);
+  assert.equal(skelOf(ui).hidden, true);
+  assert.equal(noteOf(ui).hidden, false);
+  assert.equal(noteOf(ui).textContent, T.WORDS.late);
+  ui.dispose();
+});
+test('ORCH-4294: held back by the limit of open screens says so', () => {
+  const ui = T({label: 'ORCH-6'});
+  ui.show('held');
+  assert.equal(noteOf(ui).hidden, false);
+  assert.equal(noteOf(ui).textContent, T.WORDS.held);
+  assert.equal(skelOf(ui).hidden, true);
+  ui.dispose();
+});
+test('ORCH-4294: a refused stream with no screen drawn yet says so (it was an empty box), a kept screen stays', () => {
+  const ui = T({label: 'ORCH-7'});
+  ui.show('error');
+  assert.equal(noteOf(ui).hidden, false);
+  assert.equal(noteOf(ui).textContent, T.WORDS.errorNone);
+  const {ui: kept} = live();
+  kept.show('error');
+  assert.equal(noteOf(kept).hidden, true, 'the last screen stays while it reconnects');
+});

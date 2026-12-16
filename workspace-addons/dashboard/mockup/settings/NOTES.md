@@ -1,6 +1,43 @@
 # settings redesign notes
 
-## settings.html — General
+## Layout M (ORCH-4149, owner picked M on ORCH-4146; tabs like draft C, owner on ORCH-4149 q4)
+
+- Every page of Settings is a tab in a column on the left, as in draft C (a wrapping row of tabs below 760 px):
+  Add-ons, What helpers may do, Your helper, Working copies, People, (the phone add-on's page when it is on), Sign-in,
+  Report a problem, This workspace, About & updates. Settings opens on Add-ons.
+- Add-ons (`settings.html`): four shortcuts for common jobs on top, the On / Off / Not added filter, a link to Every
+  add-on and its switch (`settings-addons.html`, also under the Add-ons tab), then the add-on cards in five groups
+  (Your helper, Work on tickets, Work with others and share, Keep safe, This computer). Each add-on says its group in
+  its manifest `[about]`; the page names no add-on.
+- No Can do now / Cannot do any more (owner, q4: "this big wall of text we don't want").
+- What helpers may do (`settings-rules.html`) is draft C's table; the other pages keep what they held.
+- Every page here is the product as it renders (click-through demo, 15 Dec) put into the mockup shell, with the
+  workspace called Demo; the drafts that led here are in `draft-4146/`.
+
+## Terminal-only settings on the page (ORCH-4150)
+
+- Two new tabs after What helpers may do: **Limits** (`settings-limits.html`: Helpers at once, moved here from Your
+  helper; Tickets prepared per day; Helpers orch starts by itself; Background tasks; Close a quiet live session after;
+  Start waiting tickets by budget with its helper count as one sentence while it is on; Writes to GitHub per hour
+  only with Pull requests on, not shown in this demo) and **Safety rules** (`settings-safety.html`: Protected
+  machines as a list with Edit, iPhone app builds as a choice).
+- What helpers may do ends with **Finishing and review** (four switches); Report a problem gets **Problem reports
+  become tickets**; Your helper keeps one line that leads to Limits.
+- Every row says who may change it (Only you, Only you turn this on, Helpers may only make it stricter, Helpers may
+  change it), from the core's one table (`orch.settingrules`), the same that `orch config set` checks.
+- Pages are the product as it renders (click-through demo, 16 Dec), put into the mockup shell.
+
+## New parts (ORCH-4150 part B)
+
+- Limits starts with **Budget for this workspace**: one read-only line, "N % of this week's budget used, on pace"
+  while Usage reports the accounts, else "Each account has its own limit."; "Change in Usage" when Usage is on.
+- Your helper: **Model for each kind of work**, one row per kind (orch picks, or Small / Big / Biggest / Design
+  model with the model's name). Only you. A model picked on a ticket still comes first.
+- What helpers may do: **When helpers ask you**, the list helpers read before they ask (`.orch/ask-when.md`);
+  orch's default list until you edit it; Edit (one rule per line), Save / Cancel, Back to orch's default list
+  (asks once, keeps a copy). Only you; a helper may only propose a line.
+
+## settings-general.html — General (before layout M; kept for the history)
 
 - One "Workspace profile" card comes first: name, one description (the same text goes to the relay as a proposal), tags (kept in the workspace, shown without a relay too; with a relay on they go along as a proposal), icon and colour; until a person sets them, a helper may fill in name, description, tags, icon and colour (the starter task of a first `orch init`, ORCH-7); the relay rows (name on relay, waiting for relay approval / live on relay) appear only when the relay is on; folder paths sit behind Details (SN-08, SN-15, SN-17; BP-49, BP-79).
 - **Suggest** (ORCH-36) sits in the profile card header: orch works out name, description, tags and an icon from the folder (README, guide files, ticket titles); they land in the edit fields with "Suggested: <icon> · saved with the rest" and Keep current; Cancel drops it, Save keeps it as edited. Nothing is saved before Save; an icon the person picked is never replaced.

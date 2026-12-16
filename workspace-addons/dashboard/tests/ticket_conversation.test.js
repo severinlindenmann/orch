@@ -209,13 +209,13 @@ test('a task step by a helper orch could not name shows the helper, never "Unkno
   const line = c => { const x = run(c, 'conversationList(t)', {t}).find(x => x.entry?.text === 'Check c1 done'); return text(run(c, 'convEntry(t, x)', {t, x})); };
   const running = ctxWith(); running.state.runs = {t1:{running:true, claim:{agent:'claude', label:'Claude'}}};
   assert.match(line(running), /^Claude · Finished a task: Ask the team who comes/);
-  assert.match(line(ctxWith()), /^Demo-helper · Finished a task: Ask the team who comes/);   // no run: the last named helper
+  assert.match(line(ctxWith()), /^demo-helper · Finished a task: Ask the team who comes/);   // no run: the last named helper, as written (ORCH-4159)
   t.history[1].by = 'human:Anna';
   assert.match(line(ctxWith()), /^Helper · Finished a task: Ask the team who comes/);
   assert.equal(run(ctxWith(), 'ticketActor("agent:unknown")'), 'Helper');
   // the Files tab's "Added by" names the helper the same way
   t.history.push({at:'2026-11-28T10:03:00Z', by:'agent:unknown', text:'Added file out.md'}, {at:'2026-11-28T10:04:00Z', by:'agent:demo-helper', text:'Done.', chat_message:true});
-  assert.equal(run(ctxWith(), 'fileOrigin(t, f).who', {t, f:{name:'out.md', kind:'artifacts', role:'Result'}}), 'Demo-helper');
+  assert.equal(run(ctxWith(), 'fileOrigin(t, f).who', {t, f:{name:'out.md', kind:'artifacts', role:'Result'}}), 'demo-helper');
   assert.equal(run(ctxWith(), 'ticketActor("agent:claude")'), 'Claude');
 });
 

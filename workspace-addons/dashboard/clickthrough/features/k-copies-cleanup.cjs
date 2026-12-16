@@ -18,7 +18,7 @@ const whyNoCopy = (ws, tid) => {
 
 module.exports = {
   name: 'Copies: try again on a stuck copy, remove copies of a moved project',
-  covers: ['copies.retry', 'copies.remove_orphaned', 'page:settings/general'],
+  covers: ['copies.retry', 'copies.remove_orphaned', 'page:settings/copies'],
   async run({ page, open, reload, act, must, text, orch, orchAsPerson, orchIn, git, python, workspace, home, until }) {
     // the workspace is a git project with at least one commit (an earlier click-through may have made it one, or
     // left a git folder with no commit yet: ORCH-1652)
@@ -44,7 +44,7 @@ module.exports = {
     orch('ticket', 'summary', tid, 'Invite rewritten.');
     orchAsPerson('ticket', 'status', tid, 'dropped');
     orchAsPerson('copy', 'clean');
-    await open('#settings/general');
+    await open('#settings/copies');
     await until(s => (s.settings?.copies_disk?.stuck || []).length > 0, 'a copy that could not be cleaned up');
     await reload();
     must((await text()).includes('a copy could not be cleaned up'), 'Settings does not say a copy could not be cleaned up');

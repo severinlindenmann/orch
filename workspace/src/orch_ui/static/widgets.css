@@ -2821,6 +2821,63 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
   .device-app .x-drafts{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(prefers-reduced-motion:reduce){.device-app .x-mic{transition:none}}
+/* Web app step 4 (ORCH-4143): the read-aloud button on a helper text (.x-speak) and the player bar above the tab bar
+   (.x-player); Groups under the chats (.x-eyebrow, .x-grp badge, .x-fold for finished ones); the team strip under a
+   ticket's head (.x-team) with its dialog (.x-members) and the @ list over the message box (.x-mentions); the Start
+   tab's cards (.x-start, tiles .x-tile); the viewer (.x-view: a picture with numbered pins .x-pinmark or the page
+   frame .x-view-frame, the comments .x-pins and the foot .x-view-foot); a sent location (.x-loc). Tokens only. */
+.device-app .x-speak{gap:var(--s1);min-height:var(--s6);padding-inline:var(--s2)}
+.device-app .x-speak[aria-pressed=true]{color:var(--brand)}
+.device-app .x-foot:has(.x-speak){justify-content:space-between}
+.device-app .x-player{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s4);border-top:1px solid var(--border);background:var(--surface-2);flex:none}
+.device-app .x-player[hidden]{display:none}
+.device-app .x-player-ic{display:grid;place-items:center;flex:none;width:var(--s7);height:var(--s7);border-radius:50%;background:var(--brand-soft);color:var(--brand)}
+.device-app .x-player-t{display:grid;gap:0;min-width:0}
+.device-app .x-eyebrow{margin:var(--s2) var(--s2) 0;font-size:var(--fs-meta);line-height:var(--s4);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-muted)}
+.device-app .x-grp{display:grid;place-items:center;flex:none;background:var(--surface-3);color:var(--text-muted)}
+.device-app .x-fold>summary{list-style:none;justify-content:flex-start;gap:var(--s2);width:100%}
+.device-app .x-fold>summary::-webkit-details-marker{display:none}
+.device-app .x-note{text-align:center;margin:0 0 var(--s2)}
+.device-app .x-team{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s5);border-bottom:1px solid var(--border);background:var(--surface);flex:none;min-width:0}
+.device-app .x-team-ic{display:grid;place-items:center;flex:none;color:var(--text-muted)}
+.device-app .x-members{list-style:none;margin:0;padding:0}
+.device-app .x-h3{font-size:var(--fs-2);line-height:var(--s5);margin:var(--s2) 0 0}
+.device-app .x-composer{position:relative}
+.device-app .x-mentions{position:absolute;top:auto;right:auto;left:0;bottom:calc(100% + var(--s1));z-index:110;min-width:14rem;max-width:100%}
+.device-app .x-mentions[hidden]{display:none}
+.device-app .x-mentions .menu-item[aria-selected=true]{background:var(--surface-2)}
+.device-app .x-start{display:grid;gap:0}
+.device-app .x-start-h{display:flex;align-items:center;gap:var(--s3)}
+.device-app .x-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:var(--s2);padding:var(--s3) var(--s4) var(--s4)}
+.device-app .x-tile{display:flex;align-items:center;gap:var(--s2);min-height:var(--touch);padding:var(--s2) var(--s3);border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2);color:var(--text);font:inherit;text-align:left;text-decoration:none;cursor:pointer;min-width:0}
+.device-app .x-tile:hover{border-color:var(--border-strong)}
+.device-app .x-tile:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.device-app .x-tile .truncate{flex:1;min-width:0}
+.device-app .x-tile-ic{display:grid;place-items:center;flex:none;color:var(--brand)}
+.device-app .x-start-none{padding:var(--s3) var(--s4) var(--s4);margin:0}
+.device-app .x-view{display:flex;padding:0;background:var(--bg)}
+.device-app .x-view-box{flex:1;display:grid;place-items:center;min-height:100%;padding:var(--s4)}
+.device-app .x-view-img{position:relative;display:inline-block;max-width:100%;line-height:0}
+.device-app .x-view-pic{display:block;max-width:100%;max-height:calc(100dvh - 16rem);border-radius:var(--radius);background:var(--surface-3)}
+.device-app .x-pinning .x-view-pic{cursor:crosshair;outline:2px dashed var(--brand);outline-offset:2px}
+.device-app .x-pinmark{position:absolute;display:grid;place-items:center;width:var(--s6);height:var(--s6);margin:calc(var(--s6) / -2) 0 0 calc(var(--s6) / -2);padding:0;border:2px solid var(--on-brand);border-radius:50%;background:var(--brand);color:var(--on-brand);font:600 var(--fs-meta)/1 var(--font-ui);cursor:pointer}
+.device-app .x-pinmark.static{position:static;margin:0;flex:none;cursor:default}
+.device-app .x-view-frame{width:100%;height:100%;min-height:calc(100dvh - 14rem);border:1px solid var(--border);border-radius:var(--radius);background:var(--text)}
+.device-app .x-view-box:has(.x-view-frame){place-items:stretch;padding:var(--s3)}
+.device-app .x-view-wait{width:min(30rem,100%);aspect-ratio:4/3}
+.device-app .x-view-foot{display:grid;gap:var(--s2);max-width:50rem;margin:0 auto;width:100%}
+.device-app .x-view-foot .actions{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
+.device-app .x-pins{list-style:none;margin:0;padding:0;max-height:12rem;overflow:auto}
+.device-app .x-pins .card-row{align-items:flex-start;gap:var(--s2)}
+.device-app .x-loc{text-decoration:none;color:var(--text)}
+@media(max-width:720px){
+  .device-app:is([data-view=group],[data-view=view]) :is(.tabbar,.b-top){display:none}
+  .device-app .x-team{padding:var(--s2) var(--s3)}
+  .device-app .x-view-box{padding:var(--s2)}
+  .device-app .x-view-frame{min-height:calc(100dvh - 12rem)}
+  .device-app .x-tiles{grid-template-columns:minmax(0,1fr);padding:var(--s2) var(--s3) var(--s3)}
+  .device-app .x-view-foot .actions .grow{display:none}
+}
 /* Add-on page visuals (ORCH-746, contract addon-view.schema.json "chart", "flow", table "filter"/"fold"/"compact"):
    a bar chart per day, work moving left to right through stages, table tabs by one column, one-line rows. Tokens only. */
 .blk-pair:has(>.blk-chart){grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -3859,6 +3916,75 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .msg-dots i:nth-child(2){animation-delay:.2s}.msg-dots i:nth-child(3){animation-delay:.4s}.msg-state:has(.msg-dots)::before{display:none}
 @keyframes msg-dot{from{opacity:.25;transform:translateY(0)}to{opacity:1;transform:translateY(-2px)}}
 @media(prefers-reduced-motion:reduce){.msg-pending,.msg-dots i{animation:none}}
+
+/* Settings home (ORCH-4149, layout M picked on ORCH-4146, tabs like draft C on q4): every page of Settings is a tab
+   in a column on the left (a row of tabs on a phone); the Add-ons tab holds shortcuts for common jobs and add-on cards
+   grouped by what a person wants; "What helpers may do" is one line per thing a helper may do with only the choices
+   that exist. Gallery: "Settings home". Tokens only. */
+.settings-wide{width:100%}
+.settings .settings-layout.set-layout{grid-template-columns:200px minmax(0,1fr);gap:32px}
+.set-layout>.settings-content{display:grid;gap:16px;max-width:1080px}
+.settings .settings-nav.set-rail{display:flex;position:sticky;top:16px;flex-direction:column;flex-wrap:nowrap;gap:2px;border-bottom:0;overflow:visible}
+.settings .set-rail a{display:flex;align-items:center;min-height:40px;padding:8px 12px;text-decoration:none;color:var(--text-muted);white-space:normal;border:0;border-left:2px solid transparent;border-radius:0 8px 8px 0}
+.settings .set-rail a:hover{color:var(--text);background:var(--surface-2)}
+.settings .set-rail a[aria-current=page]{color:var(--text);background:var(--surface-2);border-left-color:var(--brand);font-weight:500}
+.set-page-h{margin:0}
+.settings .stack-sm>.btn,.settings .card.pad>.btn{justify-self:start;align-self:flex-start}
+.set-more{color:var(--text-muted);font-size:13px;line-height:18px;text-decoration:underline;text-underline-offset:3px}
+.set-more:hover{color:var(--text)}
+@media (max-width:720px){.set-more{display:inline-flex;align-items:center;min-height:44px}}
+.settings .ui-select:has(>.copies-max){flex:none}
+.settings .ui-select:has(>.copies-max) .ui-select-trigger{white-space:nowrap}
+.set-home{gap:24px}
+.set-jobs{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px}
+.set-job{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px;color:var(--text);text-decoration:none;text-align:left;font:inherit;cursor:pointer}
+.set-job:hover,.set-card:hover{border-color:var(--border-strong)}
+.set-job strong{font-size:14px;line-height:20px}
+.set-job-s{margin-top:auto;padding-top:6px}
+.set-job-go{color:var(--brand);font-size:13px;line-height:18px}
+.set-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.set-tools button.chip{cursor:pointer;font-family:inherit}
+.set-explain{margin:0;max-width:76ch}
+.set-n{color:var(--text-faint);font-variant-numeric:tabular-nums}
+.set-group-h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.set-group-h h2{margin:0}
+.set-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(264px,1fr));gap:12px}
+.set-card{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:14px 16px;color:var(--text);text-decoration:none;text-align:left;font:inherit;cursor:pointer;width:100%}
+.set-card-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.set-card-h strong{font-size:16px;line-height:22px}
+.set-card-l{color:var(--text-muted);font-size:13px;line-height:18px}
+.set-card-f{color:var(--warning)}
+.set-card.is-off{background:transparent}
+.set-card.is-off .set-card-h strong{color:var(--text-muted)}
+.may-sum{padding:12px 16px;display:grid;gap:12px}
+.may-sum-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.may-sum-h h3{margin:0;font-size:14px;line-height:20px}
+.may-group{padding:14px 16px 8px;background:var(--surface-2)}
+.may-group:not(:first-child){border-top:1px solid var(--border)}
+.may-group h4{margin:0;font-size:13px;line-height:18px}
+.may-group p{margin:2px 0 0}
+.may-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 16px;padding:10px 16px;border-top:1px solid var(--border)}
+.may-row.is-prev{box-shadow:inset 2px 0 var(--info)}
+.may-row.is-off .may-h strong{color:var(--text-muted)}
+.may-h{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.may-name p{margin:2px 0 0}
+.may-would{color:var(--info);font-size:12px;line-height:16px}
+.may-ctl .segmented .btn.may-to{outline:1px dashed var(--info);outline-offset:-2px}
+@media(max-width:760px){
+  .settings .settings-layout.set-layout{grid-template-columns:minmax(0,1fr);gap:16px}
+  .settings .agent-card:not(:has(.def))>.btn{grid-column:3;grid-row:1}
+  .settings .agent-card:has(.def)>.btn{grid-column:3;justify-self:end}
+  .settings .card-row.ad-row{flex-wrap:wrap;gap:8px 12px}
+  .settings .card-row.ad-row>.grow{flex:1 1 100%}
+  .settings .card-row.ad-row>.btn{margin-right:auto}
+  .settings .card-row.ad-row>.switch{margin-left:0}
+  .settings .settings-nav.set-rail{position:static;flex-direction:row;gap:16px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--border)}
+  .settings .set-rail a{flex:none;min-height:44px;padding:8px 4px;white-space:nowrap;border-left:0;border-bottom:2px solid transparent;border-radius:0}
+  .settings .set-rail a:hover{background:none}
+  .settings .set-rail a[aria-current=page]{background:none;border-bottom-color:var(--brand)}
+}
+@media(max-width:720px){.may-row{grid-template-columns:minmax(0,1fr)}.settings .card-row.name-row:has(>.switch) .set-ctl,.settings .card-row.name-row:has(>.switch)>.grow{flex:1 1 0}}
+@media(max-width:520px){.set-jobs{grid-template-columns:repeat(2,minmax(0,1fr))}.set-job{padding:10px 12px}.set-job .meta{display:none}}
 
 /* Inbox drop cards (ORCH-4002, the owner's look M on ORCH-3997): one card per drop with big tiles (a picture, the words
    of a note or a voice note, a file), the proposal line (proposed ticket, how sure, one reason) and ONE main button

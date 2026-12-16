@@ -37,6 +37,7 @@ def _no_known_tools(monkeypatch):
     from orch import health
 
     monkeypatch.setattr(health, "known_recipes", lambda: [])
+    monkeypatch.setattr(health, "helper_recipes", lambda: [])  # init --yes asks if a found tool is signed in
 
 
 def test_init_creates_everything(proj, run):

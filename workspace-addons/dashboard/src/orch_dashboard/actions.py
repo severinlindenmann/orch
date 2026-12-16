@@ -25,7 +25,7 @@ from . import people, runfiles
 from .data import forget_static, publish_connected, run_orch
 from .look import LOOK_OPS
 from .look import forget as look_forget
-from .mobile import MOBILE_OPS, MOBILE_REQUIRED_ADDONS, MOBILE_STDIN_OPS
+from .mobile import MOBILE_OPS, MOBILE_REQUIRED_ADDONS, MOBILE_STDIN_OPS, OWNER_ONLY_OPS, WEB_APP_OWNER_ONLY
 
 _run = subprocess.run  # tests patch this name, never the global subprocess.run (other threads use that)
 try:
@@ -845,6 +845,85 @@ def _live_set(a):
     return ["config", "set", "workspace.live_max", str(v)], [], []
 
 
+# ORCH-4150: the settings that were terminal-only, one op for all of them. Each key: what the page may send.
+# The core decides who may change it (orch.settingrules, `--by` the signed-in person); this only checks shape.
+SETTING_NUMBERS = {
+    "workspace.auto_max": (1, 10),
+    "workspace.background_max": (1, 64),
+    "workspace.live_idle_minutes": (1, 10080),
+    "workflow.prepare_daily_limit": (0, 500),
+    "workflow.dispatcher_helpers": (1, 10),
+    "github.merge_per_hour": (1, 200),
+    "github.pr_per_hour": (1, 200),
+    "github.comment_per_hour": (1, 200),
+    "github.other_per_hour": (1, 200),
+}
+SETTING_CHOICES = {
+    "workspace.ios_builds": ("ci", "here"),
+    "workflow.reviewer_answers": ("on", "off"),
+    "workflow.reviewer_look": ("on", "off"),
+    "workflow.decision_first": ("on", "off"),
+    "workflow.dispatcher": ("on", "off"),
+    "workflow.sort": ("suggest", "off"),
+    "diag.report_tickets": ("on", "off"),
+    # Your helper > Model for each kind of work: "auto" = orch picks from the ticket's text
+    **{
+        f"models.{k}": ("auto", "haiku", "sonnet", "opus", "fable")
+        for k in ("small_bug", "bug", "small_feature", "feature", "draft", "other")
+    },
+}
+_MACHINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}")  # as orch.config._PROTECTED_RE, any case
+
+
+def _setting_set(a):
+    """Settings > Limits, Safety rules, Finishing and review (ORCH-4150): `orch config set <key> -- <value>`."""
+    _only(a, ("key", "value"))
+    key, v = a.get("key"), a.get("value")
+    if not isinstance(key, str):
+        raise BadRequest("This setting cannot be changed here.")
+    if key in SETTING_NUMBERS:
+        lo, hi = SETTING_NUMBERS[key]
+        if type(v) is not int or not lo <= v <= hi:
+            raise BadRequest(f"Pick a number from {lo} to {hi}.")
+        v = str(v)
+    elif key in SETTING_CHOICES:
+        if v not in SETTING_CHOICES[key]:
+            raise BadRequest("Pick one of the choices shown.")
+    elif key == "workspace.protected_machines":
+        if (
+            not isinstance(v, list)
+            or len(v) > 20
+            or not all(isinstance(m, str) and _MACHINE.fullmatch(m) for m in v)
+        ):
+            raise BadRequest("Write each machine as a name like shop.example.com, at most 20.")
+        v = ",".join(dict.fromkeys(v))  # "" clears the list
+    else:
+        raise BadRequest("This setting cannot be changed here.")
+    return ["config", "set", key], [], [v]
+
+
+ASK_WHEN_LINES, ASK_WHEN_LINE = 30, 200
+
+
+def _ask_when_set(a):
+    """What helpers may do > When helpers ask you (ORCH-4150): `orch config ask-when set -- <line>...`."""
+    _only(a, ("lines",))
+    lines = a.get("lines")
+    if (
+        not isinstance(lines, list)
+        or not 1 <= len(lines) <= ASK_WHEN_LINES
+        or not all(isinstance(x, str) and 0 < len(x.strip()) <= ASK_WHEN_LINE for x in lines)
+    ):
+        raise BadRequest(f"Write 1 to {ASK_WHEN_LINES} lines, each under {ASK_WHEN_LINE} characters.")
+    return ["config", "ask-when", "set"], [], [" ".join(x.split()) for x in lines]
+
+
+def _ask_when_reset(a):
+    """Back to orch's default list; the workspace's own list is kept as a copy."""
+    _only(a, ())
+    return ["config", "ask-when", "reset"], [], []
+
+
 COPY_MODES = ("off", "together", "always")
 
 
@@ -1227,11 +1306,14 @@ def _inbox_sort(a):
 
 def inbox_drop(root: Path, orch_bin: str | None, args, session: bool = False) -> tuple[int, str, dict | None]:
     """Drag and drop onto the Inbox page (ORCH-4001): words and files become one group, each file through
-    `orch inbox drop --stdin` (kept as it is), the words in the first call. The person's own way in."""
+    `orch inbox drop --stdin` (kept as it is), the words in the first call. The person's own way in.
+    ticket (ORCH-4281, the drop place on a ticket page): the whole group then goes on that ticket as ONE note with
+    all its files (`orch inbox put <group> <ticket> --to-closed`), also on a closed (it stays closed) or working ticket."""
     import secrets
 
-    if not isinstance(args, dict) or set(args) - {"text", "files"}:
+    if not isinstance(args, dict) or set(args) - {"text", "files", "ticket"}:
         raise BadRequest("That drop could not be read. Try again.")
+    tid = _tid(args["ticket"]) if args.get("ticket") is not None else None
     text = args.get("text")
     text = _text(text, "text", empty=True) if text is not None else ""
     files = attachments("ticket.attach", {"files": args["files"]}) if args.get("files") else []
@@ -1244,7 +1326,7 @@ def inbox_drop(root: Path, orch_bin: str | None, args, session: bool = False) ->
     group = "b_" + secrets.token_hex(8)
     calls: list[tuple[list[str], bytes | None]] = []
     if text.strip():  # the words are their own item of the group: their own call, never lost with a file
-        calls.append(([f"--text={text}"], None))
+        calls.append((["--text-stdin"], text.encode("utf-8")))  # on stdin, never in the argv (ORCH-4172 L1)
     for name, raw in files:
         calls.append(([f"--stdin={name}"], raw))
     out: dict = {"batch": group, "items": [], "failed": []}
@@ -1280,6 +1362,27 @@ def inbox_drop(root: Path, orch_bin: str | None, args, session: bool = False) ->
             out["failed"].append(why.removeprefix("Refused: ")[:200] or "That file could not be dropped.")
     if not out["items"]:
         return 422, (out["failed"] or ["That did not work."])[0], None
+    if tid:
+        r = None
+        try:
+            r = _run(
+                [*argv0(orch_bin), "inbox", "put", group, tid, "--to-closed", "--by", actor(root), "--json"],
+                check=False,
+                cwd=root,
+                capture_output=True,
+                timeout=60,
+                env=human_env(root, orch_bin),
+            )
+            put = json.loads(r.stdout.decode("utf-8", "replace")) if r.returncode == 0 else None
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            put = None
+        if not isinstance(put, dict):
+            # the drop is kept in the Inbox (nothing lost); the page says so and links there
+            out["put_failed"] = (
+                "It is kept in the Inbox, but it could not be put on the ticket. Put it there from the Inbox."
+            )
+        else:
+            out["put"] = put
     return 200, "", out
 
 
@@ -2102,6 +2205,9 @@ OPS = {
     "pause.resume": _pause_resume,
     "review.undo": _review_undo,
     "live.set": _live_set,
+    "setting.set": _setting_set,
+    "askwhen.set": _ask_when_set,
+    "askwhen.reset": _ask_when_reset,
     "diag.set": _diag_set,
     "typing.set": _typing_set,
     "terminal-typing.set": _terminal_typing_set,
@@ -2538,6 +2644,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise NeedsPerson(TERMINAL_OWNER_ONLY)
     if op in LOCAL_RUN_OPS and REQUEST_PERSON.get():
         raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-3279)
+    if op in OWNER_ONLY_OPS and REQUEST_PERSON.get():
+        raise NeedsPerson(WEB_APP_OWNER_ONLY)
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
     if op == "inbox.drop":
@@ -2717,6 +2825,9 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             "reviewer_mode.set",
             "review.undo",
             "live.set",
+            "setting.set",
+            "askwhen.set",
+            "askwhen.reset",
             "copies.set",
             "copies.clean",
             "copies.remove_orphaned",

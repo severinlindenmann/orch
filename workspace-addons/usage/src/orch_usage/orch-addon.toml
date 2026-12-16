@@ -15,6 +15,13 @@ needs = true                                # orch usage needs --json: the warni
 # The Chat shows Usage's "No room" line when a helper asked for room and got none
 chat_notes = [{ args = ["ask"], kind = "usage", take = "line", line = "No room" }]
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "safe"
+can = "See what each account spent, and set its limits"
+until = "No limits on what helpers spend"
+turn_on = "person"
+
 [dashboard]
 label = "Usage"
 icon = "bolt"

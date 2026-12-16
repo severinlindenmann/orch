@@ -370,6 +370,20 @@ def _relay_sent(d, ok: str) -> str:
     return ok
 
 
+def _relay_text_sent(d, a) -> str:
+    """ORCH-4288: a text to another workspace for a ticket: its answer is passed on to that ticket as input
+    (an inbox pull, often the automation's, hands it over): the helper waits there, not in relay inbox."""
+    if (
+        isinstance(d, dict)
+        and d.get("sent") is not False
+        and d.get("ticket")
+        and str(d.get("to") or "").startswith("ws_")
+    ):
+        key = d.get("key") or d["ticket"]
+        return f"their answer comes to {key} as its input, not to the inbox: orch run input {key}"
+    return _relay_sent(d, "an answer, if there is one, shows in: orch relay inbox")
+
+
 def configured(root, name: str) -> bool:
     from orch import net
     from orch.errors import Refused
@@ -511,6 +525,7 @@ HINTS = {
     "agents test": "choose it for this folder: orch config agent <name>",
     "config get": lambda d, a: None if a.key else "change one: orch config set <key> <value>",  # a bare value
     "config set": "keep working: orch ticket list",
+    "config ask-when": "helpers read this list before they ask; keep working: orch ticket list",
     "config propose": "a person accepts or edits it in Settings; keep working: orch ticket list",
     "config agent": "start it on a ticket: orch run start <ticket>",
     "run interrupt": 'send it a message to go on: orch run send <ticket> "<text>"',
@@ -701,7 +716,7 @@ HINTS = {
         if isinstance(d, dict) and d.get("waiting")
         else "nothing waits; carry on with your ticket."
     ),
-    "relay send": lambda d, a: _relay_sent(d, "an answer, if there is one, shows in: orch relay inbox"),
+    "relay send": _relay_text_sent,
     "relay topic": lambda d, a: (
         f"orch ticket show {d.get('key') or d.get('ticket')}" if isinstance(d, dict) else None
     ),

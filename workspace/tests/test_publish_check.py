@@ -144,6 +144,26 @@ def test_a_file_in_a_left_out_folder_is_refused(proj, rel):
         publish.check(proj, path)
 
 
+def test_a_plain_file_in_a_hidden_folder_names_the_folder(proj):
+    """ORCH-4159 (e2e r12 #12): a plain .md inside a hidden folder was told it "looks like a key"."""
+    path = proj / "work" / ".drafts" / "r12-smoke.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("# hi")
+    with pytest.raises(Refused) as e:
+        publish.check(proj, path)
+    assert "inside the hidden folder .drafts; move it to a plain folder" in str(e.value)
+    assert "looks like a key" not in str(e.value)
+    (proj / "secrets").mkdir()
+    (proj / "secrets" / "a.md").write_text("x")
+    with pytest.raises(Refused, match="inside the folder secrets"):
+        publish.check(proj, proj / "secrets" / "a.md")
+    with pytest.raises(
+        Refused, match="looks like a key or a secrets file"
+    ):  # the key-name case keeps its words
+        (proj / "id_rsa").write_text("x")
+        publish.check(proj, proj / "id_rsa")
+
+
 def test_a_link_to_a_key_file_is_refused(proj):
     (proj / "id_rsa").write_text("x")
     (proj / "notes.txt").symlink_to(proj / "id_rsa")
