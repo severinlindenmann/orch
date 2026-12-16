@@ -196,7 +196,15 @@ async fn pages(t: &T, s: &Started, p: &Person) -> String {
         .await
         .unwrap();
     assert_eq!(r.status(), 303);
-    let bind = pair(&cookie_of(&r, "orch_signin").unwrap());
+    // each sign-in has its own binding cookie, orch_signin_f<hash of the flow> (ORCH-3785)
+    let bind = pair(
+        r.headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find(|v| v.starts_with("orch_signin_f"))
+            .unwrap(),
+    );
     let page = http()
         .get(format!("{}{}", t.base, s.flow_path))
         .header("Cookie", &bind)
@@ -792,6 +800,114 @@ async fn sign_out_by_the_browser_the_admin_or_a_reset_ends_the_session_at_once()
         .any(|i| i["kind"] == "web_signout"));
 }
 
+/// ORCH-4141: "This is a shared computer" in Settings. On: the cookie ends with the browser and the session with the
+/// shared limit; a sign-in older than that limit is refused (sign in again instead). Off: the long cookie again.
+#[tokio::test]
+async fn the_shared_computer_switch_changes_the_cookie_and_refuses_an_old_sign_in() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Gina", rights(&[(&a, "member")])).await;
+    let ck = sign_in(&t, &p).await;
+    let shared = |t: &T| -> i64 {
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT shared FROM web_sessions", [], |r| r.get(0))
+            .unwrap()
+    };
+    // no session: refused
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", None)
+        .json(&json!({"on": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    // not a yes or no
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
+        .json(&json!({"on": "yes"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 422);
+    // on: a cookie that ends with the browser
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
+        .json(&json!({"on": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let set = cookie_of(&r, "__Host-orch_app").unwrap();
+    assert!(
+        !set.contains("Max-Age") && !set.contains("Expires"),
+        "{set}"
+    );
+    assert_eq!(pair(&set), ck, "the same session, only its cookie changes");
+    assert_eq!(shared(&t), 1);
+    assert_eq!(phone_ws(&t, &ck).await.0, 200);
+    // off makes the session last long again: only with a fresh code (the next person at a shared computer has none)
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE web_sessions SET stepup_at=NULL", [])
+        .unwrap();
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
+        .json(&json!({"on": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    assert_eq!(r.json::<Value>().await.unwrap()["error"], "step_up_needed");
+    assert_eq!(shared(&t), 1);
+    let code = fresh_code(&t, &p);
+    let r = app_req(&t, reqwest::Method::POST, "/app/stepup", Some(&ck))
+        .json(&json!({ "code": code }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
+        .json(&json!({"on": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(cookie_of(&r, "__Host-orch_app")
+        .unwrap()
+        .contains("Max-Age="));
+    assert_eq!(shared(&t), 0);
+    // a sign-in older than the shared limit cannot become shared (it would end at once)
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE web_sessions SET created_at=created_at-?1",
+            [orch_relay::webapp::SHARED_MAX],
+        )
+        .unwrap();
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
+        .json(&json!({"on": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 409);
+    assert_eq!(shared(&t), 0);
+    assert_eq!(phone_ws(&t, &ck).await.0, 200, "still signed in");
+    let (_, h) = t.admin_json("GET", "/admin/api/history", None).await;
+    assert_eq!(
+        h["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["kind"] == "web_shared")
+            .count(),
+        2
+    );
+}
+
 // ---------- old browser links ----------
 
 /// An old browser link (ORCH-1197), as the relay has them from before: (id, token).
@@ -906,6 +1022,46 @@ async fn old_browser_links_stop_by_themselves_after_the_grace_time() {
     assert_eq!(old_ws(&t, &id, &tok).await.0, 401);
 }
 
+/// The stored list of a device, as feed and fan-out read it.
+fn stored_ws(t: &T, id: &str) -> Vec<String> {
+    let c = t.app.db.lock().unwrap();
+    let s: String = c
+        .query_row("SELECT workspaces FROM phones WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    serde_json::from_str(&s).unwrap()
+}
+
+#[tokio::test]
+async fn a_relay_start_brings_an_old_browser_links_stored_list_in_line_with_the_switch() {
+    // ORCH-4262: after an update the stored list was still the admin's full list until the first switch change.
+    let t = start().await;
+    let (a, b) = (t.add_ws("Alpha").await, t.add_ws("Beta").await);
+    let (id, _tok) = old_link(&t, &[&a, &b]);
+    // Alpha's switch is on in the database, Beta's is off; nothing has run sync yet
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE workspaces SET web_app=1 WHERE id=?1", [&a.id])
+        .unwrap();
+    assert_eq!(stored_ws(&t, &id).len(), 2);
+    let version = || orch_relay::store::version(&t.app.db.lock().unwrap());
+    let v0 = version();
+    // the relay starts again on the same data folder: the list is cut and the workspaces are told (version bump)
+    let again = orch_relay::state::App::new(t.app.cfg.clone(), [7u8; 32], t.push.clone()).unwrap();
+    drop(again);
+    assert_eq!(stored_ws(&t, &id), vec![a.id.clone()]);
+    let v1 = version();
+    assert!(v1 > v0);
+    // a start with nothing to change leaves it as it is and tells nobody
+    let again = orch_relay::state::App::new(t.app.cfg.clone(), [7u8; 32], t.push.clone()).unwrap();
+    drop(again);
+    assert_eq!(stored_ws(&t, &id), vec![a.id.clone()]);
+    assert_eq!(version(), v1);
+}
+
 #[tokio::test]
 async fn an_unused_browser_invitation_can_no_longer_be_paired() {
     let t = start().await;
@@ -931,4 +1087,403 @@ async fn an_unused_browser_invitation_can_no_longer_be_paired() {
         .await
         .unwrap();
     assert_eq!(r.status(), 410);
+}
+
+// ---------- notifications, the outbox (ORCH-4142) ----------
+
+/// A browser's Web Push keys: its P-256 private key (to read what the relay sends) and the address it gives.
+fn browser_push(endpoint: &str) -> (p256::SecretKey, [u8; 16], Value) {
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    let ua = p256::SecretKey::random(&mut rand::rngs::OsRng);
+    let mut auth = [0u8; 16];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut auth);
+    let pubkey = ua.public_key().to_encoded_point(false);
+    let sub = json!({"endpoint": endpoint, "keys": {"p256dh": B64URL.encode(pubkey.as_bytes()),
+        "auth": B64URL.encode(auth)}});
+    (ua, auth, sub)
+}
+
+/// RFC 8291 from the browser's side: the relay's one-time key and the salt come in the body's header.
+fn browser_reads(ua: &p256::SecretKey, auth: &[u8; 16], body: &[u8]) -> Value {
+    use aes_gcm::aead::{Aead, KeyInit};
+    use hmac::{Hmac, Mac};
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    let h = |k: &[u8], parts: &[&[u8]]| -> [u8; 32] {
+        let mut m = <Hmac<Sha256> as Mac>::new_from_slice(k).unwrap();
+        for p in parts {
+            m.update(p);
+        }
+        m.finalize().into_bytes().into()
+    };
+    let (salt, rest) = body.split_at(16);
+    assert_eq!(&rest[..4], &4096u32.to_be_bytes());
+    assert_eq!(rest[4], 65);
+    let as_pub = &rest[5..70];
+    let ct = &rest[70..];
+    let ua_pub = ua.public_key().to_encoded_point(false);
+    let peer = p256::PublicKey::from_sec1_bytes(as_pub).unwrap();
+    let shared = p256::ecdh::diffie_hellman(ua.to_nonzero_scalar(), peer.as_affine());
+    let prk_key = h(auth, &[shared.raw_secret_bytes().as_slice()]);
+    let ikm = h(
+        &prk_key,
+        &[b"WebPush: info\0", ua_pub.as_bytes(), as_pub, &[1]],
+    );
+    let prk = h(salt, &[&ikm]);
+    let cek = h(&prk, &[b"Content-Encoding: aes128gcm\0", &[1]]);
+    let nonce = h(&prk, &[b"Content-Encoding: nonce\0", &[1]]);
+    let mut plain = aes_gcm::Aes128Gcm::new_from_slice(&cek[..16])
+        .unwrap()
+        .decrypt(aes_gcm::Nonce::from_slice(&nonce[..12]), ct)
+        .unwrap();
+    assert_eq!(plain.pop(), Some(2), "one record, the last");
+    serde_json::from_slice(&plain).unwrap()
+}
+
+async fn signed_in_with_key(t: &T, p: &Person) -> (String, String, SigningKey) {
+    let ck = sign_in(t, p).await;
+    let dev = device_of(t, &p.id);
+    let k = sk();
+    let r = app_req(t, reqwest::Method::POST, "/app/key", Some(&ck))
+        .json(&key_body(&dev, &k))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+    (ck, dev, k)
+}
+
+async fn web_write(
+    t: &T,
+    ck: &str,
+    k: &SigningKey,
+    method: reqwest::Method,
+    path: &str,
+    body: &[u8],
+) -> reqwest::Response {
+    let pr = proof(k, method.as_str(), path, body);
+    app_req(t, method, path, Some(ck))
+        .header("Content-Type", "application/json")
+        .header("X-Orch-Proof", pr)
+        .body(body.to_vec())
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_new_question_rings_the_browser_with_an_encrypted_push_only_at_a_known_push_service() {
+    let t = start().await;
+    let fake = std::sync::Arc::new(orch_relay::webpush::FakeSend::default());
+    *t.app.web_send.lock().unwrap() = fake.clone();
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Erik", rights(&[(&a, "member")])).await;
+    let (ck, dev, k) = signed_in_with_key(&t, &p).await;
+    // the relay's push key comes with /app/me; nothing is on yet
+    let me: Value = app_req(&t, reqwest::Method::GET, "/app/me", Some(&ck))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        me["push_key"],
+        orch_relay::webpush::vapid_public(&t.app.key)
+    );
+    assert_eq!(me["push_on"], false);
+    // an address that is not a known push service is refused (no SSRF through the relay)
+    let (_, _, evil) = browser_push("https://169.254.169.254/latest/meta-data");
+    let body = serde_json::to_vec(&json!({"webpush": evil})).unwrap();
+    let r = web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/push", &body).await;
+    assert_eq!(r.status(), 422);
+    // without the browser's proof nothing is stored
+    let (ua, auth, sub) = browser_push("https://fcm.googleapis.com/fcm/send/abc:def");
+    let body = serde_json::to_vec(&json!({"webpush": sub})).unwrap();
+    let r = app_req(&t, reqwest::Method::POST, "/v1/phone/push", Some(&ck))
+        .header("Content-Type", "application/json")
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    let r = web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/push", &body).await;
+    assert_eq!(r.status(), 204, "{}", r.text().await.unwrap());
+    // kept sealed, never as the plain address
+    let stored: String = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT web_push FROM phones WHERE id=?1", [&dev], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(!stored.contains("googleapis"), "{stored}");
+    // the workspace asks something: the browser gets one push, encrypted for it
+    let m = json!({"schema": "orch.msg/1", "id": common::mid(), "from": a.id, "to": "phones", "type": "question",
+        "ticket": "t_7k3f9q", "key": "AL-7", "created_at": "2026-11-04T10:00:00Z",
+        "body": {"question_id": "q1", "text": "Which price list should I use?", "options": ["A", "B"], "recommended": null}});
+    let (s, v) = t.call(&a, "POST", "/v1/messages", Some(m)).await;
+    assert_eq!(s, 201, "{v}");
+    let sent = fake.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    let (to, headers, body) = &sent[0];
+    assert_eq!(to, "https://fcm.googleapis.com/fcm/send/abc:def");
+    let hv = |k: &str| {
+        headers
+            .iter()
+            .find(|(n, _)| *n == k)
+            .map(|x| x.1.clone())
+            .unwrap()
+    };
+    assert_eq!(hv("content-encoding"), "aes128gcm");
+    assert_eq!(hv("urgency"), "high");
+    assert!(hv("authorization").starts_with("vapid t="));
+    assert!(!String::from_utf8_lossy(body).contains("price list"));
+    let got = browser_reads(&ua, &auth, body);
+    assert_eq!(got["title"], "Alpha");
+    assert_eq!(got["body"], "AL-7 · Which price list should I use?");
+    assert_eq!(got["message_id"], v["id"]);
+    assert_eq!(got["workspace"], a.id);
+    assert_eq!(got["ticket"], "t_7k3f9q");
+    // /app/me says it is on; the push service says the address is gone: the relay forgets it
+    let me: Value = app_req(&t, reqwest::Method::GET, "/app/me", Some(&ck))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["push_on"], true);
+    // a session that ran out (unused for longer than the idle time): nothing goes to that browser
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE web_sessions SET last_used=?2 WHERE device=?1",
+            rusqlite::params![dev, now() - orch_relay::webapp::SESSION_IDLE - 10],
+        )
+        .unwrap();
+    let m = json!({"schema": "orch.msg/1", "id": common::mid(), "from": a.id, "to": "phones", "type": "question",
+        "ticket": "t_7k3f9q", "created_at": "2026-11-04T10:00:00Z",
+        "body": {"question_id": "q3", "text": "Hello?", "options": ["A", "B"], "recommended": null}});
+    assert_eq!(t.call(&a, "POST", "/v1/messages", Some(m)).await.0, 201);
+    assert_eq!(
+        fake.sent.lock().unwrap().len(),
+        1,
+        "no push to a browser whose session ran out"
+    );
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE web_sessions SET last_used=?2 WHERE device=?1",
+            rusqlite::params![dev, now()],
+        )
+        .unwrap();
+    *fake.status.lock().unwrap() = 410;
+    let m = json!({"schema": "orch.msg/1", "id": common::mid(), "from": a.id, "to": "phones", "type": "question",
+        "ticket": "t_7k3f9q", "created_at": "2026-11-04T10:00:00Z",
+        "body": {"question_id": "q2", "text": "Again?", "options": ["A", "B"], "recommended": null}});
+    assert_eq!(t.call(&a, "POST", "/v1/messages", Some(m)).await.0, 201);
+    let gone: Option<String> = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT web_push FROM phones WHERE id=?1", [&dev], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(gone, None);
+}
+
+#[tokio::test]
+async fn notifications_off_sign_out_and_a_shared_computer_leave_no_address_on_the_relay() {
+    let t = start().await;
+    let fake = std::sync::Arc::new(orch_relay::webpush::FakeSend::default());
+    *t.app.web_send.lock().unwrap() = fake.clone();
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Fay", rights(&[(&a, "member")])).await;
+    let (ck, dev, k) = signed_in_with_key(&t, &p).await;
+    let on = |ck: String, k: SigningKey| {
+        let t = &t;
+        async move {
+            let (_, _, sub) = browser_push("https://web.push.apple.com/QGx");
+            let body = serde_json::to_vec(&json!({"webpush": sub})).unwrap();
+            web_write(t, &ck, &k, reqwest::Method::POST, "/v1/phone/push", &body)
+                .await
+                .status()
+                .as_u16()
+        }
+    };
+    let addr = |dev: &str| -> Option<String> {
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT web_push FROM phones WHERE id=?1", [dev], |r| {
+                r.get(0)
+            })
+            .ok()
+            .flatten()
+    };
+    // turned off by the person
+    assert_eq!(on(ck.clone(), k.clone()).await, 204);
+    assert!(addr(&dev).is_some());
+    let r = web_write(&t, &ck, &k, reqwest::Method::DELETE, "/v1/phone/push", b"").await;
+    assert_eq!(r.status(), 204);
+    assert!(addr(&dev).is_none());
+    // the shared-computer mark takes it away, and a shared computer cannot turn it on
+    assert_eq!(on(ck.clone(), k.clone()).await, 204);
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
+        .json(&json!({"on": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let ck2 = format!(
+        "__Host-orch_app={}",
+        cookie_of(&r, "__Host-orch_app")
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .trim_start_matches("__Host-orch_app=")
+    );
+    assert!(addr(&dev).is_none());
+    assert_eq!(on(ck2.clone(), k.clone()).await, 409);
+    // sign-out: the device and its address are gone, so nothing more rings
+    let r = app_req(&t, reqwest::Method::POST, "/app/signout", Some(&ck2))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(addr(&dev).is_none());
+    let m = json!({"schema": "orch.msg/1", "id": common::mid(), "from": a.id, "to": "phones", "type": "question",
+        "ticket": "t_7k3f9q", "created_at": "2026-11-04T10:00:00Z",
+        "body": {"question_id": "q1", "text": "Anyone?", "options": ["A", "B"], "recommended": null}});
+    assert_eq!(t.call(&a, "POST", "/v1/messages", Some(m)).await.0, 201);
+    assert!(fake.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_text_written_offline_goes_out_later_once_and_never_after_a_day() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Gus", rights(&[(&a, "member")])).await;
+    let (ck, _, k) = signed_in_with_key(&t, &p).await;
+    // the proof was made when the text was written, `ago` seconds before it is sent
+    let send = |body: Vec<u8>, ago: i64, queued: bool| {
+        let t = &t;
+        let ck = ck.clone();
+        let k = k.clone();
+        async move {
+            let at = now() - ago;
+            let text = orch_relay::webapp::proof_text("POST", "/v1/phone/send", &body, at);
+            let pr = format!("{at}.{}", B64URL.encode(k.sign(text.as_bytes()).to_bytes()));
+            let mut r = app_req(t, reqwest::Method::POST, "/v1/phone/send", Some(&ck))
+                .header("Content-Type", "application/json")
+                .header("X-Orch-Proof", pr);
+            if queued {
+                r = r.header("X-Orch-Queued", "1");
+            }
+            let r = r.body(body).send().await.unwrap();
+            let s = r.status().as_u16();
+            (s, r.json::<Value>().await.unwrap_or(Value::Null))
+        }
+    };
+    let cid = "7d3f8a52-6c1e-4f4b-9a0e-2b5c8d1e3f40";
+    let body =
+        serde_json::to_vec(&json!({"to": a.id, "client_id": cid, "text": "Written on the train"}))
+            .unwrap();
+    // two hours old: a normal write is refused, a queued one goes out
+    assert_eq!(send(body.clone(), 7200, false).await.0, 403);
+    let (s, v) = send(body.clone(), 7200, true).await;
+    assert_eq!(s, 201, "{v}");
+    // the same queued text again (a retry, or someone replaying it): the relay keeps one
+    let (s, v2) = send(body.clone(), 7200, true).await;
+    assert_eq!(
+        (s, v2["duplicate"].clone(), v2["id"].clone()),
+        (200, json!(true), v["id"].clone())
+    );
+    let texts: Vec<Value> = t
+        .inbox(&a)
+        .await
+        .into_iter()
+        .filter(|m| m["body"]["text"] == "Written on the train")
+        .collect();
+    assert_eq!(texts.len(), 1);
+    // more than a day: refused with its own words, so the browser can say "write it again"
+    let late = serde_json::to_vec(&json!({"to": a.id, "client_id": "0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", "text": "Too late"})).unwrap();
+    let (s, v) = send(late, 25 * 3600, true).await;
+    assert_eq!((s, v["error"].clone()), (403, json!("queued_too_old")));
+    // only a text with its client id may wait, and only the send route
+    let no_cid = serde_json::to_vec(&json!({"to": a.id, "text": "No id"})).unwrap();
+    assert_eq!(send(no_cid, 7200, true).await.0, 403);
+    let pr = {
+        let at = now() - 7200;
+        let text = orch_relay::webapp::proof_text("PATCH", "/v1/phone/settings", b"{}", at);
+        format!("{at}.{}", B64URL.encode(k.sign(text.as_bytes()).to_bytes()))
+    };
+    let r = app_req(&t, reqwest::Method::PATCH, "/v1/phone/settings", Some(&ck))
+        .header("Content-Type", "application/json")
+        .header("X-Orch-Proof", pr)
+        .header("X-Orch-Queued", "1")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+}
+
+#[tokio::test]
+async fn the_installed_app_has_its_manifest_worker_and_icons() {
+    let t = start().await;
+    let get = |p: &str| http().get(format!("{}{p}", t.base)).send();
+    let r = get("/app/manifest.webmanifest").await.unwrap();
+    assert_eq!(r.status(), 200);
+    let m: Value = serde_json::from_str(&r.text().await.unwrap()).unwrap();
+    assert_eq!(
+        (
+            m["start_url"].clone(),
+            m["scope"].clone(),
+            m["display"].clone()
+        ),
+        (json!("/app"), json!("/app"), json!("standalone"))
+    );
+    for i in m["icons"].as_array().unwrap() {
+        let r = get(i["src"].as_str().unwrap()).await.unwrap();
+        assert_eq!(r.status(), 200);
+        assert_eq!(r.headers()["content-type"], "image/png");
+    }
+    assert!(m["icons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["purpose"] == "maskable"));
+    let r = get("/app/sw.js").await.unwrap();
+    assert_eq!(r.headers()["service-worker-allowed"], "/app");
+    let sw = r.text().await.unwrap();
+    assert!(!sw.contains("__ORCH_BUILD__"));
+    assert!(sw.contains("const SHELL = 'orch-app-"));
+    let page = get("/app").await.unwrap();
+    let csp = page.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        csp.contains("worker-src 'self'") && csp.contains("manifest-src 'self'"),
+        "{csp}"
+    );
+    assert!(page
+        .text()
+        .await
+        .unwrap()
+        .contains(r#"<link rel="manifest" href="/app/manifest.webmanifest">"#));
 }

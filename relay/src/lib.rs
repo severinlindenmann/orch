@@ -40,6 +40,7 @@ pub mod util;
 pub mod webapp;
 pub mod webhook_proof;
 pub mod webhooks;
+pub mod webpush;
 pub mod wipe;
 
 use std::time::Duration;

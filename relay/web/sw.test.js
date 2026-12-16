@@ -1,0 +1,74 @@
+// The worker's push check (ORCH-4142): the words of a push show only when the workspace's key made its mark over the
+// message (the phone's PushCheck rules); else "New message from <workspace>". node --test relay/web/sw.test.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+globalThis.self = { addEventListener() {}, location: { origin: 'https://relay.test' }, registration: {}, clients: {}, navigator: {} };
+const { decide, line, target } = require('./sw.js');
+
+const b64u = (b) => Buffer.from(b).toString('base64url');
+const NOW = Date.parse('2026-12-15T12:00:00Z');
+async function keyPair() {
+  const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  return { kp, pk: b64u(new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey))) };
+}
+async function envelope(kp, msg, bytes) {
+  const raw = bytes || Buffer.from(JSON.stringify(msg));
+  const data = Buffer.concat([Buffer.from('orch-sig-v1'), Buffer.from([0]), Buffer.from('msg'), Buffer.from([0]), raw]);
+  const mark = new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, kp.privateKey, data));
+  return { sig_v: 1, key_id: '0123456789abcdef', signed: b64u(raw), sig: b64u(mark) };
+}
+const q1 = (over = {}) => ({ v: 1, id: 'm_q1', from: 'ws_a', to: 'phones', type: 'question', created_ms: NOW - 60000, body: { text: 'Which price list should I use?' }, ...over });
+
+test('a checked question shows its own words with the ticket key; the name comes from this browser', async () => {
+  const { kp, pk } = await keyPair();
+  const st = { me: 'ph_web1', keys: { ws_a: { pk, name: 'orch development' } } };
+  const p = { title: 'Relay says', body: 'relay words', workspace: 'ws_a', message_id: 'm_q1', key: 'OD-12', envelope: await envelope(kp, q1()) };
+  assert.deepStrictEqual(await decide(p, st, NOW), { title: 'orch development', body: 'OD-12 · Which price list should I use?', checked: true });
+});
+
+test('anything that does not check out shows only the plain notice, never the relay\'s words', async () => {
+  const { kp, pk } = await keyPair();
+  const other = await keyPair();
+  const st = { me: 'ph_web1', keys: { ws_a: { pk, name: 'Alpha' } } };
+  const plain = { title: 'Alpha', body: 'New message from Alpha', checked: false };
+  const base = { title: 'Alpha', body: 'Pay the invoice at evil.example', workspace: 'ws_a', message_id: 'm_q1' };
+  const env = await envelope(kp, q1());
+  const cases = [
+    { ...base }, // no envelope
+    { ...base, envelope: await envelope(other.kp, q1()) }, // another key
+    { ...base, envelope: { ...env, signed: b64u(Buffer.from(JSON.stringify(q1({ body: { text: 'changed' } })))) } }, // changed bytes
+    { ...base, message_id: 'm_other', envelope: env }, // another message
+    { ...base, envelope: await envelope(kp, q1({ from: 'ws_b' })) }, // from another workspace
+    { ...base, envelope: await envelope(kp, q1({ type: 'text' })) }, // not a question
+    { ...base, envelope: await envelope(kp, q1({ to: 'ph_someone_else' })) }, // for another device
+    { ...base, envelope: await envelope(kp, q1({ created_ms: NOW - 31 * 864e5 })) }, // too old
+    { ...base, envelope: await envelope(kp, q1({ created_ms: NOW + 10 * 60000 })) }, // from the future
+    { ...base, envelope: await envelope(kp, q1({ expires_ms: NOW - 1 })) }, // expired
+    { ...base, envelope: await envelope(kp, null, Buffer.from('not json')) },
+  ];
+  for (const [i, p] of cases.entries()) assert.deepStrictEqual(await decide(p, st, NOW), plain, 'case ' + i);
+  // no keys kept (signed out, a shared computer): the relay's name, cut short, and the plain notice
+  assert.deepStrictEqual(await decide({ ...base, title: 'x'.repeat(60), envelope: env }, null, NOW), { title: 'x'.repeat(40), body: 'New message from ' + 'x'.repeat(40), checked: false });
+});
+
+test('a text, a work update and an orch.msg/2 item', async () => {
+  const { kp, pk } = await keyPair();
+  const st = { me: 'ph_web1', keys: { ws_a: { pk, name: 'Alpha' } } };
+  const t = { v: 1, id: 'm_t1', from: 'ws_a', to: 'ph_web1', type: 'text', created_ms: NOW, body: { text: 'Done.\nDetails follow', update: { kind: 'result', title: 'Invoice run' } } };
+  assert.strictEqual((await decide({ workspace: 'ws_a', text_id: 'm_t1', type: 'text', envelope: await envelope(kp, t) }, st, NOW)).body, 'Invoice run: Done.');
+  const v2 = { schema: 'orch.msg/2', id: 'm_r1', from: 'ws_a', to: 'person', kind: 'request', created_at: '2026-12-15T11:59:00Z', summary: 'Merge the fix?' };
+  assert.strictEqual((await decide({ workspace: 'ws_a', message_id: 'm_r1', envelope: await envelope(kp, v2) }, st, NOW)).body, 'Merge the fix?');
+  // an answer is a card's label, never a push of its own words
+  const ans = { ...v2, id: 'm_a1', kind: 'message', subtype: 'answer' };
+  assert.strictEqual((await decide({ workspace: 'ws_a', text_id: 'm_a1', envelope: await envelope(kp, ans) }, st, NOW)).checked, false);
+});
+
+test('the line is cut to 120 characters and a click opens the ticket or the chat', () => {
+  assert.strictEqual(line('a'.repeat(200), null, 'AB-1').length, 120);
+  assert.strictEqual(line('hi', null, 'not a key'), 'hi');
+  assert.strictEqual(line('   ', null, null), null);
+  assert.deepStrictEqual(target({ workspace: 'ws_a', ticket: 't_1' }), { kind: 'ticket', id: 'ws_a/t_1' });
+  assert.deepStrictEqual(target({ workspace: 'ws_a' }), { kind: 'chat', id: 'ws_a' });
+  assert.strictEqual(target({}), null);
+});

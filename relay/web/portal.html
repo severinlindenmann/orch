@@ -898,8 +898,8 @@ const PROBLEM_FILTERS=[['','New',p=>p.status==='new'],['taken','Taken',p=>p.stat
 const PROBLEM_ORDER={new:0,taken:1,done:2};
 function receiverLine(readers,onSaved){
  const known=readers.filter(id=>workspaces.some(w=>w.id===id)),several=known.length>1;
- const box=el('section',{class:'card receiver'}),explain='This workspace sees every shared report and may pick it up. Other workspaces can still share reports.';
- function line(){box.replaceChildren(el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},'May pick up: '+(known.length?known.map(name).join(', '):'Nobody')),several?el('p',{class:'meta warn',role:'note'},'Several workspaces are set from before. They can still see reports, but nobody can pick up a new one until you choose one.'):sub(explain)),button(several?'Choose one':'Change',()=>edit(),several?'primary':'outline')))}
+ const box=el('section',{class:'card receiver'}),explain='Every workspace can share reports. The one chosen here sees them all and may pick them up.',none='No workspace picks up reports now. Press Choose one to pick the workspace that does. Reports are still kept here.';
+ function line(){box.replaceChildren(el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},'May pick up: '+(known.length?known.map(name).join(', '):'Nobody')),several?el('p',{class:'meta warn',role:'note'},'Several workspaces are set from before. They can still see reports, but nobody can pick up a new one until you choose one.'):sub(known.length?explain:none)),button(several||!known.length?'Choose one':'Change',()=>edit(),several?'primary':'outline')))}
  function edit(){
   const sel=el('select',{name:'receiver','aria-label':'Who may pick problems up'},el('option',{value:'',disabled:true,selected:true},'Choose a workspace'),el('option',{value:'__nobody'},'Nobody'),workspaces.map(w=>el('option',{value:w.id},w.name)));
   if(!several)sel.value=known[0]||'__nobody';

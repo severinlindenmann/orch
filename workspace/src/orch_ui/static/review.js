@@ -35,7 +35,7 @@
    UI.review                     pure helpers (mapCard, verdictWord, fmtTime) for tests
 
    api (what the page needs; the dashboard passes its own):
-     stack()    -> Promise<[card]>      card = one row of `orch review list --json`:
+     stack()    -> Promise<[card]>      card = one row of `orch review list --json` (null: not read yet, the page keeps what it shows):
                   {id, ticket, key, card:{kind,title,why,need,then,blocked,ok_label,open,preview}, digest, since,
                    text (the question, shown on the card), group (cards that belong together), recommended,
                    one_tap (a plain reversible question: tapping its named answer answers it, ORCH-1847)}
@@ -358,7 +358,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   if(nx){const b=el('button','btn primary','Next: '+GROUPS[nx[0]]);b.type='button';b.onclick=()=>startRound(nx[0]);row.append(b)}
   const back=el('button','btn outline','All waiting');back.type='button';back.onclick=toStart;row.append(back);d.append(row);
   setTimeout(()=>{if(window.orch&&window.orch.enter)window.orch.enter(d);if(d.isConnected&&view==='deck')h.focus({preventScroll:true})});return d};
- const load=async force=>{if(loading||!alive)return;loading=true;try{const cards=await api.stack();touchMeta();apply(cards,!!force)}catch(e){if(!deck||isAuth(e))err(e)}finally{loading=false}};
+ const load=async force=>{if(loading||!alive)return;loading=true;try{const cards=await api.stack();if(cards==null)return;/* ORCH-4161: not read yet, keep what shows */touchMeta();apply(cards,!!force)}catch(e){if(!deck||isAuth(e))err(e)}finally{loading=false}};
  const ANS_STEP=50;let ansShown=ANS_STEP;
  const drawAnswered=async()=>{try{const list=await api.answered();if(!alive)return;ansEl.replaceChildren();
    if(!list.length){ansEl.append(UI.state({kind:'empty',title:'No answers yet',text:'Your answers appear here and on each ticket.'}));return}

@@ -282,7 +282,77 @@ pub fn not_available() -> &'static str {
 /// no address leaves it as a referrer. Inline scripts and style attributes are blocked, so a text a workspace sends
 /// can never run even if a bug put it on the page as HTML.
 const APP_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; \
-     connect-src 'self'; font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
+     connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; \
+     frame-ancestors 'none'; base-uri 'none'";
+
+/// The installed web app (ORCH-4142): name, start and scope `/app`, standalone, the relay's icons, the dark theme.
+const APP_MANIFEST: &str = r##"{
+  "name": "orch",
+  "short_name": "orch",
+  "id": "/app",
+  "start_url": "/app",
+  "scope": "/app",
+  "display": "standalone",
+  "background_color": "#0e1014",
+  "theme_color": "#0e1014",
+  "icons": [
+    {"src": "/app/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/app/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/app/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
+"##;
+
+/// The web app's page, style and script, built once (the worker's version is taken from them).
+fn app_js() -> &'static str {
+    static JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    JS.get_or_init(|| {
+        // The web app's parts (ORCH-4141), in one closure: no build tool, the relay joins them at start.
+        let parts = [
+            include_str!("../web/app/core.js"),
+            include_str!("../web/app/data.js"),
+            include_str!("../web/app/feed.js"),
+            include_str!("../web/app/cards-v2.js"),
+            include_str!("../web/app/cards.js"),
+            include_str!("../web/app/signin.js"),
+            include_str!("../web/app/screens.js"),
+            include_str!("../web/app/offline.js"),
+            include_str!("../web/app/main.js"),
+        ];
+        format!(
+            "{}\n;\n{}\n;\n(function () {{\n'use strict';\n{}\n}})();\n",
+            include_str!("../../workspace/src/orch_ui/static/icons.js"),
+            include_str!("../web/app/rules.js"),
+            parts.join("\n")
+        )
+    })
+}
+
+fn app_css() -> &'static str {
+    static CSS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CSS.get_or_init(|| {
+        [
+            include_str!("../../workspace/src/orch_ui/static/tokens.css"),
+            include_str!("../../workspace/src/orch_ui/static/components.css"),
+            include_str!("../../workspace/src/orch_ui/static/motion.css"),
+            include_str!("../../workspace/src/orch_ui/static/widgets.css"),
+        ]
+        .join("\n")
+    })
+}
+
+/// The worker, with the version of this relay build's page in its name: a new build replaces the kept frame.
+fn app_sw() -> &'static str {
+    static SW: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SW.get_or_init(|| {
+        let v = crate::util::sha256_hex(
+            [include_str!("../web/app.html"), app_css(), app_js()]
+                .concat()
+                .as_bytes(),
+        );
+        include_str!("../web/sw.js").replace("__ORCH_BUILD__", &v[..16])
+    })
+}
 
 pub fn app_file(ct: &'static str, body: &'static str) -> Response {
     (
@@ -302,8 +372,17 @@ pub fn app_file(ct: &'static str, body: &'static str) -> Response {
 /// The page a browser signs in on and works from: tickets, chat and question cards over the `/v1/phone/*` API.
 /// The invitation code stays after `#` in the link, so it never reaches this route.
 pub fn app_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
-    static CSS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    static JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let png = |b: &'static [u8]| {
+        move || async move {
+            (
+                [
+                    (header::CONTENT_TYPE, "image/png"),
+                    (header::CACHE_CONTROL, "public, max-age=86400"),
+                ],
+                b,
+            )
+        }
+    };
     Router::new()
         .route(
             "/app",
@@ -311,31 +390,39 @@ pub fn app_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route(
             "/app/app.css",
-            get(|| async {
-                let css = CSS.get_or_init(|| {
-                    [
-                        include_str!("../../workspace/src/orch_ui/static/tokens.css"),
-                        include_str!("../../workspace/src/orch_ui/static/components.css"),
-                        include_str!("../../workspace/src/orch_ui/static/motion.css"),
-                        include_str!("../../workspace/src/orch_ui/static/widgets.css"),
-                    ]
-                    .join("\n")
-                });
-                app_file("text/css; charset=utf-8", css.as_str())
-            }),
+            get(|| async { app_file("text/css; charset=utf-8", app_css()) }),
         )
         .route(
             "/app/app.js",
+            get(|| async { app_file("text/javascript; charset=utf-8", app_js()) }),
+        )
+        .route(
+            "/app/manifest.webmanifest",
+            get(|| async { app_file("application/manifest+json", APP_MANIFEST) }),
+        )
+        // ORCH-4142: the worker's scope is /app (the page itself), one level above its own folder
+        .route(
+            "/app/sw.js",
             get(|| async {
-                let js = JS.get_or_init(|| {
-                    [
-                        include_str!("../../workspace/src/orch_ui/static/icons.js"),
-                        include_str!("../web/app.js"),
-                    ]
-                    .join("\n;\n")
-                });
-                app_file("text/javascript; charset=utf-8", js.as_str())
+                let mut r = app_file("text/javascript; charset=utf-8", app_sw());
+                r.headers_mut().insert(
+                    "service-worker-allowed",
+                    axum::http::HeaderValue::from_static("/app"),
+                );
+                r
             }),
+        )
+        .route(
+            "/app/icon-192.png",
+            get(png(include_bytes!("../web/icon-192.png"))),
+        )
+        .route(
+            "/app/icon-512.png",
+            get(png(include_bytes!("../web/icon-512.png"))),
+        )
+        .route(
+            "/app/icon-maskable-512.png",
+            get(png(include_bytes!("../web/icon-maskable-512.png"))),
         )
 }
 

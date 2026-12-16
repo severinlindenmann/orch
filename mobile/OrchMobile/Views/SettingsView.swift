@@ -66,6 +66,8 @@ struct SettingsView: View {
     @State private var addWorkspace = false
     @State private var confirmSignOut = false
     @State private var signingOut = false
+    /// TestFlight builds: the smoothness report file, made when Settings opens (ORCH-4234).
+    @State private var perfReport: URL?
     private var statusText: String {
         switch model.connection {
         case .ok: "Connected"
@@ -162,6 +164,26 @@ struct SettingsView: View {
                                 // One id on the combined element only: an id on the inner Text too shows up twice (duplicate-id UI test).
                                 .accessibilityElement(children: .combine).accessibilityIdentifier("phone-fingerprint")
                         }
+                    }
+                    if PerfLog.enabled {
+                        section("TEST BUILD") {
+                            if let perfReport {
+                                ShareLink(item: perfReport) {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "gauge.with.dots.needle.33percent").themeFont(20)
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            Text("Share smoothness report").themeFont(17)
+                                            Text("Where this phone stuttered or froze. No message text.").themeFont(13).foregroundStyle(Theme.muted)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        Spacer()
+                                    }.padding(16).frame(minHeight: 52).contentShape(Rectangle())
+                                }.buttonStyle(PressStyle()).accessibilityIdentifier("share-smoothness-report")
+                            } else {
+                                HStack { ProgressView(); Text("Preparing the smoothness report…").themeFont(15).foregroundStyle(Theme.muted) }
+                                    .padding(16).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                            }
+                        }.task { perfReport = await PerfLog.shared.exportFile() }
                     }
                     Button { confirmSignOut = true } label: {
                         Text("Sign out").themeFont(17).foregroundStyle(Theme.danger).padding(.horizontal, 12)

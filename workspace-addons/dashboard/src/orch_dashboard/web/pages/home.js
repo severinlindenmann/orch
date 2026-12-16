@@ -312,7 +312,8 @@ function needsYouTicketIds() {
   return needIds;
 }
 // Services that should run but do not (one that is off on purpose, like Sync before it is turned on, is not one).
-function stoppedServices() { return array(state.services).filter(s => s.running === false && !s.idle); }
+// The Dashboard itself is never listed while it serves this page (a background finish can still show it as off).
+function stoppedServices() { return array(state.services).filter(s => s.running === false && !s.idle && (snapshot || s.addon !== 'dashboard')); }
 function stoppedServicesRow() {
   const names = stoppedServices().map(s => { const a = addons().find(x => x.name === s.addon); const n = a?.dashboard?.label || s.addon; return n.charAt(0).toUpperCase() + n.slice(1); });
   if (!names.length) return null;

@@ -44,11 +44,14 @@ function addonsSentence(n) {
   return 'Extra pages for your workspace. ' + on + ' on' + (off ? ', ' + off + ' more to turn on.' : '.');
 }
 
+// E2E r12 #20: the menu's count says the same in every workspace: how many are on of how many there are ("6 of 17")
+const addonsCountWords = n => n.total ? (n.on.length === n.total ? String(n.total) : n.on.length + ' of ' + n.total) : '';
+
 // The Live tile's line: the same number as the menu's Live row (DashSearch.working), in words when nobody works.
 const addonsLiveLine = n => n > 0 ? n + ' working' : 'Nobody working now';
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {addonsList, addonsHit, addonsSentence, addonsLiveLine};
+  module.exports = {addonsList, addonsHit, addonsSentence, addonsLiveLine, addonsCountWords};
 } else {
   // what the person typed in the find box: kept across redraws (the state refreshes while they type)
   let addonsFind = '';
@@ -125,5 +128,6 @@ if (typeof module === 'object' && module.exports) {
     }
   });
   // the menu's number needs only the two lists (not every page's live line), so a menu redraw stays cheap
-  window.DashAddons = {page:addonsPage, count:() => addonsList({installed:array(state?.settings?.addons), available:array(state?.settings?.available)}).total};
+  window.DashAddons = {page:addonsPage, count:() => addonsList({installed:array(state?.settings?.addons), available:array(state?.settings?.available)}).total,
+  countWords:() => addonsCountWords(addonsList({installed:array(state?.settings?.addons), available:array(state?.settings?.available)}))};
 }

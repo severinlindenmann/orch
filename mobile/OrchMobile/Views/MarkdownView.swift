@@ -21,6 +21,8 @@ enum MarkdownBlocks {
     }
 
     static func parse(_ text: String) -> [Block] {
+        PerfCount.add(.markdownParse)
+        let sp = PerfSignpost.begin("Markdown.parse"); defer { PerfSignpost.end(sp) }
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var out: [Block] = []
         var i = 0
@@ -108,6 +110,8 @@ enum MarkdownBlocks {
     /// Bold, italics, inline code and links of one line; plain text when the markdown does not parse. HTML stays text.
     /// A bare web address becomes a link too (ORCH-3434); a ticket file named in the text opens in the viewer.
     static func inline(_ s: String, attachments: [TicketSnapshot.Attachment] = []) -> AttributedString {
+        PerfCount.add(.markdownParse)
+        let sp = PerfSignpost.begin("Markdown.inline"); defer { PerfSignpost.end(sp) }
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         guard var out = try? AttributedString(markdown: s, options: opts) else {
             return ArtifactMentions.attributed(s, attachments: attachments)
