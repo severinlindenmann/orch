@@ -1,0 +1,545 @@
+'use strict';
+// Spaces (#spaces, #space/<id>[/files], ORCH-4224; draft D2 that Severin picked on ORCH-4202): one place per bigger topic.
+// The list: one card per space (goal, how far, who works, end), New space, the finished ones with Open again.
+// One Space: its head (goal, end, how far), a card per helper at work on its tickets, then Work and Files.
+//   Work: Needs you (the questions and results of its tickets, Home's own rows), then the plan: one add line (a pasted
+//   screenshot goes with the new to-do), rows by stage Now · Next · Later · Ideas with the same columns on every row
+//   (who, stage chip, …), drag to another place or stage, tick a to-do done, Done at the end. A row opens in place:
+//   its note and its files (paste, drop or pick). Files: every file of its to-dos and tickets, linked, and the notes.
+// The lead helper, sending helpers and the Chat tab come with Spaces 4 to 6; until then the page shows what runs.
+// Data: /api/spaces and /api/space/<id> (orch.spaces, read here); clicks: ops space.* (orch space ...), and a ticket's
+// note and files through ticket.edit / ticket.attach. Kit widgets: .space-card, .helper-card, .plan-row, .stage-chip,
+// .task-panel, .space-file (widgets.css, gallery "Spaces").
+const SP_STAGES = [['now', 'Now'], ['next', 'Next'], ['later', 'Later'], ['idea', 'Ideas']];
+const SP_ID = /^s_[a-z0-9]{6,16}$/;
+const SP_FILE_MAX = 20 * 1024 * 1024;
+const spUi = {list:null, listAt:0, listLoading:false, listFailed:false, data:new Map(), at:new Map(), loading:new Set(), failed:new Set(),
+  sig:new Map(), panel:null, doneOpen:false, addFiles:[], addStage:'next', busy:new Set(), drag:null};
+const spArr = v => Array.isArray(v) ? v : [];
+const spStageWord = s => (SP_STAGES.find(x => x[0] === s) || [s, s])[1];
+// a CSS variable on a node through its style object (style-src 'self' refuses a style attribute set from script)
+const spVar = (node, k, v) => { node.style.setProperty(k, v); return node; };
+const spDot = tone => spVar(h('span', {className:'sdot'}), '--c', 'var(--' + tone + ')');
+const spChipWord = s => s === 'idea' ? 'Idea' : spStageWord(s);
+
+// ---- reading
+async function spacesLoad(force = false) {
+  if (snapshot || spUi.listLoading || (!force && (spUi.list || spUi.listFailed))) return;
+  spUi.listLoading = true;
+  try {
+    const res = await fetch('/api/spaces', {cache:'no-store'});
+    if (!res.ok) throw new Error(String(res.status));
+    spUi.list = await res.json(); spUi.listFailed = false; spUi.listAt = Date.now();
+  } catch (_) { spUi.listFailed = true; }
+  finally { spUi.listLoading = false; }
+  if (['spaces', 'space'].includes(route().kind)) render();
+}
+async function spaceLoad(sid, force = false) {
+  if (snapshot || !SP_ID.test(sid) || spUi.loading.has(sid)) return;
+  if (!force && (spUi.data.has(sid) || spUi.failed.has(sid))) return;
+  spUi.loading.add(sid);
+  try {
+    const res = await fetch('/api/space/' + sid, {cache:'no-store'});
+    if (res.status === 404) { spUi.data.set(sid, null); spUi.failed.delete(sid); }
+    else if (!res.ok) throw new Error(String(res.status));
+    else { spUi.data.set(sid, await res.json()); spUi.failed.delete(sid); }
+    spUi.at.set(sid, Date.now());
+  } catch (_) { spUi.failed.add(sid); }
+  finally { spUi.loading.delete(sid); }
+  if (route().kind === 'space' && route().id === sid) render();
+}
+// The live state moves on (a helper ticked a step, a question came, a ticket was done): read the space again when what
+// the state says about its tickets changed, and at least every 20 s while the page is open (an agent's orch space ...).
+function spaceFollow(sid) {
+  const d = spUi.data.get(sid);
+  if (!d) return;
+  const ids = new Set(spArr(d.tickets).map(t => t.id));
+  const sig = tickets().filter(t => ids.has(t.id) || t.space === sid).map(t => [t.id, t.status, t.space, spArr(t.checklist).filter(c => c?.done).length, spArr(t.questions).filter(q => q && q.answer == null).length].join(':')).join('|');
+  const was = spUi.sig.get(sid);
+  spUi.sig.set(sid, sig);
+  if ((was !== undefined && was !== sig) || Date.now() - (spUi.at.get(sid) || 0) > 20000) spaceLoad(sid, true);
+}
+
+// ---- small parts
+const spIcon = (sp, cls = '') => h('span', {className:'space-icon' + (cls ? ' ' + cls : ''), 'aria-hidden':'true'}, sp?.icon || iconEl('space'));
+const spCount = n => h('span', {className:'count-n'}, String(n));
+const spBar = (done, total, label) => h('span', {className:'steps-bar', 'aria-label':label || (done + ' of ' + total + ' done')},
+  h('span', {className:'progress'}, spVar(h('span'), '--value', Math.round(100 * done / Math.max(1, total)) + '%')), h('span', {className:'meta'}, done + ' of ' + total));
+const spEnds = sp => sp.ends ? 'Ends ' + date(sp.ends) : 'Open-ended';
+const spTicketDone = t => ['done', 'dropped', 'review'].includes(t?.status);
+const spPictureName = n => /\.(png|jpe?g|gif|webp)$/i.test(String(n || ''));
+function spFileUrl(sid, f, download) {
+  if (f.todo) return '/api/space/' + sid + '/file/' + encodeURIComponent(f.name) + (download ? '?dl=1' : '');
+  return '/api/file?t=' + encodeURIComponent(f.ticket) + '&k=artifacts&n=' + encodeURIComponent(f.name) + (download ? '&dl=1' : '');
+}
+// helpers at work on the space's tickets (the core's runs, as Home's Working now reads them)
+function spHelpers(ids) {
+  const mine = tickets().filter(t => ids.has(t.id));
+  return window.DashHelpers.helperRows(mine, state.runs, state.counts).filter(r => !r.finished && ['working', 'starting', 'waiting', 'you', 'idle', 'stuck', 'limit'].includes(r.state));
+}
+// what needs the person from the space's tickets: the core's one Needs you list, filtered
+function spNeeds(ids) {
+  return spArr(state.counts?.needs_you?.items).filter(i => i && ids.has(i.ticket) && (i.question || (!i.start && (!i.stopped || i.stopped === 'reviewer:unsure'))));
+}
+
+// ---- the Spaces list
+function spacesPage() {
+  spacesLoad();
+  if (spUi.list && Date.now() - spUi.listAt > 20000) spacesLoad(true);
+  const head = heading('Spaces', 'One place per bigger topic: all its open work in one list, and its files.',
+    {actions:h('button', {type:'button', className:'btn primary', 'data-sp-act':'new', 'data-key':'spaces-new'}, iconEl('plus'), 'New space')});
+  if (spUi.listFailed && !spUi.list) return fragment(head, h('section', {className:'card error-state', 'data-key':'spaces-failed'}, h('strong', {}, 'The spaces could not be read.'),
+    h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'retry-list'}, 'Try again')));
+  if (!spUi.list) return fragment(head, h('div', {'data-key':'spaces-loading', 'aria-busy':'true'}, typeof skeletonFor === 'function' ? skeletonFor('section') : null));
+  const all = spArr(spUi.list.spaces), open = all.filter(s => !s.finished_at), done = all.filter(s => s.finished_at);
+  const card = sp => {
+    const ids = new Set(spArr(sp.tickets)), c = sp.counts || {}, total = (c.tickets || 0) + (c.todos || 0), open = (c.tickets_open || 0) + (c.todos_open || 0);
+    const needs = new Set(spNeeds(ids).map(i => i.ticket)).size, helpers = spHelpers(ids).length;
+    return h('a', {className:'card space-card', href:'#space/' + sp.id, 'data-key':'space-card-' + sp.id},
+      spIcon(sp),
+      h('span', {className:'space-card-main'},
+        h('span', {className:'space-card-top'}, h('strong', {className:'space-card-name'}, clean(sp.name)),
+          needs ? h('span', {className:'chip attn', 'data-key':'space-needs-' + sp.id}, needs + (needs === 1 ? ' needs you' : ' need you')) : null),
+        sp.goal ? h('span', {className:'space-card-goal'}, clean(sp.goal)) : null,
+        h('span', {className:'progress-labeled'}, h('span', {className:'progress'}, spVar(h('span'), '--value', Math.round(100 * (total - open) / Math.max(1, total)) + '%')),
+          h('span', {className:'progress-text'}, h('span', {}, (total - open) + ' of ' + total + ' done'), h('span', {}, open + ' open'))),
+        h('span', {className:'space-card-facts meta'},
+          h('span', {}, helpers ? [spDot('working'), helpers + (helpers === 1 ? ' helper at work' : ' helpers at work')] : 'No helper at work'),
+          h('span', {}, spEnds(sp)), sp.updated_at ? h('span', {}, 'Last change ' + age(sp.updated_at)) : null)));
+  };
+  const newCard = h('button', {type:'button', className:'space-card space-card-new', 'data-sp-act':'new', 'data-key':'space-card-new'}, iconEl('plus'), h('strong', {}, 'New space'),
+    h('span', {className:'meta'}, 'A name and one line about the goal is enough'));
+  const grid = h('div', {className:'space-grid', 'data-key':'space-grid'}, open.map(card), newCard);
+  const finished = done.length ? h('section', {className:'stack-sm', 'aria-label':'Finished spaces', 'data-key':'spaces-finished'},
+    h('h2', {className:'section-title'}, 'Finished ', spCount(done.length)),
+    h('div', {className:'card'}, done.map(sp => h('div', {className:'card-row space-fin-row', 'data-key':'space-fin-' + sp.id}, spIcon(sp, 'sm'),
+      h('span', {className:'grow space-fin-text'}, h('a', {href:'#space/' + sp.id}, h('strong', {}, clean(sp.name))), h('span', {className:'meta'}, 'Finished ' + date(sp.finished_at) + ' · its open tickets stay on Tickets · files are kept')),
+      h('span', {className:'chip success'}, iconEl('check'), 'Finished'),
+      h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'reopen', 'data-space':sp.id, 'data-key':'space-reopen-' + sp.id}, 'Open again'))))) : null;
+  return fragment(head, grid, finished);
+}
+
+// ---- New space: a name, one line about the goal, an end date if it has one
+function spNewDialog() {
+  const {d, actions} = dialog('New space', 'dialog sheet-phone');
+  const name = h('input', {className:'input', 'data-key':'space-new-name', required:'', maxlength:'80', placeholder:'Summer camp 2027', autocomplete:'off'});
+  const goal = h('input', {className:'input', 'data-key':'space-new-goal', maxlength:'300', placeholder:'What should be true when this is done?', autocomplete:'off'});
+  const ends = h('input', {className:'input space-date', type:'date', 'data-key':'space-new-ends'});
+  const make = h('button', {type:'submit', className:'btn primary', 'data-key':'space-new-make'}, 'Make the space');
+  const form = h('form', {className:'stack', 'data-key':'space-new-form'},
+    h('label', {className:'field'}, 'Name', name),
+    h('label', {className:'field'}, 'Goal, in one line', goal),
+    h('label', {className:'field'}, h('span', {}, 'End date ', h('span', {className:'meta'}, 'optional: leave it empty for an open-ended space')), ends));
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const nm = String(name.value || '').trim();
+    if (!nm) { name.focus(); return; }
+    make.disabled = true;
+    const r = await act('space.new', {name:nm, ...(goal.value.trim() ? {goal:goal.value.trim()} : {}), ...(ends.value ? {ends:ends.value} : {})});
+    make.disabled = false;
+    if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); return; }
+    const sid = r.state?.space?.id;
+    await window.orch.close(d);
+    spUi.list = null; spacesLoad(true);
+    if (sid && SP_ID.test(sid)) location.hash = '#space/' + sid;
+    window.orch.toast('Made the space ' + nm, 'ok');
+  });
+  actions.prepend(make);
+  form.append(actions);
+  d.append(form);
+  window.orch.open(d);
+  setTimeout(() => name.focus(), 0);
+}
+
+// ---- one Space
+function spacePage(r) {
+  const sid = r.id;
+  spaceLoad(sid);
+  const d = spUi.data.get(sid);
+  if (d) spaceFollow(sid);
+  if (d === null) return h('section', {className:'card page-empty', 'data-key':'space-missing'}, h('h2', {}, 'This space is gone'), h('p', {}, 'It may have been deleted, or the link is wrong.'), h('a', {className:'btn outline sm', href:'#spaces'}, 'All spaces'));
+  if (!d && spUi.failed.has(sid)) return h('section', {className:'card error-state', 'data-key':'space-failed'}, h('strong', {}, 'This space could not be read.'),
+    h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'retry', 'data-space':sid}, 'Try again'));
+  if (!d) return h('div', {'data-key':'space-loading', 'aria-busy':'true'}, typeof skeletonFor === 'function' ? skeletonFor('section') : null);
+  const ids = new Set(spArr(d.tickets).map(t => t.id)), tab = r.tab === 'files' ? 'files' : 'work';
+  const rows = spRows(d), openN = rows.filter(x => !x.done).length, doneN = rows.length - openN, files = spArr(d.files);
+  const helpers = spHelpers(ids), needs = spNeeds(ids);
+  const finished = !!d.finished_at;
+  const head = h('section', {className:'space-head', 'aria-label':'About this space', 'data-key':'space-head'},
+    spIcon(d),
+    h('div', {className:'space-head-main'},
+      h('p', {className:'space-goal'}, clean(d.goal || d.name)),
+      h('p', {className:'meta'}, [finished ? 'Finished ' + date(d.finished_at) : spEnds(d), openN + ' open', helpers.length ? helpers.length + (helpers.length === 1 ? ' helper at work' : ' helpers at work') : 'No helper at work'].join(' · ')),
+      ids.size ? h('p', {className:'meta'}, 'Its tickets are hidden on the Tickets list · ', h('a', {href:'#tickets?spaces=1', 'data-key':'space-show-tickets'}, 'Show them')) : null),
+    h('div', {className:'progress-labeled space-head-prog'}, h('span', {className:'progress'}, spVar(h('span'), '--value', Math.round(100 * doneN / Math.max(1, rows.length)) + '%')),
+      h('span', {className:'progress-text'}, h('span', {'data-key':'space-progress'}, doneN + ' of ' + rows.length + ' done'))),
+    h('div', {className:'space-head-acts'},
+      finished ? h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'reopen', 'data-space':sid, 'data-key':'space-reopen'}, 'Open again')
+        : h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'focus-add', 'data-key':'space-add-task'}, iconEl('plus'), 'Add a task'),
+      h('details', {className:'menu', 'data-key':'space-menu'}, h('summary', {className:'btn ghost sm icon', 'aria-label':'More for this space', title:'More for this space'}, iconEl('more')),
+        h('div', {className:'menu-pop menu-right', role:'menu'},
+          h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-sp-act':'edit', 'data-key':'space-edit'}, 'Change name, goal or end'),
+          h('a', {className:'menu-item', role:'menuitem', href:'#tickets?spaces=1'}, 'Its tickets on Tickets'),
+          finished ? null : h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-sp-act':'finish', 'data-key':'space-finish'}, 'Finish space')))));
+  const crew = helpers.length ? h('section', {className:'helper-cards', 'aria-label':'Who works here', 'data-key':'space-crew'}, helpers.map(spHelperCard)) : null;
+  const tabs = h('div', {className:'tabs space-tabs', role:'tablist', 'aria-label':'This space', 'data-key':'space-tabs'},
+    h('a', {role:'tab', href:'#space/' + sid, 'aria-selected':String(tab === 'work'), 'data-key':'space-tab-work'}, 'Work', h('sup', {}, String(openN))),
+    h('a', {role:'tab', href:'#space/' + sid + '/files', 'aria-selected':String(tab === 'files'), 'data-key':'space-tab-files'}, 'Files', h('sup', {}, String(files.length))));
+  const body = tab === 'files' ? spFilesTab(d) : spWorkTab(d, rows, needs, finished);
+  return h('div', {className:'space-page stack', 'data-space-page':sid, 'data-key':'space-page-' + sid}, head, crew, tabs, body);
+}
+// a card per helper at work on one of the space's tickets: who, what it does, its steps, then Watch and what it needs
+function spHelperCard(r) {
+  const t = r.ticket, shown = window.DashHelpers.helperShown(r), you = ['you', 'waiting'].includes(r.state) || spArr(t.questions).some(q => q && q.answer == null);
+  const tone = you ? 'warning' : shown.state === 'working' || shown.state === 'starting' ? 'working' : shown.state === 'stuck' ? 'danger' : 'text-faint';
+  const model = clean(state.runs?.[t.id]?.model || t.model || '');
+  const step = r.step ? spBar(Math.max(0, r.step.n - 1), r.step.of, 'Step ' + r.step.n + ' of ' + r.step.of) : null;
+  const watch = h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'watch', 'data-ticket':t.id, 'data-key':'helper-watch-' + t.id}, iconEl('terminal'), 'Watch');
+  return h('article', {className:'helper-card', 'data-state':you ? 'waiting' : shown.state, 'data-key':'helper-card-' + t.id},
+    h('div', {className:'helper-card-h'}, h('span', {className:'avatar helper', 'aria-hidden':'true'}, iconEl('spark')),
+      h('span', {className:'helper-card-id'}, h('strong', {}, 'Helper'), h('span', {className:'meta'}, spDot(tone), [you ? 'Needs you' : shown.word || r.word || 'Working', model].filter(Boolean).join(' · ')))),
+    h('p', {className:'helper-card-doing'}, window.DashHelpers.keyTag(t, h), ' ', clean(t.title)),
+    h('div', {className:'helper-card-steps'}, step),
+    h('div', {className:'helper-card-f'}, watch, h('span', {className:'grow'}),
+      you ? h('a', {className:'btn outline sm', href:href(t.id), 'data-key':'helper-answer-' + t.id}, 'Answer') : null));
+}
+// the space's rows as the page shows them: top tickets and to-dos with stage, done, files and note
+function spRows(d) {
+  const byId = new Map(spArr(d.tickets).map(t => [t.id, t]));
+  return spArr(d.rows).map(x => {
+    if (x.kind === 'todo') return {kind:'todo', id:x.id, title:clean(x.text), stage:x.stage, done:!!x.done, files:spArr(x.files).length, note:x.note || '', doneAt:x.done_at || ''};
+    const t = byId.get(x.id) || {}, live = ticketOf(x.id), subs = spArr(x.sub), subDone = subs.filter(s => spTicketDone(s)).length;
+    const status = live?.status || x.status;
+    return {kind:subs.length ? 'epic' : 'ticket', id:x.id, key:x.key, title:clean(live?.title || x.title), stage:x.stage, status, done:['done', 'dropped'].includes(status),
+      steps:x.steps, subs:{done:subDone, total:subs.length}, questions:x.questions_open, files:Number(t.files) || 0, note:t.note || '', doneAt:t.done_at || ''};
+  });
+}
+const SP_STATUS = {review:'In Review', waiting:'Waiting', active:'Working', ready:'Ready', open:'Backlog', blocked:'Blocked', done:'Done', dropped:"Won't do"};
+function spRowSub(x) {
+  const parts = [];
+  const kind = x.kind === 'todo' ? ['check', 'To-do'] : x.kind === 'epic' ? ['cards', 'Epic'] : ['ticket', 'Ticket'];
+  parts.push(h('span', {className:'task-kind', 'data-kind':x.kind}, iconEl(kind[0]), kind[1], x.key ? h('span', {className:'key'}, ' ' + x.key) : null));
+  if (x.kind === 'epic') parts.push(spBar(x.subs.done, x.subs.total, x.subs.done + ' of ' + x.subs.total + ' tickets done'));
+  else if (x.kind === 'ticket' && x.steps?.total) parts.push(x.steps.done + ' of ' + x.steps.total + ' steps');
+  if (x.kind !== 'todo' && x.status && !['active', 'ready', 'open'].includes(x.status)) parts.push(SP_STATUS[x.status] || x.status);
+  if (x.files) parts.push(h('span', {className:'clip-count', title:x.files + (x.files === 1 ? ' file' : ' files')}, iconEl('clip'), String(x.files)));
+  if (x.note.trim()) parts.push('Note');
+  return h('p', {className:'meta plan-row-sub'}, parts.flatMap((p, i) => i ? [h('span', {className:'dot-sep', 'aria-hidden':'true'}, '·'), p] : [p]));
+}
+function spWho(x) {
+  if (x.kind === 'todo') return h('span', {className:'who-chip none'}, 'Nobody yet');
+  const r = window.DashHelpers.helperRows([ticketOf(x.id)].filter(Boolean), state.runs, state.counts)[0];
+  if (!r || r.finished || !['working', 'starting', 'waiting', 'you', 'idle', 'stuck'].includes(r.state)) return h('span', {className:'who-chip none'}, 'Nobody yet');
+  return h('span', {className:'who-chip'}, h('span', {className:'avatar helper sm', 'aria-hidden':'true'}, iconEl('spark')), h('span', {}, r.state === 'you' ? 'Needs you' : 'Helper'));
+}
+function spStageChip(sid, x) {
+  return h('details', {className:'menu stage-chip', 'data-key':'stage-' + x.id},
+    h('summary', {className:'stage-chip-btn', 'aria-label':'Stage: ' + spStageWord(x.stage) + '. Move it'}, h('span', {className:'chip'}, spChipWord(x.stage), iconEl('chevron-down'))),
+    h('div', {className:'menu-pop menu-right', role:'menu'}, h('p', {className:'eyebrow'}, 'Move to'),
+      SP_STAGES.map(([k, w]) => h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-sp-act':'stage', 'data-space':sid, 'data-item':x.id, 'data-stage':k, 'aria-current':k === x.stage ? 'true' : null, 'data-key':'stage-' + x.id + '-' + k},
+        w, k === x.stage ? [h('span', {className:'grow'}), iconEl('check')] : null))));
+}
+function spRowMenu(sid, x) {
+  const items = [];
+  if (x.key) items.push(h('a', {className:'menu-item', role:'menuitem', href:href(x.id)}, 'Open ' + x.key));
+  if (x.kind === 'todo') items.push(h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-sp-act':'delete', 'data-space':sid, 'data-item':x.id, 'data-key':'row-delete-' + x.id}, 'Delete the to-do'));
+  else items.push(h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-sp-act':'take-out', 'data-space':sid, 'data-item':x.id, 'data-key':'row-out-' + x.id}, 'Take it out of the space'));
+  return h('details', {className:'menu plan-row-menu', 'data-key':'row-menu-' + x.id}, h('summary', {className:'btn ghost sm icon', 'aria-label':'More for ' + x.title}, iconEl('more')),
+    h('div', {className:'menu-pop menu-right', role:'menu'}, items));
+}
+function spRow(sid, x, finished) {
+  const open = spUi.panel === sid + ':' + x.id;
+  const slot = x.kind === 'todo' ? h('label', {className:'plan-row-tick'}, h('input', {type:'checkbox', checked:x.done ? '' : null, disabled:finished || null, 'data-sp-tick':x.id, 'data-space':sid, 'data-key':'tick-' + x.id, 'aria-label':(x.done ? 'Not done after all: ' : 'Mark done: ') + x.title}))
+    : h('span', {className:'plan-row-glyph', 'data-kind':x.done ? 'done' : x.kind, title:x.done ? 'Done' : 'Finished on its own ticket'}, iconEl(x.done ? 'check' : x.kind === 'epic' ? 'cards' : 'ticket'));
+  const title = h('button', {type:'button', className:'plan-row-t', 'data-sp-act':'panel', 'data-space':sid, 'data-item':x.id, 'aria-expanded':String(open), 'data-key':'row-t-' + x.id}, x.title);
+  const drag = !x.done && !finished;
+  return h('li', {className:'plan-row' + (x.done ? ' is-done' : '') + (open ? ' is-open' : ''), 'data-key':'row-' + x.id, 'data-sp-row':x.id, 'data-stage':x.stage, draggable:drag ? 'true' : null},
+    h('span', {className:'plan-row-grip', title:drag ? 'Drag to another place or stage' : null, 'aria-hidden':'true'}, drag ? iconEl('grip') : null), slot,
+    h('div', {className:'plan-row-main'}, title, spRowSub(x)),
+    x.done ? h('span', {className:'plan-row-cells'}, h('span', {className:'meta'}, x.doneAt ? 'Done ' + age(x.doneAt) : 'Done')) : h('span', {className:'plan-row-cells'}, h('span', {className:'plan-row-who'}, spWho(x)), finished ? null : spStageChip(sid, x)),
+    finished ? h('span') : spRowMenu(sid, x),
+    open ? spPanel(sid, x) : null);
+}
+// a row opened in place: its note and its files (paste a screenshot, drop files or pick them)
+function spPanel(sid, x) {
+  const d = spUi.data.get(sid), files = spArr(d?.files).filter(f => x.kind === 'todo' ? f.todo === x.id : f.ticket === x.id);
+  const busy = spUi.busy.has('files:' + x.id);
+  const tile = f => h('span', {className:'task-file', 'data-key':'tile-' + x.id + '-' + f.name},
+    h('a', {className:'task-file-pic', href:spFileUrl(sid, f), target:'_blank', rel:'noopener', 'aria-label':'Open ' + f.name},
+      spPictureName(f.name) && f.here ? h('img', {src:spFileUrl(sid, f), alt:'', loading:'lazy'}) : iconEl('file')),
+    h('span', {className:'task-file-n', title:f.name}, f.name),
+    x.kind === 'todo' ? h('button', {type:'button', className:'task-file-x', 'data-sp-act':'unfile', 'data-space':sid, 'data-item':x.id, 'data-name':f.name, 'aria-label':'Remove ' + f.name}, iconEl('x')) : null);
+  return h('div', {className:'task-panel', 'data-key':'panel-' + x.id, 'data-sp-panel':x.id},
+    h('label', {className:'task-panel-l', for:'sp-note-' + x.id}, 'Notes'),
+    h('textarea', {className:'input task-panel-note', id:'sp-note-' + x.id, rows:'2', maxlength:x.kind === 'todo' ? '2000' : '20000', placeholder:'What whoever does this should know', 'data-sp-note':x.id, 'data-space':sid, 'data-kind':x.kind, 'data-key':'note-' + x.id}, x.note),
+    h('span', {className:'task-panel-l'}, 'Files and screenshots ', spCount(files.length)),
+    h('div', {className:'drop-zone', 'data-sp-drop':x.id, 'data-space':sid, 'data-kind':x.kind, 'aria-busy':busy ? 'true' : null, 'data-key':'drop-' + x.id},
+      files.length ? h('div', {className:'task-files'}, files.map(tile)) : null,
+      h('p', {className:'meta drop-zone-say'}, iconEl('clip'), h('span', {}, busy ? 'Adding…' : 'Paste a screenshot (Ctrl or Cmd + V), drop files here, or'),
+        h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'pick', 'data-space':sid, 'data-item':x.id, 'data-kind':x.kind}, 'Pick files'))),
+    h('div', {className:'row task-panel-f'}, x.key ? h('a', {className:'btn outline sm', href:href(x.id)}, 'Open ' + x.key) : null, h('span', {className:'grow'}),
+      h('button', {type:'button', className:'btn ghost sm', 'data-sp-act':'panel', 'data-space':sid, 'data-item':x.id}, 'Close')));
+}
+function spWorkTab(d, rows, needs, finished) {
+  const sid = d.id, open = rows.filter(x => !x.done), done = rows.filter(x => x.done).sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)));
+  const needRows = needs.map(i => i.question ? needQuestionRow(i) : needResultRow(i)).filter(Boolean);
+  const needsBox = needRows.length ? h('section', {className:'plan-group plan-needs', 'aria-label':'Needs you', 'data-key':'space-needs'},
+    h('header', {className:'plan-group-h'}, spDot('warning'), h('h2', {}, 'Needs you'), spCount(needRows.length)), needRows)
+    : h('p', {className:'meta space-calm', 'data-key':'space-needs'}, spDot('success'), 'Nothing needs you here.');
+  const files = spUi.addFiles;
+  const add = finished ? null : h('form', {className:'plan-add', 'data-sp-add':sid, 'data-key':'space-add'},
+    h('label', {className:'sr-only', for:'sp-add-in'}, 'Add a task'),
+    h('input', {className:'input', id:'sp-add-in', 'data-sp-add-in':sid, placeholder:'Add a task and press Enter. A pasted screenshot goes with it.', autocomplete:'off', maxlength:'300', 'data-key':'space-add-in'}),
+    h('label', {className:'sr-only', for:'sp-add-to'}, 'Where it lands'),
+    h('select', {className:'select plan-add-to', id:'sp-add-to', 'data-sp-add-to':sid, 'data-key':'space-add-to'}, SP_STAGES.map(([k, w]) => h('option', {value:k, selected:k === spUi.addStage ? '' : null}, w))),
+    h('button', {type:'submit', className:'btn outline', 'data-key':'space-add-go'}, iconEl('plus'), 'Add'),
+    files.length ? h('div', {className:'plan-add-files', 'data-key':'space-add-files'}, h('div', {className:'task-files'}, files.map((f, i) => h('span', {className:'task-file', 'data-key':'add-tile-' + i},
+      h('span', {className:'task-file-pic'}, f.url ? h('img', {src:f.url, alt:''}) : iconEl('file')), h('span', {className:'task-file-n', title:f.name}, f.name),
+      h('button', {type:'button', className:'task-file-x', 'data-sp-act':'add-unfile', 'data-i':String(i), 'aria-label':'Remove ' + f.name}, iconEl('x'))))),
+      h('p', {className:'meta'}, iconEl('clip'), 'Goes with the new task. Type what it is about and press Enter.')) : null);
+  const stages = SP_STAGES.map(([k, w]) => {
+    const mine = open.filter(x => x.stage === k);
+    return h('section', {className:'plan-stage', 'data-sp-stage':k, 'data-space':sid, 'aria-label':w, 'data-key':'stage-group-' + k},
+      h('h3', {className:'plan-stage-h'}, w, spCount(mine.length)),
+      mine.length ? h('ul', {className:'plan-list'}, mine.map(x => spRow(sid, x, finished))) : h('p', {className:'meta plan-stage-none'}, 'Nothing under ' + w + '.'));
+  });
+  const shown = done.slice(0, 20);
+  const doneBox = h('details', {className:'plan-done', open:spUi.doneOpen ? '' : null, 'data-sp-done':'1', 'data-key':'space-done'},
+    h('summary', {}, iconEl('check'), h('span', {}, 'Done'), spCount(done.length), h('span', {className:'grow'}), iconEl('chevron-down')),
+    shown.length ? [h('ul', {className:'plan-list'}, shown.map(x => spRow(sid, x, finished))),
+      done.length > shown.length ? h('p', {className:'meta plan-done-more'}, 'The newest ' + shown.length + ' of ' + done.length + '. ', h('a', {href:'#tickets?spaces=1'}, 'All on Tickets')) : null]
+      : h('p', {className:'meta plan-done-more'}, 'Nothing done yet.'));
+  return h('div', {className:'stack', role:'tabpanel', 'data-key':'space-work'}, needsBox,
+    h('section', {className:'plan-group', 'aria-label':'Plan', 'data-key':'space-plan'},
+      h('header', {className:'plan-group-h'}, h('h2', {}, 'Plan'), h('span', {className:'meta'}, done.length + ' of ' + rows.length + ' done')),
+      add,
+      h('div', {className:'plan-cols', 'aria-hidden':'true'}, h('span', {}, 'Task'), h('span', {className:'plan-cols-ws'}, h('span', {}, 'Who'), h('span', {}, 'Stage')), h('span')),
+      rows.length ? stages : h('div', {className:'empty', 'data-key':'space-empty'}, h('strong', {}, 'Nothing planned yet'), h('p', {}, 'Write the first task above. Tickets join with orch space add or a new ticket in this space.')),
+      doneBox));
+}
+function spFilesTab(d) {
+  const sid = d.id, rows = spRows(d), byRow = new Map(rows.map(x => [x.id, x])), tix = new Map(spArr(d.tickets).map(t => [t.id, t]));
+  const groups = new Map();
+  for (const f of spArr(d.files)) {
+    const k = f.todo ? 'todo:' + f.todo : 'ticket:' + f.ticket;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(f);
+  }
+  const head = k => {
+    const [kind, id] = k.split(':'), x = byRow.get(id), t = tix.get(id);
+    if (kind === 'todo') return [h('span', {className:'task-kind', 'data-kind':'todo'}, iconEl('check'), 'To-do'), ' ', clean(x?.title || 'A to-do')];
+    return [h('span', {className:'key'}, clean(t?.key || '')), ' ', h('a', {href:href(id)}, clean(t?.title || 'Ticket'))];
+  };
+  const fileRow = f => h('div', {className:'space-file', role:'listitem', 'data-key':'file-' + (f.todo || f.ticket) + '-' + f.name},
+    spPictureName(f.name) && f.here ? h('img', {className:'space-file-pic', src:spFileUrl(sid, f), alt:'', loading:'lazy'}) : h('span', {className:'space-file-ic'}, iconEl(spPictureName(f.name) ? 'image' : 'file')),
+    h('a', {className:'space-file-name', href:spFileUrl(sid, f), target:'_blank', rel:'noopener'}, f.name),
+    h('span', {className:'meta space-file-size'}, f.size >= 1048576 ? (f.size / 1048576).toFixed(1) + ' MB' : f.size >= 1024 ? Math.round(f.size / 1024) + ' KB' : f.size + ' bytes'),
+    h('span', {className:'meta space-file-when'}, f.mtime ? age(f.mtime) : ''),
+    h('a', {className:'btn ghost sm', href:spFileUrl(sid, f, true), download:f.name, 'aria-label':'Download ' + f.name}, 'Download'));
+  const list = [...groups.entries()].map(([k, fs]) => h('section', {className:'plan-group', 'aria-label':k, 'data-key':'files-' + k},
+    h('header', {className:'plan-group-h'}, h('h2', {}, head(k)), spCount(fs.length)), h('div', {role:'list'}, fs.map(fileRow))));
+  const notes = h('section', {className:'plan-group space-notes', 'aria-label':'Space notes', 'data-key':'space-notes'},
+    h('header', {className:'plan-group-h'}, iconEl('note'), h('h2', {}, 'Space notes'), h('span', {className:'meta'}, 'Every helper in this space reads them first.')),
+    h('textarea', {className:'input space-notes-box', rows:'4', maxlength:'20000', placeholder:'Who is it for, what matters, what to avoid.', 'data-sp-notes':sid, 'data-key':'space-notes-box', 'aria-label':'Notes of this space'}, d.notes || ''));
+  return h('div', {className:'stack', role:'tabpanel', 'data-key':'space-files'},
+    h('p', {className:'meta'}, 'Every file of its to-dos and tickets, linked, not copied. Add one to a task in Work.'),
+    list.length ? list : h('div', {className:'empty', 'data-key':'space-files-none'}, h('strong', {}, 'No files yet'), h('p', {}, 'Paste a screenshot into a task, or let a helper put its files on a ticket of this space.')),
+    notes);
+}
+
+// ---- clicks and typing
+async function spDo(op, args, said, undo) {
+  const r = await act(op, args);
+  if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); render(); return null; }
+  if (args.space) spaceLoad(args.space, true);
+  spUi.list = null;
+  if (said) window.orch.toast(said, 'ok', undo || undefined);
+  return r;
+}
+const spRowOf = (sid, id) => spRows(spUi.data.get(sid) || {}).find(x => x.id === id);
+async function spReadFiles(files) {
+  const big = files.filter(f => f.size > SP_FILE_MAX);
+  if (big.length) { window.orch.toast(clean(big[0].name) + ' is over 20 MB. Choose a smaller file.', 'error'); return null; }
+  const read = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result || '')); r.onerror = no; r.readAsDataURL(f); });
+  try { return await Promise.all(files.map(async f => { const url = await read(f); return {name:f.name || 'screenshot.png', data:url.slice(url.indexOf(',') + 1)}; })); }
+  catch (_) { window.orch.toast('Those files could not be read. Add them again.', 'error'); return null; }
+}
+// a pasted screenshot has no useful name: "Screenshot 14-02.png"
+const spNamed = f => f.name && f.name !== 'image.png' ? f : new File([f], 'Screenshot ' + new Date().toTimeString().slice(0, 5).replace(':', '-') + '.' + ((f.type || '').split('/')[1] || 'png'), {type:f.type});
+async function spAttach(sid, id, kind, files) {
+  if (!files.length) return;
+  const list = await spReadFiles(files.map(spNamed));
+  if (!list) return;
+  spUi.busy.add('files:' + id); render();
+  const op = kind === 'todo' ? 'space.todo' : 'ticket.attach', args = kind === 'todo' ? {space:sid, item:id, files:list} : {ticket:id, files:list};
+  const x = spRowOf(sid, id), what = x ? '“' + (x.title.length > 28 ? x.title.slice(0, 27) + '…' : x.title) + '”' : 'the task';
+  await spDo(op, args, (list.length === 1 ? list[0].name : list.length + ' files') + ' added to ' + what);
+  spUi.busy.delete('files:' + id); render();
+}
+async function spAddTask(sid) {
+  const input = document.querySelector('[data-sp-add-in="' + sid + '"]'), to = document.querySelector('[data-sp-add-to="' + sid + '"]');
+  const text = String(input?.value || '').trim();
+  if (!text) { input?.focus(); return; }
+  const stage = to?.value || 'next', files = spUi.addFiles.map(f => f.file);
+  const list = files.length ? await spReadFiles(files) : [];
+  if (!list) return;
+  input.value = '';
+  const r = await spDo('space.todo', {space:sid, text, stage, ...(list.length ? {files:list} : {})}, 'Added to ' + spStageWord(stage) + (list.length ? ' with ' + (list.length === 1 ? 'a file' : list.length + ' files') : ''));
+  if (!r) { input.value = text; return; }
+  spUi.addFiles.forEach(f => f.url && URL.revokeObjectURL(f.url)); spUi.addFiles = [];
+  spUi.addStage = stage;
+  render();
+  document.querySelector('[data-sp-add-in="' + sid + '"]')?.focus();
+}
+function spEditDialog(sid) {
+  const sp = spUi.data.get(sid);
+  if (!sp) return;
+  const {d, actions} = dialog('Change the space', 'dialog sheet-phone');
+  const name = h('input', {className:'input', maxlength:'80', value:sp.name || '', 'data-key':'space-edit-name'});
+  const goal = h('input', {className:'input', maxlength:'300', value:sp.goal || '', 'data-key':'space-edit-goal'});
+  const ends = h('input', {className:'input space-date', type:'date', value:sp.ends || '', 'data-key':'space-edit-ends'});
+  const save = h('button', {type:'submit', className:'btn primary'}, 'Save');
+  const form = h('form', {className:'stack'}, h('label', {className:'field'}, 'Name', name), h('label', {className:'field'}, 'Goal, in one line', goal),
+    h('label', {className:'field'}, h('span', {}, 'End date ', h('span', {className:'meta'}, 'optional')), ends));
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const args = {space:sid};
+    if (name.value.trim() && name.value.trim() !== sp.name) args.name = name.value.trim();
+    if (goal.value.trim() !== (sp.goal || '')) args.goal = goal.value.trim();
+    if (ends.value !== (sp.ends || '')) args.ends = ends.value;
+    if (Object.keys(args).length === 1) { await window.orch.close(d); return; }
+    save.disabled = true;
+    const r = await spDo('space.edit', args, 'Saved');
+    save.disabled = false;
+    if (r) await window.orch.close(d);
+  });
+  actions.prepend(save);
+  form.append(actions);
+  d.append(form);
+  window.orch.open(d);
+}
+async function spFinish(sid) {
+  const sp = spUi.data.get(sid);
+  const {d, actions} = dialog('Finish ' + clean(sp?.name || 'this space') + '?', 'dialog sheet-phone');
+  const go = h('button', {type:'button', className:'btn primary', 'data-key':'space-finish-go'}, 'Finish space');
+  go.addEventListener('click', async () => { go.disabled = true; const r = await spDo('space.finish', {space:sid}, 'Finished. Its open tickets stay on Tickets.', () => spDo('space.reopen', {space:sid}, 'Open again')); go.disabled = false; if (r) await window.orch.close(d); });
+  actions.prepend(go);
+  d.append(h('p', {}, 'Its open tickets stay on the Tickets list. Its files and notes are kept, and you can open it again.'), actions);
+  window.orch.open(d);
+}
+document.addEventListener('click', e => {
+  const c = e.target.closest?.('[data-sp-act]');
+  if (!c || c.disabled || c.getAttribute('aria-disabled') === 'true') return;
+  const a = c.dataset.spAct, sid = c.dataset.space || (route().kind === 'space' ? route().id : ''), item = c.dataset.item;
+  e.preventDefault();
+  c.closest('details.menu')?.removeAttribute('open');
+  if (a === 'new') { spNewDialog(); return; }
+  if (a === 'retry-list') { spUi.listFailed = false; spacesLoad(true); return; }
+  if (a === 'retry') { spUi.failed.delete(sid); spaceLoad(sid, true); return; }
+  if (a === 'reopen') { spDo('space.reopen', {space:sid}, 'The space is open again'); return; }
+  if (a === 'finish') { spFinish(sid); return; }
+  if (a === 'edit') { spEditDialog(sid); return; }
+  if (a === 'focus-add') { if (route().tab === 'files') location.hash = '#space/' + sid; setTimeout(() => document.getElementById('sp-add-in')?.focus(), 0); return; }
+  if (a === 'watch') { const t = c.dataset.ticket; if (typeof window.LiveLayer?.open === 'function') window.LiveLayer.open(t, true); else location.hash = href(t); return; }
+  if (a === 'panel') { const k = sid + ':' + item; spUi.panel = spUi.panel === k ? null : k; render(); if (spUi.panel) setTimeout(() => document.getElementById('sp-note-' + item)?.focus(), 0); return; }
+  if (a === 'stage') {
+    const x = spRowOf(sid, item), was = x?.stage;
+    if (!x || was === c.dataset.stage) return;
+    spDo('space.move', {space:sid, item, stage:c.dataset.stage}, 'Moved to ' + spStageWord(c.dataset.stage), () => spDo('space.move', {space:sid, item, stage:was}, 'Back in ' + spStageWord(was)));
+    return;
+  }
+  if (a === 'delete') { const x = spRowOf(sid, item); spDo('space.remove', {space:sid, item}, 'Deleted “' + (x?.title || 'the to-do') + '”'); if (spUi.panel === sid + ':' + item) spUi.panel = null; return; }
+  if (a === 'take-out') { spDo('space.remove', {space:sid, item}, 'Taken out of the space. It stays on Tickets.'); return; }
+  if (a === 'unfile') { spDo('space.todo', {space:sid, item, remove:[c.dataset.name]}, 'Removed ' + c.dataset.name); return; }
+  if (a === 'add-unfile') { const f = spUi.addFiles.splice(Number(c.dataset.i), 1)[0]; if (f?.url) URL.revokeObjectURL(f.url); render(); return; }
+  if (a === 'pick') {
+    const pick = h('input', {type:'file', multiple:''});
+    pick.addEventListener('change', () => spAttach(sid, item, c.dataset.kind, [...(pick.files || [])]));
+    pick.click();
+  }
+});
+document.addEventListener('submit', e => {
+  const f = e.target.closest?.('[data-sp-add]');
+  if (!f) return;
+  e.preventDefault();
+  spAddTask(f.dataset.spAdd);
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t?.matches?.('[data-sp-tick]')) {
+    const sid = t.dataset.space, item = t.dataset.spTick, on = t.checked;
+    spDo('space.done', {space:sid, item, ...(on ? {} : {undo:true})}, on ? 'Done' : 'Open again', on ? () => spDo('space.done', {space:sid, item, undo:true}, 'Open again') : undefined);
+  } else if (t?.matches?.('[data-sp-add-to]')) spUi.addStage = t.value;
+});
+document.addEventListener('toggle', e => { if (e.target?.matches?.('[data-sp-done]')) spUi.doneOpen = e.target.open; }, true);
+// a note saves when the field is left (or Ctrl/Cmd + Enter); the space notes the same way
+document.addEventListener('focusout', e => {
+  const t = e.target;
+  if (t?.matches?.('[data-sp-note]')) {
+    const sid = t.dataset.space, id = t.dataset.spNote, x = spRowOf(sid, id);
+    if (!x || t.value === x.note) return;
+    if (t.dataset.kind === 'todo') spDo('space.todo', {space:sid, item:id, note:t.value.trim()}, 'Note saved');
+    else spDo('ticket.edit', {ticket:id, note:t.value}, 'Note saved on ' + (x.key || 'the ticket'));
+  } else if (t?.matches?.('[data-sp-notes]')) {
+    const sid = t.dataset.spNotes, sp = spUi.data.get(sid);
+    if (!sp || t.value.trim() === (sp.notes || '').trim()) return;
+    spDo('space.notes', {space:sid, text:t.value}, 'Space notes saved');
+  }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target?.matches?.('[data-sp-note],[data-sp-notes]')) { e.preventDefault(); e.target.blur(); }
+});
+// paste: into the add line the files wait for the new task; into an opened row they go on it at once
+document.addEventListener('paste', e => {
+  if (route().kind !== 'space') return;
+  const files = window.UI?.pastedFiles ? window.UI.pastedFiles(e) : [...(e.clipboardData?.files || [])];
+  if (!files.length) return;
+  const panel = e.target.closest?.('[data-sp-panel]'), add = e.target.closest?.('[data-sp-add]');
+  if (panel) { e.preventDefault(); const z = panel.querySelector('[data-sp-drop]'); spAttach(z.dataset.space, z.dataset.spDrop, z.dataset.kind, files); return; }
+  if (add) {
+    e.preventDefault();
+    for (const f of files.map(spNamed)) spUi.addFiles.push({file:f, name:f.name, url:/^image\//.test(f.type || '') ? URL.createObjectURL(f) : ''});
+    render();
+  }
+});
+// drag: a row to another place or stage (space.move --before / --stage); files onto an opened row's drop place
+const spDragRow = e => spUi.drag && [...(e.dataTransfer?.types || [])].includes('text/x-orch-space-row');
+document.addEventListener('dragstart', e => {
+  const row = e.target.closest?.('[data-sp-row][draggable="true"]');
+  if (!row || route().kind !== 'space') return;
+  spUi.drag = {id:row.dataset.spRow, sid:route().id};
+  e.dataTransfer.setData('text/x-orch-space-row', row.dataset.spRow);
+  e.dataTransfer.effectAllowed = 'move';
+  row.classList.add('is-drag');
+});
+document.addEventListener('dragend', () => {
+  document.querySelectorAll('.plan-row.is-drag,.plan-row.is-over,.plan-stage.drag-over,.drop-zone.drag-over').forEach(n => n.classList.remove('is-drag', 'is-over', 'is-after', 'drag-over'));
+  spUi.drag = null;
+});
+document.addEventListener('dragover', e => {
+  if (route().kind !== 'space') return;
+  const zone = e.target.closest?.('[data-sp-drop]');
+  if (zone && [...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); zone.classList.add('drag-over'); return; }
+  if (!spDragRow(e)) return;
+  const stage = e.target.closest?.('[data-sp-stage]');
+  if (!stage) return;
+  e.preventDefault();
+  document.querySelectorAll('.plan-row.is-over,.plan-stage.drag-over').forEach(n => n.classList.remove('is-over', 'is-after', 'drag-over'));
+  const row = e.target.closest('[data-sp-row]');
+  if (row && row.dataset.spRow !== spUi.drag.id) row.classList.add('is-over');
+  else stage.classList.add('drag-over');
+});
+document.addEventListener('dragleave', e => { const z = e.target.closest?.('[data-sp-drop]'); if (z && !z.contains(e.relatedTarget)) z.classList.remove('drag-over'); });
+document.addEventListener('drop', e => {
+  if (route().kind !== 'space') return;
+  const zone = e.target.closest?.('[data-sp-drop]');
+  if (zone && e.dataTransfer?.files?.length) { e.preventDefault(); zone.classList.remove('drag-over'); spAttach(zone.dataset.space, zone.dataset.spDrop, zone.dataset.kind, [...e.dataTransfer.files]); return; }
+  if (!spDragRow(e)) return;
+  const stage = e.target.closest?.('[data-sp-stage]');
+  if (!stage) return;
+  e.preventDefault();
+  const {id, sid} = spUi.drag, row = e.target.closest('[data-sp-row]'), to = stage.dataset.spStage, x = spRowOf(sid, id);
+  const before = row && row.dataset.spRow !== id ? row.dataset.spRow : null;
+  if (!x || (!before && x.stage === to)) return;
+  spDo('space.move', {space:sid, item:id, stage:to, ...(before ? {before} : {})}, 'Moved to ' + spStageWord(to), x.stage !== to ? () => spDo('space.move', {space:sid, item:id, stage:x.stage}, 'Back in ' + spStageWord(x.stage)) : undefined);
+});
