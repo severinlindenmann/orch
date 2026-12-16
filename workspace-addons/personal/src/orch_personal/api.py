@@ -877,6 +877,7 @@ def inbox_show(root: Path, who: Who, part: str, iid: str) -> dict:
         "drafts_on_source": src["drafts_on_source"],
         "tickets_using": [] if who.helper else store.tickets_using(root, part, m["id"]),
         "keys": {} if who.helper else _keys(root, store.tickets_using(root, part, m["id"])),
+        **({"in_inbox": bool(in_orch_inbox(root, [m["id"]]))} if part == "mail" and not who.helper else {}),
     }
 
 
@@ -1001,6 +1002,11 @@ def inbox_page(root: Path, who: Who, part: str, fresh: bool = False) -> dict:
         "schema": f"orch.personal.{part}.page/1",
         "need": got,
         "recent": looked["items"],
+        **(
+            {"in_inbox": sorted(in_orch_inbox(root, [r.get("id") for r in looked["items"]]))}
+            if part == "mail"
+            else {}
+        ),
         "checked": looked["checked"],
         "report": looked["sources"],
         "sources": [
@@ -1057,6 +1063,84 @@ def _use_inbox(root: Path, who: Who, ticket: str, part: str, iid: str) -> dict:
         "title": m["title"],
         "file": attached,
     }
+
+
+NO_ATTACHMENTS = "Attachments of the mail are not included."
+
+
+def to_orch_inbox(root: Path, who: Who, iid: str) -> dict:
+    """ORCH-4006: Send to Inbox. The person copies one mail into the workspace's Inbox (from outside, source
+    mail): the mail as a file (from, to, cc, date, subject, text) and its subject as the words. Read only: the
+    mail source is only read (`show`), nothing is sent or changed there. A mail waits in the Inbox until a
+    person puts it on a ticket (it is never matched by itself: a From line can be forged) and never starts a
+    helper. The same mail again stays one item."""
+    need_person(who, "send a mail to the Inbox")
+    try:
+        from orch import inbox_drop
+    except ImportError:
+        raise Refused("This orch has no Inbox yet. Update orch and try again.") from None
+    p = _inbox_part(root, "mail")
+    src, ref = _inbox_src(root, who, "mail", p, iid)
+    m = inbox_mod.show(root, "mail", src, ref)
+    body = inbox_mod.as_markdown("mail", m, INBOX_NOTE["mail"]) + f"\n{NO_ATTACHMENTS}\n"
+    sender = m["from"] or m["source"] or "mail"
+    r = inbox_drop.drop(
+        root,
+        [(f"{m['title'][:80]}.md", body.encode("utf-8"))],
+        text=f"Mail: {m['subject']}",
+        source="mail",
+        frm=sender,
+        from_name=m["source"],
+        by=who.by,
+    )
+    store.mark_inboxed(root, m["id"], r["batch"])
+    store.log(root, "mail", f"sent “{m['title'][:80]}” to the Inbox", who.by, None)
+    return {
+        "schema": "orch.personal.to_inbox/1",
+        "id": m["id"],
+        "title": m["title"],
+        "batch": r["batch"],
+        "items": r["items"],
+        "new": any(x["new"] for x in r["items"]),
+        "note": NO_ATTACHMENTS,
+    }
+
+
+def in_orch_inbox(root: Path, ids) -> dict[str, str]:
+    """Mail id -> its Inbox group, for the mails whose copy still waits in the Inbox (not put on a ticket, not
+    thrown away). The page shows 'In your Inbox' for them instead of the Send to Inbox button."""
+    sent = store.inboxed(root)
+    want = {i: sent[i]["batch"] for i in ids if i in sent}
+    if not want:
+        return {}
+    try:
+        from orch import inbox_drop, inbox_sorted
+    except ImportError:
+        return {}
+    waiting = {
+        e.get("batch")
+        for e in inbox_sorted.items(root)
+        if e.get("reason") in inbox_drop.WAITING and not (e.get("ticket") or {}).get("id")
+    }
+    return {i: b for i, b in want.items() if b in waiting}
+
+
+def undo_orch_inbox(root: Path, who: Who, iid: str) -> dict:
+    """Undo of Send to Inbox: the mail's copy goes to the Inbox bin (7 days there, as any delete). Only while it
+    still waits in the Inbox; once it is on a ticket, the person takes it off there."""
+    need_person(who, "take a mail out of the Inbox")
+    try:
+        from orch import inbox_drop
+    except ImportError:
+        raise Refused("This orch has no Inbox yet. Update orch and try again.") from None
+    batch = in_orch_inbox(root, [iid]).get(iid)
+    if not batch:
+        store.forget_inboxed(root, iid)
+        raise Refused("This mail is not waiting in the Inbox any more. Look in the Inbox.")
+    r = inbox_drop.delete(root, [batch], by=who.by)
+    store.forget_inboxed(root, iid)
+    store.log(root, "mail", "took a mail out of the Inbox", who.by, None)
+    return {"schema": "orch.personal.to_inbox_undo/1", "id": iid, "deleted": r["deleted"]}
 
 
 # --- Messages: WhatsApp by chat export (ORCH-653) -----------------------------------------------------------

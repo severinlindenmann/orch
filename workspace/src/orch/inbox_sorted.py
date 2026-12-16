@@ -242,6 +242,7 @@ def place(root: Path, item: dict, ticket: dict | None, reason: str, *, by: str) 
         "text",
         "batch",
         "secret",
+        "sent_for",
     ):
         if k in item:
             entry[k] = item[k]
@@ -262,7 +263,18 @@ def add_drop(root: Path, entry: dict) -> dict | None:
         "reason": "drop",
         "by": _line(entry.get("by") or "orch", 80),
     }
-    for k in ("source", "from", "from_name", "summary", "summary_source", "type", "files", "batch", "secret"):
+    for k in (
+        "source",
+        "from",
+        "from_name",
+        "summary",
+        "summary_source",
+        "type",
+        "files",
+        "batch",
+        "secret",
+        "sent_for",
+    ):
         if k in entry:
             line[k] = entry[k]
     return _append(root, line, ("decision", "ticket", "reason"))

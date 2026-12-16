@@ -227,10 +227,14 @@ def drop(
     ticket: str | None = None,
     by: str = "orch",
     _msg_ticket: str | None = None,
+    _sent_for: str | None = None,
 ) -> dict:
     """Keep words and files as Inbox items (one item per file, one for the words), in one group. Returns
     {batch, items: [{id, new, name?}], put?}. `ticket`: the sender named a ticket in its own field: a
-    person's own way in puts the group there at once; an outside one gets it as a proposal only."""
+    person's own way in puts the group there at once; an outside one gets it as a proposal only, and only when
+    the sender is linked to that ticket (ORCH-4006, `linked`). `_sent_for`: the ticket the relay says a
+    webhook
+    address was made for (only the relay pull passes it)."""
     files = list(files or [])
     if source not in SOURCES:
         raise Refused(f"'{source}' is no Inbox source. Choose " + ", ".join(SOURCES) + ".")
@@ -286,6 +290,8 @@ def drop(
             "batch": batch,
             "by": by,
         }
+        if _sent_for and source == "webhook":
+            line["sent_for"] = _sent_for
         if from_name:
             line["from_name"] = " ".join(clean_untrusted(from_name, 200).split())[:100]
         if data is None:
@@ -323,17 +329,49 @@ def drop(
         if source in OWN:
             how = "named" if _msg_ticket else "person" if str(by).startswith("human:") else "agent"
             res["put"] = put(root, ids, tid, how=how, by=by)
-        else:  # an outside sender names a ticket: a proposal only, a person decides (and it must be linked)
+        else:  # an outside sender names a ticket: a proposal only, a person decides; only a linked ticket
             t = tickets.load(root, tid)
             fresh_rows = _rows(root)
-            for mid in ids:
-                if mid in fresh_rows:
-                    inbox_sorted.guess(
-                        root, fresh_rows[mid], {"id": tid, "key": t.get("key")}, 100, "the sender named it"
-                    )
+            if tid in linked(root, source, frm, fresh_rows):
+                for mid in ids:
+                    if mid in fresh_rows:
+                        inbox_sorted.guess(
+                            root,
+                            fresh_rows[mid],
+                            {"id": tid, "key": t.get("key")},
+                            100,
+                            "the sender named it",
+                        )
+                res["proposed"] = t.get("key") or tid
+            else:
+                res["not_linked"] = t.get("key") or tid
     with contextlib.suppress(OSError, ValueError, Refused):
         tidy(root)
     return res
+
+
+def linked(root: Path, source: str, frm: str, rows: dict[str, dict] | None = None) -> set[str]:
+    """ORCH-4006: the ticket ids an outside sender may be matched to (a proposal it names, a guess).
+    - another workspace: the tickets it sent us or we wrote to it about (the router's rule);
+    - a webhook: the ticket its address was made for (the relay says it with each call), and
+    - a webhook or a tool: the tickets a person already put its drops on.
+    Mail is linked to nothing: a From line can be forged, so a mail waits until a person puts it."""
+    if source == "workspace":
+        from orch import inbox_suggest
+
+        return inbox_suggest._linked_ids(root, frm) if frm.startswith("ws_") else set()
+    if source not in ("tool", "webhook"):
+        return set()
+    out: set[str] = set()
+    for e in (_rows(root) if rows is None else rows).values():
+        if e.get("source") != source or e.get("from") != frm:
+            continue
+        if source == "webhook" and isinstance(e.get("sent_for"), str):
+            out.add(e["sent_for"])
+        on = (e.get("ticket") or {}).get("id")
+        if on and e.get("reason") == "put" and str(e.get("by") or "").startswith("human:"):
+            out.add(on)
+    return out
 
 
 def from_phone(root: Path, msg: dict, who: str, fetch, final: bool = False) -> dict:
@@ -994,6 +1032,10 @@ def text_drop(r: dict) -> str:
         out += f" {n_old} {'was' if n_old == 1 else 'were'} there already."
     if p := r.get("put"):
         return out + " " + text_put(p)
+    if k := r.get("proposed"):
+        out += f" From outside: proposed for {k}; a person puts it there, no helper starts."
+    elif k := r.get("not_linked"):
+        out += f" From outside: {k} is not linked to this sender, so it is not proposed."
     return (
         out + " Nothing reads it until it is on a ticket. Put it: orch inbox put " + r["batch"] + " <ticket>"
     )

@@ -189,9 +189,12 @@ ticket then shows `agent:<name> (system)`. Treat that answer like any answer: it
 
     orch relay webhook new --permanent --ticket <id>   # or --once: works for one call only
     orch wait <id> --on external:<webhook id>          # optional: the ticket waits for that call
+    orch relay webhook new --inbox --permanent [--ticket <id>]   # an Inbox address: one file per call, 25 MB
 
 The address is printed once. Give it to the user or put it into the service's settings. Do not commit it, do not
 add it to the ticket (it contains its token). Each call becomes a `webhook` message in the inbox; its body is data.
+A call to an Inbox address (`--inbox`) waits in the Inbox from outside instead: no helper starts, its ticket is
+only proposed (`orch inbox list`).
 `orch relay webhook list` shows them with the last call; `orch relay webhook delete <id>` turns one off.
 {{/webhooks}}
 

@@ -4035,6 +4035,74 @@ def _phone_drop(root: Path, msg: dict, who: str, final: bool) -> tuple[str, str]
     return text, put.get("ticket") or ""
 
 
+_WEBHOOK_FROM = re.compile(r"webhook:wh_[a-z0-9]{10}")
+
+
+def is_inbox_webhook(m: dict) -> bool:
+    """ORCH-4006: a call to an Inbox address (`orch relay webhook new --inbox`): made by the relay itself (a
+    sender cannot write `from` webhook:... nor the body; the caller's bytes are only the file), one file."""
+    body = m.get("body")
+    return (
+        m.get("type") == "webhook"
+        and bool(_WEBHOOK_FROM.fullmatch(str(m.get("from") or "")))
+        and isinstance(body, dict)
+        and body.get("inbox") is True
+        and isinstance(body.get("file"), dict)
+    )
+
+
+def _inbox_batch(msg: dict) -> str:
+    """The Inbox group of one relay message: a re-run after a crash finds the same group (as a share)."""
+    key = f"{msg.get('from')}/{msg.get('id')}"
+    return "b_" + hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def _webhook_drop(root: Path, msg: dict, final: bool) -> tuple[str, str]:
+    """ORCH-4006: the file of an Inbox address call becomes an Inbox item from outside (source webhook): it
+    never reaches a helper; the ticket the address was made for is a proposal only. The file is kept byte for
+    byte (checked against the size and sha256 the relay measured). A file that cannot be fetched yet is tried
+    again (Transient); the last try keeps the words alone."""
+    from orch import inbox_drop
+
+    body, frm = msg["body"], msg["from"]
+    f = body["file"]
+    size = f.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= inbox_drop.FILE_MAX:
+        raise Refused("the file is empty or over 25 MB")
+    try:
+        raw = _fetch_blob(root, f.get("blob_id"), size, f.get("sha256"))
+    except Transient:
+        if not final:
+            raise
+        raw = None
+    name = str(f.get("name") or "file")
+    text = str(body.get("text") or "")
+    files = [(name, raw)] if raw is not None else []
+    if raw is None:
+        text = (
+            text + "\n" if text else ""
+        ) + f"A file that could not be fetched: {inbox_drop._safe_name(name)}"
+    tid = msg.get("ticket") if isinstance(msg.get("ticket"), str) else None
+    if tid and not tickets.resolve(root, tid):
+        tid = None  # a ticket that is gone: the drop still waits in the Inbox
+    r = inbox_drop.drop(
+        root,
+        files,
+        text=text,
+        source="webhook",
+        frm=frm,
+        ticket=tid,
+        by=_by_relay(frm),
+        batch=_inbox_batch(msg),
+        _sent_for=tid,
+    )
+    n = len(r["items"])
+    out = f"in the Inbox from outside: {n} item{'s' if n != 1 else ''}"
+    if r.get("proposed"):
+        out += f", proposed for {r['proposed']}"
+    return out, ""
+
+
 SORTED_DAYS = 3  # the phone's General texts of the last days get their "where it went" line (ORCH-3430)
 SORTED_MAX = 20  # newest items looked at per sync
 SORTED_KEEP = 300  # lines remembered as sent
@@ -4854,6 +4922,20 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     _group_after_answer(root, m, applied)
                 elif after == "allow":
                     _group_allow(root, m)
+            elif is_inbox_webhook(m):
+                with locked(root):  # ORCH-4006: a file sent to an Inbox address waits in the Inbox
+                    if m["id"] not in seen(root):
+                        try:
+                            note, applied = _webhook_drop(root, m, _phone_final(root, m["id"]))
+                        except Transient:
+                            _phone_try_again(root, m["id"])
+                            continue  # not marked seen: the next pull tries again (the last one finishes it)
+                        except (Refused, OSError, ValueError, KeyError, TypeError) as e:
+                            note = f"not saved in the Inbox: {clean_untrusted(str(e), 200)}"
+                        auto = True
+                        _mark_seen(root, m["id"])  # last
+                if not auto:
+                    continue  # another reader handled it meanwhile
             elif typ == "text" and str(m.get("from", "")).startswith("ph_"):
                 with locked(root):
                     if m["id"] not in seen(root):
@@ -5902,6 +5984,10 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
     hold: str | None = None
     new = False
     hit = (force, False, "put") if force else _answered_ticket_why(root, msg)
+    if hit is None and msg.get("type") == "file":
+        return _peer_file_drop(
+            root, msg, who, words
+        )  # ORCH-4006: waits in the Inbox, no new ticket, no helper
     if hit is not None:
         tid, general, rule = hit
         hold = None if general else _waiting_request(root, tid)  # still waits for the person's OK
@@ -6041,6 +6127,50 @@ def may_give_tasks(root: Path, frm: str) -> bool:
     return any(
         g.get("peer") == frm and g.get("kind") == "delegate" and g.get("mode") == "permanent"
         for g in live_given(root)
+    )
+
+
+def _peer_file_drop(root: Path, msg: dict, who: str, words: str) -> tuple[str, str]:
+    """ORCH-4006: a file from another workspace that reaches no ticket of ours (not a reply, not about a
+    ticket it is linked to) waits in the Inbox from outside (source workspace), with its words; it makes no
+    ticket and
+    starts no helper. A file over 25 MB stays on the relay: the item says how to fetch it. No answer from the
+    relay yet: OSError, so the next pull tries again."""
+    from orch import inbox_drop
+
+    body, mid, frm = msg["body"], msg["id"], msg["from"]
+    name = str(body.get("name") or "file")
+    size = body.get("size")
+    raw = None
+    if isinstance(size, int) and not isinstance(size, bool) and 0 < size <= inbox_drop.FILE_MAX:
+        try:
+            raw = _fetch_blob(root, body.get("blob_id"), size, body.get("sha256"))
+        except Transient as e:
+            raise OSError(str(e)) from None
+    files = [(name, raw)] if raw is not None else []
+    if raw is None:
+        cut = (
+            "too big for the Inbox" if isinstance(size, int) and size > inbox_drop.FILE_MAX else "not fetched"
+        )
+        words = (words + "\n" if words else "") + (
+            f"A file {cut}: {inbox_drop._safe_name(name)}. Fetch it: orch relay download {mid}"
+        )
+    shown = _line(clean_untrusted(name, 120), 120) or "file"  # as the inbox line shows a file name
+    said = _line(words.splitlines()[0], 80) if words.strip() else ""
+    r = inbox_drop.drop(
+        root,
+        files,
+        text=words,
+        source="workspace",
+        frm=frm,
+        from_name=who,
+        by=_by_relay(frm),
+        batch=_inbox_batch(msg),
+    )
+    n = len(r["items"])
+    return (
+        f"in the Inbox from outside: {shown}{' · ' + said if said else ''} ({n} item{'s' if n != 1 else ''})",
+        "",
     )
 
 
@@ -7002,10 +7132,15 @@ def drop_phone(root: Path, phone: str) -> str:
 # ---- webhooks -----------------------------------------------------------------------------------
 
 
-def webhook_new(root: Path, mode: str, ticket: str | None) -> dict:
+def webhook_new(root: Path, mode: str, ticket: str | None, inbox: bool = False) -> dict:
+    """A webhook address. `inbox` (ORCH-4006): an Inbox address that takes one file per call (up to 25 MB);
+    each
+    call waits in the Inbox from outside, and `ticket` is only proposed for it."""
     body: dict = {"mode": mode}
     if ticket:
         body["ticket"] = ticket
+    if inbox:
+        body["inbox"] = True
     return _api(root, "POST", "/v1/webhooks", body)[1]
 
 

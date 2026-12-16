@@ -1001,7 +1001,9 @@ class Scheduler:
                 if self.start_run(tid, f"phone text{' ' + mid if mid else ''}", now, phone=True) == "started"
                 else None
             )
-        if kind == "webhook":
+        if (
+            kind == "webhook" and body.get("inbox") is not True
+        ):  # an Inbox address call waits there (ORCH-4006)
             wid = body.get("webhook_id")
             for t in read_tickets(self.root):
                 w = t.get("waiting_on") or {}

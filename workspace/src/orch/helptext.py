@@ -304,6 +304,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "relay webhook new": (
         f"orch relay webhook new --ticket {K} --once",
         "orch relay webhook new --permanent",
+        f"orch relay webhook new --inbox --permanent --ticket {K}",
     ),
     "relay webhook list": ("orch relay webhook list",),
     "relay webhook delete": ("orch relay webhook delete h_ab12",),
