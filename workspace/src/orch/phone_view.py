@@ -3057,9 +3057,11 @@ def sync_cards(root: Path) -> list[str]:
     digest the phone echoes (relay.send_question). Nothing goes out without a paired phone, and a question
     already sent to the phones (by `orch ask` or an earlier sync) is not sent again. A card that does not pass
     the wire check goes out without `card` (a plain question). Returns "<ticket>:<question>" sent."""
-    from orch import review
+    from orch import notify, review
 
     if not _paired(root):
+        return []
+    if not notify.questions_allowed(root):  # ORCH-4150: off or quiet hours: cards wait, sent once allowed
         return []
     sent: list[str] = []
     for item in review.stack(root):

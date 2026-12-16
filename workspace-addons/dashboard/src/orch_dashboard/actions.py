@@ -411,8 +411,17 @@ def _new_texts(a) -> dict:
     return texts
 
 
+def _edit_texts(a) -> dict:
+    """The new title, note and done-when of a ticket.edit, checked (an empty note or done-when clears it).
+    ORCH-3417: like a new ticket's texts they go to `orch ticket edit` on stdin, never as arguments."""
+    return {k: _text(a[k], k, empty=k != "title") for k in ("title", "note", "done_when") if k in a}
+
+
 def new_ticket_input(op, a) -> str | None:
-    """The JSON of a new ticket's texts for stdin (ticket.new, ticket.paste), or None for any other op."""
+    """The JSON of a ticket's texts for stdin (ticket.new, ticket.paste, ticket.edit), or None for any other op
+    (and for an edit that changes no text)."""
+    if op == "ticket.edit":
+        return json.dumps(_edit_texts(a), ensure_ascii=False) if _edit_texts(a) else None
     if op == "ticket.paste":
         a = _paste_args(a)
     elif op != "ticket.new":
@@ -608,12 +617,14 @@ def _ticket_edit(a):
         if not isinstance(a["release"], bool):
             raise BadRequest("release is true or false.")
         flags.append(f"--release={'yes' if a['release'] else 'no'}")
-    for k in ("title", "owner", "due", "note", "done_when"):
+    for k in ("owner", "due"):
         if k in a:
-            v = _text(a[k], k, empty=k != "title")
+            v = _text(a[k], k, empty=True)
             if k == "due" and not DAY.fullmatch(v):
                 raise BadRequest("The due day must look like 2026-11-30 or 2026-11-30 18:30.")
-            flags.append(f"--{k.replace('_', '-')}={v}")
+            flags.append(f"--{k}={v}")
+    if _edit_texts(a):  # checked here, sent on stdin (new_ticket_input)
+        flags.append("--texts-stdin")
     if not flags:
         raise BadRequest("Nothing to change.")
     rev = _rev(a.get("if_revision"))
@@ -867,12 +878,15 @@ SETTING_CHOICES = {
     "workflow.sort": ("suggest", "off"),
     "diag.report_tickets": ("on", "off"),
     # Your helper > Model for each kind of work: "auto" = orch picks from the ticket's text
+    **{f"notify.{k}": ("on", "off") for k in ("questions", "budget", "logins")},
     **{
         f"models.{k}": ("auto", "haiku", "sonnet", "opus", "fable")
         for k in ("small_bug", "bug", "small_feature", "feature", "draft", "other")
     },
 }
 _MACHINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}")  # as orch.config._PROTECTED_RE, any case
+# Notifications > Quiet hours, as orch.config._QUIET: the page offers whole hours plus a time set at the terminal
+_QUIET = re.compile(r"((?:[01]\d|2[0-3]):[0-5]\d)-((?:[01]\d|2[0-3]):[0-5]\d)")
 
 
 def _setting_set(a):
@@ -889,6 +903,10 @@ def _setting_set(a):
     elif key in SETTING_CHOICES:
         if v not in SETTING_CHOICES[key]:
             raise BadRequest("Pick one of the choices shown.")
+    elif key == "notify.quiet":
+        m = _QUIET.fullmatch(v) if isinstance(v, str) else None
+        if v != "off" and (not m or m[1] == m[2]):
+            raise BadRequest("Pick a start and an end, or Off.")
     elif key == "workspace.protected_machines":
         if (
             not isinstance(v, list)

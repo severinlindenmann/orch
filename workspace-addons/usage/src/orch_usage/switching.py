@@ -1102,7 +1102,8 @@ def warning_rows(root: Path, at: datetime | None = None) -> list[dict]:
                 "since": w["since"],
                 "cli": f"orch usage list; hide it with: orch usage seen {k}",
                 # ORCH-3065: the phone hears about it too, once per warning (orch's phone_needs.py)
-                **({"phone": True} if k in ("all-at-limit", "runs-out") else {}),
+                # ORCH-4150: under Settings > Notifications > Budget nearly used
+                **({"phone": True, "notify": "budget"} if k in ("all-at-limit", "runs-out") else {}),
                 "actions": [
                     {
                         "label": "Got it",

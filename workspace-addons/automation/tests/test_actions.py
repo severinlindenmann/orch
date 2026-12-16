@@ -209,8 +209,8 @@ def test_copy_button_uses_safe_new_and_log(ws, monkeypatch):
 
     monkeypatch.setattr(orchcli, "call", call)
     assert act(ws, "copy", original["id"], by="human:tester")["ticket"] == "t_new0001"
-    assert writes[0][0][:5] == ("ticket", "new", "--owner=Sam", "--note=--note", "--parent=t_parent1")
-    assert writes[0][0][-2:] == ("--", "--title")
+    assert writes[0][0] == ("ticket", "new", "--owner=Sam", "--parent=t_parent1", "--texts-stdin")
+    assert json.loads(writes[0][1]["stdin"]) == {"title": "--title", "note": "--note"}  # ORCH-3417: on stdin
     assert writes[1][0][-2:] == ("--", "Copy of t_plain001")
 
 

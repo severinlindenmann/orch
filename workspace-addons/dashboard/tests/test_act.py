@@ -293,7 +293,7 @@ def test_argv_snapshot_per_op(act_server, act_orch):
                 "t_abcdef",
                 "--owner=Marco",
                 "--due=2026-11-30",
-                "--note=-n",
+                "--texts-stdin",  # ORCH-3417: the note goes on stdin
                 "--if-revision=2",
                 *common,
             ],
@@ -2308,6 +2308,31 @@ def test_new_ticket_texts_go_on_stdin(act_server, act_orch):
     assert [g["title"] for g in got[2:]] == ["Epic", f"Part {pw}"]
 
 
+def test_ticket_edit_texts_go_on_stdin(act_server, act_orch):
+    """ORCH-3417: the ticket page's new title, note and done-when never go to orch as arguments either; an
+    edit of only the owner or due day sends no stdin."""
+    pw = "Hunt3r" + "Tw0Secret9"
+    body = {
+        "op": "ticket.edit",
+        "args": {
+            "ticket": "t_abcdef",
+            "title": f"Login {pw}",
+            "note": f"pw={pw}",
+            "done_when": "",
+            "owner": "Sam",
+        },
+    }
+    s, text, _ = _post_raw(act_server, body)
+    assert s == 200, text
+    s, text, _ = _post_raw(act_server, {"op": "ticket.edit", "args": {"ticket": "t_abcdef", "owner": "Ann"}})
+    assert s == 200, text
+    edits = [c for c in acts(act_orch) if c[:2] == ["ticket", "edit"]]
+    assert len(edits) == 2 and "--texts-stdin" in edits[0] and "--owner=Sam" in edits[0]
+    assert "--texts-stdin" not in edits[1]
+    assert not any(pw in a for c in calls(act_orch) for a in c)
+    assert _stdin_texts(act_orch) == [{"title": f"Login {pw}", "note": f"pw={pw}", "done_when": ""}]
+
+
 def test_epic_in_one_request_answers_with_every_ticket(act_server, act_orch):
     """ORCH-185: one ticket.new with `steps` makes the epic and the tickets inside it, and the answer says which."""
     body = {
@@ -2843,6 +2868,38 @@ def test_a_long_paste_goes_as_a_markdown_file_with_the_message():
         [f"--file={name}"],
         [""],
     )
+
+
+def test_quiet_hours_op_takes_whole_hours_or_off():
+    """ORCH-4150: Notifications > Quiet hours: "HH:00-HH:00" (a span past midnight is fine) or "off"."""
+    for v in ("22:00-07:00", "12:00-13:00", "22:30-07:00", "off"):
+        argv = actions.build_argv("setting.set", {"key": "notify.quiet", "value": v})
+        assert argv[:3] == ["config", "set", "notify.quiet"] and argv[-2:] == ["--", v]
+    for bad in ("22:00-22:00", "22:60-07:00", "24:00-07:00", "", None, 5, "22:00"):
+        with pytest.raises(actions.BadRequest):
+            actions.build_argv("setting.set", {"key": "notify.quiet", "value": bad})
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("setting.set", {"key": "notify.budget", "value": "soon"})
+
+
+def test_quiet_hours_page_reads_terminal_times_and_offers_them():
+    """ORCH-4150: a quiet-hours time set at the terminal off the hour (22:30) shows in the lists, so changing the
+    other end sends a value setting.set takes."""
+    from pathlib import Path
+
+    web = Path(actions.__file__).parent / "web" / "pages" / "settings-limits.js"
+    code = (
+        "const vm=require('vm'),fs=require('fs');const c={module:{exports:{}},array:v=>Array.isArray(v)?v:[]};"
+        "vm.createContext(c);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),c);const e=c.module.exports;"
+        "console.log(JSON.stringify([e.slQuiet('22:30-07:00'),e.slQuiet('off'),e.slQuiet('25:00-07:00'),"
+        "e.slHourList('22:30','07:00').length,e.slHourList('22:30').includes('22:30')]));"
+    )
+    out = json.loads(
+        subprocess.run(["node", "-e", code, str(web)], capture_output=True, text=True, check=True).stdout
+    )
+    assert out == [["22:30", "07:00"], None, None, 25, True]
+    argv = actions.build_argv("setting.set", {"key": "notify.quiet", "value": "22:30-06:00"})
+    assert argv[-1] == "22:30-06:00"
 
 
 def test_a_ticket_drop_answer_says_what_happened_and_names_what_was_refused():
