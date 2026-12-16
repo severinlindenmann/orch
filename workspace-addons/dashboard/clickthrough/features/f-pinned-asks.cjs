@@ -4,7 +4,7 @@
 // three shown with "and 1 more". One click on an option answers a question: it leaves the stack and its one line shows
 // in the chat. Run once (with orch's confirm) runs the script: "hello" and exit 0 show in the chat, the card is answered
 // and shrinks to "You ran it once · exit 0". Its line offers "Allow without asking next time…": the sheet adds it, and the
-// stand-in helper's `orch run allowed` then runs it with no card (its run shows in the chat). Settings, Helper lists it;
+// stand-in helper's `orch run allowed` then runs it with no card (its run shows in the chat). Settings, What helpers may do lists it;
 // Remove takes it off and the helper is refused again.
 const idOf = out => (/\[(t_[A-Za-z0-9]+)\]/.exec(out) || [])[1];
 
@@ -95,7 +95,7 @@ tickets.record_session(root, tid, adapters.chosen(root), "ct-pinned-0001", runs.
 
     // Settings, Helper: the list, and Remove (the layer down to its bar, so the phone picture shows the page)
     await page.evaluate(() => window.LiveLayer.place('bar'));
-    await open('#settings/agent');
+    await open('#settings/rules');  // layout M (ORCH-4149): the list sits under What helpers may do
     const row = page.locator('[data-key^="settings-allowed-a_"]').first();
     await row.waitFor({ timeout: 15000 });
     must(/sh tools\/hello\.sh/.test(await row.innerText()), 'Settings does not list the allowed script');

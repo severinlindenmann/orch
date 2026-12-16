@@ -87,18 +87,16 @@ test('turned off: the 15 s status look stops and reads no status (ORCH-960)', as
 });
 
 // W-059, W-058d (owner 28 Nov): the choice is edited in one place, the add-on's own Settings page; General links there.
-test('Settings › General has no Backup card: one row says where the copy goes and links to Backup settings', () => {
+test('Settings › This workspace has no Backup card: Backup is edited on its own page, the home shows its card', () => {
   const {c, ui} = context({settings:{...ON, folder:'/Users/mia/close'}});
   ui.card = {...BASE};
+  vm.runInContext("settingsTab = 'general'", c);
   const general = all(c.settingsPage(), n => n.attrs?.id === 'settings-panel-general')[0];
-  assert.equal(byKey(general, 'settings-sync'), undefined, 'no editor in General');
+  assert.equal(byKey(general, 'settings-sync'), undefined, 'no editor in This workspace');
   assert.equal(all(general, n => n.attrs?.type === 'radio').length, 0);
-  const row = byKey(general, 'settings-everyday-sync-row');
-  assert.match(text(row), /Your storage at files\.example\.org/);
-  const link = byKey(row, 'settings-everyday-sync');
-  assert.deepEqual([link.tag, link.attrs.href], ['a', '#settings/addons/sync']);
+  assert.equal(byKey(general, 'settings-everyday-sync-row'), undefined, 'layout M: no Everyday settings rows');
   assert.equal(all(general, n => n.tag === 'h2' && text(n) === 'More settings').length, 0, 'named sections only');
-  assert.deepEqual(all(general, n => n.tag === 'h2').map(text).filter(t => !/^Everyday|^Workspace$/.test(t)), ['Sharing and finished work', 'Working copies', 'Report a problem']);
+  assert.deepEqual(all(general, n => n.tag === 'h2').map(text), ['Folder']);
 });
 
 test('the add-on\u2019s Settings page holds the Backup choice: the line, the three places, the address', () => {

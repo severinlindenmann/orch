@@ -9,6 +9,12 @@ run = "orch"
 skill = "skills/orch-publish"
 agents_block = "skills/orch-publish/AGENTS-block.md"
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "share"
+can = "Share a file or a small app by private link"
+until = "No sharing by link"
+
 [dashboard]
 label = "Publish"
 subtitle = "Manage the files you share outside this workspace."

@@ -8,8 +8,8 @@ from tests import webjs
 def test_settings_navigation_and_cards():
     src = webjs.all_js()
     for text in (
-        "role:'tablist'",
-        "'data-action':'settings-tab'",
+        "'data-key':'settings-tab-' + id",  # layout M (ORCH-4149) with tabs like draft C (owner, q4): a tab per page
+        "'data-action':'settings-rule'",
         "'data-key':'settings-switch-'",
         "a.dashboard?.panel === 'phone'",
         "panel('phone', phonePanel(phoneAddon, settings))",
@@ -40,7 +40,7 @@ def test_settings_navigation_and_cards():
     # folder: plain name + Copy path + quiet full path, no Details toggle
     folder = src[src.index("h('span', {className:'set-label'}, 'Folder')") :][:900]
     assert "'Copy path'" in folder and "h('summary'" not in folder
-    assert "['agent', 'Helper']" in src and "['agent', 'Agent']" not in src
+    assert "agent:'Your helper'" in src and "'Agent'" not in src  # layout M: the page is Your helper
     css = (webjs.WEB / "pages/settings.css").read_text()
     assert "@media(max-width:760px)" in css
     assert "overflow-x:auto" in css

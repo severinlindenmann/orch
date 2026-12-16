@@ -13,6 +13,12 @@ gitignore = [".orch/addons/lessons/"]
 # The Chat shows a lesson a helper saved as a quiet line (its text)
 chat_notes = [{ args = ["add"], kind = "lesson", take = "text" }]
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "helper"
+can = "Helpers remember what they learned here"
+until = "Helpers start without earlier lessons"
+
 [dashboard]
 label = "Lessons"
 subtitle = "What helpers learned here, in one list."

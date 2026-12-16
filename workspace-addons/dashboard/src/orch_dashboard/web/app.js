@@ -536,9 +536,9 @@ function pageRoute() {
   // All add-ons (ORCH-3903, pages/addons.js): every add-on, on ones with a live line, off ones with Turn on
   if (hash === '#addons' && !snapshot && typeof window.DashAddons === 'object') return {kind:'addons', hash:'#addons'};
   if (hash === '#new') { if (!snapshot) return {kind:'new', hash:'#new'}; history.replaceState(null, '', '#home'); return {kind:'home', hash:'#home'}; }
-  // #settings is General; #settings/<tab> opens that tab (r.hash stays #settings so switching tabs is not a page change).
-  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
-  if (settingsHash && !snapshot && state?.settings) { const [named, addon] = (settingsHash[1] || 'general').split('/'), tab = {helper:'agent', contacts:'phone'}[named] || named; return {kind:'settings', hash:'#settings', tab, addon:addon || null}; }
+  // #settings is the Settings home (layout M, ORCH-4149); #settings/<page> opens that page (r.hash stays #settings).
+  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|rules|copies|problems|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
+  if (settingsHash && !snapshot && state?.settings) { const [named, addon] = (settingsHash[1] || 'home').split('/'), tab = {helper:'agent', contacts:'phone'}[named] || named; return {kind:'settings', hash:'#settings', tab, addon:addon || null}; }
   // the Documentation page (book icon next to Settings, pages/docs.js): #docs, #docs/<page>, #docs/g-<group>
   const docsHash = /^#docs(?:\/([a-z][a-z0-9-]{1,41}))?$/.exec(hash);
   if (docsHash && !snapshot) return {kind:'docs', at:docsHash[1] || '', hash};
@@ -1432,6 +1432,10 @@ main.addEventListener('click', async event => {
   }
   if (snapshot) return;
   if (action === 'settings-tab') { settingsGo(control.dataset.tab); return; }
+  if (action === 'settings-filter') { shFilter = control.dataset.filter; render(); return; }
+  if (action === 'settings-rule') { await ruleSet(control.dataset.rule, control.dataset.val); return; }
+  if (action === 'settings-preset') { rulePresetShow(Number(control.dataset.preset)); return; }
+  if (action === 'settings-preset-apply') { await rulePresetApply(); return; }
   // Share, the copies switch, Clean up now and "Helpers may mark tickets Done" first show a review (settings.js).
   if (action === 'settings-share') { settingsReviewOpen('share', control); return; }
   if (action === 'workflow-set') { settingsReviewOpen('workflow', control); return; }

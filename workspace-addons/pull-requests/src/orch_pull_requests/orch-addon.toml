@@ -22,6 +22,12 @@ chat_notes = [
   { args = ["queue", "remove"], kind = "unqueued", take = "url" },
 ]
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "share"
+can = "See pull requests and their checks on each ticket"
+until = "No pull requests on tickets"
+
 [merge_queue]
 read = ["queue", "snapshot"]
 add = ["queue", "add"]

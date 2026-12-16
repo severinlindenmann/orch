@@ -13,6 +13,12 @@ background = true                          # `orch factory start|stop|status`: t
 runs_agents = true                         # it starts the manager run (orch run start) when you answer
 checks_own_stop = true                     # `stop <order> --file` is a stop review; only the watcher stop is guarded (cli.py)
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "tickets"
+can = "Turn an idea into a run of tickets"
+until = "No runs from an idea"
+
 [page]
 path = "/"
 label = "Open Factory"

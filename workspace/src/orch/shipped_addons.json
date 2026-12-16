@@ -1,5 +1,10 @@
 {
  "automation": {
+  "about": {
+   "can": "Start helpers at a set time or on a repeat",
+   "group": "tickets",
+   "until": "No helper starts by itself"
+  },
   "acts": {},
   "agents_block": "skills/orch-automation/AGENTS-block.md",
   "background": true,
@@ -125,6 +130,11 @@
   "version": "0.2.0"
  },
  "browse": {
+  "about": {
+   "can": "Let helpers read the web pages you allowed",
+   "group": "helper",
+   "until": "Helpers read no web pages"
+  },
   "acts": {},
   "agents_block": "skills/orch-browse/AGENTS-block.md",
   "background": false,
@@ -471,6 +481,11 @@
   "version": "0.2.0"
  },
  "factory": {
+  "about": {
+   "can": "Turn an idea into a run of tickets",
+   "group": "tickets",
+   "until": "No runs from an idea"
+  },
   "acts": {
    "ask": {
     "summary": "Ask another workspace for its view on a stop, with the items you picked",
@@ -618,6 +633,11 @@
   "version": "0.1.0"
  },
  "files": {
+  "about": {
+   "can": "Find any file by name or by what is written in it",
+   "group": "tickets",
+   "until": "No file search"
+  },
   "acts": {},
   "agents_block": "skills/orch-files/AGENTS-block.md",
   "background": true,
@@ -730,6 +750,11 @@
   "version": "0.1.0"
  },
  "focus": {
+  "about": {
+   "can": "Watch helpers work live and answer them",
+   "group": "tickets",
+   "until": "No live view of helpers"
+  },
   "acts": {},
   "agents_block": "skills/orch-focus/AGENTS-block.md",
   "background": false,
@@ -834,6 +859,11 @@
   "version": "0.1.0"
  },
  "insights": {
+  "about": {
+   "can": "See what your helpers used in the last 30 days",
+   "group": "computer",
+   "until": "No counts of what helpers used"
+  },
   "acts": {},
   "agents_block": "skills/orch-insights/AGENTS-block.md",
   "background": true,
@@ -937,6 +967,11 @@
   "version": "0.1.0"
  },
  "lessons": {
+  "about": {
+   "can": "Helpers remember what they learned here",
+   "group": "helper",
+   "until": "Helpers start without earlier lessons"
+  },
   "acts": {},
   "agents_block": "skills/orch-lessons/AGENTS-block.md",
   "background": false,
@@ -1043,6 +1078,11 @@
   "version": "0.1.0"
  },
  "monitor": {
+  "about": {
+   "can": "Watch this computer and stop programs that run away",
+   "group": "computer",
+   "until": "Nothing watches this computer"
+  },
   "acts": {
    "clean": {
     "summary": "Clean what one Monitor suggestion names",
@@ -1187,6 +1227,11 @@
   "version": "0.1.0"
  },
  "personal": {
+  "about": {
+   "can": "Let helpers use the notes you allow",
+   "group": "computer",
+   "until": "Helpers cannot use your notes"
+  },
   "acts": {},
   "agents_block": "skills/orch-personal/AGENTS-block.md",
   "background": true,
@@ -1330,6 +1375,11 @@
   "version": "0.1.0"
  },
  "pull-requests": {
+  "about": {
+   "can": "See pull requests and their checks on each ticket",
+   "group": "share",
+   "until": "No pull requests on tickets"
+  },
   "acts": {
    "refresh": {
     "summary": "Look up the ticket's pull requests and their checks",
@@ -1616,6 +1666,11 @@
   "version": "0.2.0"
  },
  "services": {
+  "about": {
+   "can": "Keep background services running",
+   "group": "computer",
+   "until": "No background services kept running"
+  },
   "acts": {},
   "agents_block": "skills/orch-services/AGENTS-block.md",
   "background": true,
@@ -1712,6 +1767,11 @@
   "version": "0.1.0"
  },
  "skills": {
+  "about": {
+   "can": "See what your helpers get, and turn any of it off",
+   "group": "helper",
+   "until": "No list of what helpers get"
+  },
   "acts": {
    "check": {
     "summary": "Ask the helper tool which connected services need a sign-in",
@@ -1902,6 +1962,11 @@
   "version": "0.1.0"
  },
  "sync": {
+  "about": {
+   "can": "Keep a copy of your tickets and their files",
+   "group": "safe",
+   "until": "No copy of your tickets is kept"
+  },
   "acts": {},
   "agents_block": "skills/orch-sync/AGENTS-block.md",
   "background": true,
@@ -1995,6 +2060,12 @@
   "version": "0.1.0"
  },
  "usage": {
+  "about": {
+   "can": "See what each account spent, and set its limits",
+   "group": "safe",
+   "turn_on": "person",
+   "until": "No limits on what helpers spend"
+  },
   "acts": {
    "add": {
     "summary": "Add an API credit or helper tool",

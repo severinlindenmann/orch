@@ -11,6 +11,12 @@ agents_block = "skills/orch-insights/AGENTS-block.md"
 needs = true                               # orch insights needs --json
 background = true
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "computer"
+can = "See what your helpers used in the last 30 days"
+until = "No counts of what helpers used"
+
 [dashboard]
 label = "Insights"
 icon = "chart"
