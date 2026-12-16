@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orch.severin.io/contracts/space.schema.json",
+  "title": "orch space v1",
+  "description": "One space (ORCH-4222): one place per bigger topic of a workspace. Stored as .orch/spaces/<id>.json, written by orch.spaces under its own lock (.orch/spaces/.lock-<id>) through a new file and a rename. Which tickets are in it is NOT stored here: each ticket's optional `space` field names its space (ticket.schema.json). This file keeps only how the space sorts its work (stage per ticket, order of rows) and its own to-dos. To-do files live in .orch/spaces/<id>/files/. orch.spaces.problems checks the same rules at run time.",
+  "type": "object",
+  "required": ["schema", "id", "name", "created_at", "updated_at", "revision", "todos", "stage", "order", "log"],
+  "properties": {
+    "schema": { "const": "orch.space/1" },
+    "id": { "$ref": "#/$defs/sid" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[^<>\\n\\r]+$" },
+    "icon": { "type": "string", "minLength": 1, "maxLength": 8, "description": "Optional. One emoji." },
+    "goal": { "type": "string", "minLength": 1, "maxLength": 300, "pattern": "^[^<>\\n\\r]+$", "description": "Optional. What the space is for, one line." },
+    "ends": { "type": "string", "format": "date", "description": "Optional. Its end date (YYYY-MM-DD)." },
+    "notes": { "type": "string", "maxLength": 20000, "description": "Optional. Free notes (several lines)." },
+    "created_at": { "$ref": "#/$defs/time" },
+    "updated_at": { "$ref": "#/$defs/time" },
+    "created_by": { "type": "string", "maxLength": 200 },
+    "finished_at": { "$ref": "#/$defs/time", "description": "Optional. Set by orch space finish, removed by orch space reopen. The tickets keep their space." },
+    "revision": { "type": "integer", "minimum": 1 },
+    "todo_last": { "type": "integer", "minimum": 0, "description": "Optional. The last to-do number given, so a deleted to-do's id is never given again." },
+    "todos": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "required": ["id", "text", "stage", "done"],
+        "properties": {
+          "id": { "$ref": "#/$defs/todo" },
+          "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "stage": { "$ref": "#/$defs/stage" },
+          "done": { "type": "boolean" },
+          "done_at": { "$ref": "#/$defs/time" },
+          "created_at": { "$ref": "#/$defs/time" },
+          "files": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[^/\\\\]+$" }, "description": "Names of files in .orch/spaces/<id>/files/." },
+          "ticket": { "$ref": "#/$defs/tid", "description": "Optional. The ticket this to-do was made into (later steps)." }
+        }
+      }
+    },
+    "stage": {
+      "type": "object",
+      "description": "Ticket id -> stage, for the tickets the space shows as rows (top tickets). A ticket it does not name stands in next.",
+      "propertyNames": { "$ref": "#/$defs/tid" },
+      "additionalProperties": { "$ref": "#/$defs/stage" }
+    },
+    "order": {
+      "type": "array",
+      "description": "The order of the rows on the space's page: ticket ids and to-do ids, first to last. Rows it does not name come after.",
+      "items": { "anyOf": [{ "$ref": "#/$defs/tid" }, { "$ref": "#/$defs/todo" }] }
+    },
+    "log": {
+      "type": "array",
+      "maxItems": 300,
+      "items": {
+        "type": "object",
+        "required": ["at", "by", "text"],
+        "properties": { "at": { "$ref": "#/$defs/time" }, "by": { "type": "string" }, "text": { "type": "string" } }
+      }
+    }
+  },
+  "$defs": {
+    "sid": { "type": "string", "pattern": "^s_[a-z0-9]{6,16}$" },
+    "tid": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$" },
+    "todo": { "type": "string", "pattern": "^d[1-9][0-9]{0,5}$" },
+    "stage": { "enum": ["now", "next", "later", "idea"] },
+    "time": { "type": "string", "minLength": 10 }
+  }
+}
