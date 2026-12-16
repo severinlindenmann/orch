@@ -527,3 +527,14 @@ def test_a_ticket_refused_every_pass_does_not_starve_the_next(proj, calm, monkey
     monkeypatch.setattr(runs, "start", start)
     res = dispatcher.run(proj, now=NOW)
     assert tried == [capped, nxt] and [c["ticket"] for c in res["started"]] == [nxt]
+
+
+def test_budget_summary_for_settings(proj):
+    """ORCH-4150: Settings > Limits shows the week as the dispatcher paces it; None while nothing reports."""
+    assert dispatcher.budget_summary(proj, NOW) is None
+    _budget(proj, [_week(50, 84)])
+    assert dispatcher.budget_summary(proj, NOW) == {"used": 50.0, "word": "on pace", "accounts": 1}
+    _budget(proj, [_week(90, 84)])
+    assert dispatcher.budget_summary(proj, NOW)["word"] == "ahead of pace"
+    _budget(proj, [_week(100, 84)])
+    assert dispatcher.budget_summary(proj, NOW)["word"] == "used up"

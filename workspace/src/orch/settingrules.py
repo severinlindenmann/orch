@@ -18,6 +18,7 @@ import shlex
 from collections.abc import Callable
 from pathlib import Path
 
+from orch import config
 from orch.errors import Refused
 
 PERSON, STRICTER, HELPER = "person", "stricter", "helper"
@@ -55,6 +56,8 @@ RULES: dict[str, tuple[str, str, str]] = {
     "workflow.decision_first": (HELPER, "review cards starting with the decision", ""),
     # Report a problem
     "diag.report_tickets": (STRICTER, "problem reports becoming tickets", "on"),
+    # Your helper: Model for each kind of work (the model of one ticket stays `orch ticket model`)
+    **{f"models.{k}": (PERSON, "the model for each kind of work", "") for k in config.MODEL_KINDS},
 }
 
 
@@ -78,7 +81,7 @@ CHECKED_BEFORE = frozenset(
 
 def _current(root: Path, key: str):
     """The value in force now (defaults included), as the reader of that setting sees it."""
-    from orch import config, ghlimit, procs, report_tickets
+    from orch import ghlimit, procs, report_tickets
 
     readers: dict[str, Callable[[], object]] = {
         "workspace.live_max": lambda: config.live_max(root),
@@ -98,6 +101,8 @@ def _current(root: Path, key: str):
         "workspace.protected_machines": lambda: config.protected_machines(root),
         "workspace.ios_builds": lambda: config.ios_builds(root),
     }
+    if key.startswith("models."):
+        return config.model_rule(root, key.split(".", 1)[1])
     if key in ghlimit.SETTING_KEYS:
         return ghlimit.limits()[ghlimit.SETTING_KEYS[key]]
     return readers[key]() if key in readers else None

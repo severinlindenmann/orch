@@ -1,0 +1,46 @@
+// ORCH-4150 part B: When helpers ask you (What helpers may do) is edited line by line, stays after a reload and
+// goes back to orch's default list; a helper cannot change it. Model for each kind of work (Your helper) is
+// picked per kind and put back. Limits starts with the budget line (no account reports here: each has its own limit).
+module.exports = {
+  name: 'Settings: when helpers ask you, model for each kind of work, budget line',
+  covers: ['askwhen.set', 'askwhen.reset'],
+  async run({ page, open, reload, act, must, orch }) {
+    const k = key => page.locator(`[data-key="${key}"]`);
+
+    // When helpers ask you: orch's default list first
+    await open('#settings/rules');
+    await k('settings-card-ask-when').waitFor();
+    must(/default list/.test(await k('set-ask-whose').innerText()), 'the default list is not named as orch’s');
+    await k('set-ask-open').click();
+    await k('set-ask-text').fill('Anything that costs money\nNew words on screen');
+    await act('askwhen.set', () => k('set-ask-save').click());
+    await reload();
+    const list = await k('set-ask-list').innerText();
+    must(/New words on screen/.test(list) && /costs money/.test(list), 'the list did not stay after a reload');
+    must(/Your list/.test(await k('set-ask-whose').innerText()), 'the saved list is not shown as yours');
+    // a helper cannot change it
+    let refused = false;
+    try { orch('config', 'ask-when', 'set', '--', 'Nothing'); } catch { refused = true; }
+    must(refused, 'a helper could change when helpers ask');
+    // back to orch's default list, after one question
+    await k('set-ask-reset').click();
+    await act('askwhen.reset', () => page.getByRole('button', { name: 'Use the default list' }).click());
+    await reload();
+    must(/default list/.test(await k('set-ask-whose').innerText()), 'Back to orch’s default list did not stay');
+
+    // Model for each kind of work: Small bug on the small model, then orch picks again
+    await open('#settings/helper');
+    const small = k('set-pick-models.small_bug');
+    must((await small.inputValue()) === 'auto', 'Small bug does not start on orch picks');
+    await act('setting.set', () => small.selectOption('haiku'));
+    await reload();
+    must((await small.inputValue()) === 'haiku', 'the model for small bugs did not stay after a reload');
+    await act('setting.set', () => small.selectOption('auto'));
+    await reload();
+    must((await small.inputValue()) === 'auto', 'the model for small bugs did not go back to orch picks');
+
+    // Limits: the budget line, read only
+    await open('#settings/limits');
+    must(/its own limit/.test(await k('set-budget-line').innerText()), 'the budget line is missing');
+  },
+};
