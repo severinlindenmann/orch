@@ -152,6 +152,12 @@ a command and names the workflow. Only the person changes the setting.
 
 A space is the person's: make one (`orch space new`) only when they ask. Work on its tickets as on any ticket.
 
+**Activity** (what happened in the workspace, read-only: helper steps and files, questions, tickets moved, checks,
+pull requests, notices sent, who signed in; one plain line each)
+
+    orch activity --since 2h              # since a time: 2026-12-16T09:00:00Z, 10m, 2h, 3d or today (default: 1 h)
+    orch activity --ticket <id> --follow  # one ticket's lines, then each new one as it happens (--json: one JSON line each)
+
 **The Inbox** (files and words that wait until someone puts them on a ticket)
 
     orch inbox list [--put|--bin|--all]   # what waits, grouped by drop, with the proposed ticket
