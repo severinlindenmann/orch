@@ -2275,6 +2275,12 @@ BROWSER_ENV = "ORCH_BROWSER_PERSON"  # orch.people.BROWSER_ENV: the core refuses
 REQUEST_PERSON: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "orch_request_person", default=None
 )
+# ORCH-4350: this request is the workspace's owner on their own password or relay sign-in (tokenlogin.is_owner,
+# from the session record on the server, never the request). Set by the server per request; it lets only the
+# OWNER_SIGNIN_OPS through (a "!" line, Run once, Run in terminal on a card and the plain terminal's typing switch
+# that Run in terminal turns on first), nothing else that is the owner's alone (people list, web apps).
+OWNER_SIGNIN_OPS = LOCAL_RUN_OPS | {"terminal-typing.set"}
+REQUEST_OWNER: contextvars.ContextVar[bool] = contextvars.ContextVar("orch_request_owner", default=False)
 
 
 def actor(root: Path | None = None) -> str:
@@ -2658,10 +2664,11 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     request that carries the page session; False = watch-only (the click is refused)."""
     if isinstance(op, str) and op.startswith(PEOPLE_OPS) and REQUEST_PERSON.get():
         raise NeedsPerson(PEOPLE_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-1486)
-    if op == "terminal-typing.set" and REQUEST_PERSON.get():
+    if op == "terminal-typing.set" and REQUEST_PERSON.get() and not REQUEST_OWNER.get():
         raise NeedsPerson(TERMINAL_OWNER_ONLY)
-    if op in LOCAL_RUN_OPS and REQUEST_PERSON.get():
-        raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-3279)
+    if op in LOCAL_RUN_OPS and REQUEST_PERSON.get() and not REQUEST_OWNER.get():
+        # a token-login browser is never the owner (ORCH-3279); the owner's own sign-in is (ORCH-4350)
+        raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)
     if op in OWNER_ONLY_OPS and REQUEST_PERSON.get():
         raise NeedsPerson(WEB_APP_OWNER_ONLY)
     if op == "link.share":
@@ -3030,6 +3037,10 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
     environment (on Linux another process of the same user reads it there). A status poll gets a short keyed
     read-only grant, so a poll leaves no file behind."""
     env = human_env(root, orch_bin)
+    if op in OWNER_SIGNIN_OPS and REQUEST_PERSON.get() and REQUEST_OWNER.get():
+        env.pop(
+            BROWSER_ENV, None
+        )  # the owner's own sign-in (ORCH-4350): the core's walls take it as the owner
     fds: tuple[int, ...] = ()
     if op in PERSON_GRANT_OPS:
         if not session:
