@@ -13,6 +13,7 @@ Each setting has one rule, the words on the page in brackets:
 
 from __future__ import annotations
 
+import math
 import shlex
 from collections.abc import Callable
 from pathlib import Path
@@ -108,9 +109,10 @@ def _number(text: str) -> float | None:
     if not t.isascii():
         return None
     try:
-        return float(t)
+        n = float(t)
     except ValueError:
         return None
+    return n if math.isfinite(n) else None  # nan compares False with everything: never "not wider"
 
 
 def wider(root: Path, key: str, value: str) -> bool:

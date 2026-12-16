@@ -867,7 +867,7 @@ SETTING_CHOICES = {
     "workflow.sort": ("suggest", "off"),
     "diag.report_tickets": ("on", "off"),
 }
-_MACHINE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,252}[A-Za-z0-9])?")
+_MACHINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}")  # as orch.config._PROTECTED_RE, any case
 
 
 def _setting_set(a):

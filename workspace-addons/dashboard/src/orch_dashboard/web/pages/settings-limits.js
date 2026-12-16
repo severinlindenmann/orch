@@ -11,7 +11,7 @@ const SL_SWITCH_WHO = {person:'Only you turn this on', stricter:'Only you turn t
 const slMinutes = v => v < 60 ? v + ' min' : v % 1440 === 0 ? (v / 1440) + (v === 1440 ? ' day' : ' days') : v % 60 === 0 ? (v / 60) + (v === 60 ? ' hour' : ' hours') : v + ' min';
 // key: n name, say one line, o the choices (num), w the words of a value, sw on/off values (switch), pick [value, words]
 const SL = {
-  'workflow.prepare_daily_limit': {n:'Tickets prepared per day', say:'Stops “Prepare tickets when I save” after this many in one day.', o:[0, 5, 10, 20, 30, 50, 100], w:v => v === 0 ? 'None' : String(v)},
+  'workflow.prepare_daily_limit': {n:'Tickets prepared per day', say:'Stops “Prepare tickets when I save” after this many in one day.', o:[0, 5, 10, 20, 30, 50, 100], w:v => v === 0 ? 'Off' : String(v)},  // 0 = none prepared at all, not no limit
   'workspace.auto_max': {n:'Helpers orch starts by itself', say:'How many helpers may run from a repeat or from arriving work at once.', o:[1, 2, 3, 4, 5, 6, 8, 10]},
   'workspace.background_max': {n:'Background tasks', say:'How many small background tasks run at once. They wait while this computer is busy.', o:[1, 2, 3, 4, 6, 8, 12, 16]},
   'workspace.live_idle_minutes': {n:'Close a quiet live session after', say:'Time without anything happening before a live session closes.', o:[10, 15, 30, 60, 120, 240, 480, 1440], w:slMinutes},
@@ -93,7 +93,7 @@ function settingsLimitsPage(settings) {
 // ---- Safety rules: what no helper may ever touch. Only a person changes these.
 let slMachinesEditing = false;
 const slMachineList = text => String(text || '').split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
-const SL_MACHINE = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,252}[A-Za-z0-9])?$/;
+const SL_MACHINE = /^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/;  // as the core: a name or address, host:port too
 function slMachinesRow(settings) {
   const key = 'workspace.protected_machines';
   if (!slRule(settings, key)) return null;
@@ -101,7 +101,7 @@ function slMachinesRow(settings) {
   const shown = slMachinesEditing && !snapshot
     ? h('div', {className:'stack set-ctl', 'data-key':'set-machines-edit'},
       h('textarea', {className:'input', rows:'4', 'aria-label':'Protected machines, one per line', 'data-key':'set-machines-text', spellcheck:'false'}, list.join('\n')),
-      settingsText('p', {className:'meta'}, 'One name or address per line, like shop.example.com. At most 20.'),
+      settingsText('p', {className:'meta'}, 'One name or address per line, like shop.example.com or 10.0.0.5:22. At most 20.'),
       h('div', {className:'acts'}, settingsText('button', {type:'button', className:'btn sm primary', 'data-action':'setting-machines-save', 'data-key':'set-machines-save', disabled:slBusy(key)}, 'Save'),
         settingsText('button', {type:'button', className:'btn sm ghost', 'data-action':'setting-machines-cancel', 'data-key':'set-machines-cancel'}, 'Cancel')))
     : list.length ? h('div', {className:'row', 'data-key':'set-machines-list'}, list.map(m => settingsText('span', {className:'chip outline'}, m)))
@@ -146,15 +146,16 @@ async function settingSwitch(control) {
 }
 async function settingNumber(select) {
   const key = select.dataset.settingNum, v = Number(select.value);
-  if (!SL[key]?.o || !Number.isInteger(v) || slBusy(key)) return;
+  if (!SL[key]?.o || !Number.isInteger(v) || slBusy(key)) { render(); return; }  // snaps back to the saved value
   await settingSave(key, v);
 }
 async function settingChoice(select) {
   const key = select.dataset.settingPick, v = select.value;
-  if (!SL[key]?.pick?.some(p => p[0] === v) || slBusy(key) || slNow(state.settings, key) === v) return;
+  if (!SL[key]?.pick?.some(p => p[0] === v) || slBusy(key) || slNow(state.settings, key) === v) { render(); return; }
   await settingSave(key, v);
 }
-function settingMachinesEdit(on) { slMachinesEditing = on; render(); if (on) document.querySelector('[data-key="set-machines-text"]')?.focus(); }
+// the keyboard goes into the list on Edit and back to Edit on Save or Cancel
+function settingMachinesEdit(on) { slMachinesEditing = on; render(); document.querySelector(on ? '[data-key="set-machines-text"]' : '[data-key="set-machines-open"]')?.focus(); }
 async function settingMachinesSave() {
   const box = document.querySelector('[data-key="set-machines-text"]');
   const list = [...new Set(slMachineList(box?.value))];
@@ -162,7 +163,7 @@ async function settingMachinesSave() {
   if (bad) { window.orch.toast('“' + bad + '” is not a machine name. Write names like shop.example.com.', 'error'); return; }
   if (list.length > 20) { window.orch.toast('At most 20 machines.', 'error'); return; }
   const result = await settingSave('workspace.protected_machines', list);
-  if (result?.ok) { slMachinesEditing = false; render(); }
+  if (result?.ok) settingMachinesEdit(false);
 }
 
 if (typeof module === 'object' && module.exports) module.exports = {SL, SL_WHO, slChoices, slMachineList, slMinutes};

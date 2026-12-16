@@ -29,6 +29,7 @@ def test_every_rule_has_words_and_a_readable_value(proj):
         ("workspace.live_idle_minutes", "600", "5"),
         ("workflow.prepare_daily_limit", "80", "3"),
         ("github.merge_per_hour", "50", "2"),
+        ("workflow.dispatcher_helpers", "8", "1"),
     ],
 )
 def test_helper_may_only_lower_a_number(proj, run, key, wide, narrow):
@@ -90,8 +91,10 @@ def test_an_agent_in_the_environment_cannot_pass_as_a_person(proj, run, monkeypa
 
 def test_anything_but_a_plain_lower_value_counts_as_wider(proj):
     """Fails closed: odd digits, words or an empty value never pass as stricter."""
-    for v in ("\u0664", "none", "", "default", "-1"):
+    for v in ("\u0664", "none", "", "default", "-1", "nan", "-inf", "inf"):
         assert settingrules.wider(proj, "workspace.auto_max", v)
+    config.set_live_max(proj, "3")
+    assert settingrules.wider(proj, "workspace.live_max", "nan")
     for v in ("", "none", "0", "suggest", "true"):
         assert settingrules.wider(proj, "workflow.sort", v)
     assert not settingrules.wider(proj, "workflow.sort", "off")
