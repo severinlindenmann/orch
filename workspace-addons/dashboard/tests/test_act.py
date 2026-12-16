@@ -1797,6 +1797,42 @@ def test_settings_carry_who_may_change_each_terminal_only_setting(tmp_path):
     assert rows["workflow.decision_first"]["who"] == "Helpers may change it"
 
 
+def test_settings_page_rows_match_the_core_table_and_the_save_op():
+    """ORCH-4150: every row of pages/settings-limits.js is a setting of orch.settingrules, and every value it can
+    send passes setting.set (the numbers it offers lie in the op's range, its switches and choices are the op's)."""
+    from pathlib import Path
+
+    from orch import settingrules
+
+    web = Path(actions.__file__).parent / "web" / "pages" / "settings-limits.js"
+    code = (
+        "const vm=require('vm'),fs=require('fs');const c={module:{exports:{}},array:v=>Array.isArray(v)?v:[]};"
+        "vm.createContext(c);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),c);"
+        "const S=c.module.exports.SL;console.log(JSON.stringify(Object.fromEntries(Object.entries(S).map("
+        "([k,d])=>[k,{o:d.o||null,sw:d.sw||null,pick:d.pick?d.pick.map(p=>p[0]):null}]))));"
+    )
+    rows = json.loads(
+        subprocess.run(["node", "-e", code, str(web)], capture_output=True, text=True, check=True).stdout
+    )
+    assert set(rows) <= set(settingrules.RULES)
+    for key, d in rows.items():
+        if d["o"]:
+            lo, hi = actions.SETTING_NUMBERS[key]
+            assert all(lo <= v <= hi for v in d["o"]), key
+            for v in d["o"]:
+                assert actions.build_argv("setting.set", {"key": key, "value": v})[:3] == [
+                    "config",
+                    "set",
+                    key,
+                ]
+        for v in d["sw"] or d["pick"] or []:
+            assert v in actions.SETTING_CHOICES[key], key
+    machines = actions.build_argv(
+        "setting.set", {"key": "workspace.protected_machines", "value": ["a.example.com"]}
+    )
+    assert machines[:3] == ["config", "set", "workspace.protected_machines"]
+
+
 def test_check_wont_do_argv():
     common = ["--by", actions.actor(), "--json"]
     args = {"ticket": "t_abcdef", "check": "c1"}

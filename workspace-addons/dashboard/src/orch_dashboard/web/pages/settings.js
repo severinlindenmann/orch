@@ -153,7 +153,8 @@ function helpersAtOnceCard(settings) {
   return h('div', {className:'stack', 'data-key':'settings-live'}, h('div', {className:'card'}, h('div', {className:'card-row'},
     h('div', {className:'grow'}, h('h3', {}, 'Helpers at once', ' ', settingsSaving('live')),
       settingsText('p', {}, n ? 'When ' + n + ' helpers are working, the next one waits in line and starts when one is finished.' : 'Any number of helpers can work at the same time.'),
-      settingsText('p', {className:'meta'}, 'Pick a number if your computer gets slow with many helpers.')),
+      settingsText('p', {className:'meta'}, 'Pick a number if your computer gets slow with many helpers.'),
+      typeof slWho === 'function' ? slWho(settings, 'workspace.live_max') : null),
     pick)));
 }
 // A named section of a tab (W-059, owner 28 Nov): the fields that stay in Settings sit under a heading that says what
@@ -1084,7 +1085,7 @@ function settingsPage() {
   const home = settingsTab === 'home', inDetail = settingsTab === 'addons' && !!detailAddon;
   const pageName = home ? '' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[settingsTab] || '';
   // the tabs: the add-on list and an add-on's own page belong to the Add-ons tab
-  const tabs = (typeof SH_TABS === 'object' ? SH_TABS : ['home', 'rules', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'])
+  const tabs = (typeof SH_TABS === 'object' ? SH_TABS : ['home', 'rules', 'limits', 'safety', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'])
     .filter(id => !(id === 'signin' && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function'))).flatMap(id => id === 'people' && phoneAddon ? [id, 'phone'] : [id]);
   const current = settingsTab === 'addons' ? 'home' : settingsTab;
   const tabLabel = id => id === 'home' ? 'Add-ons' : id === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[id];
@@ -1106,20 +1107,24 @@ function settingsPage() {
         settingsText('strong', {title:String(settings.folder || ''), 'data-key':'settings-folder-name'}, folderName(settings.folder) || state.workspace)),
         snapshot || !settings.folder ? null : settingsText('button', {type:'button', className:'btn outline sm', 'data-copy':String(settings.folder), 'data-key':'settings-copy-path'}, 'Copy path'))))]),
     panel('rules', settingsTab === 'rules' && typeof settingsRulesPage === 'function' ? settingsRulesPage(settings) : []),
+    // ORCH-4150: Limits and Safety rules (pages/settings-limits.js); Helpers at once moved from Your helper to Limits
+    panel('limits', settingsTab === 'limits' && typeof settingsLimitsPage === 'function' ? settingsLimitsPage(settings) : []),
+    panel('safety', settingsTab === 'safety' && typeof settingsSafetyPage === 'function' ? settingsSafetyPage(settings) : []),
     panel('copies', copiesCard(settings)),
-    panel('problems', diagCard(settings, false)),
+    panel('problems', [diagCard(settings, false), typeof reportTicketsCard === 'function' ? reportTicketsCard(settings) : null]),
     panel('people', [...peoplePanel(settings), terminalTypingCard(settings), shareCard(settings)]),
     panel('agent', [h('p', {className:'meta'}, 'Pick the helper tool to use. It is saved right away.'), h('div', {className:'stack'}, h('div', {className:'agent-cards', role:'radiogroup', 'aria-label':'Helper tool'}, agents),
       snapshot ? null : h('div', {className:'agent-foot', 'data-key':'settings-add-slot'}, h('button', {type:'button', className:'btn ghost sm', 'data-key':'settings-add-agent', 'data-action':'agent-add'}, '+ Add your own helper'))),
       helperNeedsCard(), h('p', {className:'meta', 'data-key':'settings-agent-rules'}, 'What a helper may do without asking: ', h('a', {href:'#settings/rules'}, 'What helpers may do')),
-      namedSection('prepare', 'New tickets', prepareCard(settings)), namedSection('limits', 'Limits', helpersAtOnceCard(settings))]),
+      namedSection('prepare', 'New tickets', prepareCard(settings)),
+      h('p', {className:'meta', 'data-key':'settings-agent-limits'}, 'How many helpers work at once: ', h('a', {href:'#settings/limits'}, 'Limits'))]),
     phoneAddon ? panel('phone', phonePanel(phoneAddon, settings)) : null,
     panel('addons', detailAddon ? addonDetailPage(detailAddon) : addonsPanel),
     panel('about', aboutPanel())))
   ));
 }
 // The page names of Settings (layout M): the home's rows lead to these.
-const SETTINGS_PAGE_NAMES = {general:'This workspace', signin:'Sign-in', people:'People', agent:'Your helper', rules:'What helpers may do', copies:'Working copies', problems:'Report a problem', addons:'Add-ons', inbox:'Inbox', about:'About & updates'};
+const SETTINGS_PAGE_NAMES = {general:'This workspace', signin:'Sign-in', people:'People', agent:'Your helper', rules:'What helpers may do', limits:'Limits', safety:'Safety rules', copies:'Working copies', problems:'Report a problem', addons:'Add-ons', inbox:'Inbox', about:'About & updates'};
 // ---- About & updates (Settings): the installed release, the newest one, what changed, one Update button, the steps.
 // Data: GET /api/update-info (orch asks its install source; nothing is sent). The click runs a detached `orch update`.
 // The phase comes from update.js ("orch-update-state" events).

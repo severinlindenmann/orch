@@ -174,7 +174,7 @@ test('private settings card: move button, allow button, hidden when clear, no sn
   assert.equal(nodes(c.privateCard({git_private:{count:0, lines:[], pending:[unsafe(1), unsafe(2), unsafe(3)]}}), n => n.attrs?.className === 'card').length, 1);
 });
 
-test('Helpers at once (Settings > Helper): No limit by default, then 2 to 10, a select saved on change', () => {
+test('Helpers at once (Settings > Limits): No limit by default, then 2 to 10, a select saved on change', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
   const start = src.indexOf('const LIVE_MAX_CHOICES'), end = src.indexOf('function shareCard');
   const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
@@ -191,7 +191,9 @@ test('Helpers at once (Settings > Helper): No limit by default, then 2 to 10, a 
   assert.equal(all(four, n => n.attrs?.['data-key'] === 'settings-live-max')[0].value, '4');
   assert.match(text(four), /When 4 helpers are working, the next one waits in line/);
   assert.equal(all(vm.runInContext('helpersAtOnceCard', c)({live_max:99}), n => n.tag === 'select')[0].value, 'none');
-  assert.ok(src.includes("namedSection('limits', 'Limits', helpersAtOnceCard(settings))]),"), 'sits on the Helper tab, last, under its own heading (W-059)');
+  const limits = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-limits.js'), 'utf8');
+  assert.ok(limits.includes('helpersAtOnceCard(settings),'), 'sits on Limits with every other cap (ORCH-4150)');
+  assert.ok(src.includes("h('a', {href:'#settings/limits'}, 'Limits')"), 'Your helper points to Limits');
 });
 
 test('ORCH-227: a Settings choice shows at once with Saving…, a second click while it saves is sent after it', async () => {
