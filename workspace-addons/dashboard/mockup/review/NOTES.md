@@ -262,3 +262,7 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   the card: the command with Copy, "Runs in", the helper's Changes and Undo lines, the terminal box ("Terminal on this
   page", "Waiting for your Enter"), Run in terminal and the decline button (orch's own word: Not now). After exit 0 the
   card says "I ran it · You ran it at 09:41 · what it printed is saved as evidence on DT-72 (never the password)".
+- 17 Dec (ORCH-4328, plan A of ORCH-3588): a finished-work card of visual work shows its before and after picture side
+  by side (kit compare, `card.compare`, Both on a wide card, After first on a phone) above its files. Work moved on with
+  no picture of the result has a red strip "No picture of the result" with the fixed reason (built in CI only / not
+  visible yet), a red chip in the card, and suggests Keep working (kit `.swipe-left.bad`). Cards s2b and s2c.

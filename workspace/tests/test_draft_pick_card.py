@@ -65,6 +65,12 @@ def test_done_on_a_draft_ticket_without_a_card_warns(proj, run):
     tid = _draft_ticket(proj)  # a small look fix: done goes through, with the warning
     assert run("ticket", "summary", tid, "Moved the Home list button.", "--by", "agent:claude")[0] == 0
     code, _, err = run("ticket", "status", tid, "done", "--by", "agent:claude")
+    assert code == 2 and "no task shows a picture of the result" in err  # ORCH-4328: a draft is visual
+    pic = proj / "home-list-1280.png"
+    pic.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 32)
+    assert run("check", "add", tid, "Move the button", "--by", "human:t")[0] == 0
+    assert run("check", "done", tid, "c1", "--file", "home-list-1280.png", "--by", "human:t")[0] == 0
+    code, _, err = run("ticket", "status", tid, "done", "--by", "agent:claude")
     assert code == 0 and tickets.load(proj, tid)["status"] == "review"
     assert "Warning: This draft ticket has no card for the person" in err
 

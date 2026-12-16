@@ -682,6 +682,9 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(visual(it)){const ex=btn('btn icon sm swipe-expand',[ic('expand',16)],'Make bigger');ex.onclick=e=>{e.stopPropagation();openViewer(null,it)};pv.append(ex)}
   (pins[it.id]||[]).forEach((pn,i)=>pv.append(pinEl(pn,i)));}
   const fl=filesRow(it);
+  /* ORCH-4328: a finished-work card shows the before and the after picture of the result side by side */
+  const cp=it.kind==='check'&&it.compare&&it.compare.type==='compare'?el('div','swipe-preview'):null;
+  if(cp){const ci={id:it.id,title:it.title,preview:it.compare};cp.dataset.type='compare';cp.append(buildCompare(ci,false))}/* both on a wide card, After first on a phone */
   const rb=isRun(it)&&!layer?runBox(it):null;
   const ft=el('footer','swipe-foot');/* "If you approve" is in the pinned answers bar (ORCH-477); why Looks good is off stays on the card (ORCH-548) */
   if(it.blocked&&it.kind!=='check'){const t=el('span','swipe-then');t.append(el('b','',(it.okLabel||'Looks good')+' is off: '),it.blocked);ft.append(t)}
@@ -703,7 +706,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(df)moreMenu(row);/* ORCH-2182: the card's links and Open sit in one More menu; the answers stay in the bar */
   ft.append(row);if(row.children.length<2&&!it.blocked&&!it.hint)ft.classList.add('empty');/* nothing in it: no empty strip under a short card */
   const sd=df&&it.said?saidLine(it):null;/* ORCH-2183: what the person said, copied by orch from its record */
-  c.append(...(it.kind==='check'?[h,fx,sd,fl,pv,rb,ft]:[h,fx,sd,ix,pv,rb,fl,ft]).filter(Boolean));window.FileViewer?.linkify?.(c);return c};
+  c.append(...(it.kind==='check'?[h,fx,sd,cp,fl,pv,rb,ft]:[h,fx,sd,ix,pv,rb,fl,ft]).filter(Boolean));window.FileViewer?.linkify?.(c);return c};
  const decisionFirst=()=>!!(typeof o.decisionFirst==='function'?o.decisionFirst():o.decisionFirst);
  /* ORCH-2183 (Focused review B): "You said on 21 Nov: “…” · open", "<name> wrote ...", "Team rule, 21 Nov: ...";
     orch copied the words from a chat line, a history line or the team rules file. Out of date: one plain line under
@@ -781,7 +784,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const numKeys=()=>{if(!decisionFirst())return;keyed().forEach((b,i)=>{let k=b.querySelector('.act-label kbd');if(!k){k=el('kbd');b.querySelector('.act-label').append(k)}k.textContent=String(i+1)})};
  const thenLine=(t,it)=>{t.replaceChildren();if(t===thenEl&&oneTap(it)){t.hidden=false;t.append(it.then?el('b','','Tap an answer: '):'',it.then||'One tap answers. You can undo it.');return}t.hidden=!(it&&it.then&&!it.blocked);if(t.hidden)return;
   if(it.kind==='check'){/* ORCH-2593 (draft C): what is left first, then what each of the two buttons does */
-   if(it.left&&it.left.title){const s=el('div','swipe-left'+(it.left.tone==='warn'?' open':''));s.append(ic(it.left.tone==='warn'?'target':'check',16));const x=el('span','swipe-left-text');x.append(el('strong','',it.left.title));if(it.left.text)x.append(el('span','',it.left.text));s.append(x);t.append(s)}
+   if(it.left&&it.left.title){const s=el('div','swipe-left'+(it.left.tone==='bad'?' open bad':it.left.tone==='warn'?' open':''));s.append(ic(it.left.tone==='bad'?'image':it.left.tone==='warn'?'target':'check',16));const x=el('span','swipe-left-text');x.append(el('strong','',it.left.title));if(it.left.text)x.append(el('span','',it.left.text));s.append(x);t.append(s)}
    const l1=el('span','swipe-left-then'),l2=el('span','swipe-left-then');l1.append(el('b','',okWord(it)+': '),it.then);l2.append(el('b','',(it.noLabel||'Keep working')+': '),it.noThen||'A helper starts on it in this ticket.');t.append(l1,l2);return}
   t.append(el('b','',isRun(it)?'After it runs: ':isOpt(it)?'If you pick one: ':'If it looks good: '),it.then)};
  /* ---- compare (ORCH-477): a side is a card ("<id>") or one option of a choice ("<id>\n<option id>") */
