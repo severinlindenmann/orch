@@ -83,6 +83,7 @@ KEYS = (
     "github.unblock_bases",
     *releasekeeper.SETTING_KEYS,
     *config.MODEL_KEYS,
+    *config.NOTIFY_KEYS,
 )
 GET_ALIASES = {"record.keep_days": "insights.keep_days", "record.max_mb": "insights.max_mb"}
 TEST_PROMPT = "Reply with the word ok"
@@ -410,6 +411,12 @@ def _config(args, root: Path) -> None:
             "github.unblock_bases": lambda: ",".join(unblock.bases(root)),
             **{key: (lambda k=key: releasekeeper.get(root, k)) for key in releasekeeper.SETTING_KEYS},
             **{key: (lambda k=key: config.model_rule(root, k.split(".", 1)[1])) for key in config.MODEL_KEYS},
+            **{
+                key: (lambda k=key: "on" if config.notify_on(root, k.split(".", 1)[1]) else "off")
+                for key in config.NOTIFY_KEYS
+                if key != "notify.quiet"
+            },
+            "notify.quiet": lambda: settingrules._current(root, "notify.quiet"),
         }
         if args.key:
             key = args.key
@@ -485,6 +492,28 @@ def _config(args, root: Path) -> None:
             f"Saved: {label} tickets start on {v.capitalize()} unless a person picks another model."
             if v != "auto"
             else f"Saved: orch picks the model of {label} tickets from their text again.",
+        )
+    elif args.sub == "set" and args.key == "notify.quiet":  # ORCH-4150, Only you (settingrules.guard)
+        v = config.set_quiet_hours(root, args.value)
+        _out(
+            args,
+            {args.key: v},
+            "Quiet hours are off: your phone is told at once."
+            if v == "off"
+            else f"Quiet hours {v.replace('-', ' to ')}: only a login that runs out today is sent then; "
+            "one summary follows.",
+        )
+    elif args.sub == "set" and args.key in config.NOTIFY_KEYS:  # ORCH-4150, Only you (settingrules.guard)
+        if args.value not in ("on", "off"):
+            raise Refused("Choose on or off.")
+        on = args.value == "on"
+        config.set_notify(root, args.key.split(".", 1)[1], on)
+        what = {"questions": "questions that wait for you", "budget": "a budget nearly used",
+                "logins": "logins that run out"}[args.key.split(".", 1)[1]]  # fmt: skip
+        _out(
+            args,
+            {args.key: "on" if on else "off"},
+            f"Your phone is {'' if on else 'no longer '}told about {what}.",
         )
     elif args.sub == "set" and args.key in releasekeeper.SETTING_KEYS:
         # the release keeper pushes, dispatches, sources github.release_env and reads production: only a

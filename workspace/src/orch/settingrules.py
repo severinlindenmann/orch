@@ -58,6 +58,7 @@ RULES: dict[str, tuple[str, str, str]] = {
     "diag.report_tickets": (STRICTER, "problem reports becoming tickets", "on"),
     # Your helper: Model for each kind of work (the model of one ticket stays `orch ticket model`)
     **{f"models.{k}": (PERSON, "the model for each kind of work", "") for k in config.MODEL_KINDS},
+    **{k: (PERSON, "what your phone is told about", "") for k in config.NOTIFY_KEYS},
 }
 
 
@@ -103,6 +104,11 @@ def _current(root: Path, key: str):
     }
     if key.startswith("models."):
         return config.model_rule(root, key.split(".", 1)[1])
+    if key == "notify.quiet":
+        q = config.quiet_hours(root)
+        return f"{q[0] // 60:02d}:{q[0] % 60:02d}-{q[1] // 60:02d}:{q[1] % 60:02d}" if q else "off"
+    if key.startswith("notify."):
+        return config.notify_on(root, key.split(".", 1)[1])
     if key in ghlimit.SETTING_KEYS:
         return ghlimit.limits()[ghlimit.SETTING_KEYS[key]]
     return readers[key]() if key in readers else None
