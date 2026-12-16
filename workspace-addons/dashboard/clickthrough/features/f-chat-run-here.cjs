@@ -20,8 +20,8 @@ module.exports = {
     fs.mkdirSync(path.join(workspace, 'tools'), { recursive: true });
     fs.writeFileSync(path.join(workspace, 'tools', 'ask-pass.sh'), 'printf "Password: "\nstty -echo\nread pw\nstty echo\necho\necho\n[ "$pw" = "s3cret" ] && echo "All stored."\n');
     fs.writeFileSync(path.join(workspace, 'tools', 'status.sh'), 'echo "Not logged in."\nexit 1\n');
-    fs.writeFileSync(path.join(workspace, 'tools', 'slow.sh'), 'echo "==> Upgrading 1 outdated package:"\necho "codex 0.178.0 -> 0.179.0"\necho "==> Downloading codex-aarch64-apple-darwin.tar.gz"\nsleep 40\n');
-    const tid = idOf(orch('ticket', 'new', 'Install the Codex helper'));
+    fs.writeFileSync(path.join(workspace, 'tools', 'slow.sh'), 'echo "==> Upgrading 1 outdated package:"\necho "ripgrep 14.1.0 -> 14.1.1"\necho "==> Downloading ripgrep-14.1.1-arm64.bottle.tar.gz"\nsleep 40\n');
+    const tid = idOf(orch('ticket', 'new', 'Install the search tool'));
     must(tid, 'no ticket was made');
     // the helper's words in the chat, as a running helper writes them (one chat line with its commands)
     python(`
@@ -34,11 +34,11 @@ now = datetime.datetime.now(datetime.UTC)
 def at(m): return (now - datetime.timedelta(minutes=m)).isoformat(timespec="seconds")
 t.setdefault("history", []).extend([
   {"at": at(4), "by": "agent:standin", "chat_message": True,
-   "text": "Codex is installed, but I cannot tell whether it is signed in. You can check it yourself:\\n\`sh tools/status.sh\`"},
+   "text": "The search tool is installed, but I cannot tell whether it is signed in. You can check it yourself:\\n\`sh tools/status.sh\`"},
   {"at": at(3), "by": "agent:standin", "chat_message": True,
    "text": "To unblock it, type this here:\\n\`echo orch-4307-ran\`\\nIf macOS answers \\"Permission denied\\", this one does the same with your password:\\n\`sh tools/ask-pass.sh\`"},
   {"at": at(2), "by": "agent:standin", "chat_message": True,
-   "text": "Then bring Codex up to date. It takes about a minute:\\n\`sh tools/slow.sh\`"}])
+   "text": "Then bring it up to date. It takes about a minute:\\n\`sh tools/slow.sh\`"}])
 tickets._write(root, t)
 `, tid);
     await page.route(/\/api\/state(\?.*)?$/, async route => {
@@ -50,7 +50,7 @@ tickets._write(root, t)
       route.fulfill({ response: res, json: st });
     });
     // the helper is at work on the ticket (its pane shows the chat, not the Start choice): the sessions list says so
-    const sess = { id: tid, key: '', title: 'Install the Codex helper', kind: null, name: null, pinned: true, parent: null, small: [],
+    const sess = { id: tid, key: '', title: 'Install the search tool', kind: null, name: null, pinned: true, parent: null, small: [],
       status: 'idle', word: 'Idle', detail: '', waiting_on: [], question: null, tool: 'Helper', model: 'Opus', mode: 'live', opened_at: null,
       open_seconds: 600, idle_seconds: 60, closes_in_seconds: null, last_at: null, lines: [], open: true, running: true };
     await page.route(/\/api\/sessions(\?.*)?$/, async route => {

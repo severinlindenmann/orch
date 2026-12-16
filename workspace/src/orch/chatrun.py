@@ -139,7 +139,7 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
             raise
     with contextlib.suppress(Refused, OSError):
         tickets.note_history(
-            root, tid, by, f"Opened a chat command in the terminal: {line[:200]}", "dashboard"
+            root, tid, by, f"Opened a chat command in the terminal: {line[:200]}", tickets._env_via()
         )
     return {"ok": True, "terminal": term["id"], "job": job, "command": line}
 
@@ -328,7 +328,7 @@ def _tell(root: Path, tid: str, rec: dict, text: str, word: str) -> None:
     cmd = rec["command"][:300]
     with contextlib.suppress(Exception):
         tickets.note_history(
-            root, tid, rec["by"], f"You ran from the chat: {cmd[:200]} · {word}", "dashboard"
+            root, tid, rec["by"], f"You ran from the chat: {cmd[:200]} · {word}", runcard.SIGNIN_VIA
         )
     tail = [x[:300] for x in text.rstrip("\n").split("\n")[-localrun.TAIL_LINES :]] if text.strip() else []
     body = "\n".join(tail) or "(no output)"
