@@ -22,6 +22,9 @@ final class SignatureVerdictsTests: XCTestCase {
 
     override func setUp() { PerfCount.reset() }
 
+    /// Thread.isMainThread may only be read from synchronous code.
+    private static func onMainThread() -> Bool { Thread.isMainThread }
+
     func testASignatureIsCheckedOnceAndTheSignedCopyIsShown() throws {
         let k = Curve25519.Signing.PrivateKey(), store = SignatureVerdicts()
         let m = try sealed(k), accepted = [ws: [raw(k)]]
@@ -164,7 +167,7 @@ final class SignatureVerdictsTests: XCTestCase {
         let row = PhoneMessage(message: m, workspaceName: "W", deliveredAt: nil, clientId: nil)
         let onMain = await Task.detached { () -> Bool in
             store.warm(messages: [row], questions: [], me: phone, accepted: accepted, hints: [:], signedOnly: true)
-            return Thread.isMainThread
+            return Self.onMainThread()
         }.value
         XCTAssertFalse(onMain)
         XCTAssertEqual(PerfCount.value(.envelopeCheck), 1)
