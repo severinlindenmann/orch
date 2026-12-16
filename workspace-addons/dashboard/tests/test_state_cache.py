@@ -761,12 +761,12 @@ def test_ping_answers_tiny_with_its_time_in_the_dashboard(server):
 
 
 def test_page_scripts_include_the_speed_chip(server):
-    """ORCH-3592: speed.js is served and the page loads it right after session.js, so its fetch wrapper sees every
-    request the page sends."""
+    """ORCH-3592: speed.js is served and the page loads it after session.js and before any script that fetches, so
+    its fetch wrapper sees every request the page sends; it opens the kit's script run, so it adds no file to load."""
     with urllib.request.urlopen(server + "/speed.js") as r:
         assert b"OrchSpeed" in r.read()
     from orch_dashboard.server import web_file
 
     page = web_file("index.html").decode()
-    assert '<script src="session.js"></script><script src="speed.js"></script>' in page
+    assert page.index('src="session.js"') < page.index('src="speed.js"') < page.index('src="kit/icons.js"')
     assert 'id="speed-chip"' in page and page.index('id="topbar-build"') < page.index('id="speed-chip"')
