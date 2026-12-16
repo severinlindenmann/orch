@@ -1521,8 +1521,11 @@ def create(
     human_review: bool | None = None,
     waiting_on: dict | None = None,
     ready: bool = False,
+    space: str | None = None,
 ) -> dict:
-    """`ready` (ORCH-4073): made Ready (To do) in the same write, so the dispatcher starts it when its own
+    """`space` (ORCH-4222): the space it goes in (an id or a name); a sub-ticket is always in its parent's
+    space, so it inherits that one and a different one is refused.
+    `ready` (ORCH-4073): made Ready (To do) in the same write, so the dispatcher starts it when its own
     start could not (a ticket in Backlog is never started by automation, ORCH-2502).
     `waiting_on` (ORCH-4060, `ticket new --start-when`): made Waiting in the same write, so it never sits
     in Backlog where Prepare would start on it.
@@ -1540,6 +1543,11 @@ def create(
     if parent is not None:
         # the parent must exist (a new ticket has no children, so no loop; set_parent checks loops later)
         parent_ticket = load(root, parent)
+    space_id = None
+    if space is not None or (parent_ticket or {}).get("space"):
+        from orch import spaces
+
+        space_id = spaces.ticket_space_on_new(root, space, parent_ticket)
     fields = fields or {}
     for k, v in fields.items():
         clean_field(k, v)
@@ -1567,6 +1575,8 @@ def create(
     add_history(ticket, by, "Created" + under, at=t)
     if parent is not None:
         ticket["parent"] = parent
+    if space_id:
+        ticket["space"] = space_id
     if title_auto:
         ticket["title_auto"] = True
     if plan_first:  # "Show plan first": the agent plans, asks "Plan ready", waits (set at creation only)
@@ -1601,12 +1611,42 @@ def create(
     save(
         root, ticket
     )  # under the ticket lock; it also refuses an id that appeared meanwhile (revision differs)
+    if parent_ticket is not None and (space_id or _spaces_exist(root)):
+        ticket = _follow_parent_space(root, ticket, by)
     # ORCH-3554: the files folder exists from the start, so a helper's first look at it never fails
     try:
         artifacts_dir(root, ticket["id"])
     except (Refused, OSError):
         pass  # the ticket is made; the folder comes with the first file (artifacts-dir) instead
     return ticket
+
+
+def _spaces_exist(root: Path) -> bool:
+    return (Path(root) / ".orch" / "spaces").is_dir()
+
+
+def _follow_parent_space(root: Path, ticket: dict, by: str) -> dict:
+    """ORCH-4222: the parent may have moved to another space while this sub-ticket was made; under the
+    workspace's parent lock (which every space move holds) the new sub-ticket takes the parent's space now."""
+    from orch import spaces
+
+    with _locked(root, "parents", wait=15.0):
+        try:
+            want = load(root, ticket["parent"]).get("space")
+        except (Refused, OSError, ValueError):
+            return ticket
+        if want == ticket.get("space"):
+            return ticket
+        spaces.set_space_of(
+            root,
+            ticket["id"],
+            want,
+            by,
+            f"Follows its parent to the space {spaces.join_words(root, want)}"
+            if want
+            else "Follows its parent out of its space",
+        )
+        return load(root, ticket["id"])
 
 
 def checks_done(ticket: dict) -> tuple[int, int]:
@@ -2961,6 +3001,11 @@ def _set_parent(root: Path, tid: str, parent: str | None, by: str, if_revision: 
     old_id = me.get("parent")
     if (new["id"] if new else None) == (old_id or None):
         return me  # nothing changes: no write, no history line
+    join = None
+    if new is not None:  # ORCH-4222: a sub-ticket is always in its parent's space
+        from orch import spaces
+
+        join = spaces.check_new_parent(me, new)
     try:
         old = load(root, old_id) if old_id else None
     except (Refused, OSError, ValueError):
@@ -2975,6 +3020,13 @@ def _set_parent(root: Path, tid: str, parent: str | None, by: str, if_revision: 
             add_history(ticket, by, "Put under " + _parent_words(new))
 
     t = apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
+    if join:  # it joins the parent's space, with its own sub-tickets
+        from orch import spaces
+
+        sp_words = spaces.join_words(root, join)
+        for kid in spaces.family_ids(root, tid):
+            spaces.set_space_of(root, kid, join, by, f"Added to the space {sp_words} with its parent")
+        t = load(root, tid)
     me_words = _parent_words(t)
     for other, words in ((old, f"{me_words} moved out"), (new, f"{me_words} added")):
         if other is None:

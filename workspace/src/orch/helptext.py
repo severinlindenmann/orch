@@ -318,6 +318,31 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "inbox restore": ("orch inbox restore m_ab12",),
     "inbox back": ("orch inbox back m_ab12",),
     "inbox sort": ("orch inbox sort workspace on --sure 80", "orch inbox sort workspace off"),
+    "space": (
+        'orch space new "World Trip 2026" --goal "Route, visas and budget"',
+        'orch space show "World Trip 2026"',
+    ),
+    "space new": ('orch space new "World Trip 2026" --goal "Route, visas and budget" --ends 2027-03-01',),
+    "space list": ("orch space list", "orch space list --all"),
+    "space show": ('orch space show "World Trip 2026"',),
+    "space edit": (
+        'orch space edit "World Trip 2026" --goal "See Japan"',
+        'orch space edit "World Trip 2026" --ends ""',
+    ),
+    "space add": (f'orch space add "World Trip 2026" {K} --stage now',),
+    "space remove": (f'orch space remove "World Trip 2026" {K}', 'orch space remove "World Trip 2026" d3'),
+    "space move": (
+        f'orch space move "World Trip 2026" {K} --stage later',
+        'orch space move "World Trip 2026" d3 --to "Bachelor thesis"',
+    ),
+    "space todo": (
+        'orch space todo "World Trip 2026" "Ask about the visa for Japan" --stage now',
+        'orch space todo "World Trip 2026" --item d3 --file visa.pdf',
+    ),
+    "space done": ('orch space done "World Trip 2026" d3', 'orch space done "World Trip 2026" d3 --undo'),
+    "space notes": ('orch space notes "World Trip 2026" "Budget: 12000 CHF" --add',),
+    "space finish": ('orch space finish "World Trip 2026"',),
+    "space reopen": ('orch space reopen "World Trip 2026"',),
 }
 
 # The next step for commands whose printed `Next:` line reads a ticket or the run's result.

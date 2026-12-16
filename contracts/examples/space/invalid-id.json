@@ -1,0 +1,51 @@
+{
+  "schema": "orch.space/1",
+  "id": "t_k3f9qa",
+  "name": "World Trip 2026",
+  "icon": "🌏",
+  "goal": "Plan the route, visas and budget for 5 months from March",
+  "ends": "2027-03-01",
+  "notes": "Budget about 12000 CHF.\nNo night flights.",
+  "created_at": "2026-12-16T09:00:00Z",
+  "updated_at": "2026-12-16T09:30:00Z",
+  "created_by": "human:severin",
+  "revision": 4,
+  "todo_last": 2,
+  "todos": [
+    {
+      "id": "d1",
+      "text": "Ask about the visa for Japan",
+      "stage": "now",
+      "done": false,
+      "created_at": "2026-12-16T09:10:00Z",
+      "files": [
+        "visa-rules.pdf"
+      ]
+    },
+    {
+      "id": "d2",
+      "text": "Iceland on the way back?",
+      "stage": "idea",
+      "done": true,
+      "done_at": "2026-12-16T09:20:00Z",
+      "files": []
+    }
+  ],
+  "stage": {
+    "t_ab12cd": "now",
+    "t_ef34gh": "later"
+  },
+  "order": [
+    "t_ab12cd",
+    "d1",
+    "t_ef34gh",
+    "d2"
+  ],
+  "log": [
+    {
+      "at": "2026-12-16T09:00:00Z",
+      "by": "human:severin",
+      "text": "Made the space"
+    }
+  ]
+}

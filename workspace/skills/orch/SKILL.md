@@ -138,6 +138,20 @@ the computer the other helpers work on. Push your branch and let the project's C
 app, then read its result; for how a screen looks, read the code and the screenshots that exist. orch refuses such
 a command and names the workflow. Only the person changes the setting.
 
+**Spaces** (one place per bigger topic: tickets and loose to-dos in stages Now, Next, Later, Ideas)
+
+    orch space list                       # the open spaces (--all: finished too)
+    orch space show "<space>"             # its tickets and to-dos by stage
+    orch ticket new "<title>" --space "<space>"   # a ticket in a space; a sub-ticket is always in its parent's
+    orch space add "<space>" <ticket> --stage now  # an existing ticket, with its sub-tickets
+    orch space todo "<space>" "<text>" --stage next [--file <file>]   # a loose to-do; done: orch space done "<space>" d1
+
+    orch space move "<space>" <ticket|d1> --stage later   # or --before <item>, or --to "<other space>"
+    orch space remove "<space>" <ticket|d1>   # a ticket leaves the space (stays a ticket); a to-do is deleted
+    orch space notes "<space>" "<text>" --add   # also: orch space edit, orch space finish, orch space reopen
+
+A space is the person's: make one (`orch space new`) only when they ask. Work on its tickets as on any ticket.
+
 **The Inbox** (files and words that wait until someone puts them on a ticket)
 
     orch inbox list [--put|--bin|--all]   # what waits, grouped by drop, with the proposed ticket
