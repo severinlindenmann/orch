@@ -100,6 +100,11 @@ def add_parsers(sub, common) -> None:
             continue
         if name == "tend":  # every live run; no ticket
             x.add_argument("--dry-run", action="store_true", help="only say what it would do")
+            x.add_argument(
+                "--wakes",
+                action="store_true",
+                help="only start tickets whose wait on another ticket or a pull request is over",
+            )
             continue
         x.add_argument(
             "ticket",
@@ -673,6 +678,10 @@ def dispatch(args, root: Path) -> bool:
     if sub == "tend":  # the helper watcher's pass (ORCH-78): end, remind, start fresh, start the line
         # the watcher first, so a session at the idle limit gets its history line (or its fresh start)
         # before the plain cleanup closes it silently (ORCH-149)
+        if args.wakes:  # ORCH-4298: the background pass in every workspace (once a minute)
+            res = tend.wakes(root, dry_run=args.dry_run)
+            _out(args, res, tend.text(res, args.dry_run))
+            return True
         res = tend.run(root, dry_run=args.dry_run)
         if not args.dry_run:
             with contextlib.suppress(Exception):
