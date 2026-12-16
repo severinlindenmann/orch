@@ -459,12 +459,14 @@ def orch_tickets(tmp_path, monkeypatch, ws):
         "#!" + PY + "\n"
         "import json, sys, pathlib\n"
         "a = sys.argv[1:]\n"
+        "if '--texts-stdin' in a:  # ORCH-3417: the title comes on stdin; logged after the argv\n"
+        "    a = a + [sys.stdin.read()]\n"
         f"pathlib.Path({str(log)!r}).open('a').write(json.dumps(a) + '\\n')\n"
         f"root = pathlib.Path({str(ws)!r})\n"
         "if a[:2] == ['ticket', 'new']:\n"
         "    n = len(list((root / '.orch' / 'tickets').glob('t_fix*.json')))\n"
         "    tid = 't_fix%03d' % n\n"
-        "    (root / '.orch' / 'tickets' / (tid + '.json')).write_text(json.dumps({'id': tid, 'status': 'todo', 'title': a[2]}))\n"
+        "    (root / '.orch' / 'tickets' / (tid + '.json')).write_text(json.dumps({'id': tid, 'status': 'todo', 'title': json.loads(a[-1])['title'] if '--texts-stdin' in a else a[2]}))\n"
         "    print(json.dumps({'id': tid}))\n"
         "else:\n"
         "    print('{}')\n",
@@ -491,8 +493,10 @@ def test_a_fix_ticket_after_two_failed_checks_and_only_one(cli, ws, orch_tickets
     w = jrun(cli, "ways", "check", "outlook")[1]["ways"][0]
     assert w["status"] == "stopped" and w["fix_ticket"] == "t_fix000"
     made = [json.loads(x) for x in orch_tickets.read_text().splitlines()]
-    assert made[0][:3] == ["ticket", "new", "Fix the Outlook way in"]
-    note = made[0][made[0].index("--note") + 1]
+    assert made[0][:3] == ["ticket", "new", "--texts-stdin"]  # ORCH-3417: title and note on stdin
+    sent = json.loads(made[0][-1])
+    assert sent["title"] == "Fix the Outlook way in"
+    note = sent["note"]
     assert "Outlook logged you out." in note and "orch personal ways check outlook" in note
     jrun(cli, "ways", "check", "outlook")
     jrun(cli, "ways", "check", "outlook")
