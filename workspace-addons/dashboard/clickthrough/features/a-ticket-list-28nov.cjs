@@ -2,7 +2,7 @@
 // - O-13 (ORCH-2438): every status group opens and closes three times in a row, the rows come back each time, also
 //   right after a reload and while a search is on.
 // - O-15 C: no button on a row or on a group line; each row ends in one state mark, all marks in one column.
-// - O-14 D (ORCH-2439): Top tickets only (off at first) hides sub-tickets; the epic opens its ticket; with it off a
+// - O-14 D (ORCH-2439): Top tickets only (off at first; since ORCH-4223 the Sub-tickets tick of the Show menu) hides sub-tickets; the epic opens its ticket; with it off a
 //   sub-ticket says what it is part of.
 // - O-16 C: a Board card is two lines with its state icon top right (with a word for screen readers) and the name of
 //   what it is part of; the card opens the ticket.
@@ -98,16 +98,19 @@ module.exports = {
     await page.waitForFunction(() => /^#ticket\//.test(location.hash), null, { timeout: 10000 });
     await page.getByText('Jazz or pop for the party?').first().waitFor({ timeout: 15000 });
 
-    // O-14 D: Top tickets only
+    // O-14 D: Top tickets only, since ORCH-4223 the Sub-tickets tick of the Show menu (ticked = shown)
     await open('#tickets?layout=list');
-    const top = page.locator('[data-key="ticket-top"]');
+    const showMenu = async () => { const m = page.locator('[data-key="show-menu"]'); await m.waitFor(); if (!await m.evaluate(d => d.open)) await page.locator('[data-key="show-menu-btn"]').click(); };
+    const top = page.locator('[data-key="show-opt-subs"]');
+    await showMenu();
     await top.waitFor();
-    must(!/top=1/.test(page.url()) && await top.getAttribute('aria-checked') !== 'true', 'Top tickets only is on before anybody chose it');
+    must(!/top=1/.test(page.url()) && await top.isChecked(), 'Top tickets only is on before anybody chose it');
     await shown(kids[0]);
     must(await row(kids[0]).count() === 1, 'a sub-ticket is missing from the normal list');
     must(/summer party/.test(await row(kids[0]).innerText()), 'a sub-ticket in another status group does not name what it is part of: ' + await row(kids[0]).innerText());
     await top.click();
     await page.waitForFunction(() => /top=1/.test(location.hash), null, { timeout: 10000 });
+    await page.keyboard.press('Escape');
     await row(kids[0]).waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
     must(await row(kids[0]).count() === 0 && await row(kids[1]).count() === 0, 'Top tickets only still lists sub-tickets');
     await shown(epic, 10000).catch(() => {});
@@ -121,17 +124,17 @@ module.exports = {
     await row(epic).locator('a').first().click();
     await page.waitForFunction(() => /^#ticket\//.test(location.hash), null, { timeout: 10000 });
     await page.getByText('Walk list: book the garden').first().waitFor({ timeout: 15000 });  // the epic's own page lists its sub-tickets
-    // improved 28 Nov: a switch at the end of the view row with the number it hides, kept for the person; Space turns it off
+    // improved 28 Nov, ORCH-4223: the Show menu's button says how many it hides; kept for the person; Space ticks it
     await open('#tickets?layout=list');
     await shown(epic);
     must(await row(kids[0]).count() === 0, 'Top tickets only was not kept for the person (an address without top=)');
-    must(await page.locator('[data-key="view-chips"] [data-key="ticket-top-field"]').count() === 1, 'Top tickets only is not in the view row');
-    must(/^\d+ hidden$/.test((await page.locator('[data-key="ticket-top-count"]').innerText()).trim()), 'the switch does not say how many it hides');
-    await page.locator('[data-key="ticket-top"]').focus();
+    must(/^\d+ hidden$/.test((await page.locator('[data-key="show-menu-label"]').innerText()).trim()), 'the Show menu button does not say how many it hides');
+    await showMenu();
+    must(/^\(\d+\)$/.test((await page.locator('[data-key="show-count-subs"]').innerText()).trim()), 'the Sub-tickets line does not say how many');
+    await page.locator('[data-key="show-opt-subs"]').focus();
     await page.keyboard.press('Space');
     await shown(kids[0], 10000);
-    must(await page.locator('[data-key="ticket-top"]').getAttribute('aria-checked') === 'false', 'Space did not turn Top tickets only off');
-    must(/^hides \d+$/.test((await page.locator('[data-key="ticket-top-count"]').innerText()).trim()), 'off, the switch does not say what it would hide');
+    must(await page.locator('[data-key="show-opt-subs"]').isChecked(), 'Space did not tick Sub-tickets again');
 
     // O-16 C: the Board, still Top tickets only, then all
     await open('#tickets?layout=board&top=1');

@@ -787,6 +787,13 @@ HINTS = {
     "space show": _space_show,
     "space finish": "orch space list  (orch space reopen <space> opens it again)",
     "space reopen": _space_show_again,
+    "space send": lambda d, a: (
+        f"follow it on its ticket: orch ticket show {d['key']}"
+        if isinstance(d, dict) and d.get("key")
+        else "orch space show <space>"
+    ),
+    "space hold": "work on each ticket with orch check; call orch space hold <space> again within 30 minutes",
+    "space release": "orch space show <space>",
     "space *": _space_show_again,
 }
 

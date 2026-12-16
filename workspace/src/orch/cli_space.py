@@ -63,6 +63,26 @@ def add_parsers(sub, common) -> None:
     q.add_argument("space", help="its name or id")
     q = ps.add_parser("reopen", parents=[common], help="open a finished space again")
     q.add_argument("space", help="its name or id")
+    q = ps.add_parser("send", parents=[common], help="send a helper off on a ticket or to-do of a space")
+    q.add_argument("space", help="its name or id")
+    q.add_argument("item", help="a ticket, or a to-do (d1, d2, ...): it becomes a ticket first")
+    q.add_argument("--model", help="the model for this helper (haiku, sonnet, opus or fable)")
+    q.add_argument("--agent", help="the helper tool for this start, if not the workspace's")
+    q = ps.add_parser(
+        "hold",
+        parents=[common],
+        help="the lead helper takes tickets of its space and keeps the ones it holds",
+    )
+    q.add_argument("space", help="its name or id")
+    q.add_argument(
+        "tickets", nargs="*", metavar="ticket", help="tickets to take (none: only keep the held ones)"
+    )
+    q.add_argument("--agent", help="the lead's helper tool, if not the workspace's")
+    q = ps.add_parser("release", parents=[common], help="the lead helper lets tickets of its space go")
+    q.add_argument("space", help="its name or id")
+    q.add_argument(
+        "tickets", nargs="*", metavar="ticket", help="tickets to let go (none: every ticket it holds)"
+    )
 
 
 def _out(args, data, text: str) -> None:
@@ -224,4 +244,50 @@ def dispatch(args, root: Path) -> bool:
         sp = spaces.reopen(root, args.space, by)
         _out(args, {"ok": True, "space": sp}, f"Opened {sp['name']} again")
         return True
+    if cmd in ("send", "hold", "release"):
+        return _work(args, root, cmd, by)
     raise Refused(f"Unknown: orch space {cmd}")
+
+
+def _work(args, root: Path, cmd: str, by: str) -> bool:
+    from orch import spaces_work
+
+    if cmd == "send":
+        r = spaces_work.send(root, args.space, args.item, by, model=args.model, agent=args.agent)
+        made = f"Made the to-do {args.item} into {r['key']}. " if r["made"] else ""
+        _out(args, {"ok": True, **r}, f"{made}Sent a helper off on {r['key']}. Its work shows on the ticket.")
+        return True
+    if cmd == "hold":
+        import os
+
+        from orch import adapters, runs
+
+        agent = args.agent or adapters.detect_env(os.environ)
+        if not agent:
+            try:
+                agent = adapters.chosen(root)
+            except Refused:
+                agent = "generic"
+        r = spaces_work.hold(root, args.space, args.tickets, by, agent, claimant=runs.claimant())
+        lines = []
+        if r["held"]:
+            lines.append("Holds now: " + ", ".join(r["held"]))
+        if r["renewed"]:
+            lines.append("Still holds: " + ", ".join(r["renewed"]))
+        if r["lost"]:
+            lines.append("No longer holds (let go meanwhile): " + ", ".join(r["lost"]))
+        for x in r["refused"]:
+            lines.append(f"Not taken: {x['why']}")
+        if not lines:
+            lines.append("The lead holds no ticket of this space.")
+        if r["refused"] and not r["held"] and args.tickets:
+            raise Refused("\n".join(lines))  # nothing asked for was taken: exit 2, the reasons said
+        _out(args, {"ok": not r["refused"], **r}, "\n".join(lines))
+        return True
+    gone = spaces_work.release(root, args.space, args.tickets, by)
+    _out(
+        args,
+        {"ok": True, "released": gone},
+        ("Let go: " + ", ".join(gone)) if gone else "The lead held none of them.",
+    )
+    return True
