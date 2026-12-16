@@ -77,6 +77,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         "icon TEXT",
         "color TEXT",
         "look_by TEXT",
+        "look_hint_at INTEGER", // ORCH-4229: when its last look change told the others (one hint a minute)
         "sign_key TEXT",
         "sign_key_at INTEGER",
         // ORCH-2798: silent workspaces are unlinked (crate::idle)

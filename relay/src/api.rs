@@ -209,8 +209,10 @@ async fn patch_me(
         let before = crate::look::current(&tx, &me);
         crate::look::apply(&tx, "workspaces", &me, &p, "workspace")?;
         // ORCH-4229: the others show this look on their Relay page (workspaces.json): a real change tells them to
-        // refresh, as an admin change does. The same look sent again (every connect) tells nobody.
-        let peers: Vec<String> = if crate::look::current(&tx, &me) != before {
+        // refresh, as an admin change does, at most once a minute. The same look sent again (every connect) tells nobody.
+        let peers: Vec<String> = if crate::look::current(&tx, &me) != before
+            && crate::look::hint_due(&tx, &me, crate::util::now())?
+        {
             store::related(&tx, &me)
                 .into_iter()
                 .filter(|w| *w != me)

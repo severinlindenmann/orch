@@ -111,6 +111,29 @@ pub fn current(c: &Connection, id: &str) -> (Option<String>, Option<String>) {
     .unwrap_or((None, None))
 }
 
+/// A workspace's own look change tells the others at most once a minute (ORCH-4229): a workspace that flips its
+/// icon back and forth cannot make every peer download the directory again and again. True = hint now (and the
+/// time is kept); a change inside the minute is stored and travels with the next refresh.
+pub const HINT_EVERY: i64 = 60;
+
+pub fn hint_due(c: &Connection, id: &str, now: i64) -> rusqlite::Result<bool> {
+    let last: Option<i64> = c
+        .query_row(
+            "SELECT look_hint_at FROM workspaces WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap_or(None);
+    if last.is_some_and(|t| now - t < HINT_EVERY && now >= t) {
+        return Ok(false);
+    }
+    c.execute(
+        "UPDATE workspaces SET look_hint_at=?2 WHERE id=?1",
+        params![id, now],
+    )?;
+    Ok(true)
+}
+
 /// On create: `look_by = admin` only when an actual icon or colour is given (null = no look).
 pub fn apply_new(c: &Connection, id: &str, p: &Patch) -> rusqlite::Result<()> {
     let set = matches!(p.icon, Some(Some(_))) || matches!(p.color, Some(Some(_)));

@@ -237,6 +237,16 @@ async fn refresh_directory_carries_each_peers_look() {
         .await;
     assert_eq!(s, 200);
     assert_eq!(hint(&t, &a).await, a1);
+    // a real change within the minute is stored but tells nobody yet (no hint flood from flipping looks)
+    let (s, _) = t
+        .call(&b, "PATCH", "/v1/me", Some(json!({"color": "amber"})))
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(hint(&t, &a).await, a1);
+    let (s, _) = t
+        .call(&b, "PATCH", "/v1/me", Some(json!({"color": "teal"})))
+        .await;
+    assert_eq!(s, 200);
     let (_, snap) = t.call(&a, "GET", "/v1/refresh", None).await;
     let peer = &snap["workspaces"]["workspaces"][0];
     assert_eq!(peer["id"], json!(b.id));

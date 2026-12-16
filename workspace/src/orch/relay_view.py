@@ -347,7 +347,7 @@ def _cards(root: Path, got: list[dict], gave: list[dict]) -> dict:
     own: dict = {
         "name": plain(own_name, 60),
         **_look(me.get("icon"), me.get("color")),
-        "tags": config.workspace_tags(root)[:8],
+        "tags": _tags(config.workspace_tags(root)),
     }
     if desc := config.workspace_description(root):
         own["description"] = plain(desc, 200)
