@@ -383,3 +383,21 @@ test('ORCH-2508: a typing request that gets no answer ends after a while and say
   assert.match(r.text, /not sent/);
   assert.match(r.text, /click the screen and type again/);
 });
+
+// ORCH-4294: a screen held back by the limit of open streams says so; a refused stream (503) says it could not open
+test('ORCH-4294: the fifth terminal is held back and says so, the open four keep their streams', () => {
+  const {api, made, streams} = load();
+  for (const id of ['t_a', 't_b', 't_c', 't_d']) api.liveTermApply(body(id).b, {id});
+  assert.equal(streams.length, 4);
+  api.liveTermApply(body('t_e').b, {id: 't_e'});
+  assert.equal(streams.length, 4, 'no fifth stream');
+  assert.deepEqual(JSON.parse(JSON.stringify(made[4].got)), [['show', 'held']]);
+});
+
+test('ORCH-4294: a stream the server refuses (503) shows the error state, not a silent loading box', () => {
+  const {api, made, streams} = load();
+  api.liveTermApply(body('t_a').b, {id: 't_a'});
+  streams[0].readyState = 2;
+  streams[0].onerror();
+  assert.deepEqual(JSON.parse(JSON.stringify(made[0].got)).pop(), ['show', 'error']);
+});
