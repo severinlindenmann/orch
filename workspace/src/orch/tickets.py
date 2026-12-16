@@ -1127,7 +1127,7 @@ def is_manager(root: Path, tid: str) -> bool:
 def is_session(root: Path, tid: str) -> bool:
     """True for the hidden ticket of a session without a ticket (empty helper, plain terminal; ORCH-364)."""
     try:
-        return json.loads(read_text(ticket_path(root, tid))).get("session") in SESSION_KINDS
+        return json.loads(read_text(ticket_path(root, tid))).get("session") in HIDDEN_SESSIONS
     except (OSError, ValueError, Refused, AttributeError):
         return False
 
@@ -1192,6 +1192,10 @@ SESSION_NOTES = {
     "terminal": "A plain terminal in this workspace, no helper.",
 }
 SESSION_MAX = 9  # sessions of one kind per workspace (ORCH-3976)
+# The lead helper of a space (ORCH-4225, orch.spacelead): one hidden ticket per space, flag session: "space"
+# and the space's id in `space`. Not a numbered session and not in the New menu; hidden like the others.
+SPACE_LEAD = "space"
+HIDDEN_SESSIONS = (*SESSION_KINDS, SPACE_LEAD)
 
 
 def session_number(ticket: dict) -> int:
@@ -1457,6 +1461,7 @@ def add_history(
     mid: str | None = None,
     by_name: str | None = None,
     summary: str | None = None,
+    report: dict | None = None,
 ) -> None:
     """THE one point where core appends a history line (contracts/history.md). chat=True marks a real Chat or
     group message (`chat_message: true`): the only lines the Chat shows. A chat line also gets a stable `id`
@@ -1478,6 +1483,8 @@ def add_history(
             )
     elif mid is not None or by_name is not None or summary is not None:
         raise Refused("Only a chat line carries an id, a typed name and a short line.")
+    if report is not None:  # a report line in a space lead's chat (ORCH-4225, orch.spacelead)
+        entry["report"] = dict(report)
     addon = _env_addon(by)
     if addon:
         entry["addon"] = addon
@@ -1922,7 +1929,7 @@ def hidden_kind(ticket: dict) -> str | None:
         return "general"
     if ticket.get("manager") is True:
         return "manager"
-    if ticket.get("session") in SESSION_KINDS:
+    if ticket.get("session") in HIDDEN_SESSIONS:
         return str(ticket["session"])
     return None
 
@@ -1938,7 +1945,7 @@ def _hidden_refusal(ticket: dict) -> str:
         MANAGER_REFUSAL
         if kind == "manager"
         else SESSION_REFUSAL
-        if kind in SESSION_KINDS
+        if kind in HIDDEN_SESSIONS
         else GENERAL_REFUSAL
     )
 
@@ -2577,9 +2584,15 @@ def set_status(
             add_history(ticket, actor, f"Status {old} -> {target}")
         if target == "done" and old != "done":
             _note_agent_finish(ticket, actor)
+        if target in ("review", "done") and old not in ("review", "done"):
+            moved["finished"] = True
         note_results(root, ticket, _result_by(by))
 
-    return apply_op(root, tid, op, by=by)[0]  # apply_op takes the copy away of a done/closed ticket
+    moved: dict = {}
+    t = apply_op(root, tid, op, by=by)[0]  # apply_op takes the copy away of a done/closed ticket
+    if moved:
+        space_report(root, t, "finished")
+    return t
 
 
 # ------------------------------------------------------- plain fields (owner, due, note, done_when, summary)
@@ -5442,7 +5455,20 @@ def ask(
         return q
 
     t, q = apply_op(root, tid, op, by=by)
+    if not same:
+        space_report(root, t, "asked", q.get("id") if isinstance(q, dict) else None)
     return t, (same[0] if same else q)
+
+
+def space_report(root: Path, ticket, event: str, qid: str | None = None) -> None:
+    """A ticket of a space asked or finished: one report line in the space lead's chat (ORCH-4225). Best
+    effort and after the ticket's own write: a report never fails the change it reports."""
+    if not isinstance(ticket, dict) or not ticket.get("space") or is_hidden(ticket):
+        return
+    with contextlib.suppress(Exception):
+        from orch import spacelead
+
+        spacelead.report(root, ticket, event, qid=qid)
 
 
 GROUP_MAX = 80
