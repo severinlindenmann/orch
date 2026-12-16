@@ -1294,6 +1294,17 @@ async fn apps_private_cookie_writes_only_from_the_public_address() {
         .await;
         assert_eq!(r.status == 403, !ok, "{hdr}: {val}");
     }
+    // a cookie of the same name tossed in before the real one (a longer path sorts first) does not lock out
+    let tossed = format!("orch_app_priv=junk; {c}");
+    let g = call(
+        &t.public,
+        "GET",
+        "/a/priv/x",
+        &[("cookie", &tossed)],
+        vec![],
+    )
+    .await;
+    assert_eq!(g.status, 302);
     // reading is unchanged: a GET with the cookie still moves to the app's secret address
     let g = call(&t.public, "GET", "/a/priv/x", &frame, vec![]).await;
     assert_eq!(g.status, 302);
@@ -1696,9 +1707,9 @@ async fn apps_restart_and_stop_need_the_apps_right() {
     assert_eq!(row.status, "running");
 }
 
-/// ORCH-4214: the frame never runs on the private-network address, so writes there keep their cookies.
+/// ORCH-4214: on the private-network address the same holds against that address's own origin.
 #[tokio::test]
-async fn apps_cookie_writes_on_the_private_address_are_unchanged() {
+async fn apps_cookie_writes_on_the_private_address_need_its_own_origin() {
     let t = setup_with(|c| {
         c.private_listen = Some("127.0.0.1:0".into());
         c.private_url = Some("http://publish.internal".into());
@@ -1726,12 +1737,18 @@ async fn apps_cookie_writes_on_the_private_address_are_unchanged() {
     .await;
     assert_eq!(g.status, 302);
     let url = format!("{}x", g.headers["location"].to_str().unwrap());
-    let hdrs = [
-        ("host", "publish.internal"),
-        ("cookie", "session=1"),
-        ("origin", "http://10.0.0.5:8410"),
-        ("sec-fetch-site", "cross-site"),
-    ];
-    let r = call(&t.private, "POST", &url, &hdrs, vec![]).await;
-    assert_eq!(r.text(), "cookie=session=1");
+    for (origin, site, want) in [
+        ("http://publish.internal", "same-origin", "cookie=session=1"),
+        ("https://publish-view.test", "same-site", "cookie="),
+        ("https://publish.test", "cross-site", "cookie="),
+    ] {
+        let hdrs = [
+            ("host", "publish.internal"),
+            ("cookie", "session=1"),
+            ("origin", origin),
+            ("sec-fetch-site", site),
+        ];
+        let r = call(&t.private, "POST", &url, &hdrs, vec![]).await;
+        assert_eq!(r.text(), want, "{origin}");
+    }
 }

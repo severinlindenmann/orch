@@ -263,13 +263,15 @@ A sub-domain of the public address's domain (as above) is the simple choice (own
 less separate than a domain of its own: the frame shares the browser process with the file page, requests from it to
 that domain carry the domain's same-site cookies, and a page in it can set cookies for the whole domain. It still
 cannot read the file page, its key, its cookies or its storage (another origin). Writes from the frame
-reach apps signed out (ORCH-4214): once a frame address is set, a POST, PUT, PATCH or DELETE to `/a/<name>/` on the
-public address loses its cookies unless it comes from the public address itself (or from a client that sends no
+reach apps signed out (ORCH-4214): once a frame address is set, a POST, PUT, PATCH or DELETE to `/a/<name>/` loses its
+cookies unless it comes from the address it was sent to (public or private-network) (or from a client that sends no
 browser headers), so a private app answers 401 and a public app sees no cookie. This also covers a page that hides
-its origin. An app on `/a/<name>/` whose own sandboxed page sends a cookie with its writes loses that cookie too:
+its origin. An app on `/a/<name>/` whose own sandboxed page sends a cookie with its writes (only a SameSite=None one reaches it
+from there) loses that cookie too:
 let its script send a key instead, or give the app a host name of its own. Independent of the frame, a write with a
 private app's cookie gets 403 unless it comes from the address it was opened on. Cookies a page sets for the whole
-domain still reach every service on it, so the server warns at start when the frame shares its domain. For the strongest separation use a
+domain still reach every service on it, and other services on the domain that count on SameSite cookies against
+forged writes must check Origin themselves; the server warns at start when the frame shares its domain. For the strongest separation use a
 domain kept only for the frame (`https://view.example.net`). Caddy gets one block
 for it (see `deploy/publish.caddy`), and the DNS name points at the server. Unset: the frame stays on the public
 address as before. The private-network listener never uses it.
