@@ -146,3 +146,53 @@ def test_one_ticket_is_a_finished_ticket_opened_by_its_key(tmp_path):
     pages = (PERF / "measure_dash.cjs").read_text(encoding="utf-8")
     assert "['One ticket', '#ticket/' + ticketId]" in pages and "['Factory', '#addon/factory']" in pages
     assert "factory" in pt.PAGE_ADDONS
+
+
+def _reads(*runs):
+    """take(n) for sampled(): read n is runs[n - 1], each {page: ms}; every call is recorded."""
+    taken = []
+
+    def take(n):
+        taken.append(n)
+        return {"rows": [_row(k, v) for k, v in runs[n - 1].items()]}
+
+    return take, taken
+
+
+def test_one_high_read_no_longer_fails_the_owners_limit():
+    # ORCH-4168: nightly run 49188760322 failed on Tickets list (warm) 1.07 s and One ticket (warm) 1.08 s
+    # and passed on its rerun (0.97 s, 0.99 s); develop's other reads of these pages are 0.33-0.95 s.
+    pt, lim = _page_times(), _limits()
+    take, taken = _reads(
+        {"Tickets list (warm)": 1071, "One ticket (warm)": 1079},
+        {"Tickets list (warm)": 726, "One ticket (warm)": 494},
+        {"Tickets list (warm)": 974, "One ticket (warm)": 986},
+    )
+    dash = pt.sampled(take, lambda d: pt.check(lim, d)[1])
+    assert taken == [1, 2, 3] and pt.check(lim, dash)[1] == []
+    assert {r["page"]: r["ms"] for r in dash["rows"]} == {
+        "Tickets list (warm)": 974,
+        "One ticket (warm)": 986,
+    }
+
+
+def test_a_miss_reads_twice_more_and_the_middle_of_five_counts():
+    # ORCH-4168: queue group run 49368131663 failed on two high reads of Factory (warm), 1.27 s and 1.69 s,
+    # against develop's 0.56 s; develop's reads of that page have a median of 0.53 s.
+    pt = _page_times()
+    develop = {"dash": {"rows": [_row("Factory (warm)", 560)]}}
+    take, taken = _reads(*({"Factory (warm)": ms} for ms in (1273, 1692, 520, 516, 530)))
+    dash = pt.sampled(take, lambda d: pt._against(d, develop))
+    assert taken == [1, 2, 3, 4, 5] and dash["rows"][0]["ms"] == 530 and pt._against(dash, develop) == []
+    # a page that is slow in most reads still fails
+    take, _ = _reads(*({"Factory (warm)": ms} for ms in (1273, 1692, 520, 1400, 516)))
+    bad = pt._against(pt.sampled(take, lambda d: pt._against(d, develop)), develop)
+    assert len(bad) == 1 and bad[0].startswith("Factory (warm): 1.27 s")
+
+
+def test_a_failed_read_in_any_sample_stays_failed():
+    pt, lim = _page_times(), _limits()
+    runs = [{"rows": [_row("Files", 300)]} for _ in range(5)]
+    runs[1]["rows"][0]["failed"] = [["/addon/files/api/tickets", 502]]
+    dash = pt.sampled(lambda n: runs[n - 1], lambda d: pt.check(lim, d)[1])
+    assert pt.check(lim, dash)[1] == ["Files: /addon/files/api/tickets answered 502"]
