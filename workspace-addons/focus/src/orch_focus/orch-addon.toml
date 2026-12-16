@@ -12,6 +12,12 @@ agents_block = "skills/orch-focus/AGENTS-block.md"
 needs = true                                # orch focus needs --json
 setup = ["setup"]                           # orch focus setup: is tmux there (a helper's live terminal, ORCH-2482)
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "tickets"
+can = "Watch helpers work live and answer them"
+until = "No live view of helpers"
+
 [dashboard]
 label = "Live"
 subtitle = "Watch your helpers work and step in when one needs you."

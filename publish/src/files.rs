@@ -231,16 +231,30 @@ pub async fn page(St(st): St<State>, Path(id): Path<String>) -> Response {
         Ok(_) => StatusCode::OK,
         Err(e) => e.status,
     };
+    // the preview frame's own address, when the server has one (ORCH-4147): file.js loads HTML pages from there
+    let frame = st.cfg.frame_url.clone().unwrap_or_default();
     let mut r = (
         status,
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        web::FILE_HTML,
+        web::FILE_HTML.replace("__FRAME_URL__", &crate::util::esc(&frame)),
     )
         .into_response();
+    let csp = if frame.is_empty() {
+        CSP.to_string()
+    } else {
+        CSP.replace(
+            "frame-src 'self' blob:",
+            &format!("frame-src 'self' blob: {frame}"),
+        )
+    };
     let h = r.headers_mut();
     h.insert("x-frame-options", HeaderValue::from_static("DENY"));
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    h.insert("content-security-policy", HeaderValue::from_static(CSP));
+    // a frame address the header cannot carry falls back to the plain policy (closed: no frame from elsewhere)
+    h.insert(
+        "content-security-policy",
+        HeaderValue::from_str(&csp).unwrap_or(HeaderValue::from_static(CSP)),
+    );
     h.insert("cache-control", HeaderValue::from_static("no-store"));
     // A tab the preview frame opens (an outside link, window.open) gets no handle on this page, so it can never
     // send this tab to another site (ORCH-4145: the frame may open popups now).
@@ -276,6 +290,10 @@ pub async fn blob(St(st): St<State>, Path(id): Path<String>) -> ApiResult<Respon
                 if let Some(v) = row.expires_at.and_then(|e| HeaderValue::from_str(&e).ok()) {
                     r.headers_mut().insert("x-orch-expires-at", v);
                 }
+                r.headers_mut().insert(
+                    header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                    HeaderValue::from_static("*"),
+                );
             }
             return Ok(r);
         }
@@ -293,6 +311,12 @@ pub async fn blob(St(st): St<State>, Path(id): Path<String>) -> ApiResult<Respon
     if let Some(n) = len {
         r.headers_mut().insert(header::CONTENT_LENGTH, n.into());
     }
+    // ORCH-4143: the relay web app shows a published file in its own page frame (an origin of its own) and fetches
+    // the blob from there. The blob is the ciphertext anyone with the link can download; no credentials are allowed.
+    r.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
     // the page shows "N days left"; absent = permanent
     if let Some(v) = row.expires_at.and_then(|e| HeaderValue::from_str(&e).ok()) {
         r.headers_mut().insert("x-orch-expires-at", v);

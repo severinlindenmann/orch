@@ -11,6 +11,12 @@ agents_block = "skills/orch-files/AGENTS-block.md"
 background = true                          # orch files start|stop|status --json (orch start / orch stop)
 gitignore = [".orch/cache/files/", ".orch/addons/files/"]
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "tickets"
+can = "Find any file by name or by what is written in it"
+until = "No file search"
+
 [dashboard]
 label = "Files"
 icon = "folder"

@@ -21,8 +21,8 @@ module.exports = {
 
     const drawn = async how => {
       const panel = page.locator('#settings-panel-addons');
-      await panel.getByRole('heading', { name: 'Add-ons', exact: true }).waitFor({ timeout: 20000 });
-      must(await page.locator('#settings-tab-addons').getAttribute('aria-selected') === 'true', how + ': the Add-ons tab is not the chosen one');
+      await page.getByRole('heading', { name: 'Add-ons', exact: true }).waitFor({ timeout: 20000 });
+      must(/#settings\/addons$/.test(page.url()), how + ': not the Add-ons page: ' + page.url());
       for (const name of installed) {
         const row = panel.locator(`[data-key="settings-addon-${name}"]`);
         must(await row.count() === 1, `${how}: no row for ${name}`);
@@ -39,12 +39,12 @@ module.exports = {
     };
 
     await open('#settings');
-    await page.locator('#settings-tab-addons').click();
+    await page.locator('[data-key="settings-addon-switches"]').click();
     await settle();
-    await drawn('tab click');
+    await drawn('a click on its link on the Settings home');
     await page.waitForTimeout(2500);  // at least one redraw from the next state
     await drawn('after a redraw');
-    await page.locator('#settings-tab-about').click();
+    await open('#settings/about');
     await page.locator('#settings-panel-about').waitFor();
     await page.goBack();
     await settle();

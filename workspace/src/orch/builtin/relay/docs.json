@@ -203,6 +203,89 @@
    }
   },
   {
+   "id": "relay-web-app",
+   "icon": "link",
+   "title": "Relay: the web app",
+   "one": "Your workspaces in a browser, on any computer or phone, with your relay account: the same chats, questions and tickets as the phone app.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "Admin turns on Web app for a workspace",
+     "detail": "Off by default. Only people with a right on that workspace (on the relay admin page, People) can open it."
+    },
+    {
+     "who": "you",
+     "text": "You sign in at the relay's /app with your relay account",
+     "detail": "The relay's own sign-in page. Tick This is a shared computer on a computer that is not yours."
+    },
+    {
+     "who": "server",
+     "text": "Relay makes this browser one of your devices",
+     "detail": "Signed in for up to 30 days, or 14 days unused; a shared computer for at most 12 hours and it keeps nothing. Every write carries a check made with this browser's own key."
+    },
+    {
+     "who": "server",
+     "text": "You see only workspaces with Web app on where you have a right"
+    },
+    {
+     "who": "helper",
+     "text": "Asks a question"
+    },
+    {
+     "who": "server",
+     "text": "Relay sends a notification to the browser, if you turned them on",
+     "detail": "Encrypted for this browser. The browser shows the words only when the workspace's own key checks out, else just New message from the workspace."
+    },
+    {
+     "who": "you",
+     "text": "You answer or text back",
+     "branch": [
+      {
+       "if": "Always, allowing a command, or Merge",
+       "then": "A fresh authenticator code first"
+      },
+      {
+       "if": "A text with no connection",
+       "then": "Waits and goes out later"
+      },
+      {
+       "if": "Otherwise",
+       "then": "Sent at once"
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "An answer only counts if it fits the question as sent",
+     "end": true
+    }
+   ],
+   "good": [
+    "Install it for notifications and an icon; on iPhone: Share, then Add to Home Screen.",
+    "A text written without a connection goes out within 24 hours, or not at all.",
+    "Sign-out leaves nothing in the browser; the admin can sign out any browser on People."
+   ],
+   "related": [
+    "relay-phone",
+    "relay-w2w"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch relay whoami",
+      "who this workspace is, its phones and browsers"
+     ],
+     [
+      "orch relay send phones \"<text>\" --ticket <id>",
+      "a result to your phone and browsers"
+     ]
+    ],
+    "live": [
+     "relay"
+    ]
+   }
+  },
+  {
    "id": "relay-webhooks",
    "icon": "bolt",
    "title": "Relay: outside services",

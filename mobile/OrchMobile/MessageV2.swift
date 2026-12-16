@@ -567,7 +567,8 @@ struct V2Fold: Codable, Equatable, Sendable {
     }
 
     /// The folded feed tickets, oldest first: applied after the older list, a newer feed update wins (TicketBuilder).
-    var ticketUpdates: [TicketUpdate] { tickets.values.sorted { ($0.at, $0.id) < ($1.at, $1.id) } }
+    var ticketUpdates: [TicketUpdate] { Self.sortedTicketUpdates(tickets) }
+    static func sortedTicketUpdates(_ t: [String: TicketUpdate]) -> [TicketUpdate] { t.values.sorted { ($0.at, $0.id) < ($1.at, $1.id) } }
 
     static func fold(_ items: [V2Message]) -> V2Fold {
         var f = V2Fold()

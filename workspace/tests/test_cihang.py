@@ -49,6 +49,17 @@ def test_a_matrix_job_and_a_longer_name_are_told_apart():
     assert cihang.limit_of("t-long", lim) == 40
 
 
+def test_an_expression_with_numbers_gives_its_largest():
+    # a longer limit on this Mac's runner than on GitHub's machines (ORCH-3901): the hang waits for the longer
+    expr = "${{ inputs.mac_jobs_runs_on == '\"ubuntu-24\"' && 15 || 25 }}"  # a number in a string is no limit
+    text = f"jobs:\n  ct:\n    timeout-minutes: {expr}\n"
+    lim = cihang.job_limits({".github/workflows/x.yml": text}.get, "x.yml")
+    assert cihang.limit_of("ct (1/2)", lim) == 25
+    text = "jobs:\n  ct:\n    timeout-minutes: ${{ inputs.os == 'ubuntu-90' && 12 || 20 }}\n"
+    lim = cihang.job_limits({".github/workflows/x.yml": text}.get, "x.yml")
+    assert cihang.limit_of("ct", lim) == 20
+
+
 def test_an_unreadable_workflow_file_gives_the_default():
     assert cihang.job_limits(lambda p: None, "ci.yml") == []
     assert cihang.hung_jobs(REC["jobs"], [], at("11:10")) == []  # 110 min, under 360 + 15

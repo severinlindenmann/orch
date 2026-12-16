@@ -379,3 +379,33 @@ def test_one_run_when_both_ready_and_waiting_rules_could_apply(ws):
     s = Scheduler(ws)
     assert sorted(s.tick(T(8))) == ["t_ph000010", "t_ph000011"]  # a time wait is not an answer: left alone
     assert s.tick(T(8, 1)) == [] and sorted(runs_started(ws)) == ["t_ph000010", "t_ph000011"]
+
+
+def test_stop_ends_the_long_poll_and_starts_no_other(ws, monkeypatch):
+    """ORCH-3599 (validation r4-r6): after orch stop, `orch relay inbox --wait 30` was left running without its
+    loop. The stop signal ends the poll in flight; the listener starts no new one and writes no "not reached"."""
+    import os
+    import sys
+    import time
+
+    from orch_automation import orchcli
+
+    if os.name == "nt":
+        return  # Windows keeps run_within, which ends the real Python behind the launcher
+    monkeypatch.setattr(orchcli, "STOPPING", threading.Event())
+    monkeypatch.setattr(orchcli, "relay_ready", lambda root: True)
+    monkeypatch.setattr(orchcli, "_orch_cmd", lambda: [sys.executable, "-c", "import time; time.sleep(60)"])
+    stop = threading.Event()
+    t = threading.Thread(target=Listener(ws, threading.Event()).run, args=(stop,), daemon=True)
+    t.start()
+    deadline = time.monotonic() + 10
+    while not orchcli._WAITS and time.monotonic() < deadline:
+        time.sleep(0.02)
+    (p,) = list(orchcli._WAITS)
+    began = time.monotonic()
+    orchcli.end_waits()
+    t.join(10)
+    assert not t.is_alive() and time.monotonic() - began < 5
+    assert p.poll() is not None and not orchcli._WAITS
+    assert "not be reached" not in str(listen.read(ws).get("note"))
+    assert orchcli.relay_since(ws, 0) is None  # nothing new starts once it is stopping

@@ -16,6 +16,12 @@ background = true                          # orch services start|stop|status (no
 needs = true                               # orch services needs --json: a failing service work depends on
 leave = true                               # orch services leave --json: orch uninstall removes every service entry first
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "computer"
+can = "Keep background services running"
+until = "No background services kept running"
+
 [dashboard]
 label = "Services"
 icon = "box"

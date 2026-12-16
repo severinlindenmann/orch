@@ -707,6 +707,10 @@ test('ORCH-2316 (R2 A, draft r2-a): the subtitle says how many need you and how 
   const look = {...CARD, id:'core:review:t_abcdef', key:'review', card:{kind:'check', title:'Done'}, card_kind:{family:'look', kind:'document', name:'Document', lane:'look'}};
   assert.equal(ctx({review:{cards:[ask, look]}}).reviewSubtitle(), '2 things need you. 1 holds up work now.');
   assert.equal(ctx({review:{cards:[ask, {...ask, id:'core:q:t_abcdef:q4'}, look]}}).reviewSubtitle(), '3 things need you. 2 hold up work now.');
+  // E2E r12 #21: a new request from another workspace starts no work until the person says Work on it
+  const req = {...ask, id:'core:q:t_abcdef:q5', new_request:true};
+  assert.equal(ctx({review:{cards:[ask, req, req, look]}}).reviewSubtitle(), '4 things need you. 1 holds up work now.');
+  assert.equal(ctx({review:{cards:[req, look]}}).reviewSubtitle(), '2 things need you.');
   assert.equal(ctx({review:{cards:[look]}}).reviewSubtitle(), '1 thing needs you.');
 });
 // ORCH-2339: the heading says cards + listed rows, the Waiting tab the cards, the badge needsToday().count. Whatever the

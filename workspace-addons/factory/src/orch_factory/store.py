@@ -61,11 +61,25 @@ def field_list(definition):
     return f"Fields. required: {', '.join(need)}. optional: {', '.join(more) or 'none'}."
 
 
-def validate(value, definition):
-    schema = json.loads(Path(__file__).with_name("proposal.schema.json").read_bytes())
+_JOURNALS_OK: set = set()  # digests of journal contents whose every line passed validate
+_VALIDATORS: dict = {}  # definition -> (schema file bytes, validator): built once, not per value (E2E r12 #25)
+
+
+def _validator(definition):
+    raw = Path(__file__).with_name("proposal.schema.json").read_bytes()
+    kept = _VALIDATORS.get(definition)
+    if kept is not None and kept[0] == raw:
+        return kept[1]
+    schema = json.loads(raw)
     schema["$ref"] = "#/$defs/" + definition
     schema.pop("oneOf")
-    errors = list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(value))
+    made = Draft202012Validator(schema, format_checker=FormatChecker())
+    _VALIDATORS[definition] = (raw, made)
+    return made
+
+
+def validate(value, definition):
+    errors = list(_validator(definition).iter_errors(value))
     if errors:  # every problem at once (ORCH-267: one refusal per long line cost three rounds)
         lines = [_where(e) + _what(e) for e in sorted(errors, key=lambda e: list(map(str, e.path)))]
         head = "The Factory data does not match " + definition + ": "
@@ -328,8 +342,17 @@ class Store:
             raise Refused("The Factory journal has an incomplete line.", "invalid")
         try:
             rows = [json.loads(line) for line in data.splitlines()]
-            for row in rows:
-                validate(row, "journal_line")
+            # E2E r12 #25: the same journal is read several times per page answer; its lines are checked once per
+            # content (the rows themselves are parsed fresh every time, so no caller shares them)
+            mark = hashlib.sha256(
+                Path(__file__).with_name("proposal.schema.json").read_bytes() + b"\0" + data
+            ).digest()
+            if mark not in _JOURNALS_OK:
+                for row in rows:
+                    validate(row, "journal_line")
+                if len(_JOURNALS_OK) > 64:
+                    _JOURNALS_OK.clear()
+                _JOURNALS_OK.add(mark)
             return rows
         except (ValueError, UnicodeError):
             raise Refused("The Factory journal cannot be read.", "invalid") from None

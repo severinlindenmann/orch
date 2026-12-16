@@ -192,8 +192,17 @@ ASK_HINT = (
 
 # ORCH-3548 (seen on ORCH-3520, 3521): options explained in a file and asked as a plain question. The person
 # sees only the question's text, not the file: a card shows the options beside the answers.
+# ORCH-3599: German too ("in der angehängten Datei", "im Anhang"), and an answer that names a file of its own
+# ("A: entwurf/plakat-optionen.md"), not only a path under artifacts/.
 _IN_A_FILE = re.compile(r"\b(attached|in the|see the) (file|document)\b|\bartifacts/", re.I)
-_OPTIONS_WORD = re.compile(r"\boptions?\b", re.I)
+_IN_A_FILE_DE = re.compile(
+    r"\b(angehängten|beigefügten|beiliegenden|in der|im|siehe( die| das)?) (Datei|Dokument)\b|\bim Anhang\b",
+    re.I,
+)
+_FILE_NAMED = re.compile(
+    r"(?<![\w@/.:])[\w.-]+(/[\w.-]+)*\.(md|txt|pdf|html?|png|jpe?g|webp|gif|docx|pptx|xlsx)\b", re.I
+)
+_OPTIONS_WORD = re.compile(r"\b(options?|optionen|varianten?|vorschläge?|entwürfe?)\b", re.I)
 FILE_OPTIONS_HINT = (
     "Hint: the options sit in a file, and a plain question shows only its text. Put them on a card the "
     'person sees: orch ask <id> "<question>" --choose "<title>" --option "A=<name>:artifacts/<file>" '
@@ -207,4 +216,13 @@ def options_in_file(text: str, options: list[str]) -> bool:
     (FILE_OPTIONS_HINT). A question about a file itself ("fix the typo in the file?") is not one."""
     if any(_IN_A_FILE.search(o or "") for o in options):
         return True
-    return bool(_IN_A_FILE.search(text or "") and _OPTIONS_WORD.search(text or ""))
+    # German words or an answer naming a file of its own count only where the question or an answer speaks of
+    # options ("Optionen A und B", "entwurf/plakat-optionen.md"): "docs/a.md or docs/b.md?" are the choices
+    if not _OPTIONS_WORD.search(" ".join([text or "", *(o or "" for o in options)])):
+        return False
+    if any(_IN_A_FILE_DE.search(o or "") or _FILE_NAMED.search(o or "") for o in options):
+        return True
+    return bool(
+        (_IN_A_FILE.search(text or "") or _IN_A_FILE_DE.search(text or ""))
+        and _OPTIONS_WORD.search(text or "")
+    )

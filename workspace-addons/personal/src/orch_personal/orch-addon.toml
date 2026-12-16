@@ -11,6 +11,12 @@ gitignore = [".orch/addons/personal/"]
 background = true
 
 # What a helper may ask the person to run with one click (orch ask <ticket> "..." --run "<command>").
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "computer"
+can = "Let helpers use the notes you allow"
+until = "Helpers cannot use your notes"
+
 [[run_card]]
 args = ["add", "{part:notes|meetings|calendar|mail|messages}"]
 changes = "Turns on {part} in Personal"

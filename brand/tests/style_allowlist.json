@@ -103,6 +103,14 @@
   "hex": 0,
   "style": 0
  },
+ "relay/web/app.html": {
+  "hex": 1,
+  "style": 0
+ },
+ "relay/web/frame.js": {
+  "hex": 3,
+  "style": 0
+ },
  "relay/web/look.css": {
   "hex": 0,
   "style": 0
@@ -179,11 +187,23 @@
   "hex": 1,
   "style": 0
  },
+ "workspace-addons/dashboard/mockup/settings/draft-4146/draft.css": {
+  "hex": 0,
+  "style": 0
+ },
  "workspace-addons/dashboard/mockup/settings/settings-about.html": {
   "hex": 11,
   "style": 0
  },
  "workspace-addons/dashboard/mockup/settings/settings-addons.html": {
+  "hex": 11,
+  "style": 0
+ },
+ "workspace-addons/dashboard/mockup/settings/settings-copies.html": {
+  "hex": 11,
+  "style": 0
+ },
+ "workspace-addons/dashboard/mockup/settings/settings-general.html": {
   "hex": 11,
   "style": 0
  },
@@ -199,12 +219,20 @@
   "hex": 11,
   "style": 0
  },
- "workspace-addons/dashboard/mockup/settings/settings-signin.html": {
+ "workspace-addons/dashboard/mockup/settings/settings-problems.html": {
   "hex": 11,
   "style": 0
  },
  "workspace-addons/dashboard/mockup/settings/settings-revision.js": {
   "hex": 1,
+  "style": 0
+ },
+ "workspace-addons/dashboard/mockup/settings/settings-rules.html": {
+  "hex": 11,
+  "style": 0
+ },
+ "workspace-addons/dashboard/mockup/settings/settings-signin.html": {
+  "hex": 11,
   "style": 0
  },
  "workspace-addons/dashboard/mockup/settings/settings.html": {

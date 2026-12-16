@@ -43,7 +43,8 @@ module.exports = {
     await msg.waitFor({ timeout: 20000 });
     must(/All 24 dealer rows have a price and an order number\./.test(await msg.locator('.msg-summary').innerText()), 'the short line is not first');
     const more = msg.locator('.msg-fold-more');
-    must(/Details/.test(await more.innerText()) && /min read/.test(await more.innerText()), 'there is no Details row with its reading time');
+    // E2E r12 #23: the row says what it does ("Show the whole message"), not "Details"
+    must(/Show the whole message/.test(await more.innerText()) && /min read/.test(await more.innerText()), 'there is no Show the whole message row with its reading time');
     const foldHeight = await msg.locator('.msg-fold').evaluate(n => n.getBoundingClientRect().height);
     must(foldHeight <= 245, 'the fold shows more than about 12 lines: ' + foldHeight + ' px');
 

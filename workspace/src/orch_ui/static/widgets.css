@@ -2629,6 +2629,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 /* Device page (ORCH-1197): the page the relay serves to a browser signed in like a phone. Body class .device-app;
    sign-in screen (.b-signin) before sign-in, two panes (.b-list | .b-thread) after; on a phone one pane at a time (data-pane). */
 .device-app [hidden]{display:none!important}
+.device-app .toasts{top:max(16px,env(safe-area-inset-top));bottom:auto;left:50%;right:auto;transform:translateX(-50%);width:min(400px,calc(100vw - 32px))}
 .device-app .x-me{color:var(--info);background:var(--info-soft)}
 .device-app .msgs .msg{display:grid;gap:var(--s2);justify-self:start;max-width:min(60ch,88%)}
 .device-app .msgs .msg.me{justify-self:end}
@@ -2717,6 +2718,166 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-read{display:flex;align-items:center;justify-content:flex-end;gap:var(--s1)}
 .device-app .x-chosen{display:flex;align-items:center;gap:var(--s2);font-weight:500}
 @media(max-width:720px){.device-app .x-decide>.btn{flex:1}}
+/* Web app screens (ORCH-4141, owner picked draft A "Messenger" on 14 Dec): the list at the left has a heading with
+   New topic (.x-list-h), the Chats / Tickets / Needs you switch (.x-filter, computers only), the install row
+   (.x-install), chat rows with three lines (.x-chat .x-line) and ticket groups (.short-group). The open pane holds a
+   chat (.x-log of .msg-row bubbles, question cards in .msg-bubble.is-card), a ticket (.x-col: .x-review card with
+   picture tiles .x-drafts, steps .x-ticks, results, ticket chat), New topic (.x-new: workspace pick, the big voice
+   button .x-mic, who looks at the result) or Settings (.x-set rows). On a phone one pane at a time, the bottom bar
+   (.tabbar) in the page; an open chat, ticket or new topic takes the whole screen (body[data-view]). */
+.device-app .b-list{gap:var(--s3)}
+.device-app .x-list-h{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);padding:var(--s1) var(--s1) 0 var(--s2)}
+.device-app .x-h{font-size:var(--fs-4);line-height:var(--s6);letter-spacing:0}
+.device-app .x-h2{font-size:var(--fs-3);line-height:var(--s5);letter-spacing:0}
+.device-app .x-filter{width:100%;flex-wrap:nowrap}
+.device-app .x-filter .btn{flex:1 1 auto;justify-content:center;white-space:nowrap}
+.device-app .x-install{padding:var(--s3);gap:var(--s2);flex-wrap:wrap}
+.device-app .x-install .actions{margin-left:auto}
+.device-app .x-chat{align-items:center}
+.device-app .x-chat .grow{flex:1}
+.device-app .x-line{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-width:0;min-height:var(--s5)}
+.device-app .x-line>.count,.device-app .x-line>.badge,.device-app .x-line>time{flex:none}
+.device-app .x-group-h{padding:var(--s2) var(--s4);border-bottom:0}
+.device-app .short-row{width:100%;border-left:0;border-right:0;border-bottom:0;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.device-app .short-group>.card-h+.short-row{border-top:0}
+.device-app .short-row:hover{background:var(--surface-2)}
+.device-app .short-row[aria-current=true]{background:var(--nav-selected)}
+.device-app .x-steps{width:var(--s8);flex:none}
+.device-app .x-list-note{padding:0 var(--s2)}
+.device-app .x-needs{display:grid;gap:var(--s3)}
+.device-app .x-needs .qcard,.device-app .x-needs .x-review{background:var(--surface)}
+.device-app .x-needs .x-review .x-drafts{grid-template-columns:repeat(2,minmax(0,1fr))}
+.device-app .x-pick{flex:1;display:grid;place-items:center}
+.device-app .x-log{display:flex;flex-direction:column;gap:var(--s1);max-width:50rem;margin:0 auto;width:100%}
+.device-app .x-log .day-line{margin:var(--s2) 0}
+.device-app .x-col{display:grid;gap:var(--s4);max-width:50rem;margin:0 auto;width:100%;align-content:start}
+.device-app .x-sec{display:grid;gap:var(--s3)}
+.device-app .x-foot{display:flex;align-items:center;justify-content:flex-end;gap:var(--s3)}
+.device-app .x-foot .msg-time{margin-top:0}
+.device-app .msg-files{display:grid;gap:var(--s1)}
+.device-app .x-wait{color:var(--text);display:inline-flex;align-items:center;gap:var(--s1)}
+.device-app .msg-bubble.is-card .qcard{margin:0}
+.device-app .x-own{border-style:dashed;justify-content:flex-start;gap:var(--s2)}
+.device-app .x-own .ic{flex:none}
+.device-app .x-review{display:grid;gap:var(--s3)}
+.device-app .x-review[data-phase=sent]{border-left:3px solid var(--success)}
+.device-app .x-drafts{display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:var(--s2)}
+.device-app .x-draft{display:grid;align-content:start;gap:0;padding:0;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.device-app .x-draft[aria-checked=true]{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand)}
+.device-app .x-draft:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.device-app .x-draft-cap{display:grid;gap:var(--s0);padding:var(--s2)}
+.device-app .x-pic{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:var(--surface-3)}
+.device-app .x-pic-wait{display:grid;place-items:center;color:var(--text-muted);font-size:var(--fs-meta)}
+.device-app .x-pic-wait .skeleton{width:100%;height:100%}
+.device-app .x-preview .x-pic{max-height:20rem;object-fit:contain;border-radius:var(--radius)}
+.device-app .x-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2)}
+.device-app .x-compare figure{margin:0;display:grid;gap:var(--s1)}
+.device-app .x-comment{min-height:var(--s9);height:auto}
+.device-app .x-ticks{list-style:none;margin:0;padding:0}
+.device-app .x-ticks .card-row{flex-wrap:nowrap}
+.device-app .x-ticks .meta{flex:none;white-space:nowrap}
+.device-app .x-tick{display:grid;place-items:center;flex:none;width:var(--s5);height:var(--s5);border:1px solid var(--border-strong);border-radius:50%}
+.device-app .x-tick.done{border-color:transparent;background:var(--success-soft);color:var(--success)}
+.device-app .x-wont{text-decoration:line-through;color:var(--text-muted)}
+.device-app .result-card{color:var(--text);font:inherit;text-align:left;text-decoration:none;cursor:pointer;padding:0}
+.device-app .x-fs{display:grid;gap:var(--s2);min-width:0;margin:0;padding:0;border:0}
+.device-app .x-fs legend{padding:0;margin-bottom:var(--s2);font-weight:500}
+.device-app .x-picklist{margin-top:0}
+.device-app .x-talk{display:flex;align-items:center;gap:var(--s4)}
+.device-app .x-mic{display:grid;place-items:center;flex:none;width:calc(var(--s9) + var(--s5));height:calc(var(--s9) + var(--s5));border:0;border-radius:50%;background:var(--brand);color:var(--on-brand);transition:background var(--dur-base) var(--ease-move)}
+.device-app .x-mic svg{width:var(--s6);height:var(--s6)}
+.device-app .x-mic:hover{background:var(--brand-strong)}
+.device-app .x-mic:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.device-app .x-mic[aria-pressed=true]{background:var(--danger)}
+.device-app .x-new textarea.input{height:auto}
+.device-app .x-seg label{min-height:var(--touch)}
+.device-app .x-staged{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.device-app .x-chip{display:inline-flex;align-items:center;gap:var(--s1)}
+.device-app .x-rec{padding:var(--s2) var(--s3)}
+.device-app .x-set{padding-block:var(--s3);min-height:calc(var(--touch) + var(--s3))}
+.device-app .x-set .grow{flex:1 1 calc(var(--s9) * 2)}
+.device-app .x-select{width:auto;flex:none;max-width:60%}
+.device-app .x-shared{display:flex;align-items:flex-start;gap:var(--s3);cursor:pointer}
+.device-app .x-shared>span{display:grid;gap:var(--s0)}
+.device-app .x-shared .checkbox{margin-top:var(--s0)}
+.device-app .door .x-msgpage{justify-items:center;text-align:center}
+.device-app .door .stack{align-items:center;width:100%}
+.device-app .door-text{display:flex;align-items:center;justify-content:center;gap:var(--s2)}
+.device-app .door-text svg{flex:none}
+.device-app .tabbar{position:static;flex:none}
+@media(min-width:721px){.device-app .tabbar{display:none}}
+/* a toast stands above the message box and the tab bar, never over Send */
+.device-app .toasts{top:auto;bottom:calc(var(--touch) * 2 + var(--s4));pointer-events:none}
+.device-app .toast{pointer-events:auto}
+@media(max-width:720px){
+  .device-app:is([data-view=chat],[data-view=ticket],[data-view=new]) :is(.tabbar,.b-top){display:none}
+  .device-app .b-list{border-right:0}
+  .device-app .toasts{right:var(--s4)}
+  .device-app .x-talk{flex-direction:column;text-align:center}
+  .device-app .x-new .segmented{width:100%}
+  .device-app .x-new .segmented label{flex:1 1 100%}
+  .device-app .x-new .actions .btn{width:100%}
+  .device-app .x-select{max-width:100%}
+  .device-app .x-drafts{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(prefers-reduced-motion:reduce){.device-app .x-mic{transition:none}}
+/* Web app step 4 (ORCH-4143): the read-aloud button on a helper text (.x-speak) and the player bar above the tab bar
+   (.x-player); Groups under the chats (.x-eyebrow, .x-grp badge, .x-fold for finished ones); the team strip under a
+   ticket's head (.x-team) with its dialog (.x-members) and the @ list over the message box (.x-mentions); the Start
+   tab's cards (.x-start, tiles .x-tile); the viewer (.x-view: a picture with numbered pins .x-pinmark or the page
+   frame .x-view-frame, the comments .x-pins and the foot .x-view-foot); a sent location (.x-loc). Tokens only. */
+.device-app .x-speak{gap:var(--s1);min-height:var(--s6);padding-inline:var(--s2)}
+.device-app .x-speak[aria-pressed=true]{color:var(--brand)}
+.device-app .x-foot:has(.x-speak){justify-content:space-between}
+.device-app .x-player{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s4);border-top:1px solid var(--border);background:var(--surface-2);flex:none}
+.device-app .x-player[hidden]{display:none}
+.device-app .x-player-ic{display:grid;place-items:center;flex:none;width:var(--s7);height:var(--s7);border-radius:50%;background:var(--brand-soft);color:var(--brand)}
+.device-app .x-player-t{display:grid;gap:0;min-width:0}
+.device-app .x-eyebrow{margin:var(--s2) var(--s2) 0;font-size:var(--fs-meta);line-height:var(--s4);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-muted)}
+.device-app .x-grp{display:grid;place-items:center;flex:none;background:var(--surface-3);color:var(--text-muted)}
+.device-app .x-fold>summary{list-style:none;justify-content:flex-start;gap:var(--s2);width:100%}
+.device-app .x-fold>summary::-webkit-details-marker{display:none}
+.device-app .x-note{text-align:center;margin:0 0 var(--s2)}
+.device-app .x-team{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s5);border-bottom:1px solid var(--border);background:var(--surface);flex:none;min-width:0}
+.device-app .x-team-ic{display:grid;place-items:center;flex:none;color:var(--text-muted)}
+.device-app .x-members{list-style:none;margin:0;padding:0}
+.device-app .x-h3{font-size:var(--fs-2);line-height:var(--s5);margin:var(--s2) 0 0}
+.device-app .x-composer{position:relative}
+.device-app .x-mentions{position:absolute;top:auto;right:auto;left:0;bottom:calc(100% + var(--s1));z-index:110;min-width:14rem;max-width:100%}
+.device-app .x-mentions[hidden]{display:none}
+.device-app .x-mentions .menu-item[aria-selected=true]{background:var(--surface-2)}
+.device-app .x-start{display:grid;gap:0}
+.device-app .x-start-h{display:flex;align-items:center;gap:var(--s3)}
+.device-app .x-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:var(--s2);padding:var(--s3) var(--s4) var(--s4)}
+.device-app .x-tile{display:flex;align-items:center;gap:var(--s2);min-height:var(--touch);padding:var(--s2) var(--s3);border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2);color:var(--text);font:inherit;text-align:left;text-decoration:none;cursor:pointer;min-width:0}
+.device-app .x-tile:hover{border-color:var(--border-strong)}
+.device-app .x-tile:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.device-app .x-tile .truncate{flex:1;min-width:0}
+.device-app .x-tile-ic{display:grid;place-items:center;flex:none;color:var(--brand)}
+.device-app .x-start-none{padding:var(--s3) var(--s4) var(--s4);margin:0}
+.device-app .x-view{display:flex;padding:0;background:var(--bg)}
+.device-app .x-view-box{flex:1;display:grid;place-items:center;min-height:100%;padding:var(--s4)}
+.device-app .x-view-img{position:relative;display:inline-block;max-width:100%;line-height:0}
+.device-app .x-view-pic{display:block;max-width:100%;max-height:calc(100dvh - 16rem);border-radius:var(--radius);background:var(--surface-3)}
+.device-app .x-pinning .x-view-pic{cursor:crosshair;outline:2px dashed var(--brand);outline-offset:2px}
+.device-app .x-pinmark{position:absolute;display:grid;place-items:center;width:var(--s6);height:var(--s6);margin:calc(var(--s6) / -2) 0 0 calc(var(--s6) / -2);padding:0;border:2px solid var(--on-brand);border-radius:50%;background:var(--brand);color:var(--on-brand);font:600 var(--fs-meta)/1 var(--font-ui);cursor:pointer}
+.device-app .x-pinmark.static{position:static;margin:0;flex:none;cursor:default}
+.device-app .x-view-frame{width:100%;height:100%;min-height:calc(100dvh - 14rem);border:1px solid var(--border);border-radius:var(--radius);background:var(--text)}
+.device-app .x-view-box:has(.x-view-frame){place-items:stretch;padding:var(--s3)}
+.device-app .x-view-wait{width:min(30rem,100%);aspect-ratio:4/3}
+.device-app .x-view-foot{display:grid;gap:var(--s2);max-width:50rem;margin:0 auto;width:100%}
+.device-app .x-view-foot .actions{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
+.device-app .x-pins{list-style:none;margin:0;padding:0;max-height:12rem;overflow:auto}
+.device-app .x-pins .card-row{align-items:flex-start;gap:var(--s2)}
+.device-app .x-loc{text-decoration:none;color:var(--text)}
+@media(max-width:720px){
+  .device-app:is([data-view=group],[data-view=view]) :is(.tabbar,.b-top){display:none}
+  .device-app .x-team{padding:var(--s2) var(--s3)}
+  .device-app .x-view-box{padding:var(--s2)}
+  .device-app .x-view-frame{min-height:calc(100dvh - 12rem)}
+  .device-app .x-tiles{grid-template-columns:minmax(0,1fr);padding:var(--s2) var(--s3) var(--s3)}
+  .device-app .x-view-foot .actions .grow{display:none}
+}
 /* Add-on page visuals (ORCH-746, contract addon-view.schema.json "chart", "flow", table "filter"/"fold"/"compact"):
    a bar chart per day, work moving left to right through stages, table tabs by one column, one-line rows. Tokens only. */
 .blk-pair:has(>.blk-chart){grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -3030,6 +3191,7 @@ button.status-row-none{color:var(--text-muted)}
 .files-row>:last-child{display:none}
 
 .files-list{min-height:0;overflow:auto;outline:none}
+.files[aria-busy=true] :is(.files-tree,.files-list){display:grid;gap:var(--s2);align-content:start;padding:var(--s4)}
 .files-list:focus-visible{box-shadow:inset var(--focus-ring)}
 .files-row{min-height:var(--row-height);padding-block:var(--s2);cursor:pointer;color:var(--text-muted);font-size:var(--fs-meta);line-height:16px}
 .files-row+.files-row{border-top:1px solid var(--border)}
@@ -3404,57 +3566,6 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .swipe-later-pick:not([hidden]){display:flex;align-items:center}
 .swipe-later-pick>summary{min-height:var(--touch)}
 .swipe-later-pick>.menu{top:auto;right:auto;left:0;bottom:calc(100% + 4px);min-width:200px}
-/* ---- Sheets page (ORCH-3172, owner approved draft ORCH-3163): the Sheets tab (stat tiles, the sheet list, recent
-   changes) and one sheet (sheet tabs, formula bar, the grid you type into, the changes beside it, its ticket).
-   Used by the Sheets add-on page and mockup/sheets. */
-.sheet-split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:var(--s4);align-items:start}
-.sheet-split>*{min-width:0}
-.sheet-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
-.sheet-list{width:100%;border-collapse:collapse;font-size:13px}
-.sheet-list th{text-align:left;font-weight:500;color:var(--text-faint);font-size:12px;padding:var(--s2) var(--s3);border-bottom:1px solid var(--border)}
-.sheet-list td{padding:10px var(--s3);border-bottom:1px solid var(--border);vertical-align:middle}
-.sheet-list tr:last-child td{border-bottom:0}.sheet-list th,.sheet-list td:not(:first-child){white-space:nowrap;word-break:normal}.sheet-list td:first-child{overflow-wrap:anywhere}  /* only the name may wrap; a word never breaks in the middle at 320 */
-.sheet-list a{color:var(--text);text-decoration:none;font-weight:500}
-.sheet-list a:hover{text-decoration:underline}
-.sheet-list .sheet-name{display:flex;align-items:center;gap:var(--s2);min-width:0}
-.file-badge{flex:none;display:inline-grid;place-items:center;width:26px;height:26px;border-radius:5px;background:var(--success-soft);color:var(--success);font-size:10px;font-weight:700}
-.change-list{list-style:none;margin:0;padding:0;display:grid}
-.change-list li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:var(--s2);padding:var(--s2) 0;border-top:1px solid var(--border);font-size:13px}
-.change-list li:first-child{border-top:0}
-.change-list .meta{font-size:12px;margin:0}
-.change-who{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:600;background:var(--surface-2);color:var(--text-muted)}
-.change-who.helper{background:var(--brand-soft);color:var(--brand)}
-.sheet-legend{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted)}
-.sheet-legend i{width:10px;height:10px;border-radius:2px;background:var(--brand-soft);box-shadow:inset 3px 0 0 var(--brand)}
-.sheet-fbar{display:flex;align-items:center;gap:var(--s2);border:1px solid var(--border);border-radius:6px;padding:2px var(--s2);background:var(--bg);font-family:var(--font-mono);font-size:12px;min-width:0}
-.sheet-fbar:focus-within{border-color:var(--brand)}
-.sheet-fbar .sheet-ref{color:var(--text-faint);min-width:40px;border-right:1px solid var(--border);padding-right:var(--s2)}
-.sheet-fbar input{flex:1;min-width:0;min-height:28px;background:transparent;border:0;color:var(--text);font:inherit;padding:0}
-.sheet-fbar input:focus{outline:none}
-.sheet-gridwrap{overflow:auto;max-height:min(70vh,720px);border:1px solid var(--border);border-radius:6px;background:var(--bg)}
-.sheet-grid{border-collapse:separate;border-spacing:0;font-size:12px;min-width:100%;font-variant-numeric:tabular-nums}
-.sheet-grid th,.sheet-grid td{border-right:1px solid var(--border);border-bottom:1px solid var(--border);padding:0 var(--s2);height:26px;white-space:nowrap;max-width:280px;overflow:hidden;text-overflow:ellipsis}
-.sheet-grid thead th{position:sticky;top:0;z-index:2}
-.sheet-grid thead th,.sheet-grid .sheet-rn{background:var(--surface-2);color:var(--text-faint);font-weight:500;text-align:center}
-.sheet-grid .sheet-rn{position:sticky;left:0;z-index:1;width:36px;min-width:36px}
-.sheet-grid thead .sheet-rn{z-index:3}
-.sheet-grid td{cursor:cell;color:var(--text);background:var(--bg)}
-.sheet-grid td.num{text-align:right}
-.sheet-grid td.is-bold{font-weight:600}
-.sheet-grid td.is-err{color:var(--danger)}
-.sheet-grid td.is-changed{box-shadow:inset 3px 0 0 var(--brand);background:var(--brand-soft)}
-.sheet-grid td.is-sel{outline:2px solid var(--brand);outline-offset:-2px}
-.sheet-grid td.is-saving{color:var(--text-muted)}
-.sheet-grid td.is-editing{padding:0;overflow:visible}
-.sheet-grid td.is-editing input{width:100%;min-width:120px;height:26px;border:0;padding:0 var(--s2);background:var(--surface);color:var(--text);font:inherit;outline:2px solid var(--brand);outline-offset:-2px}
-.sheet-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4)}
-.sheet-charts img{display:block;width:100%;height:auto}
-/* by the room the page really has (W-001): the dashboard frame and the mockup page break at the same width */
-.sheets-page{container-type:inline-size}
-@container (max-width:1150px){.sheet-split.wide{grid-template-columns:minmax(0,1fr)}}
-@container (max-width:800px){.sheet-split{grid-template-columns:minmax(0,1fr)}.sheet-charts{grid-template-columns:minmax(0,1fr)}}
-@container (max-width:560px){.sheet-list .hide-s{display:none}.stat-row.sheet-stats{grid-template-columns:minmax(0,1fr)}.sheet-list th,.sheet-list td{padding-left:var(--s2);padding-right:var(--s2)}}
-.sheets-page .card h2{font-size:16px;line-height:24px;margin:0}
 
 
 /* Usage, overview first and one Save (ORCH-83, owner picked draft C, 6 Dec). The overview: every account as a short tile
@@ -3619,7 +3730,7 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 
 /* Monitor (ORCH-3562, owner picked page C on 9 Dec, Lean numbers): one plain sentence first (`.mon-say`), the four
    numbers of a computer as meters with a trend line (`.mon-quiet` of `.mon-num`, `.mon-meter`; the bar's colour says
-   how near the limit it is: `.is-near` warning, `.is-full` danger), the rest behind Details (`.mon-details`, `.mon-facts`),
+   how near the limit it is: `.is-near` warning, `.is-full` danger), the rest plainly under them (`.mon-details`, `.mon-facts`; no Details toggle, E2E r12 #23),
    helpers by ticket (`.mon-ticket` with `.mon-bars`), what happened (`.mon-feed`, `.mon-when`), the rules with their last
    action (`.mon-rule`, `.mon-then`), the every-computer overview (`.mon-hosts` of `.mon-host`, `.is-off` when down) and
    the phone notice (`.mon-lock`, `.mon-phone`). Built by the monitor add-on's `monitor.js`. Gallery: Monitor. */
@@ -3639,6 +3750,7 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 .mon-details{border-top:1px solid var(--border)}
 .mon-details>summary{cursor:pointer;padding:var(--s3) var(--s4);font-size:var(--fs-meta);color:var(--text-muted);min-height:var(--s7);display:flex;align-items:center}
 .mon-details>summary:hover{color:var(--text)}
+.mon-details>.mon-facts:first-child{padding-top:var(--s3)}
 .mon-facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:var(--s2) var(--s4);margin:0;padding:0 var(--s4) var(--s4)}
 .mon-facts>div{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-0);min-width:0;padding:0;border-bottom:0}
 .mon-facts dt{font-size:var(--fs-meta);color:var(--text-muted)}
@@ -3804,3 +3916,167 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .msg-dots i:nth-child(2){animation-delay:.2s}.msg-dots i:nth-child(3){animation-delay:.4s}.msg-state:has(.msg-dots)::before{display:none}
 @keyframes msg-dot{from{opacity:.25;transform:translateY(0)}to{opacity:1;transform:translateY(-2px)}}
 @media(prefers-reduced-motion:reduce){.msg-pending,.msg-dots i{animation:none}}
+
+/* Settings home (ORCH-4149, layout M picked on ORCH-4146, tabs like draft C on q4): every page of Settings is a tab
+   in a column on the left (a row of tabs on a phone); the Add-ons tab holds shortcuts for common jobs and add-on cards
+   grouped by what a person wants; "What helpers may do" is one line per thing a helper may do with only the choices
+   that exist. Gallery: "Settings home". Tokens only. */
+.settings-wide{width:100%}
+.settings .settings-layout.set-layout{grid-template-columns:200px minmax(0,1fr);gap:32px}
+.set-layout>.settings-content{display:grid;gap:16px;max-width:1080px}
+.settings .settings-nav.set-rail{display:flex;position:sticky;top:16px;flex-direction:column;flex-wrap:nowrap;gap:2px;border-bottom:0;overflow:visible}
+.settings .set-rail a{display:flex;align-items:center;min-height:40px;padding:8px 12px;text-decoration:none;color:var(--text-muted);white-space:normal;border:0;border-left:2px solid transparent;border-radius:0 8px 8px 0}
+.settings .set-rail a:hover{color:var(--text);background:var(--surface-2)}
+.settings .set-rail a[aria-current=page]{color:var(--text);background:var(--surface-2);border-left-color:var(--brand);font-weight:500}
+.set-page-h{margin:0}
+.settings .stack-sm>.btn,.settings .card.pad>.btn{justify-self:start;align-self:flex-start}
+.set-more{color:var(--text-muted);font-size:13px;line-height:18px;text-decoration:underline;text-underline-offset:3px}
+.set-more:hover{color:var(--text)}
+@media (max-width:720px){.set-more{display:inline-flex;align-items:center;min-height:44px}}
+.settings .ui-select:has(>.copies-max){flex:none}
+.settings .ui-select:has(>.copies-max) .ui-select-trigger{white-space:nowrap}
+.set-home{gap:24px}
+.set-jobs{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px}
+.set-job{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px;color:var(--text);text-decoration:none;text-align:left;font:inherit;cursor:pointer}
+.set-job:hover,.set-card:hover{border-color:var(--border-strong)}
+.set-job strong{font-size:14px;line-height:20px}
+.set-job-s{margin-top:auto;padding-top:6px}
+.set-job-go{color:var(--brand);font-size:13px;line-height:18px}
+.set-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.set-tools button.chip{cursor:pointer;font-family:inherit}
+.set-explain{margin:0;max-width:76ch}
+.set-n{color:var(--text-faint);font-variant-numeric:tabular-nums}
+.set-group-h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.set-group-h h2{margin:0}
+.set-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(264px,1fr));gap:12px}
+.set-card{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:14px 16px;color:var(--text);text-decoration:none;text-align:left;font:inherit;cursor:pointer;width:100%}
+.set-card-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.set-card-h strong{font-size:16px;line-height:22px}
+.set-card-l{color:var(--text-muted);font-size:13px;line-height:18px}
+.set-card-f{color:var(--warning)}
+.set-card.is-off{background:transparent}
+.set-card.is-off .set-card-h strong{color:var(--text-muted)}
+.may-sum{padding:12px 16px;display:grid;gap:12px}
+.may-sum-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.may-sum-h h3{margin:0;font-size:14px;line-height:20px}
+.may-group{padding:14px 16px 8px;background:var(--surface-2)}
+.may-group:not(:first-child){border-top:1px solid var(--border)}
+.may-group h4{margin:0;font-size:13px;line-height:18px}
+.may-group p{margin:2px 0 0}
+.may-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 16px;padding:10px 16px;border-top:1px solid var(--border)}
+.may-row.is-prev{box-shadow:inset 2px 0 var(--info)}
+.may-row.is-off .may-h strong{color:var(--text-muted)}
+.may-h{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.may-name p{margin:2px 0 0}
+.may-would{color:var(--info);font-size:12px;line-height:16px}
+.may-ctl .segmented .btn.may-to{outline:1px dashed var(--info);outline-offset:-2px}
+@media(max-width:760px){
+  .settings .settings-layout.set-layout{grid-template-columns:minmax(0,1fr);gap:16px}
+  .settings .agent-card:not(:has(.def))>.btn{grid-column:3;grid-row:1}
+  .settings .agent-card:has(.def)>.btn{grid-column:3;justify-self:end}
+  .settings .card-row.ad-row{flex-wrap:wrap;gap:8px 12px}
+  .settings .card-row.ad-row>.grow{flex:1 1 100%}
+  .settings .card-row.ad-row>.btn{margin-right:auto}
+  .settings .card-row.ad-row>.switch{margin-left:0}
+  .settings .settings-nav.set-rail{position:static;flex-direction:row;gap:16px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--border)}
+  .settings .set-rail a{flex:none;min-height:44px;padding:8px 4px;white-space:nowrap;border-left:0;border-bottom:2px solid transparent;border-radius:0}
+  .settings .set-rail a:hover{background:none}
+  .settings .set-rail a[aria-current=page]{background:none;border-bottom-color:var(--brand)}
+}
+@media(max-width:720px){.may-row{grid-template-columns:minmax(0,1fr)}.settings .card-row.name-row:has(>.switch) .set-ctl,.settings .card-row.name-row:has(>.switch)>.grow{flex:1 1 0}}
+@media(max-width:520px){.set-jobs{grid-template-columns:repeat(2,minmax(0,1fr))}.set-job{padding:10px 12px}.set-job .meta{display:none}}
+
+/* Inbox drop cards (ORCH-4002, the owner's look M on ORCH-3997): one card per drop with big tiles (a picture, the words
+   of a note or a voice note, a file), the proposal line (proposed ticket, how sure, one reason) and ONE main button
+   that names the ticket. A tile is a toggle (aria-pressed): tap picks it, a light outline shows what is picked; the
+   expand button opens the item. Cards of one item sit two side by side on a computer, a drop of several spans the row.
+   .drop-wall > .drop-card(.wide) > .drop-head, .drop-tiles > .drop-tile, .drop-proposal, .drop-actions
+   .inbox-strip: the slim "4 put by themselves today · See · Undo" line. */
+.drop-wall{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4);align-items:stretch}
+.drop-wall>.drop-card.wide{grid-column:1/-1}
+@media(max-width:899px){.drop-wall{grid-template-columns:minmax(0,1fr)}}
+body[data-live-narrow] .drop-wall{grid-template-columns:minmax(0,1fr)}
+.drop-card{display:flex;flex-direction:column;gap:var(--s3);padding:var(--card-padding)}
+.drop-card[aria-busy=true]{opacity:.6}
+.drop-head{display:flex;align-items:flex-start;gap:var(--s3)}
+.drop-head>.drop-title{flex:1;min-width:0;display:grid;gap:2px}
+.drop-head :is(h2,h3){margin:0;font-size:var(--fs-3);line-height:1.3}
+.drop-head .drop-from{display:block;color:var(--text-muted);font-size:var(--fs-meta)}
+.drop-head .drop-from .ic-wrap,.drop-head .drop-from>.ic{display:inline-block;vertical-align:-2px;margin-right:4px}
+.drop-head .drop-from .ic{width:14px;height:14px}
+.drop-head .drop-picked{color:var(--brand);font-weight:600;font-size:var(--fs-meta);white-space:nowrap;align-self:center}
+.drop-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(max(200px,calc((100% - 3 * var(--s3)) / 4)),1fr));gap:var(--s3)}
+.drop-card:not(.wide) .drop-tiles{grid-template-columns:minmax(0,1fr)}
+@media(max-width:720px){.drop-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.drop-card:not(.wide) .drop-tiles{grid-template-columns:minmax(0,1fr)}}
+.drop-tile{position:relative;display:flex;flex-direction:column;min-width:0;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2);overflow:hidden;cursor:pointer;text-align:left;color:inherit;font:inherit;padding:0;transition:border-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out)}
+.drop-tile:hover{border-color:var(--border-strong)}
+.drop-tile:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.drop-tile[aria-pressed=true]{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand)}
+.drop-tile-media{display:block;aspect-ratio:4/3;width:100%;background:var(--surface-3);overflow:hidden}
+.drop-tile-media img{display:block;width:100%;height:100%;object-fit:cover}
+.drop-tile-text{padding:var(--s3) var(--s9) var(--s3) var(--s3);color:var(--text);font-size:var(--fs-body);line-height:1.45;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line;overflow-wrap:anywhere}
+.drop-card:not(.wide) .drop-tile-media{aspect-ratio:auto;height:168px}
+.drop-card:not(.wide) .drop-tile-media.is-text{height:auto;min-height:0;background:none}
+.drop-card:not(.wide) .drop-tile-file{height:96px}
+.drop-card:not(.wide) .drop-tile-text{-webkit-line-clamp:4}
+.drop-tile-file{display:grid;place-items:center;color:var(--text-muted)}
+.drop-tile-file .ic{width:32px;height:32px}
+.drop-tile-foot{display:grid;gap:2px;padding:var(--s2) var(--s3) var(--s3);border-top:1px solid var(--border);min-width:0}
+.drop-tile-foot strong{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drop-tile-foot small{color:var(--text-muted);font-size:var(--fs-meta);overflow-wrap:anywhere}
+.drop-tile-foot .drop-warn{color:var(--warning)}
+.drop-tile-wrap{position:relative;display:flex;min-width:0}
+.drop-tile-wrap>.drop-tile{flex:1;width:100%}
+.drop-tile-open{position:absolute;top:var(--s2);right:var(--s2);z-index:1;background:var(--surface);border:1px solid var(--border-strong)}
+.drop-tile-check{position:absolute;right:var(--s3);bottom:var(--s3);display:none;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--brand);color:var(--on-brand)}
+.drop-tile-check .ic{width:14px;height:14px}
+.drop-tile[aria-pressed=true] .drop-tile-check{display:grid}
+.drop-decide{display:grid;gap:var(--s3);margin-top:auto}
+.drop-proposal{display:grid;gap:4px;padding-top:var(--s3);border-top:1px solid var(--border)}
+.drop-proposal-line{display:flex;align-items:center;flex-wrap:wrap;gap:4px var(--s2)}
+.drop-proposal-line .eyebrow{color:var(--text-muted);font-size:var(--fs-meta)}
+.drop-proposal-line .drop-target{flex:1;min-width:0;font-weight:600}
+.drop-proposal-line .drop-target .mono{font-size:var(--fs-meta);margin-right:4px}
+.drop-sure{display:inline-flex;align-items:center;gap:var(--s2);color:var(--text-muted);font-size:var(--fs-meta);white-space:nowrap}
+.drop-sure .progress{width:56px}
+.drop-why{margin:0;color:var(--text-muted);font-size:var(--fs-meta)}
+.drop-actions{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.drop-actions .btn{max-width:100%}
+.drop-actions .btn>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drop-state{margin:0;color:var(--text-muted);font-size:var(--fs-meta)}
+.inbox-strip{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s1) var(--s3);padding:var(--s2) var(--s4);border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+.inbox-strip>.ic{color:var(--success);width:16px;height:16px}
+.inbox-strip strong{font-weight:600}
+.inbox-strip .inbox-strip-end{margin-left:auto;min-height:24px;display:inline-flex;align-items:center}
+.inbox-tools{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s3)}
+.inbox-tools .inbox-search{margin-left:auto;width:min(240px,100%)}
+@media(max-width:720px){.inbox-tools .inbox-search{margin-left:0;width:100%}.inbox-tools .segmented{width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.inbox-tools .segmented .btn{flex:1;justify-content:center;padding-inline:var(--s2);gap:var(--s1);white-space:nowrap}.inbox-strip strong{flex:1 1 calc(100% - 32px)}.inbox-strip .inbox-strip-end{margin-left:auto}}
+.inbox-drop-hint{margin:0;color:var(--text-muted);font-size:var(--fs-meta)}
+/* The whole page takes files: while files are dragged over it a dashed frame says so. */
+.inbox-page:has(.bulk-bar){padding-bottom:calc(var(--touch) + var(--s9))}
+.inbox-page[data-dragging=true]{outline:2px dashed var(--brand);outline-offset:-8px;border-radius:var(--radius-card)}
+/* On a phone the bar of picked items sits above the bottom tab bar and never covers a card's last buttons. */
+.inbox-page .bulk-bar .bar-narrow{display:none}
+@media(max-width:720px){.inbox-page .bulk-bar{bottom:calc(var(--touch) + var(--s6) + env(safe-area-inset-bottom));flex-wrap:nowrap;gap:var(--s2)}.inbox-page .bulk-bar .bulk-actions{flex-wrap:nowrap;min-width:0}.inbox-page .bulk-bar .bar-wide{display:none}.inbox-page .bulk-bar .bar-narrow{display:block}.inbox-page .bulk-bar .bulk-actions>.btn{white-space:nowrap}.inbox-page:has(.bulk-bar) .drop-wall{padding-bottom:var(--s9)}}
+/* One item opened: the picture big, then Time, Place, Camera, From, File in one row of facts. */
+.item-facts{display:grid;gap:var(--s2);margin:0;padding-bottom:var(--s3);border-bottom:1px solid var(--border)}
+.item-facts>div{display:grid;grid-template-columns:96px minmax(0,1fr);gap:var(--s3);align-items:baseline;min-width:0}
+.item-facts dt{color:var(--text-muted);font-size:var(--fs-meta)}
+.item-facts dd{margin:0;overflow-wrap:break-word}
+dialog.item-dialog{width:min(720px,calc(100% - 32px))}
+.item-dialog .drop-decide{margin-top:0}
+.item-view{display:block;max-width:100%;max-height:60vh;margin:0 auto;border-radius:var(--radius);object-fit:contain;background:var(--surface-3)}
+.item-words{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
+/* Settings > Inbox: one row per source; its level choice and switch stay greyed until it unlocks. */
+.source-rows{display:grid;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
+.source-row{display:grid;grid-template-columns:24px minmax(0,1fr) auto auto;gap:var(--s2) var(--s3);align-items:center;padding:var(--s4)}
+.source-row+.source-row{border-top:1px solid var(--border)}
+.source-row>.ic{align-self:start;margin-top:2px;color:var(--text-muted)}
+.source-row .source-name{display:grid;gap:2px;min-width:0}
+.source-row .source-name small{color:var(--text-muted);font-size:var(--fs-meta)}
+.source-row .source-level{display:inline-flex;align-items:center;gap:var(--s2);color:var(--text-muted);font-size:var(--fs-meta)}
+.source-row .source-switch{display:inline-flex;align-items:center;gap:var(--s2);color:var(--text-muted);font-size:var(--fs-meta)}
+.source-row .source-more{grid-column:2/-1;display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2) var(--s3);color:var(--text-muted);font-size:var(--fs-meta)}
+.source-row .source-more .ic{width:14px;height:14px}
+.source-row .source-more .progress{width:56px}
+@media(max-width:720px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}}

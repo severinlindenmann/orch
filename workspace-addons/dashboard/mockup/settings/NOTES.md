@@ -1,6 +1,20 @@
 # settings redesign notes
 
-## settings.html — General
+## Layout M (ORCH-4149, owner picked M on ORCH-4146; tabs like draft C, owner on ORCH-4149 q4)
+
+- Every page of Settings is a tab in a column on the left, as in draft C (a wrapping row of tabs below 760 px):
+  Add-ons, What helpers may do, Your helper, Working copies, People, (the phone add-on's page when it is on), Sign-in,
+  Report a problem, This workspace, About & updates. Settings opens on Add-ons.
+- Add-ons (`settings.html`): four shortcuts for common jobs on top, the On / Off / Not added filter, a link to Every
+  add-on and its switch (`settings-addons.html`, also under the Add-ons tab), then the add-on cards in five groups
+  (Your helper, Work on tickets, Work with others and share, Keep safe, This computer). Each add-on says its group in
+  its manifest `[about]`; the page names no add-on.
+- No Can do now / Cannot do any more (owner, q4: "this big wall of text we don't want").
+- What helpers may do (`settings-rules.html`) is draft C's table; the other pages keep what they held.
+- Every page here is the product as it renders (click-through demo, 15 Dec) put into the mockup shell, with the
+  workspace called Demo; the drafts that led here are in `draft-4146/`.
+
+## settings-general.html — General (before layout M; kept for the history)
 
 - One "Workspace profile" card comes first: name, one description (the same text goes to the relay as a proposal), tags (kept in the workspace, shown without a relay too; with a relay on they go along as a proposal), icon and colour; until a person sets them, a helper may fill in name, description, tags, icon and colour (the starter task of a first `orch init`, ORCH-7); the relay rows (name on relay, waiting for relay approval / live on relay) appear only when the relay is on; folder paths sit behind Details (SN-08, SN-15, SN-17; BP-49, BP-79).
 - **Suggest** (ORCH-36) sits in the profile card header: orch works out name, description, tags and an icon from the folder (README, guide files, ticket titles); they land in the edit fields with "Suggested: <icon> · saved with the rest" and Keep current; Cancel drops it, Save keeps it as edited. Nothing is saved before Save; an icon the person picked is never replaced.
@@ -392,3 +406,8 @@ the page is new work, not a move, and was not built here.
 - Words settled for Login 2-4 (owner plan, ORCH-3027): a person's right is "works here" or "manages people"
   (invite: "Work here" / "Work here and manage people"); an invite link works once for 24 hours; the first-person
   setup link and a recovery link work once for 10 minutes.
+
+## Inbox (ORCH-4002)
+
+- `settings-inbox.html`: Settings > Inbox, one switch and level per source, locked until 30 decisions, with the
+  accepted count. Made from the running dashboard on sample data.

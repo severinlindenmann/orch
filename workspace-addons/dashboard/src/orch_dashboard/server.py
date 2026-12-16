@@ -1937,7 +1937,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|live|soft|addon-add|settings-home|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2549,8 +2549,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return pwlogin.post(self, path)
         if path == relaylogin.START:  # sign in through the outside sign-in page (ORCH-3033)
             return relaylogin.start_post(self)
-        if path == relaylogin.KEY:  # the page key for the way back's one-time code (ORCH-3724)
-            return relaylogin.key_post(self)
+        if path == relaylogin.FINISH:  # the way back's page finishes the sign-in (ORCH-3867)
+            return relaylogin.finish_post(self)
         if path == "/session/profile":  # the profile picker is retired (ORCH-3034)
             return self._send(410, tokenlogin.PROFILE_RETIRED.encode(), "text/plain; charset=utf-8")
         if path in ("/session/logout", "/session/end"):
@@ -2652,6 +2652,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if body.get("op") in actions.LOCAL_RUN_OPS and (self._frame is not None or not launch):
             # a "!" line is a shell with the owner's logins and keys: the sign-in link's session only (ORCH-3279)
             return self._send(403, actions.LOCAL_RUN_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
+        if body.get("op") in actions.OWNER_ONLY_OPS and (self._frame is not None or not launch):
+            return self._send(403, actions.WEB_APP_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
         if tok is not None:  # a password, outside-account or (retired) token sign-in acts as its own person
             if body.get("op") in ("person.set", "person.add"):  # never the computer's "You: ..."
@@ -3061,6 +3063,11 @@ def warm(srv) -> None:
     tickets; the first page would wait for all of it). Only the started server (cli.main) calls it."""
 
     def build():
+        # the page and its script bundles are made before the first link opens, not by the first request (r12 #37:
+        # the first paint took 4 s on Windows, every later one under 1 s)
+        for page in ("index.html", "signin.html"):
+            with contextlib.suppress(Exception):
+                versioned_page(web_file(page))
         try:
             # the last run's copy first, served to the first pages while this builds (ORCH-3652), then the build
             srv.state_cache.warm()

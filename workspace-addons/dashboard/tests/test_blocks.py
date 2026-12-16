@@ -310,7 +310,8 @@ def test_an_addon_page_shown_inside_the_app_opens_there_not_in_a_new_tab(tmp_pat
 
 
 def test_settings_general_panel_holds_look_name_folder_and_share_together():
-    """panel(id, body) takes ONE body: the General panel must pass an array, or all but the first part is dropped."""
+    """panel(id, body) takes ONE body: the General panel (This workspace) must pass an array, or all but the first part
+    is dropped. Layout M (ORCH-4149): Tell teammates moved to People, the Everyday rows gave way to the Settings home."""
     src = webjs.all_js()
     start = src.index("panel('general', ")
     end = src.index("\n    panel('", start)  # the next panel, whichever it is (People sits after General)
@@ -319,13 +320,16 @@ def test_settings_general_panel_holds_look_name_folder_and_share_together():
     for want in (
         "OrchLook?.profileCard()",
         "'Folder'",
-        "shareCard(settings)",
-        "everydayCard(settings, phoneAddon)",
+        "privateCard(settings)",
     ):
         assert want in part, want
     # W-059 (owner 28 Nov): an add-on's options are edited on that add-on's Settings page, never in General
-    for gone in ("OrchLook?.settingsSection()", "syncCard(settings)", "moreSettings("):
+    for gone in ("OrchLook?.settingsSection()", "syncCard(settings)", "moreSettings(", "everydayCard("):
         assert gone not in part, gone
+    assert (
+        "panel('people', [...peoplePanel(settings), terminalTypingCard(settings), shareCard(settings)])"
+        in src
+    )
     own = src[src.index("function addonOwnOptions(") : src.index("function addonSettingsPlace(")]
     assert "OrchLook?.settingsSection('Shared pages')" in own and "syncCard(state.settings)" in own
     assert (

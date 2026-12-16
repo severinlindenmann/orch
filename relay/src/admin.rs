@@ -87,6 +87,11 @@ pub fn router(app: AppState) -> Router {
             axum::routing::patch(edit_ws).delete(del_ws),
         )
         .route("/admin/api/workspaces/:id/token", post(new_token))
+        .route("/admin/api/workspaces/:id/web-app", put(put_web_app))
+        .route("/admin/api/browsers/:id/signout", post(signout_browser))
+        .route("/admin/api/old-browser-links", get(old_links))
+        .route("/admin/api/old-browser-links/stop", post(stop_old_links))
+        .route("/admin/api/history", get(history))
         .route("/admin/api/workspaces/:id/removal", get(ws_removal))
         .route(
             "/admin/api/workspaces/:id/profile/approve",
@@ -228,8 +233,81 @@ async fn list_ws(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> 
         // ORCH-3183: still sends the person's phones on the old path: its chats on the phones stay old until it updates
         w["phone_outdated"] = store::phone_outdated(&c, w["id"].as_str().unwrap()).into();
         crate::signin::add_dashboard(&c, w);
+        w["web_app"] = crate::webapp::switch_json(&c, w["id"].as_str().unwrap());
+        w["web_app"]["url"] = web_app_url(&app).into();
+        w["people_with_right"] = c
+            .query_row(
+                "SELECT COUNT(*) FROM person_rights WHERE workspace=?1",
+                [w["id"].as_str().unwrap()],
+                |r| r.get::<_, i64>(0),
+            )?
+            .into();
     }
     Ok(Json(json!({"items": items, "next": null})))
+}
+
+/// PUT /admin/api/workspaces/<id>/web-app `{on}` (ORCH-4140): people with a right on it may open it in the web app.
+async fn put_web_app(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    let v = parse_body(&body)?;
+    let Some(on) = v["on"].as_bool() else {
+        return Err(invalid("`on` is true or false."));
+    };
+    let mut r = {
+        let c = app.db.lock().unwrap();
+        crate::webapp::set_switch(&c, &app.key, &id, on, "admin")?
+    };
+    r["url"] = web_app_url(&app).into();
+    app.notify.notify_waiters();
+    Ok(Json(r))
+}
+
+fn web_app_url(app: &AppState) -> String {
+    format!("{}/app", app.cfg.public_url.trim_end_matches('/'))
+}
+
+/// POST /admin/api/browsers/<id>/signout: the browser is signed out of the web app at once.
+async fn signout_browser(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Res<StatusCode> {
+    guard(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    if !crate::webapp::admin_signout(&c, &app.key, &id)? {
+        return Err(not_found("No such browser."));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /admin/api/old-browser-links: `{count, ends}` of the old browser links (ORCH-1197 kind).
+async fn old_links(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    Ok(Json(
+        json!({"count": crate::webapp::old_links_count(&c), "url": web_app_url(&app),
+        "ends": fmt_time(crate::webapp::old_links_end(&c)), "ended": crate::webapp::old_links_ended(&c)}),
+    ))
+}
+
+/// POST /admin/api/old-browser-links/stop: "Stop all old browser links now".
+async fn stop_old_links(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    let n = crate::webapp::stop_old_links_now(&c, &app.key)?;
+    Ok(Json(json!({"stopped": n})))
+}
+
+/// GET /admin/api/history: the relay's history lines (web app switch, each sign in and sign out, keys), newest first.
+async fn history(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    Ok(Json(crate::webapp::history_json(&c, 200)?))
 }
 
 async fn add_ws(
@@ -1329,7 +1407,8 @@ async fn list_phones(
             .filter(|k| matches!(*k, "phone" | "browser"));
         let low = |v: &Value| v.as_str().unwrap_or("").to_lowercase();
         items.retain(|p| {
-            kind.is_none_or(|k| p["kind"] == k)
+            // "browser" lists the web app's browsers and the old browser links (ORCH-4140)
+            kind.is_none_or(|k| p["kind"] == k || (k == "browser" && p["kind"] == "web"))
                 && (word.is_empty()
                     || low(&p["name"]).contains(&word)
                     || low(&p["person_name"]).contains(&word))
@@ -1422,8 +1501,13 @@ async fn add_phone(
     // A browser signs in on the relay's own page (ORCH-1197); everything after pairing is the same as a phone.
     let kind = match v.get("kind").map(|k| k.as_str()) {
         None | Some(Some("phone")) => "phone",
-        Some(Some("browser")) => "browser",
-        _ => return Err(invalid("`kind` is phone or browser.")),
+        // ORCH-4140: a browser signs in with the person's relay account (People, and Web app on the workspace)
+        Some(Some("browser")) => {
+            return Err(invalid(
+                "Browsers no longer get a link: add the person on People and turn on Web app for the workspace.",
+            ))
+        }
+        _ => return Err(invalid("`kind` is phone.")),
     };
     let c = app.db.lock().unwrap();
     let ws = check_ws_list(&c, &v["workspaces"])?;
@@ -1476,6 +1560,27 @@ async fn edit_phone(
     let v = parse_body(&body)?;
     let c = app.db.lock().unwrap();
     let ws = check_ws_list(&c, &v["workspaces"])?;
+    // ORCH-4140: a web-app browser reaches what its person may; an old browser link keeps the admin's list as its
+    // grant, cut down by the Web app switch
+    let kind: Option<String> = c
+        .query_row("SELECT kind FROM phones WHERE id=?1", [&id], |r| r.get(0))
+        .ok();
+    match kind.as_deref() {
+        Some("web") => {
+            return Err(invalid(
+                "A browser reaches the workspaces its person has a right on and that have the Web app on.",
+            ))
+        }
+        Some("browser") => {
+            c.execute(
+                "UPDATE phones SET grant_ws=?2 WHERE id=?1",
+                params![id, serde_json::to_string(&ws).unwrap()],
+            )?;
+            crate::webapp::sync(&c, &app.key)?;
+            return Ok(StatusCode::OK);
+        }
+        _ => {}
+    }
     let old = store::phone_workspaces(&c, &id);
     let n = c.execute(
         "UPDATE phones SET workspaces=?2 WHERE id=?1",

@@ -13,6 +13,12 @@ ticket_ext_inert = true
 needs = true
 background = true
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "safe"
+can = "Keep a copy of your tickets and their files"
+until = "No copy of your tickets is kept"
+
 [dashboard]
 label = "Backup"
 subtitle = "Keep another copy of tickets and their files."

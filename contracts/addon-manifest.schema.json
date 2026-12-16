@@ -29,6 +29,12 @@
     "ticket_ext": { "$ref": "#/$defs/path", "description": "Local JSON Schema (no remote $ref, max 32 KB) for ticket ext.<name>. Without it the add-on writes no ticket data." },
     "ticket_ext_inert": { "type": "boolean", "default": false, "description": "Data only: this extension never starts work. Incoming changes do not require local approval." },
     "background": { "type": "boolean", "default": false, "description": "true = the add-on has a long-running process. It must implement `orch <name> start|stop|status --json`; `orch start`/`orch stop` and deactivation call them (addon-manifest.md, Background)." },
+    "about": {"type": "object", "additionalProperties": false, "properties": {
+      "group": {"enum": ["helper", "tickets", "share", "safe", "computer"], "description": "Its group on the Settings home: helper (Your helper), tickets (Work on tickets), share (Work with others and share), safe (Keep safe), computer (This computer). Missing = tickets."},
+      "can": {"$ref": "#/$defs/text", "maxLength": 90, "description": "What the workspace can do while it is on (Settings home, Can do now)."},
+      "until": {"$ref": "#/$defs/text", "maxLength": 90, "description": "What is missing while it is off or not added (Cannot do, Until you turn it on)."},
+      "turn_on": {"enum": ["helpers", "person"], "default": "helpers", "description": "person = only a person turns it on (its card says Only you turn this on)."}},
+      "description": "How Settings shows the add-on (ORCH-4149, layout M). Plain words; the page never names add-ons."},
     "dashboard": {
       "type": "object",
       "required": ["label", "icon"],

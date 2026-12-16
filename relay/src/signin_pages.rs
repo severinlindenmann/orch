@@ -25,7 +25,11 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 
+/// The browser binding of one sign-in starts with this; each sign-in has its own cookie (see `flow_cookie`), so a
+/// second sign-in in another tab never replaces the first one's (ORCH-3785).
 const COOKIE: &str = "orch_signin";
+/// The browser binding of a finished setup link, for linking an outside account afterwards.
+const LINK_COOKIE: &str = "orch_signin_link";
 /// The known-browser cookie: set after a full sign-in, see `si::KNOWN_SECS`.
 const KNOWN: &str = "orch_known";
 const SHELL: &str = include_str!("../web/signin.html");
@@ -158,8 +162,9 @@ fn same_origin(app: &AppState, h: &HeaderMap) -> bool {
     h.get(header::ORIGIN).and_then(|v| v.to_str().ok()) == Some(app.cfg.public_url.as_str())
 }
 
-fn cookie(h: &HeaderMap) -> Option<String> {
-    cookie_named(h, COOKIE)
+/// The cookie name of one sign-in: a short hash of its flow id, so the name holds only safe characters.
+fn flow_cookie(flow: &str) -> String {
+    format!("{COOKIE}_f{}", &sha256_hex(flow.as_bytes())[..16])
 }
 
 fn cookie_named(h: &HeaderMap, name: &str) -> Option<String> {
@@ -175,18 +180,18 @@ fn cookie_named(h: &HeaderMap, name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn cookie_matches(h: &HeaderMap, want: Option<&str>) -> bool {
-    match (cookie(h), want) {
+fn cookie_matches(h: &HeaderMap, name: &str, want: Option<&str>) -> bool {
+    match (cookie_named(h, name), want) {
         (Some(v), Some(w)) => ct_eq(&token_hash(&v), w),
         _ => false,
     }
 }
 
-/// A new browser binding: (cookie header, hash to keep).
-fn new_binding() -> (String, String) {
+/// A new browser binding in the cookie `name`: (cookie header, hash to keep).
+fn new_binding(name: &str) -> (String, String) {
     let v = rand_token("", 32);
     (
-        format!("{COOKIE}={v}; Path=/signin; HttpOnly; Secure; SameSite=Lax; Max-Age=900"),
+        format!("{name}={v}; Path=/signin; HttpOnly; Secure; SameSite=Lax; Max-Age=900"),
         token_hash(&v),
     )
 }
@@ -240,7 +245,11 @@ fn start_page(
     error: Option<&str>,
     status: StatusCode,
 ) -> Response {
-    let ws = store::ws_name(c, &f.workspace).unwrap_or_else(|| "your workspace".into());
+    let ws = if f.workspace == crate::webapp::APP_FLOW {
+        "the orch web app".to_string()
+    } else {
+        store::ws_name(c, &f.workspace).unwrap_or_else(|| "your workspace".into())
+    };
     let err = error.map_or(String::new(), |e| {
         format!(
             "<p class=\"door-error\" id=\"si-err\" role=\"alert\">{}</p>",
@@ -339,7 +348,7 @@ async fn flow_page(
     let Ok(Some(f)) = si::open_flow(&c, &flow) else {
         return ended();
     };
-    if f.step == "code" && cookie_matches(&h, f.browser_hash.as_deref()) {
+    if f.step == "code" && cookie_matches(&h, &flow_cookie(&f.id), f.browser_hash.as_deref()) {
         return code_page(&app, &c, &f, None, StatusCode::OK);
     }
     start_page(&app, &c, &f, "", None, StatusCode::OK)
@@ -436,7 +445,7 @@ async fn password_step(
     si::unreserve(&c, reserved.0);
     si::unreserve(&c, reserved.1);
     si::unreserve(&c, reserved.2);
-    let (set, hash) = new_binding();
+    let (set, hash) = new_binding(&flow_cookie(&fl.id));
     let n = c
         .execute(
             "UPDATE signin_flows SET step='code', person=?2, browser_hash=?3, amr=?4 WHERE id=?1 AND step!='done'",
@@ -468,7 +477,7 @@ async fn code_step(
     let (Some(person), true) = (fl.person.clone(), fl.step == "code") else {
         return start_page(&app, &c, &fl, "", None, StatusCode::OK);
     };
-    if !cookie_matches(&h, fl.browser_hash.as_deref()) {
+    if !cookie_matches(&h, &flow_cookie(&fl.id), fl.browser_hash.as_deref()) {
         return message(
             StatusCode::FORBIDDEN,
             "This sign-in started in another browser",
@@ -545,7 +554,8 @@ async fn oidc_begin(
             "Go back and sign in with your name and password.",
         );
     };
-    let (set, hash) = new_binding();
+    // the flow id in the address names the cookie; it is used only when that flow is found below
+    let (set, hash) = new_binding(&flow_cookie(&flow));
     {
         let c = app.db.lock().unwrap();
         let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
@@ -588,7 +598,7 @@ async fn link_begin(
             "This way to sign in is not here. You are set up: sign in with your name and password.",
         ));
     };
-    let person: Option<String> = cookie(&h).and_then(|v| {
+    let person: Option<String> = cookie_named(&h, LINK_COOKIE).and_then(|v| {
         let c = app.db.lock().unwrap();
         c.query_row(
             "SELECT id FROM people WHERE link_hash=?1 AND link_exp>?2",
@@ -597,7 +607,7 @@ async fn link_begin(
         )
         .ok()
     });
-    let (Some(person), Some(v)) = (person, cookie(&h)) else {
+    let (Some(person), Some(v)) = (person, cookie_named(&h, LINK_COOKIE)) else {
         return api_err(forbidden(
             "This step has ended. To add an outside account, ask your relay admin for a new setup link.",
         ));
@@ -639,8 +649,16 @@ async fn oidc_back(
     let Some(pending) = pending else {
         return ended();
     };
+    // a sign-in has its own cookie, a link from setup the setup's
+    let name = match pending.kind.as_str() {
+        "link" => LINK_COOKIE.to_string(),
+        "signin" => flow_cookie(&pending.target),
+        _ => return ended(),
+    };
     if !ct_eq(
-        &cookie(&h).map(|v| token_hash(&v)).unwrap_or_default(),
+        &cookie_named(&h, &name)
+            .map(|v| token_hash(&v))
+            .unwrap_or_default(),
         &pending.browser_hash,
     ) {
         return message(
@@ -928,7 +946,7 @@ async fn setup_finish(
         _ => return api_err(internal("password hash")),
     };
     let codes = si::new_recovery_codes();
-    let (set, link_hash) = new_binding();
+    let (set, link_hash) = new_binding(LINK_COOKIE);
     let mut c = app.db.lock().unwrap();
     let Ok(tx) = c.transaction() else {
         return api_err(internal("setup finish"));

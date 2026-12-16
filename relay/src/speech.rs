@@ -147,8 +147,25 @@ impl Aura {
 
 impl Default for Aura {
     fn default() -> Self {
-        Aura::new("https://api.deepgram.com")
+        Aura::new(&test_base().unwrap_or_else(|| "https://api.deepgram.com".into()))
     }
+}
+
+/// Test relays only (the browser click-through, relay/tests/browser-page/more.mjs):
+/// `ORCH_RELAY_TEST_SPEECH_URL=http://127.0.0.1:<port>` sends reading aloud to a fake on this computer instead of
+/// Deepgram. Anything that is not plain http to 127.0.0.1 with a port is ignored; a real relay never sets it.
+fn test_base() -> Option<String> {
+    let raw = std::env::var("ORCH_RELAY_TEST_SPEECH_URL").ok()?;
+    let u = url::Url::parse(&raw).ok()?;
+    let local = u.scheme() == "http"
+        && u.host() == Some(url::Host::Ipv4(std::net::Ipv4Addr::LOCALHOST))
+        && u.port().is_some()
+        && u.path() == "/";
+    if !local {
+        return None;
+    }
+    tracing::warn!("reading aloud goes to {raw} (test relay only)");
+    Some(raw)
 }
 
 #[async_trait]
@@ -250,6 +267,40 @@ pub fn used_usd_month(c: &Connection, phone: &str, at: i64) -> f64 {
     .ok()
     .flatten()
     .unwrap_or(0.0)
+}
+
+/// What counts against a device's monthly limit in the month of `at` (ORCH-4143): the person's whole use when the
+/// device belongs to a person (every browser and phone tied to them, so a second browser never brings a second
+/// budget), else the device's own. Settings show the same number.
+pub fn used_usd_month_counted(c: &Connection, phone: &str, at: i64) -> f64 {
+    crate::store::tts_used_counted(c, phone, &month_of(at))
+}
+
+/// Readings one browser may ask for in `WEB_READ_WINDOW` seconds (cached audio too): a stolen session or a page
+/// stuck in a loop cannot run up the person's bill in minutes (ORCH-4143, proposal section 6 "Cost abuse").
+pub const WEB_READS_PER_WINDOW: u32 = 20;
+pub const WEB_READ_WINDOW: i64 = 600;
+
+/// True while the web device `device` is under its rate limit; counts this request.
+pub fn web_rate_ok(device: &str, now: i64) -> bool {
+    static M: OnceLock<Mutex<HashMap<String, (i64, u32)>>> = OnceLock::new();
+    let mut m = M
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    m.retain(|_, e| now - e.0 < WEB_READ_WINDOW);
+    let e = m.entry(device.to_string()).or_insert((now, 0));
+    e.1 += 1;
+    e.1 <= WEB_READS_PER_WINDOW
+}
+
+pub fn web_rate_limited() -> ApiError {
+    ApiError {
+        status: StatusCode::TOO_MANY_REQUESTS,
+        code: "rate_limited",
+        message: "Many readings in a short time from this browser. Try again in a few minutes."
+            .into(),
+    }
 }
 
 /// Give back a reservation, only while the stored month is still the month it was made in.
@@ -547,7 +598,7 @@ async fn make(
         // the time is taken here, under the lock: a request that waited cannot book into a month that is over
         let at = crate::util::now();
         // cap check and reservation in one locked section, so parallel requests cannot share the same budget
-        if used_usd_month(&c, phone, at) + cost > cap_usd + 1e-9 {
+        if used_usd_month_counted(&c, phone, at) + cost > cap_usd + 1e-9 {
             return Err(tts_cap_reached());
         }
         add_usage(&c, phone, at, cost)?;
