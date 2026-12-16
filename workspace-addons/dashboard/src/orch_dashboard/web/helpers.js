@@ -522,7 +522,7 @@
     return asWritten(noPrefix(claim.label || match?.label || claim.agent || chosen?.label || chosen?.name || agents[0]?.label || agents[0]?.name || 'Helper'), agents);
   }
   /* ORCH-4159: a person's own helper keeps the name they gave it ("r12crash", "demo-helper", never "R12crash"): its
-     saved entry has the label it was named with, or the name has digits or signs. Only a bare one-word tool name
+     saved entry has the label it was named with, or the name has digits or punctuation. Only a bare one-word tool name
      ("helper", a built-in tool's id) gets its capital. Tool names stay out of this file (test_adapters). */
   function asWritten(name, agents) {
     const own = agents.some(a => a.name === name && a.label === name) || !/^[a-z]+$/.test(name);
