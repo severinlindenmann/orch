@@ -271,14 +271,14 @@ Must be seen:
 Do:
 
 1. Open the New menu in the bar.
-2. Start an Empty helper, a Chat helper, a Plain terminal and the Manager.
-3. Open Focus and press one of the four buttons at its top.
+2. Start a Chat with a helper, a Plain terminal and the Manager.
+3. Open Focus, press New in its heading and pick the open terminal.
 
 Must be seen:
 
-- The four choices are at the top of Focus and in the New menu.
+- The same three choices are behind New in the heading of Focus and in the bar.
 - Each new session opens in the layer and is pinned by itself.
-- One that is open already says "Already open: go to it" and is not started twice.
+- An open terminal and the Manager say "Open · go to it" and are not started twice.
 
 ## 16. Tool, model and open time on every session
 

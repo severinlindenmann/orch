@@ -426,9 +426,22 @@ alert) when it did not start. New spins in place of its plus while the start run
 takes the starting pane's place in the split (same size) and its body fades in (`.pane-settle`, `--dur-settle`), so
 nothing jumps. Reduced motion: no slide, spin or fade, only the words change. Gallery: Starting pane.
 The pinned mark is the `pinned` icon (a thumbtack); `pin` is a place.
-At its right end **New** opens a `.live-pop` of four `.live-opt` choices for a session without a ticket (Empty helper,
-Chat helper, Plain terminal, Manager), each a `.live-opt-t`: the name, then what it does as `.meta`; one already open
-says "Already open: go to it". The same four are buttons at the top of Focus. A new one is pinned (ORCH-364).
+**New** (ORCH-3972, draft A of ORCH-3975) is one filled button (`.btn.primary` with the plus icon) at the right of the Live page
+heading, next to Settings, and a ghost New at the right end of the bar; both open the same `.live-pop.live-new` for a
+session without a ticket. Groups have a `.live-gh` heading with their cost on the right: Helpers ("Uses paid helper
+time": Chat with a helper, "Ask anything, no ticket") and Terminals ("No helper time", only where typing into the plain
+terminal is on: one row per open terminal, "Plain terminal", "Plain terminal 2", with "Open · go to it" on the right,
+then New terminal). A `hr.live-hr` separates the Manager ("Looks after all helpers. Uses paid helper time while it
+runs."; "Open · go to it" when it runs). Every row is a `.live-opt.live-row`: icon, `.live-opt-t` (name, then what it does
+as `.meta`), a word on the right. The foot (`.live-new-foot`) says "Helpers run on" with a `.chip-btn` ("Claude · Sonnet");
+the chip swaps the menu content, never a second layer: Back, the "Helpers run on" heading, one `role=menuitemradio` row per
+tool and model (the usual one marked "usual", the picked one with a check), then the Permissions row. "N of M helpers
+working" sits under the foot. There is no separate Empty helper or Chat helper choice: both are Chat with a helper, and
+another one opens next to the open ones. A new one is pinned (ORCH-364).
+A pane of a chat with a helper or a terminal has **Link to a ticket** in its header (`.live-bind-wrap`, link icon): its
+`.live-pop` says "The terminal shows on that ticket." (helper: "The helper tracks its work on that ticket."), a select
+"Choose a ticket" with the open tickets and a primary Link. Once linked the button shows the ticket key and the menu adds
+Unlink. Gallery: Live bar (New, Helpers run on, Link to a ticket).
 
 ### Live wall (ORCH-360)
 `.wall` is the new Focus page in Preview (dashboard `pages/livewall.js`): one summary line ("3 need you · 4 working ·

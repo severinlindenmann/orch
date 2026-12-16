@@ -8,13 +8,13 @@
     [3, 'Focus button and Open ticket', 'Every ticket has one Focus button (Watch, Answer, Open or Start). Every session has Open ticket to go the other way.', 'The run signal of the ticket decides the word on the button; the session name is the ticket id.', 'Small', 'one button per ticket, one link per session', { page: 'ticket', tk: 'ORCH-189' }],
     [4, 'Continue, fresh start or an earlier session', 'Start asks one thing: continue the last conversation, make a fresh start, or reopen an earlier session from the history list.', 'The session id is kept on the ticket, so the next start resumes it. Built (ORCH-363): orch keeps the last 10 sessions per ticket and Reopen continues one (orch run start --session). Built (ORCH-362): the Start choice on orch run start (--fresh, --agent), with the helpers working and the line.', 'Medium', 'the Start choice is new', { page: 'focus', view: 'zoom', cur: 'ORCH-189', need: 'ORCH-189' }],
     [5, 'Chat or real terminal', 'Chat shows plain messages with results inside. Terminal is the real screen of the helper: click it and type, select, copy and paste like in the Terminal app.', 'Every helper runs in its own tmux session. Chat is the helper\'s real conversation (where its tool keeps one) plus ticket events; otherwise the ticket\'s summary, labelled as such (ORCH-2204).', 'Large', 'a terminal in the browser (xterm.js and a bridge) is new', { page: 'focus', view: 'zoom', cur: 'ORCH-228', term: true }],
-    [6, 'Sessions without a ticket', 'Empty helper, Chat helper, Plain terminal and Manager sit in one Start menu after what needs you at the top of Focus (ORCH-3738) and in the New menu of the bar; each row says its cost, and Plain terminal shows only where typing into it is on. They are pinned by default.', 'The same per-workspace tmux socket, with a name that is not a ticket id. To build: orch starts helpers only on tickets today.', 'Medium', 'sessions outside the ticket limit need rules', { page: 'home', mode: 'bar', menu: 'new' }],
+    [6, 'Sessions without a ticket', 'One filled New button in the Live heading (and New in the bar) opens one menu (ORCH-3972, draft A of ORCH-3975): Chat with a helper under Helpers (uses paid helper time), every open terminal and New terminal under Terminals (no helper time, only where typing into the plain terminal is on), then the Manager. The foot says what helpers run on. A chat or a terminal can be linked to a ticket from its pane header. They are pinned by default.', 'The same per-workspace tmux socket, with a name that is not a ticket id. To build: orch starts helpers only on tickets today.', 'Medium', 'sessions outside the ticket limit need rules', { page: 'home', mode: 'bar', menu: 'new' }],
     [7, 'Focus on every page, split in up to 3', 'A calm bar under every page opens Focus at the bottom, on the right or full screen. Inside, 1, 2 or 3 sessions sit next to each other. Every pane has its own small controls: pin, add one beside, move, minimise and close.', 'Pages are separate full loads today. Cheapest honest path: soft page swaps that keep the layer; fallback: a pop-out window. Each pane attaches to its own tmux session.', 'Large', 'no layer survives a page change today', { page: 'home', mode: 'bottom', panes: ['ORCH-228', 'ORCH-232', 'Manager'], cur: 'ORCH-228', term: true }],
     [8, 'Zoom and full screen', 'Click a session and it grows into a large view. Full screen removes everything but a slim strip of the other sessions, and can be split too. Esc goes one step back.', 'Nothing new in orch: the same session, drawn bigger.', 'Small', 'layout only', { page: 'focus', view: 'zoom', cur: 'ORCH-232', term: true, full: true }],
     [9, 'Pin and name', 'Pin any session to keep it first on the wall and in the bar. Click its name to give it your own.', 'To build: a pinned flag and a display name per session, kept next to the session id.', 'Small', 'two small values to store', { page: 'focus', view: 'zoom', cur: 'Manager', ren: 'Manager' }],
     [10, 'Result widgets with a big preview', 'Every kind of result gets a small widget and a big preview on top of the page: documents, code, tables, pages, PDFs, pictures, recordings, charts, changes. The Widgets page is the proposal, one real example each.', 'Files and evidence attached to the ticket, and the links on it. The style guide already previews pictures, PDFs, pages, tables, Markdown, code, text, audio and video; charts, changes and the tree view are new.', 'Medium', 'one widget and one preview per type, built once in the style guide', { page: 'focus', view: 'zoom', cur: 'ORCH-228', term: false, ov: { src: 'ORCH-228', i: 0 } }, ['See the widget proposal', { page: 'widgets' }]],
     [11, 'Works with 20 to 30 sessions', 'The bar shows the sessions that need you and your pinned ones; everything else is a count such as "9 in line" that opens a list you can search. The wall bands collapse, scroll and filter.', 'The same run list, grouped by signal. Live places are limited (8 in this demo): the other tickets wait in line and start by themselves.', 'Small', 'grouping and a search box', { page: 'home', mode: 'bar', many: true, list: 'queue' }],
-    [12, 'Tool and model, seen and chosen', 'Every session shows its tool and model (' + window.MW_TOOLS.t1.label + ' · Opus, ' + window.MW_TOOLS.t2.label + ' · GPT-5), how long it has been open and when it closes for being idle. A new session or a fresh start lets you pick tool and model; the usual one is preselected, so it stays one click.', 'orch picks a model per ticket (the small one first) and a person can move it up. Built (ORCH-362): tool and model at a fresh start (orch run start --agent, orch ticket model) and on the line of every pane. A new model applies when the helper finishes its current step (or at its next start). Built (ORCH-710): the Empty helper\'s model in the New menu (orch session new empty --model); its tool stays the usual one.', 'Medium', 'a choice at the start and a label per session', { page: 'home', mode: 'bar', menu: 'new' }],
+    [12, 'Tool and model, seen and chosen', 'Every session shows its tool and model (' + window.MW_TOOLS.t1.label + ' · Opus, ' + window.MW_TOOLS.t2.label + ' · GPT-5), how long it has been open and when it closes for being idle. A new session or a fresh start lets you pick tool and model; the usual one is preselected, so it stays one click.', 'orch picks a model per ticket (the small one first) and a person can move it up. Built (ORCH-362): tool and model at a fresh start (orch run start --agent, orch ticket model) and on the line of every pane. A new model applies when the helper finishes its current step (or at its next start). Built (ORCH-710, ORCH-3972): the model of Chat with a helper in the New menu, set by the Helpers run on chip at its foot (orch session new empty --model).', 'Medium', 'a choice at the start and a label per session', { page: 'home', mode: 'bar', menu: 'new' }],
     [13, 'Files, screenshots and voice in the message box', 'Attach files, paste or drop a screenshot, and see each one as a small preview before you send. Speak instead of typing: the words land in the box for you to check and edit, never sent by themselves.', 'Attachments to a helper message exist today (the composer: paste a screenshot or drop files, up to 25 MB each). Voice needs the relay turned on, which has a speech-to-text key, so the microphone only shows then. To build and to check: recording in the browser and the text coming back.', 'Medium', 'previews before sending; voice is new', { page: 'focus', view: 'zoom', cur: 'ORCH-228', term: false, att: true, voice: 'done' }]
   ];
   var HIST = [['Yesterday 16:40', 'step 2 of 4', 'Made the sketch, then stopped'], ['12 Nov 10:15', 'step 1 of 4', 'Read the ticket and asked about the size of the job'], ['11 Nov 09:02', 'step 1 of 4', 'First try, went off track']];
@@ -95,7 +95,7 @@
   var ORDER = { wait: 0, run: 1, open: 2, idle: 3, queue: 4, none: 5 };
   var PAGES = { focus: 'Focus', home: 'Home', tickets: 'Tickets', ticket: 'Tickets', review: 'Review', widgets: 'Widgets' };
   var AG = window.MW_TOOLS, TOOL = { t1: AG.t1.label, t2: AG.t2.label, shell: 'Plain terminal' };
-  var NEW = [['Empty helper', 'A helper with no ticket and no task yet'], ['Chat helper', 'Ask anything, no ticket'], ['Plain terminal', 'An empty terminal in this workspace'], ['Manager', 'Looks after all helpers']];
+  var CHAT = 'Chat with a helper', TERM = 'Plain terminal';  /* ORCH-3972: a second one is named 'Plain terminal 2' */
   var st = { page: 'focus', view: 'wall', cur: 'ORCH-238', term: false, mode: 'bar', last: 'bottom', full: false, ask: false, ren: '', menu: '', list: '', lq: '', f: '', col: {}, sf: {}, panes: ['ORCH-238'], act: 0, pm: '', run: '', endask: '', ov: null, nt: 't1', nm: 'Sonnet', np: '', voice: '', vk: '', many: false, sheet: false, feat: 0, marks: false, tk: 'ORCH-238', foldR: false };
   var drafts = {}, picks = {}, uid = 0, feedAt = 0;
   var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -158,7 +158,9 @@
     table: ic('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 4v16"/>'),
     chart: ic('<path d="M4 3v17h17M8 16v-4m5 4V7m5 9v-6"/>'),
     pr: ic('<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M9 6h5a4 4 0 0 1 4 4v5.5"/>'),
-    link: ic('<path d="m10 14 4-4m-6 6-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 2 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/>')
+    link: ic('<path d="m10 14 4-4m-6 6-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 2 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/>'),
+    chat: ic('<path d="M4 5h16v11H9l-5 4z"/>'), users: ic('<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6m2 9a6 6 0 0 0-3-5"/>'),
+    check: ic('<path d="m5 12 5 5 9-10"/>'), ticket: ic('<path d="M3 8a2 2 0 0 0 0 4v0a2 2 0 0 0 0 4v2h18v-2a2 2 0 0 1 0-4 2 2 0 0 1 0-4V6H3z"/>')
   };
   var TH = {
     img: '<svg viewBox="0 0 120 72" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><rect class="mw-f0" width="120" height="72" rx="4"/><rect class="mw-f1" width="120" height="10" rx="4"/><rect class="mw-f1" x="6" y="16" width="24" height="50" rx="2"/><rect class="mw-f2" x="36" y="16" width="44" height="8" rx="2"/><rect class="mw-f1" x="36" y="30" width="78" height="14" rx="2"/><rect class="mw-f1" x="36" y="50" width="78" height="14" rx="2"/></svg>',
@@ -172,12 +174,45 @@
   function mdl(s) { return s.model || AG[s.tool || 't1'].usual; }
   function tlabel(s) { return s.kind === 'shell' ? TOOL.shell : TOOL[s.tool || 't1'] + ' · ' + mdl(s); }
   function tool(s) { var t = s.kind === 'shell' ? 'shell' : (s.tool || 't1'); return '<span class="mw-tool">' + I[t] + tlabel(s) + '</span>'; }
+
+  /* ORCH-3972 (draft A of ORCH-3975): the one New menu, built on the master classes (live-pop live-new, live-opt live-row,
+     live-gh, live-hr, live-new-foot, chip-btn). Same words as the product (pages/livebar.js newMenu). */
+  function mrow(icon, name, what, right, act, o) {
+    return btn('live-opt live-row', act, I[icon] + '<span class="live-opt-t"><strong>' + esc(name) + '</strong>' + (what ? '<span class="meta">' + esc(what) + '</span>' : '') + '</span><span class="grow"></span>' + (right ? '<span class="meta live-row-r">' + esc(right) + '</span>' : ''), o);
+  }
+  function mgroup(name, cost) { return '<p class="live-pop-h live-gh"><span>' + esc(name) + '</span>' + (cost ? '<span class="meta">' + esc(cost) + '</span>' : '') + '</p>'; }
+  function openTerms() { return S.filter(function (x) { return x.kind === 'shell' && x.s !== 'none'; }); }
+  function newMenuHTML(where) {
+    var head = '<div class="live-pop live-new" role="group" aria-label="New session without a ticket" data-where="' + where + '">';
+    if (st.nview === 'runs') {
+      var rows = ['t1', 't2'].map(function (t) { return MODELS[t].map(function (m) { var on = st.nt === t && st.nm === m; return btn('live-opt live-row', 'nrun', '<span class="live-opt-t"><strong>' + esc(TOOL[t] + ' · ' + m) + '</strong>' + (AG[t].usual === m ? '<span class="meta">usual</span>' : '') + '</span><span class="grow"></span>' + (on ? I.check : ''), { role: 'menuitemradio', 'aria-checked': String(on), 'data-t': t, 'data-v': m }); }).join(''); }).join('');
+      return head + btn('btn ghost sm', 'nview', I.prev + '<span>Back</span>', { 'data-v': '' }) + mgroup('Helpers run on', '') + rows + permHTML() + '</div>';
+    }
+    var man = has('Manager') && by('Manager').s !== 'none', gone = has('Manager') && !man;
+    var h = head + mgroup('Helpers', 'Uses paid helper time');
+    S.filter(function (x) { return x.ch && x.s !== 'none'; }).forEach(function (x) { h += mrow('chat', x.k, '', 'Open · go to it', 'new', { 'data-k': x.k }); });
+    h += mrow('chat', CHAT, 'Ask anything, no ticket', '', 'new', { 'data-k': CHAT, 'data-another': '1' });
+    h += mgroup('Terminals', 'No helper time');
+    openTerms().forEach(function (x) { h += mrow('shell', x.k, '', 'Open · go to it', 'new', { 'data-k': x.k }); });
+    h += mrow('plus', 'New terminal', '', '', 'new', { 'data-k': TERM, 'data-another': '1' });
+    h += '<hr class="live-hr">';
+    h += gone ? '<span class="mw-lrw">' + mrow('users', 'Manager', 'Looks after all helpers. Uses paid helper time while it runs.', '', 'new', { 'data-k': 'Manager' }) + btn('btn sm ghost', 'zoom', 'History', { 'data-k': 'Manager', 'aria-label': 'History of the Manager' }) + '</span>' : mrow('users', 'Manager', 'Looks after all helpers. Uses paid helper time while it runs.', man ? 'Open · go to it' : '', 'new', { 'data-k': 'Manager' });
+    h += '<div class="live-new-foot"><span class="meta">Helpers run on</span>' + btn('chip-btn', 'nview', '<span>' + esc(TOOL[st.nt] + ' · ' + st.nm) + '</span>' + I.down, { 'data-v': 'runs', 'aria-label': 'Helpers run on ' + TOOL[st.nt] + ' · ' + st.nm + '. Change' }) + '</div>';
+    return h + '<p class="meta">' + used() + ' of ' + max() + ' helpers working</p></div>';
+  }
+  /* Link to a ticket (ORCH-3972): in the pane header of a chat with a helper or a terminal; the menu is a static sample here */
+  function bindHTML(s) {
+    var open = st.bind === s.k, on = s.bound, tk = on ? by(on) : null;
+    var opts = S.filter(function (x) { return x.kind === 'ticket' && x.k !== on; }).map(function (x) { return '<option value="' + esc(x.k) + '">' + esc(x.k + ' ' + x.t) + '</option>'; }).join('');
+    return '<span class="live-end live-bind-wrap">' + btn('btn sm ghost live-pbtn', 'bind', (on ? I.ticket : I.link) + '<span class="live-word">' + (on ? esc(on) : 'Link to a ticket') + '</span>', { 'data-k': s.k, 'aria-expanded': String(open), 'aria-haspopup': 'true', title: on ? 'Linked to ' + on : 'Link to a ticket' })
+      + (open ? '<div class="live-pop live-end-menu" role="group" aria-label="Link to a ticket"><p class="live-pop-h">' + (on ? 'Linked to ' + esc(on + (tk ? ' · ' + tk.t : '')) : 'Link to a ticket') + '</p><p class="meta">' + (s.kind === 'shell' ? 'The terminal shows on that ticket.' : 'The helper tracks its work on that ticket.') + '</p><select aria-label="Ticket"><option value="">Choose a ticket</option>' + opts + '</select><div class="row live-end-row">' + btn('btn primary sm', 'bindgo', 'Link', { 'data-k': s.k }) + (on ? btn('btn ghost sm', 'bindoff', 'Unlink', { 'data-k': s.k }) : '') + '</div></div>' : '') + '</span>';
+  }
   /* tool and model for a new session or a fresh start: the usual choice is preselected, so starting stays one click */
   function pickHTML() {
     var sg = function (label, list, cur, act, name) { return '<span class="segmented" role="group" aria-label="' + label + '">' + list.map(function (x) { return btn('btn sm', act, name ? name(x) : x, { 'data-v': x, 'aria-pressed': String(cur === x) }); }).join('') + '</span>'; };
     return '<div class="mw-pick" role="group" aria-label="Runs on"><span class="mw-bl">Runs on</span>' + sg('Tool', ['t1', 't2'], st.nt, 'ntool', function (x) { return TOOL[x]; }) + sg('Model', MODELS[st.nt], st.nm, 'nmodel') + mk(12) + '</div>' + permHTML();
   }
-  /* ORCH-818: the permission row of the Start choice (Manager, Empty helper, Chat helper). The tool's own modes; a mode
+  /* ORCH-818: the permission row of the Start choice (Manager, Chat with a helper). The tool's own modes; a mode
      the workspace does not allow is off and says why; Bypass permissions shows one plain warning the first time. */
   var PERM = { t1: [['ask', 'Default'], ['edits', 'Accept edits'], ['auto', 'Auto'], ['full', 'Bypass permissions']], t2: [['ask', 'This folder only'], ['full', 'Full access']] };
   var PERM_TOP = 'auto'; /* demo: workspace.permissions = auto, so Bypass permissions is off */
@@ -443,6 +478,7 @@
     else if (o.sel) h += btn('mw-pt truncate', 'act', esc(nm(s)), { 'data-k': s.k, 'aria-label': 'Select the pane of ' + s.k });
     else h += '<span class="mw-pt truncate">' + esc(nm(s)) + '</span>';
     if (!o.compact && segOk && size === 'lg') h += seg(term, o.mk);
+    if (size === 'lg' && (s.kind === 'shell' || s.ch) && s.s !== 'none') h += bindHTML(s);  /* ORCH-3972: Link to a ticket */
     h += o.ctl ? ctlHTML(s, o) : (o.tools || '');
     ['place', 'model', 'more', 'end', 'stat', 'splitr', 'splitd'].forEach(function (kd) { if (pmOpen(s.k, kd)) h += paneMenu(s, kd, o); });
     /* ORCH-2199 (owner picks A a, H a): no second row: model, step, open time and Open ticket sit in the status pill's popover */
@@ -581,8 +617,8 @@
     S.forEach(function (s) { c[asks(s) ? 'wait' : grp(s)]++; });
     var part = function (n, g, w) { return n ? '<span class="mw-st" data-s="' + g + '"><span class="mw-sym" aria-hidden="true">' + ST[g][0] + '</span>' + n + ' ' + w + '</span>' : ''; };
     var h = '<div class="mw-wall"><header class="mw-wh"><div><div class="mw-h1"><h1>Live</h1>' + mk(1) + '</div><p class="mw-hero" role="status">' + (c.wait ? part(c.wait, 'wait', c.wait === 1 ? 'needs you' : 'need you') : '<span class="mw-st">Nobody needs you</span>') + part(c.run, 'run', 'working') + part(c.queue, 'queue', 'in line') + part(c.idle, 'idle', 'idle') + '</p><p class="meta">' + S.filter(function (s) { return !s.ask; }).length + ' sessions · ' + used() + ' of ' + max() + ' helpers working</p></div>';
-    /* ORCH-3738: one secondary Start menu after what needs you; Runs on and the cost are in its menu */
-    h += '<div class="mw-new" role="group" aria-label="New session without a ticket">' + mk(6) + btn('btn outline sm', 'menu', '<span aria-hidden="true">+</span> Start… <span aria-hidden="true">▾</span>', { 'data-m': 'new', 'aria-expanded': String(st.menu === 'new'), title: 'Start a helper or a chat without a ticket; a start uses paid helper time' }) + '</div></header>';
+    /* ORCH-3972 (draft A): one filled New button at the right of the heading; its menu opens under it */
+    h += '<div class="actions live-end live-new-wrap" role="group" aria-label="New session without a ticket">' + mk(6) + btn('btn primary', 'menu', I.plus + '<span>New</span>', { 'data-m': 'new', 'aria-expanded': String(st.menu === 'new'), 'aria-haspopup': 'true', title: 'A chat with a helper, a terminal or the Manager, without a ticket' }) + (st.menu === 'new' ? newMenuHTML('wall') : '') + '</div></header>';
     h += '<div class="mw-tools"><label class="sr-only" for="mw-filter">Filter sessions</label><input class="input" id="mw-filter" type="search" placeholder="Filter by name, ticket or status" value="' + esc(st.f) + '" autocomplete="off">' + mk(11) + '</div>';
     return h + '<div id="mw-bands" class="mw-bands"' + (st.many ? ' data-many="1"' : '') + '>' + bandsHTML() + '</div></div>';
   }
@@ -668,7 +704,7 @@
   function popHTML(mode) {
     var bk = /\|bar$/.test(st.pm) ? st.pm.slice(0, -4) : '';
     if (bk && has(bk)) return '<div class="mw-pop mw-pop-sess" role="group" aria-label="Stop or end ' + esc(bk) + '">' + (st.list ? btn('mw-tkl', 'pm', '‹ ' + LIST[st.list][2], { 'data-k': bk, 'data-kind': 'bar' }) : '') + '<p class="mw-poph">' + esc(nm(by(bk))) + ' <span class="mw-key">' + esc(bk) + '</span></p>' + sessItems(by(bk), 'bar') + '</div>';
-    if (st.menu === 'new') return '<div class="mw-pop" role="group" aria-label="New session without a ticket"><p class="mw-poph">New session without a ticket</p>' + pickHTML() + '<div class="mw-plist">' + NEW.map(function (o) { var gone = has(o[0]) && by(o[0]).s === 'none'; var b = btn('mw-opt', 'new', '<strong>' + o[0] + '</strong><span class="meta">' + (gone ? 'Ended: start it again' : has(o[0]) ? 'Already open: go to it' : o[1] + (o[0] === 'Plain terminal' ? '' : ' · uses paid helper time')) + '</span>', { 'data-k': o[0] }); return gone ? '<span class="mw-lrw">' + b + btn('btn sm ghost', 'zoom', 'History', { 'data-k': o[0], 'aria-label': 'History of the ' + o[0] }) + '</span>' : b; }).join('') + '</div><p class="meta">' + used() + ' of ' + max() + ' helpers working</p></div>';
+    if (st.menu === 'new') return st.page === 'focus' && st.view === 'wall' ? '' : newMenuHTML('bar');  /* the wall's own New shows it there */
     if (st.menu === 'pos') {
       var po = function (act, m, icon, label, on) { var reason = !st.panes.length && (act === 'full' || m === 'bottom' || m === 'right') ? 'Open a session first' : m === 'right' && phone() ? 'Use a wider window' : ''; return btn('mw-opt mw-posopt', act, icon + '<span>' + label + (reason ? ' · ' + reason : '') + '</span>', Object.assign({ 'data-m': m, 'aria-pressed': String(on) }, reason ? {disabled: 'disabled'} : {})); };
       return '<div class="mw-pop" role="group" aria-label="Where Focus sits"><p class="mw-poph">Where Focus sits</p><div class="mw-plist">' + po('mode', 'bottom', I.bottom, 'Bottom panel', mode === 'bottom') + po('mode', 'right', I.right, 'Right panel', mode === 'right', ' mw-nophone') + po('full', '', I.full, 'Full screen', false) + po('mode', 'bar', I.down, 'Bar only', mode === 'bar') + po('mode', 'side', I.side, 'Hide Live', false) + '</div></div>';
@@ -742,8 +778,8 @@
     document.querySelectorAll('.sidebar .nav-item[aria-label]').forEach(function (a) { var p = a.getAttribute('aria-label').toLowerCase(); if (PAGES[p]) { if (PAGES[p] === PAGES[st.page]) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); } });
     document.querySelectorAll('.mw-screen,.mw-chat').forEach(function (x) { x.scrollTop = x.scrollHeight; });
     /* a menu or list opens right above the button that opened it */
-    var pop = q1('.mw-pop'), pb = pop && q1(st.menu ? '[data-act=menu][data-m="' + st.menu + '"]' : '[data-act=list][data-l="' + st.list + '"]');
-    if (pb) { var bar = pop.parentNode, x = pb.getBoundingClientRect().left - bar.getBoundingClientRect().left; pop.style.left = Math.max(8, Math.min(x, bar.clientWidth - pop.offsetWidth - 8)) + 'px'; }
+    var pop = q1('.mw-pop, .mw-bar .live-new'), pb = pop && q1(st.menu ? '[data-act=menu][data-m="' + st.menu + '"]' : '[data-act=list][data-l="' + st.list + '"]');
+    if (pb) { var bar = pop.parentNode, x = pb.getBoundingClientRect().left - bar.getBoundingClientRect().left; pop.style.right = 'auto'; pop.style.left = Math.max(8, Math.min(x, bar.clientWidth - pop.offsetWidth - 8)) + 'px'; }
     talkFill();
     url();
     if (oh && !focusSel) focusSel = '#mw-ovx';
@@ -848,13 +884,15 @@
     if (how === 'clean') { s.lines = []; if (s.kind !== 'shell') { s.tool = st.nt; s.model = st.nm; s.next = ''; } begin(s, ['⏺ Fresh start.', '⏺ Reading the ticket and its files.'], 'Fresh start: the helper reads the ticket again'); }
     else begin(s, ['', '⏺ Resuming the last conversation.', '⏺ Picking up where it stopped.'], 'Continued the last conversation');
   }
-  function create(k) {
-    var T = { 'Manager': ['Looks after the helpers', 'Ready.', '⏺ Looking at every helper once a minute.'], 'Chat helper': ['Ask anything', 'Ready for your question.', '⏺ Hello. Ask me anything about this workspace.'], 'Empty helper': ['No ticket, no task yet', 'Waiting for a first task.', '⏺ Ready. Tell me what to do.'] };
+  function create(k, another) {
+    var T = { 'Manager': ['Looks after the helpers', 'Ready.', '⏺ Looking at every helper once a minute.'] };
+    T[CHAT] = ['Ask anything', 'Ready for your question.', '⏺ Hello. Ask me anything about this workspace.'];
+    if (another && has(k)) { var nn = 2; while (has(k + ' ' + nn)) nn++; k = k + ' ' + nn; }  /* ORCH-3972: another one opens next to the open ones */
     if (!has(k)) {
-      if (k === 'Plain terminal') S.push({ k: k, t: 'No helper, just a terminal', kind: 'shell', s: 'open', up: 0, pin: true, now: 'An empty terminal, ready for you.', lines: ['Last login: today 15:06', 'demo@workspace ~ %'], chat: [], files: [] });
+      if (k.indexOf(TERM) === 0) S.push({ k: k, t: 'No helper, just a terminal', kind: 'shell', s: 'open', up: 0, pin: true, now: 'An empty terminal, ready for you.', lines: ['Last login: today 15:06', 'demo@workspace ~ %'], chat: [], files: [] });
       else {
-        var fullUp = used() >= max(), t = T[k] || T['Empty helper'];
-        S.push({ k: k, t: t[0], kind: 'free', tool: st.nt, model: st.nm, perm: st.np || PERM_TOP, s: fullUp ? 'queue' : 'run', up: 0, pin: true, now: fullUp ? 'Waits in line for a free helper place.' : t[1], lines: [t[2]], chat: [['h', t[2].slice(2), 'now']], files: [] });
+        var fullUp = used() >= max(), t = T[k.replace(/ \d+$/, '')] || T[CHAT];
+        S.push({ k: k, ch: k !== 'Manager', t: t[0], kind: 'free', tool: st.nt, model: st.nm, perm: st.np || PERM_TOP, s: fullUp ? 'queue' : 'run', up: 0, pin: true, now: fullUp ? 'Waits in line for a free helper place.' : t[1], lines: [t[2]], chat: [['h', t[2].slice(2), 'now']], files: [] });
       }
       say(k + ' opened and pinned.');
       var nb = by(k); nb.boot = true;  /* W-047: about a second of starting, as the real start takes */
@@ -963,7 +1001,7 @@
     var nav = e.target.closest('.sidebar .nav-item[aria-label], .sidebar .brand');
     if (nav) { var p = nav.classList.contains('brand') ? 'home' : nav.getAttribute('aria-label').toLowerCase(); if (PAGES[p]) { e.preventDefault(); setPage(p); return; } }
     var b = e.target.closest('[data-act]');
-    if (!b) { if ((st.menu || st.list || st.pm || st.run) && !e.target.closest('.mw-pop, .mw-pmenu, .mw-run')) { st.menu = ''; st.list = ''; st.pm = ''; st.run = ''; st.endask = ''; render(); } return; }
+    if (!b) { if (st.bind && !e.target.closest('.live-bind-wrap')) { st.bind = ''; render(); return; } if ((st.menu || st.list || st.pm || st.run) && !e.target.closest('.mw-pop, .mw-pmenu, .mw-run, .live-new')) { st.menu = ''; st.list = ''; st.pm = ''; st.run = ''; st.endask = ''; render(); } return; }
     var a = b.dataset.act, k = b.dataset.k, s;
     if (a === 'pm') { var pk = k + '|' + b.dataset.kind; st.pm = st.pm === pk ? '' : pk; st.endask = ''; st.menu = ''; if (b.dataset.kind !== 'bar') st.list = ''; render(st.pm ? '.mw-pmenu .mw-opt:not([disabled]), .mw-pmenu .btn, .mw-pop-sess .mw-opt:not([disabled])' : '[data-act=pm][data-k="' + k + '"][data-kind=' + b.dataset.kind + ']'); return; }
     if (a === 'stopstep') { stopStep(k); return; }
@@ -975,6 +1013,11 @@
     if (st.pm) { st.pm = ''; if (k && has(k) && (a === 'ask' || a === 'view')) st.cur = k; }
     if (a === 'ntool') { st.nt = b.dataset.v; st.nm = AG[st.nt].usual; render('[data-act=ntool][data-v=' + st.nt + ']'); return; }
     if (a === 'nmodel') { st.nm = b.dataset.v; render('[data-act=nmodel][aria-pressed=true]'); return; }
+    if (a === 'nrun') { st.nt = b.dataset.t; st.nm = b.dataset.v; render('[data-act=nrun][aria-checked=true]'); return; }
+    if (a === 'nview') { st.nview = b.dataset.v; render(st.nview ? '.live-new [data-act=nview], .live-new [data-act=nrun]' : '.live-new .live-row'); return; }
+    if (a === 'bind') { st.bind = st.bind === k ? '' : k; render(st.bind ? '.live-bind-wrap select' : '[data-act=bind]'); return; }
+    if (a === 'bindgo') { var sel = q1('.live-bind-wrap select'); if (sel && sel.value) { by(k).bound = sel.value; st.bind = ''; say(k + ' is linked to ' + sel.value + '.'); render('[data-act=bind]'); } return; }
+    if (a === 'bindoff') { by(k).bound = ''; st.bind = ''; say(k + ' is unlinked.'); render('[data-act=bind]'); return; }
     if (a === 'nperm') { st.np = b.dataset.v; render('[data-act=nperm][aria-pressed=true]'); return; }
     if (a === 'smodel') { s = by(k); s.next = b.dataset.v === mdl(s) ? '' : b.dataset.v; render('[data-act=pm][data-k="' + k + '"][data-kind=model]'); say(s.next ? 'Model ' + s.next + ' chosen for ' + s.k + '.' : 'The model stays ' + mdl(s) + '.'); return; }
     if (a === 'min') { setMode('bar'); return; }
@@ -999,7 +1042,7 @@
     else if (a === 'view') { st.term = b.dataset.v === 'term'; render('.mw-pane[data-on] [data-act=view][data-v=' + b.dataset.v + '], [data-act=view][data-v=' + b.dataset.v + ']'); }
     else if (a === 'full') { st.full = !st.full; st.menu = ''; st.list = ''; if (st.full) st.sheet = false; render('[data-act=full]'); }
     else if (a === 'mode') setMode(b.dataset.m);
-    else if (a === 'menu') { st.menu = st.menu === b.dataset.m ? '' : b.dataset.m; st.list = ''; render(st.menu ? '.mw-pop .mw-opt' : '[data-act=menu][data-m=' + b.dataset.m + ']'); }
+    else if (a === 'menu') { st.menu = st.menu === b.dataset.m ? '' : b.dataset.m; st.nview = ''; st.list = ''; render(st.menu ? '.mw-pop .mw-opt' : '[data-act=menu][data-m=' + b.dataset.m + ']'); }
     else if (a === 'list') { st.list = st.list === b.dataset.l ? '' : b.dataset.l; st.menu = ''; st.lq = ''; render(st.list ? '#mw-lq, .mw-pop .mw-opt' : '[data-act=list][data-l=' + b.dataset.l + ']'); }
     else if (a === 'wallretry') { st.wall = ''; $('mw-bands').innerHTML = bandsHTML(); }
     else if (a === 'wallclear') { st.f = ''; st.sf = {}; $('mw-filter').value = ''; $('mw-bands').innerHTML = bandsHTML(); url(); $('mw-filter').focus(); }
@@ -1016,7 +1059,7 @@
     else if (a === 'stfresh') { st.fresh = st.fresh || {}; st.fresh[k] = true; render('.mw-start button'); }
     else if (a === 'stback') { if (st.fresh) delete st.fresh[k]; render(); }
     else if (a === 'askoff') { st.ask = false; render('[data-act=ask]'); }
-    else if (a === 'new') create(k);
+    else if (a === 'new') create(k, b.dataset.another);
     else if (a === 'ov') { st.ov = { src: b.dataset.src, i: +b.dataset.i }; render('#mw-ovx'); }
     else if (a === 'ovnav') ovStep(+b.dataset.d);
     else if (a === 'ovclose') closeOv();
@@ -1105,6 +1148,7 @@
     if (st.sheet) { st.sheet = false; render('#mw-fbtn'); }
     else if (st.pm) { var pk2 = st.pm.split('|'); st.pm = ''; render('[data-act=pm][data-k="' + pk2[0] + '"][data-kind=' + pk2[1] + ']'); }
     else if (st.voice === 'rec') { st.voice = ''; render('[data-act=voice]'); }
+    else if (st.menu && st.nview) { st.nview = ''; render('[data-act=nview]'); }
     else if (st.menu || st.list) { var w = st.menu ? '[data-act=menu][data-m=' + st.menu + ']' : '[data-act=list]'; st.menu = ''; st.list = ''; render(w); }
     else if (st.ren) { st.ren = ''; render('[data-act=ren]'); }
     else if (st.full) { st.full = false; render('[data-act=menu][data-m=pos], [data-act=full]'); }
