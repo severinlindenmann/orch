@@ -287,7 +287,7 @@ function pulseMonitor(win, from, now, needsIds) {
   const step = (pulseUi.last === 15 ? 3 : pulseUi.last === 60 ? 10 : 30) * PULSE_MIN, ax = h('div', {className:'pulse-ax', 'aria-hidden':'true'});
   for (let t = Math.ceil(from / step) * step; t <= now; t += step) {
     const x = (t - from) / span * 100;
-    if (x > 4 && x < 92) ax.append(pulseSet(h('span', {className:'pulse-tick'}, pulseClock(t)), '--x', x + '%'));
+    if (x > 4 && x < 88) ax.append(pulseSet(h('span', {className:'pulse-tick'}, pulseClock(t)), '--x', x + '%'));
   }
   ax.append(h('span', {className:'pulse-now'}, 'now'));
   const lastWord = PULSE_LAST.find(l => l[0] === pulseUi.last)[1];
