@@ -335,6 +335,33 @@ def test_same_file_name_at_once_gets_two_files(proj, run):
     assert sorted(p.name for p in folder.iterdir()) == sorted(names)  # nothing half made is left
 
 
+def test_reading_while_another_writes_never_says_damaged(proj, run):
+    # ORCH-4343: on Windows a read that met the writer's rename was refused as a damaged file
+    sp = new_space(run)
+    errors, stop = [], threading.Event()
+
+    def read():
+        while not stop.is_set():
+            try:
+                spaces.load(proj, sp["id"])
+            except Exception as e:
+                errors.append(repr(e))
+                return
+
+    readers = [threading.Thread(target=read) for _ in range(3)]
+    for th in readers:
+        th.start()
+    try:
+        for i in range(40):
+            spaces.todo(proj, sp["id"], "human:tester", text=f"Item {i}")
+    finally:
+        stop.set()
+        for th in readers:
+            th.join()
+    assert not errors
+    assert len(space_file(proj, sp["id"])["todos"]) == 40
+
+
 def test_move_refuses_what_it_would_ignore(proj, run, new_ticket):
     new_space(run, "A")
     new_space(run, "B")
