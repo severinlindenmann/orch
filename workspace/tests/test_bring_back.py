@@ -27,8 +27,8 @@ def _slow_git_budget(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_detached_sweep(monkeypatch):
     """These tests run the sweep a Done schedules in their own process (done_and_sweep). Without this a real
-    detached `orch copy clean` started too and raced it for the copies lock and the signed store: on a loaded
-    Windows runner the test then read 'waiting' for approval instead of 'merged' (#5012, ORCH-4300)."""
+    detached `orch copy clean` started too and raced it for the copies lock and the copy's record: on a loaded
+    Windows runner the test then read 'waiting' instead of 'merged' (#5012, ORCH-4300)."""
     monkeypatch.setenv("ORCH_NO_DETACHED_CLEAN", "1")
 
 
