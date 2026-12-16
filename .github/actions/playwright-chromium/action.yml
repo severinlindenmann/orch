@@ -67,6 +67,21 @@ runs:
           sudo cp "$DEBS"/*.deb /var/cache/apt/archives/
           echo "kept Ubuntu packages: $(ls "$DEBS" | wc -l)"
         fi
+        # Chromium needs nothing from Microsoft's package source, but one bad answer from it (403 Forbidden on its
+        # InRelease, develop 3800f57f, ORCH-4278) stops apt-get update and so the whole install. Set its lists aside
+        # while installing and put them back after, for later steps of the job.
+        ms_lists=()
+        for f in /etc/apt/sources.list.d/*; do
+          [ -f "$f" ] || continue
+          if grep -q 'packages.microsoft.com' "$f"; then
+            sudo mv "$f" "$f.orch-off"
+            ms_lists+=("$f")
+          fi
+        done
+        restore_ms_lists() {
+          for f in "${ms_lists[@]+"${ms_lists[@]}"}"; do sudo mv "$f.orch-off" "$f"; done
+        }
+        trap restore_ms_lists EXIT
         # usually under 1 min; a stuck mirror fails here by name, not as a cancelled job. Tried three times with a
         # fresh apt-get update in between (ORCH-3900): a machine sometimes reads only the Microsoft package list and
         # none of Ubuntu's ("Unable to locate package fonts-unifont"), and the rerun on the next machine passed.
