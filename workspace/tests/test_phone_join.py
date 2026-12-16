@@ -53,7 +53,7 @@ def history(run, tid):
 
 
 def test_a_take_goes_on_the_ticket_its_new_topic_started(proj, run, conn):
-    conn.inbox.append(msg(FIRST, {"text": "Fix the garden gate"}))
+    conn.inbox.append(msg(FIRST, {"text": "Fix the garden fence"}))
     conn.inbox.append(msg(TAKE, {"text": "and the hinge too", "join": True}, reply_to=FIRST))
     run("relay", "inbox")
     (t,) = listed(run)
@@ -96,7 +96,7 @@ def test_a_take_whose_new_topic_never_comes_becomes_its_own_ticket_on_the_last_t
 def test_a_take_never_joins_a_topic_another_phone_started(proj, run, conn, monkeypatch):
     monkeypatch.setattr(relay, "PHONE_RETRY_SECONDS", 0)
     monkeypatch.setattr(relay, "PHONE_TRIES", 0)
-    conn.inbox.append(msg(FIRST, {"text": "Fix the garden gate"}, frm=OTHER))
+    conn.inbox.append(msg(FIRST, {"text": "Fix the garden fence"}, frm=OTHER))
     conn.inbox.append(msg(TAKE, {"text": "not yours", "join": True}, reply_to=FIRST))
     run("relay", "inbox")  # the take waits: no ticket of this phone's own was started by FIRST
     assert len(listed(run)) == 1

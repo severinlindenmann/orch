@@ -18,7 +18,7 @@ async fn a_take_of_a_pending_new_topic_reaches_the_workspace_with_join_and_reply
             &p,
             "POST",
             "/v1/phone/send",
-            Some(json!({"to": w.id, "client_id": FIRST, "text": "Fix the gate"})),
+            Some(json!({"to": w.id, "client_id": FIRST, "text": "Fix the fence"})),
         )
         .await;
     assert_eq!(s, 201, "{first}");

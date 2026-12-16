@@ -22,7 +22,7 @@ final class JoinTakesTests: XCTestCase {
     func testATakeLeavesRightAfterItsFirstMessageWithoutWaitingForTheAck() async throws {
         let relay = MockRelay(latency: .zero), ob = Outbox(directory: dir, phone: "ph_iphone0001")
         await relay.setAutoDeliver(false)   // the computer sleeps: no ack comes
-        let first = try ob.enqueue(MessageDraft(text: "Fix the garden gate"), to: .newTopic(workspace: MockRelay.pilatus))
+        let first = try ob.enqueue(MessageDraft(text: "Fix the garden fence"), to: .newTopic(workspace: MockRelay.pilatus))
         let take = try ob.enqueue(MessageDraft(text: "and the hinge"), to: .newTopic(workspace: MockRelay.pilatus), joinAfter: first.clientId)
         XCTAssertEqual(Outbox.lane(of: take), Outbox.lane(of: first), "the take keeps its place right after its first message")
         _ = await ob.flush(using: relay)
@@ -87,21 +87,21 @@ final class JoinTakesConversationTests: XCTestCase {
         var d = ConversationInputs(workspaces: [Workspace(id: ws, name: "Pilatus", description: nil, tags: [], online: true, lastSeen: nil, openQuestions: 0)])
         var takeBody = TextBody(text: "and the hinge", clientId: "c2"); takeBody.join = true
         d.messages = [
-            text("m_first", from: me, to: ws, at: "2026-12-16T10:00:00Z", body: TextBody(text: "Fix the gate", clientId: "c1"), cid: "c1"),
+            text("m_first", from: me, to: ws, at: "2026-12-16T10:00:00Z", body: TextBody(text: "Fix the fence", clientId: "c1"), cid: "c1"),
             text("m_take", from: me, to: ws, at: "2026-12-16T10:00:05Z", body: takeBody, replyTo: "m_first", cid: "c2"),
         ]
         let s = ConversationBuilder.topics(workspace: ws, d, read: ReadState())
         XCTAssertEqual(s.count, 1, "one starting topic, not two"); XCTAssertTrue(s[0].isStarting)
         XCTAssertEqual(ConversationBuilder.items(.starting(workspace: ws, id: "c1"), d).map(\.id), ["m_first", "m_take"])
         // the workspace acks the first message: both move into the ticket
-        d.messages.append(text("m_ack", from: ws, to: me, at: "2026-12-16T10:01:00Z", ticket: "t_new0001", body: TextBody(text: "Got it", update: TextUpdate(kind: "ack", title: "Gate")), replyTo: "m_first"))
+        d.messages.append(text("m_ack", from: ws, to: me, at: "2026-12-16T10:01:00Z", ticket: "t_new0001", body: TextBody(text: "Got it", update: TextUpdate(kind: "ack", title: "Fence")), replyTo: "m_first"))
         XCTAssertEqual(ConversationBuilder.items(.topic(workspace: ws, ticket: "t_new0001"), d).map(\.id), ["m_first", "m_take"])
         XCTAssertTrue(ConversationBuilder.topics(workspace: ws, d, read: ReadState()).allSatisfy { !$0.isStarting })
     }
 
     func testAQueuedTakeShowsInItsFirstMessagesTopic() {
         var d = ConversationInputs(workspaces: [Workspace(id: ws, name: "Pilatus", description: nil, tags: [], online: true, lastSeen: nil, openQuestions: 0)])
-        let first = OutboxItem(clientId: "c1", phone: me, kind: .send, workspace: ws, createdAt: "2026-12-16T10:00:00Z", text: "Fix the gate")
+        let first = OutboxItem(clientId: "c1", phone: me, kind: .send, workspace: ws, createdAt: "2026-12-16T10:00:00Z", text: "Fix the fence")
         var take = OutboxItem(clientId: "c2", phone: me, kind: .send, workspace: ws, createdAt: "2026-12-16T10:00:05Z", text: "and the hinge")
         take.joinAfter = "c1"
         d.outbox = [first, take]
