@@ -64,11 +64,10 @@ def dispatch(args, root: Path) -> bool:
 def _follow(root: Path, since, ticket, as_json: bool) -> None:
     try:
         for item in feed.follow(root, since, ticket=ticket):
-            if item["type"] == "ping":
-                if as_json:
-                    print(feed.dumps(item), flush=True)
-                continue
-            print(feed.dumps(item["event"]) if as_json else feed.line(item["event"]), flush=True)
+            if as_json:  # {"type": "event", "event": {...}} or {"type": "ping", "at": ...}, one per line
+                print(feed.dumps(item), flush=True)
+            elif item["type"] == "event":
+                print(feed.line(item["event"]), flush=True)
     except feed.FeedError as e:
         raise Refused(str(e)) from None
     except KeyboardInterrupt:
