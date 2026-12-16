@@ -100,7 +100,7 @@ def test_it_is_taken_once_the_ok_comes(keeper):
 
 
 def test_an_ok_that_is_gone_before_the_merge_stops_the_merge(keeper):
-    """The last look before the merge asks the gate again: a verdict taken back meanwhile holds it."""
+    """The last look before the merge asks the security check again: a verdict taken back meanwhile holds it."""
     for n in (1, 2):
         store.add(keeper, url(n), None, "agent:t", login="bot")
     gh = FakeGitHub({1: {}, 2: {"files": SECRET}})
@@ -141,7 +141,7 @@ def test_nothing_is_held_without_the_release_keeper(ws):
 def test_an_orch_too_old_to_check_holds_it(keeper, monkeypatch):
     from orch import secreview
 
-    monkeypatch.delattr(secreview, "queue_gate")
+    monkeypatch.delattr(secreview, "queue_hold")
     store.add(keeper, url(1), None, "agent:t", login="bot")
     r, _ = make(keeper, FakeGitHub({1: {}}), FakeGit())
     assert r.next_batch() == []
@@ -151,7 +151,7 @@ def test_an_orch_too_old_to_check_holds_it(keeper, monkeypatch):
 def test_an_orch_too_old_to_check_holds_nothing_without_the_release_keeper(ws, monkeypatch):
     from orch import secreview
 
-    monkeypatch.delattr(secreview, "queue_gate")
+    monkeypatch.delattr(secreview, "queue_hold")
     store.add(ws, url(1), None, "agent:t", login="bot")
     r, _ = make(ws, FakeGitHub({1: {"files": SECRET}}), FakeGit())
     assert [e["number"] for e in r.next_batch()] == [1]

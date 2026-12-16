@@ -2261,13 +2261,13 @@ def _fix_target(labels) -> int | None:
 
 def security_hold(root: Path, e: dict, v: dict) -> str | None:
     """ORCH-4287: the reason a pull request the release keeper sends to a security review waits (no OK recorded
-    for the head it would merge), or None. The rule is the core's (secreview.queue_gate), so the queue and the
+    for the head it would merge), or None. The rule is the core's (secreview.queue_hold), so the queue and the
     release keeper never disagree on what needs a review. An orch too old to say, or a read that fails, holds
     it: the queue never merges such a change unchecked."""
     try:
         from orch import secreview
 
-        gate = secreview.queue_gate
+        held_why = secreview.queue_hold
     except (ImportError, AttributeError):  # an older orch: hold only where the release keeper reviews
         return (
             "waits for its security review: this orch cannot check it; update orch"
@@ -2279,7 +2279,7 @@ def security_hold(root: Path, e: dict, v: dict) -> str | None:
         parts = str(e.get("url") or "").split("/")
         repo = "/".join(parts[3:5]) if len(parts) > 4 else ""
     try:
-        return gate(root, repo, str(v.get("baseRefName") or ""), int(v.get("number") or e.get("number") or 0),
+        return held_why(root, repo, str(v.get("baseRefName") or ""), int(v.get("number") or e.get("number") or 0),
                     str(v.get("headRefOid") or ""), v.get("files"))  # fmt: skip
     except Exception as x:  # noqa: BLE001 - never merged unchecked; the reason says what went wrong
         return f"waits for its security review: its state could not be read ({x.__class__.__name__})"

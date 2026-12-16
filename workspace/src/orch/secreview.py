@@ -1059,7 +1059,7 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
     return lines, holds
 
 
-# ---------------------------------------------------------------- the merge queue's gate (ORCH-4287)
+# ---------------------------------------------------------------- the merge queue's hold (ORCH-4287)
 
 QUEUE_BASE = "develop"  # the keeper reviews open pull requests into develop only (World.open_prs)
 QUEUE_WAIT = "waits for its security review"
@@ -1078,7 +1078,7 @@ def _review_open(root: Path, tid: str | None) -> tuple[bool, str]:
     return not ended, str(t.get("key") or tid)
 
 
-def queue_gate(root: Path, repo: str, base: str, number: int, head: str, files) -> str | None:
+def queue_hold(root: Path, repo: str, base: str, number: int, head: str, files) -> str | None:
     """ORCH-4287: why the merge queue must not take pull request #number into a group now, or None.
 
     The queue holds what the release keeper would send to a security review (its repository, into develop, a
