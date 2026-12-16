@@ -71,7 +71,10 @@ def files_dir(root: Path, sid: str, *, make: bool = False) -> Path:
         if cur.exists() and not cur.is_dir():
             raise Refused("The files folder of this space is blocked by a file. Move that file away.")
         if make and not cur.exists():
-            cur.mkdir()
+            with contextlib.suppress(FileExistsError):  # a writer at the same moment made it first
+                cur.mkdir()
+            if cur.is_symlink() or not cur.is_dir():
+                raise Refused("The files folder of this space could not be made. Try again in a moment.")
     return cur
 
 
