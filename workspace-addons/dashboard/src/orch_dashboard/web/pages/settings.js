@@ -1110,6 +1110,7 @@ function settingsPage() {
     // ORCH-4150: Limits and Safety rules (pages/settings-limits.js); Helpers at once moved from Your helper to Limits
     panel('limits', settingsTab === 'limits' && typeof settingsLimitsPage === 'function' ? settingsLimitsPage(settings) : []),
     panel('safety', settingsTab === 'safety' && typeof settingsSafetyPage === 'function' ? settingsSafetyPage(settings) : []),
+    panel('notify', settingsTab === 'notify' && typeof settingsNotifyPage === 'function' ? settingsNotifyPage(settings) : []),
     panel('copies', copiesCard(settings)),
     panel('problems', [diagCard(settings, false), typeof reportTicketsCard === 'function' ? reportTicketsCard(settings) : null]),
     panel('people', [...peoplePanel(settings), terminalTypingCard(settings), shareCard(settings)]),
@@ -1125,7 +1126,7 @@ function settingsPage() {
   ));
 }
 // The page names of Settings (layout M): the home's rows lead to these.
-const SETTINGS_PAGE_NAMES = {general:'This workspace', signin:'Sign-in', people:'People', agent:'Your helper', rules:'What helpers may do', limits:'Limits', safety:'Safety rules', copies:'Working copies', problems:'Report a problem', addons:'Add-ons', inbox:'Inbox', about:'About & updates'};
+const SETTINGS_PAGE_NAMES = {general:'This workspace', signin:'Sign-in', people:'People', agent:'Your helper', rules:'What helpers may do', limits:'Limits', safety:'Safety rules', notify:'Notifications', copies:'Working copies', problems:'Report a problem', addons:'Add-ons', inbox:'Inbox', about:'About & updates'};
 // ---- About & updates (Settings): the installed release, the newest one, what changed, one Update button, the steps.
 // Data: GET /api/update-info (orch asks its install source; nothing is sent). The click runs a detached `orch update`.
 // The phase comes from update.js ("orch-update-state" events).

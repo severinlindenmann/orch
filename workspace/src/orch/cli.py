@@ -2332,6 +2332,8 @@ def run(args: argparse.Namespace) -> None:
 
                 if isinstance(q.get("card"), dict):
                     pic_warn = phone_view.card_phone_problems(root, t["id"], q["card"], q.get("shown") or {})
+        elif not _questions_to_phone(root, t["id"], q):
+            pass  # ORCH-4150: questions are off on the phone or it is quiet hours: sent later (orch.notify)
         elif args.phone:
             lone = relay.no_phone(root, check=True)  # ORCH-2550: before the send, so its log says the same
             cli_clients.send_phone_question(root, t["id"], q, args.preview, args.scope)
@@ -2809,6 +2811,21 @@ def _sub_word(argv: list[str]) -> str:
 
 
 _ASK_SHOWN = {"file": "file", "before": "file", "after": "file", "open": "address"}
+
+
+def _questions_to_phone(root, tid: str, q: dict) -> bool:
+    """Settings > Notifications (ORCH-4150): True when a new question may go to the phones now. While its
+    switch is off or in quiet hours it stays off the phone (owner, q4); orch.notify sends it once allowed."""
+    from orch import notify
+
+    try:
+        if notify.questions_allowed(root):
+            return True
+    except (Refused, OSError, ValueError):
+        return True  # a broken setting never keeps a question from the phone
+    if onesend.relay_ready(root):
+        notify.hold_question(root, tid, q["id"])  # a failure here is said; the question is still saved
+    return False
 
 
 def _asking_ticket(root) -> str | None:

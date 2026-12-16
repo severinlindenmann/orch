@@ -462,6 +462,12 @@ function sync(target, source) {
     if (target.type === 'checkbox') target.checked = source.checked;
     else if (target.value !== source.value) target.value = source.value;
   }
+  // ORCH-4150: a Settings list shows the value in force after a redraw (a value is a property, not an
+  // attribute), unless the person is in that list right now
+  if (target.matches('[data-setting-num],[data-setting-pick],[data-quiet]') && target !== document.activeElement && target.value !== source.value) {
+    target.value = source.value;
+    window.UI?.select?.sync?.();  // the kit's label (kit/select.js) follows a change event, not a value set here
+  }
 }
 // ORCH-2557: a node moved in the document loses what lives on it: the field with the keyboard is left (a task's edit
 // field saves half-typed on that blur and closes) and an open menu in the top layer closes. A redraw never moves a
@@ -537,7 +543,7 @@ function pageRoute() {
   if (hash === '#addons' && !snapshot && typeof window.DashAddons === 'object') return {kind:'addons', hash:'#addons'};
   if (hash === '#new') { if (!snapshot) return {kind:'new', hash:'#new'}; history.replaceState(null, '', '#home'); return {kind:'home', hash:'#home'}; }
   // #settings is the Settings home (layout M, ORCH-4149); #settings/<page> opens that page (r.hash stays #settings).
-  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|rules|limits|safety|copies|problems|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
+  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|rules|limits|safety|notify|copies|problems|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
   if (settingsHash && !snapshot && state?.settings) { const [named, addon] = (settingsHash[1] || 'home').split('/'), tab = {helper:'agent', contacts:'phone'}[named] || named; return {kind:'settings', hash:'#settings', tab, addon:addon || null}; }
   // the Documentation page (book icon next to Settings, pages/docs.js): #docs, #docs/<page>, #docs/g-<group>
   const docsHash = /^#docs(?:\/([a-z][a-z0-9-]{1,41}))?$/.exec(hash);
@@ -1334,6 +1340,8 @@ main.addEventListener('change', async event => {
   if (num) { await settingNumber(num); return; }
   const pick = event.target.closest('[data-setting-pick]');
   if (pick) { await settingChoice(pick); return; }
+  const quiet = event.target.closest('[data-quiet]');  // ORCH-4150: Notifications > Quiet hours
+  if (quiet) { await settingQuiet(quiet); return; }
   const most = event.target.closest('[data-key="settings-live-max"]');
   if (most) {
     if (snapshot) return;
