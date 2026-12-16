@@ -35,6 +35,41 @@ struct Waveform: View {
     }
 }
 
+/// ORCH-4236: a waveform inside the chat scrolls like the rest of the chat. It scrubs only once a drag clearly goes
+/// sideways; a swipe up or down that starts on it scrolls the chat and leaves the position alone. A tap still jumps there.
+enum ScrubRules {
+    /// How far the finger moves before the drag counts (a still finger is a tap).
+    static let start: CGFloat = 8
+    /// Decided once, on the drag's first move: sideways scrubs, anything steeper belongs to the scroll.
+    static func scrubs(_ translation: CGSize) -> Bool { abs(translation.width) > abs(translation.height) * 1.2 }
+    /// Where on the memo a finger at `x` points, 0...1.
+    static func fraction(x: CGFloat, width: CGFloat) -> Double { min(1, max(0, Double(x / max(1, width)))) }
+}
+
+private struct WaveformScrub: ViewModifier {
+    let width: CGFloat
+    let seek: (Double) -> Void
+    /// The drag's direction, decided on its first move; reset by SwiftUI when the drag ends or the scroll takes it.
+    @GestureState private var decided: Bool? = nil
+
+    func body(content: Content) -> some View {
+        content.contentShape(Rectangle())
+            .onTapGesture(coordinateSpace: .local) { point in seek(ScrubRules.fraction(x: point.x, width: width)) }
+            // Simultaneous, never exclusive: the chat's scroll keeps every touch that starts here (SwipeToHide does the same).
+            .simultaneousGesture(DragGesture(minimumDistance: ScrubRules.start, coordinateSpace: .local)
+                .updating($decided) { value, state, _ in if state == nil { state = ScrubRules.scrubs(value.translation) } }
+                .onChanged { value in
+                    if decided ?? ScrubRules.scrubs(value.translation) { seek(ScrubRules.fraction(x: value.location.x, width: width)) }
+                })
+    }
+}
+
+extension View {
+    func waveformScrub(width: CGFloat, seek: @escaping (Double) -> Void) -> some View {
+        modifier(WaveformScrub(width: width, seek: seek))
+    }
+}
+
 @MainActor @Observable final class NotePlayer {
     static weak var current: NotePlayer?
     private(set) var isPlaying = false
@@ -254,10 +289,7 @@ struct OwnVoiceBubble: View {
     private var scrubber: some View {
         GeometryReader { proxy in
             Waveform(seed: item.id, progress: player.progress).frame(height: 44)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                    player.seek(to: value.location.x / max(1, proxy.size.width))
-                })
+                .waveformScrub(width: proxy.size.width) { player.seek(to: $0) }
         }.frame(height: 44).accessibilityElement(children: .ignore)
             .accessibilityLabel("Voice message position").accessibilityValue("\(Int(player.progress * 100)) percent")
             .accessibilityIdentifier("voice-seek")
@@ -314,10 +346,7 @@ struct AgentMemoBubble: View {
                         .accessibilityValue(playState.value).accessibilityHint(workspaceName)
                     GeometryReader { proxy in
                         Waveform(seed: item.id, progress: current ? model.speech.progress : 0).frame(height: 44)
-                            .contentShape(Rectangle())
-                            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                                if current { model.speech.seek(to: value.location.x / max(1, proxy.size.width)) }
-                            })
+                            .waveformScrub(width: proxy.size.width) { if current { model.speech.seek(to: $0) } }
                     }.frame(height: 44).accessibilityElement(children: .ignore)
                         .accessibilityLabel("Voice message position")
                         .accessibilityValue("\(Int((current ? model.speech.progress : 0) * 100)) percent")
