@@ -1196,6 +1196,94 @@ window.DOCS_SAMPLE = {
    "background": false
   },
   {
+   "id": "relay-web-app",
+   "icon": "link",
+   "title": "Relay: the web app",
+   "one": "Your workspaces in a browser, on any computer or phone, with your relay account: the same chats, questions and tickets as the phone app.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "Admin turns on Web app for a workspace",
+     "detail": "Off by default. Only people with a right on that workspace (on the relay admin page, People) can open it."
+    },
+    {
+     "who": "you",
+     "text": "You sign in at the relay's /app with your relay account",
+     "detail": "The relay's own sign-in page. Tick This is a shared computer on a computer that is not yours."
+    },
+    {
+     "who": "server",
+     "text": "Relay makes this browser one of your devices",
+     "detail": "Signed in for up to 30 days, or 14 days unused; a shared computer for at most 12 hours and it keeps nothing. Every write carries a check made with this browser's own key."
+    },
+    {
+     "who": "server",
+     "text": "You see only workspaces with Web app on where you have a right"
+    },
+    {
+     "who": "helper",
+     "text": "Asks a question"
+    },
+    {
+     "who": "server",
+     "text": "Relay sends a notification to the browser, if you turned them on",
+     "detail": "Encrypted for this browser. The browser shows the words only when the workspace's own key checks out, else just New message from the workspace."
+    },
+    {
+     "who": "you",
+     "text": "You answer or text back",
+     "branch": [
+      {
+       "if": "Always, allowing a command, or Merge",
+       "then": "A fresh authenticator code first"
+      },
+      {
+       "if": "A text with no connection",
+       "then": "Waits and goes out later"
+      },
+      {
+       "if": "Otherwise",
+       "then": "Sent at once"
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "An answer only counts if it fits the question as sent",
+     "end": true
+    }
+   ],
+   "good": [
+    "Install it for notifications and an icon; on iPhone: Share, then Add to Home Screen.",
+    "A text written without a connection goes out within 24 hours, or not at all.",
+    "Sign-out leaves nothing in the browser; the admin can sign out any browser on People."
+   ],
+   "related": [
+    "relay-phone",
+    "relay-w2w"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch relay whoami",
+      "who this workspace is, its phones and browsers"
+     ],
+     [
+      "orch relay send phones \"<text>\" --ticket <id>",
+      "a result to your phone and browsers"
+     ]
+    ],
+    "live": [
+     "relay"
+    ]
+   },
+   "group": "builtin",
+   "addon": "relay",
+   "on": true,
+   "running": false,
+   "background": false
+  },
+  {
    "id": "relay-webhooks",
    "icon": "bolt",
    "title": "Relay: outside services",
@@ -2345,165 +2433,6 @@ window.DOCS_SAMPLE = {
    },
    "group": "addon",
    "addon": "services",
-   "on": true,
-   "running": true,
-   "background": true
-  },
-  {
-   "id": "sheets",
-   "icon": "box",
-   "title": "Sheets",
-   "one": "Excel files you and the helpers work on together: see every sheet, type into cells, see who changed what.",
-   "steps": [
-    {
-     "who": "helper",
-     "text": "A helper makes or fills a sheet for a ticket",
-     "detail": "The sheet is an .xlsx file in the sheets folder of the workspace. The ticket gets an Open sheet button."
-    },
-    {
-     "who": "you",
-     "text": "You open it on the Sheets page and type into a cell"
-    },
-    {
-     "who": "orch",
-     "text": "Saves the file, works out the formulas again and notes who changed what",
-     "detail": "A change made from an older look at the sheet is refused, so nobody writes over a newer change; the page then shows the newest."
-    },
-    {
-     "who": "you",
-     "text": "You see the helper's changes marked in the grid and listed beside it",
-     "end": true
-    }
-   ],
-   "good": [
-    "The file stays a normal .xlsx: open it in Excel or download it from the page any time.",
-    "No AI call: the page and the formulas run on this computer.",
-    "Charts are drawn by orch next to the sheet: bars by category or a line over time, as a picture for the ticket."
-   ],
-   "related": [
-    "sheets-share",
-    "files"
-   ],
-   "tech": {
-    "cmds": [
-     [
-      "orch sheets open",
-      "start the page and open it"
-     ],
-     [
-      "orch sheets chart <sheet> <chart> --png cost.png",
-      "the chart picture for a ticket"
-     ],
-     [
-      "orch sheets link <ticket> <sheet>",
-      "put a sheet on a ticket"
-     ],
-     [
-      "orch sheets status --json",
-      "is the page running"
-     ]
-    ],
-    "files": [
-     [
-      "sheets/",
-      "the sheets of this workspace"
-     ],
-     [
-      ".orch/addons/sheets/changes.jsonl",
-      "who changed what"
-     ]
-    ],
-    "live": [
-     "self"
-    ]
-   },
-   "group": "addon",
-   "addon": "sheets",
-   "on": true,
-   "running": true,
-   "background": true
-  },
-  {
-   "id": "sheets-share",
-   "icon": "share",
-   "title": "Sheets: share by private link",
-   "one": "Send a sheet to someone outside: they open the link, type their name once and change cells; the shared copy counts until you stop sharing.",
-   "steps": [
-    {
-     "who": "you",
-     "text": "You ask to share a sheet",
-     "detail": "Sharing needs a connected publish server. Nothing is shared without your ask."
-    },
-    {
-     "who": "orch",
-     "text": "Puts a small app with only this sheet on the publish server",
-     "detail": "One app per sheet, so a link never reaches another sheet. Hidden tabs and parts orch cannot keep are refused first."
-    },
-    {
-     "who": "orch",
-     "text": "Prints the link for you to send",
-     "detail": "The ticket gets the address without the key. A view-only link can only look."
-    },
-    {
-     "who": "other",
-     "text": "Your partner opens the link, types a name once and changes cells",
-     "detail": "Every change on the link is kept with the typed name."
-    },
-    {
-     "who": "helper",
-     "text": "A helper reads and writes the shared copy, never the file here",
-     "detail": "A write from an older look at the sheet is refused, so nobody writes over a newer change."
-    },
-    {
-     "who": "orch",
-     "text": "Brings the shared copy and who changed what back here",
-     "detail": "When you or a helper ask for it. The file here is backed up first."
-    },
-    {
-     "who": "you",
-     "text": "You stop sharing: the shared copy comes back first, then every link closes",
-     "end": true
-    }
-   ],
-   "good": [
-    "Links end after 7 days unless you choose another time (1 to 90 days). New links close every old one.",
-    "The keys stay on this computer and on the server; they are never written on a ticket."
-   ],
-   "related": [
-    "sheets",
-    "publish-links"
-   ],
-   "tech": {
-    "cmds": [
-     [
-      "orch sheets share <sheet>",
-      "share it and print the link"
-     ],
-     [
-      "orch sheets range <sheet> A1:I9 --remote",
-      "read the shared copy"
-     ],
-     [
-      "orch sheets pull <sheet>",
-      "bring the shared copy here"
-     ],
-     [
-      "orch sheets unshare <sheet>",
-      "stop sharing, links closed"
-     ]
-    ],
-    "files": [
-     [
-      ".orch/addons/sheets/shares.json",
-      "the links and keys (this computer only)"
-     ]
-    ],
-    "live": [
-     "publish"
-    ]
-   },
-   "group": "addon",
-   "addon": "sheets",
    "on": true,
    "running": true,
    "background": true

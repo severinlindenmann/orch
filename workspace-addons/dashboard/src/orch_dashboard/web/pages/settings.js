@@ -1065,8 +1065,10 @@ function settingsPage() {
     null);
   const detailAddon = settingsTab === 'addons' && settingsAddon ? array(settings.addons).find(a => a.name === settingsAddon && a.name !== 'dashboard') : null;
   return fragment(h('div', {className:'settings stack form-width', 'data-key':'settings-root'}, heading('Settings', 'Make ' + clean(state.workspace || 'this workspace') + ' work your way.'),
-    h('div', {className:'settings-layout'}, h('nav', {className:'tabs settings-nav', role:'tablist', 'aria-label':'Settings'}, [['general', 'General'], ...(snapshot ? [] : [['signin', 'Sign-in']]), ['people', 'People'], ['agent', 'Helper'], ...(phoneAddon ? [['phone', phoneAddon.dashboard.label]] : []), ['addons', 'Add-ons'], ['about', 'About & updates']].map(([id, label]) => h('button', {type:'button', id:'settings-tab-' + id, role:'tab', 'aria-selected':settingsTab === id, 'aria-controls':'settings-panel-' + id, tabindex:settingsTab === id ? '0' : '-1', 'data-action':'settings-tab', 'data-tab':id}, label))), h('div', {className:'settings-content'},
+    h('div', {className:'settings-layout'}, h('nav', {className:'tabs settings-nav', role:'tablist', 'aria-label':'Settings'}, [['general', 'General'], ...(snapshot ? [] : [['signin', 'Sign-in']]), ['people', 'People'], ['agent', 'Helper'], ...(phoneAddon ? [['phone', phoneAddon.dashboard.label]] : []), ...(snapshot ? [] : [['inbox', 'Inbox']]), ['addons', 'Add-ons'], ['about', 'About & updates']].map(([id, label]) => h('button', {type:'button', id:'settings-tab-' + id, role:'tab', 'aria-selected':settingsTab === id, 'aria-controls':'settings-panel-' + id, tabindex:settingsTab === id ? '0' : '-1', 'data-action':'settings-tab', 'data-tab':id}, label))), h('div', {className:'settings-content'},
     snapshot ? null : panel('signin', settingsTab === 'signin' ? signinPanel() : []),
+    // ORCH-4002: Settings › Inbox (pages/inbox.js): one switch and level per source, locked until 30 decisions
+    snapshot ? null : panel('inbox', settingsTab === 'inbox' && typeof inboxSettingsPanel === 'function' ? inboxSettingsPanel() : []),
     panel('general', [snapshot ? null : window.OrchLook?.profileCard(), privateCard(settings), h('div', {className:'stack', 'data-key':'settings-workspace'}, h('h2', {className:'set-sub'}, 'Workspace'), h('div', {className:'card'},
       // Folder: its name plainly and Copy path; the full path only on hover (ORCH-1693: no raw path at first level).
       h('div', {className:'card-row name-row folder-row'}, h('span', {className:'set-label'}, 'Folder'), h('div', {className:'grow set-ctl'},
@@ -1788,6 +1790,9 @@ function addonNotice(view) {
   if (!view.notice) return null;
   if (noticeOlder(view) && !snapshot) {
     const tone = view.notice_tone === 'bad' ? 'error' : 'attn';
+    // E2E r12 #22: a list the add-on keeps in pages: the button opens its oldest page, where the old rows are
+    const kept = array(view.blocks).find(b => b && b.type === 'list' && Number.isInteger(b.page?.at) && Number.isInteger(b.page?.of) && b.page.at < b.page.of);
+    if (kept) return pageNotice({tone, ...noticeParts(view.notice), action:h('button', {type:'button', className:'btn primary sm', 'data-key':'notice-older', 'data-addon-page':String(kept.page.of)}, clean(view.header.link.label))});
     if (!OrchBlocks.listHasOlder(view.blocks)) return pageNotice({tone, ...noticeParts(view.notice)});
     return pageNotice({tone, ...noticeParts(view.notice), action:h('button', {type:'button', className:'btn primary sm', 'data-key':'notice-older', 'data-list-older':''}, clean(view.header.link.label))});
   }

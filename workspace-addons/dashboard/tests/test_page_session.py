@@ -603,6 +603,8 @@ ACT_ARGS = {
     "inbox.new": {"items": ["b_0123456789abcdef"]},
     "inbox.delete": {"items": ["m_0123456789abcdef"]},
     "inbox.restore": {"items": ["m_0123456789abcdef"]},
+    "inbox.back": {"items": ["m_0123456789abcdef"]},  # ORCH-4002: the Inbox page and Settings > Inbox
+    "inbox.sort": {"sources": ["phone"], "on": True, "sure": 80},
     "check.set": {"ticket": TID, "check": "c1", "done": True},
     "check.wont_do": {"ticket": TID, "check": "c1"},
     "ticket.model": {"ticket": TID, "model": "opus"},

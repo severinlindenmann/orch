@@ -17,7 +17,27 @@ D, PORT = Path(sys.argv[1]).resolve(), int(sys.argv[2])
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "workspace-addons" / "dashboard" / "src"))
 sys.path.insert(0, str(ROOT / "workspace" / "src"))
+from orch import reads  # noqa: E402
+from orch_dashboard import data  # noqa: E402
 from orch_dashboard.server import Handler, make_server  # noqa: E402
+
+# ORCH-4252: the Review list comes from the core in this process (orch.reads, the same JSON as
+# `orch review list`), as the real server reads it. With no list at all the badge counts the ticket's open
+# question while the page has no card for it, and Review waits 15 s for that card on every visit
+# (ORCH-4161), which ran the smoke out of time.
+_run_orch = data.run_orch
+
+
+def _run_orch_here(orch_bin, args, root, timeout=5.0):
+    if not orch_bin and list(args[:2]) == ["review", "list"]:
+        try:
+            return reads.answer(root, list(args))
+        except Exception:  # noqa: BLE001 - a read the core does not answer here: no list, as before
+            return None
+    return _run_orch(orch_bin, args, root, timeout)
+
+
+data.run_orch = _run_orch_here
 
 # A fixture server with no page session (nobody could sign in): the test browser counts as signed in to READ.
 # The real servers need the sign-in for every data read (ORCH-481); this fixture only listens on 127.0.0.1.

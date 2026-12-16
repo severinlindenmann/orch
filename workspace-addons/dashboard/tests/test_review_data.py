@@ -48,9 +48,12 @@ def test_review_cards_and_answered_come_from_orch(ws, tmp_path):
 
 
 def test_review_is_empty_when_orch_cannot_say(ws, tmp_path):
+    # ORCH-4161: and says it failed, so the page never reads a list that timed out as "You're up to date"
     orch = fake(tmp_path, [], [], fail=True)
-    assert load_review(ws, orch) == {"cards": [], "answered": [], "accepted": []}
-    assert load_review(ws, None) == {"cards": [], "answered": [], "accepted": []}
+    gone = {"failed": True, "cards": [], "answered": [], "accepted": []}
+    assert load_review(ws, orch) == gone
+    assert load_review(ws, None) == gone
+    assert "failed" not in load_review(ws, fake(tmp_path, [], []))
 
 
 def test_a_snapshot_carries_no_review(ws, tmp_path):

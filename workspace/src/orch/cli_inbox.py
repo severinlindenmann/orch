@@ -55,6 +55,18 @@ def add_parsers(sub, common) -> None:
     x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
     x = s.add_parser("restore", parents=[common], help="take items out of the bin again (Undo of delete)")
     x.add_argument("items", nargs="+", help="item ids (m_...)")
+    x = s.add_parser("back", parents=[common], help="take put items back into the Inbox (Undo of a put)")
+    x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
+    x = s.add_parser(
+        "sort", parents=[common], help="put on the proposed ticket by itself, per source (a person only)"
+    )
+    x.add_argument(
+        "words",
+        nargs="+",
+        metavar="SOURCE|on|off",
+        help="one or more sources as Settings > Inbox names them, then on or off",
+    )
+    x.add_argument("--sure", type=int, default=None, help="how sure orch must be, 50 to 100 (default 80)")
 
 
 def _out(args, data, text: str) -> None:
@@ -135,4 +147,16 @@ def dispatch(args, root: Path) -> bool:
         r = inbox_drop.restore(root, args.items, by=who)
         n = len(r["restored"])
         _out(args, r, f"{n} item{'s' if n != 1 else ''} back in the Inbox.")
+    elif args.sub == "back":
+        r = inbox_drop.back_to_inbox(root, args.items, by=who)
+        n = len(r["back"])
+        _out(args, r, f"{n} item{'s' if n != 1 else ''} back in the Inbox, waiting.")
+    elif args.sub == "sort":
+        *sources, word = args.words
+        if word not in ("on", "off") or not sources:
+            raise Refused("Name the sources, then on or off: orch inbox sort workspace on --sure 80")
+        r = inbox_drop.set_sort(root, sources, word == "on", args.sure, by=who)
+        state = "on" if r["on"] else "off"
+        names = ", ".join(r["sources"])
+        _out(args, r, f"Put by itself for {names}: {state}, when at least {r['sure']}% sure.")
     return True

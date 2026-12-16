@@ -400,6 +400,42 @@ def _last_result(runs: list[dict], tid: str) -> str | None:
     return f"{'Done' if r['exit'] == 0 else 'Stopped'} · {when}"
 
 
+def _helper_run(t: dict, after: datetime | None) -> tuple[datetime, datetime | None, int | None] | None:
+    """The newest helper run core recorded on the ticket (runs: started, ended, minutes) that belongs to a start at
+    `after` or later (a few minutes early: the start is written just before the run): (start, end, minutes)."""
+    best = None
+    for r in t.get("runs") or []:
+        start = parse(r.get("started")) if isinstance(r, dict) else None
+        if start and (best is None or start >= best[0]):
+            mins = r.get("minutes")
+            best = (
+                start,
+                parse(r.get("ended")),
+                mins if isinstance(mins, int) and not isinstance(mins, bool) else None,
+            )
+    if best and (after is None or best[0] >= after - timedelta(minutes=5)):
+        return best
+    return None
+
+
+def _last_cell(t: dict, last: datetime | None, runs: list[dict]) -> str:
+    """The "Last time" cell (ORCH-3745): how the newest run ended, never a bare "Started". A helper run is the
+    newest run record core keeps on the ticket (started, ended); a script run is its runs.jsonl line. The newer of
+    the two wins; "Started" stays only when neither says more (a run nothing recorded yet)."""
+    mine = [r for r in runs if r.get("ticket") == t["id"]]
+    line_at = parse(mine[-1]["at"]) if mine else None
+    helper = _helper_run(t, last)
+    if helper and (line_at is None or helper[0] > line_at):
+        start, end, _mins = helper
+        if end is None:
+            return f"Running \u00b7 since {start.astimezone():%a %H:%M}"
+        return f"Done \u00b7 {end.astimezone():%a %H:%M}"
+    result = _last_result(runs, t["id"])
+    if result:
+        return result
+    return f"Started \u00b7 {last.astimezone():%a %H:%M}" if last else "Not yet"
+
+
 def _started(tickets: list[dict], runs: list[dict], state: dict | None = None) -> list[tuple[datetime, dict]]:
     """Scheduled tickets whose newest run started after the newest finished run: nothing recorded it yet, but it
     did start ("Last result" shows it, so "Recent starts" must too)."""
@@ -414,6 +450,17 @@ def _started(tickets: list[dict], runs: list[dict], state: dict | None = None) -
         if last and not any(d >= last for d in done):
             out.append((last, t))
     return out
+
+
+def _started_result(t: dict, at: datetime) -> str:
+    """Recent starts (ORCH-3745): a start nothing wrote a finished line for says how its helper run went."""
+    helper = _helper_run(t, at)
+    if helper is None:
+        return "Started"
+    _start, end, mins = helper
+    if end is None:
+        return "Running"
+    return "Done" + (f" in {max(1, mins)} min" if mins else "")
 
 
 def _schedules(
@@ -441,7 +488,8 @@ def _schedules(
         here = local_next(cron, tz, now)
         nxt_s = f"{_day(here[0])}, {here[0]:%H:%M} {_basis(here[0])}" if here else "none"
         last = parse(sched.get("last_run"))
-        result = _last_result(runs or [], t["id"])
+        # a helper run spends plan time, a script none
+        helper = not (sched.get("script") or sched.get("group"))
         rows.append(
             (
                 nxt or now,
@@ -449,10 +497,9 @@ def _schedules(
                     "cells": {
                         "schedule": _name(t),
                         "repeats": clean(words, 200),
-                        # ORCH-1697: a repeat turned off says so once, on its switch ("Off · Started · ..." twice)
-                        "next": "None" if paused else "Paused" if not running else clean(nxt_s, 40),
-                        "last": result
-                        or (f"Started \u00b7 {last.astimezone():%a %H:%M}" if last else "Not yet"),
+                        # ORCH-3745: a repeat turned off is Paused (was "None"); its switch says Off
+                        "next": "Paused" if paused or not running else clean(nxt_s, 40),
+                        "last": _last_cell(t, last, runs or []),
                     },
                     "link": t["id"],
                     "subtitle": clean(_what_runs(t, sched), 80),
@@ -476,7 +523,12 @@ def _schedules(
                             },
                         }
                         if t["id"] in scripts_waiting
-                        else {"label": "Start now", "action": _act("run", t["id"])},
+                        else {
+                            "label": "Start now",
+                            "action": _act("run", t["id"]),
+                            # ORCH-3745: a helper run spends plan time, so one Yes/No says so first
+                            **({"confirm": "Start a helper now? It uses your plan time."} if helper else {}),
+                        },
                         {"label": "Edit", "action": {"op": "addon.edit", "args": {"target": t["id"]}}},
                     ],
                 },
@@ -784,7 +836,7 @@ def build(root: Path, now: datetime | None = None) -> dict:
                     "cells": {
                         "ticket": _name(started),
                         "when": f"{_at.astimezone():%a %H:%M}",
-                        "result": "Started",
+                        "result": _started_result(started, _at),
                     },
                     "link": started["id"],
                 }

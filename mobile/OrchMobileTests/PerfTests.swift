@@ -275,6 +275,11 @@ final class PerfTests: XCTestCase {
         XCTAssertEqual(after, ConversationBuilder.summaries(m.conversationInputs, read: m.readState))
         XCTAssertEqual(after.first?.id, "ws_perf2", "newest activity first, as before")
         XCTAssertEqual(after.first?.lastAt, iso(40_000))
+        // ORCH-3460: the kept keys are the same as keys built from scratch
+        var memo = WorkspaceSummaryKey.Memo()
+        XCTAssertEqual(memo.keys(m.conversationInputs, read: m.readState), WorkspaceSummaryKey.all(m.conversationInputs, read: m.readState))
+        m.markRead(.general(workspace: "ws_perf1"))
+        XCTAssertEqual(memo.keys(m.conversationInputs, read: m.readState), WorkspaceSummaryKey.all(m.conversationInputs, read: m.readState))
     }
 
     func testChatKeysNameTheirWorkspace() {
@@ -330,6 +335,19 @@ final class PerfTests: XCTestCase {
         _ = m.workspaceSummaries
         timed("many_d2_summaries_after_a_change_elsewhere") { m.invalidateDerivedForTests(); _ = m.workspaceSummaries }
         XCTAssertEqual(m.lastSummaryBuilds, 0, "nothing of a workspace changed: no workspace rebuilt")
+        // ORCH-3460: a read mark reuses the tickets and the unchanged workspaces' keys (were 110 ms and ~255 ms)
+        let ticketsBefore = m.tickets
+        XCTAssertFalse(ticketsBefore.isEmpty)
+        let readBefore = m.readState
+        let d3 = ms(ContinuousClock().measure {
+            m.markRead(.topic(workspace: "ws_perf3", ticket: "t_ws_perf3_3")); _ = m.tickets; _ = m.workspaceSummaries
+        })
+        print(String(format: "PERF many_d3_read_mark_tickets_and_summaries %.2f (read state changed: %@)", d3, m.readState != readBefore ? "yes" : "no"))
+        ticketsBefore.withUnsafeBufferPointer { old in
+            m.tickets.withUnsafeBufferPointer { new in XCTAssertEqual(old.baseAddress, new.baseAddress, "tickets reused, not rebuilt") }
+        }
+        XCTAssertLessThanOrEqual(m.lastSummaryBuilds, 1)
+        XCTAssertEqual(m.workspaceSummaries, ConversationBuilder.summaries(m.conversationInputs, read: m.readState))
 
         // e) one new message on a poll of 100: the merge, then what the list reads again
         let box = currentBox!

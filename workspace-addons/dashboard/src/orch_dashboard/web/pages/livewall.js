@@ -78,8 +78,11 @@ function liveWallCounts(sessions) {
 // ORCH-2149 (8): `tiles` is how many tiles the Needs you band shows. Two things on one ticket (two questions, a
 // question and a result) are one tile, so "5 need you" stood over 4 tiles while Review listed 5 cards: the line then
 // says both, "5 need you on 4 tickets".
-function liveWallSummary(sessions, total, tiles) {
+// ORCH-4161: `working` is the core's one "N working" (state.counts.working, the menu's and Monitor's number too); the
+// sessions' own count only without it (an older core).
+function liveWallSummary(sessions, total, tiles, working) {
   const c = liveWallCounts(sessions), out = [];
+  if (Number.isInteger(working) && working >= 0) c.working = working;
   c['needs-you'] = Math.max(Number(total) || 0, c['needs-you']);
   const on = Number.isInteger(tiles) && tiles > 0 && tiles < c['needs-you'] ? ' on ' + tiles + (tiles === 1 ? ' ticket' : ' tickets') : '';
   out.push(c['needs-you'] ? {s:'needs-you', text:c['needs-you'] + (c['needs-you'] === 1 ? ' needs you' : ' need you') + on} : {s:'', text:'Nobody needs you'});
@@ -110,10 +113,15 @@ function liveWallTotal(n, p) {
   return max === null ? liveWallSessions(n) : liveWallSessions(n) + ' · ' + liveWallPlaces(p);
 }
 // "8 of 8 helpers working", "3 helpers working" (no limit): also under the bar's New menu (ORCH-1660).
+// ORCH-4161: the number is the helpers working (p.working, the core's count of the header and the menu), never the
+// sessions open; and never more than the limit ("5 of 4"): a helper started past it (an urgent start, the Manager, a
+// limit lowered while helpers work) is named after it: "4 of 4 helpers working · 1 more past the limit".
 function liveWallPlaces(p) {
-  const max = Number.isInteger(p?.max) && p.max > 0 ? p.max : null, used = Number.isInteger(p?.used) ? Math.max(0, p.used) : 0;
-  const n = max === null ? used : max;
-  return (max === null ? '' : used + ' of ') + n + (n === 1 ? ' helper' : ' helpers') + ' working';
+  const max = Number.isInteger(p?.max) && p.max > 0 ? p.max : null;
+  const n = Number.isInteger(p?.working) ? Math.max(0, p.working) : Number.isInteger(p?.used) ? Math.max(0, p.used) : 0;
+  if (max === null) return n + (n === 1 ? ' helper' : ' helpers') + ' working';
+  const over = n > max ? ' · ' + (n - max) + ' more past the limit' : '';
+  return Math.min(n, max) + ' of ' + max + (max === 1 ? ' helper' : ' helpers') + ' working' + over;
 }
 // The peek: the last few lines that say something; none while a question waits (the tile shows the question).
 function liveWallPeek(s, n = LIVE_WALL_PEEK) {
@@ -318,11 +326,11 @@ function liveWallHead() {
   const ready = !!window.LiveSessions?.ready, sessions = window.LiveSessions?.list || [];
   return h('div', {className:'wall-sum', 'data-key':'wall-sum'},
     h('p', {className:'wall-hero', 'data-key':'wall-hero', role:'status'}, liveWallSummary(sessions, typeof needsYouTotal === 'function' ? needsYouTotal() : 0,
-      ready ? liveWallWithNeeds(sessions, liveWallNeeds()).filter(liveWallAsks).length : null).map(p => h('span', {className:'wall-st', 'data-s':p.s || null},
+      ready ? liveWallWithNeeds(sessions, liveWallNeeds()).filter(liveWallAsks).length : null, state?.counts?.working).map(p => h('span', {className:'wall-st', 'data-s':p.s || null},
       p.s ? h('span', {className:'wall-sym', 'aria-hidden':'true'}, LIVE_WALL_SYM[p.s]) : null, p.text))),
     // no "0 sessions" while the list is still being read
     ready ? h('p', {className:'meta', 'data-key':'wall-total'}, liveWallTotal(liveWallCounts(sessions).total,
-      typeof liveStartPlaces === 'function' ? liveStartPlaces(state?.runs, state?.settings, state?.start_line) : null)) : null,
+      typeof liveStartPlaces === 'function' ? liveStartPlaces(state?.runs, state?.settings, state?.start_line, state?.counts) : null)) : null,
     // ORCH-3738: one Start menu after the counts (pages/live.js); Runs on and the cost are in its menu (pages/livebar.js)
     typeof liveStartMenu === 'function' ? liveStartMenu() : null,
     typeof liveSignIn === 'function' ? liveSignIn() : null);

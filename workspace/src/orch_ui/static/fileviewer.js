@@ -246,7 +246,12 @@
       }
       const para = [];
       while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|\s*[-*]\s|\s*\d+\.\s|>)/.test(lines[i])) para.push(lines[i++]);
-      const p = el('p'); p.append(inlineMd(para.join(' '), f)); root.append(p);
+      // ORCH-3599: short lines ("Position 1: ...", "Position 2: ...") stay lines, as people wrote them; text
+      // wrapped at a width (a line of 60 characters or more before the last) is joined into one paragraph
+      const p = el('p');
+      if (para.length > 1 && para.slice(0, -1).every(l => l.trim().length < 60)) para.forEach((l, n) => { if (n) p.append(el('br')); p.append(inlineMd(l.trim(), f)); });
+      else p.append(inlineMd(para.join(' '), f));
+      root.append(p);
     }
     return root;
   }

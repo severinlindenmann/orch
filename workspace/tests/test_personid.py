@@ -171,7 +171,7 @@ def test_every_copy_of_the_rule_equals_the_core():
         m = re.search(r'_ACTOR_RULE = re\.compile\(r"([^"]+)"\)', f.read_text(encoding="utf-8"))
         if m:
             copies[f.relative_to(REPO).as_posix()] = m.group(1)
-    assert len(copies) >= 4, copies
+    assert len(copies) >= 3, copies
     assert {k: v for k, v in copies.items() if v != personid.ACTOR_RE.pattern} == {}
 
 

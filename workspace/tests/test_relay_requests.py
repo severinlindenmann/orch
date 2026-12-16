@@ -60,6 +60,15 @@ def test_a_new_request_waits_for_the_person_and_yes_starts_it(proj, run, rel):
     (q,) = t["questions"]
     assert q["kind"] == "relay:request" and q["options"] == [relay.REQUEST_YES, relay.REQUEST_NO]
     assert '"Please check our invoice"' in q["text"]
+    # E2E r12 #21: Review lists it, marked as a new request (it holds up no work until the person says
+    # Work on it)
+    from orch import review
+
+    (item,) = [i for i in review.stack(proj) if i["ticket"] == t["id"]]
+    assert item["new_request"] is True and item["card_kind"]["lane"] == "holds_up"
+    tickets.ask(proj, t["id"], "Which colour?", ["Red", "Blue"], None, "agent:claude")
+    other = [i for i in review.stack(proj) if i["ticket"] == t["id"] and i["key"] != q["id"]]
+    assert other and "new_request" not in other[0]
 
     tickets.answer(proj, t["id"], q["id"], relay.REQUEST_YES, "agent:claude", "cli")
     relay.apply_request_answers(proj)

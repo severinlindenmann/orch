@@ -44,7 +44,7 @@ fn set_cookie(r: &reqwest::Response) -> Option<String> {
         .get_all("set-cookie")
         .iter()
         .filter_map(|v| v.to_str().ok())
-        .find(|v| v.starts_with("orch_signin="))
+        .find(|v| v.starts_with("orch_signin_"))
         .map(|v| v.split(';').next().unwrap().to_string())
 }
 
@@ -126,8 +126,7 @@ async fn setup(t: &T, id: &str, name: &str, token: &str) -> Person {
         .starts_with("data:image/svg+xml;base64,"));
     let secret = b32dec(v["key"].as_str().unwrap());
     assert_eq!(secret.len(), 20);
-    // the first code of the setup uses the step before now, so later codes can use the current step
-    let code = totp(&secret, (now() / 30 - 1) as u64, 6);
+    let code = setup_code(&secret).await;
     let short = post_json(
         t,
         "/signin/setup/finish",
@@ -165,6 +164,19 @@ async fn setup(t: &T, id: &str, name: &str, token: &str) -> Person {
 async fn person(t: &T, name: &str, rights: Value) -> Person {
     let (id, token) = add_person(t, name, rights).await;
     setup(t, &id, name, &token).await
+}
+
+/// The first authenticator code of a setup: the step before now, so later codes can use the current
+/// step. The server takes one step either side of its own clock, so this code only works until the
+/// current 30-second step ends; close to that turn, wait for the next step first, or a slow request
+/// lands two steps later and is refused with 422 (ORCH-4184, flaky on release 85).
+async fn setup_code(secret: &[u8]) -> String {
+    const MARGIN: i64 = 5;
+    let left = 30 - now().rem_euclid(30);
+    if left <= MARGIN {
+        tokio::time::sleep(std::time::Duration::from_millis(left as u64 * 1000 + 100)).await;
+    }
+    totp(secret, (now() / 30 - 1) as u64, 6)
 }
 
 /// The authenticator code of now, with the used-step memory cleared (each test sign-in needs a fresh code).
@@ -546,7 +558,7 @@ async fn full_sign_in_with_password_and_code() {
             &t,
             &cpath,
             &[("code", &good)],
-            Some("orch_signin=forged"),
+            Some(&format!("{}=forged", ck.split('=').next().unwrap())),
             Some(ORIGIN)
         )
         .await
@@ -1547,6 +1559,19 @@ async fn outside_account_link_during_setup_then_sign_in() {
         .unwrap()
         .contains(r#""amr":["oidc:test","otp"]"#));
 
+    // ORCH-3785: two outside sign-ins started in two tabs of one browser both come back and finish
+    let (f1, f2) = (start_flow(&t, &w).await, start_flow(&t, &w).await);
+    let r1 = page_get(&t, &format!("/signin/{}/with/test", f1.flow), None).await;
+    let r2 = page_get(&t, &format!("/signin/{}/with/test", f2.flow), None).await;
+    let jar = format!("{}; {}", set_cookie(&r1).unwrap(), set_cookie(&r2).unwrap());
+    for (f, r) in [(&f1, &r1), (&f2, &r2)] {
+        let back = via_provider(&t, r, &jar).await;
+        assert_eq!(back.status(), 303);
+        assert_eq!(location(&back), format!("/signin/{}", f.flow));
+        let c = code(&t, f, &jar, &fresh_code(&t, &anna)).await;
+        assert_eq!(exchange(&t, &w, &c, &f.verifier).await.0, 200);
+    }
+
     // the provider's state works once, and only in the browser that started it
     let f = start_flow(&t, &w).await;
     let r = page_get(&t, &format!("/signin/{}/with/test", f.flow), None).await;
@@ -1555,9 +1580,13 @@ async fn outside_account_link_during_setup_then_sign_in() {
     let r2 = http().get(&to_idp).send().await.unwrap();
     let back = location(&r2).replacen(ORIGIN, "", 1);
     assert_eq!(
-        page_get(&t, &back, Some("orch_signin=other"))
-            .await
-            .status(),
+        page_get(
+            &t,
+            &back,
+            Some(&format!("{}=other", ck.split('=').next().unwrap()))
+        )
+        .await
+        .status(),
         403
     );
     assert_eq!(
@@ -2002,7 +2031,7 @@ async fn a_setup_restarted_in_another_tab_never_keeps_an_unseen_secret() {
             r.get(0)
         })
         .unwrap();
-    let code = totp(&secret, (now() / 30 - 1) as u64, 6);
+    let code = setup_code(&secret).await;
     let base = t.base.clone();
     let tok = token.clone();
     let finish = tokio::spawn(async move {
@@ -2074,4 +2103,68 @@ async fn outside_sign_in_works_after_the_provider_rotates_its_keys() {
     assert_eq!(sign_in().await, 502, "provider trouble page");
     t.app.signin.oidc.age(61);
     assert_eq!(sign_in().await, 303, "the rotated key k2 is fetched again");
+}
+
+#[tokio::test]
+async fn two_sign_ins_in_two_tabs_of_one_browser_both_finish() {
+    // ORCH-3785: each sign-in has its own browser cookie, so a second one never replaces the first's
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let one = start_flow(&t, &w).await;
+    let two = start_flow(&t, &w).await;
+    let ck1 = password(&t, &one, "Anna", PW).await;
+    let ck2 = password(&t, &two, "Anna", PW).await;
+    assert_ne!(
+        ck1.split('=').next(),
+        ck2.split('=').next(),
+        "each sign-in names its own cookie"
+    );
+    assert!(
+        !ck1.split('=').next().unwrap().contains(&one.flow),
+        "the flow id is not in the cookie name"
+    );
+    // the browser sends both cookies to every sign-in page
+    let jar = format!("{ck1}; {ck2}");
+    let c1 = code(&t, &one, &jar, &fresh_code(&t, &anna)).await;
+    let page = page_get(&t, &format!("/signin/{}", two.flow), Some(&jar))
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        page.contains("authenticator"),
+        "the second tab still shows its code step: {page}"
+    );
+    let c2 = code(&t, &two, &jar, &fresh_code(&t, &anna)).await;
+    assert_ne!(c1, c2);
+    assert_eq!(exchange(&t, &w, &c1, &one.verifier).await.0, 200);
+    assert_eq!(exchange(&t, &w, &c2, &two.verifier).await.0, 200);
+
+    // one sign-in's cookie never opens another's code step, by its name or by its value under the other's name
+    let three = start_flow(&t, &w).await;
+    let ck3 = password(&t, &three, "Anna", PW).await;
+    let swapped = format!(
+        "{}={}",
+        ck3.split('=').next().unwrap(),
+        ck1.split_once('=').unwrap().1
+    );
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/code", three.flow),
+        &[("code", &fresh_code(&t, &anna))],
+        Some(&swapped),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 403);
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/code", three.flow),
+        &[("code", &fresh_code(&t, &anna))],
+        Some(&ck1),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 403);
 }

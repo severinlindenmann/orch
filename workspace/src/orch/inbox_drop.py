@@ -641,6 +641,120 @@ def restore(root: Path, refs: list[str], *, by: str) -> dict:
     return {"restored": out}
 
 
+def back_to_inbox(root: Path, refs: list[str], *, by: str) -> dict:
+    """ORCH-4002: Undo of a put (the "put by themselves today - Undo" strip, the Undo after Put on): items
+    put on a ticket go back to waiting in the Inbox while their Inbox copy is still there (7 days). They leave
+    the ticket's list of items, so a helper no longer reads them as part of it; one history line on the ticket
+    says they went back. A guess taken back counts as a proposal not accepted."""
+    if not str(by).startswith("human:"):
+        raise Refused("Only a person takes items back into the Inbox.")
+    rows = _rows(root)
+    ids: list[str] = []
+    for ref in refs:  # a group = its items that are on a ticket now
+        if _BATCH.fullmatch(str(ref)):
+            hit = [m for m, e in rows.items() if e.get("batch") == ref and (e.get("ticket") or {}).get("id")]
+            if not hit:
+                raise Refused(f"Nothing of group {ref} is on a ticket. See them: orch inbox list --put")
+            ids += hit
+        else:
+            ids.append(str(ref))
+    items = []
+    for m in dict.fromkeys(ids):
+        e = rows.get(m)
+        if e is None or not _is_drop(e):
+            raise Refused(f"No Inbox item {m}. See them: orch inbox list --put")
+        items.append(e)
+    back, by_ticket = [], {}
+    for e in items:
+        tid = (e.get("ticket") or {}).get("id")
+        if not tid:
+            raise Refused(f"{e['id']} is not on a ticket (it is in {inbox_sorted.where(e)}).")
+        if e.get("files") and not _saved(root, e):
+            raise Refused(f"{e['id']} was put more than {PUT_KEEP_DAYS} days ago; its Inbox copy is gone.")
+    for e in items:
+        tid = e["ticket"]["id"]
+        was_guess = e.get("reason") == "guess"
+        if inbox_sorted.place(root, e, None, "drop", by=by):
+            back.append(e["id"])
+            by_ticket.setdefault(tid, []).append(e["id"])
+            if was_guess and (e.get("guess") or {}).get("ticket"):
+                with contextlib.suppress(Refused, OSError, ValueError):
+                    inbox_sorted.mark(root, e["id"], False, by=by)
+    for tid, ids in by_ticket.items():
+
+        def op(tk, ids=ids):
+            r = tk.setdefault("ext", {}).setdefault("relay", {})
+            r["messages"] = [m for m in r.get("messages", []) if m not in ids]
+            n = len(ids)
+            tickets.add_history(tk, BY, f"{n} item{'s' if n != 1 else ''} taken back into the Inbox", VIA)
+
+        with contextlib.suppress(Refused, OSError, ValueError):
+            tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
+    return {"back": back}
+
+
+UNLOCK_AFTER = 30  # ORCH-3997 challenge: a source's level unlocks after about 30 of your decisions on it
+
+
+def decisions(rows: list[dict]) -> dict:
+    """ORCH-4002: per source, how many proposals a person decided and how many of them they accepted (put
+    on the proposed ticket, or said right). Settings > Inbox shows "You accepted 41 of 44 proposals" and
+    unlocks a source's level after UNLOCK_AFTER decisions."""
+    out: dict[str, dict] = {}
+    for e in rows:
+        g = e.get("guess")
+        if not g or g.get("right") is None:
+            continue
+        d = out.setdefault(str(e.get("source") or "other"), {"decided": 0, "accepted": 0})
+        d["decided"] += 1
+        d["accepted"] += 1 if g["right"] else 0
+    return out
+
+
+SORT_SOURCES = ("phone", "computer", "mail", "webhook", "tool", "workspace")  # the Inbox's sources
+
+
+def set_sort(root: Path, sources: list[str], on: bool, sure: int | None, *, by: str) -> dict:
+    """ORCH-4002, Settings > Inbox: put a source's proposals on their ticket by itself (on/off) and how sure
+    orch must be. A person only. Turning it on or changing the level waits until the person decided
+    UNLOCK_AFTER proposals of these sources (ORCH-3997 challenge: the number must earn its meaning); off
+    always works."""
+    from orch import config
+
+    if not str(by).startswith("human:"):
+        raise Refused("Only a person changes what is put on a ticket by itself.")
+    bad = [x for x in sources if x not in SORT_SOURCES]
+    if bad or not sources:
+        raise Refused(f"'{(bad or [''])[0]}' is no Inbox source. Choose " + ", ".join(SORT_SOURCES) + ".")
+    sources = list(dict.fromkeys(sources))
+    if sure is not None and not config.SORT_SURE_MIN <= sure <= config.SORT_SURE_MAX:
+        raise Refused(f"Give a level from {config.SORT_SURE_MIN} to {config.SORT_SURE_MAX}.")
+    if on or sure is not None:
+        d = decisions(inbox_sorted.items(root))
+        done = sum(d.get(x, {}).get("decided", 0) for x in sources)
+        if done < UNLOCK_AFTER:
+            raise Refused(f"Decide {UNLOCK_AFTER - done} more proposals first; then you can turn this on.")
+    now = config.sort_on(root)
+    want = [x for x in config.SORT_ON_SOURCES if (x in now and x not in sources) or (on and x in sources)]
+    config.set_sort_on(root, ",".join(want) or "none", by=by)
+    if on and config.sort_mode(root) != "suggest":
+        config.set_sort_mode(root, "suggest", by=by)  # sorting by itself works only while orch proposes
+    if sure is not None:
+        lv = config.sort_sure_all(root)
+        for x in sources:
+            lv["by_source"][x] = int(sure)
+        config.set_sort_sure(root, config.sort_sure_text(lv), by=by)
+    return {"sources": sources, "on": on, "sure": config.sort_sure(root, sources[0])}
+
+
+def waiting_count(root: Path) -> int:
+    """How many items wait in the Inbox (the number beside Inbox in the menu). Never raises."""
+    try:
+        return sum(1 for e in inbox_sorted.items(root) if _is_drop(e) and e.get("reason") in WAITING)
+    except (OSError, ValueError, KeyError):
+        return 0
+
+
 def _gone(e: dict, now: datetime | None = None) -> bool:
     at = _at(e.get("at"))
     return at is not None and (now or _now()) - at > timedelta(days=BIN_DAYS)
@@ -696,18 +810,25 @@ def tidy(root: Path, now: datetime | None = None) -> dict:
 
 
 def _view_item(root: Path, e: dict, now: datetime) -> dict:
+    from orch import filemeta
+
     files = []
     for f in e.get("files") or []:
-        here = (files_dir(root, e["id"]) / str(f.get("name"))).is_file()
-        files.append(
-            {
-                "name": f.get("name"),
-                "size": f.get("size"),
-                "mime": f.get("mime") or "application/octet-stream",
-                "inline": (f.get("mime") in INLINE) and not e.get("secret"),
-                "here": here,
-            }
-        )
+        d = files_dir(root, e["id"])
+        here = (d / str(f.get("name"))).is_file() and not d.is_symlink()
+        row = {
+            "name": f.get("name"),
+            "size": f.get("size"),
+            "mime": f.get("mime") or "application/octet-stream",
+            "inline": (f.get("mime") in INLINE) and not e.get("secret"),
+            "here": here,
+        }
+        # ORCH-4002 (owner 11 Dec, ORCH-3998): time taken, camera and place, read from the kept original
+        if here and str(row["mime"]).startswith("image/"):
+            with contextlib.suppress(OSError, ValueError):
+                if meta := filemeta.cached(d, str(f.get("name")), int(f.get("size") or 0)):
+                    row["meta"] = meta
+        files.append(row)
     out = {
         "id": e["id"],
         "summary": e.get("summary", ""),
@@ -792,6 +913,8 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
         "view": view,
         "groups": out,
         "counts": counts,
+        "decisions": decisions(inbox_sorted.items(root)),
+        "unlock_after": UNLOCK_AFTER,
         "sure": {"default": sure["default"], "by_source": sure["by_source"]},
         "sort_on": config.sort_on(root),
     }

@@ -129,7 +129,7 @@ def test_a_dropped_ssh_connection_keeps_waiting_for_the_tests(tmp_path):
     fake.chmod(0o755)
     out = tmp_path / "out"
     env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": str(tmp_path),
-           "WINVM_LOCK": str(tmp_path / "lock"), "WINVM_DROP_PAUSE": "0", "WINVM_REPO": str(ROOT)}
+           "WINVM_SLOT_DIR": str(tmp_path / "slot"), "WINVM_DROP_PAUSE": "0", "WINVM_REPO": str(ROOT)}
     r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(out)],
                        env=env, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -137,6 +137,12 @@ def test_a_dropped_ssh_connection_keeps_waiting_for_the_tests(tmp_path):
     assert (tmp_path / "waits").read_text().strip() == "3"
     log = (out / "tests.log").read_text()
     assert "42 passed" in log and "connection drops while waiting for the tests: 2" in log
+    # ORCH-4198: the clone boots 1 h behind (hardware clock read as local time); its clock is set from the Mac's
+    # before setup downloads anything, or https to PyPI can fail as "not valid yet".
+    calls = (tmp_path / "calls").read_text().splitlines()
+    clock = next(i for i, c in enumerate(calls) if c.startswith("ssh ") and "Set-Date" in c)
+    setup = next(i for i, c in enumerate(calls) if c.startswith("run ") and "setup.ps1" in c)
+    assert clock < setup and "[DateTimeKind]::Utc" in calls[clock] and "ToLocalTime()" in calls[clock]
 
 
 def test_setup_retries_a_download_on_a_fresh_clone():
@@ -221,7 +227,7 @@ def test_a_taken_vm_slot_waits_instead_of_failing_the_commit(tmp_path):
     fake.chmod(0o755)
     out = tmp_path / "out"
     env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": str(tmp_path),
-           "WINVM_LOCK": str(tmp_path / "lock"), "WINVM_SLOT_PAUSE": "0", "WINVM_REPO": str(ROOT)}
+           "WINVM_SLOT_DIR": str(tmp_path / "slot"), "WINVM_SLOT_PAUSE": "0", "WINVM_REPO": str(ROOT)}
     r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(out)],
                        env=env, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -233,3 +239,74 @@ def test_a_taken_vm_slot_waits_instead_of_failing_the_commit(tmp_path):
     r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(tmp_path / "out2")],
                        env={**env, "WINVM_SLOT_WAIT": "0"}, capture_output=True, text=True, timeout=120)
     assert r.returncode != 0 and "no free Windows VM slot" in r.stdout
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="needs git")
+def test_the_dispatchers_own_copy_keeps_itself_on_develop(tmp_path, monkeypatch):
+    """ORCH-4185: the service ran from a copy left on 8fd3bd6a0, without the merged wait for a taken VM slot
+    (ORCH-4097), and 36f1c433 went red in 0 min. A detached, clean copy now moves to the newest develop by itself;
+    a branch, local changes or WINVM_SELF_UPDATE=0 are left alone."""
+    d = _dispatch()
+
+    def g(repo, *args):
+        r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        return r.stdout.strip()
+
+    origin, copy = tmp_path / "origin", tmp_path / "copy"
+    origin.mkdir()
+    g(origin, "init", "-q", "-b", "develop")
+    for k, v in {"user.name": "t", "user.email": "t@t", "commit.gpgsign": "false"}.items():
+        g(origin, "config", k, v)
+    (origin / "f").write_text("1")
+    (origin / "e2e" / "winvm").mkdir(parents=True)
+    (origin / "e2e" / "winvm" / "dispatch.py").write_text("x = 1\n")
+    g(origin, "add", "-A")
+    g(origin, "commit", "-q", "-m", "one")
+    old = g(origin, "rev-parse", "HEAD")
+    subprocess.run(["git", "clone", "-q", str(origin), str(copy)], check=True)
+    g(copy, "checkout", "-q", "--detach", old)
+    (origin / "f").write_text("2")
+    g(origin, "commit", "-q", "-am", "two")
+    new = g(origin, "rev-parse", "HEAD")
+
+    monkeypatch.setenv("WINVM_SELF_UPDATE", "0")
+    assert d.keep_current(copy) is False and g(copy, "rev-parse", "HEAD") == old
+    monkeypatch.delenv("WINVM_SELF_UPDATE")
+    (copy / "f").write_text("local change")
+    assert d.keep_current(copy) is False and g(copy, "rev-parse", "HEAD") == old
+    g(copy, "checkout", "-q", "--", "f")
+    assert d.keep_current(copy) is True and g(copy, "rev-parse", "HEAD") == new
+    assert d.keep_current(copy) is False  # already on the newest develop
+
+    # a develop whose dispatch.py does not compile is not taken
+    (origin / "e2e" / "winvm" / "dispatch.py").write_text("def broken(:\n")
+    g(origin, "add", "-A")
+    g(origin, "commit", "-q", "-m", "broken")
+    assert d.keep_current(copy) is False and g(copy, "rev-parse", "HEAD") == new
+
+    g(copy, "checkout", "-q", "-b", "mine", old)  # someone's branch is never moved
+    assert d.keep_current(copy) is False and g(copy, "rev-parse", "HEAD") == old
+
+
+def test_the_loop_moves_its_copy_but_once_and_dry_run_never_do(monkeypatch, tmp_path):
+    src = (ROOT / "e2e" / "winvm" / "dispatch.py").read_text(encoding="utf-8")
+    assert "if not (a.once or a.dry_run) and keep_current(HERE.parents[1]):" in src
+    d = _dispatch()
+    monkeypatch.setenv("WINVM_OUT", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
+    monkeypatch.setattr(d, "keep_current", lambda repo: pytest.fail("--once never moves the copy"))
+    monkeypatch.setattr(d, "runner_mode", lambda: "github")
+    assert d.main() == 0
+
+
+def test_the_windows_waits_never_count_on_the_clock():
+    """ORCH-4185: a fresh clone boots one hour behind and Windows corrects its clock mid-run; the scheduler flow's
+    420 s wait and the 1800 s task wait both ended at once (the flow log stopped after 271 s). Waits use a
+    Stopwatch, and the setup syncs the clock before anything is timed."""
+    for name in ("scheduler-flow.ps1", "standard-user-flow.ps1", "run-as-standard-user.ps1"):
+        src = (ROOT / "e2e" / "windows" / name).read_text(encoding="utf-8")
+        assert "(Get-Date) - $t0" not in src, name
+        assert "[Diagnostics.Stopwatch]::StartNew()" in src, name
+    setup = (ROOT / "e2e" / "winvm" / "setup.ps1").read_text(encoding="utf-8")
+    assert setup.index('Step "clock"') < setup.index('Step "uv"') and "w32tm /resync /force" in setup

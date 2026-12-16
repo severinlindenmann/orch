@@ -1044,9 +1044,24 @@ def load_counts(
     if hasattr(core, "blocked"):  # ORCH-3401: what Home draws as blocked rows (a snapshot has no logins)
         kw["logins"], kw["services"] = logins, services
     try:
-        return core.summary(tickets, runs, **kw)
+        out = core.summary(tickets, runs, **kw)
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
+    if root is not None and isinstance(out, dict):
+        out["places"] = load_places(root)  # ORCH-4161: Live's "n of max", from the limit's own count
+    return out
+
+
+def load_places(root: Path) -> dict | None:
+    """{held, max}: the helpers holding a place against Settings > Helper > Helpers at once, as the core checks the
+    limit (runs_live.places). None with an older core or an unreadable run folder: the page counts as before."""
+    try:
+        from orch import runs_live
+
+        p = runs_live.places(root)
+    except Exception:  # noqa: BLE001 - an older core or unreadable run records
+        return None
+    return p if isinstance(p, dict) else None
 
 
 def add_spend(root: Path, tickets: list[dict], background: bool = False) -> None:
@@ -1326,6 +1341,14 @@ def load_ticket_chats(root: Path, orch_bin: str | None) -> list | None:
 def load_chat_days(root: Path, orch_bin: str | None) -> list | None:
     d = run_orch(orch_bin, ["chat", "days", "--json"], root)
     return d if isinstance(d, list) else None
+
+
+def _inbox_waiting(root: Path) -> int:
+    try:
+        from orch import inbox_drop
+    except ImportError:
+        return 0
+    return inbox_drop.waiting_count(root)
 
 
 def load_inbox(root: Path, orch_bin: str | None, view: str = "waiting") -> dict | None:
@@ -2083,7 +2106,8 @@ def _own_link_keys(root: Path, obj, in_text: bool = False):
 
 def load_review(root: Path, orch_bin: str | None) -> dict:
     """The Review page's data: what waits (`orch review list --json`) and what was decided
-    (`orch review list --answered --json`). Empty lists when orch cannot say."""
+    (`orch review list --answered --json`). Empty lists when orch cannot say; then `failed` is true (ORCH-4161: a
+    busy computer can time the list out, and the page must not read that as "nothing waits")."""
     with ThreadPoolExecutor(max_workers=3) as pool:
         f_cards = pool.submit(run_orch, orch_bin, ["review", "list", "--json"], root)
         f_done = pool.submit(_answered_newest, root, orch_bin)
@@ -2094,8 +2118,10 @@ def load_review(root: Path, orch_bin: str | None) -> dict:
         cards = cards.get("cards")
     if isinstance(done, dict):
         done = done.get("answered", done.get("entries"))
+    failed = not isinstance(cards, list)
     cards, done = _own_link_keys(root, cards), _own_link_keys(root, done)
     return {
+        **({"failed": True} if failed else {}),
         "cards": [c for c in cards if isinstance(c, dict)] if isinstance(cards, list) else [],
         # newest first; the live state carries the newest ANSWERED_MAX only (ORCH-522: thousands at 10,000 tickets)
         "answered": [c for c in done if isinstance(c, dict)][:ANSWERED_MAX] if isinstance(done, list) else [],
@@ -2421,6 +2447,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "chat": chat,
         # Chats page (team chat step 1): tickets with chat lines or an open question, newest first, unread counts
         "ticket_chats": ticket_chats,
+        # ORCH-4002: the number beside Inbox in the menu (live page only; a shared copy has no Inbox)
+        "inbox": {"waiting": _inbox_waiting(root)} if with_settings else None,
         "needs": needs if isinstance(needs, list) else [],
         "parked": f_parked.result() if f_parked else [],  # ORCH-2431: live page only
         "paused": load_paused(root) if with_settings else None,  # W-043: live page only

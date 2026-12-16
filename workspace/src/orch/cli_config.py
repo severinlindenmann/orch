@@ -63,6 +63,7 @@ KEYS = (
     "workflow.prepare_daily_limit",
     "workflow.dispatcher",
     "workflow.dispatcher_helpers",
+    "workflow.budget_cap_percent",
     "workflow.copies",
     "workflow.copies_max",
     "workflow.copy_setup",
@@ -137,6 +138,13 @@ def _choose(root: Path, name: str, args) -> str:
     by = _actor(args)
     adapters.load(name, root)  # refuses a name nobody knows
     config.select_agent(root, name, by)
+    # ORCH-4156: the saved login rows follow the pick at once, not after the next check (up to 15 minutes)
+    try:
+        from orch import health
+
+        health.rechoose(root)
+    except Exception:  # noqa: BLE001  the pick is saved; the next background check marks the rows
+        pass
     return name
 
 
@@ -341,6 +349,7 @@ def _config(args, root: Path) -> None:
             "workflow.prepare_daily_limit": lambda: config.prepare_daily_limit(root),
             "workflow.dispatcher": lambda: config.dispatcher_on(root),
             "workflow.dispatcher_helpers": lambda: config.dispatcher_helpers(root),
+            "workflow.budget_cap_percent": lambda: config.budget_cap_percent(root),
             "workflow.copies": lambda: config.copies_mode(root),
             "workflow.copies_max": lambda: config.copies_max(root),
             "workflow.copy_setup": lambda: config.copy_setup(root),
@@ -641,6 +650,21 @@ def _config(args, root: Path) -> None:
             args,
             {"workflow.dispatcher_helpers": n},
             f"Saved: {n} helpers while the budget is on pace (at most {2 * n} when it is behind).",
+        )
+    elif args.sub == "set" and args.key == "workflow.budget_cap_percent":
+        v = args.value.strip().rstrip("%").strip()
+        if not (v.isascii() and v.isdigit()):
+            raise Refused("Give a percent from 50 to 100.")
+        # a higher cap spends more: raising is the owner's choice
+        if int(v) > config.budget_cap_percent(root) and not _actor(args).startswith("human:"):
+            raise Refused(
+                "Only the owner raises this: orch config set in their own terminal. Lowering is fine."
+            )
+        n = config.set_budget_cap_percent(root, v)
+        _out(
+            args,
+            {"workflow.budget_cap_percent": n},
+            f"Saved: the dispatcher aims to use {n} % of the weekly budget by each reset.",
         )
     elif args.sub == "set" and args.key == "workflow.away":
         if args.value not in ("on", "off"):
