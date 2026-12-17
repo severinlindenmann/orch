@@ -1807,6 +1807,11 @@
     "summary": "Put a Bin entry or a removed shared skill back, never over another skill",
     "who": "people",
     "writes": []
+   },
+   "seen": {
+    "summary": "Mark the new and changed shared skills as seen, so the note goes away",
+    "who": "people",
+    "writes": []
    }
   },
   "agents_block": "skills/orch-skills/AGENTS-block.md",
@@ -1941,7 +1946,7 @@
   ],
   "leave": false,
   "name": "skills",
-  "needs": false,
+  "needs": true,
   "orch_api": 1,
   "page": {
    "label": "Open Skills",

@@ -1,0 +1,177 @@
+"""Which shared skills are new or changed since the person last looked (ORCH-4114).
+
+Each relay update writes the admin's offered versions and the names taken here into `.orch/secrets/shared.json`
+(the core; this add-on only reads it). This module keeps its own copy of what was last seen in
+`.orch/addons/skills/seen.json` (orch.skills-seen/1):
+
+    {"schema": ..., "seen": {name: version}, "logged": {name: version}, "since": "<time first noticed>"}
+
+- seen: the versions the person said OK to; a taken skill missing there is new, a higher version is changed.
+- logged: the versions already written into `orch skills history`, so each arrival is written there once.
+- since: when the open changes were first noticed (the Needs row's `since`).
+
+The first time (no seen.json) the copy is written quietly: no note for skills that were there before. A skill the
+person removed here, or one refused on this computer, is not taken and so never named; removals are not news.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+
+from . import model, shared
+from .switches import MAX_BYTES, Refused, _is_link, safe_path
+
+SCHEMA = "orch.skills-seen/1"
+SEEN = Path(".orch") / "addons" / "skills" / "seen.json"
+TARGET = "skills:changed"  # the one target of the `seen` act
+SHOW = 5  # names in the note before "and N more"
+
+
+def _ints(d) -> dict[str, int]:
+    if not isinstance(d, dict):
+        return {}
+    return {k: v for k, v in d.items() if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool)}
+
+
+def taken(root: Path) -> dict[str, int]:
+    """{name: version} of the shared skills the last relay update put into this workspace."""
+    doc = shared._shared_doc(root)
+    names = doc.get("skills")
+    offered = shared.offered(root)
+    if not isinstance(names, list):
+        return {}
+    return {n: offered[n] for n in names if isinstance(n, str) and n in offered}
+
+
+def _read(root: Path) -> dict | None:
+    p = Path(root) / SEEN
+    try:
+        if _is_link(p) or not p.is_file() or p.stat().st_size > MAX_BYTES:
+            return None
+        doc = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
+        return None
+    return {"seen": _ints(doc.get("seen")), "logged": _ints(doc.get("logged")), "since": doc.get("since")}
+
+
+def _write(root: Path, state: dict) -> None:
+    path = safe_path(root, SEEN)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path = safe_path(root, SEEN)
+    doc = {"schema": SCHEMA, "seen": state["seen"], "logged": state["logged"]}
+    if state.get("since"):
+        doc["since"] = state["since"]
+    tmp = path.with_name(f".seen.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _diff(seen: dict[str, int], now: dict[str, int]) -> list[dict]:
+    out = []
+    for name in sorted(now):
+        v = now[name]
+        if name not in seen:
+            out.append({"name": name, "what": "new", "version": v})
+        elif v > seen[name]:
+            out.append({"name": name, "what": "changed", "version": v, "was": seen[name]})
+    return out
+
+
+def look(root: Path, log=None) -> list[dict]:
+    """The open changes ([] when none). Writes the quiet first copy, notes when changes were first seen, and
+    writes each arrival once into the history through `log(name, what, version)`."""
+    now = taken(root)
+    state = _read(root)
+    if state is None:
+        with contextlib.suppress(OSError, Refused):  # a copy that cannot be written: the next look tries again
+            _write(root, {"seen": dict(now), "logged": dict(now), "since": None})
+        return []
+    found = _diff(state["seen"], now)
+    dirty = False
+    for c in _diff(state["logged"], now):
+        if log is not None:
+            with contextlib.suppress(OSError, Refused):
+                log(c["name"], "arrived" if c["what"] == "new" else "updated", c["version"])
+        state["logged"][c["name"]] = c["version"]
+        dirty = True
+    if found and not state.get("since"):
+        state["since"], dirty = model.now(), True
+    if not found and state.get("since"):
+        state["since"], dirty = None, True
+    if dirty:
+        with contextlib.suppress(OSError, Refused):
+            _write(root, state)
+    return found
+
+
+def mark_seen(root: Path) -> list[dict]:
+    """The person said OK: everything taken now counts as seen. Returns what was open."""
+    found = look(root)
+    state = _read(root) or {"seen": {}, "logged": {}}
+    state["seen"] = taken(root)
+    state["logged"] = {**state.get("logged", {}), **state["seen"]}
+    state["since"] = None
+    _write(root, state)
+    return found
+
+
+def tags(root: Path) -> dict[str, str]:
+    """{name: "new" | "changed"} for the Skills page, without writing anything."""
+    state = _read(root)
+    if state is None:
+        return {}
+    return {c["name"]: c["what"] for c in _diff(state["seen"], taken(root))}
+
+
+def words(found: list[dict]) -> tuple[str, str]:
+    """(title, text) of the note in plain words."""
+    new = sum(1 for c in found if c["what"] == "new")
+    changed = len(found) - new
+    parts = []
+    if new:
+        parts.append(f"{new} new")
+    if changed:
+        parts.append(f"{changed} changed")
+    title = "Shared skills: " + " and ".join(parts) + " since you last looked"
+    names = [f"{c['name']} ({'new' if c['what'] == 'new' else 'changed'})" for c in found[:SHOW]]
+    text = ", ".join(names)
+    if len(found) > SHOW:
+        text += f" and {len(found) - SHOW} more"
+    return title, text + ". See them on the Skills page."
+
+
+def needs_rows(root: Path, log=None) -> list[dict]:
+    """The Needs row (contracts/needs.schema.json): one quiet note with an OK button, or nothing."""
+    found = look(root, log)
+    if not found:
+        return []
+    key = hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:12]
+    title, text = words(found)
+    state = _read(root) or {}
+    return [
+        {
+            "id": f"skills:changed:{key}",
+            "source": "skills",
+            "kind": "skills:changed",
+            "ticket": None,
+            "title": title,
+            "text": text,
+            "tone": "warn",
+            "since": state.get("since") or model.now(),
+            "cli": "orch skills seen",
+            "actions": [
+                {
+                    "label": "OK",
+                    "verb": "seen",
+                    "target": TARGET,
+                    "review": {"done": "Marked as seen"},
+                }
+            ],
+        }
+    ]
