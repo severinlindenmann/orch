@@ -120,7 +120,8 @@ def label(link: str) -> str:
         p = link[len("file://") :]
         if not p.startswith("/") or ".." in p.split("/"):
             raise Refused("A file link names a folder by its full path: file:///path/to/repo")
-        return p.removesuffix("/")
+        p = p.removesuffix("/")
+        return p[1:] if re.match(r"/[A-Za-z]:/", p) else p  # file:///C:/x on Windows reads C:/x
     m = URL_RE.fullmatch(link) or SCP_RE.fullmatch(link)
     if not m:
         raise Refused("That is not a git link. Use an https, ssh or file link to a git repository.")
