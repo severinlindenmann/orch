@@ -231,7 +231,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/tree":
             return self._json(index.tree(root))
         if path == "/api/folder":
-            return self._json(index.folder(root, q.get("p", "")))
+            num = lambda k, d: min(int(q[k]), 10**9) if (q.get(k) or "").isdigit() else d
+            return self._json(
+                index.folder(
+                    root,
+                    q.get("p", ""),
+                    offset=num("offset", 0),
+                    limit=num("limit", index.FOLDER_PAGE),
+                    sort=q.get("sort", "name"),
+                    desc=q.get("dir") == "desc",
+                )
+            )
         if path == "/api/tickets":
             return self._json({"groups": index.ticket_groups(root)})
         if path == "/api/ticket-files":

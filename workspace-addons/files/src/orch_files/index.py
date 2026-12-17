@@ -158,37 +158,63 @@ def _body(con: sqlite3.Connection, rowid: int) -> str:
 VERSION = re.compile(r"^(?P<base>.+?)[-_ .]?v(?:ersion)?[-_ ]?(?P<n>\d{1,3})$", re.IGNORECASE)
 
 
+# Ticket files read before, by path: (size, changed time) -> what _tickets made of it. A re-check of a workspace
+# with 1,500 tickets parsed every ticket file on every pass (ORCH-4414: most of a 2.8 s pass); now only changed ones.
+_TICKET_CACHE: dict[str, tuple[tuple[int, int], dict | None]] = {}
+
+
 def _tickets(root: Path) -> dict[str, dict]:
     out: dict[str, dict] = {}
     base = Path(root) / ".orch" / "tickets"
     try:
-        names = [n for n in os.listdir(base) if n.endswith(".json") and walk.TICKET_ID.fullmatch(n[:-5])]
+        entries = [
+            e for e in os.scandir(base) if e.name.endswith(".json") and walk.TICKET_ID.fullmatch(e.name[:-5])
+        ]
     except OSError:
         return out
-    for n in names:
-        p = base / n
+    for e in entries:
+        n = e.name
         try:
-            st = p.stat()
-            if st.st_size > 8 * 1024 * 1024:
-                continue
-            t = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            st = e.stat()
+        except OSError:
             continue
-        if not isinstance(t, dict):
+        sig = (st.st_size, st.st_mtime_ns)
+        hit = _TICKET_CACHE.get(e.path)
+        if hit and hit[0] == sig:
+            if hit[1] is not None:
+                out[n[:-5]] = hit[1]
             continue
-        titles: dict[str, str] = {}
-        for c in t.get("checklist") or []:
-            for ev in (c or {}).get("evidence") or [] if isinstance(c, dict) else []:
-                if isinstance(ev, dict) and ev.get("type") == "file" and ev.get("title") and ev.get("ref"):
-                    titles.setdefault(str(ev["ref"]).rsplit("/", 1)[-1], str(ev["title"])[:160])
-        out[n[:-5]] = {
-            "key": str(t.get("key") or n[:-5])[:32],
-            "title": " ".join(str(t.get("title") or "").split())[:200] or n[:-5],
-            "status": str(t.get("status") or ""),
-            "updated": str(t.get("updated_at") or t.get("created_at") or ""),
-            "titles": titles,
-        }
+        made = _ticket_of(e.path, n[:-5], st.st_size)
+        if len(_TICKET_CACHE) > 50_000:  # gone tickets of many workspaces: start again rather than grow
+            _TICKET_CACHE.clear()
+        _TICKET_CACHE[e.path] = (sig, made)
+        if made is not None:
+            out[n[:-5]] = made
     return out
+
+
+def _ticket_of(path: str, tid: str, size: int) -> dict | None:
+    if size > 8 * 1024 * 1024:
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            t = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(t, dict):
+        return None
+    titles: dict[str, str] = {}
+    for c in t.get("checklist") or []:
+        for ev in (c or {}).get("evidence") or [] if isinstance(c, dict) else []:
+            if isinstance(ev, dict) and ev.get("type") == "file" and ev.get("title") and ev.get("ref"):
+                titles.setdefault(str(ev["ref"]).rsplit("/", 1)[-1], str(ev["title"])[:160])
+    return {
+        "key": str(t.get("key") or tid)[:32],
+        "title": " ".join(str(t.get("title") or "").split())[:200] or tid,
+        "status": str(t.get("status") or ""),
+        "updated": str(t.get("updated_at") or t.get("created_at") or ""),
+        "titles": titles,
+    }
 
 
 def nice_title(name: str) -> str:
@@ -255,6 +281,7 @@ def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> 
         try:
             folds = _folds(con)
             tickets = _tickets(root)
+            known_tickets = {r[0] for r in con.execute("SELECT id FROM tickets")}
             changed_tickets = _store_tickets(con, tickets)
             known = {r[0]: (r[1], r[2], r[3]) for r in con.execute("SELECT path, id, size, mtime FROM files")}
             seen: set[str] = set()
@@ -316,11 +343,16 @@ def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> 
             pr.removed = len(gone)
             if changed_tickets:
                 _rename_ticket_files(con, tickets, changed_tickets, folds)
+            if pr.changed or pr.removed or changed_tickets or set(tickets) != set(known_tickets):
+                _bump(con)
             con.execute("INSERT OR REPLACE INTO meta VALUES('names_at', ?)", (str(time.time()),))
             con.execute("INSERT OR REPLACE INTO meta VALUES('ignored_shown', ?)", ("1" if show else "0",))
             con.commit()
             con.execute("UPDATE files SET text_state=0 WHERE text_state=3")  # last pass could not read them
+            read_before = pr.read
             _read_texts(con, root, folds, text_seconds, pr, on_progress)
+            if pr.read != read_before:  # a title, kind or private mark may have come from the text
+                _bump(con)
             pr.total = con.execute("SELECT count(*) FROM files").fetchone()[0]
             pr.unread = con.execute("SELECT count(*) FROM files WHERE text_state=0").fetchone()[0]
             con.execute("INSERT OR REPLACE INTO meta VALUES('checked_at', ?)", (str(time.time()),))
@@ -329,6 +361,12 @@ def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> 
             con.close()
     pr.seconds = round(time.monotonic() - t0, 3)
     return pr
+
+
+def _bump(con: sqlite3.Connection) -> None:
+    """One more change the page shows: it redraws only when this number moves, not on every quiet re-check."""
+    row = con.execute("SELECT v FROM meta WHERE k='rev'").fetchone()
+    con.execute("INSERT OR REPLACE INTO meta VALUES('rev', ?)", (str(int(row[0]) + 1 if row else 1),))
 
 
 def _store_tickets(con: sqlite3.Connection, tickets: dict[str, dict]) -> set[str]:
@@ -482,7 +520,7 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
             names = con.execute(
                 f"SELECT {COLS} FROM fts JOIN files f ON f.id = fts.rowid WHERE fts MATCH ? "
                 "ORDER BY bm25(fts, 1.0, 0.0), f.mtime DESC LIMIT ?",
-                (_match(long, "name"), limit + len(short) * limit),
+                (_match(long, "name"), limit + 1 + len(short) * limit),
             ).fetchall()
             seen = set()
             for r in names:
@@ -490,11 +528,11 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
                     continue
                 seen.add(r["id"])
                 items.append({**_row(r), "found": "name"})
-            if len(items) < limit and not names_only:
+            if len(items) <= limit and not names_only:
                 rest = con.execute(
                     f"SELECT {COLS} FROM fts JOIN files f ON f.id = fts.rowid WHERE fts MATCH ? "
                     "ORDER BY bm25(fts, 0.0, 1.0), f.mtime DESC LIMIT ?",
-                    (_match(long), limit * 2),
+                    (_match(long), limit * 2 + 1),
                 ).fetchall()
                 for r in rest:
                     if r["id"] in seen:
@@ -504,20 +542,20 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
                         continue
                     seen.add(r["id"])
                     items.append({**_row(r), "found": "text", "line": line})
-                    if len(items) >= limit:
+                    if len(items) > limit:
                         break
         elif short:
             like = "%" + short[0].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             rows = con.execute(
                 f"SELECT {COLS} FROM files f WHERE lower(f.name) LIKE ? ESCAPE '\\' "
                 "OR lower(coalesce(f.title, '')) LIKE ? ESCAPE '\\' ORDER BY f.mtime DESC LIMIT ?",
-                (like, like, limit * 4),
+                (like, like, limit * 4 + 1),
             ).fetchall()
             for r in rows:
                 hay = fold(r["name"] + " " + (r["title"] or ""))
                 if all(s in hay for s in short):
                     items.append({**_row(r), "found": "name"})
-                if len(items) >= limit:
+                if len(items) > limit:
                     break
         total = con.execute("SELECT count(*) FROM files").fetchone()[0]
         unread = con.execute("SELECT count(*) FROM files WHERE text_state=0").fetchone()[0]
@@ -528,6 +566,7 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
     return {
         "query": q,
         "items": items[:limit],
+        "more": len(items) > limit,  # more files match than these: the page says so, never "100 files"
         "total": total,
         "unread": unread,
         "ms": round((time.perf_counter() - t0) * 1000, 1),
@@ -548,11 +587,13 @@ def status(root: Path) -> dict:
         row = con.execute("SELECT v FROM meta WHERE k='checked_at'").fetchone()
         names = con.execute("SELECT v FROM meta WHERE k='names_at'").fetchone()
         shown = con.execute("SELECT v FROM meta WHERE k='ignored_shown'").fetchone()
+        rev = con.execute("SELECT v FROM meta WHERE k='rev'").fetchone()
         return {
             "ready": bool(names),
             "total": total,
             "unread": unread,
             "checked_at": float(row[0]) if row else None,
+            "rev": int(rev[0]) if rev else 0,  # moves only when what the page lists changed
             "ignored_shown": bool(shown and shown[0] == "1"),  # the list was read with that switch
         }
     except sqlite3.Error:
@@ -561,19 +602,42 @@ def status(root: Path) -> dict:
         con.close()
 
 
-def folder(root: Path, path: str) -> dict:
-    """The sub-folders (with how many files are inside each, all levels) and the files of one of your folders."""
+FOLDER_PAGE = 300  # files one /api/folder answer holds: 20,000 in one answer were 4.9 MB (ORCH-4414)
+FOLDER_PAGE_MAX = 2000
+SORTS = {
+    # hidden files (a name that starts with a dot) after the person's own ones, as the page always showed them
+    "name": "(substr(f.name, 1, 1) = '.'), f.name COLLATE NOCASE {dir}, f.id",
+    "kind": "f.kind {dir}, f.name COLLATE NOCASE, f.id",
+    "size": "f.size {dir}, f.name COLLATE NOCASE, f.id",
+    "changed": "f.mtime {dir}, f.name COLLATE NOCASE, f.id",
+}
+
+
+def folder(
+    root: Path, path: str, offset: int = 0, limit: int = FOLDER_PAGE, sort: str = "name", desc: bool = False
+) -> dict:
+    """The sub-folders (with how many files are inside each, all levels) and one page of the files of one of your
+    folders, sorted here (a page of a folder can only be sorted where the whole folder is): `total` files in all,
+    `offset` where this page starts. The sub-folders come with the first page only."""
     con = connect(root)
     try:
         path = path.strip("/")
         prefix = path + "/" if path else ""
+        offset = max(0, int(offset))
+        limit = max(1, min(int(limit), FOLDER_PAGE_MAX))
+        order = SORTS.get(sort, SORTS["name"]).format(dir="DESC" if desc else "ASC")
+        total = con.execute(
+            "SELECT count(*) FROM files WHERE ticket IS NULL AND folder=?", (path,)
+        ).fetchone()[0]
         files = [
             _row(r)
             for r in con.execute(
-                f"SELECT {COLS} FROM files f WHERE f.ticket IS NULL AND f.folder=? ORDER BY f.name COLLATE NOCASE",
-                (path,),
+                f"SELECT {COLS} FROM files f WHERE f.ticket IS NULL AND f.folder=? ORDER BY {order} LIMIT ? OFFSET ?",
+                (path, limit, offset),
             )
         ]
+        if offset:
+            return {"path": path, "folders": [], "files": files, "total": total, "offset": offset}
         subs: dict[str, int] = {}
         if prefix:
             # not LIKE: it ignores case for ASCII, so 'Docs/' also counted 'docs/...' on Linux (ORCH-3796)
@@ -598,6 +662,8 @@ def folder(root: Path, path: str) -> dict:
                 for k, v in sorted(subs.items(), key=lambda x: x[0].lower())
             ],
             "files": files,
+            "total": total,
+            "offset": 0,
         }
     finally:
         con.close()
