@@ -110,7 +110,8 @@ struct MediaPicker: View {
             importFiles(result)
         }
         .onDisappear { if !finished { removePrepared(drafts) } }   // swiped away: nothing prepared stays in the temp folder
-        .photosPicker(isPresented: $libraryOpen, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .photosPicker(isPresented: $libraryOpen, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]),
+                      preferredItemEncoding: .current)  // the original file with its metadata, never a converted copy
         .task(id: photos) { await loadPhotos() }
         .task(id: locationRequest) {
             if step == .location { await findLocation() }
@@ -178,7 +179,7 @@ struct MediaPicker: View {
     }
 
     private var libraryChoice: some View {
-        PhotosPicker(selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos])) {
+        PhotosPicker(selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
             MediaTile(label: "Photos", icon: "photo", color: Theme.purple)
         }
         .accessibilityLabel("Photos").accessibilityIdentifier("media-photos")
@@ -501,7 +502,8 @@ struct MediaCamera: UIViewControllerRepresentable {
                 }
                 return
             }
-            let data = (info[.originalImage] as? UIImage)?.jpegData(compressionQuality: 1)
+            // the camera's metadata goes with the picture (ORCH-3998)
+            let data = (info[.originalImage] as? UIImage).flatMap { MediaPrep.cameraJPEG($0, metadata: info[.mediaMetadata] as? [AnyHashable: Any]) }
             Task { @MainActor in
                 if let data { self.completion(.success([data])) }
                 else { self.completion(.failure(MediaPrep.Problem.notAnImage)) }
