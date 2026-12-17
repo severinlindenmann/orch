@@ -251,4 +251,4 @@ Stop in the terminal's header, the password typed in the terminal line. When it 
 ("Ran at 11:42 · exit 0", Show output); a failure adds one plain sentence and the helper is told. A command the helper
 offers only as a fallback ("If ...", "only if") gets "Only if needed" and an outlined button. States: `?state=typed|running|
 password|done|failed|stopped`. Drafts B and C were removed with the build; they live in the git history of the draft
-branch draft/chat-run-in-place. Master: `.live-here`, `.live-split` in widgets.css.
+branch draft/chat-run-in-place. Master: `.live-here`, `.live-runbtns` in widgets.css.

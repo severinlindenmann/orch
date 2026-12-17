@@ -80,7 +80,7 @@
       const row = el('div', 'live-cmd');
       row.append(el('code', '', r.def.cmd));
       if (!live(r)) {
-        const kind = over(r) || c.fallback ? 'outline' : 'primary', split = el('span', 'live-split'), m = el('details', 'menu live-run'), s = el('summary', 'btn ' + kind + ' sm icon', '▾'), pop = el('div', 'menu-pop');
+        const kind = over(r) || c.fallback ? 'outline' : 'primary', split = el('span', 'live-runbtns'), m = el('details', 'menu live-run'), s = el('summary', 'btn ' + kind + ' sm icon', '▾'), pop = el('div', 'menu-pop');
         s.setAttribute('aria-label', 'More ways to run it'); pop.setAttribute('role', 'menu');
         const go = () => { r.st = 'typed'; r.out = []; changed(r); };
         const here = btn('ghost sm', 'Run here', () => { m.open = false; go(); }), side = btn('ghost sm', 'Type into the side terminal', () => { m.open = false; say('Typed into the plain terminal. Press Enter to run it.'); });

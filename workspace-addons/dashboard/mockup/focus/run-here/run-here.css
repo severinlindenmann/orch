@@ -1,7 +1,7 @@
 /* Live mockup state "Run here" (ORCH-4307, built from draft A of ORCH-4303). Only the mockup's own frame lives here:
    the state line and the one session as tall as the window. The command block, its split button, the plain line,
    the terminal and the one line when it ended are the product's looks from the master kit (widgets.css live-here,
-   live-split, run-term). */
+   live-runbtns, run-term). */
 
 /* the state line (mockup chrome, not part of the product) */
 .mk-run-here .dz-bar { display: flex; align-items: center; gap: var(--s1) var(--s2); flex-wrap: wrap; flex: none; padding: var(--s2) var(--s3); border: 1px dashed var(--border-strong); border-radius: var(--radius-card); font-size: var(--fs-meta); color: var(--text-muted); }

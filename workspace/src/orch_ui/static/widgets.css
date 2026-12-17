@@ -1340,11 +1340,11 @@ button.live-pt:hover{color:var(--brand)}
 .live-here>*{min-width:0}
 .live-here .term{min-width:0}
 .live-here-if{padding-left:var(--s3)}
-.live-split{display:inline-flex;flex:none;gap:1px}
-.live-split>.btn{border-top-right-radius:0;border-bottom-right-radius:0}
-.live-split .live-run{position:relative}
-.live-split .live-run>summary{border-top-left-radius:0;border-bottom-left-radius:0;padding-inline:var(--s1);list-style:none}
-.live-split .live-run>summary::-webkit-details-marker{display:none}
+.live-runbtns{display:inline-flex;flex:none;gap:1px}
+.live-runbtns>.btn{border-top-right-radius:0;border-bottom-right-radius:0}
+.live-runbtns .live-run{position:relative}
+.live-runbtns .live-run>summary{border-top-left-radius:0;border-bottom-left-radius:0;padding-inline:var(--s1);list-style:none}
+.live-runbtns .live-run>summary::-webkit-details-marker{display:none}
 .live-here-mark{display:inline-flex;flex:none}
 .live-chat-msg .live-here p{background:none;white-space:normal;padding:0 0 0 var(--s3);border-radius:0}
 .live-here-say{display:flex;align-items:flex-start;gap:var(--s2);margin:0;padding:0 0 0 var(--s3);scroll-margin-top:var(--s9)}

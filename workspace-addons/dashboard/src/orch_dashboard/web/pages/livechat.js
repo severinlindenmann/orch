@@ -486,7 +486,7 @@ function liveHereDraw(wrap) {
     const menu = h('details', {className:'menu live-run'}, h('summary', {className:'btn ' + kind + ' sm icon', 'aria-label':'More ways to run it', 'data-key':'live-run'}, '\u25be'),
       h('div', {className:'menu-pop', role:'menu', 'aria-label':'Where to run it'},
         can ? h('button', {type:'button', className:'btn ghost sm', role:'menuitem', 'data-live-here-run':'1', 'data-key':'live-here-menu'}, 'Run here') : null, side));
-    acts = can ? h('span', {className:'live-split'}, h('button', {type:'button', className:'btn ' + kind + ' sm', 'data-live-here-run':'1', 'data-key':'live-here-run'}, ended ? 'Run again' : 'Run here'), menu)
+    acts = can ? h('span', {className:'live-runbtns'}, h('button', {type:'button', className:'btn ' + kind + ' sm', 'data-live-here-run':'1', 'data-key':'live-here-run'}, ended ? 'Run again' : 'Run here'), menu)
       : h('details', {className:'menu live-run'}, h('summary', {className:'btn primary sm', 'data-key':'live-run'}, 'Run in terminal \u25be'),
         h('div', {className:'menu-pop', role:'menu', 'aria-label':'Where to type it'}, side));
   }

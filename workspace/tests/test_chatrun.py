@@ -119,11 +119,20 @@ def test_a_bad_line_or_a_secret_never_opens_it(tk, here):
     assert not any(c[0] == "new-window" for c in here)
 
 
+@POSIX
 def test_no_tmux_here_says_so(tk, here, monkeypatch):
     root, tid = tk
     monkeypatch.setattr(runcard, "_tmux_here", lambda: False)
     with pytest.raises(Refused, match="tmux is not installed"):
         chatrun.open_window(root, tid, ME, "codex --version", person=True)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Windows answer")
+def test_on_windows_it_says_copy_it(tk, here):
+    root, tid = tk
+    with pytest.raises(Refused, match="On Windows"):
+        chatrun.open_window(root, tid, ME, "codex --version", person=True)
+    assert not any(c[0] == "new-window" for c in here)
 
 
 @POSIX
