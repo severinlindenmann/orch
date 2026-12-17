@@ -62,6 +62,31 @@ WORDS = [
 ODD = ["Müller Bäckerei Offerte", "東京 出張 メモ", "Ελληνικά σημειώσεις", "заметки встреча", "a" * 180]
 
 
+def _picture(rnd: random.Random) -> bytes:
+    """A real little picture (a PNG of 48 x 36 in two colours), so the photo grid shows pictures, not broken ones."""
+    import struct
+    import zlib
+
+    top, low = (
+        bytes(rnd.randrange(40, 230) for _ in range(3)),
+        bytes(rnd.randrange(20, 200) for _ in range(3)),
+    )
+    raw = b"".join(b"\x00" + (top if y < 22 else low) * 48 for y in range(36))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+        )
+
+    head = struct.pack(">IIBBBBB", 48, 36, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+    )
+
+
 def _text(rnd: random.Random) -> str:
     return "\n".join(" ".join(rnd.choices(WORDS, k=10)) for _ in range(rnd.randint(3, 12))) + "\n"
 
@@ -71,12 +96,14 @@ def make(root: Path, scale: float = 1.0, seed: int = 11) -> dict:
     n = {"flat": int(20_000 * scale), "wide": int(2_000 * scale), "tickets": int(1_500 * scale)}
     flat = root / "Exports" / "camera-2026"
     flat.mkdir(parents=True)
+    now = time.time()
     for i in range(n["flat"]):
         ext = ".jpg" if i % 3 else ".txt"
         p = flat / f"IMG_{i:05d}-{rnd.choice(WORDS)}{ext}"
-        p.write_bytes(b"\xff\xd8\xff" + bytes(64)) if ext == ".jpg" else p.write_text(
-            _text(rnd), encoding="utf-8"
-        )
+        p.write_bytes(_picture(rnd)) if ext == ".jpg" else p.write_text(_text(rnd), encoding="utf-8")
+        # changed today, earlier this week and over the last four months: the photo grid's day headings
+        ago = rnd.uniform(0, 0.4) if i < 60 else rnd.uniform(1, 3) if i < 400 else rnd.uniform(7, 120)
+        os.utime(p, (now - ago * 86400, now - ago * 86400))
     for i in range(n["wide"]):
         d = root / "Customers" / f"region-{i % 10}" / f"{rnd.choice(WORDS)}-{i:04d}"
         d.mkdir(parents=True, exist_ok=True)
