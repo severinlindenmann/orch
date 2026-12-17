@@ -138,3 +138,14 @@ def test_helpers_cannot_run_the_challenger_or_set_its_call(proj, run, new_ticket
     code, out, err = run("config", "set", "workflow.evidence_challenger_call", "relative/call.py {prompt}",
                          "--by", "human:tester")  # fmt: skip
     assert code == 2 and "full path" in (out + err)
+
+
+def test_a_line_that_looks_like_a_secret_is_held_back_not_the_whole_check(proj, run, new_ticket, tmp_path):
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    run("check", "done", tid, "c1", "--pr", PR, "--command", "pytest", "--by", "human:tester")
+    fake = '+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig12345"\n'
+    cmds = _stand_in(tmp_path, _answer(("The counter counts", "seen", "+ count += 1")))
+    res = challenger.challenge(proj, tickets.load(proj, tid), cmds, diff_of=lambda url: DIFF + fake)
+    assert res["state"] == "checked" and res["held_back"] == 1
+    sent = json.loads((tmp_path / "argv.json").read_text())[3]
+    assert sent  # the prompt file was given; its text is gone with the temp folder, the count says what was held

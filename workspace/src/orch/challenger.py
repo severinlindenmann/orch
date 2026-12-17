@@ -58,8 +58,8 @@ BRIEF = (
     "For each part of Done when answer:\n"
     "- seen: an artifact shows it; quote what you saw (a diff line, a test name and its result, what a "
     "picture shows);\n"
-    "- not seen: no artifact shows it, or the part that would show it was cut (it says CUT), or only a "
-    "claim says it;\n"
+    "- not seen: no artifact shows it, or the part that would show it was cut (it says CUT) or held back, "
+    "or only a claim says it;\n"
     "- contradicted: an artifact shows the opposite; quote it.\n"
     "Answer in short lines, then as the very last line one JSON object on one line:\n"
     '{{"parts": [{{"part": "<the part as written>", "verdict": "seen" or "not seen" or "contradicted", '
@@ -347,6 +347,25 @@ def line(res: dict) -> str:
     return (WATCH_LINE + ". ".join(bits) + f" ({model}).")[:LINE_MAX]
 
 
+HELD = "[a line held back here: it looks like a secret]"
+
+
+def hold_back(b: dict, root: Path) -> int:
+    """Lines that look like a secret never leave the computer: each is replaced by a HELD line in b["text"],
+    which says so to the model. Returns how many, or -1 when the scan still finds something (nothing is sent)."""
+    from orch import secretscan
+
+    hits = secretscan.find(b["text"], root, code=True)
+    if not hits:
+        return 0
+    lines = b["text"].split("\n")
+    for n in {h["line"] for h in hits if isinstance(h.get("line"), int)}:
+        if 1 <= n <= len(lines):
+            lines[n - 1] = HELD
+    b["text"] = "\n".join(lines)
+    return -1 if secretscan.find(b["text"], root, code=True) else len({h["line"] for h in hits})
+
+
 def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, diff_of=_gh_diff) -> dict:
     """One challenge of the ticket as it is now. {state: checked | not checked, why, parts, model, line, ...}.
     Writes nothing."""
@@ -366,7 +385,9 @@ def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, dif
         return {**res, "line": line(res)}
     b = bundle(root, ticket, diff_of)
     base.update(model=b["model"], cut=b["cut"], pictures=len(b["pictures"]), size=len(b["text"]))
-    if secretscan.find(b["text"], root, code=True):
+    held = hold_back(b, root)
+    base["held_back"] = held
+    if held < 0:
         res = {**base, "state": "not checked", "why": "something in the work looks like a secret, so nothing was sent"}
         return {**res, "line": line(res)}
     name, v, failed = run_commands(cmds, b)
