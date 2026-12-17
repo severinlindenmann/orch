@@ -87,10 +87,32 @@ def post_v2(root: Path, msg: dict):
     return _call(root, "POST", "/v1/messages", msgtrust.seal_v2(root, msg), 60)
 
 
+def local_port(root: Path) -> int | None:
+    """The port of this workspace's running dashboard on this computer, or None. Sent as X-Orch-Local-Port so
+    the person's own browser on the relay web app can offer an "On <computer>" link to 127.0.0.1 (ORCH-4249,
+    contracts/relay-api.md). Never fails a call."""
+    try:
+        from orch import services
+
+        for e in services.running():
+            if e.get("addon") == "dashboard" and e.get("workspace") == str(root):
+                port = services._url_port(services.local_url(e.get("url")))
+                return port if port and 1024 <= port <= 65535 else None
+    except Exception:  # noqa: BLE001 - best effort: the call goes on without a port
+        return None
+    return None
+
+
+def _headers(root: Path, cfg: dict) -> dict:
+    port = local_port(root)
+    hdrs = net.auth_headers(cfg)
+    return {**hdrs, "X-Orch-Local-Port": str(port)} if port else hdrs
+
+
 def _call(root: Path, method: str, path: str, body, timeout: float):
     cfg = _cfg(root)
     try:
-        return net.call_json(method, cfg["url"] + path, net.auth_headers(cfg), body, timeout)
+        return net.call_json(method, cfg["url"] + path, _headers(root, cfg), body, timeout)
     except Refused as e:
         if getattr(e, "status", 0) is None and not getattr(e, "blocked", False):  # no answer at all
             err = Refused("The relay can't be reached right now. Check your internet and try again.")
