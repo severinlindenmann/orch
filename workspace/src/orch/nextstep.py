@@ -683,6 +683,7 @@ HINTS = {
     "review security": "orch github release --dry-run  (what the release still waits for)",
     "review accepted": "orch needs",
     "review undo": "orch review accepted  (what is still accepted for you today)",
+    "review challenge": "orch ticket show <ticket>  (the points are in its history)",
     "github expert": _expert,
     "github release": _release,
     "github unblock": "orch needs  (a workflow-file pull request asks the owner)",
