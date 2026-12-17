@@ -1842,7 +1842,7 @@ function overviewRequest(t, note, files) {
   return h('section', {className:'card asked', 'data-key':'brief'},
     h('div', {className:'section-head'}, h('h2', {}, 'What was asked'), overviewCreated(t) != null ? h('span', {className:'meta'}, localStamp(new Date(overviewCreated(t)).toISOString())) : null),
     hasValue(t, 'note') || !t.description ? note : null,  // an empty note under a helper's description is only an empty row (report r-1122-0538)
-    t.description ? h('div', {className:'stack', 'data-key':'description'}, h('p', {className:'preserve-lines'}, linkRefs(t, t.description)), t.description_by ? h('p', {className:'meta'}, 'Written by ' + byActor(t.description_by)) : null) : null,
+    t.description ? h('div', {className:'stack', 'data-key':'description'}, h('p', {className:'preserve-lines'}, linkRefs(t, t.description)), t.description_by ? h('p', {className:'meta', 'data-key':'description-by'}, (/^agent:/.test(t.description_by) ? 'Described by ' : 'Written by ') + byActor(t.description_by)) : null) : null,
     files.map(f => ticketFileRow(t, 'artifacts', f)));
 }
 function ticketWarmth(t, run, session) {
@@ -2346,6 +2346,10 @@ function ticketStripModel(t, run, fresh) {
   // name 'Backlog', which read as jargon; the line under the title then does not say it a second time
   // ORCH-2388: with no helper tool there is no Start to press; the line says what is true
   const begins = noTool ? 'No helper is set up yet.' : 'Your helper begins when you press ' + ticketStartWord(t) + '.';
+  // ORCH-3735 (UX audit 10 Dec, finding 4): a ticket with a task done or in progress was started, whatever its lane
+  // says: the line never says Not started next to "2 of 3 tasks done"
+  const begun = array(t.checklist).some(c => c && !c.wont_do && (c.done || c.state === 'doing'));
+  if (fresh && begun) return m('No helper is working on it right now.' + (noTool ? '' : ' Press ' + ticketStartWord(t) + ' to go on.'));
   if (fresh && t.status === 'open' && s.word === 'Backlog') return {...m(begins), word:'Not started'};
   if (fresh) return m('Not started. ' + begins);
   if (ticketPaused(t, run)) return m('Paused' + (at ? ' ' + at : '') + '.');
@@ -2852,7 +2856,9 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
     // Reopen puts it back in To do (ORCH-235): Working is only shown while a helper runs
     // ORCH-2140: Looks good / Send back sit under the Result card (W4) and a question is answered in its card (W3),
     // never a second time up here
-    if (t.status === 'done') main.push(ticketButton('Reopen', 'outline sm', () => moveTicket(t.id, 'ready'), {'data-key':'ticket-reopen'}));
+    // ORCH-3735: a Won't do ticket is closed too: Reopen, never a start or a paid-time line
+    const closed = t.status === 'done' || t.status === 'dropped';
+    if (closed) main.push(ticketButton('Reopen', 'outline sm', () => moveTicket(t.id, 'ready'), {'data-key':'ticket-reopen'}));
     else if (kidsDone) { filled = true; main.push(ticketButton('Mark Done', 'primary sm', () => moveTicket(t.id, 'done'), {'data-key':'ticket-kids-done'})); }
     // ORCH-255: a start is on the page in every state while no helper runs. ORCH-475: it is the one Start button (pages/start.js):
     // Continue when an earlier session can be reopened, else Start helper; the caret opens the Start choice. Never filled (ORCH-415).
@@ -2863,11 +2869,16 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
     // ORCH-2388: with no helper tool no Start is drawn in any state (it was a greyed, squeezed button with its reason
     // beside it); where the Two ways card does not show (a question is open, the ticket is not new) the bar offers
     // the way out instead: Set up a helper
-    if ((!run?.running || ticketPreparing(t)) && run?.state !== 'maybe-stale' && t.status !== 'review') {
+    // ORCH-3735: a closed ticket (Done, Won't do) offers Reopen only; a start there would only reopen it with a cost
+    if ((!run?.running || ticketPreparing(t)) && run?.state !== 'maybe-stale' && t.status !== 'review' && !closed) {
       if (ticketNoHelperTool()) { if (!ticketTwoWaysShown(t, fresh)) main.push(h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'ticket-setup-helper'}, 'Set up a helper')); }
       else {
-        const plain = main.length > 0, start = ticketStartPick(t);
-        if (start) { main.push(start); if (!plain) cost = ticketStartCost(t); }
+        // ORCH-3735 (UX audit 10 Dec): the one filled button is the next step. With no helper on the ticket, no open
+        // question and a helper that can start, that is the start (its cost line stays right under the title), not
+        // Open in Live (which then is outlined)
+        const plain = main.length > 0, next = !plain && !questions(t).length && !window.DashHelpers.helperStartReason?.(state?.logins);
+        const start = ticketStartPick(t, next);
+        if (start) { main.push(start); if (!plain) cost = ticketStartCost(t); if (next) filled = true; }
       }
     }
   }
@@ -2942,8 +2953,10 @@ function ticketStartCost(t) {
 // ORCH-1663 (click-through finding 18): Start helper here opens the session in the live pane, as Watch live does;
 // not asked through liveFocusButton: right after the start the ticket has no run yet, so it offered nothing (re-test).
 // One start button (owner, ORCH-1466): the cheaper model is picked in the caret's Start choice (Fresh start: Model).
-function ticketStartPick(t) {
-  const host = startHost(t, 'ticket-start', {started:x => { if (typeof liveFocusOn === 'function' && liveFocusOn() && window.LiveLayer?.open) window.LiveLayer.open(x.id, true); }});
+function ticketStartPick(t, next = false) {
+  const opts = {started:x => { if (typeof liveFocusOn === 'function' && liveFocusOn() && window.LiveLayer?.open) window.LiveLayer.open(x.id, true); }};
+  opts.style = next ? 'primary' : 'outline';  // the start's button class: filled when it is the next step (ORCH-3735)
+  const host = startHost(t, 'ticket-start', opts);
   host?.querySelector?.('[data-start="main"]')?.setAttribute('aria-describedby', 'start-cost-' + t.id);  // the cost line under the title
   return host;
 }
