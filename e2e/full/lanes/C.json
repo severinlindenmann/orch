@@ -70,7 +70,7 @@
    "id": "C02",
    "name": "Overview: workspaces and the network",
    "page": "relay-overview",
-   "expect": "all three workspaces are listed; Add connection explains how",
+   "expect": "all three workspaces are listed; Add link explains how",
    "actions": [
     {
      "do": "click",
@@ -86,7 +86,7 @@
     },
     {
      "do": "click",
-     "sel": "button:has-text('Add connection')",
+     "sel": "button:has-text('Add link')",
      "optional": true
     },
     {
