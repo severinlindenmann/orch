@@ -203,7 +203,7 @@ def status(root: Path, a: dict) -> str | None:
 
 ADMIN_RULE = re.compile(r"(anthropic|openai)-api-key(?:[-.]([A-Za-z0-9][A-Za-z0-9._-]{0,40}))?")
 ADMIN_MAX = 3  # live admin credits per provider (not removed, key still given): more are left out
-ADMIN_WORDS = {"anthropic": "Claude API key from your admin", "openai": "OpenAI API key from your admin"}
+ADMIN_WORDS = {"anthropic": "Anthropic API key from your admin", "openai": "OpenAI API key from your admin"}
 ADMIN_ONLY = "This API key is managed by your admin and cannot be changed here."
 
 

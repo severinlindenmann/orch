@@ -66,7 +66,7 @@ folder is moved.
 
 **A key from the relay admin** (nothing to type here): the admin makes a shared credential named
 `anthropic-api-key` or `anthropic-api-key-<name>` (OpenAI: `openai-api-key...`) with the plain key as its value and
-gives it to this workspace. After the next relay refresh Usage lists it as "Claude API key from your admin", first in
+gives it to this workspace. After the next relay refresh Usage lists it as "Anthropic API key from your admin", first in
 the order, and helpers start on it. It cannot be changed here; the person can still set its limit, turn it off or
 remove it. When the admin takes it back, helpers stop starting on it. Names with "admin" in them are never used.
 

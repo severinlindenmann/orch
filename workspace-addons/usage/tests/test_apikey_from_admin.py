@@ -25,7 +25,7 @@ def test_an_admin_key_becomes_the_first_credit_and_helpers_start_on_it_untyped(t
     give(two["a"], {"anthropic-api-key-kunde-a": ADMIN_KEY, "orch-transcription": {"url": "x", "token": "y"}})
     ans = routing.decide(two["a"], req())
     assert ans["go"] is True and ans["keyname"] == "anthropic-api-key-kunde-a"
-    assert ans["account"] == "Claude API key from your admin (kunde-a)"
+    assert ans["account"] == "Anthropic API key from your admin (kunde-a)"
     acc = store.load(two["a"])["accounts"][0]
     assert acc["admin"] is True and acc["tool"] == "claude" and acc["order"] == 1
     assert keystore.get_value(two["a"], acc["keyname"]) == ADMIN_KEY  # what the helper start reads
@@ -43,11 +43,11 @@ def test_an_admin_key_becomes_the_first_credit_and_helpers_start_on_it_untyped(t
 
 def test_it_is_added_once_and_a_removed_one_stays_removed(two):  # noqa: F811
     give(two["a"], {"anthropic-api-key": ADMIN_KEY})
-    assert apikey.from_admin(two["a"]) == ["Claude API key from your admin"]
+    assert apikey.from_admin(two["a"]) == ["Anthropic API key from your admin"]
     assert apikey.from_admin(two["a"]) == []
     routing.decide(two["a"], req())
-    assert labels(two["a"]) == ["Claude API key from your admin"]
-    assert two["run_a"]("remove", "Claude API key from your admin")[0] == 0
+    assert labels(two["a"]) == ["Anthropic API key from your admin"]
+    assert two["run_a"]("remove", "Anthropic API key from your admin")[0] == 0
     assert apikey.from_admin(two["a"]) == []
     assert "keyname" not in routing.decide(two["a"], req())
 
@@ -87,7 +87,7 @@ def test_a_workspace_key_added_later_is_never_started_as_the_admin_s(two):  # no
 def test_a_key_of_another_provider_is_never_started_by_hand_edit(two):  # noqa: F811
     give(two["a"], {"anthropic-api-key": ADMIN_KEY, "openai-api-key": "sk-proj-" + "o" * 40})
     apikey.from_admin(two["a"])  # no OpenAI helper tool here: only the Claude credit
-    assert labels(two["a"]) == ["Claude API key from your admin"]
+    assert labels(two["a"]) == ["Anthropic API key from your admin"]
     with store.change(two["a"]) as (accounts, _):
         accounts[0]["keyname"] = "openai-api-key"
     assert apikey.has_key(two["a"], store.load(two["a"])["accounts"][0]) is False
@@ -98,7 +98,7 @@ def test_removing_the_credit_leaves_the_admin_key_alone(two):  # noqa: F811
 
     give(two["a"], {"anthropic-api-key": ADMIN_KEY})
     apikey.from_admin(two["a"])
-    assert two["run_a"]("remove", "Claude API key from your admin")[0] == 0
+    assert two["run_a"]("remove", "Anthropic API key from your admin")[0] == 0
     assert keystore.get_value(two["a"], "anthropic-api-key") == ADMIN_KEY
 
 
@@ -111,7 +111,7 @@ def test_admin_takes_it_back_then_gives_it_again(two):  # noqa: F811
     assert "Your admin took this API key back" in out
     give(two["a"], {"anthropic-api-key": ADMIN_KEY})
     assert routing.decide(two["a"], req())["keyname"] == "anthropic-api-key"
-    assert labels(two["a"]) == ["Claude API key from your admin"]
+    assert labels(two["a"]) == ["Anthropic API key from your admin"]
 
 
 def test_the_person_cannot_overwrite_it_and_a_hand_edited_name_does_not_start(two):  # noqa: F811
@@ -120,7 +120,7 @@ def test_the_person_cannot_overwrite_it_and_a_hand_edited_name_does_not_start(tw
     give(two["a"], {"anthropic-api-key": ADMIN_KEY, "orch-other": "sk-ant-api03-" + "q" * 40})
     apikey.from_admin(two["a"])
     code, out, err = two["run_a"](
-        "key", "Claude API key from your admin", "--key", "-", stdin="sk-ant-api03-" + "n" * 40
+        "key", "Anthropic API key from your admin", "--key", "-", stdin="sk-ant-api03-" + "n" * 40
     )
     assert code == 2 and "managed by your admin" in out + err
     assert keystore.get_value(two["a"], "anthropic-api-key") == ADMIN_KEY
