@@ -228,3 +228,39 @@ def test_a_picture_that_shows_a_secret_is_held_back(proj, tmp_path):
     clean = tmp_path / "clean.png"
     clean.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
     assert challenger._picture_has_secret(clean, proj) is False
+
+
+def _pick_card(proj, tid, answer):
+    _art(proj, tid, "draft-a.png", menu(300, 200, hint=False))
+    _art(proj, tid, "draft-b.png", menu(300, 200, hint=True))
+    t = tickets.load(proj, tid)
+    opts = [
+        {
+            "id": k,
+            "title": f"Draft {k}",
+            "preview": {"type": "img", "src": f"artifacts/draft-{k.lower()}.png"},
+        }
+        for k in ("A", "B")
+    ]
+    card = {"kind": "choice", "preview": {"type": "options", "options": opts}}
+    t.setdefault("questions", []).append({"id": "q1", "text": "Which?", "card": card, "answer": answer})
+    tickets.save(proj, t)
+
+
+def test_the_picked_draft_is_shown_as_the_look_to_match_not_the_result(proj, run, new_ticket):
+    parent = _ticket(proj, run, new_ticket, "Pick a menu", "One is picked")
+    _pick_card(proj, parent, "Use B with 1 change: bigger hint")
+    tid = _ticket(proj, run, new_ticket, "Build the menu", "The menu matches the picked draft")
+    t = tickets.load(proj, tid)
+    t["parent"] = parent
+    tickets.save(proj, t)
+    b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF)
+    assert [p.rsplit("/", 1)[-1] for p in b["pictures"]] == ["draft-b.png"]
+    assert "the draft the person picked on" in b["text"] and "bigger hint" in b["text"]
+    assert "NOT the result" in b["text"]
+
+
+def test_an_open_pick_shows_no_draft(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket, "Pick a menu", "One is picked")
+    _pick_card(proj, tid, None)
+    assert challenger.picked_drafts(proj, tickets.load(proj, tid)) == []
