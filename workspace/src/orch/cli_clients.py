@@ -894,6 +894,12 @@ def _add_contacts(rel, common) -> None:
     y.add_argument("state", nargs="?", choices=["refuse", "allow", "status"], default="status")
 
 
+_CARD_WORDS = {
+    "both": "messages and files both ways",
+    "out": "messages and files only from here",
+    "in": "messages and files only to here",
+    "none": "no messages or files",
+}
 _STATE_WORDS = {
     "accepted": "Accepted",
     # RP3 A: nobody has to accept a workspace the admin paired; the old "Not accepted yet" read like a to-do
@@ -1174,6 +1180,8 @@ def _run_relay(args, root: Path, out) -> None:
             if b["type"] == "list"
             else f"{i['name']}  {i.get('last', '')}".strip()
             if b["type"] == "conversations"
+            else f"{i['name']}  {_CARD_WORDS.get(i['messages'], '')}".strip()
+            if b["type"] == "workspaces"  # ORCH-4229: one line per workspace card
             else f"{i['name']}  {i['fingerprint']}  {_STATE_WORDS.get(i['state'], i['state'])}"
             for b in v["blocks"]
             for i in b["items"]
