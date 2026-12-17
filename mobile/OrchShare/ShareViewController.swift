@@ -3,7 +3,7 @@ import UIKit
 
 /// The share extension (ORCH-4004, built on the spike ORCH-4003): "Send to orch" from Photos, Files, Voice Memos, Mail
 /// and any other app. It copies what was shared as it is (metadata kept, ORCH-3998) into the folder it shares with the
-/// app, with where it goes, and starts the upload in the background. The app signs and sends the message to the
+/// app, with where it goes, and starts the upload in the background. The app sends the message to the
 /// workspace's Inbox; nothing here reaches a helper until it is on a ticket.
 final class ShareViewController: UIViewController {
     private let model = ShareSheetModel()

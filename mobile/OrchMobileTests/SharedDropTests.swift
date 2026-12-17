@@ -332,7 +332,7 @@ final class SharedDropTests: XCTestCase {
         let bytes = try XCTUnwrap(MessageSignature.b64urlDecodeStrict(env.signed))
         let signed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any])
         let body = try XCTUnwrap(signed["body"] as? [String: Any])
-        XCTAssertEqual(body["drop"] as? Bool, true, "the relay copies drop into the body: the signature must cover it")
+        XCTAssertEqual(body["drop"] as? Bool, true, "the relay copies drop into the body: what the phone wrote must say it too")
     }
 
     func testADropTextIsNeverABubble() throws {
