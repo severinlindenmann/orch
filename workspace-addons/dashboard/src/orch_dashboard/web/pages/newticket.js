@@ -397,7 +397,7 @@ function ticketForm(t, {host = null} = {}) {
     }
     if (!noHelper) startWhen = ticketStartWhen(fileBar, hint, () => sayWhat(), () => 'your helper');
     const dueInput = el('input'); dueInput.type = 'hidden'; dueInput.name = 'due'; dueInput.id = 'field-' + serial + '-due-value'; inputs.due = dueInput;
-    const dueToggle = el('button', 'btn outline new-ticket-date-toggle', '▦ No date'); dueToggle.type = 'button'; dueToggle.id = 'field-' + serial + '-due';
+    const dueToggle = el('button', 'btn outline new-ticket-date-toggle', 'No date'); dueToggle.type = 'button'; dueToggle.id = 'field-' + serial + '-due';
     const dueLabel = el('label', '', 'Due date'); dueLabel.htmlFor = dueToggle.id;
     const dueBox = el('div', 'new-ticket-due'); dueBox.append(dueLabel, dueToggle, dueInput);
     if (window.UI?.date) window.UI.date(dueInput, dueToggle, null, {time:true});

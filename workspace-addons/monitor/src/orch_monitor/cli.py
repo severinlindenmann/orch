@@ -774,7 +774,7 @@ def view_doc(root: Path) -> dict:
         {"type": "stat", "label": "Processor busy", "value": _n(f["cpu_pct"], "%")},
         {
             "type": "stat",
-            "label": "Memory pressure",
+            "label": "Memory used",
             "value": _n(f["memory_pct"], "%"),
             **({"tone": "bad"} if (f["memory_pct"] or 0) > 90 else {}),
         },
@@ -825,7 +825,7 @@ def view_doc(root: Path) -> dict:
                 {"key": "state", "label": "State", "type": "text"},
             ],
             "rows": [
-                {"cells": {"title": r["title"][:200], "state": {"trying": "try run"}.get(r["state"], r["state"])}}
+                {"cells": {"title": r["title"][:200], "state": {"on": "On", "trying": "Try run", "off": "Off"}.get(r["state"], "Off")}}
                 for r in rd["rules"]
             ][:100],
         }
