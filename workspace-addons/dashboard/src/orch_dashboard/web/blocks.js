@@ -570,6 +570,130 @@ const OrchBlocks = (() => {
     form.append(input, send); s.append(form);
     return s;
   }
+  // Workspace contact cards (ORCH-4229, owner picked draft B on ORCH-4219): this workspace's own card, the tag filter,
+  // one card per workspace (its icon and colour, description, tags, You may / They may) and the phones below. Every
+  // word for a right is said here; the add-on gives only checked values. Text goes in with textContent only.
+  const WSC_ST = {yes: ['Allowed', 'check'], always: ['Always allowed', 'pinned'], ask: ['Asked each time', 'bell'], no: ['Not allowed', 'lock']};
+  const WSC_RIGHTS = [['tasks', 'Give tasks', 'ticket'], ['work', 'Start work', 'play']];
+  const wscTag = new Map();   // the chosen tag per block title, kept over repaints
+  function wscBadge(w, size, cls) {
+    const L = window.OrchLook, look = {icon: w.icon || null, color: w.color || null};
+    const b = L ? L.badge(look, w.name, size) : el('span', 'wsb s' + size, String(w.name || '?').slice(0, 1).toUpperCase());
+    if (cls) b.className += ' ' + cls;
+    b.setAttribute('aria-hidden', 'true');   // the name is said beside it
+    if (L) { b.removeAttribute('role'); b.removeAttribute('aria-label'); }
+    return b;
+  }
+  const wscColor = w => window.OrchLook ? window.OrchLook.resolve({icon: w.icon || null, color: w.color || null}, w.name).color : null;
+  function wscState(k, long) {
+    const [word, ic] = WSC_ST[k] || WSC_ST.no, s = el('span', 'wsc-st');
+    s.dataset.st = WSC_ST[k] ? k : 'no';
+    s.append(icon(ic), long && k === 'no' ? word + ' (your admin decides)' : word);
+    return s;
+  }
+  function wscRights(title, set) {
+    const box = el('div', 'wsc-rights'), ul = el('ul');
+    box.append(el('h4', 'eyebrow', title));
+    for (const [k, label, ic] of WSC_RIGHTS) {
+      const li = el('li', 'wsc-right'), l = el('span', 'wsc-right-l');
+      l.append(icon(ic), label); li.append(l, wscState((set || {})[k])); ul.append(li);
+    }
+    box.append(ul);
+    if (WSC_RIGHTS.every(([k]) => (set || {})[k] === 'no')) box.append(el('p', 'meta wsc-admin', 'Your admin decides.'));
+    return box;
+  }
+  function wscOnline(on, seen, kind) {
+    const p = el('p', 'meta wsc-seen'), dot = el('span', 'dot ' + (on ? 'ok' : 'idle')); dot.setAttribute('aria-hidden', 'true');
+    const st = on ? 'online' : seen ? 'last seen ' + seen : 'offline';
+    p.append(dot, kind ? kind + ' · ' + st : st[0].toUpperCase() + st.slice(1));
+    return p;
+  }
+  const WSC_MSG = {both: 'Messages and files: both ways', out: 'Messages and files: only from here', in: 'Messages and files: only to here', none: 'No messages or files yet'};
+  function drawWorkspaces(b) {
+    const s = el('section', 'blk blk-wsc panel-stack'), items = arr(b.items), phones = arr(b.phones), key = String(b.title || 'workspaces');
+    if (b.own && b.own.name) {
+      const me = el('div', 'card pad wsc-me'), t = el('div', 'wsc-me-text');
+      const c = wscColor(b.own); if (c) me.dataset.c = c;
+      t.append(el('p', 'eyebrow', 'This workspace · what the others see'), el('h3', '', b.own.name));
+      if (b.own.description) t.append(el('p', 'muted', b.own.description));
+      me.append(wscBadge(b.own, 46), t);
+      if (arr(b.own.tags).length) { const tg = el('div', 'wsc-tags'); tg.append(...b.own.tags.map(x => el('span', 'chip', x))); me.append(tg); }
+      s.append(me);
+    }
+    const head = el('div', 'wsc-head'), h = el('h2', '', b.title || 'Workspaces you can talk to'), count = el('span', 'meta');
+    h.append(count); head.append(h); s.append(head);
+    if (!items.length) {
+      const card = el('div', 'card'); card.append(emptyState(b.empty || {title: 'No other workspaces yet'})); s.append(card);
+    } else {
+      const tags = [...new Set(items.flatMap(w => arr(w.tags)))];
+      const seg = el('div', 'segmented'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Show workspaces by tag');
+      if (tags.length) head.append(seg);
+      const legendRow = el('div', 'wsc-legend-row'), legend = el('ul', 'wsc-legend'); legend.setAttribute('aria-label', 'What the words mean');
+      for (const k of Object.keys(WSC_ST)) { const li = el('li'); li.append(wscState(k, true)); legend.append(li); }
+      legendRow.append(legend, el('span', 'meta', 'Your admin decides what each may do.'));
+      const filtered = el('p', 'meta wsc-filtered'), ftext = el('span'), all = el('button', 'wsc-more', 'Show all'); all.type = 'button';
+      filtered.append(ftext, ' ', all);
+      const grid = el('div', 'wsc-grid'), none = el('p', 'muted', 'No workspace has this tag.');
+      const cards = items.map(w => {
+        const card = el('article', 'card wsc-card'); card.setAttribute('aria-label', w.name); card.dataset.tags = arr(w.tags).join(' ');
+        const c = wscColor(w); if (c) card.dataset.c = c;
+        const hd = el('header', 'wsc-card-h'), nm = el('div', 'grow');
+        nm.append(el('h3', '', w.name), wscOnline(w.online, w.seen));
+        hd.append(wscBadge(w, 46, 'wsc-tile'), nm);
+        const body = el('div', 'wsc-card-b');
+        body.append(el('p', w.description ? 'wsc-desc' : 'wsc-desc muted', w.description || 'No description yet. The admin sets it.'));
+        const tg = el('div', 'wsc-tags');
+        if (arr(w.tags).length) for (const x of w.tags) { const t = el('button', 'chip wsc-tag', x); t.type = 'button'; t.dataset.tag = x; t.setAttribute('aria-label', 'Show workspaces with the tag ' + x); tg.append(t); }
+        else tg.append(el('span', 'badge dashed', 'No tags yet'));
+        const both = el('p', 'wsc-both' + (w.messages === 'both' ? '' : ' is-not'));
+        both.append(icon('send'), icon('file'), el('span', '', WSC_MSG[w.messages] || WSC_MSG.none));
+        const two = el('div', 'wsc-rights2'); two.append(wscRights('You may', w.you), wscRights(w.name + ' may', w.they));
+        body.append(tg, both, two);
+        if (w.last) { const p = el('p', 'meta wsc-last'); p.append(shownLink2(w.link) ? linked('', w.link, ['Last message ' + w.last]) : 'Last message ' + w.last); body.append(p); }
+        const foot = el('footer', 'wsc-card-f');
+        if (shownLink2(w.link)) foot.append(linked('btn outline sm', w.link, ['Open in Chat']));
+        card.append(hd, body);
+        if (foot.childNodes.length) card.append(foot);
+        return card;
+      });
+      grid.append(...cards);
+      const show = tag => {
+        if (tag && !tags.includes(tag)) tag = '';
+        wscTag.set(key, tag);
+        let n = 0;
+        cards.forEach(cd => { const on = !tag || cd.dataset.tags.split(' ').includes(tag); cd.hidden = !on; if (on) n++; });
+        seg.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.filter === tag)));
+        count.textContent = tag ? n + ' of ' + items.length : String(items.length);
+        none.hidden = n > 0; filtered.hidden = !tag;
+        ftext.textContent = tag ? 'Showing ' + n + ' of ' + items.length + ': the ones with the tag ' + tag + '.' : '';
+      };
+      for (const t of ['', ...tags]) {
+        const x = el('button', 'btn', t || 'All'); x.type = 'button'; x.dataset.filter = t;
+        x.append(el('span', 'seg-count', String(t ? items.filter(w => arr(w.tags).includes(t)).length : items.length)));
+        on(x, 'click', () => show(t)); seg.append(x);
+      }
+      on(all, 'click', () => show(''));
+      on(grid, 'click', e => { const t = e.target.closest('[data-tag]'); if (t) show(t.dataset.tag); });
+      s.append(legendRow, filtered, grid, none);
+      show(wscTag.get(key) || '');
+    }
+    if (phones.length) {
+      const ph = el('div', 'wsc-head'), h2 = el('h2', '', 'Your phones');
+      h2.append(el('span', 'meta', String(phones.length)));
+      ph.append(h2, el('span', 'meta', 'A phone of yours may send messages and files, give tasks and start work.'));
+      const pg = el('div', 'wsc-phones');
+      for (const p of phones) {
+        const card = el('article', 'card pad wsc-phone'); card.setAttribute('aria-label', p.name);
+        const badge = el('span', 'wsb s46'); badge.setAttribute('aria-hidden', 'true'); badge.append(icon(p.kind === 'browser' ? 'monitor' : 'phone'));
+        const g = el('div', 'grow'); g.append(el('h3', '', p.name), wscOnline(p.online, p.seen, p.kind === 'browser' ? 'A browser' : 'Phone'));
+        if (Number.isInteger(p.days_left)) g.append(el('p', 'meta', p.days_left === 1 ? 'Ends in 1 day unless used' : 'Ends in ' + p.days_left + ' days unless used'));
+        card.append(badge, g, linked('btn outline sm', 'app:chat', [icon('chat'), 'Open in Chat']));
+        pg.append(card);
+      }
+      s.append(ph, pg);
+    }
+    return s;
+  }
   function drawConversations(b) {
     const items = arr(b.items).filter(c => c && WS_ID.test(String(c.id)) && typeof c.name === 'string' && c.name);
     const s = el('section', 'blk blk-above blk-split'), param = 'chat';
@@ -632,6 +756,7 @@ const OrchBlocks = (() => {
     },
     split: drawSplit,
     conversations: drawConversations,
+    workspaces: drawWorkspaces,
     // Bars per label (e.g. per day), side by side or stacked; each column says its numbers on hover or focus.
     chart(b) {
       const s = el('section', 'blk card blk-chart'), head = blkHead(b); if (head) s.append(head);

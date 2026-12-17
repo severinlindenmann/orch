@@ -1,5 +1,5 @@
 """ORCH-2550 (owner 29 Nov, break 7): a workspace with no paired phone is never told its message went "to
-the phones". One plain line says no phone got it and how to pair one; the Relay page says the same."""
+the phones". One plain line says no phone got it and how to pair one."""
 
 import json
 
@@ -52,20 +52,3 @@ def test_a_question_for_the_phone_with_no_phone_paired_says_so(proj, run, rel):
         "ask", tid, "Big or small?", "--option", "Big", "--option", "Small", "--recommend", "Big", "--phone"
     )
     assert code == 0 and "No phone is paired" not in out
-
-
-def test_the_relay_page_says_the_same(proj, run, rel):
-    connect(run, rel)
-    assert run("relay", "send", "phones", "hello phone")[0] == 0
-    view = json.loads(run("relay", "view", "--json")[1])
-    recent = next(b for b in view["blocks"] if b.get("title") == "Recent messages")
-    (row,) = [i for i in recent["items"] if "hello phone" in (i.get("subtitle") or "")]
-    assert {"label": "No phone is paired", "tone": "warn"} in row["chips"]
-    assert row["detail"][0]["value"].startswith("No phone is paired with this workspace")
-    # once a phone is paired, a new message has no such mark
-    rel.snapshot["workspaces"]["phones"] = [PHONE]
-    assert run("relay", "send", "phones", "second hello")[0] == 0
-    view = json.loads(run("relay", "view", "--json")[1])
-    recent = next(b for b in view["blocks"] if b.get("title") == "Recent messages")
-    (row,) = [i for i in recent["items"] if "second hello" in (i.get("subtitle") or "")]
-    assert not [c for c in row.get("chips") or [] if c["label"] == "No phone is paired"]

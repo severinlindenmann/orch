@@ -254,3 +254,11 @@ Product-source preview also covers the chosen c305 wording, field errors, dirty 
 - The list of who is connected is titled "Workspaces and phones" once a phone is paired ("Workspaces" without one).
 - A paired card's heading keeps its quiet text on the heading's line (right-aligned, wrapping inside the card padding)
   instead of wrapping under the title against the card's left edge at 390 px.
+
+## relay.html: workspace contact cards (16 Dec 2026, ORCH-4229)
+
+- The owner picked draft B on ORCH-4219: the message list is gone (the conversations are in Chat). The page shows this
+  workspace as the others see it, a tag filter, one card per workspace (its icon and colour, description, tags,
+  messages and files both ways, You may / They may for giving tasks and starting work, last message, Open in Chat) and
+  the phones in a row below. Looks: master `widgets.css` `.wsc-*`, gallery "Workspace contact cards". The draft
+  folders of ORCH-4219 were never committed and are gone.

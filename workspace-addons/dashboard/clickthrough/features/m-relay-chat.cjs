@@ -20,10 +20,10 @@ module.exports = {
     await open('#home');
     await until(s => (s.addons || []).some(a => a.dashboard?.panel === 'phone'), 'the relay turned on');
 
-    // a message to Kitchen, started from Relay
+    // a message to Kitchen, started from Relay: its contact card's Open in Chat (ORCH-4229, draft B)
     await open('#addon/relay');
-    const send = page.getByRole('button', { name: 'Send a message' }).first();
-    await send.waitFor({ timeout: 30000 }).catch(async () => { throw new Error('no Send a message button on Relay:\n' + (await text()).slice(0, 500)); });
+    const send = page.locator('.wsc-card').filter({ hasText: 'Kitchen' }).getByRole('link', { name: 'Open in Chat' }).first();
+    await send.waitFor({ timeout: 30000 }).catch(async () => { throw new Error('no Open in Chat on the Kitchen card on Relay:\n' + (await text()).slice(0, 500)); });
     await send.click();
     const box = page.getByRole('textbox', { name: 'Message Kitchen' });
     await box.waitFor({ timeout: 20000 });
