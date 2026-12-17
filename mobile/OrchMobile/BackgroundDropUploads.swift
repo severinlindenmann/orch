@@ -37,7 +37,7 @@ final class BackgroundDropUploads: NSObject, URLSessionDataDelegate, @unchecked 
         let running = await s.allTasks
         guard !running.contains(where: { $0.taskDescription == name && $0.state != .completed }) else { return }
         let pass = ShareUploadPass(relay: c.relay, phoneId: c.phoneId, token: c.token)
-        guard let req = pass.uploadRequest(mime: SharedDropSender.mime(file.type), version: RelayClient.appVersion) else { return }
+        guard let req = pass.uploadRequest(mime: SharedDropSender.mime(file.type), version: URLSessionRelayClient.appVersion) else { return }
         let task = s.uploadTask(with: req, fromFile: url)
         task.taskDescription = name
         task.resume()
