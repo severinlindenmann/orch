@@ -1158,6 +1158,7 @@ async fn send(
             "move",
             "load",
             "join",
+            "drop",
         ] {
             if !v[k].is_null() {
                 b.insert(k.into(), v[k].clone());

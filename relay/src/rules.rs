@@ -117,6 +117,12 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
             "`load` is sent only by a phone (POST /v1/phone/send). Send the text without it.",
         ));
     }
+    // ORCH-4004: a share into the Inbox is the person's, sent only by a phone (POST /v1/phone/send).
+    if msg["body"].get("drop").is_some() {
+        return Err(invalid(
+            "`drop` is sent only by a phone (POST /v1/phone/send). Send the text without it.",
+        ));
+    }
     if msg["body"].get("proposal_result").is_some() {
         if typ != "text" {
             return Err(invalid("Invalid proposal result."));
