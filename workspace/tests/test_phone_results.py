@@ -1197,10 +1197,10 @@ def test_r3_m1_jwt_pattern_is_linear():
     """One start per run: "eyJ-" * 5000 was 5000 starts each scanning to the end (seconds)."""
     import time
 
-    # Growth, not wall time (ORCH-4338: a slow Windows runner took 0.06 s against a fixed 0.05 s limit), so the
-    # speed of the machine drops out. 16x the input, both under the ~20000-character cut of clean_untrusted: the
-    # linear scan takes about 15x the time, the old quadratic one about 105x. The best of five, taken in turns,
-    # so a busy moment slows both sizes alike.
+    # Growth, not wall time (ORCH-4338: a slow Windows runner took 0.06 s against a fixed 0.05 s limit), so
+    # the speed of the machine drops out. 16x the input, both under the ~20000-character cut of
+    # clean_untrusted: the linear scan takes about 15x the time, the old quadratic one about 105x. The best
+    # of five, taken in turns, so a busy moment slows both sizes alike.
     small, large = "eyJ-" * 300, "eyJ-" * 4800
     took = {small: [], large: []}
     for _ in range(5):
