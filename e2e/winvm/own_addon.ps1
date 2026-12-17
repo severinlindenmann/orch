@@ -26,6 +26,9 @@ $env:UV_TOOL_DIR = "$t\uvtools"; $env:UV_TOOL_BIN_DIR = "$t\bin"; $env:Path = "$
 $env:PYTHONIOENCODING = 'utf-8'; $env:GIT_TERMINAL_PROMPT = '0'
 Remove-Item Env:CLAUDECODE -ErrorAction SilentlyContinue
 uv tool install --python cpython-3.13-windows-x86_64-none "$src\workspace" 2>&1 | Select-Object -Last 2
+# a dev install (as main.py and marketplace.ps1 write it): this test home may turn add-ons on
+$py = "$t\uvtools\orch-workspace\Scripts\python.exe"
+& $py -c "import sys; from pathlib import Path; from orch import home as h; h.write_install_record(Path(sys.prefix), 'dev')"
 $fail = @()
 function G($who) { & git -c "user.name=$who" -c user.email=t@example.invalid -c core.autocrlf=false @args 2>&1 | Out-Null }
 function Helper { $env:CLAUDECODE = '1'; $o = & orch @args 2>&1 | Out-String; $c = $LASTEXITCODE; Remove-Item Env:CLAUDECODE; $script:rc = $c; return $o }
