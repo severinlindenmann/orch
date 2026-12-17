@@ -846,3 +846,62 @@ async fn texts_for_a_removed_partner_are_dropped_and_its_calls_refused() {
     let (st, _, _) = post(&a, &s, &bd).await;
     assert_eq!(st, 404);
 }
+
+#[tokio::test]
+async fn a_call_full_of_bad_items_writes_only_a_few_log_lines() {
+    let (a, b) = (relay().await, relay().await);
+    connect(&a, &b).await;
+    let wrong_box = a.keys().box_public;
+    let items: Vec<Value> = (1..=20)
+        .map(|n| sealed_item(&a, &b, &item_id(n), &wrong_box, "text", WS_B))
+        .collect();
+    let bd = body(&a, &b, items);
+    let s = sign_call(&a.signer(), None, &b, &bd, now_s());
+    let before = b.log().len();
+    let (st, _, _) = post(&b, &s, &bd).await;
+    assert_eq!(st, 200);
+    let new: Vec<Value> = b.log().into_iter().skip(before).collect();
+    assert_eq!(new.len(), fed::LOG_REFUSED_PER_CALL + 1, "{new:?}");
+    assert!(new.last().unwrap()["why"]
+        .as_str()
+        .unwrap()
+        .starts_with("15 more items"));
+}
+
+#[tokio::test]
+async fn texts_held_by_a_pause_are_given_up_after_six_days_too() {
+    let (a, b) = (relay().await, relay().await);
+    let (ia, _) = connect(&a, &b).await;
+    fed::queue_text(&a.app, &ia, WS_A, WS_B, envelope(), None).unwrap();
+    // queued, then our own pause holds it before any push got through
+    a.sql("UPDATE partners SET paused_us=1");
+    a.sql(&format!(
+        "UPDATE fed_outbox SET created_at=created_at-{}",
+        fed::GIVE_UP_S
+    ));
+    fed::push_due(&a.app).await;
+    assert_eq!(
+        a.count("SELECT COUNT(*) FROM fed_outbox WHERE state='gave_up'"),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_body_that_does_not_match_its_signed_digest_is_refused_after_the_signature() {
+    let (a, b) = (relay().await, relay().await);
+    connect(&a, &b).await;
+    let bx = b.keys().box_public;
+    let bd = body(
+        &a,
+        &b,
+        vec![sealed_item(&a, &b, &item_id(1), &bx, "text", WS_B)],
+    );
+    let s = sign_call(&a.signer(), None, &b, &bd, now_s());
+    let mut other = bd.clone();
+    other.push(b' ');
+    let (st, _, ans) = post(&b, &s, &other).await;
+    assert_eq!((st, code(&ans)), (400, "bad_digest".into()));
+    // the nonce was not used up by it: the right body with the same signature still goes in
+    let (st, _, _) = post(&b, &s, &bd).await;
+    assert_eq!(st, 200);
+}

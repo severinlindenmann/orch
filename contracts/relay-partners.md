@@ -292,20 +292,21 @@ Signature: fed=:<base64 of 64 bytes>:
 
 | Step | Refusal |
 |---|---|
-| body at most 1 MiB (counted while reading) | `413` |
 | a query on the path | `400 bad_field` |
 | `Content-Type` is exactly `application/json` | `415 bad_type` |
-| `Content-Digest` matches the body, before anything of it is read | `400 bad_digest` |
+| `Content-Digest` is there | `400 bad_digest` |
 | the two signature headers follow the profile | `401 bad_signature` |
-| a partner that is not removed has a signing key with that key id, the key is not blocked, its stored card reads, and the signature verifies with that **pinned** key (every partner with the key id is tried) | `401 unknown_key` (one answer for all, as accept) |
-| at most 120 calls a minute of this partner (before anything is written) | `429 busy` |
+| a partner that is not removed has a signing key with that key id, the key is not blocked, its stored card reads, and the signature verifies with that **pinned** key (every partner with the key id is tried; the signature covers the `Content-Digest` header, so the body is not read yet) | `401 unknown_key` (one answer for all, as accept) |
 | `created` within 5 minutes of the receiver's clock | `401 clock` |
-| the nonce was not seen from this key in the last 15 minutes; it is stored in the database in the same step, so a restart opens no replay | `401 replay` |
-| the partner is `active` | `403 not_active` |
-| neither side paused | `403 paused` |
+| at most 120 calls a minute of this partner (before anything is written) | `429 busy` |
+| body at most 1 MiB (counted while reading) and it matches `Content-Digest` | `413 too_big`, `400 bad_digest` |
+| the nonce was not seen from this key in the last 15 minutes; it is stored in the database, so a restart opens no replay | `401 replay` |
 | at most 2 calls of this partner at once | `429 busy` |
+| the partner is `active` and neither side paused, read again in the same database step as the store | `403 not_active`, `403 paused` |
 | body: strict JSON, exactly `{"v":1,"from_relay","to_relay","items"}`; 1-50 items, each exactly `{"id","enc","ct"}` (`fx_` + 20 of `a-z0-9`, 32 bytes, at most 64 KiB + 16, base64url) | `422 bad_json`, `422 bad_field`, `422 too_many` |
 | `from_relay` is the partner's relay id, `to_relay` ours | `422 wrong_relay` |
+
+All items of one call are taken in **one database transaction**.
 
 ### 9.2 Signed answers
 
@@ -350,25 +351,28 @@ Received items are kept 90 days, sealed at rest with the master key (AAD `fed_in
 ### 9.5 Push and retries
 
 A text is sealed and stored in our outbox when it is queued (refused while the partner is not connected or
-paused). The pusher sends up to 50 items or 1 MiB per call, at once and then every 30 seconds for what is due.
+paused). The pusher sends up to 50 items or 1 MiB per call, at once and then every 30 seconds for what is due,
+partners side by side, at most 40 calls per partner and round.
 
 | What came back | Then |
 |---|---|
 | signed `200` | each item by its result; an item missing from the results waits like `busy` |
-| signed `400`, `413`, `415`, `422` | several items: sent again one by one; a single item fails for good (`failed`) |
+| signed `400`, `413`, `415`, `422` | several items: sent again one by one; a single item waits like below (a refusal of the whole call is never final: it can be a version or a bug on either side) |
 | anything else (no answer, not signed, `401`, `403`, `404`, `408`, `429`, `5xx`) | the items wait 1 min, 5 min, 30 min, 2 h, then every 6 h, each up to a tenth longer, at least `Retry-After` (at most 6 h) |
-| still not delivered 6 days after it was queued | `gave_up` (shown in the partner's counts, kept 7 more days) |
+| still not delivered 6 days after it was queued (also while paused) | `gave_up` (shown in the partner's counts, kept 7 more days) |
 
 Our own pause holds the outbox; texts for a partner that is removed or blocked are dropped (log `dropped`).
 **Try again now**: `POST /admin/api/partners/<id>/retry` (`orch-relay admin partners retry <id>`) makes every
-waiting and given-up text of that partner due now.
+waiting text of that partner due now, and every given-up one younger than 7 days (older ones would be refused
+as `too_old`).
 
 ### 9.6 What the admin sees and the log
 
 `GET /admin/api/partners/<id>` adds `items`: `outbox_waiting`, `outbox_gave_up`, `inbox_items`. The partner log
 (section 8) gets one line per item on each side: time, partner, direction, `text`, from, to, size, result
-(`delivered`, `duplicate`, `refused`, `busy`, `failed`, `gave_up`, `dropped`) and why; a failed call one line
-`deliver`. Never the content. The CSV columns are `time,partner,direction,what,from,to,size,result,why`.
+(`delivered`, `duplicate`, `refused`, `busy`, `gave_up`, `dropped`) and why; a failed call one line `deliver`.
+Of the items of one call that are not delivered, the first 5 get a line each and the rest one line together, so a
+partner cannot push other lines out of the log. Never the content. The CSV columns are `time,partner,direction,what,from,to,size,result,why`.
 
 ### 9.7 Storage
 

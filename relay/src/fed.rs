@@ -18,7 +18,6 @@ use crate::msgsig;
 use crate::partners::{self, Me, Row};
 use crate::state::AppState;
 use crate::util::*;
-use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -54,8 +53,10 @@ pub const INBOX_KEEP_S: i64 = 90 * 86400;
 /// Waits after a failed call, then the last one again until the sender gives up.
 pub const RETRY_S: [i64; 5] = [60, 300, 1800, 7200, 21600];
 const MAX_ANSWER: usize = 256 * 1024;
-/// The pusher looks for due items this often (seconds).
+/// The pusher looks for due items this often (seconds); one push of a partner makes at most this many calls
+/// (well under the receiver's 120 a minute), the rest waits for the next round.
 pub const PUSH_EVERY: u64 = 30;
+pub const CALLS_PER_PUSH: usize = 40;
 
 // ------------------------------------------------------------------ database
 
@@ -85,6 +86,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
 /// Drop what ran out (called from the partner sweep): old nonces, seen ids, received items; the outbox of removed
 /// partners; given-up items after 7 days.
 pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
+    expire_outbox(c)?;
     let t = now();
     c.execute("DELETE FROM fed_nonces WHERE at < ?1", [t - NONCE_KEEP_S])?;
     c.execute("DELETE FROM fed_seen WHERE at < ?1", [t - SEEN_KEEP_S])?;
@@ -347,38 +349,35 @@ fn partners_by_keyid(app: &AppState, c: &Connection, keyid: &str) -> rusqlite::R
     Ok(out)
 }
 
-async fn deliver(
-    State(app): State<AppState>,
-    uri: axum::http::Uri,
-    h: HeaderMap,
-    body: Bytes,
-) -> Response {
+async fn deliver(State(app): State<AppState>, req: axum::extract::Request) -> Response {
     let relay = app.cfg.public_url.clone();
-    // 1. the one way to call: no query, JSON, the body's digest (before anything of the body is read)
-    if uri.query().is_some() {
+    let (parts, body) = req.into_parts();
+    let h = &parts.headers;
+    // 1. the one way to call: no query, JSON, the signature headers of the one profile. The body is read only
+    //    after the signature checked (it covers the Content-Digest header), so a stranger's upload is never kept.
+    if parts.uri.query().is_some() {
         return plain(
             StatusCode::BAD_REQUEST,
             "bad_field",
             "No query on this route.",
         );
     }
-    if one(&h, "content-type") != Some("application/json") {
+    if one(h, "content-type") != Some("application/json") {
         return plain(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "bad_type",
             "The body must be application/json.",
         );
     }
-    if one(&h, "content-digest") != Some(w::content_digest(&body).as_str()) {
+    let Some(digest) = one(h, "content-digest").map(str::to_string) else {
         return plain(
             StatusCode::BAD_REQUEST,
             "bad_digest",
-            "Content-Digest does not match the body.",
+            "Content-Digest is missing.",
         );
-    }
-    // 2. the signature headers of the one profile
-    let Some(sh) = one(&h, "signature-input")
-        .zip(one(&h, "signature"))
+    };
+    let Some(sh) = one(h, "signature-input")
+        .zip(one(h, "signature"))
         .and_then(|(i, s)| w::read_sig_headers(i, s, w::CALL_COMPONENTS, w::TAG_CALL))
     else {
         return plain(
@@ -387,7 +386,6 @@ async fn deliver(
             "The call is not signed the one way.",
         );
     };
-    let digest = w::content_digest(&body);
     let base = w::call_base(
         "POST",
         &w::authority_of(&relay),
@@ -395,15 +393,8 @@ async fn deliver(
         &digest,
         &sh.params,
     );
-    let unknown = || {
-        plain(
-            StatusCode::UNAUTHORIZED,
-            "unknown_key",
-            "The signature does not match a partner of this relay.",
-        )
-    };
-    // 3. a partner with that key, not blocked, readable card, the signature checks with the pinned key
-    let (row, me) = {
+    // 2. a partner with that key, not blocked, readable card, the signature checks with the pinned key
+    let row = {
         let c = app.db.lock().unwrap();
         let rows = match partners_by_keyid(&app, &c, &sh.keyid) {
             Ok(r) => r,
@@ -429,19 +420,16 @@ async fn deliver(
             }
             partners::log_unsigned(&c, &r.id, "deliver", "signature does not match their code");
         }
-        let Some(row) = hit else { return unknown() };
-        // 4. the partner's call rate, before anything is written
-        if !partners::window(&PARTNER_CALLS, &relay, &row.id, 1, CALLS_PER_PARTNER_MINUTE) {
-            partners::log_unsigned(&c, &row.id, "deliver", "too many calls a minute");
+        let Some(row) = hit else {
             return plain(
-                StatusCode::TOO_MANY_REQUESTS,
-                "busy",
-                "Too many calls from your relay this minute.",
+                StatusCode::UNAUTHORIZED,
+                "unknown_key",
+                "The signature does not match a partner of this relay.",
             );
-        }
-        // 5. its time
+        };
+        // 3. its time (free, so an old captured call never counts against the partner)
         if (sh.created - now()).abs() > CALL_SKEW_S {
-            partners::log(&c, Some(&row.id), "in", "deliver", "refused", "clock");
+            partners::log_unsigned(&c, &row.id, "deliver", "clock");
             return plain(
                 StatusCode::UNAUTHORIZED,
                 "clock",
@@ -451,6 +439,34 @@ async fn deliver(
                 ),
             );
         }
+        // 4. the partner's call rate, before anything is written
+        if !partners::window(&PARTNER_CALLS, &relay, &row.id, 1, CALLS_PER_PARTNER_MINUTE) {
+            partners::log_unsigned(&c, &row.id, "deliver", "too many calls a minute");
+            return plain(
+                StatusCode::TOO_MANY_REQUESTS,
+                "busy",
+                "Too many calls from your relay this minute.",
+            );
+        }
+        row
+    };
+    // 5. the body (at most 1 MiB, counted while reading) and its digest
+    let Ok(body) = axum::body::to_bytes(body, MAX_CALL).await else {
+        return plain(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_big",
+            "The call is bigger than 1 MiB.",
+        );
+    };
+    if digest != w::content_digest(&body) {
+        return plain(
+            StatusCode::BAD_REQUEST,
+            "bad_digest",
+            "Content-Digest does not match the body.",
+        );
+    }
+    let me = {
+        let c = app.db.lock().unwrap();
         // 6. a nonce once (kept in the database, so a restart does not open a replay)
         let fresh = c
             .execute(
@@ -474,33 +490,15 @@ async fn deliver(
                 "This call was already received.",
             );
         }
-        let me = match partners::me(&app, &c) {
+        match partners::me(&app, &c) {
             Ok(m) => m,
             Err(e) => return e.into_response(),
-        };
-        (row, me)
+        }
     };
     // From here every answer is signed and bound to the call.
     let answer = |status: StatusCode, code: &str, m: &str| {
         signed(&me, &sh.sig_value, status, err_body(code, m))
     };
-    // 7. the partner may send now
-    if row.state != "active" {
-        return answer(
-            StatusCode::FORBIDDEN,
-            "not_active",
-            "Both admins have not confirmed yet.",
-        );
-    }
-    if row.paused_us || row.paused_them {
-        let c = app.db.lock().unwrap();
-        partners::log(&c, Some(&row.id), "in", "deliver", "refused", "paused");
-        return answer(
-            StatusCode::FORBIDDEN,
-            "paused",
-            "The partnership is paused.",
-        );
-    }
     let Some(_flight) = take_flight(&relay, &row.id) else {
         return answer(
             StatusCode::TOO_MANY_REQUESTS,
@@ -508,25 +506,22 @@ async fn deliver(
             "Too many calls from your relay at once.",
         );
     };
-    // 8. the body
+    // 7. the partner may send now (read again in the same step as the store), 8. the body
     let res = {
         let c = app.db.lock().unwrap();
         take_items(&app, &c, &me, &row, &body)
     };
     match res {
-        Ok(results) => {
-            let c = app.db.lock().unwrap();
-            let _ = c.execute(
-                "UPDATE partners SET last_ok_at=?2 WHERE id=?1",
-                params![row.id, now()],
-            );
-            drop(c);
-            answer_ok(&me, &sh.sig_value, results)
-        }
+        Ok(results) => answer_ok(&me, &sh.sig_value, results),
         Err((status, code)) => {
             let c = app.db.lock().unwrap();
             partners::log(&c, Some(&row.id), "in", "deliver", "refused", code);
-            answer(status, code, "The call body does not follow the contract.")
+            let m = match code {
+                "not_active" => "Both admins have not confirmed yet.",
+                "paused" => "The partnership is paused.",
+                _ => "The call body does not follow the contract.",
+            };
+            answer(status, code, m)
         }
     }
 }
@@ -535,7 +530,18 @@ fn answer_ok(me: &Me, call_sig: &str, results: Vec<Value>) -> Response {
     signed(me, call_sig, StatusCode::OK, json!({"results": results}))
 }
 
-/// Read the call body and take each item. Err = a refusal of the whole call.
+/// Per-item log lines of one call that are not `delivered`: the first few each, then one line for the rest, so a
+/// partner cannot push other partners' lines out of the log.
+pub const LOG_REFUSED_PER_CALL: usize = 5;
+
+/// What the inbox holds now, counted once per call and kept up to date while items are stored.
+struct Room {
+    items: i64,
+    bytes: i64,
+    all: i64,
+}
+
+/// Read the call body and take each item, all in one database step. Err = a refusal of the whole call.
 fn take_items(
     app: &AppState,
     c: &Connection,
@@ -543,6 +549,23 @@ fn take_items(
     row: &Row,
     body: &[u8],
 ) -> Result<Vec<Value>, (StatusCode, &'static str)> {
+    // the partner's state now, not as it was when the signature was checked
+    let state: Option<(String, i64, i64)> = c
+        .query_row(
+            "SELECT state, paused_us, paused_them FROM partners WHERE id=?1",
+            [&row.id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .unwrap_or(None);
+    match state {
+        Some((s, _, _)) if s != "active" => return Err((StatusCode::FORBIDDEN, "not_active")),
+        Some((_, us, them)) if us != 0 || them != 0 => {
+            return Err((StatusCode::FORBIDDEN, "paused"))
+        }
+        Some(_) => {}
+        None => return Err((StatusCode::FORBIDDEN, "not_active")),
+    }
     let bad = |code| (StatusCode::UNPROCESSABLE_ENTITY, code);
     let m = msgsig::read_strict_json(body).map_err(|_| bad("bad_json"))?;
     if m.len() != 4 || m.get("v") != Some(&json!(1)) {
@@ -587,35 +610,127 @@ fn take_items(
     }
     let info = w::item_info(from, to, &crate::relaycard::box_key_id(&me.box_public));
     let now_ms = partners::now_ms();
+    let busy_all = |e: rusqlite::Error| {
+        tracing::error!("fed deliver: {e}");
+        (StatusCode::SERVICE_UNAVAILABLE, "busy")
+    };
+    let mut room = c
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM fed_inbox WHERE partner_id=?1),
+                    (SELECT COALESCE(SUM(size),0) FROM fed_inbox WHERE partner_id=?1),
+                    (SELECT COALESCE(SUM(size),0) FROM fed_inbox)",
+            [&row.id],
+            |r| {
+                Ok(Room {
+                    items: r.get(0)?,
+                    bytes: r.get(1)?,
+                    all: r.get(2)?,
+                })
+            },
+        )
+        .map_err(busy_all)?;
+    // one transaction per call: one commit, and a failure leaves nothing half stored
+    let tx = c.unchecked_transaction().map_err(busy_all)?;
     let mut out = Vec::with_capacity(wire.len());
-    for (id, enc, ct) in wire {
-        let r = take_one(
+    let mut lines = 0usize;
+    let mut left_out = 0usize;
+    for (id, enc, ct) in &wire {
+        let t = take_one(
             app,
-            c,
+            &tx,
             row,
             &me.box_secret,
             &info,
             from,
             to,
-            &id,
-            &enc,
-            &ct,
+            id,
+            enc,
+            ct,
             now_ms,
+            &mut room,
         )
-        .unwrap_or_else(|e| {
-            tracing::error!("fed deliver: {e}");
-            Err("busy")
-        });
-        out.push(match r {
-            Ok(res) => json!({"id": id, "result": res}),
-            Err("busy") => json!({"id": id, "result": "busy"}),
-            Err(code) => json!({"id": id, "result": "refused", "error": code}),
-        });
+        .map_err(busy_all)?;
+        let (res, why) = match t {
+            Taken::Stored(from, to, size) => {
+                log_item(
+                    &tx,
+                    &row.id,
+                    "in",
+                    "text",
+                    &from,
+                    &to,
+                    size,
+                    "delivered",
+                    "",
+                );
+                out.push(json!({"id": id, "result": "accepted"}));
+                continue;
+            }
+            Taken::Duplicate(other) => {
+                out.push(json!({"id": id, "result": "duplicate"}));
+                (
+                    "duplicate",
+                    if other {
+                        "the same id with other content"
+                    } else {
+                        ""
+                    },
+                )
+            }
+            Taken::Busy => {
+                out.push(json!({"id": id, "result": "busy"}));
+                ("busy", "inbox full")
+            }
+            Taken::Refused(code) => {
+                out.push(json!({"id": id, "result": "refused", "error": code}));
+                ("refused", code)
+            }
+        };
+        if lines < LOG_REFUSED_PER_CALL {
+            log_item(
+                &tx,
+                &row.id,
+                "in",
+                "text",
+                "",
+                "",
+                ct.len() as i64,
+                res,
+                why,
+            );
+            lines += 1;
+        } else {
+            left_out += 1;
+        }
     }
+    if left_out > 0 {
+        partners::log(
+            &tx,
+            Some(&row.id),
+            "in",
+            "text",
+            "refused",
+            &format!("{left_out} more items of this call not delivered (not written one by one)"),
+        );
+    }
+    let _ = tx.execute(
+        "UPDATE partners SET last_ok_at=?2 WHERE id=?1",
+        params![row.id, now()],
+    );
+    tx.commit().map_err(busy_all)?;
     Ok(out)
 }
 
-/// One item: Ok(accepted | duplicate) or Err(refusal code; `busy` = try again later).
+enum Taken {
+    /// stored for good: from, to, size
+    Stored(String, String, i64),
+    /// seen before; true when the ciphertext differs
+    Duplicate(bool),
+    Busy,
+    Refused(&'static str),
+}
+
+/// One item inside the call's transaction.
 #[allow(clippy::too_many_arguments)]
 fn take_one(
     app: &AppState,
@@ -629,7 +744,8 @@ fn take_one(
     enc: &[u8; 32],
     ct: &[u8],
     now_ms: i64,
-) -> rusqlite::Result<Result<&'static str, &'static str>> {
+    room: &mut Room,
+) -> rusqlite::Result<Taken> {
     let ct_hash = sha256_hex(ct);
     let seen: Option<String> = c
         .query_row(
@@ -639,136 +755,55 @@ fn take_one(
         )
         .optional()?;
     if let Some(h) = seen {
-        let why = if h == ct_hash {
-            ""
-        } else {
-            "the same id with other content"
-        };
-        log_item(
-            c,
-            &row.id,
-            "in",
-            "text",
-            "",
-            "",
-            ct.len() as i64,
-            "duplicate",
-            why,
-        );
-        return Ok(Ok("duplicate"));
+        return Ok(Taken::Duplicate(h != ct_hash));
     }
     let Some(plain) = w::open(box_secret, enc, info, &w::item_aad(from, to, id), ct) else {
-        log_item(
-            c,
-            &row.id,
-            "in",
-            "text",
-            "",
-            "",
-            ct.len() as i64,
-            "refused",
-            "bad_seal",
-        );
-        return Ok(Err("bad_seal"));
+        return Ok(Taken::Refused("bad_seal"));
     };
     let item = match read_item(&plain, id, from, to, now_ms) {
         Ok(m) => m,
-        Err(code) => {
-            log_item(
-                c,
-                &row.id,
-                "in",
-                "text",
-                "",
-                "",
-                plain.len() as i64,
-                "refused",
-                code,
-            );
-            return Ok(Err(code));
-        }
+        Err(code) => return Ok(Taken::Refused(code)),
     };
     let s = |k: &str| item[k].as_str().unwrap_or("").to_string();
     let size = plain.len() as i64;
-    let (n, bytes, all): (i64, i64, i64) = c.query_row(
-        "SELECT (SELECT COUNT(*) FROM fed_inbox WHERE partner_id=?1),
-                (SELECT COALESCE(SUM(size),0) FROM fed_inbox WHERE partner_id=?1),
-                (SELECT COALESCE(SUM(size),0) FROM fed_inbox)",
-        [&row.id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
-    if n >= INBOX_ITEMS_PER_PARTNER
-        || bytes + size > INBOX_BYTES_PER_PARTNER
-        || all + size > INBOX_BYTES_ALL
+    if room.items >= INBOX_ITEMS_PER_PARTNER
+        || room.bytes + size > INBOX_BYTES_PER_PARTNER
+        || room.all + size > INBOX_BYTES_ALL
     {
-        log_item(
-            c,
-            &row.id,
-            "in",
-            "text",
-            &s("from"),
-            &s("to"),
-            size,
-            "busy",
-            "inbox full",
-        );
-        return Ok(Err("busy"));
+        return Ok(Taken::Busy);
     }
     // the duplicate check and the store are one step: `accepted` means stored for good
+    let n = c.execute(
+        "INSERT INTO fed_seen(relay_id, item_id, ct_hash, at) VALUES(?1,?2,?3,?4) ON CONFLICT DO NOTHING",
+        params![row.relay_id, id, ct_hash, now()],
+    )?;
+    if n == 0 {
+        return Ok(Taken::Duplicate(false));
+    }
     let sealed = crypto::seal(
         &app.key,
         &format!("fed_inbox|{}|{id}", row.relay_id),
         &plain,
     );
-    c.execute_batch("SAVEPOINT fed_take")?;
-    let done = (|| -> rusqlite::Result<bool> {
-        let n = c.execute(
-            "INSERT INTO fed_seen(relay_id, item_id, ct_hash, at) VALUES(?1,?2,?3,?4) ON CONFLICT DO NOTHING",
-            params![row.relay_id, id, ct_hash, now()],
-        )?;
-        if n == 0 {
-            return Ok(false);
-        }
-        c.execute(
-            "INSERT INTO fed_inbox(id, partner_id, relay_id, from_addr, to_addr, type, created_ms, received_at, size, body)
-             VALUES(?1,?2,?3,?4,?5,'text',?6,?7,?8,?9)",
-            params![
-                id,
-                row.id,
-                row.relay_id,
-                s("from"),
-                s("to"),
-                item["created_ms"].as_i64().unwrap_or(0),
-                now(),
-                size,
-                sealed
-            ],
-        )?;
-        Ok(true)
-    })();
-    match done {
-        Ok(true) => c.execute_batch("RELEASE fed_take")?,
-        Ok(false) => {
-            c.execute_batch("ROLLBACK TO fed_take; RELEASE fed_take")?;
-            return Ok(Ok("duplicate"));
-        }
-        Err(e) => {
-            let _ = c.execute_batch("ROLLBACK TO fed_take; RELEASE fed_take");
-            return Err(e);
-        }
-    }
-    log_item(
-        c,
-        &row.id,
-        "in",
-        "text",
-        &s("from"),
-        &s("to"),
-        size,
-        "delivered",
-        "",
-    );
-    Ok(Ok("accepted"))
+    c.execute(
+        "INSERT INTO fed_inbox(id, partner_id, relay_id, from_addr, to_addr, type, created_ms, received_at, size, body)
+         VALUES(?1,?2,?3,?4,?5,'text',?6,?7,?8,?9)",
+        params![
+            id,
+            row.id,
+            row.relay_id,
+            s("from"),
+            s("to"),
+            item["created_ms"].as_i64().unwrap_or(0),
+            now(),
+            size,
+            sealed
+        ],
+    )?;
+    room.items += 1;
+    room.bytes += size;
+    room.all += size;
+    Ok(Taken::Stored(s("from"), s("to"), size))
 }
 
 /// A received item, opened (for ORCH-3386 and the tests).
@@ -889,12 +924,12 @@ pub fn wake(app: &AppState, partner_id: &str) {
     tokio::spawn(async move { push_partner(&app, &id).await });
 }
 
-/// Admin "Try again now": every waiting item of the partner is due now (given-up ones too).
+/// Admin "Try again now": every waiting item of the partner is due now, given-up ones too while they are younger
+/// than 7 days (older ones the partner would refuse as too old).
 pub fn retry_now(c: &Connection, partner_id: &str) -> rusqlite::Result<usize> {
     let n = c.execute(
-        "UPDATE fed_outbox SET next_at=?2, state='waiting', created_at=CASE WHEN state='gave_up' THEN ?2 ELSE created_at END
-         WHERE partner_id=?1",
-        params![partner_id, now()],
+        "UPDATE fed_outbox SET next_at=?2, state='waiting' WHERE partner_id=?1 AND created_at > ?3",
+        params![partner_id, now(), now() - ITEM_MAX_AGE_MS / 1000 + 600],
     )?;
     partners::log(
         c,
@@ -911,6 +946,9 @@ pub fn retry_now(c: &Connection, partner_id: &str) -> rusqlite::Result<usize> {
 pub async fn push_due(app: &AppState) {
     let ids: Vec<String> = {
         let c = app.db.lock().unwrap();
+        if let Err(e) = expire_outbox(&c) {
+            tracing::warn!("fed outbox: {e}");
+        }
         c.prepare(
             "SELECT DISTINCT partner_id FROM fed_outbox WHERE state='waiting' AND next_at<=?1",
         )
@@ -920,9 +958,34 @@ pub async fn push_due(app: &AppState) {
         })
         .unwrap_or_default()
     };
-    for id in ids {
-        push_partner(app, &id).await;
+    // partners side by side: a slow one does not hold up the others
+    futures_util::future::join_all(ids.iter().map(|id| push_partner(app, id))).await;
+}
+
+/// Items still waiting 6 days after they were queued are given up, also while the partner is paused or cannot be
+/// reached at all (a later try would only be refused as too old).
+pub fn expire_outbox(c: &Connection) -> rusqlite::Result<()> {
+    let old: Vec<(String, String, String, String, i64)> = c
+        .prepare(
+            "SELECT id, partner_id, from_addr, to_addr, size FROM fed_outbox WHERE state='waiting' AND created_at <= ?1",
+        )?
+        .query_map([now() - GIVE_UP_S], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, partner, from, to, size) in old {
+        c.execute("UPDATE fed_outbox SET state='gave_up' WHERE id=?1", [&id])?;
+        log_item(
+            c,
+            &partner,
+            "out",
+            "text",
+            &from,
+            &to,
+            size,
+            "gave_up",
+            "not delivered within 6 days",
+        );
     }
+    Ok(())
 }
 
 /// The pusher loop (started once from main).
@@ -979,7 +1042,7 @@ pub async fn push_partner(app: &AppState, partner_id: &str) {
     }
     let _guard = Pushing(key);
     let mut one_by_one = false;
-    loop {
+    for _ in 0..CALLS_PER_PUSH {
         let Some((batch, me_relay, origin, keys)) = next_batch(app, partner_id, one_by_one) else {
             return;
         };
@@ -1043,12 +1106,12 @@ pub async fn push_partner(app: &AppState, partner_id: &str) {
                 continue;
             }
             Outcome::Final(code) => {
+                // A refusal of the whole call can be a version or a bug on either side, the same for every
+                // item: the item waits and is tried again (and given up after 6 days), it is never deleted.
+                let why = format!("their relay refused the call ({code})");
+                partners::log(&c, Some(partner_id), "out", "deliver", "failed", &why);
                 for id in &batch.ids {
-                    let (from, to, size) = batch.meta.get(id).cloned().unwrap_or_default();
-                    let _ = c.execute("DELETE FROM fed_outbox WHERE id=?1", [id]);
-                    log_item(
-                        &c, partner_id, "out", "text", &from, &to, size, "failed", &code,
-                    );
+                    reschedule(&c, partner_id, id, &why, None);
                 }
             }
             Outcome::Later(why, after) => {
