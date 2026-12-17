@@ -171,6 +171,7 @@ def test_the_right_row_on_a_later_page(here, fake):
         [[row("12.5")]],
         [[row("-100")]],
         [[row("15000", currency="EUR")]],
+        [[dict(row("15000"), is_enabled=False)]],
         [[]],
     ],
 )
@@ -187,6 +188,7 @@ def test_no_usable_row_gives_no_limit(here, fake, pages):
     [
         (lambda f: setattr(f, "workspace", None), "no-limit"),
         (lambda f: setattr(f, "models_status", 401), "key-refused"),
+        (lambda f: setattr(f, "models_status", 403), "key-refused"),
         (lambda f: setattr(f, "limits_status", 401), "admin-key-refused"),
         (lambda f: setattr(f, "limits_status", 403), "no-access"),
         (lambda f: setattr(f, "limits_status", 400), "no-access"),
@@ -244,11 +246,37 @@ def test_other_providers_are_never_asked(here, fake, monkeypatch):
     assert a["limit"] is None and notes == [] and fake.seen == []
 
 
-def test_an_outside_address_is_refused(here, fake, monkeypatch):
-    monkeypatch.setenv(console_limit.BASE_ENV, "http://example.com")
+@pytest.mark.parametrize(
+    "base", ["http://example.com", "https://example.com", "https://api.anthropic.com.evil"]
+)
+def test_an_outside_address_is_refused(here, fake, monkeypatch, base):
+    monkeypatch.setenv(console_limit.BASE_ENV, base)
     save_admin(here)
     assert console_limit.read(here, KEY) == console_limit.Result(None, "unreachable")
     assert fake.seen == []
+
+
+def test_a_week_credit_is_never_given_a_month_limit(here, fake):
+    save_admin(here)
+    notes = []
+    apikey.add(here, "human:test", label="Kunde A", provider="anthropic", key=KEY, period="week", notes=notes)
+    assert notes == [] and fake.seen == []
+
+
+def test_a_too_big_limit_is_not_taken(here, fake):
+    fake.pages = [[row(str((store.LEFT_MAX + 1) * 100))]]
+    save_admin(here)
+    a, notes = add(here)
+    assert a["limit"] is None and console_limit.REASONS["odd-limit"] in notes[0]
+
+
+def test_a_broken_key_store_does_not_stop_the_add(here, fake, monkeypatch):
+    def boom(root, name):
+        raise RuntimeError("damaged")
+
+    monkeypatch.setattr("orch.keystore.get_value", boom)
+    a, notes = add(here)
+    assert a["limit"] is None and notes == [] and fake.seen == []
 
 
 # ---- the command and the page say it ----------------------------------------------------------------------------

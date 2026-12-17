@@ -44,6 +44,7 @@ REASONS = {
     "admin-key-refused": "Anthropic refused the Admin API key",
     "no-access": "the organization cannot read its Console limits with the Admin API yet",
     "no-limit": "its Console workspace has no monthly limit",
+    "odd-limit": "its Console limit could not be used here",
     "unreachable": "Anthropic could not be reached",
 }
 
@@ -63,14 +64,13 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def _base() -> str | None:
-    """The API address: Anthropic's, or (tests) an http address on this computer. Anything else: None."""
+    """The API address: Anthropic's, or (tests) an http address on this computer. Anything else: None, so the keys
+    never go to another host."""
     raw = (os.environ.get(BASE_ENV) or "").strip().rstrip("/")
-    if not raw:
+    if not raw or raw == BASE:
         return BASE
     u = urllib.parse.urlsplit(raw)
-    if u.scheme == "https" and u.hostname:
-        return raw
-    if u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1"):
+    if u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1") and not u.path:
         return raw
     return None
 
@@ -82,6 +82,8 @@ def _stored(root: Path):
     try:
         return keystore.get_value(root, ADMIN_KEY)
     except (Refused, OSError):
+        return None
+    except Exception:  # noqa: BLE001 - an optional lookup never stops a credit from being added
         return None
 
 
@@ -98,21 +100,29 @@ class _Stop(Exception):
         self.reason = reason
 
 
-def _get(url: str, headers: dict, deadline: float, refused: str):
-    """(headers, parsed json) of one GET, or _Stop with the reason."""
+def _get(url: str, headers: dict, deadline: float, refused: str, denied: str = "no-access"):
+    """(headers, parsed json) of one GET, or _Stop with the reason: `refused` for 401, `denied` for 400/403/404.
+    The deadline holds for the whole answer, not only for each read."""
     left = deadline - time.monotonic()
     if left <= 0:
         raise _Stop("unreachable")
     req = urllib.request.Request(url, headers={**headers, "anthropic-version": VERSION}, method="GET")
     try:
         with _OPENER.open(req, timeout=left) as r:
-            body = r.read(2 * 1024 * 1024)
             hdrs = r.headers
+            body = b""
+            while len(body) < 2 * 1024 * 1024:
+                if time.monotonic() > deadline:
+                    raise _Stop("unreachable")
+                chunk = r.read(64 * 1024)
+                if not chunk:
+                    break
+                body += chunk
     except urllib.error.HTTPError as e:
         if e.code == 401:
             raise _Stop(refused) from None
         if e.code in (400, 403, 404):
-            raise _Stop("no-access") from None
+            raise _Stop(denied) from None
         raise _Stop("unreachable") from None
     except (urllib.error.URLError, OSError, ValueError):
         raise _Stop("unreachable") from None
@@ -128,7 +138,7 @@ def _dollars(row: dict) -> float | None:
     if not isinstance(amount, str) or not amount.isdigit() or not amount.isascii():
         return None
     cents = int(amount)
-    if cents <= 0 or row.get("currency") != "USD":
+    if cents <= 0 or row.get("currency") != "USD" or row.get("is_enabled", True) is not True:
         return None
     return cents / 100
 
@@ -143,7 +153,9 @@ def read(root: Path, key: str) -> Result:
         return Result(None, "unreachable")
     deadline = time.monotonic() + BUDGET
     try:
-        hdrs, _ = _get(f"{base}/v1/models?limit=1", {"x-api-key": key}, deadline, "key-refused")
+        hdrs, _ = _get(
+            f"{base}/v1/models?limit=1", {"x-api-key": key}, deadline, "key-refused", "key-refused"
+        )
         ws = (hdrs.get("anthropic-workspace-id") or "").strip()
         if not ws.startswith("wrkspc_"):
             return Result(None, "no-limit")

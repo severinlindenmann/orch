@@ -152,12 +152,12 @@ def add(
     if not helper:
         raise store.Refused(f"No helper tool here can start on a {store.provider_words(provider)} key.")
     console = None
-    if limit is None and provider == "anthropic":
+    if limit is None and period == "month" and provider == "anthropic":  # a Console limit is monthly
         console = console_limit.read(root, value)  # outside the lock: it may wait on the network
         if console.limit is not None and console.limit <= store.LEFT_MAX:
-            limit, period = console.limit, "month"
+            limit = console.limit
         elif console.limit is not None:
-            console = console_limit.Result(None, "no-limit")
+            console = console_limit.Result(None, "odd-limit")
     with store.change(root) as (accounts, rows):
         a = store.add_account(
             accounts,
