@@ -94,7 +94,7 @@ def test_a_done_when_part_with_no_task_is_a_missing_point(proj, run, new_ticket)
     )
     _done(run, tid, "--note", "tidied")
     res = proofcheck.check(proj, tickets.load(proj, tid))
-    point = next(p for p in res["points"] if p["name"] == "every part of Done when has a task")
+    point = next(p for p in res["points"] if p["name"] == "every part of Done when has evidence")
     assert point["state"] == "missing" and "archived" in point["what"]
     with pytest.raises(tickets.Refused):
         _finish(proj, tid)
@@ -210,7 +210,7 @@ def test_orch_4412_a_pr_step_not_linked_to_the_done_when_part_is_sent_back_then_
     _done(run, tid, "--pr", PR, "--command", "uv run pytest -q")
     with pytest.raises(tickets.Refused) as e:
         _finish(proj, tid)
-    assert "every part of Done when has a task: missing" in str(e.value)
+    assert "every part of Done when has evidence: missing" in str(e.value)
     code, _out, err = run("check", "done", tid, "c1", "--pr", PR, "--proves", DW_4412, "--by", "human:tester")
     assert code == 0, err
     t = _finish(proj, tid)
@@ -237,3 +237,57 @@ def test_a_wont_do_step_does_not_cover_a_done_when_part_at_the_move_to_review(pr
     with pytest.raises(tickets.Refused) as e:
         _finish(proj, tid)
     assert "archived" in str(e.value)
+
+
+def _two_parts(proj, run, new_ticket):
+    """Done when with two parts: c1 proves the first, c2 covers the second (both still open)."""
+    tid = _ticket(
+        proj, run, new_ticket, "Tidy the notes", done_when="Notes are tidy; the old ones are archived"
+    )
+    assert run("check", "add", tid, "Archive", "--covers", "the old ones are archived",
+               "--by", "human:tester")[0] == 0  # fmt: skip
+    code, _out, err = run("check", "done", tid, "c1", "--note", "tidied", "--proves", "Notes are tidy",
+                          "--by", "human:tester")  # fmt: skip
+    assert code == 0, err
+    return tid
+
+
+def _archive_still_open(proj, run, tid):
+    pass  # c2 stays open: the card shows its part as missing
+
+
+def _archive_run_failed(proj, run, tid):
+    code, _out, err = run("check", "done", tid, "c2", "--command", "archive.sh", "--by", "human:tester")
+    assert code == 0, err
+    code, _out, err = run("check", "record", tid, "c2", "--cmd", "archive.sh", "--exit", "1",
+                          "--by", "human:tester")  # fmt: skip
+    assert code == 0, err
+
+
+def _archive_done(proj, run, tid):
+    code, _out, err = run("check", "done", tid, "c2", "--note", "archived", "--by", "human:tester")
+    assert code == 0, err
+
+
+@pytest.mark.parametrize(
+    "step, card_state",
+    [(_archive_still_open, "missing"), (_archive_run_failed, "fail"), (_archive_done, "ok")],
+)
+def test_the_move_to_review_is_refused_exactly_when_the_card_shows_a_part_without_evidence(
+    proj, run, new_ticket, step, card_state
+):
+    """ORCH-4425 (owner): a helper's move to Review is refused while a Done-when part the Review card would
+    show as missing has no evidence. The part has a task in every case: an open task is refused as before
+    ("not checked yet"); a task whose newest run failed passed the old "has a task" check and is now refused
+    by the card's own rule."""
+    tid = _two_parts(proj, run, new_ticket)
+    step(proj, run, tid)
+    assert [p["state"] for p in review.check_parts(tickets.load(proj, tid))] == ["ok", card_state]
+    if card_state == "ok":
+        assert _finish(proj, tid)["status"] == "review"
+        return
+    with pytest.raises(tickets.Refused) as e:
+        _finish(proj, tid)
+    if card_state == "fail":
+        assert "every part of Done when has evidence: missing" in str(e.value) and "archived" in str(e.value)
+    assert tickets.load(proj, tid)["status"] != "review"

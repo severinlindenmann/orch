@@ -1,9 +1,10 @@
 """ORCH-4329 (owner picked plan A on ORCH-3588, Part C): the proof check before Review.
 
 Stage 1, a program (no AI), runs when a helper moves its ticket to Review (or Done): it finds the kind of
-work, checks the must-proofs of that kind (orch's defaults, below), that every part of Done when has a task
-and that visual work shows its result (ORCH-4328, `pictures.check`). The points go on the ticket
-(`proof_check`) and on its Review card ("Evidence check: 4 of 4 shown").
+work, checks the must-proofs of that kind (orch's defaults, below), that every part of Done when has
+evidence as on the Review card (ORCH-4425) and that visual work shows its result (ORCH-4328,
+`pictures.check`). The points go on the ticket (`proof_check`) and on its Review card ("Evidence check: 4
+of 4 shown").
 
 A must-proof that is missing sends the work back to the helper at once (the move is refused with the list).
 Send-backs share ONE counter with the Reviewer, its second look and the Auto Reviewer (`reviewer.rounds`): at
@@ -183,8 +184,6 @@ def _prs(root: Path, ticket: dict) -> list[str]:
 def check(root: Path, ticket: dict, pics: dict | None = None) -> dict:
     """Stage 1. {kind, label, points: [{name, state, must}], shown, total, missing: [names], marked: [names],
     line}. Pure reading: files only, no network, runs nothing."""
-    from orch import tickets
-
     pics = pics if pics is not None else pictures.check(root, ticket)
     prs = _prs(root, ticket)
     kind = kind_of_work(root, ticket, prs, pics)
@@ -204,15 +203,20 @@ def check(root: Path, ticket: dict, pics: dict | None = None) -> dict:
                 "sure": True,
             }
         )
-    uncovered = tickets.proof_state(ticket)["uncovered"]
     if str(ticket.get("done_when") or "").strip():
+        # ORCH-4425: the Review card's own rule (review.check_parts), so no part reaches the person as
+        # missing: a part needs a task that is done with evidence (a Won't do or open task, or one whose
+        # newest run failed, does not count)
+        from orch import review
+
+        open_parts = [r["asked"] for r in review.check_parts(ticket) if r["state"] != "ok"]
         points.append(
             {
-                "name": "every part of Done when has a task",
-                "state": "missing" if uncovered else "shown",
+                "name": "every part of Done when has evidence",
+                "state": "missing" if open_parts else "shown",
                 "must": True,
                 "sure": True,
-                "what": "; ".join(f"“{_short(u)}”" for u in uncovered[:3]),
+                "what": "; ".join(f"“{_short(u)}”" for u in open_parts[:3]),
             }
         )
     for p in also:
