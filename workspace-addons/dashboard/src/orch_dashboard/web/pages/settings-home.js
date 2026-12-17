@@ -272,7 +272,7 @@ function ownChanges(c) {
   const ch = c?.changes;
   if (!ch) return null;
   const files = [...array(ch.changed).map(f => ['changed', f]), ...array(ch.added).map(f => ['new', f]), ...array(ch.removed).map(f => ['removed', f])];
-  return h('div', {className:'stack', 'data-key':'own-changes-' + c.name}, h('h4', {}, 'What changed'),
+  return h('div', {'data-key':'own-changes-' + c.name}, h('h4', {}, 'What changed'),
     h('ul', {className:'consent-list'}, files.map(([w, f]) => h('li', {}, h('div', {className:'actions mkt-acts'}, settingsText('span', {className:'chip outline'}, w), settingsText('strong', {}, f)))),
       ch.helper_text_changed ? h('li', {}, settingsText('strong', {}, 'The instructions for every helper changed')) : null),
     array(ch.diff).length ? settingsText('pre', {className:'cmd-block-out', 'data-key':'own-diff-' + c.name}, array(ch.diff).join('\n') + (ch.diff_cut ? '\n(the change is longer: read it in the workspace folder)' : '')) : null);
