@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import AVFoundation
 import MediaPlayer
 import Observation
@@ -32,6 +33,65 @@ struct Waveform: View {
                 }
             }.frame(width: proxy.size.width, height: proxy.size.height)
         }.frame(height: 32).accessibilityHidden(true)
+    }
+}
+
+/// ORCH-4236: a waveform inside the chat scrolls like the rest of the chat. It scrubs only once a drag clearly goes
+/// sideways; a swipe up or down that starts on it scrolls the chat and leaves the position alone. A tap still jumps there.
+enum ScrubRules {
+    /// Decided once, on the drag's first move: sideways scrubs, anything steeper belongs to the scroll.
+    static func scrubs(_ translation: CGSize) -> Bool { abs(translation.width) > abs(translation.height) * 1.2 }
+    /// Where on the memo a finger at `x` points, 0...1.
+    static func fraction(x: CGFloat, width: CGFloat) -> Double { min(1, max(0, Double(x / max(1, width)))) }
+}
+
+private struct WaveformScrub: ViewModifier {
+    let width: CGFloat
+    let seek: (Double) -> Void
+
+    func body(content: Content) -> some View {
+        content.contentShape(Rectangle())
+            .onTapGesture(coordinateSpace: .local) { point in seek(ScrubRules.fraction(x: point.x, width: width)) }
+            // A UIKit pan, not a SwiftUI DragGesture: since iOS 18 any DragGesture inside a ScrollView (simultaneous too)
+            // keeps the scroll from starting. This pan refuses to start on a vertical move, so the scroll gets it.
+            .gesture(SidewaysPan(width: width, seek: seek))
+    }
+}
+
+/// The pan behind `waveformScrub`: begins only when the finger's first move goes sideways (`ScrubRules.scrubs`).
+private struct SidewaysPan: UIGestureRecognizerRepresentable {
+    let width: CGFloat
+    let seek: (Double) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        guard recognizer.state == .began || recognizer.state == .changed else { return }
+        seek(ScrubRules.fraction(x: context.converter.localLocation.x, width: width))
+    }
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+            let moved = pan.translation(in: pan.view)
+            return ScrubRules.scrubs(CGSize(width: moved.x, height: moved.y))
+        }
+        /// The chat's scroll waits until this pan has said no (it says so on the first move), so a sideways scrub is
+        /// never taken by the scroll and a vertical swipe still scrolls at once.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            otherGestureRecognizer.view is UIScrollView
+        }
+    }
+}
+
+extension View {
+    func waveformScrub(width: CGFloat, seek: @escaping (Double) -> Void) -> some View {
+        modifier(WaveformScrub(width: width, seek: seek))
     }
 }
 
@@ -254,10 +314,7 @@ struct OwnVoiceBubble: View {
     private var scrubber: some View {
         GeometryReader { proxy in
             Waveform(seed: item.id, progress: player.progress).frame(height: 44)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                    player.seek(to: value.location.x / max(1, proxy.size.width))
-                })
+                .waveformScrub(width: proxy.size.width) { player.seek(to: $0) }
         }.frame(height: 44).accessibilityElement(children: .ignore)
             .accessibilityLabel("Voice message position").accessibilityValue("\(Int(player.progress * 100)) percent")
             .accessibilityIdentifier("voice-seek")
@@ -314,10 +371,7 @@ struct AgentMemoBubble: View {
                         .accessibilityValue(playState.value).accessibilityHint(workspaceName)
                     GeometryReader { proxy in
                         Waveform(seed: item.id, progress: current ? model.speech.progress : 0).frame(height: 44)
-                            .contentShape(Rectangle())
-                            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                                if current { model.speech.seek(to: value.location.x / max(1, proxy.size.width)) }
-                            })
+                            .waveformScrub(width: proxy.size.width) { if current { model.speech.seek(to: $0) } }
                     }.frame(height: 44).accessibilityElement(children: .ignore)
                         .accessibilityLabel("Voice message position")
                         .accessibilityValue("\(Int((current ? model.speech.progress : 0) * 100)) percent")

@@ -293,10 +293,7 @@ struct VoiceNoteRow: View {
                 .accessibilityLabel(state.label(duration: length)).accessibilityValue(state.value)
             GeometryReader { proxy in
                 Waveform(seed: blobId, progress: player.progress).frame(height: 44)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                        player.seek(to: value.location.x / max(1, proxy.size.width))
-                    })
+                    .waveformScrub(width: proxy.size.width) { player.seek(to: $0) }
             }.frame(height: 44).allowsHitTesting(player.isAvailable)
                 .accessibilityElement(children: .ignore).accessibilityLabel("Voice message position")
                 .accessibilityValue("\(Int(player.progress * 100)) percent")
