@@ -1064,7 +1064,9 @@ def _remote(args: list[str], cwd: Path, timeout: float, max_bytes: int | None = 
     environ["GIT_ALLOW_PROTOCOL"] = "https:ssh:file"
     # never the config of a repository around orch's own folder (its sshCommand or credential helper)
     environ["GIT_CEILING_DIRECTORIES"] = str(Path(cwd).resolve().parent)
-    if not sys.stdin or not sys.stdin.isatty():  # the dashboard's job: ssh must never wait for a person
+    from orch import term
+
+    if not term.is_terminal(sys.stdin):  # the dashboard's job: ssh must never wait for a person
         mine = environ.get("GIT_SSH_COMMAND") or _own_ssh_command(exe, cwd, environ)
         if not mine:
             environ["GIT_SSH_VARIANT"] = "ssh"
