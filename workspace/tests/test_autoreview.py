@@ -244,8 +244,9 @@ def test_screen_work_without_pictures_goes_back_once_then_stays(proj, run, new_t
     cid = t["checklist"][-1]["id"]
     assert run("check", "done", tid, cid, "--note", "done", "--by", ME)[0] == 0
     _review(proj, tid)
+    reviewer.add_round(proj, tid)  # ORCH-4329: the proof check sent it back once too (one shared counter)
     a = _tend(run)["actions"][0]
-    assert a["verdict"] == "leave" and a["why"].startswith("sent back once already")
+    assert a["verdict"] == "leave" and a["why"].startswith("sent back twice already")
 
 
 def test_screen_work_with_pictures_at_three_widths_is_accepted(proj, run, new_ticket, facts):

@@ -559,6 +559,9 @@ struct MessageBubble: View {
                 switch chip {
                 case .ticket(let key):
                     chipLabel(key, symbol: "number").accessibilityIdentifier("chip-\(key)")
+                case .opensDirectly:
+                    chipLabel("Opens without sign-in", symbol: "key.fill", tint: Theme.brand).accessibilityIdentifier("chip-opens-directly")
+                        .accessibilityHint("Only your own phones get the whole link")
                 case .pullRequest(let n):
                     if let url = MessageChips.pullRequestURL(n, in: item.text) {
                         Link(destination: url) { chipLabel("PR \(n)", symbol: "arrow.triangle.branch") }.accessibilityIdentifier("chip-pr-\(n)")
@@ -569,8 +572,8 @@ struct MessageBubble: View {
             }
         }
     }
-    private func chipLabel(_ text: String, symbol: String) -> some View {
-        Label(text, systemImage: symbol).labelStyle(.titleAndIcon).themeFont(12, .semibold).foregroundStyle(Theme.muted)
+    private func chipLabel(_ text: String, symbol: String, tint: Color = Theme.muted) -> some View {
+        Label(text, systemImage: symbol).labelStyle(.titleAndIcon).themeFont(12, .semibold).foregroundStyle(tint)
             .padding(.horizontal, 8).padding(.vertical, 4).background(Theme.surface3, in: Capsule())
     }
     /// The message text alone (the time is placed beside it, never padded into it); a mentioned file opens in the viewer.
