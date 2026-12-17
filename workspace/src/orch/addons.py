@@ -1233,7 +1233,9 @@ def _dashboard_addresses(workspaces: list[str]) -> list[list]:
             host = str(ipaddress.IPv4Address(str(table["listen"]).strip()))
             port = table["listen_port"]
             if host == "0.0.0.0" and table.get("listen_all") is not True:
-                continue  # an older default, now the private network address only (ORCH-4310): never all
+                # an older default, now the private network address and 127.0.0.1 (ORCH-4310, ORCH-4391):
+                # never all; 127.0.0.1 is where a gateway on this computer reaches it
+                host = "127.0.0.1"
         except Exception:
             continue
         if isinstance(port, int) and not isinstance(port, bool) and 1024 <= port <= 65535:
