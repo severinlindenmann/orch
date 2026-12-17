@@ -618,6 +618,25 @@ struct TextMessage: Codable, Sendable, Equatable {
     /// The sender's signature (ORCH-1204), passed through by the relay unchanged; nil = unsigned.
     var envelope: SignedEnvelope? = nil
 }
+extension TextMessage {
+    // Keep this initializer in an extension to preserve the memberwise initializer.
+    /// ORCH-3550: the relay lists this phone's own texts with their envelope; one that carries a kept key (signed
+    /// `ext.keep_key`) loses it here, so the value never reaches the saved message list (LocalSnapshot).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        from = try c.decode(String.self, forKey: .from)
+        to = try c.decode(String.self, forKey: .to)
+        type = try c.decode(String.self, forKey: .type)
+        createdAt = try c.decode(String.self, forKey: .createdAt)
+        ticket = try c.decodeIfPresent(String.self, forKey: .ticket)
+        body = try c.decode(TextBody.self, forKey: .body)
+        key = try c.decodeIfPresent(String.self, forKey: .key)
+        replyTo = try c.decodeIfPresent(String.self, forKey: .replyTo)
+        envelope = KeyCarry.withoutKeptKey(try c.decodeIfPresent(SignedEnvelope.self, forKey: .envelope))
+    }
+}
+
 struct PhoneMessage: Codable, Sendable, Equatable, Identifiable {
     let message: TextMessage
     let workspaceName: String

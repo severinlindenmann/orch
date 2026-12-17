@@ -3342,7 +3342,11 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         if not msgtrust.inbox_slot_free(d / f"{m['id']}.json", m):
             continue  # another sender's message already has this id
         # ORCH-3550: a key kept on the person's own phone goes to the workspace keys; its value is never saved
-        m = keepkey.from_phone(root, m, verified=v.kind in ("ok", "duplicate"))
+        try:
+            m = keepkey.from_phone(root, m, verified=v.kind in ("ok", "duplicate"))
+        except Exception as e:  # noqa: BLE001 - never stops the pull; the value is still never saved
+            m = {**keepkey.from_phone_parts(m)[0], "key_refused": "not_stored"} if keepkey.holds_key(m) else m
+            log_send_failure(root, "keeping a key from the phone", e)
         try:
             net.write_json(d / f"{m['id']}.json", m)
         except OSError as e:  # ORCH-3981: a Windows lock; not acked, the relay delivers it again next pull

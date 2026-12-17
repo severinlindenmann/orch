@@ -386,7 +386,8 @@ struct Composer: View {
     /// ORCH-3550: the kept key goes with this text only while the text still names it; else it is forgotten.
     private func takeKept(for sent: String) -> KeptKey? {
         defer { keptKey = nil }
-        guard let k = keptKey, sent.contains("[key \(k.name)]") else { return nil }
+        guard let k = keptKey, sent.contains("[key \(k.name)]"), groupKey == nil, let target,
+              model.v2.keepsKeys?.contains(target.workspace) == true else { return nil }
         return k
     }
     /// A free-text answer goes only to a question that is still open: listed by the relay and not answered on this phone.

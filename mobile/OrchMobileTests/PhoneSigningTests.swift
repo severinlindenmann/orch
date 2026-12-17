@@ -173,6 +173,10 @@ final class SendSigningTests: XCTestCase {
         XCTAssertEqual(m["body"], .object(["client_id": .string(cid), "text": .string("shop: [key shop-api-key]")]))
         XCTAssertEqual(m["ext"], .object(["keep_key": .object(["name": .string("shop-api-key"), "value": .string("value-of-the-key")])]))
         XCTAssertNil(try check(try XCTUnwrap(MessageSigner.sign(r, phoneId: ph, key: k) { _ in nil }), key: k)["ext"])
+        // the relay lists the phone's own text with its envelope: one with a kept key is never kept on the phone
+        XCTAssertNil(KeyCarry.withoutKeptKey(e))
+        let plain = try XCTUnwrap(MessageSigner.sign(r, phoneId: ph, key: k) { _ in nil })
+        XCTAssertEqual(KeyCarry.withoutKeptKey(plain), plain)
     }
 
     func testFilesAreSignedBySizeAndHash() throws {

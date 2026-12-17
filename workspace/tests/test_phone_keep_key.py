@@ -137,6 +137,26 @@ def test_a_text_that_still_holds_the_value_is_refused(ws, run, rel, person):  # 
     inbox(run)
     assert "shop-api-key" not in {k["name"] for k in keystore.list_keys(ws)}
     assert _saved(ws, m["id"])["key_refused"] == "text_mismatch"
+    hist = "\n".join(h.get("text", "") for h in tickets.load(ws, tid)["history"])
+    assert "The key shop-api-key sent from the phone was not kept. Send it again." in hist
+
+
+def test_a_failure_while_storing_never_stops_the_pull_or_saves_the_value(ws, run, rel, person, monkeypatch):  # noqa: F811
+    from orch import keepkey
+
+    tid, _q, _s = _phone_question(ws, rel)
+
+    def broken(*a, **kw):
+        raise KeyError("boom")
+
+    monkeypatch.setattr(keepkey, "_store_from_phone", broken)
+    m = _kept(tid)
+    after = signed_msg(SEED_PHONE, frm=PHONE, body={"text": "and the next one"}, origin="person", ticket=tid)
+    rel.inbox += [m, after]
+    inbox(run)
+    assert _saved(ws, m["id"])["key_refused"] == "not_stored"
+    assert (ws / ".orch" / "inbox" / f"{after['id']}.json").exists()
+    assert _files_with(ws, VALUE) == []
 
 
 def test_a_held_message_with_a_key_is_never_held(ws, run, rel, person):  # noqa: F811

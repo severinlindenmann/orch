@@ -13,6 +13,7 @@ is not offered: the person removes it themselves, as before.
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 from pathlib import Path
 
@@ -287,13 +288,11 @@ def from_phone_parts(m: dict) -> tuple[dict, dict | None]:
 
 def _signed_keep_key(env: dict):
     """The `ext.keep_key` inside an envelope's signed bytes (also of a held or refused message), else None."""
-    import json
-
     from orch import msgsig
 
     try:
         s = json.loads(msgsig.read_envelope(env).signed)
-    except (msgsig.SigError, TypeError, ValueError):
+    except (msgsig.SigError, TypeError, ValueError, RecursionError):
         return None
     ext = s.get("ext") if isinstance(s, dict) else None
     return ext.get("keep_key") if isinstance(ext, dict) else None
@@ -321,13 +320,20 @@ def from_phone(root: Path, m: dict, verified: bool) -> dict:
     if code:
         out["key_refused"] = code
         diag.log("relay.key_refused", "warn", root=root, id=str(m.get("id")), sender=frm, code=code)
+        if code not in ("not_signed", "not_own_phone"):  # only the person's own phone writes on the ticket
+            _refused_line(
+                root,
+                out.get("ticket") if isinstance(out.get("ticket"), str) else None,
+                kk.get("name"),
+                f"human:{frm}",
+            )
         return out
     name, value = kk["name"], kk["value"]
     who = f"human:{frm}"
     ticket = out.get("ticket") if isinstance(out.get("ticket"), str) else None
     try:
         kept = _store_from_phone(root, name, value, ticket, who)
-    except (Refused, OSError, ValueError) as e:
+    except Exception as e:  # noqa: BLE001 - never stops the inbox pull: the value is dropped, the message saved
         out["key_refused"] = "not_stored"
         diag.log(
             "relay.key_refused",
@@ -336,8 +342,9 @@ def from_phone(root: Path, m: dict, verified: bool) -> dict:
             id=str(m.get("id")),
             sender=frm,
             code="not_stored",
-            why=str(e)[:200],
+            why=type(e).__name__,
         )
+        _refused_line(root, ticket, name, who)
         return out
     if kept != name:  # the name had another value: the text names the one it was kept as
         body = dict(out.get("body") or {})
@@ -348,6 +355,17 @@ def from_phone(root: Path, m: dict, verified: bool) -> dict:
         "relay.key_kept", "info", root=root, id=str(m.get("id")), sender=frm, name=kept, ticket=ticket or ""
     )
     return out
+
+
+def _refused_line(root: Path, ticket: str | None, name, who: str) -> None:
+    """The ticket says a key from the phone was not kept (its name only), so [key <name>] points at nothing
+    nobody knows about. Best effort."""
+    from orch import tickets
+
+    if not ticket or not isinstance(name, str) or not PHONE_NAME.fullmatch(name):
+        return
+    with contextlib.suppress(Exception):
+        tickets.log(root, ticket, f"The key {name} sent from the phone was not kept. Send it again.", who)
 
 
 def _phone_refusal(root: Path, m: dict, kk: dict, frm: str, verified: bool) -> str | None:
@@ -364,7 +382,7 @@ def _phone_refusal(root: Path, m: dict, kk: dict, frm: str, verified: bool) -> s
         return "bad_value"
     body = m.get("body") if isinstance(m.get("body"), dict) else {}
     text = str(body.get("text") or "")
-    if value in text or f"[key {name}]" not in text:
+    if f"[key {name}]" not in text or value in json.dumps(body, ensure_ascii=False):
         return "text_mismatch"
     return None
 

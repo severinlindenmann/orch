@@ -541,12 +541,16 @@ struct V2Fold: Codable, Equatable, Sendable {
     /// The ticket's snapshot (§6.1 `state` `ticket`, the workspace's quiet page of it): its status, tasks and chat.
     private mutating func applyTicketState(_ m: V2Message) {
         guard let t = Self.ownTicket(m), let snap = Self.snapshot(m.state?["ticket_view"]) else { return }
-        if snap.keepsKeys == true { keepsKeys = (keepsKeys ?? []).union([m.from]) }
         if let rev = m.state?["rev"]?.int {
             let key = "\(m.from)|\(t)", light = m.state?["ticket_view"]?["light"] == .bool(true)
             if rev < (light ? anyRevs[key] : fullRevs[key]) ?? Int.min { return }
             if !light { fullRevs[key] = max(rev, fullRevs[key] ?? rev) }
             anyRevs[key] = max(rev, anyRevs[key] ?? rev)
+        }
+        // ORCH-3550: the newest full page says whether this workspace keeps a key sent from here; one without it
+        // (an older orch again) takes Keep away
+        if snap.light != true {
+            if snap.keepsKeys == true { keepsKeys = (keepsKeys ?? []).union([m.from]) } else { keepsKeys?.remove(m.from) }
         }
         foldTicket(m, ticket: t, kind: nil, title: nil, text: nil, view: snap, at: m.state?["at"]?.string)
     }

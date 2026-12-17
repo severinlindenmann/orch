@@ -65,6 +65,12 @@ final class KeyCarry: @unchecked Sendable {
     func put(_ clientId: String, _ key: KeptKey) { lock.lock(); held[clientId] = key; lock.unlock() }
     func get(_ clientId: String) -> KeptKey? { lock.lock(); defer { lock.unlock() }; return held[clientId] }
     func drop(_ clientId: String) { lock.lock(); held[clientId] = nil; lock.unlock() }
+    /// An envelope whose signed bytes carry a kept key is never kept on the phone (the value would be saved with it).
+    static func withoutKeptKey(_ env: SignedEnvelope?) -> SignedEnvelope? {
+        guard let env else { return nil }
+        guard let e = try? MessageSignature.readEnvelope(env.wire) else { return env }
+        return Data(e.signed).range(of: Data("\"keep_key\"".utf8)) == nil ? env : nil
+    }
 }
 
 struct MessageDraft: Sendable, Equatable {
@@ -383,7 +389,7 @@ final class Outbox {
         item.humanReview = item.isNewTopic ? draft.humanReview : nil
         item.mentions = target.ticket != nil && item.text != nil && !draft.mentions.isEmpty ? Array(draft.mentions.prefix(7)) : nil
         item.location = draft.location
-        if let k = draft.keptKey { item.keyName = k.name; KeyCarry.shared.put(clientId, k) }
+        if let k = draft.keptKey { item.keyName = k.name }
         try fm.createDirectory(at: folder(clientId), withIntermediateDirectories: true, attributes: [.protectionKey: Self.protection])
         do {
             var n = 0
@@ -404,6 +410,7 @@ final class Outbox {
             }
             try Self.request(for: item, dummy: true).validate()
         } catch { removeFolder(clientId); throw error }
+        if let k = draft.keptKey { KeyCarry.shared.put(clientId, k) }   // memory only, before the item can be sent
         items.append(item); save()
         return item
     }
