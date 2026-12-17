@@ -291,3 +291,16 @@ def test_the_move_to_review_is_refused_exactly_when_the_card_shows_a_part_withou
     if card_state == "fail":
         assert "every part of Done when has evidence: missing" in str(e.value) and "archived" in str(e.value)
     assert tickets.load(proj, tid)["status"] != "review"
+
+
+def test_a_part_past_the_cards_twelve_is_checked_too(proj, run, new_ticket):
+    """The card lists the first 12 parts; the check at the move to Review reads every part."""
+    dw = "; ".join(f"Part number {n} is finished" for n in range(1, 14))
+    tid = _ticket(proj, run, new_ticket, "Thirteen parts", done_when=dw)
+    proves = [a for n in range(1, 13) for a in ("--proves", f"Part number {n} is finished")]
+    code, _out, err = run("check", "done", tid, "c1", "--note", "done", *proves, "--by", "human:tester")
+    assert code == 0, err
+    assert all(p["state"] == "ok" for p in review.check_parts(tickets.load(proj, tid)))
+    with pytest.raises(tickets.Refused) as e:
+        _finish(proj, tid)
+    assert "Part number 13" in str(e.value)

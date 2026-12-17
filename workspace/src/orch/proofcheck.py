@@ -209,7 +209,7 @@ def check(root: Path, ticket: dict, pics: dict | None = None) -> dict:
         # newest run failed, does not count)
         from orch import review
 
-        open_parts = [r["asked"] for r in review.check_parts(ticket) if r["state"] != "ok"]
+        open_parts = [r["asked"] for r in review.check_parts(ticket, limit=None) if r["state"] != "ok"]
         points.append(
             {
                 "name": "every part of Done when has evidence",
