@@ -21,13 +21,13 @@ def test_own_dashboard_port_is_sent(monkeypatch, tmp_path: Path):
     assert h["Authorization"] == "Bearer k"
 
 
-def test_no_port_without_own_dashboard(monkeypatch, tmp_path: Path):
+def test_no_port_without_an_own_page(monkeypatch, tmp_path: Path):
     other = tmp_path / "other"
     _running(
         monkeypatch,
         [
             {"workspace": str(other), "addon": "dashboard", "url": "http://127.0.0.1:64381/"},
-            {"workspace": str(tmp_path), "addon": "focus", "url": "http://127.0.0.1:64382/"},
+            {"workspace": str(tmp_path), "addon": "watcher"},
         ],
     )
     assert relay.local_port(tmp_path) is None
@@ -58,3 +58,14 @@ def test_broken_running_list_never_fails_the_call(monkeypatch, tmp_path: Path):
     assert relay._call(tmp_path, "GET", "/v1/whoami", None, 5) == (200, {"ok": True})
     assert "X-Orch-Local-Port" not in seen
     assert seen["X-Orch-Workspace"] == "ws_a"
+
+
+def test_first_page_by_name_like_orch_start(monkeypatch, tmp_path: Path):
+    _running(
+        monkeypatch,
+        [
+            {"workspace": str(tmp_path), "addon": "zeta", "url": "http://127.0.0.1:64390/"},
+            {"workspace": str(tmp_path), "addon": "alpha", "url": "http://127.0.0.1:64381/"},
+        ],
+    )
+    assert relay.local_port(tmp_path) == 64381

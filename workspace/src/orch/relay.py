@@ -88,16 +88,20 @@ def post_v2(root: Path, msg: dict):
 
 
 def local_port(root: Path) -> int | None:
-    """The port of this workspace's running dashboard on this computer, or None. Sent as X-Orch-Local-Port so
-    the person's own browser on the relay web app can offer an "On <computer>" link to 127.0.0.1 (ORCH-4249,
-    contracts/relay-api.md). Never fails a call."""
+    """The port of the page `orch start` opens for this workspace (its first running add-on, by name, with a
+    link to 127.0.0.1), or None. Sent as X-Orch-Local-Port so the person's own browser on the relay web app
+    can offer an "On <computer>" link (ORCH-4249, contracts/relay-api.md). Never fails a call."""
     try:
         from orch import services
 
-        for e in services.running():
-            if e.get("addon") == "dashboard" and e.get("workspace") == str(root):
-                port = services._url_port(services.local_url(e.get("url")))
-                return port if port and 1024 <= port <= 65535 else None
+        mine = sorted(
+            (e for e in services.running() if e.get("workspace") == str(root)),
+            key=lambda e: str(e.get("addon")),
+        )
+        for e in mine:
+            port = services._url_port(services.local_url(e.get("url")))
+            if port:
+                return port if 1024 <= port <= 65535 else None
     except Exception:  # noqa: BLE001 - best effort: the call goes on without a port
         return None
     return None
