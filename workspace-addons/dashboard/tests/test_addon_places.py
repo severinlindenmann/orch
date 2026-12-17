@@ -73,15 +73,27 @@ def test_place_endpoint_runs_the_args_and_keeps_only_place_blocks(ws, fake_orch)
         code, body = _get(base + "/api/addon-place?addon=scheduler&place=ticket&i=0&ticket=t_abc123")
         assert code == 200 and json.loads(body)["state"] == "ok"
         assert asked.read_text() == "scheduler panel t_abc123 --json"
+        for gone in (
+            "addon=scheduler&place=home&i=1",
+            "addon=wiki&place=home&i=0",
+            "addon=nope&place=home&i=0",
+        ):
+            code, body = _get(
+                base + "/api/addon-place?" + gone
+            )  # no such card (any more): plain words, no 404
+            assert code == 200 and json.loads(body) == {
+                "state": "error",
+                "view": None,
+                "as_of": None,
+                "message": "This add-on is not on here now.",
+            }, gone
         for bad in (
-            "addon=scheduler&place=home&i=1",  # no such card
             "addon=scheduler&place=home&i=x",
             "addon=scheduler&place=ticket&i=0&ticket=../x",  # never a path or a flag in the slot
             "addon=scheduler&place=ticket&i=0&ticket=--help",
             "addon=scheduler&place=ticket&i=0",
             "addon=scheduler&place=page&i=0",
-            "addon=wiki&place=home&i=0",  # not on here
-            "addon=nope&place=home&i=0",
+            "addon=../x&place=home&i=0",
         ):
             assert _get(base + "/api/addon-place?" + bad)[0] == 404, bad
     finally:

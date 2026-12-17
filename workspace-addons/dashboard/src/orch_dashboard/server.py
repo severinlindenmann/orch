@@ -1986,9 +1986,28 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 else None
             )
             items = (a or {}).get(kind) or []
-            ok = i.isascii() and i.isdigit() and len(i) <= 2 and int(i) < len(items)
-            if not ok or (place == "ticket" and not re.fullmatch(r"t_[a-z0-9]{1,32}", tid)):
+            well_formed = (
+                kind
+                and re.fullmatch(r"[a-z][a-z0-9-]{1,31}", name)
+                and i.isascii()
+                and i.isdigit()
+                and len(i) <= 2
+                and (place != "ticket" or re.fullmatch(r"t_[a-z0-9]{1,32}", tid))
+            )
+            if not well_formed:
                 return self._send(404, b"not found", "text/plain")
+            if int(i) >= len(
+                items
+            ):  # turned off or changed since the page last read the add-ons: said plainly
+                gone = {
+                    "state": "error",
+                    "view": None,
+                    "as_of": None,
+                    "message": "This add-on is not on here now.",
+                }
+                return self._send(
+                    200, json.dumps(gone).encode(), "application/json", {"Cache-Control": "no-store"}
+                )
             argv = [tid if x == "{ticket}" else x for x in items[int(i)]["args"]]
             key = f"{name}#{place}{int(i)}" + (f"@{tid}" if place == "ticket" else "")
             return self._send(
