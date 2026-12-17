@@ -133,8 +133,8 @@ test('W-028 (A): while it is your turn Open in Live is outlined; the one filled 
   assert.equal(jump.tag, 'a');
   assert.equal(text(jump), 'Your turn: look at the result.');
   assert.equal(text(keyed(all, 'ticket-sentence')), 'The helper is finished. Your turn: look at the result.');
-  // another state keeps Open in Live filled
-  assert.match(keyed(nodes(c.detail({...base, status:'ready', sessions:[{id:'s'}]})), 'ticket-open-layer').attrs.className, /(^| )primary( |$)/);
+  // ORCH-3735: in another state with no helper on it the start is the filled next step, Open in Live stays outlined
+  assert.match(keyed(nodes(c.detail({...base, status:'ready', sessions:[{id:'s'}]})), 'ticket-open-layer').attrs.className, /(^| )outline( |$)/);
 });
 
 test('W-029: Done from Actions and from the state word shows the result with Close it first; no extra confirm step', () => {
