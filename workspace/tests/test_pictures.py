@@ -286,14 +286,14 @@ def test_the_review_card_shows_before_and_after_and_a_red_strip_without_a_result
     _done(run, tid, "--file", _art(proj, tid, "menu-before-1280.png", menu(200, 120)), "--role", "support")
     _done(run, tid, "--file", _art(proj, tid, "menu-after-1280.png", menu(200, 120, hint=True)))
     card = review.check_card(_finish(proj, tid), proj)
-    assert card["compare"]["before"]["src"] == "evidence/menu-before-1280.png"
-    assert card["compare"]["after"]["src"] == "evidence/menu-after-1280.png"
+    first = [(f["ref"], f["name"]) for f in card["files"][:2]]
+    assert first == [("evidence/menu-before-1280.png", "Before: menu-before-1280.png"),
+                     ("evidence/menu-after-1280.png", "After: menu-after-1280.png")]  # fmt: skip
     assert card["left"]["tone"] == "ok"
 
     tid2 = _ticket(proj, run, new_ticket, "Phone row")
     _done(run, tid2, "--file", _art(proj, tid2, "before.png", menu(200, 120)), "--role", "support")
     card = review.check_card(_finish(proj, tid2, no_picture="ci-only"), proj)
-    assert "compare" not in card
     assert card["left"]["tone"] == "bad" and card["left"]["title"] == "No picture of the result"
     assert card["left"]["text"] == "Built in CI only. Look at the work itself before you close it."
     assert card["suggest"] == "no"

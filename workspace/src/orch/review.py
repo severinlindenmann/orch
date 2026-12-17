@@ -1151,6 +1151,21 @@ def _before_after(ticket: dict, pics: dict | None) -> dict | None:
     return {"type": "compare", "before": side(b), "after": side(a)}
 
 
+def _pair_first(files: list[dict], pair: dict) -> list[dict]:
+    """The card's files with the before and the after picture first, side by side, each captioned."""
+    out, rest = [], list(files)
+    for side, word in (("before", "Before"), ("after", "After")):
+        f = next((x for x in rest if x.get("ref") == pair[side]["src"]), None)
+        if f is None:
+            return files
+        rest.remove(f)
+        name = str(f.get("name") or "")
+        out.append(
+            {**f, "name": name if name.lower().startswith(word.lower()) else _clip(f"{word}: {name}", 80)}
+        )
+    return out + rest
+
+
 def _check_files(ticket: dict, root: Path | None) -> list[dict]:
     """The result's own files a person wants to see on the card (ORCH-183): pictures, web pages and PDFs
     from the steps' evidence (with the helper's title), then from the artifacts folder (with `root`). Each is
@@ -1614,8 +1629,8 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     if files:
         card["files"] = files
     pair = _before_after(ticket, pics)
-    if pair:  # ORCH-4328: before | after side by side when the tasks show both
-        card["compare"] = pair
+    if pair and files:  # ORCH-4328: the before picture first, its after right beside it
+        card["files"] = _pair_first(files, pair)
     if titles or paras or summary_text or problem or ask:
         pv: dict = {"type": "doc"}
         if problem:  # ORCH-826: the problem first, not the good news

@@ -84,7 +84,6 @@ window.SWIPE_ITEMS=[
  {id:'s2b',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-54',ticketId:'DT-54',ticketTitle:'Start page',when:'today 08:05',title:'The start page shows what changed since yesterday',
   why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',
   then:'The ticket is done. Nothing else starts.',
-  compare:{type:'compare',before:{type:'img',src:'assets/home-today.jpg',alt:'Before: the start page today'},after:{type:'img',src:'assets/home-proposal.jpg',alt:'After: what changed on top'}},
   files:[{label:'Before: the start page today',type:'img',src:'assets/home-today.jpg'},{label:'After: what changed on top',type:'img',src:'assets/home-proposal.jpg'}],
   preview:{type:'doc',heading:'What was done',paras:['In short: the start page now lists what changed since yesterday above the three cards.']}},
  {id:'s2c',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-55',ticketId:'DT-55',ticketTitle:'Phone: pinned tickets',when:'today 07:50',title:'The phone keeps pinned tickets in one row',

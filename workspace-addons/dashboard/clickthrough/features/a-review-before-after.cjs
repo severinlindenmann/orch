@@ -1,5 +1,5 @@
-// ORCH-4328 (owner picked plan A on ORCH-3588): a finished visual ticket shows its before and after picture side by
-// side on the Review card, and one moved on with --no-picture says so in red. The helper's own moves (pictures on a
+// ORCH-4328 (owner picked plan A on ORCH-3588): a finished visual ticket shows its before picture first and its after
+// picture right beside it on the Review card, and one moved on with --no-picture says so in red. The helper's own moves (pictures on a
 // task, status done) go through this checkout's orch, so the refusal of a before-only ticket is real too.
 const PNG = `
 import struct, sys, zlib
@@ -48,17 +48,18 @@ module.exports = {
       await open('#home');
       await until(s => made.every(id => (s.review?.cards || []).some(c => c.id === 'core:review:' + id)), 'both results wait for review', 120);
       await open('#review?card=' + encodeURIComponent('core:review:' + pair));
-      const cmp = page.locator('.swipe-card .swipe-compare').first();
-      await cmp.waitFor({ timeout: 15000 });
+      const tiles = page.locator('.swipe-card .swipe-files .swipe-file');
+      await tiles.nth(1).waitFor({ timeout: 15000 });
       await reload();
-      await cmp.waitFor({ timeout: 15000 });
-      const sides = await cmp.evaluate(w => ['before', 'after'].map(s => {
-        const i = w.querySelector('.cmp-pane.' + s + ' img');
-        return i ? { ok: i.complete && i.naturalWidth > 0, src: i.getAttribute('src') || '' } : null;
+      await tiles.nth(1).waitFor({ timeout: 15000 });
+      const two = await tiles.evaluateAll(fs => fs.slice(0, 2).map(f => {
+        const i = f.querySelector('img'), r = f.getBoundingClientRect();
+        return { name: (f.querySelector('.swipe-file-name') || {}).textContent || '', ok: !!i && i.complete && i.naturalWidth > 0, top: Math.round(r.top), left: Math.round(r.left) };
       }));
-      must(sides.every(x => x && x.ok), 'the before and after pictures are not both shown: ' + JSON.stringify(sides));
-      must(/menu-before/.test(sides[0].src) && /menu-after/.test(sides[1].src), 'before and after are the wrong way round');
-      await shot('before-after', cmp);
+      must(two.length === 2 && two.every(x => x.ok), 'the before and after pictures are not both shown: ' + JSON.stringify(two));
+      must(/^Before/.test(two[0].name) && /^After/.test(two[1].name), 'before and after are not first, in that order: ' + JSON.stringify(two));
+      must(two[0].top === two[1].top && two[1].left > two[0].left, 'before and after are not side by side: ' + JSON.stringify(two));
+      await shot('before-after', tiles.first());
 
       await open('#review?card=' + encodeURIComponent('core:review:' + ci));
       const chip = page.getByText('No picture of the result: built in CI only').first();
