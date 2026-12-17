@@ -427,7 +427,7 @@ def decide(
     subs = _Subs(root, at, clock)
     reasons: list[str] = []
     wakes: list[str] = []
-    passed: list[str] = []  # fallback: the gateways that did not answer, said on the start that went elsewhere
+    passed: list[str] = []  # the gateways that did not answer, said on the start that went elsewhere
     for a in usable:
         if a.get("gateway"):
             ok, why, wake = _credit_room(a, at, accounts, doc["together"], root)
@@ -459,6 +459,12 @@ def decide(
         if wake:
             wakes.append(wake)
     reasons += passed
+    if policy == "gateway":  # only gateways: never a subscription start as usual, whatever else is open
+        if not usable:
+            reasons.append("the gateway policy allows only model gateways, and none can run this work here")
+        why = f"No room for {word}: {reasons[0]}." if reasons else f"No room for {word}."
+        _hold(root, kind, req, why, min(wakes) if wakes else None, at)
+        return {"go": False, "why": why[:200], **({"until": min(wakes)} if wakes else {})}
     if (
         subs.stale and not only
     ):  # no account had room, but one Usage cannot judge (old numbers): it never holds a start back

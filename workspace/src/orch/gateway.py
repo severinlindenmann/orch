@@ -31,15 +31,15 @@ holds the names its messages address takes (Databricks: Unity Catalog names, `sy
 only when that cannot be read the workspace's serving endpoints.
 
 Kinds (ORCH-3949): the key's `kind` says how the gateway is spoken to; a key without one is `anthropic`.
-    anthropic    any Anthropic-compatible address (POST <url>/v1/messages, Bearer token; LiteLLM, our own gateway)
+    anthropic    any Anthropic-compatible address (POST <url>/v1/messages, Bearer token; LiteLLM, ours)
     databricks   the Databricks AI Gateway (an Anthropic address, its coding-agent header, service principals)
     foundry      Microsoft Foundry's Anthropic address (the tool's own Foundry switch, `x-api-key`)
     openai       an OpenAI-compatible address (POST <url>/v1/chat/completions, Bearer token)
 Each kind has a style (STYLE): the adapter's `gateway` block names the settings per style; a tool runs through
 a kind only when its adapter has that style.
 
-`health()` asks the gateway whether it answers and takes the key, without a message (no tokens spent): its model
-list (`GET <url>/v1/models`). Asked right before a start.
+`health()` asks the gateway whether it answers and takes the key, without a message (no tokens spent): its
+model list (`GET <url>/v1/models`). Asked right before a start.
 """
 
 from __future__ import annotations
@@ -164,7 +164,8 @@ def value(
     kind: str = "anthropic",
 ) -> str:
     """The json text to keep in the key store (checked like a read). `client`: (client id, client secret) of a
-    service principal, kept instead of a token. `kind`: KINDS (anthropic is not written: older keys read the same)."""
+    service principal, kept instead of a token. `kind`: KINDS (anthropic is not written: older keys read
+    the same)."""
     text = json.dumps(
         {
             **({"kind": kind} if kind != "anthropic" else {}),
@@ -609,7 +610,7 @@ def check(cfg: dict, timeout: float = TIMEOUT, opener=None) -> dict:
         return {
             **out,
             "fact": f"{host} answered, but not like {style} gateway.",
-            "next": f"Check the address: it must be the gateway's {'OpenAI-style' if openai else 'Anthropic'} address.",
+            "next": f"Check the address: it must be the gateway's {style.removeprefix('an ')} address.",
         }
     return {**out, "ok": True, "fact": f"{host} answers with {model}.", "next": ""}
 
@@ -621,7 +622,8 @@ HEALTH_TIMEOUT = 5.0
 
 def health(cfg: dict, timeout: float = HEALTH_TIMEOUT, opener=None) -> dict:
     """Does the gateway answer and take the key, right before a start? Its model list, no message (nothing
-    spent). {"ok", "state", "fact"}: state ok | key (the key was refused) | busy (429) | down (no answer, 5xx).
+    spent). {"ok", "state", "fact"}: state ok | key (the key was refused) | busy (429) | down (no answer,
+    5xx).
     A gateway without a model list (404, 405) that does not refuse the key counts as answering. A service
     principal signs in first (its refusal is state key). Never the token."""
     host = urllib.parse.urlsplit(cfg["url"]).hostname or "the gateway"

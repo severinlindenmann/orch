@@ -50,6 +50,8 @@ def check_kind(kind: str | None) -> str:
 
 def headers_for(kind: str) -> dict:
     return dict(HEADERS) if kind == "databricks" else {}
+
+
 ANTHROPIC_PATH = (
     "/ai-gateway/anthropic"  # Databricks AI Gateway: the Anthropic Messages API for coding agents
 )
@@ -232,7 +234,9 @@ def save_key(
             root,
             name,
             "json",
-            core.value(url, cred["token"], models, headers_for(kind), allowed, client=cred["client"], kind=kind),
+            core.value(
+                url, cred["token"], models, headers_for(kind), allowed, client=cred["client"], kind=kind
+            ),
         )
     except _core_refused() as e:
         raise store.Refused(str(e)) from None
@@ -284,7 +288,9 @@ def setup(
     if kind is not None:
         kind = check_kind(kind)
     if client_id and (kind or "databricks") != "databricks":
-        raise store.Refused("Only a Databricks gateway signs in as a service principal. Give its key instead.")
+        raise store.Refused(
+            "Only a Databricks gateway signs in as a service principal. Give its key instead."
+        )
     doc = store.load(root)
     have = next(
         (a for a in doc["accounts"] if a["label"].lower() == label.lower() and a.get("gateway")), None
@@ -445,7 +451,8 @@ def check(root: Path, a: dict) -> dict:
 
 # ---- health before a start ------------------------------------------------------------------------------------
 
-HEALTH = "gateway-health.json"  # per account: when it last answered a health check (a time only; per workspace)
+# per account: when it last answered a health check (a time only; per workspace)
+HEALTH = "gateway-health.json"
 
 
 def health_of(cfg: dict) -> dict:

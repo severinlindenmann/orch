@@ -1459,7 +1459,10 @@ def main(argv=None) -> int:
     s.add_argument("--first", action="store_true", help="use it first")
     s.add_argument("--left", help="what is left on it now, as read at the provider, e.g. $74")
     s.add_argument("--by", help=BY)
-    s = p("gateway", "Add a model gateway helpers run through (Databricks, Foundry, any address), or set it again")
+    s = p(
+        "gateway",
+        "Add a model gateway helpers run through (Databricks, Foundry, any address), or set it again",
+    )
     s.add_argument("label", help="what to call it on the page, e.g. 'Databricks EU'")
     s.add_argument(
         "--kind",

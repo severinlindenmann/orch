@@ -93,7 +93,8 @@ def gateway_spec(name: str, root: Path | None = None, kind: str = "anthropic") -
 
 
 def _gateway_kind(root: Path, key: str) -> str:
-    """The kind of a gateway key (gateway.py KINDS); anthropic when it cannot be read (the start says why later)."""
+    """The kind of a gateway key (gateway.py KINDS); anthropic when it cannot be read (the start says
+    why later)."""
     from orch import gateway
 
     try:

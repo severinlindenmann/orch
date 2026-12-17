@@ -1,7 +1,8 @@
-"""Gateway kinds (ORCH-3949, gateway.py KINDS): an Anthropic-style address, the Databricks AI Gateway, Microsoft
-Foundry and an OpenAI-style address. Each kind hands the helper its own settings and nothing else; a helper runs a
-ticket through each kind against a fake gateway on this computer; health() says whether a gateway answers and
-takes the key before a start, without spending tokens."""
+# ruff: noqa: E501
+"""Gateway kinds (ORCH-3949, gateway.py KINDS): an Anthropic-style address, the Databricks AI Gateway,
+Microsoft Foundry and an OpenAI-style address. Each kind hands the helper its own settings and nothing else;
+a helper runs a ticket through each kind against a fake gateway on this computer; health() says whether a
+gateway answers and takes the key before a start, without spending tokens."""
 
 import json
 import os
@@ -46,7 +47,11 @@ class FakeGateway:
 
             def _gate(self):
                 outer.seen.append(
-                    {"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}}
+                    {
+                        "method": self.command,
+                        "path": self.path,
+                        "headers": {k.lower(): v for k, v in self.headers.items()},
+                    }
                 )
                 if outer.mode == "down":
                     self._send(500, {"error": {"message": "upstream down"}})
@@ -109,12 +114,15 @@ class FakeGateway:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def url(self, kind: str) -> str:
-        return self.host + {
-            "anthropic": "/anthropic-style",
-            "databricks": "/anthropic-style",
-            "foundry": "/foundry/anthropic",
-            "openai": "/openai/v1",
-        }[kind]
+        return (
+            self.host
+            + {
+                "anthropic": "/anthropic-style",
+                "databricks": "/anthropic-style",
+                "foundry": "/foundry/anthropic",
+                "openai": "/openai/v1",
+            }[kind]
+        )
 
     def close(self):
         self.server.shutdown()
@@ -144,7 +152,9 @@ def test_a_key_without_a_kind_is_an_anthropic_style_gateway_as_before():
 
 def test_an_unknown_kind_is_refused_and_an_openai_key_needs_no_claude_models():
     with pytest.raises(Refused) as e:
-        gateway.parse(json.dumps({"kind": "bedrock", "url": "https://x.test", "token": TOKEN, "models": MODELS}))
+        gateway.parse(
+            json.dumps({"kind": "bedrock", "url": "https://x.test", "token": TOKEN, "models": MODELS})
+        )
     assert "unknown kind" in str(e.value) and TOKEN not in str(e.value)
     cfg = gateway.parse(gateway.value("https://gw.example.test/v1", TOKEN, {}, kind="openai"))
     assert cfg["kind"] == "openai" and cfg["models"] == {}
@@ -226,9 +236,7 @@ def test_a_foundry_gateway_uses_the_tools_own_foundry_switch_and_no_anthropic_ad
         "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "0",
         "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
     }
-    full = gateway.helper_env(
-        gateway.spec(adapters.load("claude"), "foundry"), _cfg_plain("foundry"), STRAY
-    )
+    full = gateway.helper_env(gateway.spec(adapters.load("claude"), "foundry"), _cfg_plain("foundry"), STRAY)
     for gone in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS",
                  "ANTHROPIC_FOUNDRY_RESOURCE", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_OAUTH_TOKEN"):  # fmt: skip
         assert gone not in full
@@ -387,7 +395,9 @@ def kinds_ws(proj, run, subprocess_home, fake, tmp_path, monkeypatch):
     monkeypatch.chdir(root)
     for kind in gateway.KINDS:
         models = {} if kind == "openai" else MODELS
-        keystore.add(root, f"usage-gateway-{kind}", "json", gateway.value(fake.url(kind), TOKEN, models, kind=kind))
+        keystore.add(
+            root, f"usage-gateway-{kind}", "json", gateway.value(fake.url(kind), TOKEN, models, kind=kind)
+        )
     config.set_permissions(root, "ask")
     yield root, report
     shutil.rmtree(root, ignore_errors=True)
@@ -398,7 +408,9 @@ def _wait(root, tid, timeout=30):
     while time.monotonic() < end:
         if runs.read(root, tid) is None:
             hist = [h.get("text", "") for h in tickets.load(root, tid).get("history", [])]
-            if any(h.startswith(("Spent ", "Spend on ", "The agent stopped", "The helper stopped")) for h in hist):
+            if any(
+                h.startswith(("Spent ", "Spend on ", "The agent stopped", "The helper stopped")) for h in hist
+            ):
                 return hist
         time.sleep(0.05)
     raise AssertionError(f"run on {tid} did not end")
@@ -415,7 +427,8 @@ def test_a_helper_runs_a_ticket_through_each_gateway_kind(kinds_ws, run, fake, k
     tid = json.loads(out)["id"]
     code, out, err = run(
         "run", "start", tid, "--agent", tool, "--mode", "oneshot", "--json",
-        "--credit-keyname", f"usage-gateway-{kind}", "--credit-account", f"GW {kind}", "--credit-why", "helpers",
+        "--credit-keyname", f"usage-gateway-{kind}", "--credit-account", f"GW {kind}",
+        "--credit-why", "helpers",
     )  # fmt: skip
     assert code == 0, err
     hist = _wait(root, tid)
@@ -441,9 +454,22 @@ def test_a_tool_that_does_not_speak_the_kind_cannot_start_on_it(kinds_ws, run):
     root, _ = kinds_ws
     tid = json.loads(run("ticket", "new", "Wrong tool", "--json", "--by", "human:t")[1])["id"]
     with pytest.raises(Refused) as e:
-        keystart.check(root, "claude", {"account": "GW", "key": "usage-gateway-openai", "why": ""}, picked=True)
+        keystart.check(
+            root, "claude", {"account": "GW", "key": "usage-gateway-openai", "why": ""}, picked=True
+        )
     assert "this kind of model gateway" in str(e.value)
-    assert keystart.check(root, "codex", {"account": "GW", "key": "usage-gateway-openai", "why": ""}, picked=True)[
-        "via"
-    ] == "gateway"
+    assert (
+        keystart.check(
+            root, "codex", {"account": "GW", "key": "usage-gateway-openai", "why": ""}, picked=True
+        )["via"]
+        == "gateway"
+    )
     del tid
+
+
+def test_the_kind_is_a_plain_word_the_hider_leaves_but_the_rest_stays_hidden(kinds_ws):
+    root, _ = kinds_ws
+    needles = keystore.all_needles(root)
+    for kind in gateway.KINDS:
+        value = needles[f"usage-gateway-{kind}"]
+        assert "kind" not in value and value["token"] == TOKEN

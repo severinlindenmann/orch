@@ -54,7 +54,9 @@ def test_an_anthropic_style_gateway_keeps_its_address_and_sends_no_databricks_he
 
 
 def test_a_foundry_gateway_is_a_microsoft_account_on_the_claude_tool(add, ws, standin):
-    code, out, err = add("Foundry EU", "--kind", "foundry", "--opus", "gw-opus-4-5", url=standin.host + "/anthropic")
+    code, out, err = add(
+        "Foundry EU", "--kind", "foundry", "--opus", "gw-opus-4-5", url=standin.host + "/anthropic"
+    )
     assert code == 0, err
     acc = json.loads(out)["account"]
     assert acc["provider"] == "microsoft" and acc["tool"] == "claude" and acc["gateway"]["kind"] == "foundry"
@@ -141,7 +143,9 @@ def test_direct_never_picks_a_gateway(two, ws, cli):
 def test_gateway_only_waits_when_no_gateway_answers(two, ws, cli, monkeypatch):
     _policy(cli, "gateway")
     monkeypatch.setattr(
-        gateway, "health_of", lambda cfg: {"ok": False, "state": "busy", "fact": "127.0.0.1 is at its rate limit (429)."}
+        gateway,
+        "health_of",
+        lambda cfg: {"ok": False, "state": "busy", "fact": "127.0.0.1 is at its rate limit (429)."},
     )
     ans = routing.decide(ws, req(ws))
     assert ans["go"] is False and "Gateway A did not answer" in ans["why"]
@@ -184,3 +188,9 @@ def test_the_health_file_holds_times_only(two, ws):
     data = gateway.last_health(ws)
     assert data and all(isinstance(v, float) for v in data.values())
     assert TOKEN not in json.dumps(data)
+
+
+def test_gateway_only_never_falls_back_to_a_subscription_when_no_gateway_is_here(ws, cli, no_switcher):
+    _policy(cli, "gateway")
+    ans = routing.decide(ws, req(ws))
+    assert ans["go"] is False and "allows only model gateways" in ans["why"]
