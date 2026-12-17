@@ -536,6 +536,9 @@ test('ORCH-3735: a ticket with a task done or in progress never says Not started
       assert.equal(line, 'No helper is working on it right now. Press Start helper to go on.');
     }
   }
+  // no helper tool set up: the line says so, not a start to press (ORCH-2388)
+  const none = ctx({state:{runs:{}, settings:{agents:[]}}}); none.window.StartChoiceState = {tools:() => ({tools:[]})};
+  assert.equal(text(keyed(nodes(none.detail({...base, status:'ready', sessions:[], checklist:[done, todo]})), 'ticket-sentence')), 'No helper is set up yet.');
   // no task begun: a just-saved ticket still says Not started (ORCH-2149)
   const fresh = nodes(ctx({state:{runs:{}}}).detail({...base, status:'ready', sessions:[], checklist:[todo]}));
   assert.equal(text(keyed(fresh, 'ticket-sentence')), 'Not started. Your helper begins when you press Start helper.');

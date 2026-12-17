@@ -2349,7 +2349,7 @@ function ticketStripModel(t, run, fresh) {
   // ORCH-3735 (UX audit 10 Dec, finding 4): a ticket with a task done or in progress was started, whatever its lane
   // says: the line never says Not started next to "2 of 3 tasks done"
   const begun = array(t.checklist).some(c => c && !c.wont_do && (c.done || c.state === 'doing'));
-  if (fresh && begun) return m('No helper is working on it right now.' + (noTool ? '' : ' Press ' + ticketStartWord(t) + ' to go on.'));
+  if (fresh && begun) return m(noTool ? begins : 'No helper is working on it right now. Press ' + ticketStartWord(t) + ' to go on.');
   if (fresh && t.status === 'open' && s.word === 'Backlog') return {...m(begins), word:'Not started'};
   if (fresh) return m('Not started. ' + begins);
   if (ticketPaused(t, run)) return m('Paused' + (at ? ' ' + at : '') + '.');

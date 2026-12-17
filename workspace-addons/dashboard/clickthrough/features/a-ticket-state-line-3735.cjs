@@ -26,8 +26,7 @@ module.exports = {
     // the one filled button in the bar is the next step: the start, not Open in Live
     // the Start split button's caret (a summary) is filled with it: one button
     const filled = await strip.locator('.ticket-bar .btn.primary:not(summary)').allInnerTexts();
-    must(filled.length <= 1, 'more than one filled button in the bar: ' + filled.join(', '));
-    must(!filled.some(x => /Open in/.test(x)), 'Open in Live is filled next to a start');
+    must(filled.length === 1 && /Start helper/.test(filled[0]), 'the one filled button in the bar is not Start helper: ' + filled.join(', '));
     await shot('todo-with-done-tasks', strip);
 
     // Won't do: Reopen only, no start, no cost line
