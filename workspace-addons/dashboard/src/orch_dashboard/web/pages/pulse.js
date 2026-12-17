@@ -279,14 +279,21 @@ function pulseLine(x, o = {}) {
     tier:pulseTier(x), fold:!!x.fold && x.cls !== 'group', sel:pulseUi.sel === x.id, key:o.key ? x.ticket?.key : null, title:o.key ? x.ticket?.title : null, say:pulseSay(x),
     end:open ? [h('span', {className:'chip attn'}, 'Needs you')] : []});
 }
+// the traces' order: tickets with steps or files in the window first (one that only waits for an answer is in Needs
+// you above already, so many of them never push the work going on now out of the shown rows), then needs you,
+// working, the rest; the newest first
+function pulseOrder(tickets, win) {
+  const moving = new Set(win.filter(e => e.ticket?.id && (pulseCls(e) === 'step' || pulseCls(e) === 'file')).map(e => e.ticket.id));
+  const rank = t => (moving.has(t.id) ? 0 : 3) + (t.state === 'needs' ? 0 : t.state === 'working' ? 1 : 2);
+  return [...tickets].sort((a, b) => rank(a) - rank(b) || b.lastReal - a.lastReal);
+}
 function pulseMonitor(win, from, now, needsIds) {
   const span = now - from, live = pulseUi.state === 'live' && !pulseUi.paused;
   const all = pulseTickets(pulseUi.list, needsIds, now), states = pulseStates(pulseUi.list);
   const cnt = (id, c) => win.filter(e => e.ticket?.id === id && pulseCls(e) === c).length;
   const busy = t => cnt(t.id, 'step') || cnt(t.id, 'file') || t.state === 'working' || t.state === 'needs';
   const seen = all.filter(t => t.last >= from || t.state === 'working' || t.state === 'needs');
-  const rank = t => t.state === 'needs' ? 0 : t.state === 'working' ? 1 : 2;
-  const act = seen.filter(busy).sort((a, b) => rank(a) - rank(b) || b.lastReal - a.lastReal);
+  const act = pulseOrder(seen.filter(busy), win);
   const shown = act.slice(0, PULSE_ROWS), quiet = seen.filter(t => !busy(t)).sort((a, b) => b.last - a.last);
   const step = (pulseUi.last === 15 ? 3 : pulseUi.last === 60 ? 10 : 30) * PULSE_MIN, ax = h('div', {className:'pulse-ax', 'aria-hidden':'true'});
   for (let t = Math.ceil(from / step) * step; t <= now; t += step) {

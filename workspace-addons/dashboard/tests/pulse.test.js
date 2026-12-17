@@ -14,7 +14,7 @@ function load(extra = {}) {
     ticketOf:() => null, localStorage:{getItem:() => null, setItem(){}}, setTimeout, clearTimeout, setInterval, clearInterval, Date, ...extra};
   vm.createContext(c);
   // const and arrow functions of a classic script are not properties of its context: hand them out
-  vm.runInContext(fs.readFileSync(path.join(WEB, 'pages/pulse.js'), 'utf8') + '\n;globalThis.__pulse = {pulseUi, pulseGroup, pulsePlain, pulseWho};', c);
+  vm.runInContext(fs.readFileSync(path.join(WEB, 'pages/pulse.js'), 'utf8') + '\n;globalThis.__pulse = {pulseUi, pulseGroup, pulsePlain, pulseWho, pulseOrder};', c);
   return Object.assign(c, c.__pulse);
 }
 const plain = v => JSON.parse(JSON.stringify(v));  // arrays of the page's context, compared as plain data
@@ -113,4 +113,16 @@ test('a stream the server closed for good is not opened again on every draw; Try
   c.pulseUi.failed = false;
   c.pulseConnect();
   assert.equal(made, 2);
+});
+
+test('many tickets that only wait for an answer never push the ticket a helper works on out of the traces', () => {
+  const c = load();
+  const waiting = Array.from({length:10}, (_, i) => ({id:'t_w' + i, state:'needs', lastReal:NOW - i * 60000}));
+  const work = {id:'t_a', state:'working', lastReal:NOW - 30 * 60000};
+  const asks = {id:'t_q', state:'needs', lastReal:NOW - 50 * 60000};
+  const win = [ev(30, 'step', 'Read'), ev(29, 'file', 'wrote logo.svg', {data:{name:'logo.svg', how:'written'}}),
+    ev(50, 'step', 'Bash', {ticket:{id:'t_q', key:'DM-2', title:'Sign-in page', state:'waiting'}})];
+  const order = plain(c.pulseOrder([...waiting, work, asks], win).map(t => t.id));
+  assert.deepEqual(order.slice(0, 2), ['t_q', 't_a'], 'tickets with steps come first, the one that also needs you on top');
+  assert.deepEqual(order.slice(2, 4), ['t_w0', 't_w1'], 'then the ones that only wait, the newest first');
 });
