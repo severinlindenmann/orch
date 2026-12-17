@@ -1166,12 +1166,15 @@ def _challenge(args, root: Path) -> None:
     from orch import challenger, worktrees
 
     if tickets.agent_tool() or worktrees._agent_ticket(root) is not None:
-        raise ReviewError("refused", "Only a person runs the evidence challenger by hand: it spends their credit.")
+        raise ReviewError(
+            "refused", "Only a person runs the evidence challenger by hand: it spends their credit."
+        )
     t = _ticket(root, args)
     if args.show_prompt:
         b = challenger.bundle(root, t)
-        _out(args, {k: b[k] for k in ("model", "parts", "cut", "pictures", "prs", "missing")} | {"prompt": b["text"]},
-             b["text"] + f"\n(model {b['model']}, {len(b['pictures'])} pictures; nothing was sent)")  # fmt: skip
+        shown = {k: b[k] for k in ("model", "parts", "cut", "pictures", "prs", "missing")}
+        note = f"\n(model {b['model']}, {len(b['pictures'])} pictures; nothing was sent)"
+        _out(args, shown | {"prompt": b["text"]}, b["text"] + note)
         return
     res = challenger.challenge(root, t)
     if not args.dry_run:

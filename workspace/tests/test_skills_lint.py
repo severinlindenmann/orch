@@ -24,7 +24,7 @@ HUMAN_ONLY = {
     "tools update",  # a person updates a tool (Settings > About & updates; agents are refused)
     "look shared-pages",  # a person's switch in the dashboard (agents are refused)
     "review answer",  # a person decides a card (agents are refused: needs_person)
-    "review challenge",  # a person replays the evidence challenger (it spends their credit; agents are refused)
+    "review challenge",  # a person replays the evidence challenger (spends their credit; agents refused)
     *(f"relay contacts {x}" for x in ("accept", "withdraw", "unsigned")),  # a person's Contacts page clicks
     "relay signin",  # a person pins the relay door (ORCH-3033; helpers are refused)
     "relay group add",  # a person adds a workspace to a chat (helpers are refused: they use ask-add)

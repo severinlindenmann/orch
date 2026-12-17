@@ -610,15 +610,23 @@ def _config(args, root: Path) -> None:
         if args.value not in challenger.MODES:
             raise Refused("Choose " + " or ".join(challenger.MODES) + ".")
         who = _actor(args)
-        if args.value != "off" and (not who.startswith("human:") or worktrees._agent_ticket(root) is not None):
-            raise Refused("Only a person turns this on: orch config set in their own terminal.")  # it costs money
+        if args.value != "off" and (
+            not who.startswith("human:") or worktrees._agent_ticket(root) is not None
+        ):
+            raise Refused(
+                "Only a person turns this on: orch config set in their own terminal."
+            )  # it costs money
         config.set_key(root, "workflow", "evidence_challenger", args.value)
         _out(
             args,
             {"workflow.evidence_challenger": args.value},
             "Saved: work moved to Review gets a second check of each part of Done when; its points go on the "
             "ticket and nothing is sent back."
-            + ("" if challenger.call_setting(root) else " Set the call too: workflow.evidence_challenger_call.")
+            + (
+                ""
+                if challenger.call_setting(root)
+                else " Set the call too: workflow.evidence_challenger_call."
+            )
             if args.value == "watch"
             else "Saved: no second check of finished work.",
         )
@@ -630,7 +638,11 @@ def _config(args, root: Path) -> None:
             raise Refused("Only a person sets this: orch config set in their own terminal.")
         value = "" if args.value in ("", "none") else seccall.check_commands(args.value)
         config.set_key(root, "workflow", "evidence_challenger_call", value or None)
-        _out(args, {"workflow.evidence_challenger_call": value or "none"}, "Saved: the evidence challenger's call.")
+        _out(
+            args,
+            {"workflow.evidence_challenger_call": value or "none"},
+            "Saved: the evidence challenger's call.",
+        )
     elif args.sub == "set" and args.key == "workflow.sort":
         who = _actor(args)
         if args.value != "off" and not who.startswith("human:"):  # it calls a model: costs money

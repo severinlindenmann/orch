@@ -1,11 +1,13 @@
-"""ORCH-4329 stage 2: the evidence challenger in watch mode (artifacts first, claims marked, seen / not seen /
-contradicted with quotes, the big model for visual work, never a silent pass). The call is a stand-in script."""
+"""ORCH-4329 stage 2: the evidence challenger in watch mode (artifacts first, claims marked, seen / not
+seen / contradicted with quotes, the big model for visual work, never a silent pass). The call is a stand-in
+script."""
 
 from __future__ import annotations
 
 import json
 import sys
 
+import pytest
 from test_pictures import _art, menu
 
 from orch import challenger, tickets
@@ -103,7 +105,8 @@ def test_watch_mode_writes_the_points_and_sends_nothing_back(proj, run, new_tick
     assert t["status"] == "review"  # watch mode: never sent back
     assert t["challenge"]["state"] == "checked"
     assert t["history"][-1]["text"].startswith(
-        "Evidence challenger (watch mode, nothing sent back): 1 of 2 parts of Done when seen. not seen: “it resets at midnight”"
+        "Evidence challenger (watch mode, nothing sent back): 1 of 2 parts of Done when seen. "
+        "not seen: “it resets at midnight”"
     )
 
 
@@ -172,7 +175,8 @@ def test_a_line_that_looks_like_a_secret_is_held_back_not_the_whole_check(proj, 
 
 
 def test_a_private_key_in_the_work_sends_nothing():
-    pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nabcdefghijklmnop\n-----END PRIVATE KEY-----"
+    pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nabcdefghijklmnop\n"
+    pem += "-----END PRIVATE KEY-----"
     b = {"text": "Done when: x\n+" + pem + "\n"}
     assert challenger.hold_back(b, None) == -1
 
@@ -186,3 +190,41 @@ def test_the_bundle_says_what_orch_knows_of_a_linked_pull_request(proj, run, new
     b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF)
     data = b["text"].split("=====TICKET-DATA-")[2]
     assert f"linked, as orch recorded it: {PR} (merged)" in data.split("BUILDER'S CLAIMS")[0]
+
+
+def test_parse_skips_prose_that_looks_like_the_answer():
+    good = _answer(("a", "seen", "x"))
+    v = challenger.parse(good + '\n{"parts": I said this before}', ["a"])
+    assert v and v["parts"][0]["verdict"] == "seen"
+
+
+def test_one_paid_call_per_ticket_at_a_time(proj, run, new_ticket, monkeypatch):
+    spawned = []
+    monkeypatch.setattr(challenger.subprocess, "Popen", lambda *a, **k: spawned.append(a))
+    assert run("config", "set", "workflow.evidence_challenger", "watch", "--by", "human:tester")[0] == 0
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    assert challenger.start(proj, tid) is True
+    assert challenger.start(proj, tid) is False  # a loop of moves to Review never spends twice
+    assert len(spawned) == 1
+
+
+def test_a_result_is_not_written_once_the_ticket_left_review(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    res = {
+        "at": "x",
+        "state": "not checked",
+        "why": "test",
+        "line": "Not checked by the evidence challenger: test",
+    }
+    with pytest.raises(tickets.Refused):
+        challenger.record(proj, tid, res)  # still in progress, never in Review
+    assert "challenge" not in tickets.load(proj, tid)
+
+
+def test_a_picture_that_shows_a_secret_is_held_back(proj, tmp_path):
+    pic = tmp_path / "shot.png"
+    pic.write_bytes(b"\x89PNG\r\n\x1a\n" + b"ghp_" + b"A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8")
+    assert challenger._picture_has_secret(pic, proj) is True
+    clean = tmp_path / "clean.png"
+    clean.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+    assert challenger._picture_has_secret(clean, proj) is False
