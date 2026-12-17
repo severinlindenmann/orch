@@ -1548,7 +1548,7 @@ def test_installs_as_an_app(server):
     import http.client
 
     page = get(server + "/")[1].decode()
-    assert '<link rel="manifest" href="manifest.webmanifest?v=' in page
+    assert '<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">' in page
     assert 'name="apple-mobile-web-app-capable" content="yes"' in page
     port = int(server.rsplit(":", 1)[1])
     c = http.client.HTTPConnection("127.0.0.1", port)
@@ -1561,3 +1561,32 @@ def test_installs_as_an_app(server):
     assert {("192x192", "any"), ("512x512", "any"), ("512x512", "maskable")} <= sizes
     for i in m["icons"]:
         assert get(server + "/" + i["src"])[0] == 200, i["src"]
+
+
+def test_each_workspace_app_has_its_own_name(ws, server):
+    """ORCH-4388 (owner q1): the installed app carries the workspace's name, so several workspaces in the Dock or
+    on the home screen can be told apart; the home-screen title of the page says the same. Never kept by the
+    browser: a renamed workspace shows on the next install."""
+    import http.client
+
+    port = int(server.rsplit(":", 1)[1])
+    c = http.client.HTTPConnection("127.0.0.1", port)
+    c.request("GET", "/manifest.webmanifest")
+    r = c.getresponse()
+    m = json.loads(r.read())
+    assert m["name"] == f"orch · {ws.name}" and m["short_name"] == ws.name
+    assert r.getheader("Cache-Control") == "no-store"
+    page = get(server + "/")[1].decode()
+    assert f'name="apple-mobile-web-app-title" content="{ws.name}"' in page
+
+
+def test_app_name_is_the_workspace_name_and_safe(tmp_path):
+    """The [workspace] name wins over the folder; a name that is no text is never put in the page as markup."""
+    from orch_dashboard.server import app_manifest, app_name, named_page
+
+    assert app_name(tmp_path) == tmp_path.name
+    m = json.loads(app_manifest("Marketing"))
+    assert m["name"] == "orch · Marketing" and m["short_name"] == "Marketing" and m["display"] == "standalone"
+    assert json.loads(app_manifest(""))["name"] == "orch"
+    page = named_page(b'<meta name="apple-mobile-web-app-title" content="orch">', '<b>"x"')
+    assert page == b'<meta name="apple-mobile-web-app-title" content="&lt;b&gt;&quot;x&quot;">'

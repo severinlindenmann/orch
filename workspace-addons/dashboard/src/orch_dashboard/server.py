@@ -332,7 +332,7 @@ def _gzipped(tag: str, body: bytes) -> bytes:
 IMMUTABLE = "private, max-age=31536000, immutable"
 VERSION_LEN = 16  # hex characters of the content hash in `?v=`
 ASSET_REF = re.compile(
-    rb'(<(?:script|link|img)\b[^>]*?\b(?:src|href)=")([A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:js|css|svg|png|webmanifest))(")'
+    rb'(<(?:script|link|img)\b[^>]*?\b(?:src|href)=")([A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:js|css|svg|png))(")'
 )
 
 
@@ -541,6 +541,40 @@ def _services_stamp():
 
 # ORCH-4388: the web app description that lets a browser install the dashboard as its own app window
 APP_MANIFEST = "manifest.webmanifest"
+APP_TITLE_META = b'<meta name="apple-mobile-web-app-title" content="orch">'
+
+
+def app_name(root) -> str:
+    """The installed app's name (ORCH-4388, owner q1): this workspace's own name, or its folder's, so each
+    workspace's app in the Dock or on the home screen can be told apart. Empty when there is no name."""
+    from orch import config
+
+    try:
+        name = config.workspace_name(root) or (root.name if root is not None else "")
+    except Exception:  # noqa: BLE001 - an unreadable config: the plain orch name
+        name = ""
+    return "".join(c for c in str(name) if c.isprintable()).strip()[:40]
+
+
+def app_manifest(name: str) -> bytes:
+    """manifest.webmanifest with the workspace's name in it (served fresh: no ?v=, never kept)."""
+    m = json.loads(web_file(APP_MANIFEST))
+    if name:
+        m["name"], m["short_name"] = f"orch · {name}", name
+    return json.dumps(m, ensure_ascii=False).encode()
+
+
+def named_page(page: bytes, name: str) -> bytes:
+    """The dashboard page with the home-screen title set to the workspace's name."""
+    if not name:
+        return page
+    from html import escape
+
+    return page.replace(
+        APP_TITLE_META, b'<meta name="apple-mobile-web-app-title" content="%s">' % escape(name).encode()
+    )
+
+
 STATIC_EXT = (".css", ".js", ".svg", ".png", ".ico", ".woff", ".woff2")
 # /api/file with its version in the link (ORCH-524): fetched once, then served from the browser's cache
 FILE_KEPT = "private, max-age=31536000, immutable"
@@ -2037,12 +2071,18 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                     self._signin_only()
                 ):  # ORCH-3438: nothing of the dashboard before the sign-in, not even a frame
                     return self._send(200, versioned_page(web_file("signin.html")), TYPES[".html"])
-                return self._send(200, versioned_page(web_file(name)), TYPES[".html"])
+                return self._send(
+                    200, named_page(versioned_page(web_file(name)), app_name(self.root)), TYPES[".html"]
+                )
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
         if (
             name == APP_MANIFEST
         ):  # ORCH-4388: install as an app (Dock, Start menu, home screen) in its own window
-            return self._send_static(web_file(name), "application/manifest+json", query=query)
+            # The workspace's name only for a signed-in browser (the link sends the cookie: use-credentials); the
+            # sign-in page names no workspace, so a browser that is not signed in gets the plain orch one. Never kept:
+            # what it says depends on the sign-in.
+            name = "" if self._signin_only() else app_name(self.root)
+            return self._send(200, app_manifest(name), "application/manifest+json")
         # Browsers still ask for favicon.ico on some pages; a 404 there is a page error in the console.
         if name == "favicon.ico":
             return self._send_static(web_file("favicon.svg"), TYPES[".svg"])
