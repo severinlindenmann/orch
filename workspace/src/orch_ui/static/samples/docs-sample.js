@@ -706,10 +706,14 @@ window.DOCS_SAMPLE = {
     {
      "who": "helper",
      "text": "The space's lead helper may hold several tickets at once",
-     "detail": "It takes each one the same way every helper takes a ticket, so no ticket ever has two helpers. It counts as one helper.",
+     "detail": "It takes each one the same way every helper takes a ticket, so no ticket ever has two helpers. Its own session and every ticket it holds count as one helper.",
      "branch": [
       {
-       "if": "The lead stops, is silent for 30 minutes, or a ticket is finished",
+       "if": "The lead stops",
+       "then": "Every ticket it holds is free at once"
+      },
+      {
+       "if": "It is silent for 30 minutes, or a ticket is finished",
        "then": "That ticket is free again"
       }
      ]
@@ -770,15 +774,15 @@ window.DOCS_SAMPLE = {
      ],
      [
       "orch space lead start \"<space>\"",
-      "start (or stop) the space's lead helper"
+      "start (or stop) the space's lead helper; orch space reports: what it was told"
      ],
      [
       "orch space keep \"<space>\"",
       "keep the proposed first plan (drop: throw it away)"
      ],
      [
-      "orch space reports \"<space>\"",
-      "the reports from its tickets' helpers"
+      "orch space hold \"<space>\" <ticket>",
+      "the lead holds a ticket (release: lets it go)"
      ],
      [
       "orch space send \"<space>\" <ticket|d1> --model sonnet",
