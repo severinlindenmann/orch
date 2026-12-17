@@ -82,7 +82,10 @@
         "batch": "b_9f8e7d6c5b4a3f2e",
         "came_at": "2026-12-17T09:10:00Z",
         "source": "mail",
-        "from_name": "Mail: offers@example.com",
+        "from_name": "offers@example.com",
+        "proposal": {
+         "why": "No open ticket is about this."
+        },
         "items": [
          {
           "id": "m_ib00000000000003",
@@ -267,7 +270,10 @@
         "batch": "b_9f8e7d6c5b4a3f2e",
         "came_at": "2026-12-17T09:10:00Z",
         "source": "mail",
-        "from_name": "Mail: offers@example.com",
+        "from_name": "offers@example.com",
+        "proposal": {
+         "why": "No open ticket is about this."
+        },
         "items": [
          {
           "id": "m_ib00000000000003",
@@ -386,7 +392,10 @@
         "batch": "b_9f8e7d6c5b4a3f2e",
         "came_at": "2026-12-17T09:10:00Z",
         "source": "mail",
-        "from_name": "Mail: offers@example.com",
+        "from_name": "offers@example.com",
+        "proposal": {
+         "why": "No open ticket is about this."
+        },
         "items": [
          {
           "id": "m_ib00000000000003",
@@ -506,7 +515,10 @@
         "batch": "b_9f8e7d6c5b4a3f2e",
         "came_at": "2026-12-17T09:10:00Z",
         "source": "mail",
-        "from_name": "Mail: offers@example.com",
+        "from_name": "offers@example.com",
+        "proposal": {
+         "why": "No open ticket is about this."
+        },
         "items": [
          {
           "id": "m_ib00000000000003",
@@ -626,7 +638,10 @@
         "batch": "b_9f8e7d6c5b4a3f2e",
         "came_at": "2026-12-17T09:10:00Z",
         "source": "mail",
-        "from_name": "Mail: offers@example.com",
+        "from_name": "offers@example.com",
+        "proposal": {
+         "why": "No open ticket is about this."
+        },
         "items": [
          {
           "id": "m_ib00000000000003",
@@ -745,7 +760,10 @@
         "batch": "b_9f8e7d6c5b4a3f2e",
         "came_at": "2026-12-17T09:10:00Z",
         "source": "mail",
-        "from_name": "Mail: offers@example.com",
+        "from_name": "offers@example.com",
+        "proposal": {
+         "why": "No open ticket is about this."
+        },
         "items": [
          {
           "id": "m_ib00000000000003",
@@ -864,7 +882,10 @@
         "batch": "b_9f8e7d6c5b4a3f2e",
         "came_at": "2026-12-17T09:10:00Z",
         "source": "mail",
-        "from_name": "Mail: offers@example.com",
+        "from_name": "offers@example.com",
+        "proposal": {
+         "why": "No open ticket is about this."
+        },
         "items": [
          {
           "id": "m_ib00000000000003",
@@ -983,7 +1004,10 @@
         "batch": "b_9f8e7d6c5b4a3f2e",
         "came_at": "2026-12-17T09:10:00Z",
         "source": "mail",
-        "from_name": "Mail: offers@example.com",
+        "from_name": "offers@example.com",
+        "proposal": {
+         "why": "No open ticket is about this."
+        },
         "items": [
          {
           "id": "m_ib00000000000003",
@@ -1015,6 +1039,70 @@
            "title": "Orders"
           },
           "how": "guess"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "sure-without-ticket",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ix0000000000000a",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox: 2 waiting",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "inbox_view": {
+      "rev": 7,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 5,
+      "by_itself_today": 1,
+      "by_itself": [
+       "m_ib00000000000009"
+      ],
+      "done": [
+       {
+        "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+        "ok": true,
+        "ticket": {
+         "id": "t_kitch412",
+         "key": "ORCH-412",
+         "title": "Kitchen offer Meier"
+        }
+       }
+      ],
+      "groups": [
+       {
+        "batch": "b_9f8e7d6c5b4a3f2e",
+        "came_at": "2026-12-17T09:10:00Z",
+        "source": "mail",
+        "from_name": "offers@example.com",
+        "proposal": {
+         "why": "x",
+         "sure": 50
+        },
+        "items": [
+         {
+          "id": "m_ib00000000000003",
+          "kind": "file",
+          "name": "invoice.pdf",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000004",
+          "kind": "file",
+          "where": "waiting",
+          "secret": true
          }
         ]
        }
@@ -1103,7 +1191,10 @@
         "batch": "b_9f8e7d6c5b4a3f2e",
         "came_at": "2026-12-17T09:10:00Z",
         "source": "mail",
-        "from_name": "Mail: offers@example.com",
+        "from_name": "offers@example.com",
+        "proposal": {
+         "why": "No open ticket is about this."
+        },
         "items": [
          {
           "id": "m_ib00000000000003",
@@ -1247,7 +1338,10 @@
         "batch": "b_9f8e7d6c5b4a3f2e",
         "came_at": "2026-12-17T09:10:00Z",
         "source": "mail",
-        "from_name": "Mail: offers@example.com",
+        "from_name": "offers@example.com",
+        "proposal": {
+         "why": "No open ticket is about this."
+        },
         "items": [
          {
           "id": "m_ib00000000000003",
@@ -1367,7 +1461,10 @@
         "batch": "b_9f8e7d6c5b4a3f2e",
         "came_at": "2026-12-17T09:10:00Z",
         "source": "mail",
-        "from_name": "Mail: offers@example.com",
+        "from_name": "offers@example.com",
+        "proposal": {
+         "why": "No open ticket is about this."
+        },
         "items": [
          {
           "id": "m_ib00000000000003",
@@ -4011,7 +4108,10 @@
       "batch": "b_9f8e7d6c5b4a3f2e",
       "came_at": "2026-12-17T09:10:00Z",
       "source": "mail",
-      "from_name": "Mail: offers@example.com",
+      "from_name": "offers@example.com",
+      "proposal": {
+       "why": "No open ticket is about this."
+      },
       "items": [
        {
         "id": "m_ib00000000000003",
@@ -4060,15 +4160,15 @@
     {
      "batch": "b_9f8e7d6c5b4a3f2e",
      "title": "2 files",
-     "from": "from outside: Mail",
-     "main": null,
+     "from": "From outside: Mail · offers@example.com",
+     "main": "New ticket",
      "sure": null,
      "waiting": 2
     },
     {
      "batch": "m_ib00000000000009",
-     "title": "A text",
-     "from": "from outside: Webhook",
+     "title": "A note",
+     "from": "From outside: Website form",
      "main": null,
      "sure": null,
      "waiting": 0
