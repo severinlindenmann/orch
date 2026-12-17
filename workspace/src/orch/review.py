@@ -17,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import cardkinds, history, ownerpick, safefile, tickets
+from orch import cardkinds, history, ownerpick, pictures, safefile, tickets
 from orch.tickets import Refused
 
 KINDS = ("draft", "check", "link", "choice", "plan", "run")
@@ -1114,6 +1114,58 @@ _CHECK_FILE_NAME = re.compile(r"[^/\\\x00-\x1f\x7f]{1,200}(/[^/\\\x00-\x1f\x7f]{
 MAX_CHECK_FILES = 24  # the card shows 5 tiles and a "+N more" tile (ORCH-421)
 
 
+def _picture_chips(pics: dict | None) -> list[dict]:
+    """ORCH-4328: visual work with no picture of the result says so in red (with the helper's fixed reason);
+    a result that looks the same as the before picture gets a yellow chip."""
+    if not pics or not pics["visual"]:
+        return []
+    if not pics["results"]:
+        text = pics["line"] if pics["no_picture"] else "No picture of the result"
+        return [{"text": text, "tone": "bad"}]
+    out = []
+    if pics.get("like_owner"):
+        out.append({"text": "A picture looks like your own picture, resized", "tone": "warn"})
+    if pics["no_change"]:
+        out.append({"text": "No visible change against the before picture", "tone": "warn"})
+    return out
+
+
+def _card_ref(ticket: dict, ref: str) -> str:
+    """An evidence or card file as the card's file ref (evidence/<name>, artifacts/<name>)."""
+    head = f".orch/tickets/{ticket['id']}/"
+    return ref[len(head) :] if ref.startswith(head) else ref
+
+
+def _before_after(ticket: dict, pics: dict | None) -> dict | None:
+    """The first before picture and the result picture of the same view width (else the first result), when a
+    task or card shows both; pictures only (no pages, videos or pdfs)."""
+    if not pics:
+        return None
+    imgs = lambda xs: [p for p in xs if pictures.ext_of(p["ref"]) in pictures.IMAGES]  # noqa: E731
+    before, after = imgs(pics["before"]), imgs([p for p in pics["results"] if p["from"] != "pick"])
+    if not before or not after:
+        return None
+    b = before[0]
+    a = next((p for p in after if p["view"] and p["view"] == b["view"]), after[0])
+    side = lambda p: {"type": "img", "src": _card_ref(ticket, p["ref"]), "alt": p["title"] or p["name"]}  # noqa: E731
+    return {"type": "compare", "before": side(b), "after": side(a)}
+
+
+def _pair_first(files: list[dict], pair: dict) -> list[dict]:
+    """The card's files with the before and the after picture first, side by side, each captioned."""
+    out, rest = [], list(files)
+    for side, word in (("before", "Before"), ("after", "After")):
+        f = next((x for x in rest if x.get("ref") == pair[side]["src"]), None)
+        if f is None:
+            return files
+        rest.remove(f)
+        name = str(f.get("name") or "")
+        out.append(
+            {**f, "name": name if name.lower().startswith(word.lower()) else _clip(f"{word}: {name}", 80)}
+        )
+    return out + rest
+
+
 def _check_files(ticket: dict, root: Path | None) -> list[dict]:
     """The result's own files a person wants to see on the card (ORCH-183): pictures, web pages and PDFs
     from the steps' evidence (with the helper's title), then from the artifacts folder (with `root`). Each is
@@ -1516,6 +1568,8 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
         )
     chips = _checks_chips(ticket)
     failed = any(c.get("tone") == "bad" for c in chips)
+    pics = pictures.check(root, ticket) if root is not None else None
+    chips = _picture_chips(pics) + chips
     open_parts = [{"asked": text, "got": _clip(said, 300)} for st, text, said in rows if st == "Open"]
     card = {
         "kind": "check",
@@ -1531,8 +1585,17 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     if ask:  # ORCH-3597: the Reviewer's words lead the card; the page keeps the ticket's name beside them
         card["ask"] = ask
     left = check_left(ticket, uncovered)
+    if left["tone"] == "ok" and pics and pics["visual"] and not pics["results"]:
+        # ORCH-4328: visual work with no picture of the result is never "nothing left": its reason shows
+        why = pictures.NO_PICTURE.get(pics["no_picture"] or "", "")
+        left = {
+            "tone": "bad",
+            "title": "No picture of the result",
+            "text": (why[:1].upper() + why[1:] + ". " if why else "")
+            + "Look at the work itself before you close it.",
+        }
     card["left"] = left
-    card["suggest"] = "ok" if left["tone"] == "ok" else "no"
+    card["suggest"] = "ok" if left["tone"] == "ok" else "no"  # warn or bad (ORCH-4328): Keep working
     # the need is the Review row's second line: what to look at, in the person's words, never the page's own
     # words for its buttons or fields (ORCH-2521: "Close it is off", "Done when is not fully covered")
     if uncovered:
@@ -1565,6 +1628,9 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     files = _check_files(ticket, root)
     if files:
         card["files"] = files
+    pair = _before_after(ticket, pics)
+    if pair and files:  # ORCH-4328: the before picture first, its after right beside it
+        card["files"] = _pair_first(files, pair)
     if titles or paras or summary_text or problem or ask:
         pv: dict = {"type": "doc"}
         if problem:  # ORCH-826: the problem first, not the good news

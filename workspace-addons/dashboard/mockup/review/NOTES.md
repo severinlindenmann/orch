@@ -272,3 +272,7 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   Merge: the checks chip with its time, the exact version, the change as one Open row, Comment. Plan: the question, up to
   4 points, one "Good to know" line, the whole plan as one Open row. One word Open for every file. Suggested says why.
   Demo cards: c41 (choice with the plan), s1 and d7 (checks), m1 (merge), g3 (plan).
+- 17 Dec (ORCH-4328, plan A of ORCH-3588): a finished-work card of visual work shows its before picture first and the
+  after picture of the same width right beside it in its files row, captioned "Before: ..." and "After: ...". Work moved on with
+  no picture of the result has a red strip "No picture of the result" with the fixed reason (built in CI only / not
+  visible yet), a red chip in the card, and suggests Keep working (kit `.swipe-left.bad`). Cards s2b and s2c.
