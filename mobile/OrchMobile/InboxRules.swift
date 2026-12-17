@@ -260,7 +260,9 @@ enum InboxRules {
             }
         }
         out.groups.removeAll { $0.items.isEmpty }
-        out.waiting = out.groups.reduce(0) { $0 + $1.items.filter(\.waiting).count }
+        // the workspace's own count also holds items past the view's cap: move it by what changed here only
+        let shown = { (x: InboxSnapshot) in x.groups.reduce(0) { $0 + $1.items.filter(\.waiting).count } }
+        out.waiting = max(0, v.waiting + shown(out) - shown(v))
         return out
     }
 
