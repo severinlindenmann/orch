@@ -848,7 +848,13 @@ def out_of_rounds(sent_back: int) -> bool:
 
 def sent_back_text(sent_back: int) -> str:
     n = int(sent_back or 0)
-    return "sent back once already" if n == 1 else "sent back twice already" if n == 2 else f"sent back {n} times already"
+    return (
+        "sent back once already"
+        if n == 1
+        else "sent back twice already"
+        if n == 2
+        else f"sent back {n} times already"
+    )
 
 
 def rounds(root: Path, tid: str) -> int:
