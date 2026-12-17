@@ -79,6 +79,14 @@ def _code_mark() -> str:
     return f"{st.st_mtime_ns}-{st.st_size}"
 
 
+def _addons_mark(root: Path) -> list:
+    """Which add-ons were on when a copy was made: `orch addon add|remove` while the page was stopped changes the
+    tabs, and the last run's copy would show a removed add-on's tab until the first build (e2e A8, ORCH-4369)."""
+    from . import data
+
+    return json.loads(json.dumps(data._addon_files_mark(root)))  # as the saved JSON reads it back (lists)
+
+
 def _saved_path(root: Path) -> Path:
     from . import runfiles
 
@@ -96,6 +104,8 @@ def read_saved(root: Path) -> dict | None:
         return None
     if not isinstance(doc, dict) or doc.get("code") != _code_mark() or not isinstance(doc.get("state"), dict):
         return None
+    if doc.get("addons") != _addons_mark(root):  # an add-on added or removed since: its tab would be wrong
+        return None
     at = doc.get("at")
     if not isinstance(at, (int, float)) or not 0 <= time.time() - at <= SAVED_MAX_AGE:
         return None
@@ -106,7 +116,8 @@ def read_saved(root: Path) -> dict | None:
 
 def write_saved(root: Path, state: dict) -> None:
     """Keep this copy for the next start (atomic: a new file in the same folder, then renamed over the old)."""
-    body = gzip.compress(json.dumps({"code": _code_mark(), "at": time.time(), "state": state}).encode(), 1)
+    doc = {"code": _code_mark(), "addons": _addons_mark(root), "at": time.time(), "state": state}
+    body = gzip.compress(json.dumps(doc).encode(), 1)
     path = _saved_path(root)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".last-state-", suffix=".tmp")  # not .json (see SAVED)
     try:

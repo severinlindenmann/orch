@@ -1152,7 +1152,7 @@ document.addEventListener('click', e => {
     case 'noreply': state.reply = null; render(true); break;
     case 'send': {
       const v = $('#msg').value.trim();
-      if (!v) { toast('Hold to record a voice message'); break; }
+      if (!v) { toast('Tap or hold to record a voice message'); break; }
       $('#msg').value = '';
       if (state.reply && state.reply.chat === c.id && state.reply.q) { state.ans[state.reply.q] = { text: v, time: now() }; state.reply = null; if (c.status === 'ask') c.status = 'work'; }
       else { const rp = state.reply && state.reply.chat === c.id ? c.msgs[state.reply.msg] : null; state.reply = null; sendMsg(c, v, rp ? { name: rp.from === 'me' ? 'You' : who(rp.from).name, text: plain(msgText(rp)).slice(0, 90) } : null); }

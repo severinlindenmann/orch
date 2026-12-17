@@ -210,17 +210,15 @@ def _handed(run) -> tuple[str, str]:
     return tid, json.loads(out)["id"]
 
 
-def _task_state(run) -> str:
-    view = json.loads(run("relay", "view", "--json")[1])
-    recent = next(b for b in view["blocks"] if b.get("title") == "Recent messages")
-    row = next(i for i in recent["items"] if "Write the notes" in (i.get("subtitle") or ""))
-    return [c["label"] for c in row["chips"]][-1]
+def _task_state(run, mid: str) -> str:
+    """The state of the handed-over task in the conversation (Chat)."""
+    return next(m for m in _thread(run) if m["id"] == mid)["status"]["label"]
 
 
 def test_the_sender_sees_allowed_then_finished(proj, run, rel):
     connect(run, rel)
     tid, mid = _handed(run)
-    assert _task_state(run) == "Waiting for Reports"
+    assert _task_state(run, mid) == "Waiting for Reports"
     rel.inbox.append(
         msg(
             "m_allow00000000001",
@@ -230,12 +228,12 @@ def test_the_sender_sees_allowed_then_finished(proj, run, rel):
         )
     )
     assert run("relay", "inbox")[0] == 0
-    assert _task_state(run) == "Allowed"
+    assert _task_state(run, mid) == "Allowed"
     assert "Task for Reports: Allowed" in [h["text"] for h in _ticket(run, tid)["history"]]
     result = {"text": "Finished: Write the notes\nAll written.", "update": {"kind": "result"}}
     rel.inbox.append(msg("m_result0000000001", "text", result, reply_to=mid, ticket="t_theirs1"))
     assert run("relay", "inbox")[0] == 0
-    assert _task_state(run) == "Finished"
+    assert _task_state(run, mid) == "Finished"
     t = _ticket(run, tid)
     assert any(h["text"].startswith("Message from Reports: Finished: Write the notes") for h in t["history"])
     waiting = json.loads(run("relay", "pickups", "--waiting", "--json")[1])
@@ -246,7 +244,7 @@ def test_the_sender_sees_allowed_then_finished(proj, run, rel):
     ack = {"text": "Delivered", "update": {"kind": "ack"}}
     rel.inbox.append(msg("m_ack0000000000001", "text", ack, reply_to=mid))
     run("relay", "inbox")
-    assert _task_state(run) == "Finished"
+    assert _task_state(run, mid) == "Finished"
 
 
 def test_the_sender_sees_not_started(proj, run, rel):
@@ -258,7 +256,7 @@ def test_the_sender_sees_not_started(proj, run, rel):
     }
     rel.inbox.append(msg("m_failed0000000001", "text", failure, reply_to=mid, ticket="t_theirs1"))
     assert run("relay", "inbox")[0] == 0
-    assert _task_state(run) == "Not started"
+    assert _task_state(run, mid) == "Not started"
     assert any(
         h["text"].startswith("Message from Reports: Not started") for h in _ticket(run, tid)["history"]
     )
@@ -271,7 +269,7 @@ def _thread(run) -> list[dict]:
 
 
 def test_the_senders_conversation_shows_the_results_own_words(proj, run, rel):
-    """ORCH-2549: the result's text is in the conversation, not only on the ticket and under Show updates."""
+    """ORCH-2549: the result's text is in the conversation, not only on the ticket."""
     connect(run, rel)
     tid, mid = _handed(run)
     result = {"text": "Finished: Write the notes\nAll written.", "update": {"kind": "result"}}
@@ -284,11 +282,6 @@ def test_the_senders_conversation_shows_the_results_own_words(proj, run, rel):
     got = rows[ids.index("m_result0000000001")]
     assert got["text"] == "Finished: Write the notes\nAll written." and got["by"] == PEER
     assert rows[ids.index(mid)]["status"]["label"] == "Finished"
-    # the Relay tab's log keeps one row for the task; the words stay an update there
-    view = json.loads(run("relay", "view", "--json")[1])
-    recent = next(b for b in view["blocks"] if b.get("title") == "Recent messages")
-    assert not [i for i in recent["items"] if "Finished: Write the notes" in (i.get("subtitle") or "")]
-    assert any("Show updates" in i["title"] for i in recent["items"])
 
 
 def test_the_receivers_conversation_says_what_became_of_the_task(proj, run, rel):

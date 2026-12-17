@@ -103,6 +103,9 @@ person then sees whether files changed since the check.
 Limits of `orch check record`:
 - --output is a plain file in this workspace or this ticket's working copy; not under .orch (so not the ticket's files folder), not in a folder or with a name starting with a dot, not named like a key, secret or token, and not a link.
 
+Visual work (a page, a draft, slides, a poster) moves to Review only when a task carries a picture of the finished result; the person's own picture or a before picture never counts, and pictures left in the files folder on no task are named.
+A before picture goes on with `--role support` (a second `orch check done` on the same step); no picture possible: `orch ticket status <id> done --no-picture ci-only|not-visible-yet`.
+
 A step that is not finished can hold a note (a hand-over, what is left): `orch check note <id> c1 "<note>"`. The step
 stays open.
 
@@ -165,6 +168,12 @@ says wait) sends nobody: say why on the ticket and go on with what you hold.
 
 Working on a space's ticket, you report back by itself: your `orch ask` and your finish reach the space's lead.
 A question stays on its ticket; the lead never answers it for the person.
+
+**Activity** (what happened in the workspace, read-only: helper steps and files, questions, tickets moved, checks,
+pull requests, notices sent, who signed in; one plain line each)
+
+    orch activity --since 2h              # since a time: 2026-12-16T09:00:00Z, 10m, 2h, 3d or today (default: 1 h)
+    orch activity --ticket <id> --follow  # one ticket's lines, then each new one as it happens (--json: one JSON line each)
 
 **The Inbox** (files and words that wait until someone puts them on a ticket)
 

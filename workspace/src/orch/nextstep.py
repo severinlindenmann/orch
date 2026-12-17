@@ -799,6 +799,11 @@ HINTS = {
     "skill show": "orch skill check <name>",
     "skill credits": "after you change an api-credits file: orch skill check",
     "skill review-due": "orch ticket list",
+    "activity": lambda d, a: (
+        None
+        if getattr(a, "follow", False)
+        else "orch activity --follow  (new lines as they happen; --ticket <id> for one ticket)"
+    ),
     "space new": _space_new_lead,
     "space lead": _space_lead,
     "space reports": _space_reports,

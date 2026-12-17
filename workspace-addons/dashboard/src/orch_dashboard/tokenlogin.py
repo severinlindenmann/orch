@@ -268,6 +268,8 @@ def me_get(h) -> None:
             "login": tok["door"],
             "own_name": True,  # the person signed in as themselves (no profile to pick)
             "person": person_of(h, tok),
+            # the workspace's owner on their own sign-in: runs "!" lines and command cards (ORCH-4350)
+            "owner": is_owner(h, tok),
             "expires": tok["expires"],
         }
     elif tok:  # a retired token's last session (ORCH-3034): the profile it picked, until it runs out

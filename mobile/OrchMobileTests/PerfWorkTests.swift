@@ -200,12 +200,16 @@ final class PerfWorkTests: XCTestCase {
         _ = m.workspaceSummaries
 
         // The 10 s poll when nothing is new (the most common moment of all).
-        try await work("b_quiet_poll") { await m.refresh(retry: false, quiet: true); _ = m.workspaceSummaries }
+        let quiet = try await work("b_quiet_poll") { await m.refresh(retry: false, quiet: true); _ = m.workspaceSummaries }
+        // ORCH-4235 (step 1a): each signature is checked once; a quiet poll checks none and touches no disk on the main thread
+        XCTAssertEqual(quiet["envelope_checks"], 0, "a quiet poll checks no signature again")
+        XCTAssertEqual(quiet["main_thread_disk"], 0, "a quiet poll does no disk work on the main thread")
 
         // One new message arrives on the next poll.
         box!.insert(try newMessage(1))
-        try await work("c_one_new_message") { await m.refresh(retry: false, quiet: true); _ = m.workspaceSummaries }
+        let one = try await work("c_one_new_message") { await m.refresh(retry: false, quiet: true); _ = m.workspaceSummaries }
         XCTAssertEqual(m.messages.count, m.pageSize + 1)
+        XCTAssertEqual(one["envelope_checks"], 1, "only the new message is checked")
 
         // A read mark in another chat.
         try await work("d_read_mark") { m.markRead(.topic(workspace: wsId(1), ticket: "t_pwork1x1")); _ = m.workspaceSummaries }
@@ -223,7 +227,9 @@ final class PerfWorkTests: XCTestCase {
         XCTAssertGreaterThan(opened["bubble_bodies"] ?? 0, 0, "the open chat drew its bubbles (body runs are counted)")
 
         // While that chat is open: a quiet poll, one new message, a read mark elsewhere.
-        try await work("f_quiet_poll_chat_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        let quietOpen = try await work("f_quiet_poll_chat_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        XCTAssertEqual(quietOpen["envelope_checks"], 0, "a quiet poll with a chat open checks no signature again")
+        XCTAssertEqual(quietOpen["main_thread_disk"], 0, "and does no disk work on the main thread")
         box!.insert(try newMessage(2))
         try await work("g_new_message_chat_open") { await m.refresh(retry: false, quiet: true); try await settle() }
         try await work("h_read_mark_elsewhere_chat_open") {
@@ -231,6 +237,19 @@ final class PerfWorkTests: XCTestCase {
         }
         // Nothing changes at all: what one idle second with the chat open costs.
         try await work("i_idle_chat_open") { try await settle() }
+
+        // ORCH-4235: a cold start from the saved lists shows the checked rows at once, without checking them again.
+        window?.isHidden = true; window = nil
+        m.persistSnapshotNow()
+        let dir = try XCTUnwrap(stateDirs.last)
+        LocalSnapshotStore.flush(at: LocalSnapshotStore.url(besideOutbox: dir))
+        let restart = try await work("j_cold_start_from_snapshot") {
+            let again = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir,
+                                 speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
+            XCTAssertEqual(again.messages.count, m.messages.count, "every kept message is shown at once")
+            XCTAssertEqual(again.questions.count, Self.questionCount, "every kept question is shown at once")
+        }
+        XCTAssertEqual(restart["envelope_checks"], 0, "a cold start checks no saved row again")
 
         let report = (["PERFWORK report (ORCH-4234): counted work per moment, \(Self.bigChat + Self.spread) messages with envelopes, "
                        + "\(Self.questionCount) questions, \(Self.workspaceCount) accepted workspaces"] + lines).joined(separator: "\n")

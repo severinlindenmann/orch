@@ -18,6 +18,8 @@ enum PerfCount {
         /// A read (hit or miss) or write of the picture and file cache.
         case diskRead = "disk_reads"
         case diskWrite = "disk_writes"
+        /// A read or write of the picture and file cache that ran on the main thread (ORCH-4235: should stay 0).
+        case mainThreadDisk = "main_thread_disk"
     }
 
     private final class Store: @unchecked Sendable {
