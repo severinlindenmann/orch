@@ -47,7 +47,8 @@ Set-Location "$t\ws\Linked"
 orch init --yes | Out-Null
 $r = Outside 'cli' $null
 Write-Output "link: $($r.link)"
-$o = orch addon add $r.link 2>&1 | Out-String
+# no --yes: the card, then the question; an empty answer is a no (a console asks, a pipe is refused: both exit 2)
+$o = '' | orch addon add $r.link 2>&1 | Out-String
 if ($LASTEXITCODE -ne 2 -or $o -notmatch 'not checked by orch') { $fail += "no card without --yes (exit $LASTEXITCODE): $o" }
 if ((Reg) | Where-Object name -eq 'printer') { $fail += 'added without a yes' }
 $o = orch addon add $r.link --yes 2>&1 | Out-String; Write-Output $o
