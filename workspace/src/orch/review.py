@@ -17,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import cardkinds, history, ownerpick, pictures, safefile, tickets
+from orch import cardkinds, history, ownerpick, pictures, proofcheck, safefile, tickets
 from orch.tickets import Refused
 
 KINDS = ("draft", "check", "link", "choice", "plan", "run")
@@ -1567,6 +1567,10 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
             " or Close it if that part does not matter."
         )
     chips = _checks_chips(ticket)
+    proof = proofcheck.chip(ticket.get("proof_check"))  # ORCH-4329: the proof check's points
+    if proof:
+        chips.append(proof)
+    paras += proofcheck.details(ticket.get("proof_check"))
     failed = any(c.get("tone") == "bad" for c in chips)
     pics = pictures.check(root, ticket) if root is not None else None
     chips = _picture_chips(pics) + chips

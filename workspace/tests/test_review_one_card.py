@@ -31,6 +31,9 @@ def _in_review(proj, run, new_ticket, title="Fix the export", pr=PR, status="rea
             r.update(kind="github-pr", status=status)
         tickets.save(proj, t)
     tickets.set_summary(proj, tid, "Finished.", "human:tester")
+    if pr:  # ORCH-4329: code work shows a check that ran
+        assert run("check", "add", tid, "Fix it", "--by", "human:tester")[0] == 0
+        assert run("check", "done", tid, "c1", "--command", "uv run pytest -q", "--by", "human:tester")[0] == 0
     assert run("ticket", "status", tid, "done", "--by", "agent:claude")[0] == 0
     assert tickets.load(proj, tid)["status"] == "review"
     return tid

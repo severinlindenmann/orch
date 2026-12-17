@@ -122,7 +122,7 @@ def test_orch_3528_only_the_before_picture_on_a_task_is_refused_and_the_after_pi
     for w, h in (("1280x600", 600), ("1920x600", 602), ("390x700", 700)):
         _art(proj, tid, f"menu-after-{w}.png", menu(300, h, hint=True))
     _done(run, tid, "--file", before, "--title", "Before: More (1) hidden, no hint",
-          "--pr", "https://github.com/acme/app/pull/4474")  # fmt: skip
+          "--pr", "https://github.com/acme/app/pull/4474", "--command", "node --test more_below_menu.test.js")  # fmt: skip
     with pytest.raises(tickets.Refused) as e:
         _finish(proj, tid)
     msg = str(e.value)
