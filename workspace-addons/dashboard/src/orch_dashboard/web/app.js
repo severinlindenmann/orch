@@ -545,6 +545,8 @@ function pageRoute() {
   // the Inbox (ORCH-4002, pages/inbox.js): drops wait here until a person puts them on a ticket
   const inboxAt = /^#inbox(?:\/(put|bin))?$/.exec(hash);  // ORCH-4002: each view has its own address; the menu marks Inbox
   if (inboxAt && !snapshot && typeof inboxPage === 'function') return {kind:'inbox', hash:'#inbox', view:inboxAt[1] === 'put' ? 'mine' : inboxAt[1] || 'waiting'};
+  // Pulse (ORCH-4232, pages/pulse.js): every ticket's trace, live; there while the Live page is on
+  if (hash === '#pulse' && !snapshot && typeof pulsePage === 'function' && liveAddonOn()) return {kind:'pulse', hash:'#pulse'};
   // Spaces (ORCH-4224, pages/spaces.js): the list, and one Space with its Work (#space/<id>), Review and Files tabs.
   // ORCH-4412: its Review tab is the Review page for that Space's cards; its address keeps the card (card=) as #review does
   if (hash === '#spaces' && !snapshot && typeof spacesPage === 'function') return {kind:'spaces', hash:'#spaces'};
@@ -630,6 +632,11 @@ function liveWorkingTail() {
   const n = window.DashSearch?.working?.() || 0;
   return h('span', {className:'meta nav-tail', 'data-key':'nav-live-working'}, n ? n + ' working' : '');
 }
+// ORCH-4232: Pulse sits right under Live while an add-on with live sessions is on
+const liveAddonOn = () => typeof menuPages === 'function' && menuPages().some(a => a.page?.live_session === true);
+function pulseNav(navLink) {
+  return !snapshot && typeof pulsePage === 'function' && liveAddonOn() ? navLink('#pulse', PULSE_NAME, 'pulse') : null;
+}
 function liveNav(navLink) {
   const live = menuPages().find(a => a.page?.live_session === true);
   return live ? navLink('#addon/' + encodeURIComponent(live.name), addonLabel(live), live.dashboard?.icon || live.icon || 'target', liveWorkingTail()) : null;
@@ -704,7 +711,7 @@ function render(arrived = new Set()) {
   const scroll = [window.scrollX, window.scrollY];
   const active = document.activeElement;
   const activeKey = nodeKey(active);
-  const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'inbox' ? 'Inbox' : r.kind === 'spaces' || r.kind === 'space' ? 'Spaces' : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'addons' ? 'Add-ons' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
+  const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'inbox' ? 'Inbox' : r.kind === 'pulse' ? PULSE_NAME : r.kind === 'spaces' || r.kind === 'space' ? 'Spaces' : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'addons' ? 'Add-ons' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
   // ORCH-2176 (messenger draft, option A): the top bar's Chat button is not on the Chat page, which is the chat already
   document.getElementById('open-agent').hidden = snapshot || r.kind === 'chat';
   document.getElementById('workspace-name').textContent = clean(state.settings?.ws_name || state.workspace || 'Workspace');
@@ -764,6 +771,7 @@ function render(arrived = new Set()) {
   reconcile(nav, fragment(navLink('#home', 'Home', 'home'), spacesNav(here, navLink), navLink('#tickets', 'Tickets', 'tickets'),
     snapshot ? null : navLink('#review', 'Review', 'review', needCount ? h('span', {className:'count', title:needsWords, 'aria-label':needsWords}, String(needCount)) : null),
     liveNav(navLink),
+    pulseNav(navLink),
     state.chat || state.general ? navLink('#chat', 'Chat', 'chat', chatBadge()) : null,
     // ORCH-4002: the Inbox under Chat, with the number of drops that wait
     !snapshot && state.inbox ? navLink('#inbox', 'Inbox', 'inbox', state.inbox.waiting ? h('span', {className:'count', title:inboxWaitingWords(), 'aria-label':inboxWaitingWords()}, String(state.inbox.waiting)) : null) : null,
@@ -786,7 +794,7 @@ function render(arrived = new Set()) {
   const tileRects = r.kind === 'tickets' && !changed && typeof boardTileRects === 'function' ? boardTileRects(main) : null;
   // a page that cannot be drawn softly loads once the normal way (pages/soft.js)
   try {
-  const content = r.kind === 'settings' ? settingsPage() : r.kind === 'home' ? home() : r.kind === 'tickets' ? list() : r.kind === 'review' ? reviewPage() : r.kind === 'inbox' ? inboxPage(r.view) : r.kind === 'spaces' ? spacesPage() : r.kind === 'space' ? spacePage(r) : r.kind === 'docs' ? docsPage() : r.kind === 'chat' ? chatPage() : r.kind === 'new' ? newTicketPage() : r.kind === 'ticket' ? detail(ticketOf(r.id)) : r.kind === 'page' ? pageFrame(r) : r.kind === 'live' ? liveNextPage(r) : r.kind === 'browser' ? liveBrowsePage(r.id) : r.kind === 'notfound' ? notFoundPage() : r.kind === 'addons' ? window.DashAddons.page() : addonTab(r.id);
+  const content = r.kind === 'settings' ? settingsPage() : r.kind === 'home' ? home() : r.kind === 'tickets' ? list() : r.kind === 'review' ? reviewPage() : r.kind === 'inbox' ? inboxPage(r.view) : r.kind === 'pulse' ? pulsePage() : r.kind === 'spaces' ? spacesPage() : r.kind === 'space' ? spacePage(r) : r.kind === 'docs' ? docsPage() : r.kind === 'chat' ? chatPage() : r.kind === 'new' ? newTicketPage() : r.kind === 'ticket' ? detail(ticketOf(r.id)) : r.kind === 'page' ? pageFrame(r) : r.kind === 'live' ? liveNextPage(r) : r.kind === 'browser' ? liveBrowsePage(r.id) : r.kind === 'notfound' ? notFoundPage() : r.kind === 'addons' ? window.DashAddons.page() : addonTab(r.id);
   window.FileViewer?.linkify?.(content);
   reconcile(main, content);
   } catch (err) {
