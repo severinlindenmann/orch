@@ -2925,3 +2925,64 @@ def test_a_ticket_drop_answer_says_what_happened_and_names_what_was_refused():
         "drop_result"
     ]
     assert kept["batch"] is None and kept["put"] is False and kept["kept_in_inbox"] is True
+
+
+def test_addon_link_runs_one_cli_call_per_click_and_checks_its_args(ws, act_orch, monkeypatch):
+    """Add from a link (ORCH-4320): read, add exactly the commit the card showed (the link's branch stays the one
+    updates follow), look, update, go back; nothing runs without the page session or with odd arguments."""
+    seen = []
+
+    class Done:
+        returncode, stdout, stderr = 0, '{"name": "printer", "version": "0.1.0"}', ""
+
+    monkeypatch.setattr(actions, "_run", lambda argv, **kw: seen.append((argv, kw["timeout"])) or Done())
+    sha, digest = "a" * 40, "b" * 64
+    link = "https://example.org/acme/tools.git"
+    cases = [
+        ({"do": "read", "link": link}, ["addon", "add", link, "--preview", "--json"]),
+        (
+            {"do": "add", "link": link + "@main", "name": "printer", "commit": sha, "expect": digest},
+            ["addon", "add", link + "#printer@main", "--commit", sha, "--yes", "--expect", digest, "--json"],
+        ),
+        ({"do": "look", "name": "printer"}, ["addon", "update", "printer", "--preview", "--json"]),
+        (
+            {"do": "update", "name": "printer", "expect": digest},
+            ["addon", "update", "printer", "--yes", "--expect", digest, "--json"],
+        ),
+        ({"do": "back", "name": "printer"}, ["addon", "back", "printer", "--yes", "--json"]),
+    ]
+    for args, want in cases:
+        code, _, extra = actions.addon_link(ws, str(act_orch), args, True)
+        assert code == 200 and extra["do"] == args["do"] and extra["card"]["name"] == "printer", args
+        assert seen[-1][0][-len(want) :] == want and seen[-1][1] == actions.ADDON_LINK_TIMEOUT
+    n = len(seen)
+    bad = [
+        {"do": "run", "link": link},
+        {"do": "read", "link": ""},
+        {"do": "read", "link": "https://user:token@example.org/a.git"},
+        {"do": "read", "link": "-oProxyCommand=x"},
+        {"do": "read", "link": link, "x": 1},
+        {"do": "add", "link": link, "name": "printer", "commit": sha},  # no card hash
+        {"do": "add", "link": link, "name": "printer", "commit": "main", "expect": digest},
+        {"do": "add", "link": link, "name": "../x", "commit": sha, "expect": digest},
+        {"do": "update", "name": "printer"},
+        {"do": "back", "name": "Bad Name"},
+    ]
+    for args in bad:
+        with pytest.raises(actions.BadRequest):
+            actions.addon_link(ws, str(act_orch), args, True)
+    with pytest.raises(actions.NeedsPerson):
+        actions.addon_link(ws, str(act_orch), {"do": "read", "link": link}, False)
+    assert len(seen) == n
+
+
+def test_only_the_owner_adds_an_add_on_from_a_link(ws, act_orch, monkeypatch):
+    """Outside code runs as the owner: another person's sign-in never adds, updates or takes one back."""
+    monkeypatch.setattr(actions, "_run", lambda *a, **k: pytest.fail("ran orch for another person"))
+    tok = actions.REQUEST_PERSON.set("human:pw.p_guest")
+    try:
+        for args in ({"do": "read", "link": "https://example.org/a.git"}, {"do": "back", "name": "printer"}):
+            with pytest.raises(actions.NeedsPerson, match="Only the owner"):
+                actions.run_op(ws, str(act_orch), "addon.link", args, session=True)
+    finally:
+        actions.REQUEST_PERSON.reset(tok)

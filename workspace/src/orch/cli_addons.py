@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import sys
 from pathlib import Path
 
-from orch import addonjob, addons, history, nextstep
+from orch import addongit, addonjob, addons, history, nextstep
 from orch.errors import Refused
 
 
@@ -23,10 +25,14 @@ def add_parsers(sub, common) -> None:
     x.add_argument(
         "names",
         nargs="+",
-        metavar="NAME|./FOLDER",
-        help="built-in add-on names (several at once: one install), or one local folder",
+        metavar="NAME|./FOLDER|LINK",
+        help="built-in add-on names (several at once: one install), one local folder, or one git link "
+        "(<link>[#<add-on>][@<branch, tag or commit>])",
     )
     x.add_argument("--yes", action="store_true", help="do not ask")
+    x.add_argument("--preview", action="store_true", help="a git link: show its card, add nothing")
+    x.add_argument("--expect", metavar="HASH", help=argparse.SUPPRESS)  # the card's content hash (dashboard)
+    x.add_argument("--commit", metavar="SHA", help=argparse.SUPPRESS)  # exactly the version the card showed
     x.add_argument("--job", action="store_true", help=argparse.SUPPRESS)  # progress for the dashboard
     x.add_argument("--project-only", action="store_true", help=argparse.SUPPRESS)
     x = a.add_parser("remove", parents=[common], help="turn an add-on off in this workspace")
@@ -36,6 +42,15 @@ def add_parsers(sub, common) -> None:
     x.add_argument("name")
     x = a.add_parser("list", parents=[common], help="the add-ons and whether each is on here")
     x.add_argument("--catalog", action="store_true", help=argparse.SUPPRESS)  # installation choices
+    x = a.add_parser("outdated", parents=[common], help="add-ons from a link that have a newer version")
+    x = a.add_parser("update", parents=[common], help="update an add-on from a link (shows what changes)")
+    x.add_argument("name")
+    x.add_argument("--yes", action="store_true", help="do not ask")
+    x.add_argument("--preview", action="store_true", help="show what changes, update nothing")
+    x.add_argument("--expect", metavar="HASH", help=argparse.SUPPRESS)
+    x = a.add_parser("back", parents=[common], help="go back to the version before the last update")
+    x.add_argument("name")
+    x.add_argument("--yes", action="store_true", help="do not ask")
     x = a.add_parser("check", parents=[common], help="check an add-on against the add-on contract")
     x.add_argument(
         "name", metavar="NAME|./FOLDER", help="an installed or shipped add-on, or an add-on folder"
@@ -67,8 +82,54 @@ def _add_many(args, root: Path, names: list[str]) -> None:
             addons.add(root, n, args.yes)
 
 
+def _card_lines(c: dict) -> str:
+    return addongit.card_text(c, c.get("changes"))
+
+
+def _add_link(args, root: Path, spec: str, update: bool = False, commit: str | None = None) -> None:
+    """A git link (ORCH-4320): its card, then on yes its own environment, turned on here."""
+    commit = commit or getattr(args, "commit", None)
+    if args.preview:
+        c = addongit.preview(spec, commit)
+        _out(args, c, _card_lines(c))
+        return
+    # with --json stdout holds the one JSON answer only: the card and the steps' lines go to stderr
+    with contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
+        c = addongit.add(root, spec, yes=args.yes, expect=args.expect, update=update, commit=commit)
+    word = "updated" if c.get("updated") else "added"
+    _out(args, {"ok": True, **c}, f"{c['name']} is {word} and turned on in this workspace.")
+
+
 def _add(args, root: Path) -> None:
     names = list(dict.fromkeys(args.names))
+    if len(names) == 1 and addongit.is_link(names[0]):
+        if args.job or args.project_only:
+            raise Refused("Add an add-on from a link without --job.")
+        _add_link(args, root, names[0])
+        return
+    if any(addongit.is_link(n) for n in names):
+        raise Refused("Add an add-on from a link on its own.")
+    if (
+        len(names) == 1
+        and not args.project_only
+        and not addons.installed_here(names[0])
+        and (listed := addongit.listed_source(root, names[0])) is not None
+    ):  # a teammate added it from a link: the same commit, with the full card here
+        if args.job:
+            raise Refused("Add an add-on from a link without --job.")
+        if args.yes and not args.expect and not args.preview:
+            # a file of the workspace names this code: --yes alone is no yes to it; the card's hash is
+            c = addongit.preview(*listed)
+            err = Refused(
+                f"{_card_lines(c)}\n\nThis workspace lists it. To add it, read the card above, then run: "
+                f"orch addon add {names[0]} --yes --expect {c['hash']}"
+            )
+            err.confirm = True
+            raise err
+        _add_link(args, root, listed[0], commit=listed[1])
+        return
+    if args.preview or args.expect or args.commit:
+        raise Refused("--preview and --expect are for an add-on from a git link.")
     if args.job:
         addonjob.attach(root, names)
     try:
@@ -125,9 +186,18 @@ def dispatch(args, root: Path) -> bool:
         avail = [r for r in rows if not r["installed"]]
         w = addons.name_width(r["name"] for r in rows)
         # ORCH-4319: where each add-on comes from (marketplace index): Built in / From orch / From a folder
-        tw = 2 + max(len(v) for v in (*addons.TIER_LABELS.values(), "From a folder"))
+        tw = 2 + max(
+            len(v)
+            for v in (
+                *addons.TIER_LABELS.values(),
+                "From a folder",
+                *(f"From {r.get('from', '')}" for r in rows if r.get("source") == "git"),
+            )
+        )
 
         def where(r) -> str:
+            if r.get("source") == "git":
+                return f"From {r.get('from', 'a link')}"
             return addons.TIER_LABELS.get(r.get("tier"), "From a folder")
 
         text = "\n".join(
@@ -149,6 +219,21 @@ def dispatch(args, root: Path) -> bool:
         _out(args, res, addoncheck.text(res))
     elif sub == "add":
         _add(args, root)
+    elif sub == "outdated":
+        rows = addongit.outdated(root)
+        text = "\n".join(
+            f"  {r['name']}  {r['commit']} -> {r['new_commit']}  update: orch addon update {r['name']}"
+            if "new_commit" in r
+            else f"  {r['name']}  {r['error']}"
+            for r in rows
+        )
+        _out(args, rows, text or "Every add-on from a link is up to date.")
+    elif sub == "update":
+        _add_link(args, root, addongit.update_spec(args.name), update=True)
+    elif sub == "back":
+        with contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
+            c = addongit.back(root, args.name, yes=args.yes)
+        _out(args, {"ok": True, **c}, f"{c['name']} went back to {c['version']} ({c['short']}).")
     elif sub == "remove":
         if args.name not in addons.listed(root) and addons.installed_here(args.name):
             # off here but still installed on this computer (e.g. an add-on orch no longer ships): the person
