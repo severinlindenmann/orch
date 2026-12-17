@@ -329,13 +329,15 @@ def _ticket_dir(root: Path, ticket: dict) -> Path:
     return Path(root) / ".orch" / "tickets" / str(ticket.get("id") or "")
 
 
-def owner_files(ticket: dict) -> set[str]:
+def owner_files(ticket: dict, root: Path | None = None) -> set[str]:
     """Names (relative to the ticket's artifacts/ folder) of the files the person put on the ticket: the
     opening files, files a person attached, and their answers' files (the feedback/ folder is added by
     `check`)."""
     req = ticket.get("request") if isinstance(ticket.get("request"), dict) else {}
     out = {f for f in req.get("files") or [] if isinstance(f, str)}
-    for h in ticket.get("history") or []:
+    from orch import history  # history imports tickets, which imports this module lazily
+
+    for h in history.lines(root, ticket) if root is not None else []:
         if not isinstance(h, dict) or not str(h.get("by") or "").startswith("human:"):
             continue
         text = str(h.get("text") or "")
@@ -468,7 +470,7 @@ def check(root: Path, ticket: dict, facts: list | None = None) -> dict:
     prints = _Prints(root)
     tdir = _ticket_dir(root, ticket)
     art = tdir / "artifacts"
-    mine = owner_files(ticket)
+    mine = owner_files(ticket, root)
     names = _listed(art)
     owner_paths = [
         art / n for n in names if (n in mine or n.split("/", 1)[0] == FEEDBACK_DIR) and is_result_file(n)
