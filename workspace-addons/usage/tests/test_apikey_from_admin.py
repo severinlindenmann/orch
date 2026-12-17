@@ -75,6 +75,33 @@ def test_a_workspace_key_of_the_same_name_shadows_it(two):  # noqa: F811
     assert apikey.from_admin(two["a"]) == []
 
 
+def test_a_workspace_key_added_later_is_never_started_as_the_admin_s(two):  # noqa: F811
+    from orch import keystore
+
+    give(two["a"], {"anthropic-api-key": ADMIN_KEY})
+    assert routing.decide(two["a"], req())["keyname"] == "anthropic-api-key"
+    keystore.add(two["a"], "anthropic-api-key", "token", "sk-ant-api03-" + "own" * 12)
+    assert "keyname" not in routing.decide(two["a"], req())
+
+
+def test_a_key_of_another_provider_is_never_started_by_hand_edit(two):  # noqa: F811
+    give(two["a"], {"anthropic-api-key": ADMIN_KEY, "openai-api-key": "sk-proj-" + "o" * 40})
+    apikey.from_admin(two["a"])  # no OpenAI helper tool here: only the Claude credit
+    assert labels(two["a"]) == ["Claude API key from your admin"]
+    with store.change(two["a"]) as (accounts, _):
+        accounts[0]["keyname"] = "openai-api-key"
+    assert apikey.has_key(two["a"], store.load(two["a"])["accounts"][0]) is False
+
+
+def test_removing_the_credit_leaves_the_admin_key_alone(two):  # noqa: F811
+    from orch import keystore
+
+    give(two["a"], {"anthropic-api-key": ADMIN_KEY})
+    apikey.from_admin(two["a"])
+    assert two["run_a"]("remove", "Claude API key from your admin")[0] == 0
+    assert keystore.get_value(two["a"], "anthropic-api-key") == ADMIN_KEY
+
+
 def test_admin_takes_it_back_then_gives_it_again(two):  # noqa: F811
     give(two["a"], {"anthropic-api-key": ADMIN_KEY})
     assert routing.decide(two["a"], req())["keyname"] == "anthropic-api-key"
@@ -107,6 +134,8 @@ def test_the_person_cannot_overwrite_it_and_a_hand_edited_name_does_not_start(tw
 def test_at_most_three_per_provider_and_a_broken_key_store_never_stops_a_start(two, monkeypatch):  # noqa: F811
     give(two["a"], {f"anthropic-api-key-k{i}": ADMIN_KEY for i in range(5)})
     assert len(apikey.from_admin(two["a"])) == 3
+    give(two["a"], {f"anthropic-api-key-k{i}": ADMIN_KEY for i in range(3, 5)})  # the first three taken back
+    assert len(apikey.from_admin(two["a"])) == 2  # those that are gone no longer count
 
     def broken(root):
         raise OSError("damaged")

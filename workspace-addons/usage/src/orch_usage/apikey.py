@@ -62,8 +62,14 @@ def has_key(root: Path, a: dict) -> bool:
     name = a.get("keyname")
     if not name:
         return False
-    if a.get("admin") and not admin_rule(name):
-        return False  # an admin credit only ever starts on a key that follows the admin rule
+    if a.get("admin"):  # only ever the admin's own key of its provider, never a workspace key of that name
+        rule = admin_rule(name)
+        if not rule or rule[0] != a.get("provider"):
+            return False
+        try:
+            return name in _admin_offered(root)
+        except (_core_refused(), OSError):
+            return False
     try:
         return any(
             r.get("name") == name and r.get("type") == "token" and r.get("state") != "shadowed"
@@ -196,7 +202,7 @@ def status(root: Path, a: dict) -> str | None:
 # a value: a name with "admin" in it is never taken (an organisation's admin key is not a helper key).
 
 ADMIN_RULE = re.compile(r"(anthropic|openai)-api-key(?:[-.]([A-Za-z0-9][A-Za-z0-9._-]{0,40}))?")
-ADMIN_MAX = 3  # admin credits per provider: more matching keys are left out (named in the history once)
+ADMIN_MAX = 3  # live admin credits per provider (not removed, key still given): more are left out
 ADMIN_WORDS = {"anthropic": "Claude API key from your admin", "openai": "OpenAI API key from your admin"}
 ADMIN_ONLY = "This API key is managed by your admin and cannot be changed here."
 
@@ -252,7 +258,15 @@ def from_admin(root: Path) -> list[str]:
                 a.get("keyname") for a in accounts
             }  # again inside the lock: one credit even from two starts
             count = {
-                p: sum(1 for a in accounts if a.get("admin") and a.get("provider") == p) for p in ADMIN_WORDS
+                p: sum(
+                    1
+                    for a in accounts
+                    if a.get("admin")
+                    and a.get("provider") == p
+                    and not a.get("removed")
+                    and a.get("keyname") in offered
+                )
+                for p in ADMIN_WORDS
             }
             for name in sorted(offered):
                 provider, suffix = offered[name]
