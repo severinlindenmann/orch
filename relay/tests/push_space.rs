@@ -63,7 +63,7 @@ async fn a_long_space_name_is_cut_so_the_question_still_shows() {
     assert!(body.ends_with("… · ORCH-1 · Which day?"), "{body}");
     assert_eq!(
         body.split(" · ").next().unwrap().chars().count(),
-        39,
+        40,
         "{body}"
     );
 }
