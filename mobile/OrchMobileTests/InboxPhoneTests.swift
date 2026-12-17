@@ -155,7 +155,8 @@ final class InboxPhoneTests: XCTestCase {
         var r = SendRequest(to: MockRelay.pilatus, clientId: UUID().uuidString.lowercased(), general: true)
         r.inbox = InboxAction(do: .put, items: g.items.filter(\.waiting).map(\.id), ticket: g.proposal?.ticket?.id)
         _ = try await mock.send(r)
-        let after = try XCTUnwrap(try await mock.messages(after: nil, limit: nil).items.last { $0.message.body.inboxView != nil }?.message.body.inboxView)
+        let later = try await mock.messages(after: nil, limit: nil)
+        let after = try XCTUnwrap(later.items.last { $0.message.body.inboxView != nil }?.message.body.inboxView)
         XCTAssertEqual(InboxRules.answer(after, clientId: r.clientId)?.ok, true)
         XCTAssertTrue(after.groups.first { $0.batch == g.batch }?.items.allSatisfy { !$0.waiting } ?? false)
     }
