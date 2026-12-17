@@ -25,6 +25,7 @@ module.exports = {
 
     orchAsPerson('config', 'set', 'workflow.decision_first', 'off');
     await open('#review?card=' + encodeURIComponent(id));
+    await reload();  // the page read the switch (on by default) before
     await shown();
     must((await card().locator('.swipe-decide, .swipe-fact, .swipe-more').count()) === 0, 'the decision-first parts show while the switch is off');
     await shot('before');
