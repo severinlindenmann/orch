@@ -451,7 +451,11 @@ def test_a_helper_runs_a_ticket_through_each_gateway_kind(kinds_ws, run, fake, k
     for d, _, files in os.walk(root):
         for name in files:
             p = Path(d) / name
-            assert TOKEN.encode() not in p.read_bytes(), f"the key is in {p}"
+            try:
+                data = p.read_bytes()
+            except FileNotFoundError:
+                continue  # a background writer renamed its .tmp file away during the walk
+            assert TOKEN.encode() not in data, f"the key is in {p}"
 
 
 def test_a_tool_that_does_not_speak_the_kind_cannot_start_on_it(kinds_ws, run):
