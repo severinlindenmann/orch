@@ -2338,6 +2338,15 @@ def _space_notes(a):
     return ["space", "notes", _sid(a.get("space"))], [], [text]
 
 
+def _space_lead(a):
+    """ORCH-4227: the Chat tab starts or stops the space's lead helper (`orch space lead start|stop`)."""
+    _only(a, ("space", "cmd"))
+    cmd = a.get("cmd")
+    if cmd not in ("start", "stop"):
+        raise BadRequest("The lead helper starts or stops.")
+    return ["space", "lead", cmd, _sid(a.get("space"))], [], []
+
+
 def _space_plain(cmd):
     def build(a):
         _only(a, ("space",))
@@ -2467,6 +2476,7 @@ OPS = {
     "space.move": _space_move,
     "space.remove": _space_remove,
     "space.notes": _space_notes,
+    "space.lead": _space_lead,
     "space.finish": _space_plain("finish"),
     "space.reopen": _space_plain("reopen"),
     "check.add": _check_add,
