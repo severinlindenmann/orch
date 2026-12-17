@@ -323,7 +323,7 @@ final class SharedDropTests: XCTestCase {
         var r = SendRequest(to: ws, clientId: UUID().uuidString.lowercased(), text: "x", ticket: "t_kitch01")
         r.drop = true
         XCTAssertNoThrow(try r.validate())
-        let changes: [(inout SendRequest) -> Void] = [{ $0.general = true; $0.ticket = nil }, { $0.location = LocationShare(latE6: 47_000_000, lonE6: 8_000_000) },
+        let changes: [(inout SendRequest) -> Void] = [{ $0.general = true; $0.ticket = nil }, { $0.location = LocationShare(lat: 47, lon: 8) },
                                                       { $0.replyTo = "m_abc" }, { $0.humanReview = true }, { $0.ticket = "PIL-12" }]
         for change in changes {
             var bad = r
