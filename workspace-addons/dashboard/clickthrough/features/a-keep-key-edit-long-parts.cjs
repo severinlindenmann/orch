@@ -2,10 +2,11 @@
 // refused with the offer; one click keeps the key and the ticket opens. (2) An epic whose part 2 holds a token is
 // refused before anything is made; the offer sits under that part; one click makes the epic with the key. (3) The
 // title of that ticket edited on the ticket page with a token in it: the box keeps the offer; one click saves it with
-// [key name] and the Keys row shows the key. The value is never on the page.
+// [key name] and the Keys row shows the key. The value is never on the page. Its own web addresses, so its key
+// names never take the ones a-ticket-keep-key expects on the shared demo server.
 const TOKEN = 'Qz7Xp2mK9-vL4zR8sT-Wn5d';  // made up
 const LONG = Array.from({ length: 40 }, (_, i) => `Order ${1201 + i} came in and was shipped the same day without a problem.`).join('\n')
-  + `\nThe new hook is https://shop.example.com/hook?token=${TOKEN}\nPlease test it with one order.`;
+  + `\nThe new hook is https://orders.example.com/hook?token=${TOKEN}\nPlease test it with one order.`;
 module.exports = {
   name: 'Keep it as a key: long text, epic part and ticket edit',
   covers: ['ticket.edit'],
@@ -18,7 +19,7 @@ module.exports = {
     let offer = form.locator('.new-ticket-key');
     await offer.waitFor();
     must(/in its pasted text on line 41/.test(await offer.innerText()), 'the refusal names the pasted text: ' + await offer.innerText());
-    must(/\[key shop-hook\]/.test(await offer.innerText()), 'the offer names the key');
+    must(/\[key orders-hook\]/.test(await offer.innerText()), 'the offer names the key');
     await shot('long-text-offer', offer);
     await act('ticket.new', () => offer.getByRole('button', { name: 'Keep it as a key and save' }).click());
     await page.waitForFunction(() => location.hash.startsWith('#ticket/'), null, { timeout: 20000 });
@@ -34,12 +35,12 @@ module.exports = {
     await form.getByRole('button', { name: '＋ Add another part' }).click();
     const parts = form.locator('.new-ticket-step');
     await parts.nth(0).locator('textarea').fill('Check the order list loads in under a second');
-    await parts.nth(1).locator('textarea').fill(`Send one test order to https://shop.example.com/hook?token=${TOKEN}`);
+    await parts.nth(1).locator('textarea').fill(`Send one test order to https://stock.example.com/hook?token=${TOKEN}`);
     await act('ticket.new', () => form.getByRole('button', { name: 'Save ticket' }).click(), { refused: true });
     offer = parts.nth(1).locator('.new-ticket-key');
     await offer.waitFor();
     must(/^Part 2: /.test(await offer.innerText()), 'the offer names the part: ' + await offer.innerText());
-    must(/\[key shop-hook-2\]/.test(await offer.innerText()), 'a name no other key has');
+    must(/\[key stock-hook\]/.test(await offer.innerText()), 'the offer names the key for this part');
     await shot('epic-part-offer', offer);
     await act('ticket.new', () => offer.getByRole('button', { name: 'Keep it as a key and save' }).click());
     await page.waitForFunction(() => location.hash.startsWith('#ticket/'), null, { timeout: 20000 });
