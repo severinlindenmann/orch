@@ -151,7 +151,7 @@ def test_the_gateway_is_set_up_with_the_token_in_the_key_store_only(setup, ws, s
     acc = data["account"]
     assert data["added"] is True and data["check"]["ok"] is True
     assert acc["provider"] == "databricks" and acc["type"] == "api-key" and acc["tool"] == _helper_tool(ws)
-    assert acc["gateway"] == {"keyname": "usage-gateway-" + acc["id"][2:]}
+    assert acc["gateway"] == {"keyname": "usage-gateway-" + acc["id"][2:], "kind": "databricks"}
     # the key store holds the address, the token and the newest model of each family the workspace lists
     from orch import gateway as core
 
