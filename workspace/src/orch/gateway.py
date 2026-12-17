@@ -67,6 +67,21 @@ HEADER_VALUE_RE = re.compile(r"^[\x20-\x7e]{0,256}$")
 TIMEOUT = 20.0
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A gateway call carries the key in its headers: a redirect is an answer, never followed (urllib would
+    send the key on to the other address)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _open(req, timeout: float, opener=None):
+    return (opener or _OPENER.open)(req, timeout=timeout)
+
+
 def _loopback(host: str) -> bool:
     if host == "localhost":
         return True
@@ -215,7 +230,7 @@ def keys(root: Path) -> list[str]:
 def _get_json(req, timeout: float, opener) -> object:
     """The json answer of one GET; None when it fails or is not json."""
     try:
-        with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
+        with _open(req, timeout, opener) as r:
             return json.loads(r.read(2 * 1024 * 1024) or b"{}")
     except (urllib.error.URLError, OSError, ValueError):
         return None
@@ -317,7 +332,7 @@ def _sign_in(cfg: dict, timeout: float, opener) -> tuple[str | None, str, str]:
         "then set the gateway up again."
     )
     try:
-        with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
+        with _open(req, timeout, opener) as r:
             data = json.loads(r.read(64 * 1024) or b"{}")
     except urllib.error.HTTPError as e:
         why = reason(e, cfg["client_secret"])
@@ -553,7 +568,7 @@ def check(cfg: dict, timeout: float = TIMEOUT, opener=None) -> dict:
     out = {"ok": False, "model": fam, "status": None}
     host = urllib.parse.urlsplit(cfg["url"]).hostname or "the gateway"
     try:
-        with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
+        with _open(req, timeout, opener) as r:
             out["status"] = r.status
             try:
                 data = json.loads(r.read(64 * 1024) or b"{}")
@@ -623,9 +638,9 @@ HEALTH_TIMEOUT = 5.0
 def health(cfg: dict, timeout: float = HEALTH_TIMEOUT, opener=None) -> dict:
     """Does the gateway answer and take the key, right before a start? Its model list, no message (nothing
     spent). {"ok", "state", "fact"}: state ok | key (the key was refused) | busy (429) | down (no answer,
-    5xx).
-    A gateway without a model list (404, 405) that does not refuse the key counts as answering. A service
-    principal signs in first (its refusal is state key). Never the token."""
+    5xx) | address (any other answer: a wrong address, a redirect).
+    Only Foundry, which has no model list, counts a 404 or 405 that does not refuse the key as answering. A
+    service principal signs in first (its refusal is state key). Never the token."""
     host = urllib.parse.urlsplit(cfg["url"]).hostname or "the gateway"
     if not cfg.get("token"):
         token, fact, _ = _sign_in(cfg, timeout, opener)
@@ -638,7 +653,7 @@ def health(cfg: dict, timeout: float = HEALTH_TIMEOUT, opener=None) -> dict:
     for k, v in cfg["headers"].items():
         req.add_header(k, v)
     try:
-        with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
+        with _open(req, timeout, opener) as r:
             code = r.status
     except urllib.error.HTTPError as e:
         code = e.code
@@ -652,4 +667,6 @@ def health(cfg: dict, timeout: float = HEALTH_TIMEOUT, opener=None) -> dict:
         return {"ok": False, "state": "busy", "fact": f"{host} is at its rate limit (429)."}
     if code >= 500:
         return {"ok": False, "state": "down", "fact": f"{host} answered with an error ({code})."}
-    return {"ok": True, "state": "ok", "fact": f"{host} answers."}
+    if 200 <= code < 300 or (kind == "foundry" and code in (404, 405)):
+        return {"ok": True, "state": "ok", "fact": f"{host} answers."}
+    return {"ok": False, "state": "address", "fact": f"{host} does not know this gateway address ({code})."}

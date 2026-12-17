@@ -473,3 +473,43 @@ def test_the_kind_is_a_plain_word_the_hider_leaves_but_the_rest_stays_hidden(kin
     for kind in gateway.KINDS:
         value = needles[f"usage-gateway-{kind}"]
         assert "kind" not in value and value["token"] == TOKEN
+
+
+def test_health_of_a_wrong_address_is_not_ok(fake):
+    cfg = gateway.parse(gateway.value(fake.host + "/nowhere", TOKEN, MODELS))
+    r = gateway.health(cfg)
+    assert r["ok"] is False and r["state"] == "address"
+
+
+def test_a_redirect_is_never_followed_with_the_key():
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            seen.append({k.lower(): v for k, v in self.headers.items()})
+            if self.path.startswith("/gw/"):
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere/v1/models")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_address[1]}/gw"
+        r = gateway.health(gateway.parse(gateway.value(url, TOKEN, MODELS)))
+        assert r["ok"] is False and r["state"] == "address"
+        assert len(seen) == 1  # the other address was never asked, so it never saw the key
+    finally:
+        srv.shutdown()
+        srv.server_close()

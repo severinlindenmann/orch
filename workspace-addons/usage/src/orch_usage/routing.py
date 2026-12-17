@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import apikey, computer, gateway, left, store, switching, when
@@ -443,8 +443,9 @@ def decide(
                 passed.append(f"{a['label']} did not answer ({h['fact'].rstrip('.')})")
                 continue
             why = f"{a['label']} does not answer now: {h['fact']}"
-            _hold(root, kind, req, why, None, at)
-            return {"go": False, "why": why[:200]}
+            again = store.utc_text(at + timedelta(seconds=HEALTH_OK_SECONDS))
+            _hold(root, kind, req, why, again, at)
+            return {"go": False, "why": why[:200], "until": again}
         if a["type"] == "subscription":
             ok, why, wake, c = subs.check(a)
             if ok:

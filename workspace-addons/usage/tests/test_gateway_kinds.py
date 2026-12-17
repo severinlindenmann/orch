@@ -194,3 +194,31 @@ def test_gateway_only_never_falls_back_to_a_subscription_when_no_gateway_is_here
     _policy(cli, "gateway")
     ans = routing.decide(ws, req(ws))
     assert ans["go"] is False and "allows only model gateways" in ans["why"]
+
+
+def test_a_service_principal_on_an_existing_non_databricks_gateway_is_refused(add, standin):
+    assert add("Team gateway", "--kind", "anthropic", url=standin.host + "/gw")[0] == 0
+    code, out, err = add("Team gateway", "--client-id", "abc")
+    assert code != 0 and "Only a Databricks gateway" in out + err
+
+
+def test_an_openai_style_gateway_cannot_promise_an_allow_list(add, standin):
+    standin.listed = ["gw-gpt-a"]
+    code, out, err = add("OpenAI-style", "--kind", "openai", "--allow", "gw-gpt-a", url=standin.host + "/v1")
+    assert code != 0 and "picks its model itself" in out + err
+
+
+def test_a_held_start_is_asked_again_a_minute_later(two, ws):
+    state, _ = two
+    state["A"] = False
+    at = datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
+    ans = routing.decide(ws, req(ws), at=at)
+    assert ans["go"] is False and ans["until"] == "2026-12-17T10:01:00Z"
+
+
+def test_setting_a_gateway_again_forgets_its_last_health(two, ws, add, standin):
+    routing.decide(ws, req(ws))
+    a_id = next(x["id"] for x in store.load(ws)["accounts"] if x["label"] == "Gateway A")
+    assert a_id in gateway.last_health(ws)
+    assert add("Gateway A", url=standin.host + "/a2")[0] == 0
+    assert a_id not in gateway.last_health(ws)

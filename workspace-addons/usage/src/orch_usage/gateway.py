@@ -58,6 +58,18 @@ ANTHROPIC_PATH = (
 HEADERS = {"x-databricks-use-coding-agent-mode": "true"}  # Databricks' own setup for coding agents sends it
 
 
+def _check_sign_in(kind: str, client_id: str | None, allow: list | None) -> None:
+    if client_id and kind != "databricks":
+        raise store.Refused(
+            "Only a Databricks gateway signs in as a service principal. Give its key instead."
+        )
+    if allow and kind == "openai":
+        raise store.Refused(
+            "An OpenAI-style gateway's helper picks its model itself, so orch cannot hold it to a list. "
+            "Limit the models in the gateway itself."
+        )
+
+
 def keyname(account_id: str) -> str:
     return "usage-gateway-" + account_id.removeprefix("a_")
 
@@ -287,10 +299,6 @@ def setup(
     allow = None if allowed is None else _names(allowed, "Allow only names the gateway lists.")
     if kind is not None:
         kind = check_kind(kind)
-    if client_id and (kind or "databricks") != "databricks":
-        raise store.Refused(
-            "Only a Databricks gateway signs in as a service principal. Give its key instead."
-        )
     doc = store.load(root)
     have = next(
         (a for a in doc["accounts"] if a["label"].lower() == label.lower() and a.get("gateway")), None
@@ -301,6 +309,8 @@ def setup(
                 f"{have['label']} is a {KIND_WORDS[kind_of(have)]}. Remove it and add it again as another kind."
             )
         kind = kind_of(have)
+        _check_sign_in(kind, client_id, allow)
+        remember_health(root, have["id"], None)  # a new address or key is asked again before the next start
         name = have["gateway"]["keyname"]
         old = None
         try:
@@ -323,6 +333,7 @@ def setup(
             rows.append(store._line(who, "gateway set again", a, None, None))
         return a, False
     kind = kind or "databricks"
+    _check_sign_in(kind, client_id, allow)
     if not workspace:
         raise store.Refused(f"Give the gateway's address: --url {EXAMPLE[kind]}")
     url = base_url(workspace, kind)

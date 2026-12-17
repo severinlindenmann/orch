@@ -283,7 +283,6 @@ def _check_gateway(a: dict) -> bool:
         a.get("type") == "api-key"
         and isinstance(g, dict)
         and bool(_KEYNAME.fullmatch(str(g.get("keyname", ""))))
-        and g.get("kind", "databricks") in ("databricks", "anthropic", "foundry", "openai")
         and isinstance(a.get("tool"), str)
     )
 

@@ -335,9 +335,11 @@ def turn_spend(name: str, out: str, root: Path | None = None, credit: dict | Non
         from orch import gateway
 
         got = gateway.turn_spend(out)
-        if got["usd"] is not None or got["tokens"] is not None:
+        if got["usd"] is not None or got["tokens"] is not None or root is None:
             return got
-        # a tool without result lines (an OpenAI-style one): what its own output says, as on its API key
+        if gateway.STYLE.get(_gateway_kind(root, credit.get("key") or "")) != "openai":
+            return got
+        # an OpenAI-style tool has no result lines: what its own output says, as on its API key
     s = spec(name, root) or {}
     how = s.get("spend")
     if how == "result-cost":  # the turn's last result line says what this process cost
