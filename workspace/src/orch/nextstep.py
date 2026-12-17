@@ -492,6 +492,29 @@ def _space_show_again(d, args) -> str:
     return f"orch space show {_space_ref(d)}"
 
 
+def _space_new_lead(d, args) -> str:
+    """ORCH-4225: a new space's lead proposes a first plan."""
+    ref = _space_ref(d)
+    return (
+        f"start its lead helper, which proposes a first plan: orch space lead start {ref}  "
+        f"({_space_new(d, args)})"
+    )
+
+
+def _space_lead(d, args) -> str:
+    lead = (d or {}).get("lead") if isinstance(d, dict) else None
+    if isinstance(lead, dict) and lead.get("running"):
+        return f"talk to it: orch focus open {lead.get('id')}"
+    return "start it when you want: orch space lead start <space>"
+
+
+def _space_reports(d, args) -> str:
+    cards = (d or {}).get("cards") if isinstance(d, dict) else None
+    if any(isinstance(c, dict) and (c.get("question") or {}).get("answered") is False for c in cards or []):
+        return 'a person answers on the ticket itself: orch answer <ticket> <question> "<answer>"'
+    return "orch space show <space>"
+
+
 HINTS = {
     "chat daily": _chat_daily,
     "chat points": _chat_points,
@@ -773,7 +796,14 @@ HINTS = {
     "skill show": "orch skill check <name>",
     "skill credits": "after you change an api-credits file: orch skill check",
     "skill review-due": "orch ticket list",
-    "space new": _space_new,
+    "activity": lambda d, a: (
+        None
+        if getattr(a, "follow", False)
+        else "orch activity --follow  (new lines as they happen; --ticket <id> for one ticket)"
+    ),
+    "space new": _space_new_lead,
+    "space lead": _space_lead,
+    "space reports": _space_reports,
     "space list": lambda d, a: (
         "open one: orch space show <space>"
         if (d or {}).get("spaces")
@@ -782,6 +812,13 @@ HINTS = {
     "space show": _space_show,
     "space finish": "orch space list  (orch space reopen <space> opens it again)",
     "space reopen": _space_show_again,
+    "space send": lambda d, a: (
+        f"follow it on its ticket: orch ticket show {d['key']}"
+        if isinstance(d, dict) and d.get("key")
+        else "orch space show <space>"
+    ),
+    "space hold": "work on each ticket with orch check; call orch space hold <space> again within 30 minutes",
+    "space release": "orch space show <space>",
     "space *": _space_show_again,
 }
 

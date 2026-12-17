@@ -2111,6 +2111,198 @@ def _app_domain(mode):
     return build
 
 
+# ---- Spaces (ORCH-4224): the Space page's clicks, each one `orch space ...` as the person ----------------------
+SID = re.compile(r"s_[a-z0-9]{6,16}")
+SPACE_ITEM = re.compile(r"(t_[a-z0-9]{6,16}|d[1-9][0-9]{0,5})")
+SPACE_STAGES = ("now", "next", "later", "idea")
+
+
+def _sid(v) -> str:
+    if not isinstance(v, str) or not SID.fullmatch(v):
+        raise BadRequest("That is not a space.")
+    return v
+
+
+def _space_item(v) -> str:
+    if not isinstance(v, str) or not SPACE_ITEM.fullmatch(v):
+        raise BadRequest("That is not a ticket or to-do of this space.")
+    return v
+
+
+def _space_stage(v) -> str:
+    if v not in SPACE_STAGES:
+        raise BadRequest("The stage is now, next, later or idea.")
+    return v
+
+
+def _space_fields(a, flags: list[str]) -> None:
+    """--goal, --ends and --icon of space.new and space.edit (an empty one takes it away on edit)."""
+    if a.get("goal") is not None:
+        flags.append(f"--goal={_text(a['goal'], 'goal', empty=True, limit=300)}")
+    if a.get("ends") is not None:
+        if not isinstance(a["ends"], str) or not re.fullmatch(r"(\d{4}-\d\d-\d\d)?", a["ends"]):
+            raise BadRequest("Pick the end date in the calendar.")
+        flags.append(f"--ends={a['ends']}")
+    if a.get("icon") is not None:
+        flags.append(f"--icon={_text(a['icon'], 'icon', empty=True, limit=16)}")
+
+
+def _space_new(a):
+    _only(a, ("name", "goal", "ends", "icon"))
+    flags: list[str] = []
+    _space_fields({k: v for k, v in a.items() if v not in ("", None)}, flags)
+    return ["space", "new"], flags, [_text(a.get("name"), "name", limit=80)]
+
+
+def _space_edit(a):
+    _only(a, ("space", "name", "goal", "ends", "icon"))
+    flags: list[str] = []
+    if a.get("name") is not None:
+        flags.append(f"--name={_text(a['name'], 'name', limit=80)}")
+    _space_fields(a, flags)
+    if not flags:
+        raise BadRequest("Nothing to change.")
+    return ["space", "edit", _sid(a.get("space"))], flags, []
+
+
+def _space_todo(a):
+    """Add a to-do (text, stage, note) or change one (item: text, stage, note, files taken off). Files that come
+    along go through space_todo (run_op), never here."""
+    _only(a, ("space", "text", "stage", "item", "note", "remove"))
+    flags: list[str] = []
+    if a.get("item") is not None:
+        item = _space_item(a["item"])
+        if not item.startswith("d"):
+            raise BadRequest("A ticket is changed on its own page.")
+        flags.append(f"--item={item}")
+    if a.get("stage") is not None:
+        flags.append(f"--stage={_space_stage(a['stage'])}")
+    if a.get("note") is not None:
+        flags.append(f"--note={_text(a['note'], 'note', empty=True, limit=2000)}")
+    remove = a.get("remove") or []
+    if (
+        not isinstance(remove, list)
+        or len(remove) > 20
+        or not all(isinstance(x, str) and 0 < len(x) <= 120 for x in remove)
+    ):
+        raise BadRequest("Those files could not be read.")
+    flags += [f"--remove-file={x}" for x in remove]
+    text = a.get("text")
+    if text is None and a.get("item") is None:
+        raise BadRequest("Please write the to-do.")
+    return (
+        ["space", "todo", _sid(a.get("space"))],
+        flags,
+        [_text(text, "to-do", limit=300)] if text is not None else [],
+    )
+
+
+def _space_done(a):
+    _only(a, ("space", "item", "undo"))
+    if a.get("undo") not in (None, True, False):
+        raise BadRequest("undo is true or false.")
+    return (
+        ["space", "done", _sid(a.get("space")), _space_item(a.get("item"))],
+        ["--undo"] if a.get("undo") else [],
+        [],
+    )
+
+
+def _space_move(a):
+    _only(a, ("space", "item", "stage", "before"))
+    flags = []
+    if a.get("stage") is not None:
+        flags.append(f"--stage={_space_stage(a['stage'])}")
+    if a.get("before") is not None:
+        flags.append(f"--before={_space_item(a['before'])}")
+    if not flags:
+        raise BadRequest("Say where it goes.")
+    return ["space", "move", _sid(a.get("space")), _space_item(a.get("item"))], flags, []
+
+
+def _space_remove(a):
+    _only(a, ("space", "item"))
+    return ["space", "remove", _sid(a.get("space")), _space_item(a.get("item"))], [], []
+
+
+def _space_notes(a):
+    _only(a, ("space", "text"))
+    text = a.get("text")
+    if not isinstance(text, str) or len(text) > 20000:
+        raise BadRequest("Notes are text of at most 20000 characters.")
+    return ["space", "notes", _sid(a.get("space"))], [], [text]
+
+
+def _space_plain(cmd):
+    def build(a):
+        _only(a, ("space",))
+        return ["space", cmd, _sid(a.get("space"))], [], []
+
+    return build
+
+
+def space_todo(root: Path, orch_bin: str | None, args, session: bool = False) -> tuple[int, str, dict | None]:
+    """space.todo with pasted, dropped or picked files (the Space page's add line and task panel): each file is
+    checked like a ticket's (type, size), written to a folder of its own for this click, handed to
+    `orch space todo --file` (orch copies it into the space) and the folder is removed again."""
+    import shutil
+    import tempfile
+
+    if not isinstance(args, dict):
+        raise BadRequest("The arguments must be an object.")
+    rest = {k: v for k, v in args.items() if k != "files"}
+    files = attachments("ticket.attach", {"files": args["files"]})
+    if len(files) > 20:
+        raise BadRequest("A to-do holds at most 20 files.")
+    words, flags, tail = _space_todo(rest)
+    if not orch_bin:
+        raise Unavailable("The orch command is not available here.")
+    if orch_bin == SELF and not session:
+        raise NeedsPerson(SIGNIN)
+    forget_static()
+    tmp = Path(tempfile.mkdtemp(prefix="orch-space-"))
+    try:
+        paths = []
+        for i, (hint, raw) in enumerate(files):
+            base = (
+                re.sub(r"[^A-Za-z0-9._ -]", "_", hint.replace("\\", "/").rsplit("/", 1)[-1]).strip(" .")
+                or "file"
+            )
+            d = tmp / str(i)
+            d.mkdir()
+            (d / base[:120]).write_bytes(raw)
+            paths.append(f"--file={d / base[:120]}")
+        # flags first, then the space and the text side by side (see OPTIONAL_TAIL: Python 3.11's argparse)
+        marker = ["--"] if tail and tail[0].startswith("-") else []
+        argv = [*words[:2], *flags, *paths, "--by", actor(root), "--json", *words[2:], *marker, *tail]
+        argv_ok(argv)
+        try:
+            r = _run(
+                [*argv0(orch_bin), *argv],
+                check=False,
+                cwd=root,
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=60,
+                env=human_env(root, orch_bin),
+            )
+        except subprocess.TimeoutExpired:
+            return 504, "That took too long. Please try again.", None
+        except OSError:
+            raise Unavailable("The orch command could not be started.") from None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        out = None
+    if r.returncode == 0:
+        return 200, "", out if isinstance(out, dict) else None
+    msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")
+    return 422, msg[:500], None
+
+
 APP_OPS = (
     "app.restart",
     "app.stop",
@@ -2163,6 +2355,15 @@ OPS = {
     "inbox.restore": _inbox_restore,
     "inbox.back": _inbox_back,
     "inbox.sort": _inbox_sort,
+    "space.new": _space_new,
+    "space.edit": _space_edit,
+    "space.todo": _space_todo,
+    "space.done": _space_done,
+    "space.move": _space_move,
+    "space.remove": _space_remove,
+    "space.notes": _space_notes,
+    "space.finish": _space_plain("finish"),
+    "space.reopen": _space_plain("reopen"),
     "check.add": _check_add,
     "check.set": _check_set,
     "check.wont_do": _check_wont_do,
@@ -2275,6 +2476,12 @@ BROWSER_ENV = "ORCH_BROWSER_PERSON"  # orch.people.BROWSER_ENV: the core refuses
 REQUEST_PERSON: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "orch_request_person", default=None
 )
+# ORCH-4350: this request is the workspace's owner on their own password or remote sign-in (tokenlogin.is_owner,
+# from the session record on the server, never the request). Set by the server per request; it lets only the
+# OWNER_SIGNIN_OPS through (a "!" line, Run once, Run in terminal on a card and the plain terminal's typing switch
+# that Run in terminal turns on first), nothing else that is the owner's alone (people list, web apps).
+OWNER_SIGNIN_OPS = LOCAL_RUN_OPS | {"terminal-typing.set"}
+REQUEST_OWNER: contextvars.ContextVar[bool] = contextvars.ContextVar("orch_request_owner", default=False)
 
 
 def actor(root: Path | None = None) -> str:
@@ -2306,7 +2513,7 @@ def actor_name(root: Path | None = None) -> str:
 
 # Ops whose orch command ends in an optional text after its ids, with the number of command words before the ids
 # (ORCH-3378): these put their flags before the ids, see build_argv.
-OPTIONAL_TAIL = {"answer": 1, "check.edit": 2}
+OPTIONAL_TAIL = {"answer": 1, "check.edit": 2, "space.todo": 2}
 
 
 UNSENDABLE = "A text holds a character that cannot be used here. Remove it and try again."
@@ -2658,16 +2865,19 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     request that carries the page session; False = watch-only (the click is refused)."""
     if isinstance(op, str) and op.startswith(PEOPLE_OPS) and REQUEST_PERSON.get():
         raise NeedsPerson(PEOPLE_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-1486)
-    if op == "terminal-typing.set" and REQUEST_PERSON.get():
+    if op == "terminal-typing.set" and REQUEST_PERSON.get() and not REQUEST_OWNER.get():
         raise NeedsPerson(TERMINAL_OWNER_ONLY)
-    if op in LOCAL_RUN_OPS and REQUEST_PERSON.get():
-        raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-3279)
+    if op in LOCAL_RUN_OPS and REQUEST_PERSON.get() and not REQUEST_OWNER.get():
+        # a token-login browser is never the owner (ORCH-3279); the owner's own sign-in is (ORCH-4350)
+        raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)
     if op in OWNER_ONLY_OPS and REQUEST_PERSON.get():
         raise NeedsPerson(WEB_APP_OWNER_ONLY)
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
     if op == "inbox.drop":
         return inbox_drop(root, orch_bin, args, session)
+    if op == "space.todo" and isinstance(args, dict) and args.get("files"):
+        return space_todo(root, orch_bin, args, session)
     if op in LOGIN_INPUT_OPS:  # a pasted code or a new key: on stdin only (ORCH-46)
         return login_input(root, orch_bin, op, args, session)
     if op == "app.env.set":  # an app's password or key (ORCH-2590): the value on stdin only
@@ -3030,6 +3240,10 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
     environment (on Linux another process of the same user reads it there). A status poll gets a short keyed
     read-only grant, so a poll leaves no file behind."""
     env = human_env(root, orch_bin)
+    if op in OWNER_SIGNIN_OPS and REQUEST_PERSON.get() and REQUEST_OWNER.get():
+        env.pop(
+            BROWSER_ENV, None
+        )  # the owner's own sign-in (ORCH-4350): the core's walls take it as the owner
     fds: tuple[int, ...] = ()
     if op in PERSON_GRANT_OPS:
         if not session:

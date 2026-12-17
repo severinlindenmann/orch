@@ -8,6 +8,10 @@ let ticketSearch = '', ticketMine = false, ticketPerson = '', ticketGroup = '';
 // Improved 28 Nov (owner: "should be a ticker"): a labelled switch at the end of the view row, with the number it hides;
 // the last choice is kept for the person in this browser (an address without top= uses it, as the layout does).
 let ticketTop = false;
+// ORCH-4223 (Spaces 2, draft D2 the owner approved): tickets that live in an open Space are left out of the List, the
+// Board and the Calendar until the person ticks "Space tickets" in the Show menu; a Space ticket that needs the person
+// always shows. Kept per person in this browser like Top tickets only; on the address as spaces=1.
+let ticketSpaces = false;
 // ORCH-2581 (owner picked draft B, 30 Nov): two places at the top of the page. Work (default) is every ticket that gets
 // finished; Ongoing holds the tickets that never finish: the ones that repeat by themselves and the ones a person marked
 // Keep open. A ticket of Ongoing that needs the person still shows in Work's Needs you. On the address as shelf=ongoing.
@@ -29,7 +33,7 @@ function savedView() {
 function ticketAddress(over = {}) {
   const view = 'view' in over ? over.view : savedView(), q = 'q' in over ? over.q : String(ticketSearch).trim(), layout = 'layout' in over ? over.layout : ticketView;
   const who = 'who' in over ? over.who : ticketPerson, part = 'part' in over ? over.part : ticketGroup, mode = 'cal' in over ? over.cal : calMode, day = 'day' in over ? over.day : calDay;
-  const top = 'top' in over ? over.top : ticketTop, shelf = 'shelf' in over ? over.shelf : ticketShelf;
+  const top = 'top' in over ? over.top : ticketTop, shelf = 'shelf' in over ? over.shelf : ticketShelf, spaces = 'spaces' in over ? over.spaces : ticketSpaces;
   const p = new URLSearchParams();
   if (shelf === 'ongoing') p.set('shelf', 'ongoing');
   if (view) p.set('view', view);
@@ -37,6 +41,7 @@ function ticketAddress(over = {}) {
   if (who) p.set('who', who);
   if (part) p.set('part', part);
   if (top) p.set('top', '1');
+  if (spaces) p.set('spaces', '1');
   // the list is the default and stays off the address, unless this browser keeps another layout: then a reload of
   // the list would show that one (ORCH-2883)
   if (layout === 'board' || layout === 'calendar' || (layout === 'list' && listNotStored())) p.set('layout', layout);
@@ -54,7 +59,7 @@ function writeTicketAddress() {
 function ticketAddressPart() {
   const full = typeof location === 'object' ? String(location.hash || '') : '', at = full.indexOf('?'), p = new URLSearchParams(at < 0 ? '' : full.slice(at + 1));
   const layout = ['board', 'calendar', 'list'].includes(p.get('layout')) ? p.get('layout') : '';
-  return (p.get('q') || '') + '|' + (p.get('who') || '') + '|' + (p.get('part') || '') + '|' + (p.get('top') === '1' ? 'top' : '') + '|' + (p.get('shelf') === 'ongoing' ? 'ongoing' : '') + '|' + layout + (layout === 'calendar' ? '|' + (p.get('cal') || '') + '|' + (p.get('day') || '') : '');
+  return (p.get('q') || '') + '|' + (p.get('who') || '') + '|' + (p.get('part') || '') + '|' + (p.get('top') === '1' ? 'top' : '') + '|' + (p.get('spaces') || '') + '|' + (p.get('shelf') === 'ongoing' ? 'ongoing' : '') + '|' + layout + (layout === 'calendar' ? '|' + (p.get('cal') || '') + '|' + (p.get('day') || '') : '');
 }
 function syncTicketAddress() {
   const key = ticketAddressPart();
@@ -65,6 +70,7 @@ function syncTicketAddress() {
   ticketPerson = p.get('who') || '';
   ticketGroup = p.get('part') || '';
   ticketTop = p.has('top') ? p.get('top') === '1' : storedTop();
+  ticketSpaces = p.has('spaces') ? p.get('spaces') === '1' : storedSpaces();
   ticketShelf = p.get('shelf') === 'ongoing' ? 'ongoing' : '';
   if (['board', 'calendar', 'list'].includes(p.get('layout'))) ticketView = p.get('layout');
   else if (at < 0 || !p.has('layout')) { try { ticketView = storedTicketView(); } catch (_) { ticketView = 'list'; } }
@@ -78,6 +84,10 @@ function storedTicketView() { const v = localStorage.getItem('orch.tickets.view'
 const topStoreKey = () => 'orch.tickets.top' + (typeof state === 'object' && typeof state?.who === 'string' && state.who ? ':' + String(state.who).toLowerCase() : '');
 function storedTop() { try { return localStorage.getItem(topStoreKey()) === '1'; } catch (_) { return false; } }
 function storeTop(on) { try { localStorage.setItem(topStoreKey(), on ? '1' : '0'); } catch (_) { /* fine without storage */ } }
+// ORCH-4223: Space tickets shown or not, kept the same way (hidden until the person ticks them).
+const spacesStoreKey = () => topStoreKey().replace('orch.tickets.top', 'orch.tickets.spaces');
+function storedSpaces() { try { return localStorage.getItem(spacesStoreKey()) === '1'; } catch (_) { return false; } }
+function storeSpaces(on) { try { localStorage.setItem(spacesStoreKey(), on ? '1' : '0'); } catch (_) { /* fine without storage */ } }
 // ORCH-523: with 10,000 tickets the page can neither hold nor draw every ticket. /api/state carries the open and
 // recently finished ones (ORCH-522); /api/tickets brings older finished tickets a page at a time and searches every
 // ticket on the server. Each group and lane draws its first rows and the next ones when its end scrolls into view.
@@ -213,6 +223,26 @@ function keyMatch(t, needle) {
 // sub-ticket never counts as a top ticket only because its parent is filtered away.
 function topTickets(items) { const parent = familyOf().parent; return items.filter(t => !parent.has(t.id)); }
 const topOnly = items => ticketTop ? topTickets(items) : items;
+// ORCH-4223: the open Space a ticket lives in (state.spaces: id, name, icon), or null. A finished Space hides nothing.
+let spaceRead = null, spaceById = new Map();
+function spaceOf(t) {
+  const list = Array.isArray(state?.spaces) ? state.spaces : [];
+  if (spaceRead !== list) { spaceRead = list; spaceById = new Map(list.filter(s => s && s.id).map(s => [s.id, s])); }
+  return t && typeof t.space === 'string' && t.space ? spaceById.get(t.space) || null : null;
+}
+// A Space ticket the Show menu leaves out: in an open Space and not needing the person (a question always shows).
+const spaceHides = t => !!spaceOf(t) && !inView(t, 'needs-you');
+const spaceOnly = items => ticketSpaces ? items : items.filter(t => !spaceHides(t));
+// The small chip after a Space ticket's title: the Space's icon and name (kit .space-chip). `tight` (a month cell of
+// the Calendar): the icon alone when the Space has one, the name in its tooltip.
+function spaceChip(t, tight = false) {
+  const sp = spaceOf(t);
+  if (!sp) return null;
+  const nm = clean(sp.name), iconOnly = tight && !!sp.icon;
+  return h('span', {className:'space-chip', title:'In the Space ' + nm, 'data-key':'space-chip-' + t.id}, sp.icon ? h('span', {'aria-hidden':'true'}, sp.icon) : null,
+    iconOnly ? null : boardShort(nm, 16), h('span', {className:'sr-only'}, (iconOnly ? ' In the Space ' + nm : ' Space')));
+}
+const spaceWord = t => { const sp = spaceOf(t); return sp ? (sp.icon ? sp.icon + ' ' : '') + boardShort(clean(sp.name), 16) : ''; };
 // What is inside a top ticket, all levels: "12 sub-tickets · 3 need you" ('' with none, and while the filter is off:
 // the list then shows them indented under it).
 function partsWords(t) {
@@ -352,12 +382,14 @@ function keepOpenItem(t) {
   return h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-action':'keep-open', 'data-ticket':t.id, 'data-on':on ? '0' : '1', 'data-key':'keep-open-' + t.id},
     on ? 'Stop keeping open' : 'Keep open');
 }
-function filteredTickets() { return topOnly(shownBeforeTop()); }
+function filteredTickets() { return topOnly(spaceOnly(shownBeforeTop())); }
 // ORCH-3737: the Work list with no filter, counted once for Home's "All N tickets" and this list's header.
 function workCount() { return window.DashHelpers.workCount(tickets(), state?.ticket_counts, t => inView(t, 'needs-you')); }
 const unfiltered = () => !String(ticketSearch).trim() && !ticketMine && !ticketPerson && !ticketGroup && !ticketTop && !savedView() && ticketShelf !== 'ongoing';
 // How many shown tickets Top tickets only takes away (the sub-tickets of what the other filters leave).
-function topHidden() { const all = shownBeforeTop(); return all.length - topTickets(all).length; }
+function topHidden() { const all = spaceOnly(shownBeforeTop()); return all.length - topTickets(all).length; }
+// ORCH-4223: how many shown tickets "Space tickets" takes away while it is unticked (or would, ticked).
+function spacesHidden() { return shownBeforeTop().filter(spaceHides).length; }
 // A native select styled with the kit's input class (the kit has no custom select yet).
 function ticketSelect(label, key, choices, value, onChange) {
   const select = h('select', {className:'input ticket-select', 'aria-label':label, 'data-key':key}, choices.map(([id, text]) => h('option', {value:id, selected:id === value ? '' : null}, text)));
@@ -368,31 +400,44 @@ function ticketSelect(label, key, choices, value, onChange) {
 // Views as chips on the Tickets page: All, Needs you, Working, To do, Done this week. ORCH-236 (owner, 17 Nov): no
 // saved views of one's own.
 function viewChips() {
-  const current = savedView(), filtered = !!(ticketSearch || ticketPerson || ticketGroup), top = topSwitch();
+  const current = savedView(), filtered = !!(ticketSearch || ticketPerson || ticketGroup);
   const chip = (label, active, attrs) => h('a', Object.assign({className:'chip view-chip' + (active ? ' active' : ''), 'aria-current':active ? 'true' : null}, attrs), label);
   return h('div', {className:'view-chips row', role:'group', 'aria-label':'Ticket views', 'data-key':'view-chips'},
-    TICKET_VIEWS.map(([id, text]) => chip(id ? (id === 'stuck' ? stuckLabel() : text) : 'All', id === current && !filtered, {href:ticketAddress({view:id}), 'data-key':'view-chip-' + (id || 'all')})),
-    top ? [h('span', {className:'grow'}), top] : null);
+    TICKET_VIEWS.map(([id, text]) => chip(id ? (id === 'stuck' ? stuckLabel() : text) : 'All', id === current && !filtered, {href:ticketAddress({view:id}), 'data-key':'view-chip-' + (id || 'all')})));
 }
-// O-14, improved 28 Nov: a how-to-show choice, not a filter value, so it is a switch (the master's .switch) with its
-// words, at the end of the view row on the list and the Board alike. It says how many tickets it hides. Only where a
-// ticket has sub-tickets (or while it is on, so it can be turned off).
-function topSwitch() {
+// O-14, improved 28 Nov, then ORCH-4223 (Spaces 2, draft D2 the owner approved 15 Dec): what the list leaves out is ONE
+// button that says how many tickets it hides ("13 hidden", "All tickets" when none) and opens the Show menu: a ticked
+// line is shown. Space tickets (unticked at first) and Sub-tickets (the former Top tickets only, ticked at first), each
+// with its number; the same menu on the List, the Board and the Calendar. A line shows only where it has something to
+// do (a ticket in an open Space, a ticket with sub-tickets), or while it hides, so it can be ticked again.
+function showMenu() {
   const all = tickets(), parents = new Set(all.map(c => c.parent).filter(Boolean));
-  if (!ticketTop && !all.some(t => parents.has(t.id) || (t.key && parents.has(t.key)))) return null;
-  const n = topHidden();
-  const sw = h('button', {type:'button', className:'switch', role:'switch', id:'ticket-top', 'aria-checked':String(ticketTop), 'aria-labelledby':'ticket-top-label',
-    'aria-describedby':'ticket-top-count', 'data-key':'ticket-top', title:ticketTop ? 'Show sub-tickets again' : 'Show only tickets that are part of no other ticket'});
-  sw.addEventListener('click', toggleTop);
-  return h('label', {className:'row top-switch', 'data-key':'ticket-top-field'}, sw,
-    h('span', {id:'ticket-top-label'}, 'Top tickets only'),
-    h('span', {className:'meta muted', id:'ticket-top-count', 'data-key':'ticket-top-count'}, n ? (ticketTop ? n + ' hidden' : 'hides ' + n) : ticketTop ? 'none hidden' : 'hides none'));
+  const subsHere = ticketTop || all.some(t => parents.has(t.id) || (t.key && parents.has(t.key)));
+  const spacesHere = all.some(t => spaceOf(t));
+  if (!subsHere && !spacesHere) return null;
+  const spaceN = spacesHidden(), subN = topHidden();
+  const hidden = (ticketSpaces ? 0 : spaceN) + (ticketTop ? subN : 0);
+  const label = hidden ? hidden + ' hidden' : 'All tickets';
+  const opt = (id, words, on, n) => {
+    const box = h('input', {type:'checkbox', checked:on ? '' : null, 'data-show-opt':id, 'data-key':'show-opt-' + id, 'aria-describedby':id === 'spaces' ? 'show-note' : null});
+    box.addEventListener('change', event => showOption(id, !!(event?.currentTarget || event?.target)?.checked));
+    return h('label', {className:'show-opt', 'data-key':'show-' + id}, box, h('span', {}, words, ' ', h('span', {className:'meta', 'data-key':'show-count-' + id}, '(' + n + ')')));
+  };
+  return h('details', {className:'menu show-menu', 'data-key':'show-menu'},
+    h('summary', {className:'btn outline', 'aria-label':'What the list shows: ' + label, 'data-hiding':hidden ? 'true' : null, 'data-key':'show-menu-btn'}, iconEl('filter'), h('span', {'data-key':'show-menu-label'}, label), h('span', {className:'chev', 'aria-hidden':'true'})),
+    h('div', {className:'menu-pop show-pop', role:'group', 'aria-label':'What the list shows'},
+      h('p', {className:'eyebrow'}, 'Show'),
+      spacesHere ? opt('spaces', 'Space tickets', ticketSpaces, spaceN) : null,
+      subsHere ? opt('subs', 'Sub-tickets', !ticketTop, subN) : null,
+      spacesHere ? h('p', {className:'meta show-note', id:'show-note'}, 'A Space ticket that needs you always shows.') : null));
 }
-function toggleTop(event) {
-  event?.preventDefault?.();
-  ticketTop = !ticketTop; storeTop(ticketTop);
+// A tick in the Show menu: ticked = shown. The menu stays open, so both lines can be changed at once.
+function showOption(id, on) {
+  if (id === 'spaces') { ticketSpaces = on; storeSpaces(on); }
+  else if (id === 'subs') { ticketTop = !on; storeTop(!on); }
+  else return;
   writeTicketAddress(); render();
-  if (typeof document === 'object') document.querySelector('[data-key="ticket-top"]')?.focus();  // the keyboard stays on the switch after the redraw
+  if (typeof document === 'object') document.querySelector('[data-key="show-opt-' + id + '"]')?.focus();  // the keyboard stays on the tick after the redraw
 }
 function stuckLabel() {
   const n = ticketParents(tickets()).filter(isStuck).length;
@@ -418,7 +463,7 @@ function ticketFilters() {
   const person = people.length > 1 || ticketPerson ? ticketSelect('Person', 'ticket-person', [['', 'Everyone'], ...people], picked, value => { ticketPerson = value; writeTicketAddress(); render(); }) : null;
   const all = tickets(), parents = new Set(all.map(c => c.parent).filter(Boolean)), heads = all.filter(t => parents.has(t.id) || (t.key && parents.has(t.key))).sort((a, b) => String(a.title).localeCompare(String(b.title)));
   const group = heads.length || ticketGroup ? ticketSelect('Part of', 'ticket-group', [['', 'Any ticket'], ...heads.map(t => [t.id, boardShort(t.title, 40)])], ticketGroup, value => { ticketGroup = value; writeTicketAddress(); render(); }) : null;
-  return [group, person, h('span', {className:'grow'}), h('label', {className:'search-field'}, input)];
+  return [group, person, h('span', {className:'grow'}), h('label', {className:'search-field'}, input), showMenu()];
 }
 // The Person choices: one [key, name] per person (ownerKey), named as "You: ..." says when it is the person, else the
 // first spelling that starts with a capital letter.
@@ -551,7 +596,7 @@ function treeBranch(rows, index, section) {
   const node = h('tr', {className:'ticket-row' + (row.depth ? ' child' : '') + (picked.has(t.id) ? ' is-picked' : ''), 'data-key':'tree-' + t.id},
     pickCell(t), h('td', {className:'ticket-cell title-cell'}, h('div', {className:'ticket-line'},
       row.children ? h('button', {type:'button', className:'btn ghost icon sm', 'data-action':'tree', 'data-ticket':t.id, 'aria-expanded':open, 'aria-label':(open ? 'Collapse ' : 'Expand ') + clean(t.title)}, iconEl('down')) : null,
-      h('a', {href:ticketOpenHref(t), className:'truncate', title:clean(t.title)}, window.DashHelpers.keyTag(t, h), clean(t.title)), window.DashHelpers.kindTag(t, h), titleTag(t), prepareWord(t), row.parentMissing && !inRelease ? partOfTag(t) : null), sub),
+      h('a', {href:ticketOpenHref(t), className:'truncate', title:clean(t.title)}, window.DashHelpers.keyTag(t, h), clean(t.title)), window.DashHelpers.kindTag(t, h), titleTag(t), spaceChip(t), prepareWord(t), row.parentMissing && !inRelease ? partOfTag(t) : null), sub),
     h('td', {className:'due-cell'}, dueCell(t)),
     h('td', {className:'steps'}, stepsCell(t, row)),
     h('td', {className:'numeric spend-cell'}, spendCell(t)),
@@ -713,7 +758,7 @@ function boardCard(t, lane = '') {
   const card = h('article', {className:'ticket-tile' + (boardScope?.mark === t.id ? ' tile-mark' : ''), 'data-col':lane || null, draggable:snapshot || isOngoingLane(lane) ? null : 'true', 'data-ticket':t.id, 'data-key':'card-' + t.id},
     h('div', {className:'row', 'data-key':'tile-top-' + t.id},
       h('h3', {className:'tile-title grow'}, h('span', {className:'truncate'}, kind ? h('span', {className:'kind-tag', 'data-kind':kind.toLowerCase()}, kind) : null,
-        h('a', {href:ticketOpenHref(t), title:whole}, window.DashHelpers.keyTag(t, h), clean(t.title)), titleTag(t))),
+        h('a', {href:ticketOpenHref(t), title:whole}, window.DashHelpers.keyTag(t, h), clean(t.title)), titleTag(t), spaceChip(t))),
       boardFactsIcon(t), boardStateIcon(t)),
     h('div', {className:'tile-foot'},
       (kind && parts.length) ? boardPartsBar(t, parts, open) : tasks.length ? h('span', {className:'tile-num', title:window.DashHelpers.stepsText(done, tasks.length)}, done + '/' + tasks.length + ' tasks') : null,
@@ -762,6 +807,7 @@ function board() {
   const dropped = filterTickets(ticketParents(array(state?.tickets).filter(t => t.status === 'dropped')), ticketSearch, ticketMine, who, ticketPerson, savedView(), group);
   let visible = shelfTickets(sorted([...filterTickets(ticketParents(pageRows()), ticketSearch, ticketMine, who, ticketPerson, savedView(), group), ...dropped]));
   const ongoing = ticketShelf === 'ongoing', laneOfCard = t => ongoing ? ongoingOf(t) : boardLane(t);
+  if (!boardScope) visible = spaceOnly(visible);  // ORCH-4223: the Show menu's Space tickets, as on the list
   if (ticketTop && !boardScope) visible = topTickets(visible);  // O-14 D: a scoped board shows the parts the person asked for
   if (boardScope) {
     const ids = boardScope.pair ? new Set(boardScope.pair) : boardFamily(ticketOf(boardScope.root));
@@ -1097,7 +1143,9 @@ function toggleGroup(status) {
   if (folds.has(status)) folds.delete(status); else folds.add(status);
   render();
 }
-const searchHead = n => { const q = String(ticketSearch).trim(); if (q && searchServed() && !savedView()) n = Math.max(n, hits.total); return q ? n + (n === 1 ? ' ticket matches “' : ' tickets match “') + q + '”' : 'Ticket · ' + n; };
+// ORCH-4223: the server counts every hit; the rows the Show menu hides (Space tickets, sub-tickets) are taken off, so the
+// head says what the list shows beside the button's "N hidden"
+const searchHead = n => { const q = String(ticketSearch).trim(); if (q && searchServed() && !savedView()) n = Math.max(n, hits.total - (ticketSpaces ? 0 : spacesHidden()) - (ticketTop ? topHidden() : 0)); return q ? n + (n === 1 ? ' ticket matches “' : ' tickets match “') + q + '”' : 'Ticket · ' + n; };
 // The number on a group: for Done the server's count when only part of the finished tickets are here (ORCH-523).
 const groupCount = (status, n) => status === 'done' && !savedView() && !String(ticketSearch).trim() ? Math.max(n, finishedTotal() || 0) : n;
 const searchMore = () => searchServed() && hits.next != null ? () => searchPage(hits.key, hits.next) : null;
@@ -1140,7 +1188,7 @@ function ticketTable(visible) {
     body.push(h('tr', {className:'group-row', 'data-key':'week-total'}, h('th', {colSpan:cols - 4}, h('span', {className:'meta'}, 'This week')),
       h('th', {className:'numeric'}, h('span', {className:'meta'}, window.DashHelpers.spendWords(total) || '–')), h('th', {colSpan:3})));
   }
-  const heads = [[searchHead(unfiltered() ? workCount() : visible.length), ''], ['Due', ''], ['Tasks', ''], ['Time · cost', 'numeric'], ['Last change', ''], ['State', '']];
+  const heads = [[searchHead(unfiltered() ? Math.max(0, workCount() - (ticketSpaces ? 0 : spacesHidden())) : visible.length), ''], ['Due', ''], ['Tasks', ''], ['Time · cost', 'numeric'], ['Last change', ''], ['State', '']];
   return h('div', {className:'table-wrap wide-only', 'data-key':'ticket-table'}, h('table', {className:'ticket-table'},
     h('thead', {}, h('tr', {}, pickAll(visible), heads.map(([label, cls]) => h('th', {scope:'col', className:cls || null}, label)), h('th', {scope:'col'}, h('span', {className:'sr-only'}, 'Actions')))),
     h('tbody', {}, body)));
@@ -1293,7 +1341,7 @@ function phoneList(visible, always = false) {
     const sec = window.UI.shortGroup({key:'short-' + status, title:isRel ? group.title + ' · ' + releaseCount(group) : group.title, icon:isRel ? (group.finished ? 'done' : 'todo') : SHORT_ICON[status], count:total, folded,
       onToggle:() => toggleGroup(status),
       rows:cut.map(row => ({key:typeof row.ticket.key === 'string' ? row.ticket.key : '', title:clean(row.ticket.title), href:ticketOpenHref(row.ticket), child:row.depth > 0,
-        fact:[window.DashHelpers.kindWord(row.ticket), partsWords(row.ticket), shortFact(row.ticket, row), row.parentMissing && !isRel ? partOfWords(row.ticket) : ''].filter(Boolean).join(' · '), side:shortSide(row.ticket), dataKey:'short-' + row.ticket.id})),
+        fact:[window.DashHelpers.kindWord(row.ticket), spaceWord(row.ticket), partsWords(row.ticket), shortFact(row.ticket, row), row.parentMissing && !isRel ? partOfWords(row.ticket) : ''].filter(Boolean).join(' · '), side:shortSide(row.ticket), dataKey:'short-' + row.ticket.id})),
       more:!all && (cut.length < shownRows.length || fetchMore) ? {label:Math.max(shownRows.length - cut.length, total - cut.length) + ' more', onClick:() => { phoneMore.add(status); render(); }} : null});
     // ORCH-2627: a phone title wraps to two lines (widgets.css clamps it there, with …); the full title stays in the tooltip
     sec.querySelectorAll('.short-title').forEach(title => { if (!title.getAttribute('title')) title.setAttribute('title', title.textContent); });
@@ -1323,27 +1371,30 @@ const calIcon = t => window.UI.statusIcon(SHORT_ICON[ticketColumn(t)] || 'todo')
 const calWord = t => statusWord(shown(t));
 const calTone = t => overdue(t) ? 'late' : shown(t).status === 'done' ? 'done' : CAL().dayOf(t.due) === today() ? 'today' : '';
 const calWasDue = t => 'Was due ' + CAL().dayShort(CAL().dayOf(t.due)) + (CAL().time(t.due) ? ', ' + CAL().time(t.due) : '');
-const calLabel = t => [[typeof t.key === 'string' ? t.key : '', clean(t.title)].filter(Boolean).join(' '), calWord(t), name(t.owner), overdue(t) ? calWasDue(t) : dueText(t)].filter(Boolean).join(', ');
+// ORCH-4346: a Waiting ticket without a due date sits on the day it waits until; its time reads "Until 09:00".
+const calWake = t => CAL().dayOf(t.due) ? '' : CAL().wake(t, shown(t).status);
+const calUntil = t => calWake(t) ? 'Until ' + CAL().time(calWake(t)) : '';
+const calLabel = t => [[typeof t.key === 'string' ? t.key : '', clean(t.title)].filter(Boolean).join(' '), calWord(t), name(t.owner), overdue(t) ? calWasDue(t) : calWake(t) ? 'Until ' + CAL().dayShort(CAL().dayOf(calWake(t))) + ', ' + CAL().time(calWake(t)) : dueText(t)].filter(Boolean).join(', ');
 const calKey = t => window.DashHelpers.keyTag(t, h);
 // A ticket as one line on a day: status icon, key and title, then time and person (with the status word on the phone).
 function calChip(t, o = {}) {
-  const meta = o.meta === false ? '' : [o.word ? calWord(t) : '', CAL().time(t.due), name(t.owner)].filter(Boolean).join(' · ');
+  const meta = o.meta === false ? '' : [o.word ? calWord(t) : '', calUntil(t) || CAL().time(t.due), name(t.owner)].filter(Boolean).join(' · ');
   return h('a', {className:'cal-chip', href:href(t.id), 'data-tone':calTone(t) || null, title:clean(t.title), 'aria-label':calLabel(t), 'data-key':'cal-chip-' + (o.at || '') + t.id},
-    calIcon(t), h('span', {className:'cal-chip-t'}, calKey(t), clean(t.title)), meta ? h('span', {className:'cal-chip-m'}, meta) : null);
+    calIcon(t), h('span', {className:'cal-chip-t'}, calKey(t), clean(t.title)), spaceChip(t, true), meta ? h('span', {className:'cal-chip-m'}, meta) : null);
 }
 // A readable card for the week: status word, key and title, person, due time.
 function calCard(t) {
   const tone = calTone(t), time = CAL().time(t.due), who = name(t.owner);
   const pill = h('span', {className:'pill ' + ({active:'working', done:'done', waiting:'needs'}[ticketColumn(t)] || '')}, calIcon(t), calWord(t));
   return h('a', {className:'cal-card', href:href(t.id), 'data-tone':tone || null, 'data-key':'cal-card-' + t.id},
-    h('span', {className:'cal-card-s'}, pill), h('span', {className:'cal-card-t'}, calKey(t), clean(t.title)),
+    h('span', {className:'cal-card-s'}, pill), h('span', {className:'cal-card-t'}, calKey(t), clean(t.title), spaceChip(t)),
     h('span', {className:'cal-card-who'}, who ? [h('span', {className:'avatar sm', 'aria-hidden':'true'}, initials(t.owner)), who] : null),
-    h('span', {className:'cal-card-due'}, tone === 'today' ? chip(time ? 'Due ' + time : 'Today', 'warning') : time && tone !== 'done' ? h('span', {className:'cal-time'}, time) : null));
+    h('span', {className:'cal-card-due'}, tone === 'today' ? chip(time ? 'Due ' + time : 'Today', 'warning') : calUntil(t) ? h('span', {className:'cal-time'}, calUntil(t)) : time && tone !== 'done' ? h('span', {className:'cal-time'}, time) : null));
 }
 // A row of a day's whole list and of the phone groups (the master short row).
-const calRow = (t, fact, side = null) => ({key:typeof t.key === 'string' ? t.key : '', title:clean(t.title), href:href(t.id), fact, side, dataKey:'cal-row-' + t.id});
+const calRow = (t, fact, side = null) => ({key:typeof t.key === 'string' ? t.key : '', title:clean(t.title), href:href(t.id), fact:[spaceWord(t), fact].filter(Boolean).join(' · '), side, dataKey:'cal-row-' + t.id});
 const calLateRow = t => calRow(t, [name(t.owner), calWord(t), calWasDue(t)].filter(Boolean).join(' · '), chip('Late', 'danger'));
-const calDueRow = t => calRow(t, [name(t.owner), calWord(t), CAL().time(t.due) ? 'Due ' + CAL().time(t.due) : ''].filter(Boolean).join(' · '),
+const calDueRow = t => calRow(t, [name(t.owner), calWord(t), calWake(t) ? 'Waits until ' + CAL().time(calWake(t)) : CAL().time(t.due) ? 'Due ' + CAL().time(t.due) : ''].filter(Boolean).join(' · '),
   calTone(t) === 'today' ? chip('Today', 'warning') : null);
 const calMore = (day, n) => h('button', {type:'button', className:'btn ghost xs cal-more', 'data-action':'cal-day', 'data-day':day, 'data-key':'cal-more-' + day}, '+' + n + ' more');
 const calNumText = day => CAL().num(day) === 1 ? '1 ' + CAL().dayShort(day).split(' ')[2] : String(CAL().num(day));
@@ -1395,7 +1446,7 @@ function calPhone(plan) {
     const days = w.days.filter(d => d.items.length);
     if (w.when === 'past' && plan.mode === 'month') {
       const ts = days.flatMap(d => d.items);
-      if (ts.length) out.push(calGroup('w' + w.mon, w.name === w.range ? w.range : w.name + ', ' + w.range, ts.map(t => calRow(t, [name(t.owner), calWord(t), 'Due ' + CAL().dayShort(CAL().dayOf(t.due))].filter(Boolean).join(' · '))), true, 'done'));
+      if (ts.length) out.push(calGroup('w' + w.mon, w.name === w.range ? w.range : w.name + ', ' + w.range, ts.map(t => calRow(t, [name(t.owner), calWord(t), (calWake(t) ? 'Until ' : 'Due ') + CAL().dayShort(CAL().dayOf(calWake(t) || t.due))].filter(Boolean).join(' · '))), true, 'done'));
       continue;
     }
     out.push(h('div', {className:'cal-pwk', 'data-key':'cal-pwk-' + w.mon}, h('h3', {}, w.name), w.name === w.range ? null : h('span', {className:'meta'}, w.range)));
@@ -1455,6 +1506,9 @@ function list() {
   // ORCH-2581: Ongoing with nothing in it says how a ticket gets there
   if (!visible.length && ticketShelf === 'ongoing' && !(ticketSearch || ticketMine || ticketPerson || ticketGroup || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'Nothing ongoing',
     text:'Tickets that never finish land here: the ones that repeat by themselves, and the ones you keep open from a ticket’s ⋯ menu.', action:{label:'Show work', onClick:() => { location.hash = ticketAddress({shelf:''}); }}}));
+  // ORCH-4223: what is left (with or without a search) is only hidden Space tickets: say so, with the one click that shows them
+  if (!visible.length && !ticketSpaces && spacesHidden()) return fragment(top, window.UI.state({kind:'empty', title:ticketSearch || ticketMine || ticketPerson || ticketGroup || savedView() ? 'Only Space tickets match' : 'Every ticket here is in a Space',
+    text:'Space tickets are hidden on this list. Each Space shows its own.', action:{label:'Show Space tickets', onClick:() => { ticketSpaces = true; storeSpaces(true); writeTicketAddress(); render(); }}}));
   if (!visible.length && (ticketSearch || ticketMine || ticketPerson || ticketGroup || ticketTop || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'No tickets match', text:ticketSearch ? 'Try another view or clear the search.' : 'Try another view.', action:{label:'Show all', onClick:clearTicketFilters}}));
   // ORCH-240: the Board on the phone too (lanes side by side, swipe to the next one)
   if (ticketView === 'board' && tickets().length) return fragment(top, h('div', {'data-key':'board-wide'}, board()));

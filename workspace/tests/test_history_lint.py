@@ -28,6 +28,7 @@ ALLOW = {
     ),
     ("workspace/src/orch/phone_view.py", "phone_proof"): "evidence files for the phone, no author",
     ("workspace/src/orch/tickets.py", "trim_runs"): "writer: caps recorded runs",
+    ("workspace/src/orch/spacelead.py", "_own_lines"): "writer: is this report there (report ids only)",
     # add-ons that read tickets from orch's CLI JSON (already shown by cli._out -> history.shown_json)
     ("workspace-addons/automation/src/orch_automation/loop.py", "others"): "CLI JSON (shown); counts lines",
     (
@@ -110,6 +111,14 @@ PERSON_OK = {
         "workspace-addons/dashboard/src/orch_dashboard/tokenlogin.py",
         "is_owner",
     ): "a sign-in session record's person (ORCH-3948, orch.signin), not a ticket",
+    (
+        "workspace/src/orch/feed.py",
+        "_signin_events",
+    ): "a sign-in log entry's person (orch.signin log, ORCH-4231), not a ticket",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/server.py",
+        "_activity_viewer",
+    ): "a sign-in session record's person (ORCH-4231, orch.signin), not a ticket",
     (
         "workspace/src/orch/signin_relay.py",
         "_recheck",

@@ -786,9 +786,11 @@ final class Outbox {
             if self.item(clientId: item.clientId)?.files.contains(where: { $0.blobId == nil }) == true {
                 try await uploadMissing(item.clientId, client)  // the answer changed during the upload: its new files
             }
+            // up to 25 MB per file: hashed off the main thread before the item is read for signing (ORCH-4235)
+            let answerFacts = await Self.hashed(self.item(clientId: item.clientId).map(answerFiles) ?? [:])
             guard let item = self.item(clientId: item.clientId), !item.files.contains(where: { $0.blobId == nil }) else { throw RelayError.network("gone") }
             var req = Self.answerRequest(for: item)
-            req.envelope = try answerSignature(for: req, item: item)   // a locked key throws before anything may be stored
+            req.envelope = try answerSignature(for: req, item: item, facts: answerFacts)   // a locked key throws before anything may be stored
             // From here on the relay may store this body: no Change or Undo, also after a relaunch (on disk before the request leaves).
             mark(item.clientId) { $0.mayBeStored = true }; flushWrites()
             let r: SendReceipt
@@ -802,9 +804,10 @@ final class Outbox {
             return .answered(clientId: item.clientId, questionMessageId: item.questionMessageId ?? r.id, answer: item.answer ?? "")
         }
         try await uploadMissing(item.clientId, client)
+        let facts = await Self.hashed(self.item(clientId: item.clientId).map(sendFiles) ?? [:])   // off the main thread (ORCH-4235)
         guard let fresh = self.item(clientId: item.clientId) else { throw RelayError.network("gone") }
         var req = try Self.request(for: fresh)
-        req.envelope = try signature(for: req, item: fresh)
+        req.envelope = try signature(for: req, item: fresh, facts: facts)
         let r = try await client.send(req)
         mark(item.clientId) { $0.sentMessageId = r.id; $0.retryAfter = nil; $0.throttleCount = nil }
         joinStored(firstClientId: item.clientId, messageId: r.id)   // its extra takes may leave now (ORCH-3546)
@@ -814,28 +817,57 @@ final class Outbox {
     /// The phone signs each send with its own key (ORCH-1204). A retry signs again: the relay answers a known
     /// client id as a duplicate before it looks at the signature, so a retry never makes a second message.
     /// Throws `PhoneKey.Locked` while the key cannot be read (ORCH-3697): the item waits, it never goes unsigned then.
-    private func signature(for r: SendRequest, item: OutboxItem) throws -> SignedEnvelope? {
-        let sp = PerfSignpost.begin("Outbox.signature"); defer { PerfSignpost.end(sp) }
-        guard let key = try PhoneKey.forSigning() else { return nil }
+    /// Reads and hashes the local copies off the main thread (a video can be 25 MB; ORCH-4235).
+    nonisolated static func hashed(_ local: [String: URL]) async -> [String: OutboxFileFacts] {
+        guard !local.isEmpty else { return [:] }
+        return await Task.detached(priority: .userInitiated) {
+            let sp = PerfSignpost.begin("Outbox.hash"); defer { PerfSignpost.end(sp) }
+            var out: [String: OutboxFileFacts] = [:]
+            for (b, url) in local { if let f = MessageSigner.facts(of: url) { out[b] = OutboxFileFacts(size: f.size, sha256: f.sha256) } }
+            return out
+        }.value
+    }
+
+    /// The facts of one blob of the item being signed: from the hashing before, else (a file added meanwhile) read now.
+    nonisolated private static func facts(_ blob: String, _ facts: [String: OutboxFileFacts], _ local: [String: URL]) -> (size: Int64, sha256: String)? {
+        guard let url = local[blob] else { return nil }
+        if let f = facts[blob] { return (f.size, f.sha256) }
+        return MessageSigner.facts(of: url)
+    }
+
+    /// The blobs a send signs, by their local copy.
+    private func sendFiles(_ item: OutboxItem) -> [String: URL] {
         var local: [String: URL] = [:]
         for f in item.files { if let b = f.blobId { local[b] = fileURL(item, f) } }
         if let v = item.voice, let b = v.file.blobId { local[b] = fileURL(item, v.file) }
         for p in item.feedback?.pins ?? [] { if let f = p.voice, let b = f.blobId { local[b] = fileURL(item, f) } }
-        let e = MessageSigner.sign(r, phoneId: phone, key: key) { local[$0].flatMap(MessageSigner.facts(of:)) }
+        return local
+    }
+
+    /// The blobs an answer signs, by their local copy.
+    private func answerFiles(_ item: OutboxItem) -> [String: URL] {
+        var local: [String: URL] = [:]
+        for f in item.files { if let b = f.blobId { local[b] = fileURL(item, f) } }
+        return local
+    }
+
+    private func signature(for r: SendRequest, item: OutboxItem, facts: [String: OutboxFileFacts]) throws -> SignedEnvelope? {
+        let sp = PerfSignpost.begin("Outbox.signature"); defer { PerfSignpost.end(sp) }
+        guard let key = try PhoneKey.forSigning() else { return nil }
+        let local = sendFiles(item)
+        // a blob id names one uploaded file: its hash from before stays right; one added meanwhile is hashed here
+        let e = MessageSigner.sign(r, phoneId: phone, key: key) { b in Self.facts(b, facts, local) }
         if e == nil { Self.log.info("sent unsigned: this message cannot be signed in v1") }
         return e
     }
 
     /// The phone signs an answer to a signed question (ORCH-1204 c9): it names the question's id and the hash of its
     /// signed bytes, so a broken relay cannot move the answer to another question. Unsigned question: unsigned answer.
-    private func answerSignature(for r: AnswerRequest, item: OutboxItem) throws -> SignedEnvelope? {
+    private func answerSignature(for r: AnswerRequest, item: OutboxItem, facts: [String: OutboxFileFacts]) throws -> SignedEnvelope? {
         guard let qe = item.questionEnvelope, let qid = item.questionId, let key = try PhoneKey.forSigning() else { return nil }
-        var local: [String: URL] = [:]
-        for f in item.files { if let b = f.blobId { local[b] = fileURL(item, f) } }
+        let local = answerFiles(item)
         let e = MessageSigner.signAnswer(r, to: item.workspace, ticket: item.questionTicket, questionId: qid,
-                                         questionEnvelope: qe.wire, phoneId: phone, key: key) {
-            local[$0].flatMap(MessageSigner.facts(of:))
-        }
+                                         questionEnvelope: qe.wire, phoneId: phone, key: key) { b in Self.facts(b, facts, local) }
         if e == nil { Self.log.info("answer sent unsigned: it cannot be signed in v1") }
         return e
     }
@@ -860,3 +892,6 @@ final class Outbox {
         return s.isEmpty ? "file" : String(s.prefix(100))
     }
 }
+
+/// Size and SHA-256 of an outbox file's local copy, worked out off the main thread before signing (ORCH-4235).
+struct OutboxFileFacts: Sendable { let size: Int64; let sha256: String }

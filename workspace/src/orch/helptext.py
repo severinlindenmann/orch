@@ -304,7 +304,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "relay webhook": ("orch relay webhook list", f"orch relay webhook new --ticket {K} --once"),
     "relay webhook new": (
         f"orch relay webhook new --ticket {K} --once",
-        "orch relay webhook new --permanent",
+        f"orch relay webhook new --inbox --permanent --ticket {K}",
     ),
     "relay webhook list": ("orch relay webhook list",),
     "relay webhook delete": ("orch relay webhook delete h_ab12",),
@@ -318,6 +318,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "inbox restore": ("orch inbox restore m_ab12",),
     "inbox back": ("orch inbox back m_ab12",),
     "inbox sort": ("orch inbox sort workspace on --sure 80", "orch inbox sort workspace off"),
+    "activity": ("orch activity --since 2h", f"orch activity --ticket {K} --follow"),
     "space": (
         'orch space new "World Trip 2026" --goal "Route, visas and budget"',
         'orch space show "World Trip 2026"',
@@ -343,6 +344,19 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "space notes": ('orch space notes "World Trip 2026" "Budget: 12000 CHF" --add',),
     "space finish": ('orch space finish "World Trip 2026"',),
     "space reopen": ('orch space reopen "World Trip 2026"',),
+    "space lead": (
+        'orch space lead start "World Trip 2026"',
+        'orch space lead stop "World Trip 2026"',
+    ),
+    "space reports": ('orch space reports "World Trip 2026"',),
+    "space keep": ('orch space keep "World Trip 2026" d1 d2', 'orch space keep "World Trip 2026"'),
+    "space drop": ('orch space drop "World Trip 2026" d3', 'orch space drop "World Trip 2026"'),
+    "space send": (
+        f'orch space send "World Trip 2026" {K} --model sonnet',
+        'orch space send "World Trip 2026" d3',
+    ),
+    "space hold": (f'orch space hold "World Trip 2026" {K}', 'orch space hold "World Trip 2026"'),
+    "space release": (f'orch space release "World Trip 2026" {K}', 'orch space release "World Trip 2026"'),
 }
 
 # The next step for commands whose printed `Next:` line reads a ticket or the run's result.

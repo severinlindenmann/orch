@@ -480,3 +480,119 @@ def test_a_token_login_sees_no_bang_commands(live, monkeypatch):
     cookie, page = s["cookie"], s["page"]
     st, _, body = req(port, "GET", "/api/jobs/t_abc123", cookie=cookie, page=page)
     assert st == 200 and json.loads(body) == {"jobs": []}
+
+
+# ---- ORCH-4350: the owner's own relay or password sign-in runs "!" lines and command cards; others still not ----
+
+OWNER_ACTS = {
+    **LOCAL_ACTS,
+    "terminal-typing.set": {"on": True},
+}
+
+
+def _relay_signin(monkeypatch, right):
+    """A relay sign-in record as orch.dashlogin keeps it (door relay, the right the relay gave); the record lookup
+    is stood in for (the test home holds no sign-in keys). Returns (cookie, page key)."""
+    from orch import personid
+
+    rec = {
+        "sid": "s_relay1",
+        "door": "relay",
+        "person": "rp_sev01",
+        "name": "Sev",
+        "right": right,
+        "expires": int(time.time()) + 3600,
+    }
+
+    def from_headers(root, headers, need_page=True):
+        if "orch_relay_test=c1" not in (headers.get("Cookie") or ""):
+            return None
+        return dict(rec) if not need_page or headers.get("X-Orch-Page") == "p1" else None
+
+    monkeypatch.setattr(dashlogin, "from_headers", from_headers)
+    monkeypatch.setattr(dashlogin, "alive", lambda root, sid: dict(rec) if sid == rec["sid"] else None)
+    monkeypatch.setattr(personid, "remember", lambda *a, **k: None)
+    return "orch_relay_test=c1", "p1"
+
+
+def _envs(monkeypatch):
+    """Record each orch call's argv and whether it carried a browser person (people.BROWSER_ENV)."""
+    import subprocess
+
+    seen = []
+
+    def child(argv, *a, **k):
+        seen.append((list(argv), actions.BROWSER_ENV in (k.get("env") or {})))
+        return subprocess.CompletedProcess(argv, 1, "", "")
+
+    monkeypatch.setattr(actions, "_run", child)
+    return seen
+
+
+@pytest.mark.parametrize("op", sorted(OWNER_ACTS))
+def test_the_owners_relay_sign_in_runs_a_bang_command_as_the_owner(live, monkeypatch, op):
+    _root, start, _calls = live
+    seen = _envs(monkeypatch)
+    port = start()
+    cookie, page = _relay_signin(monkeypatch, "owner")
+    st, _, body = req(port, "POST", "/api/act", {"op": op, "args": OWNER_ACTS[op]}, cookie=cookie, page=page)
+    assert b"Only the owner" not in body, (op, st, body)
+    assert seen, (op, st, body)  # the orch command ran
+    argv, browser = seen[-1]
+    assert not browser  # the core's walls take it as the owner
+    assert "human:relay.rp_sev01" in argv  # recorded under the owner's own sign-in
+
+
+@pytest.mark.parametrize("op", sorted(OWNER_ACTS))
+def test_another_persons_relay_sign_in_still_cannot_run_a_bang_command(live, monkeypatch, op):
+    _root, start, _calls = live
+    seen = _envs(monkeypatch)
+    port = start()
+    cookie, page = _relay_signin(monkeypatch, "member")
+    st, _, body = req(port, "POST", "/api/act", {"op": op, "args": OWNER_ACTS[op]}, cookie=cookie, page=page)
+    assert st == 403 and b"Only the owner" in body, (op, st, body)
+    assert not seen
+
+
+def test_the_owner_pass_opens_no_other_owner_only_op(live, monkeypatch):
+    """The owner's relay sign-in is not the owner at this computer for the people list (ORCH-1486)."""
+    _root, start, _calls = live
+    seen = _envs(monkeypatch)
+    port = start()
+    cookie, page = _relay_signin(monkeypatch, "owner")
+    st, _, body = req(
+        port, "POST", "/api/act", {"op": "people.add", "args": {"name": "Eve"}}, cookie=cookie, page=page
+    )
+    assert st == 403 and not seen, (st, body)
+
+
+def test_the_owners_relay_sign_in_sees_its_bang_commands(live, monkeypatch):
+    from orch import localrun
+
+    _root, start, _calls = live
+    monkeypatch.setattr(localrun, "listing", lambda r, t: [{"id": "j_abcdefghij", "command": "id"}])
+    port = start()
+    for right, want in (("owner", 1), ("member", 0)):
+        cookie, page = _relay_signin(monkeypatch, right)
+        st, _, body = req(port, "GET", "/api/jobs/t_abc123", cookie=cookie, page=page)
+        assert st == 200 and len(json.loads(body)["jobs"]) == want, (right, body)
+
+
+def test_session_me_says_the_owner_for_the_owners_relay_sign_in(live, monkeypatch):
+    _root, start, _calls = live
+    port = start()
+    for right, want in (("owner", True), ("member", False)):
+        cookie, page = _relay_signin(monkeypatch, right)
+        st, _, body = req(port, "GET", "/session/me", cookie=cookie, page=page)
+        assert st == 200 and json.loads(body)["owner"] is want, (right, body)
+
+
+def test_run_op_lets_the_owner_sign_in_through_only_with_the_owner_mark(tmp_path):
+    """The second wall: a browser person without the server's owner mark is still refused."""
+    tok = actions.REQUEST_PERSON.set("relay.rp_sev01")
+    try:
+        for op, args in OWNER_ACTS.items():
+            with pytest.raises(actions.NeedsPerson, match="Only the owner"):
+                actions.run_op(tmp_path, pagesession.SELF, op, args, session=True)
+    finally:
+        actions.REQUEST_PERSON.reset(tok)

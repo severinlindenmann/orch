@@ -22,7 +22,7 @@ No workspaces: "No chats yet" / "Pair a workspace to bring your work here." / "P
 
 **Topic chat**: title KEY + title, pill ("Needs you" / "Working" / "Done" / "Stopped" / "Did not work"), agent name · workspace. Collapsible "Tasks done/total" card (collapsed = next open task; open = checklist). Agent messages from "Claude · agent" with labels RESULT / DID NOT WORK / STOPPED, attachments, questions. Empty "Nothing here yet" / "Updates and results show up in this topic." Composer "Message <agent>…", note "Goes in after this step" (running) or "Saved for the next run".
 
-**Question bubble**: "Needs you" (allow: lock + "Permission"; after: "Answered"), text, KEY + title, option buttons, "Suggested" tag on recommended. Allow buttons "Allow once" / "Always" / "Ignore". After tap: "Sending <x> in a moment…" + "Undo" (5 s) → "Sending <x>…" → "✓ <x> · answered from this phone". 409: "Already answered: <x>".
+**Question bubble**: "Needs you" (allow: lock + "Permission"; after: "Answered"), text, KEY + title, option buttons, "Suggested" tag on recommended. Allow buttons "Allow once" / "Always" / "Ignore". After tap: "Sending <x> in a moment…" + "Undo" (2 s) → "Sending <x>…" → "✓ <x> · answered from this phone". 409: "Already answered: <x>".
 
 **Attachments**: image (thumbnail, title), link (icon, title, host, opens browser), file (icon, name, size, not tappable).
 

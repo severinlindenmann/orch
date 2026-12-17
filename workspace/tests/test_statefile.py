@@ -189,3 +189,32 @@ def test_lock_lets_one_writer_at_a_time(tmp_path):
     for t in threads:
         t.join()
     assert statefile.read_json(p) == {"n": 80}
+
+
+def test_read_json_waits_out_a_file_being_renamed_into_place(tmp_path, monkeypatch):
+    # ORCH-4343: on Windows, open refuses for a moment while a writer renames a new file over the target;
+    # a reader then said "damaged". It waits like the writer does, and still gives up after the wait.
+    p = tmp_path / "s.json"
+    p.write_text('{"a": 1}', encoding="utf-8")
+    real_open, refusals = os.open, []
+
+    def busy_open(path, *a, **k):
+        if str(path) == str(p) and len(refusals) < 3:
+            refusals.append(1)
+            raise PermissionError(13, "Access is denied")
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr(procs, "_FILE_BUSY", True)
+    monkeypatch.setattr(os, "open", busy_open)
+    notes: list[str] = []
+    assert statefile.read_json(p, None, notes=notes) == {"a": 1}
+    assert len(refusals) == 3 and notes == []
+
+    monkeypatch.setattr(procs, "FILE_BUSY_SECONDS", 0.05)
+
+    def always_busy(*a, **k):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(os, "open", always_busy)
+    assert statefile.read_json(p, None, notes=notes) is None
+    assert notes and "Access is denied" in notes[0]

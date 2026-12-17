@@ -262,3 +262,17 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   the card: the command with Copy, "Runs in", the helper's Changes and Undo lines, the terminal box ("Terminal on this
   page", "Waiting for your Enter"), Run in terminal and the decline button (orch's own word: Not now). After exit 0 the
   card says "I ran it · You ran it at 09:41 · what it printed is saved as evidence on DT-72 (never the password)".
+- 16 Dec (ORCH-4241, owner picked draft 3 of ORCH-4233): a choice with words is rows; a tap on a row picks it (the round
+  button on its right); a file opens with its own Open row and never picks; the question's own file (`orch ask --choose
+  ... --file plan.md`) sits once above the options; columns only when every option is a picture. The big view of a
+  choice shows one thing full height with tabs (the plan, A, ...), and in its foot the pick A/B/C, "Pick A" and "Use A";
+  keys ← → move, A B C pick, Esc closes. Comment on a spot: no "Mark a spot" button; on a picture a tap drops a numbered
+  dot and opens the comment field; never on words; zoom stays. Check: one row per Done-when part (You asked for / You
+  got, proof chips); a part with no proof makes Keep working the filled button; no generic "ready for your check" line.
+  Merge: the checks chip with its time, the exact version, the change as one Open row, Comment. Plan: the question, up to
+  4 points, one "Good to know" line, the whole plan as one Open row. One word Open for every file. Suggested says why.
+  Demo cards: c41 (choice with the plan), s1 and d7 (checks), m1 (merge), g3 (plan).
+- 17 Dec (ORCH-4328, plan A of ORCH-3588): a finished-work card of visual work shows its before picture first and the
+  after picture of the same width right beside it in its files row, captioned "Before: ..." and "After: ...". Work moved on with
+  no picture of the result has a red strip "No picture of the result" with the fixed reason (built in CI only / not
+  visible yet), a red chip in the card, and suggests Keep working (kit `.swipe-left.bad`). Cards s2b and s2c.

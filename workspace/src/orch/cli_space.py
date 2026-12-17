@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from orch import history, nextstep, spaces, tickets
+from orch import history, nextstep, spacelead, spaces, tickets
 from orch.errors import Refused
 
 _STAGE_HELP = "now, next, later or idea"
@@ -51,6 +51,31 @@ def add_parsers(sub, common) -> None:
         "--file", action="append", default=[], metavar="PATH", help="a file for it (again for more)"
     )
     q.add_argument("--item", metavar="TODO", help="change this to-do (d1, d2, ...) instead of adding one")
+    q.add_argument("--note", help='a note for whoever does it ("" takes it away)')
+    q.add_argument(
+        "--remove-file",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="take this file off the to-do (with --item)",
+    )
+    q.add_argument(
+        "--propose", action="store_true", help="propose it for the plan; the person keeps or drops it"
+    )
+    for name, what in (("keep", "keep proposed to-dos in the plan"), ("drop", "drop proposed to-dos")):
+        q = ps.add_parser(name, parents=[common], help=what)
+        q.add_argument("space", help="its name or id")
+        q.add_argument(
+            "items", nargs="*", metavar="todo", help="the to-dos (d1, d2, ...); none: all proposed"
+        )
+    q = ps.add_parser("lead", parents=[common], help="start or stop the space's lead helper, or see it")
+    q.add_argument("lead_cmd", choices=("start", "stop", "show"), metavar="start|stop|show")
+    q.add_argument("space", help="its name or id")
+    q.add_argument("--model", choices=("haiku", "sonnet", "opus", "fable"), help="the model it starts on")
+    q.add_argument("--agent", help="the helper tool it starts on")
+    q = ps.add_parser("reports", parents=[common], help="the reports helpers sent to the space's lead")
+    q.add_argument("space", help="its name or id")
+    q.add_argument("--limit", type=int, default=50, help="the newest this many (default 50)")
     q = ps.add_parser("done", parents=[common], help="tick a to-do off")
     q.add_argument("space", help="its name or id")
     q.add_argument("item", help="the to-do (d1, d2, ...)")
@@ -63,6 +88,26 @@ def add_parsers(sub, common) -> None:
     q.add_argument("space", help="its name or id")
     q = ps.add_parser("reopen", parents=[common], help="open a finished space again")
     q.add_argument("space", help="its name or id")
+    q = ps.add_parser("send", parents=[common], help="send a helper off on a ticket or to-do of a space")
+    q.add_argument("space", help="its name or id")
+    q.add_argument("item", help="a ticket, or a to-do (d1, d2, ...): it becomes a ticket first")
+    q.add_argument("--model", help="the model for this helper (haiku, sonnet, opus or fable)")
+    q.add_argument("--agent", help="the helper tool for this start, if not the workspace's")
+    q = ps.add_parser(
+        "hold",
+        parents=[common],
+        help="the lead helper takes tickets of its space and keeps the ones it holds",
+    )
+    q.add_argument("space", help="its name or id")
+    q.add_argument(
+        "tickets", nargs="*", metavar="ticket", help="tickets to take (none: only keep the held ones)"
+    )
+    q.add_argument("--agent", help="the lead's helper tool, if not the workspace's")
+    q = ps.add_parser("release", parents=[common], help="the lead helper lets tickets of its space go")
+    q.add_argument("space", help="its name or id")
+    q.add_argument(
+        "tickets", nargs="*", metavar="ticket", help="tickets to let go (none: every ticket it holds)"
+    )
 
 
 def _out(args, data, text: str) -> None:
@@ -98,7 +143,8 @@ def _list_text(rows: list[dict]) -> str:
 def _row_text(r: dict, indent: str = "  ") -> list[str]:
     if r["kind"] == "todo":
         files = f"  ({len(r['files'])} file{'s' if len(r['files']) != 1 else ''})" if r["files"] else ""
-        return [f"{indent}{'[x]' if r['done'] else '[ ]'} {r['id']}  {r['text']}{files}"]
+        mark = "  (proposed: orch space keep or drop)" if r.get("proposed") else ""
+        return [f"{indent}{'[x]' if r['done'] else '[ ]'} {r['id']}  {r['text']}{files}{mark}"]
     st = r["steps"]
     bits = [tickets.STATUS_WORDS.get(r["status"], r["status"])]
     if st["total"]:
@@ -122,6 +168,8 @@ def _show_text(v: dict) -> str:
     if v.get("notes"):
         first = v["notes"].strip().splitlines()[0]
         out.append(f"Notes: {first[:120]}{' ...' if len(v['notes'].strip()) > len(first[:120]) else ''}")
+    if (v.get("lead") or {}).get("id"):
+        out.append(_lead_line(v["name"], v["lead"]))
     rows = v["rows"]
     if not rows:
         out.append("Nothing in it yet.")
@@ -191,14 +239,36 @@ def dispatch(args, root: Path) -> bool:
         return True
     if cmd == "todo":
         sp, d = spaces.todo(
-            root, args.space, by, text=args.text, stage=args.stage, files=args.file, item=args.item
+            root,
+            args.space,
+            by,
+            text=args.text,
+            stage=args.stage,
+            files=args.file,
+            item=args.item,
+            note=args.note,
+            drop=args.remove_file,
+            proposed=args.propose,
         )
-        verb = "Changed" if args.item else "Added"
+        verb = "Changed" if args.item else "Proposed" if args.propose else "Added"
         _out(
             args,
             {"ok": True, "space": sp, "todo": d},
             f"{verb} the to-do {d['id']} in {sp['name']} ({spaces.STAGE_WORDS[d['stage']]})",
         )
+        return True
+    if cmd in ("keep", "drop"):
+        fn = spaces.keep if cmd == "keep" else spaces.drop
+        sp, ids = fn(root, args.space, args.items or None, by)
+        verb = "Kept" if cmd == "keep" else "Dropped"
+        _out(args, {"ok": True, "space": sp, cmd: ids}, f"{verb} {', '.join(ids)} in {sp['name']}")
+        return True
+    if cmd == "lead":
+        _lead(args, root, by)
+        return True
+    if cmd == "reports":
+        res = spacelead.reports(root, args.space, args.limit)
+        _out(args, res, _reports_text(res))
         return True
     if cmd == "done":
         sp, d = spaces.done(root, args.space, args.item, by, undo=args.undo)
@@ -224,4 +294,108 @@ def dispatch(args, root: Path) -> bool:
         sp = spaces.reopen(root, args.space, by)
         _out(args, {"ok": True, "space": sp}, f"Opened {sp['name']} again")
         return True
+    if cmd in ("send", "hold", "release"):
+        return _work(args, root, cmd, by)
     raise Refused(f"Unknown: orch space {cmd}")
+
+
+def _lead_line(name: str, lead: dict) -> str:
+    if lead["running"]:
+        line = f"The lead of {name} runs."
+    elif lead["id"]:
+        line = f"The lead of {name} is stopped. Its chat is kept."
+    else:
+        line = f"{name} has no lead yet."
+    if lead["waiting"]:
+        n = lead["waiting"]
+        line += f" {n} report{'s' if n != 1 else ''} wait{'s' if n == 1 else ''} for its next start."
+    return line
+
+
+def _lead(args, root: Path, by: str) -> None:
+    sub = args.lead_cmd
+    if sub == "start":
+        res = spacelead.start(root, args.space, by, model=args.model, agent=args.agent)
+        sp = spaces.resolve(root, args.space)
+        line = (
+            f"Started the lead of {sp['name']}. Talk to it: orch focus open {res['lead']['id']}"
+            if res["started"]
+            else f"The lead of {sp['name']} runs already."
+        )
+        _out(args, res, "\n".join([line, *res["notes"]]))
+        return
+    if (args.model or args.agent) and sub != "start":
+        raise Refused("--model and --agent go with orch space lead start.")
+    if sub == "stop":
+        res = spacelead.stop(root, args.space, by)
+        sp = spaces.resolve(root, args.space)
+        line = (
+            f"Stopped the lead of {sp['name']}. Its chat is kept; reports wait for its next start."
+            if res["stopped"]
+            else f"The lead of {sp['name']} was not running."
+        )
+        _out(args, res, line)
+        return
+    sp = spaces.resolve(root, args.space)
+    lead = spacelead.state(root, sp)
+    _out(args, {"space": sp["id"], "lead": lead}, _lead_line(sp["name"], lead))
+
+
+def _reports_text(res: dict) -> str:
+    if not res["cards"]:
+        return "No reports yet. Helpers sent off on the space's tickets report here when they ask or finish."
+    out = []
+    for c in res["cards"]:
+        q = c.get("question")
+        tail = ""
+        if q and not q["answered"]:
+            t = c["ticket"] or {}
+            tail = f'  (answer: orch answer {t.get("key") or t.get("id")} {q["id"]} "<answer>")'
+        elif q:
+            tail = f"  (answered: {q['answer']})"
+        out.append(f"{(c.get('at') or '')[:16]}  {c['text']}{tail}")
+    return "\n".join(out)
+
+
+def _work(args, root: Path, cmd: str, by: str) -> bool:
+    from orch import spaces_work
+
+    if cmd == "send":
+        r = spaces_work.send(root, args.space, args.item, by, model=args.model, agent=args.agent)
+        made = f"Made the to-do {args.item} into {r['key']}. " if r["made"] else ""
+        _out(args, {"ok": True, **r}, f"{made}Sent a helper off on {r['key']}. Its work shows on the ticket.")
+        return True
+    if cmd == "hold":
+        import os
+
+        from orch import adapters, runs
+
+        agent = args.agent or adapters.detect_env(os.environ)
+        if not agent:
+            try:
+                agent = adapters.chosen(root)
+            except Refused:
+                agent = "generic"
+        r = spaces_work.hold(root, args.space, args.tickets, by, agent, claimant=runs.claimant())
+        lines = []
+        if r["held"]:
+            lines.append("Holds now: " + ", ".join(r["held"]))
+        if r["renewed"]:
+            lines.append("Still holds: " + ", ".join(r["renewed"]))
+        if r["lost"]:
+            lines.append("No longer holds (let go meanwhile): " + ", ".join(r["lost"]))
+        for x in r["refused"]:
+            lines.append(f"Not taken: {x['why']}")
+        if not lines:
+            lines.append("The lead holds no ticket of this space.")
+        if r["refused"] and not r["held"] and args.tickets:
+            raise Refused("\n".join(lines))  # nothing asked for was taken: exit 2, the reasons said
+        _out(args, {"ok": not r["refused"], **r}, "\n".join(lines))
+        return True
+    gone = spaces_work.release(root, args.space, args.tickets, by)
+    _out(
+        args,
+        {"ok": True, "released": gone},
+        ("Let go: " + ", ".join(gone)) if gone else "The lead held none of them.",
+    )
+    return True

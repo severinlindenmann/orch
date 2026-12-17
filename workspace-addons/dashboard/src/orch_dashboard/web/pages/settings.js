@@ -1214,7 +1214,24 @@ function aboutPanel() {
     snapshot || !meetingsOn() ? null : companionCard(),
     // About sits with the version (ORCH-89: it was under General)
     snapshot ? null : h('div', {className:'stack', 'data-key':'settings-about-orch'}, h('h2', {className:'set-sub'}, 'About'), h('div', {className:'card'},
-      h('div', {className:'card-row name-row'}, h('span', {className:'set-label'}, 'Style guide'), h('div', {className:'grow set-ctl'}, h('a', {className:'btn outline sm', href:'/styleguide', target:'_blank', rel:'noopener', 'data-key':'settings-style-guide'}, 'Open the style guide'))))));
+      h('div', {className:'card-row name-row'}, h('span', {className:'set-label'}, 'Style guide'), h('div', {className:'grow set-ctl'}, h('a', {className:'btn outline sm', href:'/styleguide', target:'_blank', rel:'noopener', 'data-key':'settings-style-guide'}, 'Open the style guide'))))),
+    debugCard());
+}
+// ---- Debug (ORCH-3592, owner picked draft A on ORCH-3572): the connection speed chip in the top bar. Kept for this
+// browser only (speed.js keeps it in localStorage), so a phone or a teammate does not see it. Off measures nothing.
+function debugCard() {
+  const speed = window.OrchSpeed;
+  if (!speed || snapshot) return null;
+  const on = speed.on();
+  // h(), not app.js's button(): the page tests load this file without app.js
+  const sw = h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':on, 'aria-label':'Show connection speed in the top bar', 'data-key':'settings-switch-speed'});
+  sw.onclick = () => { speed.set(!speed.on()); render(); };
+  return h('div', {className:'stack', 'data-key':'settings-debug'}, h('h2', {className:'set-sub'}, 'Debug'),
+    h('div', {className:'card'}, h('div', {className:'card-row'},
+      h('div', {className:'grow'}, settingsText('h3', {}, 'Show connection speed in the top bar'),
+        settingsText('p', {}, 'Shows the delay to this workspace and how much data goes back and forth. Helps when pages feel slow.'),
+        settingsText('p', {className:'meta'}, 'Only in this browser. Off: nothing is measured.')),
+      h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'), sw)));
 }
 // ---- Tools (ORCH-589): the helper tools and the other tools this workspace uses, newest version, what's new and
 // one Update button each. Data: GET /api/tool-updates (orch keeps the answers 6 hours; Check now asks again).

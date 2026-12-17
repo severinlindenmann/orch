@@ -89,6 +89,7 @@ pub fn router(app: AppState) -> Router {
             crate::phone::router()
                 .merge(crate::feed::device_router())
                 .merge(crate::webapp::router())
+                .merge(crate::places::app_router())
                 .route_layer(axum::middleware::from_fn_with_state(
                     app.clone(),
                     crate::phone::same_origin_only,
@@ -206,8 +207,27 @@ async fn patch_me(
         // Icon and colour: applied at once, not pending (contracts/look.md).
         let p = crate::look::parse_me(&v)?;
         let tx = c.transaction()?;
+        let before = crate::look::current(&tx, &me);
         crate::look::apply(&tx, "workspaces", &me, &p, "workspace")?;
+        // ORCH-4229: the others show this look on their Relay page (workspaces.json): a real change tells them to
+        // refresh, as an admin change does, at most once a minute. The same look sent again (every connect) tells nobody.
+        let peers: Vec<String> = if crate::look::current(&tx, &me) != before
+            && crate::look::hint_due(&tx, &me, crate::util::now())?
+        {
+            store::related(&tx, &me)
+                .into_iter()
+                .filter(|w| *w != me)
+                .collect()
+        } else {
+            vec![]
+        };
+        if !peers.is_empty() {
+            store::bump_and_hint(&tx, &app.key, &peers)?;
+        }
         tx.commit()?;
+        if !peers.is_empty() {
+            app.notify.notify_waiters();
+        }
         return Ok((StatusCode::OK, Json(whoami_body(&c, &me)?)));
     }
     let desc = match v.get("description") {
@@ -432,6 +452,8 @@ pub fn app_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         }
     };
     Router::new()
+        // ORCH-4249: the relay's sign-in page for people = the web app, whose home is "Your workspaces"
+        .route("/login", get(crate::places::login))
         .route(
             "/app",
             get(|| async { app_file("text/html; charset=utf-8", include_str!("../web/app.html")) }),

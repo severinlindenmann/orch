@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from orch import ghmerge, mergequeue, procs, runs, runwatch
+from orch import addons, ghmerge, mergequeue, procs, runs, runwatch
 
 IDLE_MINUTES = 10
 PERMISSION_MINUTES = 2  # a permission prompt this long with nobody answering it: stuck
@@ -252,6 +252,8 @@ def _idle_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
             continue
         if any(q.get("answer") is None for q in t.get("questions") or []):
             continue  # it asked a person: that question is the row
+        if addons.scheduled_by_addon(t):
+            continue  # ORCH-4349: a role between its runs waits for its next start, it is not stuck
         helper, rec = _helper(root, t)
         since = runwatch.idle_since(rec) if helper == "idle" else None
         secs = runwatch._age(since, now)

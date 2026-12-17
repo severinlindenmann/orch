@@ -1,0 +1,22 @@
+"""ORCH-4223 (Spaces 2): the page state names the open spaces (id, name, icon), so the Tickets page can hide their
+tickets behind its Show menu and put a small Space chip after each such title. A finished space is left out: its
+open tickets show as every other ticket."""
+
+from __future__ import annotations
+
+from orch import spaces
+
+from orch_dashboard import data
+
+
+def test_open_spaces_with_name_and_icon_finished_left_out(tmp_path):
+    (tmp_path / ".orch").mkdir()
+    trip = spaces.create(tmp_path, "World Trip 2026", "human:Severin", icon="🌏")
+    fern = spaces.create(tmp_path, "Fernscout Mini", "human:Severin")
+    spaces.finish(tmp_path, fern["id"], "human:Severin")
+    assert data.load_spaces(tmp_path) == [{"id": trip["id"], "name": "World Trip 2026", "icon": "🌏"}]
+
+
+def test_no_spaces_folder_is_an_empty_list(tmp_path):
+    (tmp_path / ".orch").mkdir()
+    assert data.load_spaces(tmp_path) == []

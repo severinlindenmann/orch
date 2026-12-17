@@ -93,6 +93,9 @@ def test_anything_open_keeps_it_for_the_person(proj, run, new_ticket, why):
         tickets.ask(proj, tid, "Start the run?", ["Start", "Not now"], None, "agent:x", kind="factory:start")
     if why == "reviewer off":
         assert run("config", "set", "workflow.reviewer", "off")[0] == 0
+    if why == "draft":  # ORCH-4328: a draft moves to Review only with a picture of the result
+        (proj / "after-1280.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 32)
+        assert run("check", "done", tid, "c1", "--file", "after-1280.png", "--by", "human:tester")[0] == 0
     t, _ = _to_review(proj, run, tid)
     assert t["status"] == "review"
     assert reviewer.close_now(proj, tid) is None

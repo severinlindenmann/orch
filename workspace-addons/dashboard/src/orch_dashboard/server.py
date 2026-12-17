@@ -132,6 +132,15 @@ def state_timing(t0: float, wait: float, diff: float, enc: float, end: float, ra
     return ", ".join(parts)
 
 
+PING_PATH = "/api/ping"
+
+
+def ping_timing(t_in: float, t_out: float) -> str:
+    """Server-Timing for the speed chip's ping (ORCH-3592): how long the request was in the dashboard, from its first
+    line read to the answer. The page takes it off the whole delay to tell "on the way" from "workspace"."""
+    return f"app;dur={max(0.0, (t_out - t_in) * 1000):.1f}"
+
+
 KIT_NAME = re.compile(r"(?:samples/)?[A-Za-z0-9][A-Za-z0-9._-]*")  # one file name, or one under samples/
 KIT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -712,6 +721,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return
         if self.path.startswith("/api/browse/input"):  # a person's mouse and keys (ORCH-1495): many a second
             return
+        if self.path.split("?", 1)[0] == PING_PATH:  # the speed chip (ORCH-3592): every 5 s while on
+            return
         path = (
             "/go/<hidden>" if self.path.startswith("/go/") else _hide_keys(self.path.split("?", 1)[0][:200])
         )
@@ -992,6 +1003,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         actions.REQUEST_PERSON.set(person)
         return True
 
+    def _owner_session(self) -> bool:
+        """The sign-in link's session, or the workspace owner's own password or remote sign-in (ORCH-4350,
+        tokenlogin.is_owner: from the session record, never the request). Never an add-on page's pass."""
+        if getattr(self, "_frame", None) is not None:
+            return False
+        if self._launch_session():
+            return True
+        return tokenlogin.is_owner(self, tokenlogin.current(self, need_page=True))
+
     def _launch_session(self) -> bool:
         """The sign-in link's session (not a password or remote sign-in)."""
         if getattr(self, "session", None) is None:
@@ -1033,6 +1053,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         self._frame_owner = self._frame_person = self._frame_tok = None
         self.__dict__.pop("_tok_cache", None)
         actions.REQUEST_PERSON.set(None)
+        actions.REQUEST_OWNER.set(False)
         header = self.headers.get(framepass.FRAME_HEADER)
         file = None
         if header is None and query and framepass.FRAME_PARAM in parse_qs(query, keep_blank_values=True):
@@ -1357,6 +1378,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         return origin.lower() in (f"http://{host}", f"https://{host}")
 
     def do_GET(self):
+        self._t_in = time.perf_counter()  # the speed chip's ping says how long this request was in here
         self._trace()
         path, _, query = self.path.partition("?")
         self._frame_begin(path, query)
@@ -1432,6 +1454,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 return self._send(404, b"not found", "text/plain")
             m = hmac.new(self.nonce.encode(), c.encode(), hashlib.sha256).hexdigest()
             return self._send(200, json.dumps({"pid": os.getpid(), "mac": m}).encode(), "application/json")
+        if path == PING_PATH:  # the speed chip (ORCH-3592): a tiny answer, its time in here as Server-Timing
+            return self._send(
+                200,
+                b'{"ok":true}',
+                "application/json",
+                {"Server-Timing": ping_timing(self._t_in, time.perf_counter())},
+            )
         if (
             path == "/api/update-info"
         ):  # versions + what changed: same-origin only (checked above), no secrets
@@ -1586,6 +1615,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(200, json.dumps(body).encode(), "application/json", hdr)
         if path == "/api/events":
             return self._events()
+        if path == "/api/activity":  # the workspace's activity since a time, and live (ORCH-4231)
+            return self._activity(query)
         if path == "/api/ref-file":
             q = parse_qs(query)
             if "evidence" in q:  # the current file behind a task's evidence copy (ORCH-1874)
@@ -1745,6 +1776,24 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/inbox/file/(m_[a-z0-9]{16})/([^/]{1,200})", path)
         if m:  # one item's file: pictures inline, everything else only as a download (safe previews)
             return self._inbox_file(m.group(1), unquote(m.group(2)))
+        if path == "/api/spaces":  # ORCH-4224: the Spaces page (every space, its counts and ticket ids)
+            from .data import load_spaces_page
+
+            d = load_spaces_page(self.root)
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
+        m = re.fullmatch(r"/api/space/(s_[a-z0-9]{6,16})", path)
+        if m:  # ORCH-4224: one Space page (rows by stage, its tickets, every file)
+            from .data import load_space
+
+            d = load_space(self.root, m.group(1))
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
+        m = re.fullmatch(r"/api/space/(s_[a-z0-9]{6,16})/file/([^/]{1,200})", path)
+        if m:  # a to-do's file: pictures inline, everything else only as a download (like the Inbox)
+            return self._space_file(m.group(1), unquote(m.group(2)), "dl=1" in query.split("&"))
         if path == "/api/chat/days":  # History: the days that have texts, newest first
             d = load_chat_days(self.root, self.orch_bin)
             return self._send(200, json.dumps(d if d is not None else []).encode(), "application/json")
@@ -1778,8 +1827,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             from orch import localrun
 
             rows = []
-            # the owner's command lines and output: the sign-in link's session only, as running them (ORCH-3279)
-            if getattr(self, "_frame", None) is None and self._launch_session():
+            # the owner's command lines and output: the owner's own sign-in only, as running them (ORCH-3279, 4350)
+            if self._owner_session():
                 try:
                     rows = localrun.listing(self.root, m.group(1))
                 except Exception:  # noqa: BLE001  an unreadable folder shows no commands
@@ -1787,11 +1836,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(
                 200, json.dumps({"jobs": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
             )
+        if path == "/api/places":  # ORCH-4249: the person's other workspaces, for the switcher
+            return relaylogin.places_get(self)
         if path == "/api/allowed":  # ORCH-3274: the commands helpers may run without asking here, read only
             from orch import runonce
 
             rows = []
-            if getattr(self, "_frame", None) is None and self._launch_session():  # as running them
+            if self._owner_session():  # as running them (ORCH-4350: the owner's own sign-in too)
                 try:
                     rows = runonce.listing(self.root)
                 except Exception:  # noqa: BLE001  an unreadable list shows none
@@ -1940,7 +1991,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|spaces|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -1957,6 +2008,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "blocks.js",
             "helpers.js",
             "session.js",
+            "speed.js",
             "update.js",
             "style.css",
             "logo.svg",
@@ -2010,6 +2062,75 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             pass
         finally:
             revisions.leave()
+
+    def _activity_viewer(self) -> tuple[bool, str | None]:
+        """(the owner reads, the sign-in person id or None) for /api/activity: the sign-in link's session and its
+        frames are the owner; any other sign-in is the owner only when the sign-in record says so
+        (tokenlogin.is_owner, never from the request)."""
+        frame = getattr(self, "_frame", None)
+        tok = (
+            getattr(self, "_frame_tok", None)
+            if frame is not None
+            else tokenlogin.current(self, need_page=True)
+        )
+        if frame is not None and not getattr(self, "_frame_owner", None):
+            return True, None  # a frame pass of the sign-in link's own session (as _vouch_person)
+        if frame is None and self._launch_session():
+            return True, None
+        person = tok.get("person") if isinstance(tok, dict) and tok.get("door") == "password" else None
+        return tokenlogin.is_owner(self, tok), person if isinstance(person, str) else None
+
+    def _activity(self, query: str):
+        """GET /api/activity?since=&ticket=[&follow=1]: orch.feed/1 as JSON, or with follow=1 as server-sent
+        events (activity.stream). A page that comes back sends Last-Event-ID (the last line's time)."""
+        from . import activity
+
+        try:
+            since, ticket, follow = activity.params(parse_qs(query))
+            if follow and self.headers.get("Last-Event-ID"):
+                since, _, _ = activity.params({"since": [self.headers.get("Last-Event-ID")]})
+        except activity.Bad as e:
+            return self._send(400, str(e).encode(), "text/plain; charset=utf-8")
+        owner, person = self._activity_viewer()
+
+        def view(answer: dict) -> dict:
+            return activity.for_viewer(answer, owner, person)
+
+        if not follow:
+            answer = activity.read(self.orch_bin, self.root, since, ticket)
+            if answer is None:
+                return self._send(503, b"The activity cannot be read just now.", "text/plain; charset=utf-8")
+            body = json.dumps(view(answer), ensure_ascii=False).encode()
+            return self._send(200, body, "application/json", {"Cache-Control": "no-store"})
+        if not activity.join():
+            return self._send(503, b"Too many open pages.", "text/plain")
+
+        def write(b: bytes) -> None:
+            self.wfile.write(b)
+            self.wfile.flush()
+
+        def gone() -> bool:  # the page closed, or its sign-in ended
+            return _client_gone(getattr(self, "connection", None)) or not (self._frame or self._signed_in())
+
+        sock = getattr(self, "connection", None)
+        if (
+            sock is not None
+        ):  # a page that stops reading: a write gives up, the stream ends, its place is free
+            sock.settimeout(30)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            if getattr(self, "_frame_cors", False):
+                self.send_header("Access-Control-Allow-Origin", "null")
+                self.send_header("Vary", "Origin")
+            self.end_headers()
+            activity.stream(self.orch_bin, self.root, since, ticket, view, write, gone)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            activity.leave()
 
     def _refuse(self):
         self._send(405, b"read only", "text/plain")
@@ -2536,6 +2657,44 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         }
         return self._send(200, raw, mime if inline else "application/octet-stream", hdr)
 
+    def _space_file(self, sid: str, name: str, download: bool = False):
+        """ORCH-4224: a to-do's file in its space's folder, byte for byte. Only a picture is shown inline (sandboxed,
+        never sniffed); any other file is a download."""
+        try:
+            from orch import spaces
+        except ImportError:
+            return self._send(404, b"not found", "text/plain")
+        try:
+            p = spaces._file(self.root, sid, name)
+            raw = p.read_bytes() if p is not None and p.is_file() and not p.is_symlink() else None
+        except Exception:  # noqa: BLE001 - a bad name or an unreadable file: not found
+            raw = None
+        if raw is None:
+            return self._send(404, b"not found", "text/plain")
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        mime = {
+            "png": "image/png",
+            "jpg": "image/jpeg",
+            "jpeg": "image/jpeg",
+            "gif": "image/gif",
+            "webp": "image/webp",
+        }.get(ext)
+        magic = {
+            "image/png": raw[:8] == b"\x89PNG\r\n\x1a\n",
+            "image/jpeg": raw[:3] == b"\xff\xd8\xff",
+            "image/gif": raw[:6] in (b"GIF87a", b"GIF89a"),
+            "image/webp": raw[:4] == b"RIFF" and raw[8:12] == b"WEBP",
+        }
+        inline = bool(mime) and magic.get(mime, False) and not download
+        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "file"
+        hdr = {
+            "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe}"',
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "private, no-store",
+        }
+        return self._send(200, raw, mime if inline else "application/octet-stream", hdr)
+
     def do_POST(self):
         self._trace()
         path = self.path.split("?", 1)[0]
@@ -2652,9 +2811,21 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         ):
             # the people list is the owner's at this computer: the sign-in link's session only (ORCH-1486)
             return self._send(403, actions.PEOPLE_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
-        if body.get("op") in actions.LOCAL_RUN_OPS and (self._frame is not None or not launch):
-            # a "!" line is a shell with the owner's logins and keys: the sign-in link's session only (ORCH-3279)
+        if body.get("op") in actions.LOCAL_RUN_OPS and (
+            self._frame is not None or not (launch or self._owner_session())
+        ):
+            # a "!" line is a shell with the owner's logins and keys: the sign-in link's session or the owner's
+            # own password or remote sign-in only (ORCH-3279, ORCH-4350); never another person or a page's pass
             return self._send(403, actions.LOCAL_RUN_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
+        if (
+            body.get("op") in actions.OWNER_SIGNIN_OPS
+            and self._frame is None
+            and not launch
+            and self._owner_session()
+        ):
+            actions.REQUEST_OWNER.set(
+                True
+            )  # the owner's own sign-in: run_op lets these ops through (ORCH-4350)
         if body.get("op") in actions.OWNER_ONLY_OPS and (self._frame is not None or not launch):
             return self._send(403, actions.WEB_APP_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
@@ -2887,6 +3058,10 @@ def act_reply(body: dict, extra) -> dict:
         reply["renew_result"] = renew
     if body.get("op") == "chat.send_ws" and isinstance(extra, dict):
         reply["chat_dm_result"] = extra
+    if body.get("op") == "space.new" and isinstance(extra, dict) and isinstance(extra.get("space"), dict):
+        sid = extra["space"].get("id")  # ORCH-4224: the page opens the new space
+        if isinstance(sid, str) and re.fullmatch(r"s_[a-z0-9]{6,16}", sid):
+            reply["space"] = {"id": sid}
     if (
         body.get("op") == "run.start"
         and isinstance(extra, dict)

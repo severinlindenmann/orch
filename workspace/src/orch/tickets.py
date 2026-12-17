@@ -913,6 +913,14 @@ def apply_op(
         from orch import holders
 
         holders.touch(root, tid, by)
+    if info.get("status_to") in ("review", *CLOSED) and info.get("status") != info.get("status_to"):
+        # ORCH-4226: a ticket a space's lead holds is let go once it is finished (after the ticket lock)
+        try:
+            from orch import runs  # runs imports tickets
+
+            runs.lead_release(root, tid)
+        except Exception:  # noqa: BLE001 - a finished ticket never fails here; run tend frees it later
+            pass
     parent = out[0].get("parent") if isinstance(out[0], dict) else None
     if isinstance(parent, str) and info.get("status") not in CLOSED and info.get("status_to") in CLOSED:
         kids_finished(root, parent)  # ORCH-4302: the last sub-ticket sends a waiting epic to Review
@@ -1119,7 +1127,7 @@ def is_manager(root: Path, tid: str) -> bool:
 def is_session(root: Path, tid: str) -> bool:
     """True for the hidden ticket of a session without a ticket (empty helper, plain terminal; ORCH-364)."""
     try:
-        return json.loads(read_text(ticket_path(root, tid))).get("session") in SESSION_KINDS
+        return json.loads(read_text(ticket_path(root, tid))).get("session") in HIDDEN_SESSIONS
     except (OSError, ValueError, Refused, AttributeError):
         return False
 
@@ -1184,6 +1192,10 @@ SESSION_NOTES = {
     "terminal": "A plain terminal in this workspace, no helper.",
 }
 SESSION_MAX = 9  # sessions of one kind per workspace (ORCH-3976)
+# The lead helper of a space (ORCH-4225, orch.spacelead): one hidden ticket per space, flag session: "space"
+# and the space's id in `space`. Not a numbered session and not in the New menu; hidden like the others.
+SPACE_LEAD = "space"
+HIDDEN_SESSIONS = (*SESSION_KINDS, SPACE_LEAD)
 
 
 def session_number(ticket: dict) -> int:
@@ -1449,6 +1461,7 @@ def add_history(
     mid: str | None = None,
     by_name: str | None = None,
     summary: str | None = None,
+    report: dict | None = None,
 ) -> None:
     """THE one point where core appends a history line (contracts/history.md). chat=True marks a real Chat or
     group message (`chat_message: true`): the only lines the Chat shows. A chat line also gets a stable `id`
@@ -1470,6 +1483,8 @@ def add_history(
             )
     elif mid is not None or by_name is not None or summary is not None:
         raise Refused("Only a chat line carries an id, a typed name and a short line.")
+    if report is not None:  # a report line in a space lead's chat (ORCH-4225, orch.spacelead)
+        entry["report"] = dict(report)
     addon = _env_addon(by)
     if addon:
         entry["addon"] = addon
@@ -1914,7 +1929,7 @@ def hidden_kind(ticket: dict) -> str | None:
         return "general"
     if ticket.get("manager") is True:
         return "manager"
-    if ticket.get("session") in SESSION_KINDS:
+    if ticket.get("session") in HIDDEN_SESSIONS:
         return str(ticket["session"])
     return None
 
@@ -1930,7 +1945,7 @@ def _hidden_refusal(ticket: dict) -> str:
         MANAGER_REFUSAL
         if kind == "manager"
         else SESSION_REFUSAL
-        if kind in SESSION_KINDS
+        if kind in HIDDEN_SESSIONS
         else GENERAL_REFUSAL
     )
 
@@ -1962,7 +1977,68 @@ def _preparing_agent(root: Path, tid: str, by: str, person: bool = False) -> boo
     return prepare.running_prepare(root, tid)
 
 
-def _finish_status(root: Path, ticket: dict, status: str, by: str, person: bool = False) -> tuple[str, str]:
+def _finish_status(
+    root: Path, ticket: dict, status: str, by: str, person: bool = False, no_picture: str | None = None
+) -> tuple[str, str]:
+    """_finish_target, then ORCH-4328: an agent's visual work moves to Review only with a picture of the
+    result (never the person's own picture or a before picture)."""
+    old = ticket.get("status")
+    target, actor = _finish_target(root, ticket, status, by, person)
+    if target in ("review", "done") and actor.startswith("agent:") and old not in ("review", "done"):
+        _check_result_pictures(root, ticket, actor, no_picture)
+    elif no_picture is not None:
+        _clean_no_picture(no_picture)
+    return target, actor
+
+
+def _clean_no_picture(reason: str) -> str:
+    from orch import pictures
+
+    if reason not in pictures.NO_PICTURE:
+        raise Refused("--no-picture is one of: " + ", ".join(pictures.NO_PICTURE) + ".")
+    return reason
+
+
+def _check_result_pictures(root: Path, ticket: dict, by: str, no_picture: str | None) -> None:
+    """ORCH-4328 (owner picked plan A on ORCH-3588): refused (exit 2) when the work is visual and no task or
+    card shows the result; `--no-picture ci-only|not-visible-yet` lets it through with that reason in red on
+    Review. Pictures in the files folder that are on no task get one history line."""
+    from orch import pictures
+
+    if no_picture is not None:
+        _clean_no_picture(no_picture)
+    res = pictures.check(root, ticket)
+    key = ticket.get("key") or ticket["id"]
+    if res["visual"] and not res["results"]:
+        if not no_picture:
+            raise Refused(pictures.refusal(res, key))
+        kind = kind_label(ticket)
+        same = sum(
+            1
+            for t in list_all(root)
+            if t.get("id") != ticket["id"] and isinstance(t.get("no_picture"), dict) and kind_label(t) == kind
+        )
+        ticket["no_picture"] = {"reason": no_picture, "by": by[:100], "at": now()}
+        count = f" ({same + 1} {kind} tickets without one so far)" if same else ""
+        add_history(ticket, by, f"{NO_PICTURE_LINE}{pictures.NO_PICTURE[no_picture]}{count}")
+        return
+    if res["results"]:
+        ticket.pop("no_picture", None)
+    if res["left_over"]:
+        add_history(
+            ticket, by, pictures.left_over_line(res) + ". Put the ones that show the result on a task."
+        )
+
+
+NO_PICTURE_LINE = "No picture of the result: "
+
+
+def kind_label(ticket: dict) -> str:
+    k = kind(ticket)
+    return KINDS[k] if k else "unsorted"
+
+
+def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool = False) -> tuple[str, str]:
     """person: a signed-in person (the dashboard's one-time grant); only then does a ticket that carries a
     draft become Done (ORCH-582). An agent's Done goes to Review instead, also with agents may finish on."""
     if status != ticket.get("status") and _preparing_agent(root, ticket["id"], by, person):
@@ -2543,7 +2619,14 @@ def _keep_superseded(ticket: dict, status: str, other: str | None, given: bool) 
 
 
 def set_status(
-    root: Path, tid: str, status: str, by: str, superseded_by: str | None = None, *, person: bool = False
+    root: Path,
+    tid: str,
+    status: str,
+    by: str,
+    superseded_by: str | None = None,
+    *,
+    person: bool = False,
+    no_picture: str | None = None,
 ) -> dict:
     status = status_name(status)
     if status not in STATUSES:
@@ -2553,7 +2636,7 @@ def set_status(
     other = superseded_value(root, tid, superseded_by) if superseded_by is not None else None
 
     def op(ticket):
-        target, actor = _finish_status(root, ticket, status, by, person)
+        target, actor = _finish_status(root, ticket, status, by, person, no_picture)
         _keep_superseded(ticket, target, other, superseded_by is not None)
         if other and target == "dropped":
             add_history(ticket, actor, f"Superseded by {other}")
@@ -2569,9 +2652,15 @@ def set_status(
             add_history(ticket, actor, f"Status {old} -> {target}")
         if target == "done" and old != "done":
             _note_agent_finish(ticket, actor)
+        if target in ("review", "done") and old not in ("review", "done"):
+            moved["finished"] = True
         note_results(root, ticket, _result_by(by))
 
-    return apply_op(root, tid, op, by=by)[0]  # apply_op takes the copy away of a done/closed ticket
+    moved: dict = {}
+    t = apply_op(root, tid, op, by=by)[0]  # apply_op takes the copy away of a done/closed ticket
+    if moved:
+        space_report(root, t, "finished")
+    return t
 
 
 # ------------------------------------------------------- plain fields (owner, due, note, done_when, summary)
@@ -5434,7 +5523,20 @@ def ask(
         return q
 
     t, q = apply_op(root, tid, op, by=by)
+    if not same:
+        space_report(root, t, "asked", q.get("id") if isinstance(q, dict) else None)
     return t, (same[0] if same else q)
+
+
+def space_report(root: Path, ticket, event: str, qid: str | None = None) -> None:
+    """A ticket of a space asked or finished: one report line in the space lead's chat (ORCH-4225). Best
+    effort and after the ticket's own write: a report never fails the change it reports."""
+    if not isinstance(ticket, dict) or not ticket.get("space") or is_hidden(ticket):
+        return
+    with contextlib.suppress(Exception):
+        from orch import spacelead
+
+        spacelead.report(root, ticket, event, qid=qid)
 
 
 GROUP_MAX = 80

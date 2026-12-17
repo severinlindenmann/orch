@@ -1950,15 +1950,16 @@ def test_workspace_file_reply_tagged_with_its_own_ticket_wakes_the_asking_ticket
     assert run("relay", "inbox")[1].startswith("No new messages."), "handled: not shown again"
 
 
-def test_workspace_file_without_text_and_without_a_link_goes_to_general(proj, run, rel):
-    """A file from a workspace nobody here wrote to is a new request (ORCH-2575), never on another ticket."""
-    from orch import relay, tickets
+def test_workspace_file_without_text_and_without_a_link_waits_in_the_inbox(proj, run, rel):
+    """A file from a workspace nobody here wrote to waits in the Inbox from outside (ORCH-4006): no new
+    request ticket (ORCH-2575 is for texts), no helper, never on another ticket."""
+    from orch import inbox_drop, relay
 
     connect(run, rel)
     rel.inbox.append(_peer_file("m_file000000000041", ticket="PWS-16"))
-    assert "waiting for your OK" in run("relay", "inbox")[1]
-    (row,) = relay.pickups(proj)
-    assert row["ticket"] != tickets.general_id(proj) and row["new"] is True
+    assert "in the Inbox from outside" in run("relay", "inbox")[1]
+    assert relay.pickups(proj) == []
+    assert inbox_drop.listing(proj)["groups"][0]["source"] == "workspace"
 
 
 def test_fresh_message_without_link_or_tag_stays_in_general_while_a_ticket_waits(proj, run, rel, new_ticket):
@@ -1985,7 +1986,8 @@ def test_fresh_message_without_link_or_tag_stays_in_general_while_a_ticket_waits
     )
     out = run("relay", "inbox")[1]
     made = [r["ticket"] for r in relay.pickups(proj)]
-    assert len(set(made)) == 2 and tid not in made and tickets.general_id(proj) not in made
+    # the text is a new request; the file waits in the Inbox (ORCH-4006)
+    assert len(set(made)) == 1 and tid not in made and tickets.general_id(proj) not in made
     assert all("orch made this ticket" in runs.undelivered(proj, m)[0]["text"] for m in made)
     assert runs.undelivered(proj, tid) == []
     assert not any(ln.startswith("Answer from Boss") for ln in out.splitlines())
@@ -2044,15 +2046,9 @@ def test_pickups_started_is_recorded_and_shown(proj, run, rel, new_ticket):
     listed = run("relay", "pickups")[1]
     assert "run r_abc123" in listed and "busy" in listed
     assert run("relay", "pickups", "--started", "m_text000000000099", "--run", "r_x")[0] == 2
-    items = {
-        i["subtitle"].split(" · ", 1)[-1]: i for b in relay_view.view(proj)["blocks"] for i in b["items"]
-    }
-    done = items[
-        "Done here"
-    ]  # the Relay page's short log: where it went, and a click opens all of it (W-055)
-    assert done["chips"][0]["label"].startswith("Picked up") and done["chips"][0]["tone"] == "good"
-    assert done["link"] == f"app:chat/{PEER}/m_text000000000015" and "detail" not in done
-    said = {m["text"]: m for m in relay_view.thread(proj, PEER)}  # the conversation in Chat keeps the rest
+    said = {
+        m["text"]: m for m in relay_view.thread(proj, PEER)
+    }  # the conversation in Chat shows where it went
     assert said["Done here"]["note"].startswith("Picked up")
     assert any("r_abc123" in d["value"] for d in said["Done here"]["detail"])
     assert any("busy" in d["value"] for d in said["Still open"]["detail"])
@@ -2616,13 +2612,17 @@ def test_permanent_allow_crash_after_create_leaves_one_live_ticket(proj, run, re
     assert len(json.loads(run("ticket", "show", tid, "--json")[1])["history"]) >= 1
 
 
-def _lists(v: dict) -> list[dict]:
-    """The page's two lists (Recent messages, Workspaces you can talk to); Contacts (ORCH-1203) is apart."""
-    return [b for b in v["blocks"] if b["type"] == "list"]
+def _cards_block(v: dict) -> dict:
+    """ORCH-4229: the page's one block of workspace cards (Contacts, ORCH-1203, is apart)."""
+    (b,) = [b for b in v["blocks"] if b["type"] == "workspaces"]
+    return b
 
 
-def test_view_lists_peers_allows_and_recent_messages(proj, run, rel):
-    rel.snapshot["workspaces"]["workspaces"] = [{"id": PEER, "name": "Reports", "description": "Numbers"}]
+def test_view_lists_peers_as_cards_and_the_conversation_is_in_chat(proj, run, rel):
+    both = {"text": True, "files": True}
+    rel.snapshot["workspaces"]["workspaces"] = [
+        {"id": PEER, "name": "Reports", "description": "Numbers", "can_send": both, "accepts_from": both}
+    ]
     connect(run, rel)
     rel.inbox.append(msg("m_text000000000002", "text", {"text": "March numbers <b>ready</b>"}))
     rel.inbox.append(
@@ -2643,29 +2643,19 @@ def test_view_lists_peers_allows_and_recent_messages(proj, run, rel):
 
     schema = json.loads((CONTRACTS / "addon-view.schema.json").read_text(encoding="utf-8"))
     jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker()).validate(v)
-    people = _lists(v)[-1]  # who you can talk to
-    # O-26 (owner, 28 Nov): the conversations are in Chat; Relay keeps the connection, who is connected, a log
-    assert not any(b["type"] == "conversations" for b in v["blocks"])
+    cards = _cards_block(v)  # who you can talk to (ORCH-4229); the messages themselves are in Chat
+    # O-26 (owner, 28 Nov): the conversations are in Chat; Relay keeps the connection and who is connected
+    assert not any(b["type"] in ("conversations", "list") for b in v["blocks"])
     assert v["notice"].startswith("Connected.") and v["header"] == {
         "status": {"label": "Connected", "tone": "good"},
         "link": {"label": "Open Chat", "to": "app:chat"},
     }
-    assert people["title"] == "Workspaces" and people["count"] == 1
-    first = people["items"][0]
-    assert first["title"] == "Reports" and first["subtitle"] == "Workspace · messages and files"
-    assert all(c["label"] != "Messages and files" for c in first["chips"])  # plain text, not a pill
-    assert first["actions"] == [
-        {
-            "label": "Send a message",
-            "action": {
-                "op": "message.send",
-                "args": {"workspace": first["actions"][0]["action"]["args"]["workspace"]},
-            },
-        }
-    ]
-    details = {d["label"]: d["value"] for d in people["items"][0]["detail"]}
-    assert details["You may give them tasks"] == "Not yet"
-    peer = first["actions"][0]["action"]["args"]["workspace"]
+    assert cards["title"] == "Workspaces you can talk to" and len(cards["items"]) == 1
+    first = cards["items"][0]
+    assert first["name"] == "Reports" and first["description"] == "Numbers"
+    assert first["messages"] == "both" and first["link"] == f"app:chat/{first['id']}"
+    assert first["you"] == {"tasks": "no", "work": "no"} and first["last"]
+    peer = first["id"]
     from orch import relay_view
 
     msgs = relay_view.thread(proj, peer)  # what Chat shows of this workspace
@@ -2677,19 +2667,9 @@ def test_view_lists_peers_allows_and_recent_messages(proj, run, rel):
     assert any(m.get("text") == "March numbers <b>ready</b>" for m in msgs)
     assert any(m.get("file") == {"name": "march.csv", "size": "2.0 KB"} for m in msgs)  # a file card
     assert any(m.get("note", "").startswith("Picked up") for m in msgs)  # where orch passed it on
-    log = _lists(v)[0]  # the page's short log: one row per message with its state; a text opens on a click
-    assert log["title"] == "Recent messages" and log["meta"] == "Open a message to read all of it"
-    rows = {r["title"]: r for r in log["items"]}
-    assert rows["you → Reports"]["link"] == f"app:chat/{peer}/{mine['id']}"
-    assert {"label": "Sent", "tone": "good"} in rows["you → Reports"]["chips"]
-    assert sum(1 for r in log["items"] if r["title"] == "Reports → you") == 2
-    assert any(
-        r["subtitle"].endswith("March numbers bready/b") for r in log["items"]
-    )  # the log: markup stripped
-    assert any("link" not in r for r in log["items"])  # the file row: nothing to read, no link
 
 
-def test_a_long_text_is_kept_as_written_and_the_log_row_opens_it(proj, run, rel, monkeypatch):
+def test_a_long_text_is_kept_as_written_in_the_conversation(proj, run, rel, monkeypatch):
     """O-19 step 1 and W-055 (owner, 28 Nov): what a helper sends to another workspace is kept in full
     (before, only its first 120 characters were), with who wrote it; the Relay page shows one short row that
     opens it."""
@@ -2708,10 +2688,6 @@ def test_a_long_text_is_kept_as_written_and_the_log_row_opens_it(proj, run, rel,
     (mine,) = relay_view.thread(proj, PEER)
     assert mine["text"] == f"{short}\n\n{long}" and mine["by"] == "helper" and "cut" not in mine
     assert rel.sent[-1]["body"]["via"] == "helper"  # ORCH-2458: the text says a helper wrote it
-    v = json.loads(run("relay", "view", "--json")[1])
-    (row,) = _lists(v)[0]["items"]
-    assert row["link"] == f"app:chat/{PEER}/{mine['id']}" and len(row["subtitle"]) <= 200
-    assert short in row["subtitle"]
     # a line from before the whole text was kept: only its start is there, and the conversation says so
     log = proj / ".orch/run/relay/sent.jsonl"
     old = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
@@ -2730,7 +2706,8 @@ def test_view_not_connected_says_so(proj, run):
     assert code == 0 and "not connected" in v["notice"]
     # D5: one notice, its one button is the header link the dashboard draws in it (RP8: Relay)
     assert v["header"] == {"link": {"label": "Connect Relay", "to": "app:settings/phone"}}
-    assert v["blocks"][0]["empty"]["title"] == "No messages yet"
+    assert v["blocks"][0]["type"] == "workspaces" and v["blocks"][0]["items"] == []
+    assert v["blocks"][0]["empty"]["title"] == "No workspaces yet"
     assert "button" not in v["blocks"][0]["empty"]
     assert v["notice"].startswith("Relay is not connected")
 
@@ -2766,22 +2743,90 @@ def test_sent_log_is_private_untracked_and_refuses_links(proj, run, rel):
     assert list(elsewhere.iterdir()) == []
 
 
-def test_view_without_messages_shows_an_empty_log_and_the_next_step(proj, run, rel):
+def test_view_without_messages_shows_the_workspace_card_and_no_log(proj, run, rel):
     rel.snapshot["workspaces"]["workspaces"] = [{"id": PEER, "name": "Reports", "description": "Numbers"}]
     connect(run, rel)
     v = json.loads(run("relay", "view", "--json")[1])
-    assert not any(b["type"] == "conversations" for b in v["blocks"])  # O-26: conversations are in Chat
-    assert [b["title"] for b in _lists(v)] == ["Recent messages", "Workspaces"]
-    assert _lists(v)[0]["items"] == [] and _lists(v)[0]["empty"]["title"] == "No messages yet"
+    assert not any(
+        b["type"] in ("conversations", "list") for b in v["blocks"]
+    )  # O-26: conversations are in Chat
+    cards = _cards_block(v)
+    assert [i["name"] for i in cards["items"]] == ["Reports"] and "last" not in cards["items"][0]
 
 
-def test_view_names_phones_in_the_list_title_when_one_is_paired(proj, run, rel):
-    """Report r-1130-1253-ws-6: phones were listed under "Workspaces"."""
+def test_view_lists_phones_apart_from_the_workspace_cards(proj, run, rel):
+    """Report r-1130-1253-ws-6: phones were listed under "Workspaces"; now they sit in their own row."""
     rel.snapshot["workspaces"]["workspaces"] = [{"id": PEER, "name": "Reports"}]
     rel.snapshot["workspaces"]["phones"] = [{"id": "ph_a1b2c3d4e5", "name": "My iPhone"}]
     connect(run, rel)
-    people = _lists(json.loads(run("relay", "view", "--json")[1]))[-1]
-    assert people["title"] == "Workspaces and phones" and people["count"] == 2
+    cards = _cards_block(json.loads(run("relay", "view", "--json")[1]))
+    assert [i["name"] for i in cards["items"]] == ["Reports"]
+    assert [p["name"] for p in cards["phones"]] == ["My iPhone"] and cards["phones"][0]["kind"] == "phone"
+
+
+def test_cards_show_look_messages_and_what_each_side_may_do(proj, run, rel):
+    """ORCH-4229: one card per workspace: icon and colour only from the look list, what you may ask of them
+    and what they may ask of you (no / ask / yes / always), and the phones with the days left."""
+    from orch import look, relay, relay_view
+
+    connect(run, rel)
+    other = "ws_sales00001"
+    both = {"text": True, "files": True}
+    (proj / ".agents/skills/orch-relay/workspaces.json").write_text(
+        json.dumps(
+            {
+                "workspaces": [
+                    {
+                        "id": PEER,
+                        "name": "Reports",
+                        "icon": look.ICON_IDS[0],
+                        "color": look.COLOR_IDS[0],
+                        "online": True,
+                        "tags": ["finance", "Bad Tag!"],
+                        "can_send": {**both, "delegate": True, "start": True},
+                        "accepts_from": {**both, "delegate": True, "start": False},
+                    },
+                    {
+                        "id": other,
+                        "name": "Sales",
+                        "icon": "not-an-icon",
+                        "color": "not-a-colour",
+                        "online": False,
+                        "can_send": {"text": True, "files": True, "delegate": False, "start": True},
+                        "accepts_from": {"text": False, "files": False},
+                    },
+                ],
+                "phones": [{"id": "ph_a1b2c3d4e5", "name": "My iPhone", "online": True, "days_left": 12}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    relay.edit_allows(  # an Always they gave us for tasks; an Always we gave them for tasks
+        proj,
+        lambda a: (
+            a["received"].append({"token": "ora_" + "B" * 22, "peer": PEER, "kind": "delegate", "key": None}),
+            a["received"].append({"peer": other, "kind": "start", "mode": "once"}),
+            a["given"].append({"peer": PEER, "kind": "delegate", "mode": "permanent"}),
+        ),
+    )
+    cards = relay_view._cards(proj, [], [])
+    assert cards["type"] == "workspaces" and cards["title"] == "Workspaces you can talk to"
+    first, second = {c["id"]: c for c in cards["items"]}[PEER], {c["id"]: c for c in cards["items"]}[other]
+    assert first["icon"] == look.ICON_IDS[0] and first["color"] == look.COLOR_IDS[0]
+    assert first["tags"] == ["finance"] and first["online"] is True
+    assert first["messages"] == "both" and first["link"] == f"app:chat/{PEER}"
+    assert first["you"] == {"tasks": "always", "work": "ask"}  # the Always they gave us; work: allowed, asked
+    assert first["they"] == {"tasks": "always", "work": "no"}  # our Always; the admin does not allow work
+    assert second["icon"] is None and second["color"] is None and second["online"] is False
+    assert second["messages"] == "out" and second["you"] == {"tasks": "no", "work": "yes"}  # allowed once
+    assert second["they"] == {"tasks": "no", "work": "no"}
+    assert cards["phones"] == [{"name": "My iPhone", "kind": "phone", "online": True, "days_left": 12}]
+    import jsonschema
+    from conftest import CONTRACTS
+
+    schema = json.loads((CONTRACTS / "addon-view.schema.json").read_text(encoding="utf-8"))
+    view = {"schema": "orch.addon-view/1", "generated_at": "2026-12-16T10:00:00Z", "blocks": [cards]}
+    jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker()).validate(view)
 
 
 def test_view_without_a_workspace_says_it_is_the_admins_step(proj, run, rel):
@@ -2789,7 +2834,10 @@ def test_view_without_a_workspace_says_it_is_the_admins_step(proj, run, rel):
     connect(run, rel)
     v = json.loads(run("relay", "view", "--json")[1])
     assert not any(b["type"] == "conversations" for b in v["blocks"])
-    assert "Your admin chooses who you can write to" in json.dumps(v)
+    cards = _cards_block(v)
+    assert (
+        cards["items"] == [] and "Your admin chooses who this workspace can talk to" in cards["empty"]["text"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -2997,101 +3045,6 @@ def test_a_sync_free_workspace_keeps_applying_with_duplicate_question_ids(proj, 
 
     src = pathlib.Path(relay.__file__).read_text()
     assert "if synced and len(ids) != len(set(ids)):" in src
-
-
-def test_view_names_the_real_sender_of_phone_messages(proj, run, rel):
-    """F22: what the workspace sent to the phones reads "Helper → your phone", never "you → the phones"."""
-    from orch import relay_view
-
-    connect(run, rel)
-    relay_view.record_sent(
-        proj,
-        {
-            "id": "m_phone0000000001",
-            "to": "phones",
-            "type": "text",
-            "created_at": "2026-11-04T10:00:00Z",
-            "body": {"text": "All three tasks are done"},
-        },
-    )
-    v = json.loads(run("relay", "view", "--json")[1])
-    titles = {i["title"] for i in _lists(v)[0]["items"]}
-    assert "Helper → your phone" in titles
-    assert not any("the phones" in t or t.startswith("you →") for t in titles)
-
-
-def test_view_folds_automatic_updates_behind_one_row(proj, run, rel):
-    """F30/F27: people's messages stay in the list; status notes sit behind "Show updates (n)"; a bare
-    "Tasks:" is said in words."""
-    from orch import relay_view
-
-    connect(run, rel)
-    for i, (text, upd) in enumerate(
-        [
-            ("Lunch at noon?", None),
-            ("Tasks: 1 of 3 done", {"kind": "note"}),
-            ("Tasks:", {"kind": "note"}),
-            ("Seen", None),
-        ]
-    ):
-        body = {"text": text} | ({"update": upd} if upd else {})
-        relay_view.record_sent(
-            proj,
-            {
-                "id": f"m_fold00000000{i}",
-                "to": "phones",
-                "type": "text",
-                "created_at": f"2026-11-04T10:0{i}:00Z",
-                "body": body,
-            },
-        )
-    items = _lists(json.loads(run("relay", "view", "--json")[1]))[0]["items"]
-    assert [i["title"] for i in items[:1]] == ["Helper → your phone"] and "Lunch at noon?" in items[0][
-        "subtitle"
-    ]
-    assert len(items) == 2 and items[1]["title"] == "Show updates (3)"
-    values = " ".join(d["value"] for d in items[1]["detail"])
-    assert "No tasks yet" in values and "1 of 3 done" in values
-    assert not any(d["value"].rstrip().endswith("Tasks:") for d in items[1]["detail"])
-
-
-def test_view_names_the_ticket_and_folds_repeated_phone_questions(proj, run, rel):
-    """ORCH-62: "Helper → your phone · Is this done?" twenty times without the ticket: each row names its
-    ticket ("ORCH-1 Write the report: Is this done?")
-    and the same question again is ONE row with "N times"."""
-    from orch import relay_view
-
-    connect(run, rel)
-    tid = json.loads(run("ticket", "new", "Write the report", "--json")[1])["id"]
-    key = json.loads(run("ticket", "show", tid, "--json")[1])["key"]
-    for i in range(3):
-        relay_view.record_sent(
-            proj,
-            {
-                "id": f"m_rev000000000{i}",
-                "to": "phones",
-                "type": "question",
-                "ticket": tid,
-                "created_at": f"2026-11-04T10:0{i}:00Z",
-                "body": {"question_id": f"review-{i}", "title": "Write the report", "text": "Is this done?"},
-            },
-        )
-    relay_view.record_sent(  # an old line without the ticket stays as it was
-        proj,
-        {
-            "id": "m_rev0000000old",
-            "to": "phones",
-            "type": "question",
-            "created_at": "2026-11-03T10:00:00Z",
-            "body": {"question_id": "review-0", "text": "Is this done?"},
-        },
-    )
-    items = _lists(json.loads(run("relay", "view", "--json")[1]))[0]["items"]
-    assert len(items) == 2, items
-    assert items[0]["title"] == f"{key} Write the report"  # leads with the ticket, not "Helper → your phone"
-    assert "Is this done?" in items[0]["subtitle"]
-    assert items[0]["subtitle"].endswith("3 times")
-    assert "times" not in items[1]["subtitle"] and "Is this done?" in items[1]["subtitle"]
 
 
 def _dry_state(proj):
@@ -3366,39 +3319,6 @@ def test_question_times_sent_at_and_answered_at(proj, monkeypatch):
     assert q["answered_at"].endswith("Z") and q["answered_at"] >= first and q["via"] == "phone"
 
 
-def test_view_long_rows_end_at_a_word_and_answered_questions_say_answered(proj, run, rel):
-    """ORCH-138: no row is cut mid-word without an ellipsis, and a question the ticket has answered shows
-    "Answered" instead of "Question"."""
-    from orch import net, relay, relay_view, tickets
-
-    # a phone is paired: without one the open question also says "No phone is paired" (ORCH-2550)
-    rel.snapshot["workspaces"]["phones"] = [{"id": "ph_a1b2c3d4e5", "name": "My iPhone"}]
-    connect(run, rel)
-    tid = json.loads(run("ticket", "new", "Write the report", "--json")[1])["id"]
-    t = tickets.load(proj, tid)
-    t["questions"] = [{"id": "q1", "text": "Is this done?", "answer": "yes"}]
-    tickets.save(proj, t)
-    net.write_json(relay._asked_path(proj), {"m_ans000000001": {"ticket": tid, "question_id": "q1"}}, True)
-    words = "Replace a key opens the hidden key field at once and shows what to do next. " * 3
-    for mid, qtext in (("m_ans000000001", "Is this done?"), ("m_ans000000002", words)):
-        relay_view.record_sent(
-            proj,
-            {
-                "id": mid,
-                "to": "phones",
-                "type": "question",
-                "ticket": tid,
-                "created_at": "2026-11-04T10:00:00Z" if mid.endswith("1") else "2026-11-04T10:05:00Z",
-                "body": {"question_id": "q1" if mid.endswith("1") else "q2", "title": "T", "text": qtext},
-            },
-        )
-    items = _lists(json.loads(run("relay", "view", "--json")[1]))[0]["items"]
-    by_text = {("Is this done?" in i["subtitle"]): i for i in items}
-    assert by_text[True]["chips"] == [{"label": "Answered"}]
-    assert by_text[False]["chips"] == [{"label": "Question"}]  # asked, no answer yet
-    assert by_text[False]["subtitle"].endswith("…") and not by_text[False]["subtitle"].endswith("a…")
-
-
 def test_pickup_list_never_drops_a_waiting_message(proj):
     from orch import relay
 
@@ -3432,29 +3352,9 @@ def test_workspace_text_routing_disk_error_is_tried_again(proj, run, rel, new_ti
     assert len(runs.undelivered(proj, tid)) == 1, "queued once, not twice"
 
 
-def test_view_stuck_notes_say_the_number_once_and_sit_behind_updates(proj, run, rel):
-    """Contacts: a stuck or taken-back note to the phones is an update, the number is written once, and a
-    note about a ticket leads with the ticket, not with "Helper -> your phone"."""
+def test_stuck_and_status_notes_are_updates():
     from orch import relay_view
 
-    connect(run, rel)
-    notes = ["ORCH-261 is stuck. The Reviewer was not sure.", "Taken back: Review finished"]
-    for i, text in enumerate(notes):
-        relay_view.record_sent(
-            proj,
-            {
-                "id": f"m_stuck0000000{i}",
-                "to": "phones",
-                "type": "text",
-                "created_at": f"2026-11-04T10:0{i}:00Z",
-                "body": {"text": text},
-            },
-        )
-    v = json.loads(run("relay", "view", "--json")[1])
-    text = json.dumps(v)
-    assert "ORCH-261: ORCH-261" not in text
-    recent = next(b for b in v["blocks"] if b.get("title") == "Recent messages")  # after the contacts block
-    assert [i["title"] for i in recent["items"]] == ["Show updates (2)"]
     assert relay_view.is_update("text", "ORCH-9 is stuck. x", None)
     assert not relay_view.is_update("text", "Lunch at noon?", None)
 
