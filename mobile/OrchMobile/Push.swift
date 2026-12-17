@@ -11,6 +11,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return true
     }
 
+    /// Send to orch (ORCH-4004): iOS woke the app because shared files finished going up in the background.
+    static var dropEventsDone: [String: () -> Void] = [:]
+    static func finishDropEvents(_ identifier: String) { dropEventsDone.removeValue(forKey: identifier)?() }
+
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        guard ShareSessions.isOurs(identifier) else { return completionHandler() }
+        AppDelegate.dropEventsDone[identifier] = completionHandler
+        BackgroundDropUploads.shared.onFinished = { Task { @MainActor in await AppDelegate.model?.sendSharedDrops() } }
+        BackgroundDropUploads.shared.wake(identifier)
+    }
+
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         NSLog("orch push registration failed: \(error.localizedDescription)")
     }
