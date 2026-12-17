@@ -219,7 +219,9 @@ def test_lock_refuses(tmp_path, extra, words):
 def test_a_condition_of_a_dependency_keeps_its_parents(tmp_path):
     """b is needed only where a is (Windows) and only with a's extra: b's condition says both."""
     lock = (
-        "version = 1\n" + OWN + 'dependencies = [{ name = "a", marker = "sys_platform == \'win32\'" }]\n'
+        "version = 1\n"
+        + OWN
+        + 'dependencies = [{ name = "a", marker = "sys_platform == \'win32\'" }]\n'
         + _pkg("a", "1.0", 'dependencies = [{ name = "b", marker = "python_version >= \'3.12\'" }]\n')
         + _pkg("b", "2.0")
     )
