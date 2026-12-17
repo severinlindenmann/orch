@@ -332,7 +332,7 @@ def _gzipped(tag: str, body: bytes) -> bytes:
 IMMUTABLE = "private, max-age=31536000, immutable"
 VERSION_LEN = 16  # hex characters of the content hash in `?v=`
 ASSET_REF = re.compile(
-    rb'(<(?:script|link|img)\b[^>]*?\b(?:src|href)=")([A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:js|css|svg|png))(")'
+    rb'(<(?:script|link|img)\b[^>]*?\b(?:src|href)=")([A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:js|css|svg|png|webmanifest))(")'
 )
 
 
@@ -539,6 +539,8 @@ def _services_stamp():
         return None
 
 
+# ORCH-4388: the web app description that lets a browser install the dashboard as its own app window
+APP_MANIFEST = "manifest.webmanifest"
 STATIC_EXT = (".css", ".js", ".svg", ".png", ".ico", ".woff", ".woff2")
 # /api/file with its version in the link (ORCH-524): fetched once, then served from the browser's cache
 FILE_KEPT = "private, max-age=31536000, immutable"
@@ -894,6 +896,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         # folder, its Windows rights, the session file read twice) cost 0.3-0.5 s per file on Windows: 5 s before
         # any content. They pass below anyway; the sign-in still guards the page itself and every data read.
         if not path.startswith(_PRIVATE_PREFIXES) and path.lower().endswith(STATIC_EXT):
+            return True
+        if (
+            path == "/" + APP_MANIFEST
+        ):  # ORCH-4388: a browser fetches it without the sign-in cookie; no data in it
             return True
         if self._signed_in() or getattr(self, "_frame", None) or self._frame_static(path):
             return True
@@ -2022,6 +2028,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "logo.svg",
             "favicon.svg",
             "apple-touch-icon.png",
+            "icon-192.png",
+            "icon-512.png",
+            "icon-maskable-512.png",
         ):
             if name == "index.html":  # the page itself is never kept: it is where the sign-in starts
                 if (
@@ -2030,6 +2039,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                     return self._send(200, versioned_page(web_file("signin.html")), TYPES[".html"])
                 return self._send(200, versioned_page(web_file(name)), TYPES[".html"])
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
+        if (
+            name == APP_MANIFEST
+        ):  # ORCH-4388: install as an app (Dock, Start menu, home screen) in its own window
+            return self._send_static(web_file(name), "application/manifest+json", query=query)
         # Browsers still ask for favicon.ico on some pages; a 404 there is a page error in the console.
         if name == "favicon.ico":
             return self._send_static(web_file("favicon.svg"), TYPES[".svg"])

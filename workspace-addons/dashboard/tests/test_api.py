@@ -63,6 +63,10 @@ def test_http_state_and_static(server):
         "/favicon.svg",
         "/favicon.ico",
         "/apple-touch-icon.png",
+        "/icon-192.png",
+        "/icon-512.png",
+        "/icon-maskable-512.png",
+        "/manifest.webmanifest",
     ):
         assert get(server + p)[0] == 200, p
     assert get(server + "/../../etc/passwd")[0] == 404
@@ -1536,3 +1540,24 @@ def test_a_public_app_on_its_own_host_copies_that_host(monkeypatch, tmp_path):
     assert out["keyed"]["copy"] is True and out["keyed"]["link"] == f"https://keyed.example.org/?token={tok}"
     for name in ("pathy", "plain-http", "no-token", "inside", "other-host"):
         assert out[name]["copy"] is False and out[name]["link"] is None, name
+
+
+def test_installs_as_an_app(server):
+    """ORCH-4388: the page names a web app description, so a browser can put the dashboard in the Dock, the Start
+    menu or on the home screen as its own window with the orch icon."""
+    import http.client
+
+    page = get(server + "/")[1].decode()
+    assert '<link rel="manifest" href="manifest.webmanifest?v=' in page
+    assert 'name="apple-mobile-web-app-capable" content="yes"' in page
+    port = int(server.rsplit(":", 1)[1])
+    c = http.client.HTTPConnection("127.0.0.1", port)
+    c.request("GET", "/manifest.webmanifest")
+    r = c.getresponse()
+    m = json.loads(r.read())
+    assert r.status == 200 and r.getheader("Content-Type") == "application/manifest+json"
+    assert m["display"] == "standalone" and m["start_url"] == "/" and m["scope"] == "/"
+    sizes = {(i["sizes"], i["purpose"]) for i in m["icons"]}
+    assert {("192x192", "any"), ("512x512", "any"), ("512x512", "maskable")} <= sizes
+    for i in m["icons"]:
+        assert get(server + "/" + i["src"])[0] == 200, i["src"]
