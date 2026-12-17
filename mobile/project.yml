@@ -97,7 +97,7 @@ targets:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
   OrchShare:
     # Send to orch (ORCH-4004, spike ORCH-4003) from any app: it copies the files as they are and a small list into the
-    # app group and starts their upload (upload pass only); the app signs and sends the message to the Inbox.
+    # app group and starts their upload (upload pass only); the app sends the message to the Inbox.
     type: app-extension
     platform: iOS
     sources:
@@ -123,7 +123,7 @@ targets:
       properties:
         com.apple.security.application-groups:
           - group.io.severin.orch
-        # only the upload pass (relay, phone id, token) the app writes there; never the phone's signing key
+        # only the upload pass (relay, phone id, token) the app writes there; never the phone key
         keychain-access-groups:
           - $(AppIdentifierPrefix)io.severin.orch.shared
     info:
