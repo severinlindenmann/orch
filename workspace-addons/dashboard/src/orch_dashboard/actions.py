@@ -46,9 +46,12 @@ MAX_LONG = 500_000  # characters of one long text (core refuses a file over 2 MB
 ATTACH_REFUSED = frozenset(
     {
         *("exe", "msi", "msix", "com", "scr", "bat", "cmd", "dll", "sys", "cpl", "pif", "vbs", "vbe", "wsf"),
-        *("wsh", "hta", "lnk", "jar", "apk", "app", "dmg", "pkg"),
+        *("wsh", "hta", "lnk", "jar", "apk", "app", "dmg", "pkg", "reg", "url", "scf", "command", "jse"),
+        *("wsc", "msp", "appx", "appxbundle", "msixbundle", "appref-ms", "chm", "msc", "jnlp", "gadget"),
+        *("inf", "library-ms", "search-ms"),
         *("doc", "dot", "docm", "dotm", "xls", "xlt", "xlsm", "xltm", "xlsb", "xlam"),
-        *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam"),
+        *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam", "xla", "xlm", "xlw", "xll", "wll", "ppa"),
+        *("sldm",),
     }
 )
 ATTACH_TYPE = re.compile(r"[a-z0-9_-]{1,16}")

@@ -346,7 +346,7 @@
     const hl = lang.startsWith('py') ? 'py' : /^(bash|sh|shell)$/.test(lang) ? 'sh' : 'js';
     const out = text => { const pre = el('pre', 'fv-nb-out'); pre.textContent = text.length > NB_OUT ? text.slice(0, NB_OUT) + '\n…' : text; return pre; };
     cells.slice(0, NB_CELLS).forEach(c => {
-      const src = nbText(c?.source);
+      const src = nbText(c?.source).slice(0, NB_OUT * 5);  // a huge cell never freezes the page
       if (c?.cell_type === 'markdown') { const md = renderMd(src, f); md.className = 'fv-nb-md'; root.append(md); return; }
       const cell = el('section', 'fv-nb-cell');
       if (c?.cell_type === 'code') {

@@ -5,9 +5,9 @@ const EMPTY_TICKET = 'Describe what needs doing before you continue.';
 // opened (orch's ATTACH_REFUSED: programs, installers, Office files with macros) is refused.
 const ticketFileTypes = {text:/\.(txt|md|csv|tsv|json|log|yml|yaml|toml|ini)$/i, image:/\.(png|jpg|jpeg|gif|webp)$/i,
   document:/\.(pdf|docx|xlsx|pptx|odt|ods|odp|rtf)$/i};
-const TICKET_FILE_RUNS = /\.(exe|msi|msix|com|scr|bat|cmd|dll|sys|cpl|pif|vbs|vbe|wsf|wsh|hta|lnk|jar|apk|app|dmg|pkg|doc|dot|docm|dotm|xls|xlt|xlsm|xltm|xlsb|xlam|ppt|pot|pps|pptm|potm|ppsm|ppam)$/i;
+const TICKET_FILE_RUNS = /\.(exe|msi|msix|com|scr|bat|cmd|dll|sys|cpl|pif|vbs|vbe|wsf|wsh|hta|lnk|jar|apk|app|dmg|pkg|reg|url|scf|command|jse|wsc|msp|appx|appxbundle|msixbundle|appref-ms|chm|msc|jnlp|gadget|inf|library-ms|search-ms|doc|dot|docm|dotm|xls|xlt|xlsm|xltm|xlsb|xlam|ppt|pot|pps|pptm|potm|ppsm|ppam|xla|xlm|xlw|xll|wll|ppa|sldm)$/i;
 function ticketFileType(name) {
-  return Object.keys(ticketFileTypes).find(type => ticketFileTypes[type].test(name)) || (/\.[a-z0-9_-]{1,16}$/i.test(name) ? 'file' : '');
+  return Object.keys(ticketFileTypes).find(type => ticketFileTypes[type].test(name)) || (/^[^.].*\.[a-z0-9_-]{1,16}$/i.test(name) ? 'file' : '');
 }
 function ticketFileError(file, files) {
   if (TICKET_FILE_RUNS.test(file.name)) return file.name + ': a program or an Office file with macros cannot be added';

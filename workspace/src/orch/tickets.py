@@ -6917,18 +6917,22 @@ ATTACH_ORIGINALS = {
     "odp": (b"PK\x03\x04",),
     "rtf": (b"{\\rtf",),
 }
-# ORCH-3941: a helper's or the person's own file (`originals=True`) may be any other type too: a web page,
-# code, a notebook, an SVG, a zip, a data export. It is kept byte for byte; orch never opens or runs it, and
-# the dashboard shows it in its file viewer (a web page only in a sandboxed frame) or hands it out as a
-# download. Only files that run when a person opens them stay out: programs and installers, and Office files
-# with macros (save those as docx, xlsx or pptx). A phone or another workspace still sends only text,
-# pictures and voice.
+# ORCH-3941: a file `orch ticket attach` keeps (`any_type=True`: a helper's own result, or the person's file
+# from the dashboard, which attaches through that command) may be any other type too: a web page, code, a
+# notebook, an SVG, a zip, a data export. It is kept byte for byte; orch never opens or runs it, and the
+# dashboard shows it in its file viewer (a web page only in a sandboxed frame, every file under a sandbox
+# CSP) or hands it out as a download. Files that run when a person opens them (double-click) stay out:
+# programs, installers, scripts Windows runs by itself, shortcuts, Office files with macros. What comes from
+# outside (the Inbox's mail, webhooks and other workspaces, a phone) keeps the short lists above.
 ATTACH_REFUSED = frozenset(
     {
         *("exe", "msi", "msix", "com", "scr", "bat", "cmd", "dll", "sys", "cpl", "pif", "vbs", "vbe", "wsf"),
-        *("wsh", "hta", "lnk", "jar", "apk", "app", "dmg", "pkg"),
+        *("wsh", "hta", "lnk", "jar", "apk", "app", "dmg", "pkg", "reg", "url", "scf", "command", "jse"),
+        *("wsc", "msp", "appx", "appxbundle", "msixbundle", "appref-ms", "chm", "msc", "jnlp", "gadget"),
+        *("inf", "library-ms", "search-ms"),
         *("doc", "dot", "docm", "dotm", "xls", "xlt", "xlsm", "xltm", "xlsb", "xlam"),
-        *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam"),
+        *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam", "xla", "xlm", "xlw", "xll", "wll", "ppa"),
+        *("sldm",),
     }
 )
 ATTACH_MAX = 25 * 1024 * 1024  # one attached file: the one limit (dashboard and Focus use it too)
@@ -6936,11 +6940,11 @@ LONG_TEXT = 1500  # a text longer than this is kept as a file (note.md); the Not
 PASTED_NAME = "note.md"
 
 
-def attach_name(hint, originals: bool = False) -> str:
+def attach_name(hint, originals: bool = False, any_type: bool = False) -> str:
     """The file name the SERVER keeps: the base name of the hint only, safe characters, an allowed type.
-    A name from a browser or a phone is a hint, never a path. `originals`: a file a helper made or the
-    person added (`orch ticket attach`) may be any type but one that runs when opened (ATTACH_REFUSED,
-    ORCH-3941)."""
+    A name from a browser or a phone is a hint, never a path. `originals`: a file a helper made (a
+    presentation, a document, a spreadsheet, a PDF) is allowed too. `any_type` (only `orch ticket attach`):
+    any type but one that runs when opened (ATTACH_REFUSED, ORCH-3941)."""
     base = re.split(r"[\\/]", clean_untrusted(str(hint), 1000))[-1].strip().strip(". ")
     base = _name_chars(base)
     base = re.sub(r"\.{2,}", ".", base)
@@ -6948,17 +6952,24 @@ def attach_name(hint, originals: bool = False) -> str:
     ext = ext.lower()
     stem = stem.strip()[:80].strip(". ")
     allowed = ext in ATTACH_TEXT or ext in ATTACH_IMAGES or ext in ATTACH_AUDIO
-    if originals:  # ORCH-3941: any type but one that runs when opened (ATTACH_REFUSED)
+    if originals and ext in ATTACH_ORIGINALS:
+        allowed = True
+    if any_type:  # ORCH-3941: any type but one that runs when opened (ATTACH_REFUSED)
         allowed = bool(re.fullmatch(r"[a-z0-9_-]{1,16}", ext)) and ext not in ATTACH_REFUSED
     if not dot or not stem.strip("._ -") or not allowed:
-        if originals and dot and ext in ATTACH_REFUSED:
+        if any_type and dot and ext in ATTACH_REFUSED:
             raise Refused(
                 "That kind of file cannot be attached: it runs when someone opens it (a program, an "
-                "installer or an Office file with macros). Save a document as docx, xlsx or pptx, or zip "
-                "the file."
+                "installer, a shortcut or an Office file with macros). Save a document as docx, xlsx or "
+                "pptx, or zip the file."
             )
-        if originals:
+        if any_type:
             raise Refused("That file needs a name with a type at the end, like report.html or data.csv.")
+        if originals:
+            raise Refused(
+                "That kind of file cannot be attached here. Text files, pictures, voice recordings, PDF "
+                "and Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) can."
+            )
         raise Refused("That kind of file cannot be attached. Text files, pictures and voice recordings can.")
     if stem.split(".")[0].lower() in _WIN_RESERVED:
         stem = "_" + stem
@@ -7051,6 +7062,7 @@ def attach(
     folder: str | None = None,
     request: bool = False,
     originals: bool = False,
+    any_type: bool = False,
 ) -> dict:
     """The file is written under gate -> ticket lock; the history line (its own lock) comes after.
     Keep `data` as a file in .orch/tickets/<id>/artifacts/ (name picked by attach_name; a clash gets
@@ -7064,7 +7076,7 @@ def attach(
     ticket_path(root, tid)
     with _locked(root, tid):
         _refuse_closed_agent(root, tid, by)  # before the file is written
-        res = _attach_write(root, tid, hint, data, exact, (folder,) if folder else (), originals)
+        res = _attach_write(root, tid, hint, data, exact, (folder,) if folder else (), originals, any_type)
     text = f"Attached {res['name']}"
     # done before: only the history line may be missing (an earlier call was refused as busy after the file
     # was written); add it if it is not there
@@ -7126,10 +7138,17 @@ def note_results(root: Path, ticket: dict, by: str) -> None:
 
 
 def _attach_write(
-    root: Path, tid: str, hint, data: bytes, exact: str | None, sub: tuple = (), originals: bool = False
+    root: Path,
+    tid: str,
+    hint,
+    data: bytes,
+    exact: str | None,
+    sub: tuple = (),
+    originals: bool = False,
+    any_type: bool = False,
 ) -> dict:
     load(root, tid)  # the id has the shape of a ticket id and the ticket exists
-    name = attach_name(exact or hint, originals)
+    name = attach_name(exact or hint, originals, any_type)
     if exact and name != exact:
         raise Refused("That file name is not allowed.")
     ext = _check_attach(name, data)

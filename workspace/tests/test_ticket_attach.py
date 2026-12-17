@@ -429,7 +429,7 @@ def test_attach_keeps_an_original_only_when_asked_and_only_what_it_says(proj, ru
 def test_attach_originals_still_refuses_what_runs_when_opened(proj, run, hint):
     tid = _new(run)
     with pytest.raises(Refused, match="runs when someone opens it"):
-        tickets.attach(proj, tid, hint, b"PK\x03\x04", "agent:x", originals=True)
+        tickets.attach(proj, tid, hint, b"PK\x03\x04", "agent:x", originals=True, any_type=True)
     assert tickets.artifacts_list(proj, tid) == []
 
 
@@ -453,7 +453,11 @@ def test_attach_originals_keeps_any_other_type_byte_for_byte(proj, run, hint, da
     tid = _new(run)
     with pytest.raises(Refused, match="Text files, pictures and voice recordings can"):
         tickets.attach(proj, tid, hint, data, "agent:x")
-    r = tickets.attach(proj, tid, hint, data, "agent:x", originals=True)
+    # the Inbox (outside senders) keeps the short list
+    if hint.rsplit(".", 1)[-1] not in tickets.ATTACH_TEXT:
+        with pytest.raises(Refused, match="PDF and Office documents"):
+            tickets.attach(proj, tid, hint, data, "agent:x", originals=True)
+    r = tickets.attach(proj, tid, hint, data, "agent:x", originals=True, any_type=True)
     assert r["name"] == hint and (proj / r["path"]).read_bytes() == data
 
 
@@ -461,7 +465,7 @@ def test_attach_originals_keeps_any_other_type_byte_for_byte(proj, run, hint, da
 def test_attach_originals_needs_a_name_with_a_type(proj, run, hint):
     tid = _new(run)
     with pytest.raises(Refused, match="type at the end"):
-        tickets.attach(proj, tid, hint, b"x", "agent:x", originals=True)
+        tickets.attach(proj, tid, hint, b"x", "agent:x", originals=True, any_type=True)
 
 
 def test_attach_originals_still_checks_text_pictures_and_documents(proj, run):
@@ -469,7 +473,7 @@ def test_attach_originals_still_checks_text_pictures_and_documents(proj, run):
     bad = (("a.png", b"<html>"), ("a.pdf", b"<html>"), ("a.md", b"\x00\x01"), ("a.csv", b"\xff\xfe"))
     for hint, data in bad:
         with pytest.raises(Refused):
-            tickets.attach(proj, tid, hint, data, "agent:x", originals=True)
+            tickets.attach(proj, tid, hint, data, "agent:x", originals=True, any_type=True)
     assert tickets.artifacts_list(proj, tid) == []
 
 

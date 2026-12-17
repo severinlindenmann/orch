@@ -1863,8 +1863,11 @@ function ticketPhone(q) {
 const TALK_SEND_MAX = 2000;  // run.send's limit (actions.MAX_TEXT)
 const TALK_TYPED_MAX = 1500;  // longer words go whole as a file (ORCH-4280, as New ticket's note.md): the message stays short
 // orch ticket attach takes any type (ORCH-3941) but one that runs when opened (orch's ATTACH_REFUSED)
-const TALK_REFUSED = ['exe', 'msi', 'msix', 'com', 'scr', 'bat', 'cmd', 'dll', 'sys', 'cpl', 'pif', 'vbs', 'vbe', 'wsf', 'wsh', 'hta', 'lnk', 'jar',
-  'apk', 'app', 'dmg', 'pkg', 'doc', 'dot', 'docm', 'dotm', 'xls', 'xlt', 'xlsm', 'xltm', 'xlsb', 'xlam', 'ppt', 'pot', 'pps', 'pptm', 'potm', 'ppsm', 'ppam'];
+const TALK_REFUSED = ['exe', 'msi', 'msix', 'com', 'scr', 'bat', 'cmd', 'dll', 'sys', 'cpl', 'pif', 'vbs', 'vbe',
+  'wsf', 'wsh', 'hta', 'lnk', 'jar', 'apk', 'app', 'dmg', 'pkg', 'reg', 'url', 'scf', 'command', 'jse', 'wsc', 'msp',
+  'appx', 'appxbundle', 'msixbundle', 'appref-ms', 'chm', 'msc', 'jnlp', 'gadget', 'inf', 'library-ms', 'search-ms',
+  'doc', 'dot', 'docm', 'dotm', 'xls', 'xlt', 'xlsm', 'xltm', 'xlsb', 'xlam', 'ppt', 'pot', 'pps', 'pptm', 'potm',
+  'ppsm', 'ppam', 'xla', 'xlm', 'xlw', 'xll', 'wll', 'ppa', 'sldm'];
 const TALK_AUDIO = /\.(webm|ogg|m4a|mp3|wav)$/i;
 const TALK_FILE_MAX = 25 * 1024 * 1024, TALK_FILES = 10;
 // The one feedback box (ORCH-422): words, a pasted screenshot, a dropped or picked file and a voice note, on Send back,
