@@ -542,6 +542,9 @@ HINTS = {
     "addon remove": "orch addon list",
     "addon uninstall": "orch addon list",
     "addon list": "turn one on with: orch addon add <name>",
+    "addon outdated": "read what changes first: orch addon update <name> --preview",
+    "addon update": "check it still works: orch addon list",
+    "addon back": "orch addon list",
     "addon check": _addon_check,
     "manager start": "talk to it in Focus, or join it: orch manager status",
     "manager stop": "start it again any time: orch manager start",
@@ -796,6 +799,11 @@ HINTS = {
     "skill show": "orch skill check <name>",
     "skill credits": "after you change an api-credits file: orch skill check",
     "skill review-due": "orch ticket list",
+    "activity": lambda d, a: (
+        None
+        if getattr(a, "follow", False)
+        else "orch activity --follow  (new lines as they happen; --ticket <id> for one ticket)"
+    ),
     "space new": _space_new_lead,
     "space lead": _space_lead,
     "space reports": _space_reports,
@@ -807,6 +815,13 @@ HINTS = {
     "space show": _space_show,
     "space finish": "orch space list  (orch space reopen <space> opens it again)",
     "space reopen": _space_show_again,
+    "space send": lambda d, a: (
+        f"follow it on its ticket: orch ticket show {d['key']}"
+        if isinstance(d, dict) and d.get("key")
+        else "orch space show <space>"
+    ),
+    "space hold": "work on each ticket with orch check; call orch space hold <space> again within 30 minutes",
+    "space release": "orch space show <space>",
     "space *": _space_show_again,
 }
 

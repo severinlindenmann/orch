@@ -163,6 +163,10 @@ pub fn invalid_grant() -> ApiError {
         "This sign-in code does not work. Start the sign-in again.",
     )
 }
+/// 403 with its own code (e.g. `handover_ended`, relay-signin.md `places`).
+pub fn forbidden_code(code: &'static str, m: impl Into<String>) -> ApiError {
+    e(StatusCode::FORBIDDEN, code, m)
+}
 /// 409: the relay may not send people back to this address (relay-signin.md).
 pub fn no_address(m: impl Into<String>) -> ApiError {
     e(StatusCode::CONFLICT, "no_address", m)

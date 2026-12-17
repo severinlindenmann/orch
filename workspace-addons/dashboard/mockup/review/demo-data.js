@@ -3,6 +3,17 @@
    shows why it waits on you (need). Order: most urgent first. */
 window.SWIPE_KIT='../../../../workspace/src/orch_ui/static/';
 window.SWIPE_ITEMS=[
+ /* ORCH-4241 (owner picked draft 3 of ORCH-4233): a choice with words is rows; a tap on a row picks it (round button);
+    the plan of the whole question sits once above the options; A's own steps are an Open row that never picks */
+ {id:'c41',kind:'choice',kindLabel:'Choose',icon:'cards',ticket:'DT-80',ticketId:'DT-80',ticketTitle:'Shop files address',when:'today 14:25',need:'Holds up the files address',
+  title:'OK to add the public name files.example.ch and a new storage site? Pick how to limit requests.',
+  why:'The plan has a rate limit, but the web server cannot do it without an add-on.',
+  then:'I add the name and the site the way you pick.',
+  preview:{type:'options',file:{type:'doc',heading:'files-address-plan-2026-12-15.md',md:true,paras:['# files.example.ch: plan for the public name','15 Dec 2026. Nothing changed yet. Needs your OK (name and production server).','## What changes','1. A new name files.example.ch that points at the shop server\n2. One new site on the shop server for the files\n3. The storage stays where it is; only the address is new','## Undo','Remove the name and the site; about 5 minutes.']},
+   options:[{id:'A',title:'Yes, with the rate-limit add-on',suggested:true,why:'the plan asked for a limit, and this is the only way to get one on this server',text:'The web server is rebuilt with the add-on; one restart, a few seconds for all sites.',
+     preview:{type:'doc',heading:'rate-limit-steps.md',md:true,paras:['# How the rate-limit add-on goes in','Only with option A. About 15 minutes, one restart.','1. Build the web server with the add-on on the test machine\n2. Copy it next to the old one; the old one stays\n3. Add the limit to the files site only: 60 requests a minute\n4. Restart once and check the other sites answer','## Undo','Put the old program back and restart. About 5 minutes.']}},
+    {id:'B',title:'Yes, without a rate limit for now (log only)',text:'No change to the web server; keys and private links still protect private files.'},
+    {id:'C',title:'Not now',text:'I stop after the gateway part and wait.'}]}},
  /* Stuck work (ORCH-1108): Home's rows of work that stopped, as cards first in line, with Home's own buttons and Open
     (the ticket, same tab). No Looks good / Don't do: there is nothing to approve. A row with no button (a helper waiting
     for an OK on its screen) shows Open alone. */
@@ -43,7 +54,7 @@ window.SWIPE_ITEMS=[
     first, and "Safe to merge" only when a script check found nothing. The click approves and merges this exact version. */
  {id:'m1',kind:'link',kindLabel:'Merge',icon:'link',ticket:'ORCH-512',ticketId:'ORCH-512',ticketTitle:'Release builds upload the app',when:'today 11:40',title:'Merge the CI workflow change of ORCH-512?',
   why:'It changes a CI workflow, so GitHub waits for you to approve it: your click approves this exact version and merges it with your own GitHub login.',okLabel:'Merge',
-  links:[{label:'Workflow changes',url:'https://github.com/'}],
+  open:'https://github.com/example/cafe/pull/1842',/* ORCH-4241: the change is one Open row; checks and version are chips */
   then:'It is merged on GitHub with your own login.',
   preview:{type:'doc',heading:'What goes out · 1 change',status:{tone:'done',text:'All 14 checks passed · checked 11:40'},chips:[{text:'Look at the red lines',tone:'bad'}],
    paras:['Workflow check, look at this: reads a secret (DEPLOY_KEY); runs a download straight in a shell.'],
@@ -55,7 +66,11 @@ window.SWIPE_ITEMS=[
     result to put beside it, a choice whose options have pictures (tick two options to compare them) and a short yes/no
     card that is as tall as its words. */
  {id:'s1',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-53',ticketId:'DT-53',ticketTitle:'Spring sale',when:'today 09:40',need:'Sends Friday 08:00',title:'Spring sale email',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',
+  okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',
+  parts:[/* ORCH-4241: one row per Done-when part: You asked for / You got, the proof as chips */
+   {asked:'The email has a version for phones',got:'Written and checked on a phone',state:'ok',proof:[{text:'Email on a phone',tone:'info'}]},
+   {asked:'20% off all beans from 20 to 27 March with the code SPRING20',got:'In the email and on the banner',state:'ok',proof:[{text:'Check passed',tone:'ok'}]},
+   {asked:'A flyer for the counter',got:'One page, A5',state:'ok',proof:[{text:'Flyer for the counter.pdf',tone:'info'}]}],
   then:'The ticket is done. The email goes out on Friday 08:00 to 312 people.',
   files:[{label:'Email on a computer',type:'img',src:'assets/email-desktop.png'},{label:'Email on a phone',type:'img',src:'assets/email-phone.png'},{label:'Website banner',type:'img',src:'assets/sale-banner.png'},{label:'Flyer for the counter.pdf',type:'pdf',src:'assets/spring-flyer.pdf'}],
   preview:{type:'doc',heading:'What was done',paras:['In short: the spring sale email is written, with a version for phones, a banner for the website and a flyer for the counter.','The offer is 20% off all beans from 20 to 27 March with the code SPRING20, as you wrote in the ticket.','The list has 312 people: regulars, online shop customers and people who only get the newsletter.']}},
@@ -64,6 +79,18 @@ window.SWIPE_ITEMS=[
   then:'The ticket is done. The report goes to the team.',
   files:[{label:'Weekly report.pdf',type:'pdf',src:'assets/weekly-report.pdf'}],
   preview:{type:'doc',heading:'What was done',paras:['In short: the report for 10 to 16 November is written, two pages, with sales per day and the survey.','Sales were 8,420, 6% above last week. The first Sunday opening brought 900 in four hours.','One thing to check: the report proposes a second person on the till on Saturday.']}},
+ /* ORCH-4328: a finished visual ticket shows its before and after picture side by side; one moved on with no
+    picture of the result says so in red in the strip and suggests Keep working */
+ {id:'s2b',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-54',ticketId:'DT-54',ticketTitle:'Start page',when:'today 08:05',title:'The start page shows what changed since yesterday',
+  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',
+  then:'The ticket is done. Nothing else starts.',
+  files:[{label:'Before: the start page today',type:'img',src:'assets/home-today.jpg'},{label:'After: what changed on top',type:'img',src:'assets/home-proposal.jpg'}],
+  preview:{type:'doc',heading:'What was done',paras:['In short: the start page now lists what changed since yesterday above the three cards.']}},
+ {id:'s2c',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-55',ticketId:'DT-55',ticketTitle:'Phone: pinned tickets',when:'today 07:50',title:'The phone keeps pinned tickets in one row',
+  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',
+  left:{tone:'bad',title:'No picture of the result',text:'Built in CI only. Look at the work itself before you close it.'},suggest:'no',
+  then:'The ticket is done. Nothing else starts.',
+  preview:{type:'doc',heading:'What was done',chips:[{text:'No picture of the result: built in CI only',tone:'bad'}],paras:['In short: pinned tickets stay in one row on the phone; built and tested in CI only.']}},
  {id:'s3',kind:'choice',kindLabel:'Choose',icon:'cards',ticket:'DT-46',ticketId:'DT-46',ticketTitle:'New start page',when:'today 10:20',need:'Blocks the new start page',title:'Start page: which layout?',
   why:'Three ways to show the start page. Pick the one you want.',
   then:'The helper builds the one you pick. You check it before it goes live.',
@@ -138,9 +165,10 @@ window.SWIPE_ITEMS=[
    {id:'B',title:'Inside Needs you',preview:{type:'page',src:'../home/home.html'},text:'The set is one row in the list.'}]}},
  {id:'g3',kind:'plan',kindLabel:'Plan',icon:'note',group:'Home look',ticket:'DT-50',ticketId:'DT-50',ticketTitle:'Home look',when:'today 11:04',title:'Drop the old “Review all” button',
   text:'With sets on Home, the separate “Review all” button repeats the same thing. Proposal: remove it; the menu keeps Review.',
+  why:'Good to know: two people still use the button each week; they find Review in the menu.',
   okLabel:'Remove it',suggest:'no',
   then:'The button goes; Review stays in the menu.',
-  preview:{type:'doc',heading:'What changes',paras:['Home: the “Review all” button is removed.','Menu: Review stays, with its count.']}},
+  preview:{type:'doc',heading:'home-review-button-plan-2026-12-16.md',md:true,paras:['# Drop the old Review all button','- Home: the “Review all” button is removed\n- Menu: Review stays, with its count\n- The sets on Home open Review at their first card\n- No new look: the existing set rows','## Why','Sets on Home do the same with one click less.','## Undo','Put the button back; one line in the Home page.']}},
  {id:'d1',kind:'draft',kindLabel:'Draft',icon:'page',ticket:'DT-41',ticketId:'DT-41',ticketTitle:'Home update',task:'d1',about:'Draw the “What changed today” block',when:'today 09:12',need:'Blocks the Home update',title:'Home: “What changed today” block',
   why:'The helper drew a new block for the top of Home.',okLabel:'Build it',
   then:'The helper builds it. You check it again before anyone sees it.',
@@ -186,7 +214,10 @@ window.SWIPE_ITEMS=[
   then:'The summary above uses these numbers.',
   preview:{type:'table',cols:['Topic','People','Of 48'],rows:[['Friendly team','40','83 %'],['Sunday opening','29','60 %'],['Waiting time','6','13 %'],['Prices','5','10 %'],['Oat milk','3','6 %'],['Music','2','4 %']]}},
  {id:'d7',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-47',ticketId:'DT-47',ticketTitle:'Opening hours page',when:'today 09:15',need:'A part you asked for may be missing',title:'New opening hours on the website',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',open:'https://example.com/pull/12',
+  okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'warn',title:'1 part has no evidence yet',text:'the poster at the door shows it',fill:'the poster at the door shows it'},checkSuggest:'no',open:'https://example.com/pull/12',
+  parts:[{asked:'Sunday 9–13 is on the website',got:'Page now says Sunday 9:00 – 13:00 · PR #12',state:'ok',proof:[{text:'Pull request #12',tone:'info'},{text:'Check passed',tone:'ok'}]},
+   {asked:'the Google entry shows it',got:'Saved; Google shows the new hours',state:'ok',proof:[]},
+   {asked:'the poster at the door shows it',got:'',state:'missing',proof:[]}],
   then:'The ticket is done as it is, although pull request #12 is not merged yet. The missing part is dropped: no new ticket is made for it.',
   files:[{label:'Opening hours page',type:'page',src:window.SWIPE_KIT+'samples/sample-page.html'},{label:'Door poster',type:'img',src:window.SWIPE_KIT+'demo-image.svg'},{label:'Shop window photo 1',type:'img',src:window.SWIPE_KIT+'demo-image.svg'},{label:'Shop window photo 2',type:'img',src:window.SWIPE_KIT+'demo-image.svg'},{label:'Shop window photo 3',type:'img',src:window.SWIPE_KIT+'demo-image.svg'},{label:'Shop window photo 4',type:'img',src:window.SWIPE_KIT+'demo-image.svg'},{label:'Shop window photo 5',type:'img',src:window.SWIPE_KIT+'demo-image.svg'},{label:'Shop window photo 6',type:'img',src:window.SWIPE_KIT+'demo-image.svg'}],/* the result's own files (ORCH-183); eight: 5 tiles and "+3 more" (ORCH-421) */
   preview:{type:'doc',heading:'What was done',paras:['In short: Sunday 9–13 is on the website and the Google entry.','No task covers: “the poster at the door shows it”','What to do: send it back and say which part is missing, or approve it if that part does not matter.'],

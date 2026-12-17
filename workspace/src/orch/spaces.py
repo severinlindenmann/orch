@@ -240,9 +240,15 @@ def _read(root: Path, sid: str) -> dict:
         raise Refused(f"There is no space {sid}. See your spaces with: orch space list")
     notes: list[str] = []
     doc = statefile.read_json(p, None, notes=notes)
-    if doc is None or problems(doc):
+    if doc is None:  # not JSON, a link, too big, or kept busy by another program (Windows) past the wait
+        why = notes[0].partition(" could not be read (")[2].partition(")")[0] if notes else ""
         raise Refused(
-            f"The space file {p.name} is damaged ({'; '.join(problems(doc))[:200] or 'not JSON'}). "
+            f"The space file {p.name} could not be read ({why or 'not JSON'}): it is damaged or another "
+            "program holds it. Try again; if it stays, fix it by hand or move it away."
+        )
+    if problems(doc):
+        raise Refused(
+            f"The space file {p.name} is damaged ({'; '.join(problems(doc))[:200]}). "
             "Fix it by hand or move it away."
         )
     return doc
@@ -437,12 +443,24 @@ def _open(sp: dict) -> None:
 def finish(root: Path, ref, by: str) -> dict:
     """Refused while a helper works on a ticket of the space. Open tickets keep their space and stay on
     the ticket list; a finished space can be opened again."""
-    from orch import runs
+    from orch import (
+        runs,
+        spaces_work,  # spaces_work imports this module
+    )
 
     sp = resolve(root, ref)
     if sp.get("finished_at"):
         raise Refused(f"{sp['name']} is finished already.")
-    busy = [t for t in tickets_of(root, sp["id"]) if runs.running(root, t["id"])]
+
+    def sent_off(sid: str) -> list[dict]:
+        """Tickets a helper works on, the lead's holds left out (they are let go below, ORCH-4226)."""
+        return [
+            t
+            for t in tickets_of(root, sid)
+            if runs.running(root, t["id"]) and runs.lead_of(runs.read(root, t["id"])) != sid
+        ]
+
+    busy = sent_off(sp["id"])
     if busy:
         k = busy[0].get("key") or busy[0]["id"]
         raise Refused(
@@ -453,12 +471,15 @@ def finish(root: Path, ref, by: str) -> dict:
     def fn(s):
         if s.get("finished_at"):
             return False
-        late = [t for t in tickets_of(root, s["id"]) if runs.running(root, t["id"])]
+        late = sent_off(s["id"])
         if late:  # a helper started since the first look
             raise Refused(f"A helper works on {_key(late[0])} in this space. Let it finish first.")
         s["finished_at"] = tickets.now()
 
-    return update(root, sp["id"], fn, by, "Finished the space")
+    with spaces_work.send_lock(root, sp["id"]):  # no send or hold between the look and the finish
+        sp = update(root, sp["id"], fn, by, "Finished the space")
+    spaces_work.release(root, sp["id"], [], by)  # the lead lets go of its tickets once it is finished
+    return sp
 
 
 def reopen(root: Path, ref, by: str) -> dict:

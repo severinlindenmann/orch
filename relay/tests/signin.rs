@@ -2168,3 +2168,186 @@ async fn two_sign_ins_in_two_tabs_of_one_browser_both_finish() {
     .await;
     assert_eq!(r.status(), 403);
 }
+
+// ---------- places (ORCH-4249) ----------
+
+async fn places(t: &T, w: &Ws, handover: &str) -> (u16, Value) {
+    t.call(
+        w,
+        "POST",
+        "/v1/signin/places",
+        Some(json!({ "handover": handover })),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn places_lists_the_persons_workspaces_only_for_a_live_sign_in_on_the_asking_workspace() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let w2 = t.add_ws("Archive").await;
+    let w3 = t.add_ws("Not hers").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner", &w2.id: "member" })).await;
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/workspaces/{}/dashboard", w2.id),
+            Some(json!({"url": "https://archive.example.com"})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    // w2 sends its local dashboard port: never handed to another workspace
+    let r = t
+        .http
+        .get(format!("{}/v1/whoami", t.base))
+        .header("X-Orch-Workspace", &w2.id)
+        .header("Authorization", format!("Bearer {}", w2.token))
+        .header("X-Orch-Local-Port", "64381")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+
+    let (f, code) = sign_in(&t, &w, &anna).await;
+    let (s, v) = exchange(&t, &w, &code, &f.verifier).await;
+    assert_eq!(s, 200, "{v}");
+    let hid = v["handover"].as_str().unwrap().to_string();
+    assert!(hid.starts_with("sh_") && hid.len() > 40, "{hid}");
+
+    let (s, v) = places(&t, &w, &hid).await;
+    assert_eq!(s, 200, "{v}");
+    let items = v["items"].as_array().unwrap();
+    let ids: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        ids,
+        vec![w2.id.as_str(), w.id.as_str()],
+        "by name, only hers"
+    );
+    assert_eq!(items[0]["name"], "Archive");
+    assert_eq!(items[0]["dashboard_url"], "https://archive.example.com");
+    assert_eq!(items[0]["current"], false);
+    assert_eq!(items[1]["current"], true);
+    assert_eq!(items[1]["dashboard_url"], Value::Null);
+    for it in items {
+        assert_eq!(it["online"], true, "both called the relay just now");
+        for never in ["local_port", "pins", "right"] {
+            assert!(it.get(never).is_none(), "{never} leaked: {it}");
+        }
+    }
+    assert!(!v.to_string().contains(&w3.id));
+
+    // another workspace cannot use this hand-over, nor can a made-up one work
+    let (s, v) = places(&t, &w2, &hid).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (403, Some("handover_ended")),
+        "{v}"
+    );
+    let (s, _) = places(&t, &w, "sh_madeupmadeupmadeupmadeupmadeupmadeupmadeup").await;
+    assert_eq!(s, 403);
+    for bad in [
+        json!({}),
+        json!({"handover": 5}),
+        json!({"handover": "rp_x"}),
+    ] {
+        let (s, _) = t.call(&w, "POST", "/v1/signin/places", Some(bad)).await;
+        assert_eq!(s, 422);
+    }
+    // no workspace token: no list
+    let r = http()
+        .post(format!("{}/v1/signin/places", t.base))
+        .json(&json!({ "handover": hid }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+
+    // the right on the asking workspace goes: ended
+    let (s, _) = t
+        .admin_json(
+            "PATCH",
+            &format!("/admin/api/people/{}", anna.id),
+            Some(json!({"workspaces": { &w2.id: "member" }})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let (s, _) = places(&t, &w, &hid).await;
+    assert_eq!(s, 403);
+    // given back: the same hand-over works again (the dashboard's own check decides about its session)
+    let (s, _) = t
+        .admin_json(
+            "PATCH",
+            &format!("/admin/api/people/{}", anna.id),
+            Some(json!({"workspaces": { &w.id: "owner", &w2.id: "member" }})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let (s, _) = places(&t, &w, &hid).await;
+    assert_eq!(s, 200);
+
+    // a Reset ends every hand-over of the person
+    let (s, _) = t
+        .admin_json(
+            "POST",
+            &format!("/admin/api/people/{}/reset", anna.id),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200);
+    let (s, v) = places(&t, &w, &hid).await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("handover_ended")));
+    let n: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM signin_handovers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn a_hand_over_ends_after_thirty_days_and_when_the_person_is_removed() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let mut ids = vec![];
+    for _ in 0..2 {
+        let (f, code) = sign_in(&t, &w, &anna).await;
+        let (s, v) = exchange(&t, &w, &code, &f.verifier).await;
+        assert_eq!(s, 200, "{v}");
+        ids.push(v["handover"].as_str().unwrap().to_string());
+    }
+    assert_ne!(ids[0], ids[1], "one per sign-in");
+    // at most MAX_HANDOVERS live per person and workspace: the oldest go first
+    let mut more = vec![];
+    for _ in 0..orch_relay::places::MAX_HANDOVERS {
+        let id = orch_relay::places::new_handover(&t.app.db.lock().unwrap(), &w.id, &anna.id, 0)
+            .unwrap();
+        more.push(id);
+    }
+    assert_eq!(places(&t, &w, &ids[1]).await.0, 403, "pushed out");
+    assert_eq!(places(&t, &w, more.last().unwrap()).await.0, 200);
+    ids[1] = more.pop().unwrap();
+    // the first is older than 30 days
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE signin_handovers SET created_at=created_at-?1 WHERE hash=?2",
+            rusqlite::params![
+                orch_relay::places::HANDOVER_SECS,
+                orch_relay::util::token_hash(&ids[0])
+            ],
+        )
+        .unwrap();
+    assert_eq!(places(&t, &w, &ids[0]).await.0, 403);
+    assert_eq!(places(&t, &w, &ids[1]).await.0, 200);
+    orch_relay::places::purge(&t.app.db.lock().unwrap(), now());
+    let (s, _) = t
+        .admin_json("DELETE", &format!("/admin/api/people/{}", anna.id), None)
+        .await;
+    assert_eq!(s, 204);
+    assert_eq!(places(&t, &w, &ids[1]).await.0, 403);
+}

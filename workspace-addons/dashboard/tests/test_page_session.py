@@ -600,6 +600,16 @@ ACT_ARGS = {
     "chat.make_ticket": {"id": "m_abcdefghijkl"},
     "chat.move": {"id": "m_abcdefghijkl", "to": "chat"},  # ORCH-3060: Move / Undo in Chat
     "inbox.put": {"items": ["m_0123456789abcdef"], "ticket": TID},  # ORCH-4001: the Inbox
+    # ORCH-4224: the Spaces list and a Space page
+    "space.new": {"name": "Summer camp 2027"},
+    "space.edit": {"space": "s_abc123", "goal": "Forty children"},
+    "space.todo": {"space": "s_abc123", "text": "Book the bus"},
+    "space.done": {"space": "s_abc123", "item": "d1"},
+    "space.move": {"space": "s_abc123", "item": "d1", "stage": "later"},
+    "space.remove": {"space": "s_abc123", "item": "d1"},
+    "space.notes": {"space": "s_abc123", "text": "Two need gluten-free food."},
+    "space.finish": {"space": "s_abc123"},
+    "space.reopen": {"space": "s_abc123"},
     "inbox.new": {"items": ["b_0123456789abcdef"]},
     "inbox.delete": {"items": ["m_0123456789abcdef"]},
     "inbox.restore": {"items": ["m_0123456789abcdef"]},
@@ -632,6 +642,8 @@ ACT_ARGS = {
     "run.local.stop": {"ticket": TID, "job": "j_abcdefghij"},
     "card.once": {"ticket": TID, "key": "q1", "digest": "a" * 64, "confirmed": True},
     "card.term": {"ticket": TID, "key": "q1", "digest": "a" * 64},
+    "chat.term": {"ticket": TID, "text": "brew upgrade --cask codex"},
+    "chat.term.stop": {"ticket": TID, "job": "j_abcdefghij"},
     "run.allow": {"ticket": TID, "job": "j_abcdefghij", "shown": "sh tools/hello.sh"},
     "run.allow.remove": {"entry": "a_0123456789"},
     "addon.start": {},
@@ -643,6 +655,7 @@ ACT_ARGS = {
     "private.allow": {"name": "mine", "key": "a" * 64},
     "addon.set": {"name": "scheduler", "on": True},
     "addon.uninstall": {"name": "scheduler"},
+    "addon.link": {"do": "read", "link": "https://example.invalid/a.git"},
     "share.set": {"on": True},
     "workflow.set": {"on": True},
     "reviewer.set": {"on": True},

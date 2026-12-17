@@ -10,6 +10,9 @@ struct ChatsListView: View {
     @Environment(AppModel.self) private var model
     @State private var deleting: ConversationID?
     @State private var query = ""
+    /// What the results show (ORCH-4236): `query` once typing paused for `WorkspacesListRules.searchWait`, so a search over
+    /// every chat does not run on each key. Clearing the field shows the list at once.
+    @State private var searched = ""
     @State private var sheet: ShellSheet?
     @State private var showSettings = false
     /// Many workspaces (ORCH-3434 pick B): All / Needs your OK / Unread above the one list by time.
@@ -32,6 +35,11 @@ struct ChatsListView: View {
             .background(Theme.bg.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .refreshable { await model.refresh() }
+            .task(id: query) {
+                if WorkspacesListRules.isBlank(query) { searched = ""; return }
+                try? await Task.sleep(for: WorkspacesListRules.searchWait)
+                if !Task.isCancelled { searched = query }
+            }
             .confirmDelete($deleting) { id in model.deleteChat(id) }
             // `-startTab settings` (tests, screenshots) and old callers that set `model.tab = .settings`.
             .task(id: model.tab) { if model.tab == .settings { model.tab = .chats; showSettings = true } }
@@ -100,8 +108,8 @@ struct ChatsListView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            searchResults(ChatBuilder.search(query, model.chatData, rows: model.chatRooms))
+        if !WorkspacesListRules.isBlank(query), !WorkspacesListRules.isBlank(searched) {
+            searchResults(ChatBuilder.search(searched, model.chatData, rows: model.chatRooms))
         } else if model.showsLoadingPlaceholder && model.message == nil {
             VStack(spacing: 0) {
                 ForEach(0..<3, id: \.self) { _ in
@@ -252,7 +260,7 @@ struct ChatsListView: View {
 
     @ViewBuilder private func searchResults(_ result: ChatSearchResult) -> some View {
         // Workspaces by the name shown here (the phone's own name for it, else the workspace's), ORCH-3434
-        let named = WorkspacesListRules.named(query, model.workspaceSummaries) { WorkspaceAlias.name(for: $0.workspace) }
+        let named = WorkspacesListRules.named(searched, model.workspaceSummaries) { WorkspaceAlias.name(for: $0.workspace) }
         let rooms = named + model.workspaceSummaries.filter { s in result.rooms.contains { $0.id == s.id } && !named.contains { $0.id == s.id } }
         if result.isEmpty && rooms.isEmpty { Text("No match on this phone.").themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }
         if !rooms.isEmpty {
@@ -350,6 +358,9 @@ enum WorkspacesListRules {
     static let manyFrom = 6
     static func isMany(_ count: Int) -> Bool { count >= manyFrom }
     static let searchPlaceholder = "Search workspaces, chats, messages"
+    /// ORCH-4236: the search runs once typing pauses this long.
+    static let searchWait: Duration = .milliseconds(200)
+    static func isBlank(_ query: String) -> Bool { query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     static let needsYouPrefix = "Needs your OK: "
 
     static func filtered(_ summaries: [WorkspaceSummary], _ filter: WorkspaceFilter) -> [WorkspaceSummary] {

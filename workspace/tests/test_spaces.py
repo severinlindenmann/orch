@@ -335,6 +335,33 @@ def test_same_file_name_at_once_gets_two_files(proj, run):
     assert sorted(p.name for p in folder.iterdir()) == sorted(names)  # nothing half made is left
 
 
+def test_reading_while_another_writes_never_says_damaged(proj, run):
+    # ORCH-4343: on Windows a read that met the writer's rename was refused as a damaged file
+    sp = new_space(run)
+    errors, stop = [], threading.Event()
+
+    def read():
+        while not stop.is_set():
+            try:
+                spaces.load(proj, sp["id"])
+            except Exception as e:
+                errors.append(repr(e))
+                return
+
+    readers = [threading.Thread(target=read) for _ in range(3)]
+    for th in readers:
+        th.start()
+    try:
+        for i in range(40):
+            spaces.todo(proj, sp["id"], "human:tester", text=f"Item {i}")
+    finally:
+        stop.set()
+        for th in readers:
+            th.join()
+    assert not errors
+    assert len(space_file(proj, sp["id"])["todos"]) == 40
+
+
 def test_move_refuses_what_it_would_ignore(proj, run, new_ticket):
     new_space(run, "A")
     new_space(run, "B")
@@ -450,16 +477,21 @@ def test_todo_note_and_taking_a_file_off(proj, run, space_ok):
     (proj / "wall.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 16)
     (proj / "plan.txt").write_text("plan", encoding="utf-8")
     ok(run, "space", "todo", sp["id"], "Camera on the wall", "--file", "wall.png", "--file", "plan.txt")
-    d = ok(run, "space", "todo", sp["id"], "--item", "d1", "--note", "No power outlet outside.\nSee the picture.")[
-        "todo"
+    d = ok(
+        run, "space", "todo", sp["id"], "--item", "d1", "--note", "No power outlet outside.\nSee the picture."
+    )["todo"]
+    assert d["note"] == "No power outlet outside.\nSee the picture." and d["files"] == [
+        "wall.png",
+        "plan.txt",
     ]
-    assert d["note"] == "No power outlet outside.\nSee the picture." and d["files"] == ["wall.png", "plan.txt"]
     assert ok(run, "space", "show", sp["id"])["rows"][0]["note"].startswith("No power outlet")
     space_ok(space_file(proj, sp["id"]))
     files = proj / ".orch" / "spaces" / sp["id"] / "files"
     d = ok(run, "space", "todo", sp["id"], "--item", "d1", "--remove-file", "wall.png")["todo"]
     assert d["files"] == ["plan.txt"] and not (files / "wall.png").exists() and (files / "plan.txt").exists()
-    assert "no file called" in refused(run, "space", "todo", sp["id"], "--item", "d1", "--remove-file", "x.png")
+    assert "no file called" in refused(
+        run, "space", "todo", sp["id"], "--item", "d1", "--remove-file", "x.png"
+    )
     assert "Name the to-do" in refused(run, "space", "todo", sp["id"], "New", "--remove-file", "plan.txt")
     d = ok(run, "space", "todo", sp["id"], "--item", "d1", "--note", "")["todo"]
     assert "note" not in d

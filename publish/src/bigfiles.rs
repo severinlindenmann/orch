@@ -535,7 +535,14 @@ pub async fn serve_object(
             }
         }
     }
-    match s.get(&o.key, range).await {
+    let range = match crate::ranges::byte_range(range, o.size.max(0) as u64) {
+        crate::ranges::ByteRange::Full => None,
+        crate::ranges::ByteRange::Part(a, b) => Some(format!("bytes={a}-{b}")),
+        crate::ranges::ByteRange::Unsatisfiable => {
+            return crate::ranges::unsatisfiable(o.size.max(0) as u64)
+        }
+    };
+    match s.get(&o.key, range.as_deref()).await {
         Ok(up) => {
             let status =
                 StatusCode::from_u16(up.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);

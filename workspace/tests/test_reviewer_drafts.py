@@ -186,3 +186,27 @@ def test_the_result_card_shows_each_picture_once_and_not_the_options(proj, run, 
     assert code == 0, out + err
     files = review.check_card(tickets.load(proj, tid), proj)["files"]
     assert [f["name"] for f in files] == ["Plakat blau in Druckgrösse", "notes.png"]
+
+
+def test_a_pick_between_written_plans_needs_no_picture_of_the_result(proj, run, new_ticket, facts):
+    """ORCH-3588: the owner picked a written plan (.md); its build is in sub-tickets, so no picture is due."""
+    assert run("config", "set", "workflow.reviewer", "on", "--by", "human:tester")[0] == 0
+    tid = new_ticket("Plan the proof check")
+    assert run("ticket", "tidy", tid, "Plan the proof check", "--description", "d", "--done-when",
+               "a plan is picked", "--by", "human:tester")[0] == 0  # fmt: skip
+    (proj / "a.md").write_text("Plan A\n")
+    (proj / "b.md").write_text("Plan B\n")
+    args = ["ask", tid, "Which plan?", "--choose", "Which plan?", "--then", "I make the tickets."]
+    args += ["--option", "A=Both:a.md", "--option", "B=One:b.md", "--json", "--by", "agent:x"]
+    code, out, err = run(*args)
+    assert code == 0, out + err
+    review.decide(proj, tid, json.loads(out)["id"], "ok", "A", by=ME, via="dashboard", person=True)
+    assert (
+        run("check", "add", tid, "Make the tickets", "--covers", "a plan is picked", "--by", "agent:x")[0]
+        == 0
+    )
+    assert run("check", "done", tid, "c1", "--pr", PR, "--note", "tickets made", "--by", "agent:x")[0] == 0
+    tickets.set_summary(proj, tid, "Plan A picked; build tickets made.", "agent:x")
+    tickets.set_status(proj, tid, "review", "human:tester")
+    row = _row(proj, tid)
+    assert "no picture of the built result" not in row["why"]

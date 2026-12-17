@@ -199,6 +199,6 @@ def test_places_is_what_the_limit_counts(monkeypatch, tmp_path):
     from orch import runs_live
 
     monkeypatch.setattr(runs_live, "live_alive", lambda root: [{"ticket": "t_a"}, {"ticket": "t_b"}])
-    monkeypatch.setattr(runs_live, "oneshot_alive", lambda root: [{"ticket": "t_c"}])
+    monkeypatch.setattr(runs_live, "oneshot_alive", lambda root, live=None: [{"ticket": "t_c"}])
     monkeypatch.setattr(runs_live, "max_live", lambda root: 4)
     assert runs_live.places(tmp_path) == {"held": 3, "max": 4}

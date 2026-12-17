@@ -136,11 +136,15 @@ def start(root: Path, ref, by: str, *, model: str | None = None, agent: str | No
 
 
 def stop(root: Path, ref, by: str) -> dict:
-    """Stop the space's lead. Its chat stays; reports from now on wait for its next start."""
+    """Stop the space's lead. Its chat stays; reports from now on wait for its next start. Every ticket it
+    holds is let go at once (ORCH-4337), not only when its lease runs out."""
+    from orch import spaces_work
+
     sp = spaces.resolve(root, ref)
     tid = lead_id(root, sp["id"])
     stopped = bool(tid and runs.running(root, tid) and runs_live.stop(root, tid, hold=True))
-    return {"space": sp["id"], "lead": state(root, sp), "stopped": stopped}
+    released = spaces_work.release(root, sp["id"], [], by)
+    return {"space": sp["id"], "lead": state(root, sp), "stopped": stopped, "released": released}
 
 
 # ---- report-back -------------------------------------------------------------------------------------------

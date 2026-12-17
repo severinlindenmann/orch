@@ -44,7 +44,9 @@ No other values. No uploads, no free SVG, no hex colours. Ids and tokens never c
   and `look_by`.
 - **Phone:** reads `icon`, `color` from `GET /v1/phone/workspaces`; stores nothing of its own.
 - Applied at once, never pending: unlike the description these are no free text and cannot carry instructions.
-  A look change is not part of `workspaces.json` (agents do not need it): no version bump, no refresh-hint.
+  Since ORCH-4229 (16 Dec 2026) `workspaces.json` carries each other workspace's `icon` and `color` (no `look_by`) for
+  the Relay page's contact cards: a change of the stored look bumps the version and sends a refresh-hint to the related
+  workspaces, at most once a minute per workspace; the same look sent again (every connect) sends nothing.
 
 ## CLI (agents and people)
 

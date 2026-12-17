@@ -42,6 +42,7 @@ BLOCKS = (
     "flow",
     "contacts",
     "conversations",
+    "workspaces",
 )
 # Same pattern as `link` in contracts/addon-view.schema.json (tests/test_views.py compares them).
 _LINK = re.compile(
@@ -624,6 +625,8 @@ def _block_ok(b) -> bool:
         return _contacts_ok(b)
     if t == "conversations":
         return _conversations_ok(b)
+    if t == "workspaces":
+        return _workspaces_ok(b)
     if t == "radio":
         opts = b.get("options")
         return (
@@ -767,6 +770,100 @@ def _conversations_ok(b):
         and isinstance(items, list)
         and len(items) <= 12
         and all(map(_conversation_ok, items))
+    )
+
+
+# Workspace contact cards (ORCH-4229; contracts/addon-view.schema.json $defs/workspaces)
+_TAG = re.compile(r"^[a-z0-9-]{1,24}$")
+_LOOK_ICON = re.compile(r"^[a-z0-9-]{1,40}$")
+_LOOK_COLOR = re.compile(r"^[a-z]{1,20}$")
+_RIGHT = ("yes", "always", "ask", "no")
+
+
+def _tags_ok(v):
+    return isinstance(v, list) and len(v) <= 8 and all(isinstance(t, str) and _TAG.fullmatch(t) for t in v)
+
+
+def _look_ok(d):
+    i, c = d.get("icon"), d.get("color")
+    return (i is None or (isinstance(i, str) and bool(_LOOK_ICON.fullmatch(i)))) and (
+        c is None or (isinstance(c, str) and bool(_LOOK_COLOR.fullmatch(c)))
+    )
+
+
+def _rights_ok(r):
+    return _keys_only(r, ("tasks", "work")) and r.get("tasks") in _RIGHT and r.get("work") in _RIGHT
+
+
+def _ws_card_ok(w):
+    return (
+        _keys_only(
+            w,
+            (
+                "id",
+                "name",
+                "icon",
+                "color",
+                "online",
+                "seen",
+                "description",
+                "tags",
+                "messages",
+                "you",
+                "they",
+                "link",
+                "last",
+            ),
+        )
+        and isinstance(w.get("id"), str)
+        and bool(_WS.fullmatch(w["id"]))
+        and _display(w, "name", 60)
+        and _look_ok(w)
+        and isinstance(w.get("online"), bool)
+        and _opt_text(w, "seen", 40)
+        and _opt_text(w, "description")
+        and _tags_ok(w.get("tags"))
+        and w.get("messages") in ("both", "out", "in", "none")
+        and _rights_ok(w.get("you"))
+        and _rights_ok(w.get("they"))
+        and _opt(w, "link", _link)
+        and _opt_text(w, "last", 40)
+    )
+
+
+def _ws_phone_ok(p):
+    return (
+        _keys_only(p, ("name", "kind", "online", "seen", "days_left"))
+        and _display(p, "name", 60)
+        and p.get("kind") in ("phone", "browser")
+        and isinstance(p.get("online"), bool)
+        and _opt_text(p, "seen", 40)
+        and _opt(p, "days_left", _int)
+    )
+
+
+def _workspaces_ok(b):
+    items, own, phones = b.get("items"), b.get("own"), b.get("phones", [])
+    return (
+        _keys_only(b, ("type", "title", "own", "items", "phones", "empty"))
+        and _opt_text(b, "title", 60)
+        and (
+            own is None
+            or (
+                _keys_only(own, ("name", "icon", "color", "description", "tags"))
+                and _display(own, "name", 60)
+                and _look_ok(own)
+                and _opt_text(own, "description")
+                and (own.get("tags") is None or _tags_ok(own["tags"]))
+            )
+        )
+        and isinstance(items, list)
+        and len(items) <= 50
+        and all(map(_ws_card_ok, items))
+        and isinstance(phones, list)
+        and len(phones) <= 20
+        and all(map(_ws_phone_ok, phones))
+        and _opt(b, "empty", _empty)
     )
 
 

@@ -141,9 +141,9 @@ def test_result_card_keeps_the_plain_line_when_a_check_failed_or_a_step_has_no_e
     t = _ticket()
     failed = [{"type": "command", "ref": "pytest", "exit": 1}]
     t["checklist"] = [{"text": "Write it", "done": True, "evidence": failed}]
-    assert review.check_card(t)["why"] == "The helper says this is ready for your check."
+    assert "why" not in review.check_card(t)  # ORCH-4241: no generic line; the parts say what is done
     t["checklist"] = [{"text": "Write it", "done": True}]
-    assert review.check_card(t)["why"] == "The helper says this is ready for your check."
+    assert "why" not in review.check_card(t)
 
 
 def test_result_card_with_an_open_step_and_an_uncovered_part_names_both():

@@ -1507,6 +1507,24 @@ def _run_local(a):
     return ["run", "local", _tid(a.get("ticket"))], [], [_text(a.get("text"), "command", limit=1001)]
 
 
+def _chat_term(a):
+    """Run here on a command in a helper's chat message (ORCH-4307, draft A of ORCH-4303): `orch run here
+    <ticket> -- <line>`. The core opens a window in the plain terminal with the line waiting for the person's Enter
+    there (a one-time code, the workspace folder), as a card's Run in terminal (card.term). A person-grant op, the
+    owner's own sign-in only."""
+    _only(a, ("ticket", "text"))
+    return ["run", "here", _tid(a.get("ticket"))], [], [_text(a.get("text"), "command", limit=1001)]
+
+
+def _chat_term_stop(a):
+    """Stop in a chat Run here terminal's header (ORCH-4307): Ctrl+C into that job's own window only."""
+    _only(a, ("ticket", "job"))
+    job = a.get("job")
+    if not isinstance(job, str) or not re.fullmatch(r"j_[a-z0-9]{10}", job):
+        raise BadRequest("That is not a command of this ticket.")
+    return ["run", "here-stop", _tid(a.get("ticket")), job], [], []
+
+
 def _run_local_stop(a):
     _only(a, ("ticket", "job"))
     job = a.get("job")
@@ -1948,6 +1966,93 @@ def addon_add(root: Path, orch_bin: str | None, args) -> tuple[int, str, dict | 
     if page_job is not None:
         page_job.setdefault("here", True)  # launched from this workspace
     return 202, "", page_job
+
+
+ADDON_LINK_DO = ("read", "add", "look", "update", "back")
+# An add-on from a link is a program that runs as the owner on this computer (ORCH-4320): only the owner's own
+# sign-in link at this computer may add, update or take it back; never another person's sign-in or a framed page.
+ADDON_LINK_OWNER_ONLY = (
+    "Only the owner of this computer can add an add-on from a link, here on its own dashboard."
+)
+ADDON_LINK_TIMEOUT = 600  # a fetch and a new Python environment with its packages
+SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:
+    """An add-on from a git link (ORCH-4320), the person's clicks: `read` the card of a link (nothing is added),
+    `add` exactly what the card showed (its commit, refused when the content differs), `look` for an update of
+    an added one (its change card), `update` to what that card showed, `back` to the version before. One run of
+    `orch addon ...`, waited for: it never reinstalls orch, so nothing restarts."""
+    if not isinstance(args, dict):
+        raise BadRequest("The arguments must be an object.")
+    _only(args, ("do", "link", "name", "commit", "expect"))
+    if not session:
+        raise NeedsPerson(SIGNIN)
+    if not orch_bin:
+        raise Unavailable("The orch command is not available here.")
+    do, name, link = args.get("do"), args.get("name"), args.get("link")
+    if do not in ADDON_LINK_DO:
+        raise BadRequest("That is not something orch can do with an add-on from a link.")
+    expect = args.get("expect")
+    if do in ("add", "update") and not (isinstance(expect, str) and SHA_RE.fullmatch(expect)):
+        raise BadRequest("Read the add-on's card first.")
+    if do in ("add", "look", "update", "back") and not (isinstance(name, str) and ADDON.fullmatch(name)):
+        raise BadRequest("Pick an add-on.")
+    try:
+        from orch import addongit
+    except ImportError:
+        raise Unavailable("Adding an add-on from a link needs a newer orch. Update orch first.") from None
+    if do in ("read", "add"):
+        if not isinstance(link, str) or not link.strip() or len(link) > 400:
+            raise BadRequest("Paste a git link.")
+        try:
+            where = addongit.parse(link.strip())
+        except addongit.Refused as e:
+            raise BadRequest(str(e).removeprefix("Refused: ")) from None
+        if do == "add":
+            commit = args.get("commit")
+            if not (isinstance(commit, str) and SHA_RE.fullmatch(commit)):
+                raise BadRequest("Read the add-on's card first.")
+            # exactly the version the card showed; the link's branch or tag stays the one updates follow
+            spec = addongit.spec(where["link"], name, where["ref"])
+            argv = ["addon", "add", spec, "--commit", commit, "--yes", "--expect", expect, "--json"]
+        else:
+            argv = ["addon", "add", link.strip(), "--preview", "--json"]
+    elif do == "look":
+        argv = ["addon", "update", name, "--preview", "--json"]
+    elif do == "update":
+        argv = ["addon", "update", name, "--yes", "--expect", expect, "--json"]
+    else:
+        argv = ["addon", "back", name, "--yes", "--json"]
+    try:
+        r = _run(
+            [*argv0(orch_bin), *argv],
+            cwd=root,
+            env=human_env(root, orch_bin),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=ADDON_LINK_TIMEOUT,
+            stdin=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired:
+        return 504, "That took too long. Look at the add-on list before you try again.", None
+    except OSError:
+        raise Unavailable("orch could not be started. Try again.") from None
+    try:
+        data = json.loads(r.stdout or "null")
+    except ValueError:
+        data = None
+    if r.returncode != 0 or not isinstance(data, dict) or "error" in data:
+        said = data.get("error") if isinstance(data, dict) else None
+        lines = [ln for ln in (r.stderr or "").splitlines() if ln.strip() and not ln.startswith("Next")]
+        text = str(said or (lines[0] if lines else "That did not work. Nothing was changed."))
+        return 409, text.removeprefix("Refused: ")[:600], None
+    if do != "read" and do != "look":
+        forget_static()
+        _audit(root, "addon.link", {"name": name or data.get("name", ""), "do": do})
+    return 200, "", {"do": do, "card": data}
 
 
 def addon_job(root: Path) -> dict | None:
@@ -2393,6 +2498,8 @@ OPS = {
     "run.take_back": _run_take_back,
     "run.continue": _run_continue,
     "run.local": _run_local,
+    "chat.term": _chat_term,
+    "chat.term.stop": _chat_term_stop,
     "run.local.stop": _run_local_stop,
     "card.once": _card_once,
     "run.allow": _run_allow,
@@ -2477,7 +2584,16 @@ TERMINAL_OWNER_ONLY = "Only the owner can turn typing into the plain terminal on
 # add-on page's pass (security review ORCH-3279).
 # ORCH-3274: Run once and the list of commands allowed without asking are the same kind of power
 LOCAL_RUN_OPS = frozenset(
-    {"run.local", "run.local.stop", "card.once", "card.term", "run.allow", "run.allow.remove"}
+    {
+        "run.local",
+        "run.local.stop",
+        "card.once",
+        "card.term",
+        "chat.term",
+        "chat.term.stop",
+        "run.allow",
+        "run.allow.remove",
+    }
 )
 LOCAL_RUN_OWNER_ONLY = (
     'Only the owner can run a "!" command, from their own sign-in (orch login). Ask the owner to run it.'
@@ -2486,6 +2602,12 @@ BROWSER_ENV = "ORCH_BROWSER_PERSON"  # orch.people.BROWSER_ENV: the core refuses
 REQUEST_PERSON: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "orch_request_person", default=None
 )
+# ORCH-4350: this request is the workspace's owner on their own password or remote sign-in (tokenlogin.is_owner,
+# from the session record on the server, never the request). Set by the server per request; it lets only the
+# OWNER_SIGNIN_OPS through (a "!" line, Run once, Run in terminal on a card and the plain terminal's typing switch
+# that Run in terminal turns on first), nothing else that is the owner's alone (people list, web apps).
+OWNER_SIGNIN_OPS = LOCAL_RUN_OPS | {"terminal-typing.set"}
+REQUEST_OWNER: contextvars.ContextVar[bool] = contextvars.ContextVar("orch_request_owner", default=False)
 
 
 def actor(root: Path | None = None) -> str:
@@ -2869,14 +2991,21 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     request that carries the page session; False = watch-only (the click is refused)."""
     if isinstance(op, str) and op.startswith(PEOPLE_OPS) and REQUEST_PERSON.get():
         raise NeedsPerson(PEOPLE_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-1486)
-    if op == "terminal-typing.set" and REQUEST_PERSON.get():
+    if op == "terminal-typing.set" and REQUEST_PERSON.get() and not REQUEST_OWNER.get():
         raise NeedsPerson(TERMINAL_OWNER_ONLY)
-    if op in LOCAL_RUN_OPS and REQUEST_PERSON.get():
-        raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-3279)
+    if op in LOCAL_RUN_OPS and REQUEST_PERSON.get() and not REQUEST_OWNER.get():
+        # a token-login browser is never the owner (ORCH-3279); the owner's own sign-in is (ORCH-4350)
+        raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)
     if op in OWNER_ONLY_OPS and REQUEST_PERSON.get():
         raise NeedsPerson(WEB_APP_OWNER_ONLY)
+    if op == "addon.link" and REQUEST_PERSON.get():
+        raise NeedsPerson(
+            ADDON_LINK_OWNER_ONLY
+        )  # outside code runs as the owner: never another person's click
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
+    if op == "addon.link":  # an add-on from a git link (ORCH-4320)
+        return addon_link(root, orch_bin, args, session)
     if op == "inbox.drop":
         return inbox_drop(root, orch_bin, args, session)
     if op == "space.todo" and isinstance(args, dict) and args.get("files"):
@@ -3224,6 +3353,8 @@ PERSON_GRANT_OPS = frozenset(
         "logins.replace",
         "card.run",
         "card.term",  # ORCH-3600: Run in terminal on a card (the person's click only)
+        "chat.term",  # ORCH-4307: Run here on a command in a helper's chat message (the person's click only)
+        "chat.term.stop",
         "contact.accept",  # ORCH-1203: accepting a contact and Stop trusting are a signed-in person's own clicks
         "contact.withdraw",
         "contact.take_back",  # ORCH-2538: Take back an Always is the signed-in person's own click too
@@ -3243,6 +3374,10 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
     environment (on Linux another process of the same user reads it there). A status poll gets a short keyed
     read-only grant, so a poll leaves no file behind."""
     env = human_env(root, orch_bin)
+    if op in OWNER_SIGNIN_OPS and REQUEST_PERSON.get() and REQUEST_OWNER.get():
+        env.pop(
+            BROWSER_ENV, None
+        )  # the owner's own sign-in (ORCH-4350): the core's walls take it as the owner
     fds: tuple[int, ...] = ()
     if op in PERSON_GRANT_OPS:
         if not session:

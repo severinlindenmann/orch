@@ -1,13 +1,14 @@
 /* Mockup of the Tickets calendar (ORCH-1081, owner picked draft C on 20 Nov). Draws the month (weeks as rows, Late on
    the left) or the week from the sample tickets with the master looks (widgets.css .cal-*). Today is fixed at
-   Fri 20 Nov 2026 so the pictures stay the same. Only the due day is shown. View, day and filters live in the address
+   Fri 20 Nov 2026 so the pictures stay the same. The due day is shown, and a Waiting ticket with no due day sits on
+   the day it waits until (ORCH-4346), never late. View, day and filters live in the address
    (?view=week&day=2026-11-23). The product: dashboard pages/tickets.js calendarView(). */
 (() => {
 'use strict';
 const TODAY = '2026-11-20';
-const PAGE = {todo:'ticket-copy.html', working:'ticket-working.html', needs:'ticket-question.html', check:'ticket-review.html', done:'ticket-done.html'};
-const WORD = {todo:'To do', working:'Working', needs:'Needs you', check:'Check', done:'Done'};
-// number, title, status, person, due day ('' = no due date), due time
+const PAGE = {waiting:'ticket-copy.html', todo:'ticket-copy.html', working:'ticket-working.html', needs:'ticket-question.html', check:'ticket-review.html', done:'ticket-done.html'};
+const WORD = {waiting:'Waiting', todo:'To do', working:'Working', needs:'Needs you', check:'Check', done:'Done'};
+// number, title, status, person, due day ('' = no due date), due time; a Waiting ticket: the day and time it waits until
 const RAW = [
  [8, 'Print flyers for the street fair', 'todo', 'Ben', '', ''],
  [9, 'Which supplier for the gift boxes?', 'needs', 'Ben', '2026-11-20', '18:30'],
@@ -40,6 +41,7 @@ const RAW = [
  [37, 'Send the quote to the bakery', 'todo', 'Ben', '2026-11-12', ''],
  [38, 'Wrap the gift boxes for the fair', 'done', 'Ben', '2026-11-20', ''],
  [39, 'Clean up the customer address list', 'todo', 'Anna', '2026-11-25', '16:00'],
+ [40, 'Ask the landlord about the heating', 'waiting', 'Ben', '2026-11-24', '09:00'],
 ];
 const ALL = RAW.map(([n, title, status, person, due, time]) => ({key:'ORCH-' + n, title, status, person, due, time}));
 
@@ -71,7 +73,8 @@ const sync = () => { const u = new URL(location.href), set = (k, v) => v ? u.sea
 
 /* tickets */
 const shown = () => ALL.filter(t => (!S.person || t.person === S.person) && (!S.q || (t.key + ' ' + t.title).toLowerCase().includes(S.q.toLowerCase())));
-const late = t => !!t.due && t.due < TODAY && t.status !== 'done';
+const late = t => !!t.due && t.due < TODAY && t.status !== 'done' && t.status !== 'waiting';
+const until = t => t.status === 'waiting' ? 'Until ' + t.time : '';
 const order = (a, b) => (a.status === 'done') - (b.status === 'done') || (a.time || '99').localeCompare(b.time || '99') || a.key.localeCompare(b.key, 'en', {numeric:true});
 const dueOn = day => shown().filter(t => t.due === day).sort(order);
 const byDue = (a, b) => a.due.localeCompare(b.due) || order(a, b);
@@ -79,7 +82,7 @@ const lateList = () => shown().filter(late).sort(byDue);
 const notLate = day => dueOn(day).filter(t => !late(t));
 // One rule for a full day everywhere: from five tickets on, three show and the rest sit behind "+N more".
 const cut = ts => ts.length > 4 ? ts.slice(0, 3) : ts;
-const tone = t => late(t) ? 'late' : t.status === 'done' ? 'done' : t.due === TODAY ? 'today' : '';
+const tone = t => late(t) ? 'late' : t.status === 'done' ? 'done' : t.due === TODAY && !until(t) ? 'today' : '';
 const href = t => '../../ticket/' + PAGE[t.status];
 
 /* small builders: text always goes in as text */
@@ -90,9 +93,10 @@ const h = (tag, attrs, ...kids) => { const e = document.createElement(tag);
 const put = (e, ...kids) => { for (const c of kids.flat(3)) if (c != null && c !== false) e.append(c); return e; };
 const icon = t => UI.statusIcon(t.status);
 const keyOf = t => h('span', {class:'key', text:t.key});
-const dueWords = t => late(t) ? 'Was due ' + dayShort(t.due) : t.due === TODAY ? (t.time ? 'Due ' + t.time : 'Due today') : 'Due ' + dayShort(t.due) + (t.time ? ', ' + t.time : '');
+const dueWords = t => until(t) ? 'Until ' + dayShort(t.due) + ', ' + t.time : late(t) ? 'Was due ' + dayShort(t.due) : t.due === TODAY ? (t.time ? 'Due ' + t.time : 'Due today') : 'Due ' + dayShort(t.due) + (t.time ? ', ' + t.time : '');
 const dueTag = t => late(t) ? h('span', {class:'chip danger', text:'Late'})
   : t.status === 'done' ? null
+  : until(t) ? h('span', {class:'cal-time', text:until(t)})
   : t.due === TODAY ? h('span', {class:'chip warning', text:t.time ? 'Due ' + t.time : 'Today'})
   : t.time ? h('span', {class:'cal-time', text:t.time}) : null;
 const label = t => t.key + ' ' + t.title + ', ' + WORD[t.status] + ', ' + dueWords(t);
@@ -100,12 +104,12 @@ const label = t => t.key + ' ' + t.title + ', ' + WORD[t.status] + ', ' + dueWor
 // One line on a day: status icon, title, then time and person (and the status word on the phone).
 const chip = (t, o = {}) => h('a', {class:'cal-chip', href:href(t), 'data-tone':tone(t), title:t.key + ' ' + t.title + ' · ' + t.person, 'aria-label':label(t)},
   icon(t), h('span', {class:'cal-chip-t'}, keyOf(t), ' ', t.title),
-    o.meta !== false ? h('span', {class:'cal-chip-m', text:[o.word && WORD[t.status], t.time, t.person].filter(Boolean).join(' · ')}) : null);
+    o.meta !== false ? h('span', {class:'cal-chip-m', text:[o.word && WORD[t.status], until(t) || t.time, t.person].filter(Boolean).join(' · ')}) : null);
 // A row in a day's list (the master short row): title, one fact line, Late or Today on the right.
 const row = (t, o = {}) => h('a', {class:'short-row', href:href(t)}, icon(t),
   h('span', {class:'grow'}, h('span', {class:'short-title'}, keyOf(t), ' ', t.title),
-    h('span', {class:'short-fact', text:[t.person, WORD[t.status], o.date ? dueWords(t) : t.time && !late(t) ? 'Due ' + t.time : ''].filter(Boolean).join(' · ')})),
-  h('span', {class:'short-side'}, late(t) ? h('span', {class:'chip danger', text:'Late'}) : t.due === TODAY && t.status !== 'done' ? h('span', {class:'chip warning', text:'Today'}) : null));
+    h('span', {class:'short-fact', text:[t.person, WORD[t.status], o.date ? dueWords(t) : until(t) ? 'Waits until ' + t.time : t.time && !late(t) ? 'Due ' + t.time : ''].filter(Boolean).join(' · ')})),
+  h('span', {class:'short-side'}, late(t) ? h('span', {class:'chip danger', text:'Late'}) : t.due === TODAY && t.status !== 'done' && !until(t) ? h('span', {class:'chip warning', text:'Today'}) : null));
 // A full-width ticket card for the agenda: status, title, person, due.
 const pill = t => { const p = h('span', {class:'pill' + (['working', 'needs', 'done'].includes(t.status) ? ' ' + t.status : '')}); p.append(icon(t), WORD[t.status]); return p; };
 const full = t => h('a', {class:'cal-card', href:href(t), 'data-tone':tone(t)},

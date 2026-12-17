@@ -229,3 +229,119 @@ test('outside review: a removal that arrives at the removed place itself still a
   const after = P.describe(got.list, 'https://a.example', {name: 'A'}, NOW + 2);          // ... then the page describes itself
   assert.equal(P.live(after).length, 0);
 });
+
+// ---- one list from three sources (ORCH-4249)
+const R = (id, name, extra = {}) => Object.assign({id, name, icon: null, color: null, current: false, dashboard_url: null, online: true, last_seen: null, web_app: false}, extra);
+const W = (name, extra = {}) => Object.assign({name, folder: name, needs: null, here: false, url: null, icon: null, color: null}, extra);
+const S = (url, name, extra = {}) => P.check(Object.assign({id: P.newId(), url, name, kind: 'workspace', changed: NOW}, extra));
+
+test('merge: each workspace once, joined on the relay id, the address or the saved workspace id', () => {
+  const relay = [R('ws_a', 'Alpha', {dashboard_url: 'https://alpha.example.org'}), R('ws_b', 'Beta', {dashboard_url: 'https://beta.example.org:8443'})];
+  const saved = [S('https://ALPHA.example.org/', 'My alpha'), S('https://beta.example.org:8443/x', 'Beta saved'), S('https://other.example.org', 'Other')];
+  const rows = P.merge(relay, [], saved, {computer: 'mac-studio'});
+  assert.deepEqual(rows.map(r => r.name), ['Alpha', 'Beta', 'Other']);  // the relay's name wins, by name order
+  assert.deepEqual(rows.map(r => r.sources), [{relay: true, computer: false, saved: true}, {relay: true, computer: false, saved: true}, {relay: false, computer: false, saved: true}]);
+});
+
+test('merge: the current workspace is first and joins relay, this computer and the saved row', () => {
+  const relay = [R('ws_z', 'Zeta', {current: true, dashboard_url: 'https://zeta.example.org'}), R('ws_a', 'Alpha', {dashboard_url: 'https://a.example.org'})];
+  const local = [W('Zeta', {here: true, url: 'http://127.0.0.1:8791'}), W('Mid', {url: 'http://127.0.0.1:8792', needs: 2})];
+  const saved = [S('https://zeta.example.org', 'Zeta saved', {wsid: 'ws_' + 'a'.repeat(24)})];
+  const rows = P.merge(relay, local, saved, {pageLocal: false, hereNeeds: 3});
+  assert.deepEqual(rows.map(r => r.name), ['Zeta', 'Alpha', 'Mid']);
+  assert.equal(rows[0].here, true);
+  assert.deepEqual(rows[0].sources, {relay: true, computer: true, saved: true});
+  assert.equal(rows[0].needs, 3);
+  assert.equal(rows.filter(r => r.here).length, 1);
+});
+
+test('merge: a saved row that is this page is the current workspace', () => {
+  const rows = P.merge([], [], [S('https://me.example.org', 'Me'), S('https://you.example.org', 'You')], {hereUrl: 'https://me.example.org'});
+  assert.deepEqual(rows.map(r => [r.name, r.here]), [['Me', true], ['You', false]]);
+});
+
+test('merge: rows that disagree both stay; an item that ties two rows joins them', () => {
+  const relay = [R('ws_a', 'Alpha', {dashboard_url: 'https://alpha.example.org'}), R('ws_a2', 'Alpha too', {dashboard_url: 'https://alpha2.example.org'})];
+  assert.equal(P.merge(relay, [], [S('https://third.example.org', 'Third')], {}).length, 3);
+  const bridge = S('https://alpha.example.org', 'Bridge', {wsid: 'ws_' + 'b'.repeat(24)});
+  assert.equal(P.merge(relay, [], [bridge], {}).length, 2);
+  const tie = [S('https://alpha.example.org', 'One'), S('https://alpha2.example.org', 'Two', {wsid: 'ws_' + 'c'.repeat(24)})];
+  assert.equal(P.merge([R('ws_x', 'X', {dashboard_url: 'https://alpha.example.org'}), R('ws_y', 'Y', {dashboard_url: 'https://alpha2.example.org'})], [], tie, {}).length, 2);
+});
+
+test('merge: norm joins scheme, host case, default port and trailing slash', () => {
+  assert.equal(P.norm('HTTPS://Ex.Org:443/'), P.norm('https://ex.org'));
+  assert.notEqual(P.norm('https://ex.org:8443'), P.norm('https://ex.org'));
+  assert.notEqual(P.norm('http://ex.org'), P.norm('https://ex.org'));
+  assert.equal(P.norm('http://127.0.0.1:8791/#home'), P.norm('http://localhost:8791'));
+  assert.equal(P.norm('nonsense with spaces ://'), null);
+});
+
+test('merge: the best way in is the https address, then 127.0.0.1 on a local page', () => {
+  const relay = [R('ws_a', 'Alpha', {dashboard_url: 'https://alpha.example.org'})];
+  const local = [W('Alpha', {url: 'http://127.0.0.1:8791'})];
+  const saved = [S('https://alpha.example.org', 'A', {wsid: 'ws_' + 'd'.repeat(24)})];
+  const joined = P.merge(relay, local, saved, {pageLocal: true});
+  assert.equal(joined.length, 1);  // the saved row joins by address, the computer row by its name (once on each side)
+  assert.equal(joined[0].href, 'https://alpha.example.org');  // https first
+  assert.equal(joined[0].localUrl, 'http://127.0.0.1:8791');  // 127.0.0.1 is second
+  const local2 = P.merge([], local, [], {pageLocal: true})[0];
+  assert.equal(local2.href, 'http://127.0.0.1:8791');
+});
+
+test('merge: 127.0.0.1 rows are named for the computer and not links when the page is not local', () => {
+  const local = [W('Rigi', {url: 'http://127.0.0.1:8792'}), W('Stopped', {url: null})];
+  const away = P.merge([], local, [], {pageLocal: false, computer: 'mac-studio'});
+  const rigi = away.find(r => r.name === 'Rigi'), stopped = away.find(r => r.name === 'Stopped');
+  assert.equal(rigi.href, null);
+  assert.deepEqual(rigi.lineParts, ['On mac-studio']);
+  assert.deepEqual(stopped.lineParts, ['Not running']);
+  const here = P.merge([], local, [], {pageLocal: true, computer: 'mac-studio'}).find(r => r.name === 'Rigi');
+  assert.equal(here.href, 'http://127.0.0.1:8792');
+  // a saved 127.0.0.1 place is this browser's own computer, not the dashboard's: still a link, never "On <computer>"
+  const mine = P.merge([], [], [S('http://127.0.0.1:9000', 'Mine')], {pageLocal: false, computer: 'mac-studio'})[0];
+  assert.deepEqual([mine.href, mine.lineParts], ['http://127.0.0.1:9000', ['Only in this browser']]);
+});
+
+test('merge: offline and addressless relay rows are shown, with the reason, and are not links', () => {
+  const relay = [R('ws_o', 'Off', {online: false, dashboard_url: 'https://off.example.org'}), R('ws_n', 'NoAddress'), R('ws_ok', 'Fine', {dashboard_url: 'https://fine.example.org'})];
+  const rows = Object.fromEntries(P.merge(relay, [], [], {}).map(r => [r.name, r]));
+  assert.deepEqual([rows.Off.href, rows.Off.lineParts], [null, ['Offline']]);
+  assert.deepEqual([rows.NoAddress.href, rows.NoAddress.lineParts], [null, ['Address not set']]);
+  assert.equal(rows.Fine.href, 'https://fine.example.org');
+});
+
+test('merge: a relay row and a workspace of this computer with the same name, once on each side, are one row', () => {
+  const rows = P.merge([R('ws_o', 'Off', {online: false}), R('ws_p', 'Twin'), R('ws_q', 'Twin')], [W('Off', {url: 'http://127.0.0.1:8793'}), W('Twin', {url: 'http://127.0.0.1:8794'})], [S('http://127.0.0.1:8793', 'Off')], {pageLocal: true});
+  assert.deepEqual(rows.map(r => r.name), ['Off', 'Twin', 'Twin', 'Twin']);  // Twin is twice at the relay: nothing is joined by name
+  const off = rows[0];
+  assert.deepEqual(off.sources, {relay: true, computer: true, saved: true});
+  assert.equal(off.href, 'http://127.0.0.1:8793');  // the relay says offline, but it runs here and this page is local
+  const away = P.merge([R('ws_o', 'Off', {online: false})], [W('Off', {url: 'http://127.0.0.1:8793'})], [], {pageLocal: false, computer: 'mac'})[0];
+  assert.deepEqual([away.href, away.lineParts], [null, ['Offline']]);
+});
+
+test('merge: an http address that is not local is marked not secure; local and https are not', () => {
+  const rows = Object.fromEntries(P.merge([], [], [S('http://nb.example.org:8790', 'Plain'), S('https://ok.example.org', 'Secure'), S('http://127.0.0.1:9000', 'Mine')], {pageLocal: true}).map(r => [r.name, r]));
+  assert.equal(rows.Plain.insecure, true);
+  assert.equal(rows.Secure.insecure, false);
+  assert.equal(rows.Mine.insecure, false);
+  assert.deepEqual(rows.Mine.lineParts, ['Only in this browser']);
+});
+
+test('merge: bad input gives an empty list and never throws', () => {
+  assert.deepEqual(P.merge(null, undefined, 'x', null), []);
+  assert.deepEqual(P.merge([{}], [{}], [{}], {}).length >= 0, true);
+});
+
+test('merge: review guards: two relay workspaces on one address stay two; a saved 127.0.0.1 place does not join this computer off a local page; a name never makes a row current', () => {
+  const two = P.merge([{id: 'a', name: 'A', dashboard_url: 'https://x.example'}, {id: 'b', name: 'B', dashboard_url: 'https://x.example'}], [], [], {});
+  assert.equal(two.length, 2);
+  const saved = [{id: 's1', name: 'Mine', url: 'http://127.0.0.1:8080', kind: 'dashboard'}];
+  const local = [{name: 'Lab', url: 'http://127.0.0.1:8080', here: false}];
+  assert.equal(P.merge([], local, saved, {pageLocal: false}).length, 2);
+  assert.equal(P.merge([], local, saved, {pageLocal: true}).length, 1);
+  const byName = P.merge([{id: 'r1', name: 'Home', current: true}], [{name: 'Home', url: 'http://127.0.0.1:9', here: false}], [], {pageLocal: true});
+  assert.equal(byName.length, 2);
+  assert.equal(byName.filter(r => r.here).length, 1);
+});

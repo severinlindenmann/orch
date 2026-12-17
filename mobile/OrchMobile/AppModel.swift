@@ -131,7 +131,18 @@ final class AppModel {
     var v2ReadSent: [String: Int] = UserDefaults.standard.dictionary(forKey: "v2ReadSent") as? [String: Int] ?? [:]
     /// Read marks from the workspaces already applied here, per chat id.
     var v2ReadApplied: [String: Int] = [:]
-    func setV2(_ f: V2Fold) { if v2 != f { v2 = f } }
+    func setV2(_ f: V2Fold) { if v2 != f { v2 = f; v2Changed.fire() } }
+    /// ORCH-4237: one refresh and one feed pull at a time; a call while one runs waits for one more pass after it.
+    @ObservationIgnored let refreshFlight = SingleFlight()
+    @ObservationIgnored let feedFlight = SingleFlight()
+    /// Fires when the fold changed (a pull, a live batch, a push): opening a ticket waits on it instead of a timer.
+    @ObservationIgnored let v2Changed = ChangeSignal()
+    /// Grows on every sign-out or new pairing: a refresh, pull or live stream started before it drops what it fetched.
+    @ObservationIgnored var dataGeneration = 0
+    /// The live stream is connected now: it brings new items within a moment, so nothing needs to poll for them.
+    @ObservationIgnored var liveUp = false
+    /// When the last refresh ended (a return to the app refreshes when this is older than a moment).
+    @ObservationIgnored var lastRefreshAt: Date?
     func setV2Pending(_ id: String, _ v: String?) { v2Pending[id] = v }
     /// ORCH-3999: a request answer the relay took (card id -> option id), and one that did not go (card id -> option id).
     /// The card keeps the chosen answer in sight with its ticks or "Not sent" instead of showing its buttons again as if
@@ -154,10 +165,11 @@ final class AppModel {
     private(set) var pendingAnswerAt: [String: Date] = [:]
     private(set) var sendingAnswers: Set<String> = []
     private var undoTimers: [String: Task<Void, Never>] = [:]
-    /// 5 s undo window; UI tests widen it with `-undoSeconds N`.
+    /// 2 s undo window (owner, 15 Dec, ORCH-4230 q1: 5 s held every answer back); UI tests widen it with `-undoSeconds N`.
+    static let defaultUndoSeconds: Double = 2
     var undoDelay: Duration = {
         let v = UserDefaults.standard.double(forKey: "undoSeconds")
-        return .milliseconds(Int((v > 0 ? v : 5) * 1000))
+        return .milliseconds(Int((v > 0 ? v : AppModel.defaultUndoSeconds) * 1000))
     }()
     var notificationsEnabled = true
 
@@ -165,6 +177,8 @@ final class AppModel {
     let useMock: Bool
     /// Workspaces the person accepted on this phone (ORCH-1204); the mock relay keeps them in memory.
     let trust: TrustStore
+    /// Each signed message and question is checked once (ORCH-4235): the verdict is reused while its key holds.
+    @ObservationIgnored let verdicts = SignatureVerdicts()
     /// Validly signed messages from a workspace not accepted yet: shown only after Accept (never acted on).
     private(set) var held: [String: [PhoneMessage]] = [:]
     /// Ids of messages refused per workspace (a wrong, missing or changed signature, or the relay's copy differs).
@@ -207,7 +221,7 @@ final class AppModel {
          pendingSignOut: PendingSignOut.Store? = nil) {
         self.useMock = useMock
         self.pendingSignOut = pendingSignOut ?? (useMock ? .memory() : .keychain)
-        self.trust = useMock ? .memory() : .keychain
+        self.trust = useMock ? .memory() : .appKeychain
         let mock = useMock ? MockRelay() : nil
         self.mock = mock
         self.session = session
@@ -254,6 +268,8 @@ final class AppModel {
             }
             LocalSnapshotStore.delete(at: snapshotURL)
         }
+        memoryWarning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
+                                                               object: nil, queue: nil) { [bytes = blobCache] _ in bytes.empty() }
     }
 
     /// Reads the credentials again after an unavailable read (refresh, back in the app). Found: carry on with the same
@@ -292,6 +308,9 @@ final class AppModel {
         let sp = PerfSignpost.begin("AppModel.restoreSnapshot"); defer { PerfSignpost.end(sp) }
         guard let s = LocalSnapshotStore.load(from: snapshotURL, phoneId: phoneId) else { return }
         workspaces = s.workspaces
+        // ORCH-4235: the rows were checked before they were saved; while the key that signed each one is still accepted
+        // it is shown at once, without a check on the main thread
+        verdicts.restore(s.verdicts ?? [:], messages: s.messages, questions: s.questions)
         // With the switch on, kept questions get the full check again before the first frame (never an unchecked row).
         questions = signedOnly ? checkedQuestions(s.questions) : s.questions
         questionLog = signedOnly ? s.questionLog.filter { $0.value.message.envelope != nil } : s.questionLog
@@ -322,9 +341,11 @@ final class AppModel {
         guard let phone = credentials?.phoneId, revision != snapshotRevision else { return }
         snapshotRevision = revision
         let cut = messages.count > LocalSnapshot.messageLimit
+        let kept = Array(messages.prefix(LocalSnapshot.messageLimit))
         LocalSnapshotStore.save(LocalSnapshot(phoneId: phone, savedAt: lastUpdated ?? Date(), workspaces: workspaces, questions: questions,
-            questionLog: questionLog, messages: Array(messages.prefix(LocalSnapshot.messageLimit)), updates: updates, answers: answers,
-            messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) }), to: snapshotURL)
+            questionLog: questionLog, messages: kept, updates: updates, answers: answers,
+            messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) },
+            verdicts: verdicts.saved(messages: kept, questions: questions)), to: snapshotURL)
     }
 
     /// The ticket of a sent message by its client_id (from the list, else the workspace's ack).
@@ -705,34 +726,70 @@ final class AppModel {
     var retryDelay: Duration = .seconds(1)
     /// Unit tests of the loop against the mock set this instead of the launch argument.
     var watchInMock = false
+    /// While the live stream is up the list poll waits this many ticks (ORCH-4235): only the lists the feed does not
+    /// carry (workspaces online, settings, the older routes) are read, once a minute instead of every 10 s.
+    nonisolated static let ticksPerPollWhileLive = 6
+
+    /// Whether this tick of the watch loop reads the lists (`quietTicks`: ticks since the last read).
+    nonisolated static func pollsOnTick(liveUp: Bool, quietTicks: Int) -> Bool {
+        !liveUp || quietTicks >= ticksPerPollWhileLive
+    }
 
     /// Keeps lists and chats current: the app shell runs one loop while paired and active, cancelling it in the background.
     /// 10 s; nothing runs against the in-process mock unless `-watchLoop YES` (UI tests must see an idle app).
+    /// The first refresh runs at once (ORCH-4237: coming back to the app waited up to 10 s for fresh data).
     func watchWhileOpen(every interval: Duration = .seconds(10)) async {
         if useMock && !UserDefaults.standard.bool(forKey: "watchLoop") && !watchInMock { return }
         let pollInterval: Duration = useMock && UserDefaults.standard.bool(forKey: "mockMakeTicket") ? .seconds(2) : interval
+        var first = true, quietTicks = 0
         while !Task.isCancelled {
+            // ORCH-4235: no list poll while the live stream is up (a quiet minute does no work); it runs when the stream is down
+            if first || Self.pollsOnTick(liveUp: liveUp, quietTicks: quietTicks) {
+                await refresh(retry: first, quiet: true)   // the first one may meet a network that is not ready yet
+                quietTicks = 0
+            }
+            first = false
             try? await Task.sleep(for: pollInterval)
-            if Task.isCancelled { break }
-            await refresh(retry: false, quiet: true)
+            quietTicks += 1
         }
         persistSnapshotNow()   // the app went to the background: keep what the debounce has not written yet
     }
 
     /// `quiet`: the periodic refresh must not flip `isLoading`.
+    /// One refresh at a time (ORCH-4237): the poll, a push, pull to refresh and an answer all came here at once, and a
+    /// slower, older answer was shown after a newer one. A call while one runs waits for one more pass after it.
     func refresh(retry: Bool = true, quiet: Bool = false) async {
         reloadCredentialsIfNeeded()
         guard phase == .ready || phase == .notifyStep, credentials != nil else { return }
         if !quiet { isLoading = true }
         defer { if !quiet { isLoading = false } }
+        if retry { refreshRetry = true }   // a call that joins a run keeps its cold-start retry for the next pass
+        await refreshFlight.run { [weak self] in await self?.refreshPass() }
+    }
+    /// Some caller of the pass to come asked for the one quiet retry of a network that is not ready yet.
+    @ObservationIgnored private var refreshRetry = false
+
+    /// Back in the app (ORCH-4237): fresh at once unless a refresh just ended (the watch loop's first pass, a push).
+    func refreshIfStale(olderThan seconds: TimeInterval = 2) async {
+        if refreshFlight.isRunning { return }   // one just started (the watch loop's first pass on the way back)
+        if let at = lastRefreshAt, Date().timeIntervalSince(at) < seconds { return }
+        await refresh(quiet: true)
+    }
+
+    private func refreshPass() async {
+        let retry = refreshRetry
+        refreshRetry = false
+        guard phase == .ready || phase == .notifyStep, credentials != nil else { return }
+        let generation = dataGeneration
+        defer { if generation == dataGeneration { lastRefreshAt = Date() } }
         do {
-            do { try await load() }
+            do { try await load(generation) }
             catch where retry && !useMock && Self.isOffline(error) {
                 // Cold start: the first request can run before the network is ready. Once more before the banner.
                 try await Task.sleep(for: retryDelay)
-                try await load()
+                try await load(generation)
             }
-        } catch { handle(error) }
+        } catch { if generation == dataGeneration { handle(error) } }
     }
 
     /// The phone did not reach the relay at all (ORCH-3698: the client turns a URLError into `RelayError.network`).
@@ -749,7 +806,8 @@ final class AppModel {
         return false
     }
 
-    private func load() async throws {
+    /// `generation`: a sign-out or new pairing while the requests ran drops their answers.
+    private func load(_ generation: Int) async throws {
         do {
             async let w = client.workspaces()
             async let q = client.questions()
@@ -758,17 +816,20 @@ final class AppModel {
             async let st = try? await client.settings()
             // Assign only what changed: an unchanged poll must not redraw (XCUITest idle, battery).
             let newWorkspaces = try await w, newQuestions0 = try await q.deduplicated(), newUpdates = await u
+            let newSettings = await st
+            guard generation == dataGeneration else { return }
             if workspaces != newWorkspaces { workspaces = newWorkspaces }
+            await warmVerdicts(questions: newQuestions0)   // new ones are checked off the main thread
             let newQuestions = checkedQuestions(newQuestions0)   // after the workspaces: their listed keys are the hints
             if questions != newQuestions { questions = newQuestions }
             if updates != newUpdates { updates = newUpdates }
-            if let st = await st, settings != st { settings = st }
+            if let st = newSettings, settings != st { settings = st }
             await syncV2()
             for qid in QuestionClosing.closedByTicket(questions: questions, updates: updates, answers: answers, pending: Set(pendingAnswers.keys)) {
                 answers[qid] = ""; markAnsweredElsewhere(qid)
             }
             await reloadMessages()
-            guard credentials != nil else { return }   // a 401 on /messages logged the phone out: keep that message, load nothing more
+            guard credentials != nil, generation == dataGeneration else { return }   // a 401 on /messages logged the phone out: keep that message, load nothing more
             applyTakenBack()
             for item in questions where questionLog[item.id] != item { questionLog[item.id] = item }
             if message != nil { message = nil }
@@ -787,6 +848,7 @@ final class AppModel {
         do { page = try await client.messages(after: nil, limit: pageSize) }
         catch RelayError.unauthorized { handle(RelayError.unauthorized); return }
         catch { return }
+        await warmVerdicts(messages: page.items)
         merge(page.items)
         // the relay answers again: the earlier-messages row may try again, at most once a minute
         if olderFailed, Date().timeIntervalSince(olderFailedAt ?? .distantPast) >= olderRetryAfter { olderFailed = false }
@@ -796,6 +858,7 @@ final class AppModel {
         while extra < 5, let c = cursor, !unlistedSentClientIds().isEmpty {
             do {
                 let p = try await client.messages(after: c, limit: pageSize)
+                await warmVerdicts(messages: p.items)
                 merge(p.items); cursor = p.next; messagesNext = p.next; extra += 1
             } catch RelayError.unauthorized { handle(RelayError.unauthorized); return } catch { break }
         }
@@ -828,6 +891,15 @@ final class AppModel {
                    uniquingKeysWith: { a, _ in a })
     }
 
+    /// Runs the envelope checks of rows not seen yet off the main thread (ORCH-4235); `checked` then only looks them up.
+    private func warmVerdicts(messages: [PhoneMessage] = [], questions: [Question] = []) async {
+        guard let me = credentials?.phoneId ?? (useMock ? "ph_mock000000" : nil) else { return }
+        let accepted = trust.accepted(), hints = keyHints, signedOnly = signedOnly, store = verdicts
+        await Task.detached(priority: .userInitiated) {
+            store.warm(messages: messages, questions: questions, me: me, accepted: accepted, hints: hints, signedOnly: signedOnly)
+        }.value
+    }
+
     /// The phone's own check of what workspaces send (contracts/msgsig.md): only accepted, unchanged (or, until the
     /// hard cut, unsigned) messages are shown; validly signed ones from a workspace not accepted yet wait in `held`.
     private func checked(_ items: [PhoneMessage]) -> [PhoneMessage] {
@@ -838,8 +910,8 @@ final class AppModel {
             // Only this phone's own messages skip the check; one that claims another phone is never shown.
             if m.fromPhone { return m.message.from == me ? m : nil }
             // What is shown is rebuilt from the signed bytes, never the relay's JSON fields (ORCH-1296).
-            let (verdict, signed) = IncomingCheck.shown(m.message, me: me, accepted: accepted, hints: hints, signedOnly: signedOnly)
-            let shown = signed.map { PhoneMessage(message: $0, workspaceName: m.workspaceName, deliveredAt: m.deliveredAt, clientId: m.clientId) }
+            let (verdict, copy) = verdicts.shown(m.message, me: me, accepted: accepted, hints: hints, signedOnly: signedOnly)
+            let shown = copy.map { PhoneMessage(message: $0, workspaceName: m.workspaceName, deliveredAt: m.deliveredAt, clientId: m.clientId) }
             switch (verdict, shown) {
             case (.ok, let s?), (.unsigned, let s?): return s
             case (.held, let s?):
@@ -859,8 +931,8 @@ final class AppModel {
         guard let me = credentials?.phoneId ?? (useMock ? "ph_mock000000" : nil) else { return [] }
         let accepted = trust.accepted(), hints = keyHints
         return items.compactMap { q in
-            let (verdict, signed) = IncomingCheck.shown(q.message, me: me, accepted: accepted, hints: hints, signedOnly: signedOnly)
-            switch (verdict, signed) {
+            let (verdict, copy) = verdicts.shown(q.message, me: me, accepted: accepted, hints: hints, signedOnly: signedOnly)
+            switch (verdict, copy) {
             case (.ok, let s?), (.unsigned, let s?): return Question(message: s, workspaceName: q.workspaceName)
             case (.held, _): return nil
             default:
@@ -991,6 +1063,7 @@ final class AppModel {
         defer { loadingOlder = false }
         do {
             let page = try await client.messages(after: cursor, limit: pageSize)
+            await warmVerdicts(messages: page.items)
             merge(page.items); messagesNext = page.next
             scheduleSnapshot()
         } catch RelayError.unauthorized { handle(RelayError.unauthorized) } catch {
@@ -1568,14 +1641,24 @@ final class AppModel {
 
     /// Image bytes of a ticket attachment, from the relay with the paired credentials; kept in memory and on disk between
     /// starts (ORCH-3535), so a picture already seen is not downloaded again.
+    /// Disk reads and writes run off the main thread and the bytes kept in memory have a limit (ORCH-4235).
     func blob(_ id: String) async -> Data? {
-        if let d = blobCache[id] { return d }
-        if let d = BlobDiskCache.read(id, in: blobDirectory) { blobCache[id] = d; return d }
+        if let d = blobCache.get(id) { return d }
+        let dir = blobDirectory
+        if let d = await Task.detached(priority: .userInitiated, operation: { BlobDiskCache.read(id, in: dir) }).value {
+            keepBlob(d, id); return d
+        }
         guard credentials != nil || useMock, let d = try? await client.blob(id: id) else { return nil }
-        blobCache[id] = d; BlobDiskCache.write(d, id: id, in: blobDirectory); return d
+        keepBlob(d, id)
+        Task.detached(priority: .utility) { BlobDiskCache.write(d, id: id, in: dir) }
+        return d
     }
+    private func keepBlob(_ d: Data, _ id: String) { blobCache.put(d, id) }
     private var blobDirectory: URL { BlobDiskCache.directory(besideOutbox: outboxDirectory) }
-    private var blobCache: [String: Data] = [:]
+    /// Raw picture and file bytes seen lately: at most `blobCacheBytes`, emptied on a memory warning (the decoded
+    /// thumbnails have their own bounded cache).
+    @ObservationIgnored let blobCache = BlobBytes(limit: 32 * 1024 * 1024)
+    @ObservationIgnored private var memoryWarning: NSObjectProtocol?
 
     func registerPush(token: String) async {
         try? await client.registerPush(apnsToken: token, sandbox: PushPermission.sandbox)
@@ -1660,6 +1743,7 @@ final class AppModel {
     }
 
     private func reset() {
+        dataGeneration &+= 1   // ORCH-4237: a refresh, pull or stream still on its way shows nothing of the old pairing
         snapshotTask?.cancel(); snapshotTask = nil; snapshotRevision = -1; restoredFromSnapshot = false
         LocalSnapshotStore.delete(at: snapshotURL)
         defaults.removeObject(forKey: "pairedPhoneId")
@@ -1671,10 +1755,10 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
         UserDefaults.standard.removeObject(forKey: "chatOutbox"); UserDefaults.standard.removeObject(forKey: "chatRead")
-        readState = ReadState(); blobCache = [:]; BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
+        readState = ReadState(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)
-        held = [:]; notValid = [:]; credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
+        held = [:]; notValid = [:]; verdicts.clear(); credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
         pairedWorkspaces = []; lastUpdated = nil; message = nil; transportDown = false; tab = .chats; phase = .onboarding
     }
 
@@ -1706,7 +1790,7 @@ final class AppModel {
         // Signed-push check in the Simulator (scripts/signed-push-check.sh, ORCH-1296): the notification extension reads
         // the accepted key and the phone id from the shared keychain, also when the app runs on the mock relay.
         if let t = d.string(forKey: "seedPushTrust"), let i = t.firstIndex(of: ":") {
-            TrustStore.keychain.accept(String(t[..<i]), key: String(t[t.index(after: i)...]), name: "Pilatus Workspace")
+            TrustStore.appKeychain.accept(String(t[..<i]), key: String(t[t.index(after: i)...]), name: "Pilatus Workspace")
             TrustStore.savePhoneId(d.string(forKey: "seedPushPhone"))
         }
         #endif
@@ -1752,3 +1836,14 @@ final class AppModel {
     func end() { if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid } }
 }
 #endif
+
+/// Raw picture and file bytes kept in memory (ORCH-4235): at most `limit` bytes (the least used go first), emptied on a
+/// memory warning. Before, every picture seen stayed in memory until the app was killed.
+final class BlobBytes: @unchecked Sendable {
+    private let cache = NSCache<NSString, NSData>()
+    var limit: Int { cache.totalCostLimit }
+    init(limit: Int) { cache.totalCostLimit = limit }
+    func get(_ id: String) -> Data? { cache.object(forKey: id as NSString) as Data? }
+    func put(_ d: Data, _ id: String) { cache.setObject(d as NSData, forKey: id as NSString, cost: d.count) }
+    func empty() { cache.removeAllObjects() }
+}
