@@ -365,6 +365,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   assert.equal(api.ticketLabel({ticket:'t_demo09',body:JSON.stringify({update:{title:'Price check'}})}),'Price check');
   const raw=new w.TypeError("Cannot read properties of undefined (reading 'all')");assert.doesNotMatch(api.plainError(raw),/undefined|reading/);assert.match(api.plainError(raw),/Reload the page/);
   assert.equal(api.plainError(Object.assign(Error('That name is taken.'),{status:409})),'That name is taken.');
+  const nav=[...d.querySelectorAll('#nav .nav-item')].map(x=>x.textContent);assert.ok(nav.includes('Wake-up links')&&nav.includes('Message feeds'),nav.join());assert.ok(!nav.some(t=>/Webhook|Subscriber/.test(t)));
  });
  console.log(`${passed} targeted DOM checks passed (no visual assertions).`);
  }finally{dom.window.close()}
