@@ -1180,6 +1180,47 @@ UI.attentionTiles=(groups,o)=>{o=o||{};const SAY={quick:'Each one can be taken b
  const due=(groups||[]).find(g=>(g.count|0)>0&&g.deadline),wrap=el('div','attn-tiles-wrap');wrap.append(row);
  if(due)wrap.append(el('p','attn-tile-line attn-due attn-due-line phone-only',due.name+': '+due.deadline));
  return wrap};
+/* Pulse trace (ORCH-4232, owner picked C2 on ORCH-3984): UI.pulseTrace({from, to, steps:[ms], files:[{t, label}],
+   states:[[ms, 'working'|'you'|'review'|'done'|'quiet']], marks:[{id, t, tier, label, dim, sel, fresh}], many, beat})
+   draws one .pulse-tr: a flat line with a spike per helper step (taller with more steps in one place), a dot above it
+   per file written, the state baseline under it, one button per mark (data-id) and a beating dot at "now" while a
+   helper works. Positions are CSS variables set through the style object (no style attribute). UI.pulseBins is the
+   plain part (steps into N buckets), for tests. */
+const PULSE_N=160;
+UI.pulseBins=(steps,from,to,n)=>{n=n||PULSE_N;const b=new Array(n).fill(0),span=Math.max(1,to-from);
+ (steps||[]).forEach(t=>{const i=Math.floor((t-from)/span*n);if(i>=0&&i<n)b[i]++;else if(t===to)b[n-1]++});return b};
+UI.pulseBursts=(steps,gap)=>{gap=gap||120000;const out=[];(steps||[]).slice().sort((a,b)=>a-b).forEach(t=>{const q=out[out.length-1];if(q&&t-q.b<gap){q.b=t;q.n++}else out.push({a:t,b:t,n:1})});return out};
+UI.pulseTrace=o=>{o=o||{};const from=Number(o.from),to=Number(o.to),span=Math.max(1,to-from),pct=t=>Math.max(0,Math.min(100,(t-from)/span*100));
+ const box=el('div','pulse-tr'),set=(n,k,v)=>{n.style.setProperty(k,v);return n};
+ const b=UI.pulseBins(o.steps,from,to),VW=PULSE_N*4,BASE=30;let d='M0,'+BASE;
+ b.forEach((c,i)=>{if(!c)return;const x=i*4,a=Math.min(16,o.many?3+2*c:6+3*c);d+='H'+x+'L'+(x+1.2)+','+(BASE-a)+'L'+(x+2.4)+','+(BASE+a*.3)+'L'+(x+3.4)+','+BASE});
+ const s=document.createElementNS(NS,'svg');s.setAttribute('class','pulse-svg');s.setAttribute('viewBox','0 0 '+VW+' 40');s.setAttribute('preserveAspectRatio','none');s.setAttribute('aria-hidden','true');
+ const p=document.createElementNS(NS,'path');p.setAttribute('d',d+'H'+VW);s.append(p);box.append(s);
+ UI.pulseBursts(o.steps).filter(q=>q.b>=from).forEach(q=>{const m=Math.max(1,Math.round((q.b-q.a)/60000)),w=el('span','pulse-burst');
+  w.title=q.n+(q.n===1?' step':' steps')+' in '+m+' min';set(w,'--x',pct(q.a)+'%');set(w,'--w',Math.max(1.2,(q.b-q.a)/span*100)+'%');box.append(w)});
+ (o.files||[]).filter(f=>f.t>=from&&f.t<=to).forEach(f=>{const i=el('i','pulse-file');if(f.label)i.title=f.label;set(i,'--x',pct(f.t)+'%');box.append(i)});
+ if(o.states&&o.states.length){const base=el('span','pulse-base');base.setAttribute('aria-hidden','true');let state='quiet',t0=from;
+  const put=(a,z,w)=>{if(z>a){const i=el('i','is-'+w);set(i,'--x',pct(a)+'%');set(i,'--w',(z-a)/span*100+'%');base.append(i)}};
+  o.states.forEach(([t,to2])=>{if(t<=from){state=to2;return}put(t0,Math.min(t,to),state);t0=Math.min(t,to);state=to2});put(t0,to,state);box.append(base)}
+ (o.marks||[]).forEach(m=>{const k=el('button','pulse-mark is-'+(m.tier||'orch')+(m.dim?' is-dim':'')+(m.sel?' is-sel':'')+(m.fresh?' needs-in':''));k.type='button';
+  if(m.id!=null)k.dataset.id=m.id;if(m.label){k.setAttribute('aria-label',m.label);k.title=m.label}set(k,'--x',pct(m.t)+'%');box.append(k)});
+ if(o.beat)box.append(el('span','pulse-beat'));return box};
+/* The legend under the traces: the marks, then the colours of the state line. */
+UI.pulseLegend=o=>{o=o||{};const box=el('div','pulse-legend'),item=(node,w)=>{const s=el('span');s.append(node,document.createTextNode(w));box.append(s)};
+ item(el('i','pulse-spike'),'a step');item(el('i','pulse-file'),'a file written');
+ [['helper','a helper\u2019s line'],['person','a person'],['needs','needs you']].forEach(([t,w])=>item(el('i','pulse-mark is-'+t),w));
+ [['working','working'],['you','needs you'],['review','review'],['done','done'],['quiet','quiet']].forEach(([t,w])=>item(el('i','pulse-sw is-'+t),w));
+ const m=el('span','meta',o.note||'The thin line under a trace shows the state of the ticket over time.');box.append(m);return box};
+/* One activity line (ORCH-4232): UI.actRow({id, when, exact, icon, key, title, say:[parts], tier, end:[nodes], sel, fold})
+   -> li.act-row with one button (data-id). say parts: a string, or {b:'name'} for a bold name. */
+UI.actRow=o=>{o=o||{};const li=el('li','act-row is-'+(o.tier||'orch')+(o.fold?' is-fold':'')+(o.sel?' is-sel':''));
+ const b=el('button','act-b');b.type='button';if(o.id!=null)b.dataset.id=o.id;if(o.sel)b.setAttribute('aria-current','true');if(o.expanded!=null)b.setAttribute('aria-expanded',String(!!o.expanded));
+ const w=el('time','act-when',o.when||'');if(o.exact)w.title=o.exact;
+ const ic=el('span','act-ic');ic.setAttribute('aria-hidden','true');if(o.icon&&typeof window.icon==='function')ic.innerHTML=window.icon(o.icon,14);
+ const tk=el('span','act-tk');if(o.key||o.title){tk.title=[o.key,o.title].filter(Boolean).join(' \u00b7 ');if(o.key)tk.append(el('span','key',o.key));if(o.title)tk.append(document.createTextNode((o.key?' \u00b7 ':'')+o.title))}
+ const say=el('span','act-say');(Array.isArray(o.say)?o.say:[o.say]).forEach(p=>{if(p==null)return;say.append(p&&typeof p==='object'&&'b' in p?el('b','',p.b):p instanceof Node?p:document.createTextNode(String(p)))});
+ const end=el('span','act-end');(o.end||[]).forEach(n=>n&&end.append(n));
+ b.append(w,ic,tk,say,end);li.append(b);return li};
 })();
 /* Sign-in card (ORCH-1035, ORCH-1851; login tokens and the profile choice retired, ORCH-3034). UI.doorLogin({commands,
    notice}) is the full-page sign-in for a browser with no other door here (no password, no relay): open the sign-in
