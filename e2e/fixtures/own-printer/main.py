@@ -62,7 +62,7 @@ def _blocks(n: int) -> list:
         {"type": "chart", "title": "Ink left (%)", "labels": [c.capitalize() for c in COLOURS],
          "series": [{"name": "Ink", "values": [ink[c] for c in COLOURS]}]},
         {"type": "list", "title": f"Last {n} printed",
-         "items": [{"title": j["file"], "subtitle": f'{j["by"]} · {j["pages"]} pages', "meta": [_when(j["at"])]}
+         "items": [{"title": j["file"], "subtitle": f'{j["by"]} · {j["pages"]} page' + ("" if j["pages"] == 1 else "s"), "meta": [_when(j["at"])]}
                    for j in jobs(n)["jobs"]],
          "empty": {"title": "Nothing printed yet", "text": s.get("note") or "Printed documents show here."}},
     ]

@@ -123,7 +123,24 @@ def _addon_files_mark(root: Path) -> tuple:
                 mark.append((st.st_mtime_ns, st.st_size))
             except OSError:
                 mark.append(None)
+    mark.append(_own_files_mark(root))
     return tuple(mark)
+
+
+def _own_files_mark(root: Path) -> tuple:
+    """The add-ons made in this workspace (ORCH-4321): a helper makes or changes one while the page is open, and
+    the Made here row, its banner and a changed card show at the next poll, not after the 120 s rebuild."""
+    top = root / ".orch" / "own-addons"
+    out = []
+    with contextlib.suppress(OSError):
+        for d in sorted(top.iterdir())[:50]:
+            if not d.is_dir() or d.is_symlink():
+                continue
+            for f in sorted(d.rglob("*"))[:200]:
+                with contextlib.suppress(OSError):
+                    st = f.lstat()
+                    out.append((str(f.relative_to(top)), st.st_mtime_ns, st.st_size))
+    return tuple(out)
 
 
 def _argv0(orch_bin):

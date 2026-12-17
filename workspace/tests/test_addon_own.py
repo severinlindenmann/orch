@@ -337,7 +337,15 @@ def test_the_same_name_from_another_workspace_is_refused(ws, run, tmp_path, monk
     _words(other / ".orch" / "own-addons" / "printer")
     with pytest.raises(Refused, match="already on this computer"):
         addonown.turn_on(other, "printer", yes=True, expect=addonown.card(other, "printer")["hash"])
-    assert all(r["name"] != "printer" or r.get("own", {}).get("state") != "on" for r in addons.listing(other))
+    row = next(r for r in addons.listing(other) if r["name"] == "printer")
+    assert row["own"]["state"] == "broken" and "already on this computer" in row["own"]["problem"]
+    # the CLI says why (it never falls through to the git-link path)
+    code, out, err = run("addon", "add", "printer", "--preview")
+    assert code == 0 and "It cannot be turned on here: An add-on named printer" in out, out + err
+    code, out, err = run(
+        "addon", "add", "printer", "--yes", "--expect", addonown.card(other, "printer")["hash"]
+    )
+    assert code == 2 and "already on this computer (from another workspace)" in err, out + err
 
 
 def test_off_then_uninstall(ws, run):
@@ -363,3 +371,6 @@ def test_the_card_shows_hidden_characters_and_puts_the_code_first(ws, run):
     assert c["changes"]["diff"][0] == "--- a/main.py"
     text = addonown.card_text(c)
     assert "\x1b" not in text and "\u202e" not in text and "<U+001B>" in text and "<U+202E>" in text
+    p.write_text(p.read_text(encoding="utf-8") + "x = 1" + " " * 400 + "; import os\n", encoding="utf-8")
+    c = addonown.card(ws, "printer")
+    assert c["changes"]["diff_cut"] and any("more characters (line cut" in ln for ln in c["changes"]["diff"])

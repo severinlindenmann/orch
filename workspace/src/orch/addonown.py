@@ -57,6 +57,19 @@ def plain(text: str) -> str:
     return _HIDDEN.sub(lambda m: f"<U+{ord(m.group()):04X}>", text)
 
 
+LINE_MAX = 300
+_CUT_MARK = " (line cut: read the whole line in the folder)"
+
+
+def _cut(line: str) -> str:
+    """A long line never hides code: it is cut where everyone sees it was cut."""
+    return (
+        line
+        if len(line) <= LINE_MAX
+        else line[:LINE_MAX] + f" … {len(line) - LINE_MAX} more characters" + _CUT_MARK
+    )
+
+
 def _first(rel: str) -> tuple[int, str]:
     """main.py and the manifest first in a change: the code that runs is never cut off by the diff's cap."""
     return (0 if rel in (RUN_FILE, addons.MANIFEST) else 1, rel)
@@ -237,8 +250,8 @@ def changes(old: dict[str, bytes], new: dict[str, bytes], old_m: dict | None, ne
     diff: list[str] = []
     for rel in [*changed, *added, *removed]:
         lines = difflib.unified_diff(a.get(rel, []), b.get(rel, []), f"a/{rel}", f"b/{rel}", lineterm="", n=2)
-        diff += [plain(ln)[:300] for ln in lines]
-    cut = len(diff) > DIFF_MAX_LINES
+        diff += [_cut(plain(ln)) for ln in lines]
+    cut = len(diff) > DIFF_MAX_LINES or any(ln.endswith(_CUT_MARK) for ln in diff)
     perms_old = (old_m or {}).get("permissions") or {}
     perms_new = new_m.get("permissions") or {}
     new_perms = {
@@ -313,6 +326,7 @@ def card(root: Path, name: str) -> dict:
         "permissions": {k: list((m.get("permissions") or {}).get(k, [])) for k in addons.PERMISSION_KINDS},
         "helper_text": addongit._helper_text(m),
         "commands": _commands(files),
+        "problem": clash(root, name),
     }
     if e is not None and e.get("hash") != h:
         old = _snapshot_files(e)
@@ -348,6 +362,8 @@ def card_text(c: dict) -> str:
         "Made in this workspace (" + c["folder"] + "), not checked by orch.",
     ]
     lines.append(made_by_text(c["made"]))
+    if c.get("problem"):
+        lines.append("It cannot be turned on here: " + c["problem"])
     ch = c.get("changes")
     if ch:
         lines.append("")
@@ -398,28 +414,35 @@ HELPER_REFUSED = (
 )
 
 
+def clash(root: Path, name: str) -> str | None:
+    """Why this name cannot be turned on here: an add-on of orch, or one already on this computer (a link or
+    another workspace). One name, one add-on per computer: `orch <name>` must mean one program."""
+    if name in addons.RESERVED or name in addons.CORE_ADDONS or name in addons.SHIPPED_ADDONS:
+        return f"{name} is the name of an add-on of orch. Give this one another name."
+    other = _entry(name)
+    if other is None or (
+        isinstance(other.get("own"), dict) and _same_ws(other["own"].get("workspace"), root)
+    ):
+        return None
+    where = (
+        "another workspace"
+        if isinstance(other.get("own"), dict)
+        else "a link"
+        if other.get("git")
+        else "orch"
+    )
+    return f"An add-on named {name} is already on this computer (from {where}). Give this one another name."
+
+
 def turn_on(root: Path, name: str, yes: bool = False, expect: str | None = None) -> dict:
     """The person's yes: copy the folder into the guarded home, record the yes for this workspace on this
     computer, turn it on. `expect`: the content hash of the card the person read (refused when it differs)."""
     if _helper_here():
         raise Refused(HELPER_REFUSED)
     c = card(root, name)
-    other = _entry(name)
-    if other is not None and not (
-        isinstance(other.get("own"), dict) and _same_ws(other["own"].get("workspace"), root)
-    ):
-        where = (
-            "another workspace"
-            if isinstance(other.get("own"), dict)
-            else "a link"
-            if other.get("git")
-            else "orch"
-        )
-        raise Refused(
-            f"An add-on named {name} is already on this computer (from {where}). Give this one another name."
-        )
-    if name in addons.RESERVED or name in addons.CORE_ADDONS or name in addons.SHIPPED_ADDONS:
-        raise Refused(f"{name} is the name of an add-on of orch. Give this one another name.")
+    problem = clash(root, name)
+    if problem:
+        raise Refused(problem)
     if expect is not None and expect != c["hash"]:
         raise Refused("This add-on changed since you read its card. Read it again.")
     _confirm(c, yes, expect)

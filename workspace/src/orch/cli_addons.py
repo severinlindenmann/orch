@@ -116,10 +116,8 @@ def _own_name(root: Path, name: str) -> str | None:
         p = (root / p if not p.is_absolute() else p).resolve()
         top = addonown.top(root).resolve()
         return p.name if p.parent == top and addonown.is_own(root, p.name) else None
-    if not addonown.is_own(root, name):
-        return None
-    # the name is free on this computer, or it is this workspace's own add-on already
-    return name if not addons.installed_here(name) or addonown._own_entry(root, name) else None
+    # a folder made here always means that add-on: a name taken on this computer is refused with its reason
+    return name if addonown.is_own(root, name) else None
 
 
 def _add_own(args, root: Path, name: str) -> None:

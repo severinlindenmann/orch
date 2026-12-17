@@ -2,7 +2,7 @@ schema = "orch.addon/1"
 orch_api = 1
 name = "printer"
 version = "0.1.0"
-description = "Ink watch: the office printer's state, its ink and the last documents printed."
+description = "The office printer's state, its ink and the last documents printed."
 run = "main"
 skill = "skill"
 

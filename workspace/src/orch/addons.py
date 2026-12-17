@@ -2606,6 +2606,9 @@ def _own_rows(root: Path, out: list[dict], reg: dict, act: dict) -> list[dict]:
         except Refused as x:
             m = None
             info.update(state="broken", problem=str(x).removeprefix("Refused: ")[:300])
+        taken = addonown.clash(root, name)
+        if taken and info["state"] != "broken":  # shown before anyone clicks Turn on
+            info.update(state="broken", problem=taken)
         if r is None:
             if m is None:
                 continue
