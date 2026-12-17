@@ -359,6 +359,16 @@ final class SendSigningTests: XCTestCase {
         XCTAssertEqual(back, item, "kept across a restart, so a retry signs the same")
     }
 
+    /// Send to orch (ORCH-4004): the relay copies `drop` into the body, so the signed body carries it too.
+    func testTheSignedBodyCarriesDrop() throws {
+        let k = Curve25519.Signing.PrivateKey()
+        var r = SendRequest(to: ws, clientId: cid, text: "x")
+        r.drop = true
+        let m = try check(try XCTUnwrap(MessageSigner.sign(r, phoneId: ph, key: k) { _ in nil }), key: k)
+        XCTAssertEqual(m["body"], .object(["client_id": .string(cid), "text": .string("x"), "drop": .bool(true)]),
+                       "the relay copies drop into the body: what the phone wrote must say it too")
+    }
+
     func testLocalFileFacts() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("facts-\(UUID().uuidString)")
         try Data("abc".utf8).write(to: url)
