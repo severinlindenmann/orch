@@ -278,8 +278,7 @@ def dispatch(args, root: Path) -> bool:
             args,
             {"ok": True, "name": args.name, "folder": rel},
             f"{args.name} is ready to fill in: {rel} (orch-addon.toml, main.py, skill/).\n"
-            f"Try a command: orch addon try {args.name} status --json\n"
-            f"Check it: orch addon check ./{rel}",
+            f"Try a command: orch addon try {args.name} status --json",
         )
     elif sub == "try":
         res = addonown.try_run(root, args.name, list(args.args))
