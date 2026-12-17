@@ -284,7 +284,7 @@ def who_kind(by: str) -> str:
     b = str(by or "")
     if b.startswith("human:"):
         return "person"
-    if b.startswith("orch:") or b in ("usage", "orch"):
+    if b.startswith("orch:") or b == "orch":
         return "orch"
     return "helper"
 
