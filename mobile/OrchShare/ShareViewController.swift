@@ -30,6 +30,7 @@ final class ShareViewController: UIViewController {
     private func save() async {
         let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
         guard let store = SharedDropStore.shared() else { return finish("orch could not save this. Open orch once, then try again.") }
+        guard store.pairedPhone() != nil else { return finish("Open orch to connect first.") }
         store.clearUnfinished()
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -40,15 +41,16 @@ final class ShareViewController: UIViewController {
             for p in providers.prefix(store.maxFiles) {
                 if p.hasItemConformingToTypeIdentifier(UTType.url.identifier), !p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
                    let link = try await Self.loadURL(p) {
-                    words.append(link)
+                    if !words.contains(link) { words.append(link) }   // Safari often sends the link twice
                 } else if let type = Self.fileType(p) {
                     files.append(try await Self.loadFile(p, type: type, into: tmp))
-                } else if p.hasItemConformingToTypeIdentifier(UTType.plainText.identifier), let text = try await Self.loadText(p) {
+                } else if p.hasItemConformingToTypeIdentifier(UTType.plainText.identifier), let text = try await Self.loadText(p),
+                          !words.contains(text) {
                     words.append(text)
                 }
             }
-            try store.write(files: files, text: words.isEmpty ? nil : words.joined(separator: "\n"))
-            finish("Saved. orch sends it to your Inbox when it opens.")
+            try store.write(files: files, text: words.isEmpty ? nil : words.joined(separator: "\n"), moving: true)
+            finish("Saved on this phone. It goes to your Inbox the next time you open orch.")
         } catch SharedDropStore.Problem.tooBig(let name) {
             finish("\(name) is too big to send (25 MB at most).")
         } catch {

@@ -190,6 +190,7 @@ final class AppModel {
     static let signedOnlyKey = "signedOnly"
     /// The in-process fake when `useMock` (tests flip its offline/delivery switches).
     let mock: MockRelay?
+    @ObservationIgnored private var sendingDrops = false
     private let session: URLSession
     let voiceMode: VoiceInput.Mode
 
@@ -698,7 +699,7 @@ final class AppModel {
             credentials = c; credentialsUnavailable = false
             if !useMock { TrustStore.savePhoneId(c.phoneId) }   // the notification extension checks "for this phone"
             defaults.set(c.phoneId, forKey: "pairedPhoneId")
-            if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
+            if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); SharedDropStore.shared()?.removeAll(); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
             pairedWorkspaces = r.workspaces
             inviteState = .none
             phase = .notifyStep
@@ -1277,14 +1278,19 @@ final class AppModel {
 
     /// Share spike (ORCH-4003): what the share extension saved in the app group goes up as blobs, also for a short
     /// while after the person leaves the app. A mock phone (UI tests) has no app group drops.
+    /// The app group also says which phone is paired (its id only), so the extension saves nothing while signed out.
     func sendSharedDrops() async {
-        guard credentials != nil, mock == nil, let store = SharedDropStore.shared(), !store.pending().isEmpty else { return }
+        guard let phone = credentials?.phoneId, mock == nil, !sendingDrops, let store = SharedDropStore.shared() else { return }
+        store.setPairedPhone(phone)
+        guard !store.pending().isEmpty else { return }
+        sendingDrops = true
+        defer { sendingDrops = false }
         #if canImport(UIKit)
         let holder = BackgroundTaskHolder()
         holder.id = UIApplication.shared.beginBackgroundTask(withName: "orch-drops") { MainActor.assumeIsolated { holder.end() } }
         defer { holder.end() }
         #endif
-        _ = await SharedDropSender.send(store, using: client)
+        _ = await SharedDropSender.send(store, as: phone, using: client)
     }
 
     /// What the conversation builders read.
@@ -1763,6 +1769,7 @@ final class AppModel {
         for t in undoTimers.values { t.cancel() }
         undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; moves = [:]; moveTimers.values.forEach { $0.cancel() }; moveTimers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
+        SharedDropStore.shared()?.removeAll()   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")

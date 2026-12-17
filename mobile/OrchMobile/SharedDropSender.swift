@@ -10,9 +10,10 @@ enum SharedDropSender {
         var waiting: [String] = []
     }
 
-    static func send(_ store: SharedDropStore, using client: any RelayAPI, now: Date = Date()) async -> Result {
+    static func send(_ store: SharedDropStore, as phone: String, using client: any RelayAPI, now: Date = Date()) async -> Result {
         var result = Result()
         for drop in store.pending() {
+            guard drop.phone == phone else { store.remove(drop.id); continue }   // saved under another pairing
             var state = store.state(drop.id)
             guard state.sentAt == nil else { continue }
             var complete = true

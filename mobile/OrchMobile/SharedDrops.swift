@@ -17,6 +17,8 @@ struct SharedDrop: Codable, Sendable, Equatable, Identifiable {
     }
     var format: String = SharedDrop.currentFormat
     var id: String
+    /// The paired phone it was saved under: after a sign-out or a new pairing the app never sends it.
+    var phone: String
     var createdAt: String
     var text: String?
     var files: [File]
@@ -32,7 +34,7 @@ struct SharedDropState: Codable, Sendable, Equatable {
 /// visible with one rename, so the app never reads half a drop.
 struct SharedDropStore: Sendable {
     static let appGroup = "group.io.severin.orch"
-    enum Problem: Error, Equatable { case empty, tooMany, tooBig(String), notAFile(String) }
+    enum Problem: Error, Equatable { case notPaired, empty, tooMany, tooBig(String), notAFile(String) }
 
     let root: URL
     var maxFiles = 20
@@ -47,11 +49,27 @@ struct SharedDropStore: Sendable {
     func folder(_ id: String) -> URL { root.appendingPathComponent(id, isDirectory: true) }
     private func listURL(_ id: String) -> URL { folder(id).appendingPathComponent("drop.json") }
     private func stateURL(_ id: String) -> URL { folder(id).appendingPathComponent("state.json") }
+    private var phoneURL: URL { root.appendingPathComponent(".phone") }
 
-    /// The extension's half. `files` are local copies the extension may read; each is copied byte for byte.
+    /// The paired phone id, written by the app (never a token or key); nil = not paired: the extension saves nothing.
+    func pairedPhone() -> String? {
+        (try? String(contentsOf: phoneURL, encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 }
+    }
+    func setPairedPhone(_ id: String?) {
+        guard let id else { try? FileManager.default.removeItem(at: phoneURL); return }
+        guard pairedPhone() != id else { return }
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? Data(id.utf8).write(to: phoneURL, options: .atomic)
+    }
+    /// Sign-out: every drop and the pairing mark go.
+    func removeAll() { try? FileManager.default.removeItem(at: root) }
+
+    /// The extension's half. `files` are local files, copied byte for byte (`moving`: they are the caller's own
+    /// temporary copies and are moved instead, so a 25 MB video is not on disk three times).
     @discardableResult
-    func write(files: [(url: URL, name: String, type: String)], text: String?, now: Date = Date(),
+    func write(files: [(url: URL, name: String, type: String)], text: String?, moving: Bool = false, now: Date = Date(),
                id: String = UUID().uuidString.lowercased()) throws -> SharedDrop {
+        guard let phone = pairedPhone() else { throw Problem.notPaired }
         let words = text?.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = (words?.isEmpty ?? true) ? nil : words
         guard !files.isEmpty || text != nil else { throw Problem.empty }
@@ -66,13 +84,14 @@ struct SharedDropStore: Sendable {
             for (n, f) in files.enumerated() {
                 let local = "\(n + 1)-" + Self.safeName(f.name)
                 let dest = tmp.appendingPathComponent(local)
-                try fm.copyItem(at: f.url, to: dest)   // a copy, never a re-encode: time, place and camera stay
-                let size = (try fm.attributesOfItem(atPath: dest.path)[.size] as? Int) ?? 0
+                let size = (try fm.attributesOfItem(atPath: f.url.path)[.size] as? Int) ?? 0   // checked before any copy
                 guard size > 0 else { throw Problem.notAFile(f.name) }
                 guard size <= maxFileBytes else { throw Problem.tooBig(f.name) }
+                // never a re-encode: time, place and camera stay (ORCH-3998)
+                if moving { try fm.moveItem(at: f.url, to: dest) } else { try fm.copyItem(at: f.url, to: dest) }
                 out.append(.init(file: local, name: f.name, type: f.type, size: size, sha256: try Self.sha256(of: dest)))
             }
-            let drop = SharedDrop(id: id, createdAt: ISO8601DateFormatter().string(from: now), text: text, files: out)
+            let drop = SharedDrop(id: id, phone: phone, createdAt: ISO8601DateFormatter().string(from: now), text: text, files: out)
             try JSONEncoder().encode(drop).write(to: tmp.appendingPathComponent("drop.json"), options: .atomic)
             try fm.moveItem(at: tmp, to: folder(id))
             return drop
