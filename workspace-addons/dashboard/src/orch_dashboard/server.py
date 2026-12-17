@@ -2685,6 +2685,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(403, actions.LOCAL_RUN_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         if body.get("op") in actions.OWNER_ONLY_OPS and (self._frame is not None or not launch):
             return self._send(403, actions.WEB_APP_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
+        if body.get("op") == "addon.link" and (self._frame is not None or not launch):
+            # outside code that runs as the owner: the sign-in link's session only (ORCH-4320)
+            return self._send(403, actions.ADDON_LINK_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
         if tok is not None:  # a password, outside-account or (retired) token sign-in acts as its own person
             if body.get("op") in ("person.set", "person.add"):  # never the computer's "You: ..."
@@ -2913,7 +2916,8 @@ def act_reply(body: dict, extra) -> dict:
     renew = _renew_answer(extra) if str(body.get("op")).startswith("logins.") else None
     if renew is not None:  # the Renew window's answer (ORCH-46): a few plain facts, never a code or a key
         reply["renew_result"] = renew
-    if body.get("op") == "addon.link" and isinstance(extra, dict):  # the add-on card or its result (ORCH-4320)
+    # the card of an add-on from a link, or its result (ORCH-4320)
+    if body.get("op") == "addon.link" and isinstance(extra, dict):
         reply["addon_link"] = extra
     if body.get("op") == "chat.send_ws" and isinstance(extra, dict):
         reply["chat_dm_result"] = extra

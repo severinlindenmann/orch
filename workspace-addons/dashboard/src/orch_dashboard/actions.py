@@ -1951,6 +1951,11 @@ def addon_add(root: Path, orch_bin: str | None, args) -> tuple[int, str, dict | 
 
 
 ADDON_LINK_DO = ("read", "add", "look", "update", "back")
+# An add-on from a link is a program that runs as the owner on this computer (ORCH-4320): only the owner's own
+# sign-in link at this computer may add, update or take it back; never another person's sign-in or a framed page.
+ADDON_LINK_OWNER_ONLY = (
+    "Only the owner of this computer can add an add-on from a link, here on its own dashboard."
+)
 ADDON_LINK_TIMEOUT = 600  # a fetch and a new Python environment with its packages
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
@@ -2746,6 +2751,10 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-3279)
     if op in OWNER_ONLY_OPS and REQUEST_PERSON.get():
         raise NeedsPerson(WEB_APP_OWNER_ONLY)
+    if op == "addon.link" and REQUEST_PERSON.get():
+        raise NeedsPerson(
+            ADDON_LINK_OWNER_ONLY
+        )  # outside code runs as the owner: never another person's click
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
     if op == "addon.link":  # an add-on from a git link (ORCH-4320)

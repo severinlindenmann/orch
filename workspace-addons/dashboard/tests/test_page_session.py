@@ -643,6 +643,7 @@ ACT_ARGS = {
     "private.allow": {"name": "mine", "key": "a" * 64},
     "addon.set": {"name": "scheduler", "on": True},
     "addon.uninstall": {"name": "scheduler"},
+    "addon.link": {"do": "read", "link": "https://example.invalid/a.git"},
     "share.set": {"on": True},
     "workflow.set": {"on": True},
     "reviewer.set": {"on": True},
