@@ -12,7 +12,8 @@
 <script>
 'use strict';
 // The visible name of the problems page lives only here; rename it in this one line.
-const PROBLEMS_LABEL='Report a problem';
+// ORCH-3779: the page lists reports others sent, so it is named like Overview names them.
+const PROBLEMS_LABEL='Problem reports';
 const screens=[['overview','Overview'],['workspaces','Workspaces'],['messages','Messages'],['problems',PROBLEMS_LABEL],['groups','Groups'],['rules','Who can do what'],['phones','Phones and browsers'],['people','People'],['config','Shared tools'],['webhooks','Webhooks'],['subscribers','Subscribers'],['partners','Partners'],['signatures','Signatures'],['add','Add workspace',true]];
 function uiIcon(k){const span=document.createElement('span');span.innerHTML=window.icon(({overview:'home',workspaces:'workspace',add:'plus',groups:'group',rules:'swap',messages:'message',config:'tools',webhooks:'webhook',subscribers:'antenna',phones:'phone',people:'user',signatures:'lock',partners:'link',problems:'file'})[k]||k,16);return span.firstElementChild}
 const $=s=>document.querySelector(s), app=$('#app'), enc=encodeURIComponent;
@@ -413,10 +414,11 @@ function messages(v){
  const render=m=>{loaded.set(m.id,m);const d=dayLabel(m.created_at);let g=days.get(d);if(!g){const rows=el('div',{class:'day-rows'}),cnt=el('span',{},''),iso=isoDay(new Date(m.created_at)),only=!day.value&&!isNaN(new Date(m.created_at))?el('a',{href:'#messages',class:'quiet-link meta',onclick:e=>{e.preventDefault();day.value=iso;apply()}},'Only this day'):null;const det=el('section',{class:'card day-group'},el('div',{class:'card-h'},el('h2',{},d,' · ',cnt),only),rows);g={det,rows,cnt,n:0};days.set(d,g);list.append(det)}g.rows.append(messageLine(m));g.n++;shown++}
  function summary(){for(const g of days.values())g.cnt.textContent=g.n;
   note.replaceChildren('Showing '+shown+(shown===1?' message':' messages')+(next?' so far':''));
-  if(hiddenProgress&&hideP.checked)note.append(' · '+hiddenProgress+' progress '+(hiddenProgress===1?'update':'updates')+' hidden · ',button('Show',()=>{hideP.checked=false;apply()},'link-btn'));
-  if(hiddenPast&&!past.checked)note.append(' · '+hiddenPast+' from past connections hidden · ',button('Show',()=>{past.checked=true;apply()},'link-btn'))}
+  // ORCH-3779: the two ticks above switch these; the note only counts what they hide (no second Show switch).
+  if(hiddenProgress&&hideP.checked)note.append(' · '+hiddenProgress+' progress '+(hiddenProgress===1?'update':'updates')+' hidden');
+  if(hiddenPast&&!past.checked)note.append(' · '+hiddenPast+' from past connections hidden')}
  async function load(reset){const rev=++revision;if(reset){next=null;seenPages=new Set();days=new Map();shown=hiddenPast=hiddenProgress=0;list.replaceChildren(skeleton());more.hidden=true;note.replaceChildren()}
-  later.disabled=!day.value||day.value>=isoDay(new Date());
+  later.hidden=!day.value||day.value>=isoDay(new Date()); // ORCH-3779: on today there is no later day; a greyed button read as pressed
   try{let got=0,first=reset,guard=0;const range=dayRange(day.value);
    do{const q=new URLSearchParams({limit:'40'});if(ws.value)q.set('workspace',ws.value);if(typeSel.value)q.set('type',typeSel.value);if(search.value.trim())q.set('q',search.value.trim());if(hideP.checked)q.set('progress','hide');if(range){q.set('since',range[0]);q.set('until',range[1])}if(next)q.set('after',next);
     const r=await api('/messages?'+q);if(v!==epoch||rev!==revision)return;if(first){list.replaceChildren();first=false}
@@ -626,7 +628,8 @@ async function signaturesPage(v){
    lost?el('span',{class:'chip danger'},'Without the old signature'):el('span',{class:'chip warning'},'Changed'),
    el('div',{class:'actions'},sigAct(w,'approve','Approve','Approving…','Approved. The new signature is now in use.',main?'primary':'small',p),sigAct(w,'reject','Keep current','Keeping…','Kept the current signature.','small',p)))});
  // ORCH-3440 (lists A): the compact table with a filter, search and Show more; a row opens the full code.
- const VALID=[['','All',()=>true],['other','Not valid',w=>!w.key||w.key.state!=='active'],['valid','Valid',w=>w.key?.state==='active']];
+ // ORCH-3779: the filter uses the rows' words: Not signed (no signature yet); a blocked, withdrawn or replaced one gets its own filter only when there is one.
+ const VALID=[['','All',()=>true],['other',unsignedLabel,w=>!w.key],...(rows.some(w=>w.key&&w.key.state!=='active')?[['ended','Blocked or withdrawn',w=>!!w.key&&w.key.state!=='active']]:[]),['valid','Valid',w=>w.key?.state==='active']];
  const openSig=w=>{const k=w.key;return sheet(w.name,el('div',{class:'row'},k?sigChip(k.state):el('span',{class:'chip outline'},unsignedLabel)),k?el('pre',{class:'copy-box full'},k.fingerprint||'—'):sub('No signature yet: this workspace has not updated orch.'),k?sub('Since '+time(k.registered_at)):null,
    ...(w.ended||[]).map(e=>el('div',{},sub('Earlier · '+(SIG_STATE[e.state]||[e.state])[0]+' · '+time(e.at)),el('pre',{class:'copy-box full'},e.fingerprint||'—'))),
    k&&k.state==='active'?el('div',{class:'actions'},button('Block this signature',async()=>{if(!await confirmDialog('Block the signature of '+w.name+'?','Its messages are refused until you approve a new signature. Use this when its computer is lost or taken over.','Block'))return;await api('/signing-keys/'+enc(w.workspace)+'/block','POST',{key_id:k.key_id});toast('Signature blocked');await route();focusMain()},'danger')):null)};
