@@ -20,7 +20,7 @@ def add_parsers(sub, common) -> None:
         description=(
             "What helpers, people and orch did in this workspace, one plain line each: "
             "helper steps and files, "
-            "questions, tickets moved, checks and pull requests, phone notices, who signed in."
+            "questions, tickets moved, checks and pull requests, notices sent, who signed in."
         ),
     )
     p.add_argument(
