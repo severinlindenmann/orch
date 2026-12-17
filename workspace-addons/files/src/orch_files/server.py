@@ -92,6 +92,14 @@ def _ctype(row: dict) -> str:
     return "application/octet-stream"
 
 
+def _place(root: Path) -> str:
+    """Where the workspace folder is, short: ~/Documents/Pilatus under the home folder, else the full path (ORCH-3746)."""
+    try:
+        return str(Path("~") / root.resolve().relative_to(Path.home().resolve()))
+    except (ValueError, OSError, RuntimeError):
+        return str(root)
+
+
 class Indexer:
     """Keeps the index current while the page is used: on page open, then every 30 s while requests come in."""
 
@@ -225,6 +233,7 @@ class Handler(BaseHTTPRequestHandler):
                 new=index.count_since(root, s["prev_seen"]) if st["ready"] and s["prev_seen"] else 0,
                 show_ignored=s["show_ignored"],
                 workspace=root.name,
+                folder=_place(root),
                 now=time.time(),
             )
             return self._json(st)
