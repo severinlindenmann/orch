@@ -803,7 +803,12 @@ def run(args) -> int:
     with store.change(root) as (accounts, rows):
         store.expire(accounts, rows, at, say=_ender(root))
         a = store.find(accounts, args.account)
-        if cmd == "limit":
+        if cmd == "limit" and getattr(args, "model", None):
+            value, unit = parse_value(args.value)
+            if unit not in (None, "%") or args.period or args.until or args.resets:
+                raise Refused("A model stop is a percent of that model's week, for example 48%.")
+            store.set_model_stop(a, rows, who, args.model.strip().lower(), value, end)
+        elif cmd == "limit":
             value, unit = parse_value(args.value)
             until = parse_time(args.until) if args.until else None
             store.set_limit(a, rows, who, value, unit, parse_period(args.period), until, end)
@@ -1374,6 +1379,9 @@ def main(argv=None) -> int:
     s.add_argument("--period", help="which limit it is: 5h, week, month or until (needed when there are two)")
     s.add_argument("--until", help="for an until limit: the last day it counts (YYYY-MM-DD)")
     s.add_argument("--resets", help="the day a monthly credit starts again, e.g. 2026-11-17")
+    s.add_argument(
+        "--model", help="a stop for one model of a subscription (haiku, sonnet, opus, fable): %% of its week"
+    )
     s.add_argument("--end", help=END)
     s.add_argument("--by", help=BY)
     s = p("period", "Change the time a limit counts over")

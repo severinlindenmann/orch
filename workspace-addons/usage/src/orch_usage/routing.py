@@ -200,7 +200,7 @@ def _next(lim: dict, at: datetime) -> str | None:
     return None
 
 
-def _sub_resets(c: switching.Candidate) -> str | None:
+def _sub_resets(c: switching.Candidate, model: str | None = None) -> str | None:
     """When the subscription has room again: the last reset of the windows at their limit (a weekly limit reached
     waits for the weekly reset, not the next 5-hour one); none at a limit yet (only near it): the first reset."""
     limits = {window: full for window, _, full in switching._limits(c.account)}  # full at
@@ -219,6 +219,10 @@ def _sub_resets(c: switching.Candidate) -> str | None:
         for name, w in c.use.windows.items()
         if w.resets_at and w.pct is not None and name in limits and w.pct >= limits[name]
     )
+    stop = (c.account["rule"].get("model_stops") or {}).get(model) if model else None
+    mw = c.use.models.get(model) if stop is not None else None
+    if mw is not None and mw.resets_at and mw.pct is not None and mw.pct >= float(stop):
+        reached += norm([mw])  # the model's own week resets: the start's model has room again
     if reached:
         return max(reached)
     every = norm(w for w in c.use.windows.values() if w.resets_at)
@@ -256,7 +260,9 @@ class _Subs:
         except cswap.ReaderError:
             return []
 
-    def check(self, a: dict) -> tuple[bool, str, str | None, switching.Candidate | None]:
+    def check(
+        self, a: dict, model: str | None = None
+    ) -> tuple[bool, str, str | None, switching.Candidate | None]:
         if self.found is None:
             self.found = self._read()
         f = next((x for x in self.found if x.key == a.get("source", {}).get("key")), None)
@@ -265,10 +271,10 @@ class _Subs:
         if switching.stale(f, self.at):
             self.stale = True  # too old to switch to: the next account; never a reason to wait
             return False, "", None, None
-        c = switching.judge(a, f, self.pace, float(self.cfg["ahead_minutes"]))
+        c = switching.judge(a, f, self.pace, float(self.cfg["ahead_minutes"]), model=model)
         if c.good or (c.under and f.active):
             return True, "", None, c
-        return False, (f"{a['label']}: {c.why}" if c.why else a["label"]), _sub_resets(c), c
+        return False, (f"{a['label']}: {c.why}" if c.why else a["label"]), _sub_resets(c, model), c
 
 
 def _model(a: dict, req: dict) -> str | None:
@@ -281,6 +287,12 @@ def _model(a: dict, req: dict) -> str | None:
     if req.get("model") == "haiku":
         return None  # already smaller
     return "sonnet"
+
+
+def _family(model) -> str | None:
+    """The model family of a start's model (`opus`, or a full name such as claude-fable-5-2), for a model stop."""
+    m = str(model or "").lower()
+    return next((f for f in store.MODEL_FAMILIES if f in m), None)
 
 
 def _full_subscriptions(
@@ -382,7 +394,7 @@ def decide(
     wakes: list[str] = []
     for a in usable:
         if a["type"] == "subscription":
-            ok, why, wake, c = subs.check(a)
+            ok, why, wake, c = subs.check(a, _model(a, req) or _family(req.get("model")))
             if ok:
                 return _go(root, kind, a, req, at, sub=c, found=subs.found, switch=switch, clock=clock)
         else:
