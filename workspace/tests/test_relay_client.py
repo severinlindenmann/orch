@@ -3520,6 +3520,37 @@ def test_a_question_on_a_task_tells_the_phone_which_task_it_is_about(proj, monke
     assert "task" not in sent[1] and "about" not in sent[1]
 
 
+def test_a_question_of_a_space_ticket_names_its_space_for_the_phone(proj, monkeypatch):
+    """ORCH-4413: body.space {id, name} so the phone shows a Space's questions as one row and the push starts
+    with the Space's name; the name is cleaned like the title. A ticket in no Space sends nothing new
+    (RULE A), and so does one whose Space file cannot be read."""
+    from conftest import ensure_keys
+
+    from orch import addons, relay, spaces, tickets
+
+    addons.workspace_id(proj, create=True)
+    ensure_keys(proj)
+    sent = []
+    monkeypatch.setattr(
+        relay, "_message", lambda root, to, type_, body, tid, **kw: sent.append(body) or {"id": "m_q1"}
+    )
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: None)
+    sp = spaces.create(proj, "World   Trip 2027", "human:tester")
+    inside = tickets.create(proj, "Book flights", "human:tester")["id"]
+    outside = tickets.create(proj, "Tax return", "human:tester")["id"]
+    spaces.add(proj, sp["id"], [inside], "human:tester")
+    for tid in (inside, outside):
+        tickets.ask(proj, tid, "Which day?", ["Monday", "Friday"], "Monday", "agent:claude")
+        t = tickets.load(proj, tid)
+        relay.send_question(proj, t, t["questions"][0])
+    assert sent[0]["space"] == {"id": sp["id"], "name": "World Trip 2027"}
+    assert "space" not in sent[1]
+    spaces.path(proj, sp["id"]).write_text("not json", encoding="utf-8")
+    t = tickets.load(proj, inside)
+    relay.send_question(proj, t, t["questions"][0])
+    assert "space" not in sent[2]  # a damaged Space file: the question still goes, without its Space
+
+
 def test_a_question_tells_the_phone_the_decision_first_lines_only_with_the_switch_on(proj, monkeypatch):
     """ORCH-2187 (Focused review F), contracts/vectors/question-decision-first-v1.json: with [workflow]
     decision_first on, a question to the phones carries decision_first plus the helper's "If you wait" and
