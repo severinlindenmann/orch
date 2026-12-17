@@ -378,9 +378,16 @@ def _changes(args, root: Path) -> None:
     """`orch config changes`: every recorded change to what helpers may do, with who made it (ORCH-4334)."""
     from orch import rulelog
 
-    rows = rulelog.read(root, area=args.area, who=args.who, did=args.did, before=args.before, limit=args.limit)
+    rows = rulelog.read(
+        root, area=args.area, who=args.who, did=args.did, before=args.before, limit=args.limit
+    )
     areas = rulelog.areas(root, rulelog.read(root, limit=1000), now=bool(args.json))
-    data = {"started": rulelog.started(root), "week_start": rulelog.week_start(), "changes": rows, "areas": areas}
+    data = {
+        "started": rulelog.started(root),
+        "week_start": rulelog.week_start(),
+        "changes": rows,
+        "areas": areas,
+    }
     if rows:
         lines = [
             f"{r['at'][:16].replace('T', ' ')}  {r['what']}  ({r['who_name']}"

@@ -1978,7 +1978,8 @@ def test_a_late_allow_marked_as_a_helpers_changes_nothing(ws, run, rel, person):
 
 
 def test_allow_and_remove_record_who_for_every_workspace(ws, run, rel, person, homes):
-    """ORCH-4334: who allowed and who removed a contact is on the rule changes log, here and in the orch home."""
+    """ORCH-4334: who allowed and who removed a contact is on the rule changes log, here and in the orch
+    home."""
     from orch import rulelog
 
     accept(ws, PEER)

@@ -47,6 +47,8 @@ Lives inside the add-on's top-level Python package, next to `__init__.py`
 | `[[ticket_links]]` | Link types the add-on knows: `kind` (letters, digits, dashes and an optional add-on prefix, e.g. `github:pr`; not `url`, `ticket`, `artifact` or `file`), `label` (≤ 24), `icon` (a key), `match` (one or a list of `https://` patterns; `*` = one part of the address, a `*` at the end takes the rest), optional `statuses`, `preview = "thumb"`. Ticket references, below |
 | `[ticket_fields]` | `section` (heading under the ticket's Details), `schema` (JSON Schema of `ext.<name>`; the same file as `ticket_ext` when both are set), `show_on_card` (≤ 3 field keys shown as a chip on board cards). Ticket references, below |
 | `[acts.<verb>]` | What `orch <name> act <verb> [--by X] --json -- <ticket>` offers: `summary`, `who` (`anyone` · `people`), `writes` (`refs`, `ext.<name>`). Core knows `refresh` (Act: refresh, below) |
+| `[permissions]` | Optional (ORCH-4320): what the add-on says it may touch, each a list of at most 20 short plain entries: `network` (internet addresses it talks to), `reads` (folders or files outside its own folder), `programs` (programs on the computer it runs), `secrets` (keys or logins it uses). Shown on the card of an add-on from a link; an entry that is new in an update is marked "New" on its update card. Its author's words: orch reads them, it cannot fence an add-on in |
+| `min_orch` | Optional (ORCH-4320): the oldest orch the add-on works with (`"0.30"`, `"0.30.1"`); an older orch refuses to add it and says to update orch first |
 | `api-credits` | A file inside the add-on folder that lists the API credits it spends on: one `[[credit]]` table each with `name`, `label`, `provider`, `key` (where the key lives: `pass:<vault>/<item>` or `orch:<name>`, never the key), `unit` (`$`, `tokens`, `calls`), `spend` (`report` or `log:<file>`), optional `balance`. The same file a skill names with `metadata: api-credits`. A broken file hides only its credits (shown by `orch skill credits`), never the add-on |
 
 All paths are relative to the manifest's folder and must stay inside it (no `..`, no absolute paths, no symlink leaving it).
@@ -58,7 +60,8 @@ Two steps, one command for the user:
 1. **Install** (per machine): the package goes into the orch uv tool env. Sources in the prototype:
    - built-in name: `orch addon add scheduler` → `workspace-addons/<name>` of the orch repo (same `ORCH_REPO`/`ORCH_REF` as orch itself);
    - local folder: `orch addon add ./my-addon` (a folder with `pyproject.toml`) → labelled "local (not checked by orch)" everywhere.
-   Git URLs come later (with consent and pinning). Before installing, the CLI shows what the add-on brings (commands, skill and
+   - a git link (ORCH-4320): `orch addon add <link>[#name][@ref]` (https, ssh or `file:///` links; `#name` picks one
+     add-on of a repo with `orch-marketplace.toml`, `@ref` a branch or tag to follow). See "Add-ons from a git link" below. Before installing, the CLI shows what the add-on brings (commands, skill and
    AGENTS text, ext key, dashboard tab, background process) and asks; `--yes` skips the question.
    Installed list: `~/.orch-tool/addons.json` `[{"name", "source", "version"}]`.
 2. **Activate** (per workspace) — **the single switch**: `.orch/addons.json`
@@ -106,6 +109,37 @@ block is not empty, and the `ext.<name>` schema is a valid JSON Schema of an obj
 field and `show_on_card` key. A name is a built-in add-on, a shipped add-on in the local source folder, or an installed
 one. `--json`: `{"name", "folder", "ok": bool, "problems": ["<plain sentence>", …]}`; exit 0 when `ok`, 1 when not.
 CI runs it over every package in `workspace-addons/` (`workspace/tests/test_addon_check.py`).
+
+### Add-ons from a git link (ORCH-4320)
+
+Labelled "From <host/path>, not checked by orch" everywhere (CLI, Settings › Add-ons "From your sources").
+
+- **Fetch:** the person's own git (their sign-in; orch holds no password), only through `safegit`: https, ssh and file
+  links, one commit (`--depth 1`), no submodules, no LFS, no prompts. An https link with a user name or token is
+  refused (it would land in `.orch/addons.json`). The file list is checked before anything is written: no links, no
+  submodules, no unsafe or case-clashing names, at most 5000 files, 5 MB a file, 50 MB in all.
+- **Read without running:** the repo's `orch-marketplace.toml` (`schema = "orch.marketplace/1"`, `[[addon]]` with
+  `name` and `path`) or its top-level `pyproject.toml` names the add-on folder; its manifest is checked as above, plus:
+  not a shipped or core name, no `event_formats`, `run` is the manifest's folder name, `min_orch` met, helper text
+  (skill and AGENTS block) at most 32 KB. Its `uv.lock` must list every runtime package from `https://pypi.org/simple`
+  with sha256 wheel hashes; the add-on itself is `editable` or `virtual` `"."`.
+- **The card** (`--preview`, or `orch addon add <link>` without `--yes`, exit 2): where from, version and commit, what
+  it adds, `[permissions]`, packages. Nothing is added without `--yes`. `--expect <hash>` (the card's content hash)
+  and `--commit <id>` (the card's commit) make sure exactly what was shown is added; the dashboard always sends both.
+- **Its own environment:** `<orch home>/addon-envs/<name>/<commit12>-<hash8>/`, built by `uv venv` and
+  `uv pip install --require-hashes --only-binary :all: --no-deps` from a requirements file orch writes from `uv.lock`.
+  The add-on is never built: a `.pth` points at its snapshot in the guarded home. orch's own tool env is never
+  touched, so nothing restarts. It runs with a cleaned environment (no keys, tokens or dashboard login).
+- **Installed list entry:** `{"name", "source": "<snapshot>", "version", "hash", "folder": "<label>", "git": {"link",
+  "ref", "commit", "label"}, "env", "previous"}`; `.orch/addons.json` lists `"source": {"git", "commit", "from", "ref"?}`
+  so a teammate's `orch addon add <name>` shows the same card and needs `--yes --expect <hash>` (never `--yes` alone,
+  never in a `--job`).
+- **Update:** `orch addon outdated` (ls-remote, no code), `orch addon update <name> [--preview] [--yes] [--expect]`:
+  the update card names what changed, a new permission marked `NEW`. `orch addon back <name> --yes` goes back to the
+  version before (kept on the computer). `orch addon uninstall <name>` removes its environments and snapshot entry.
+- **Dashboard:** the op `addon.link` (`do`: `read`, `add`, `look`, `update`, `back`) runs the same commands; only the
+  owner's own sign-in at this computer may use it (never another person's sign-in, never a framed page). Its page, if
+  any, runs sandboxed like every add-on orch does not ship.
 
 `orch update` updates orch **and every installed add-on together** (one `uv tool install --reinstall` with all of them),
 then refreshes skills and AGENTS blocks of the active add-ons in this workspace. Add-ons never update on their own.

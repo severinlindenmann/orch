@@ -1,16 +1,16 @@
 """Who changed what helpers may do (ORCH-4334): one log for every rule area, read by `orch config changes`.
 
 A rule area is one place where a person (or, where allowed, a helper) sets what helpers may do: the ask list,
-review and away, protected machines and contacts are the core's own; an add-on declares its area in its manifest
-(`[rule_area]`, contracts/addon-manifest.md) and calls `record` after each change it saves.
+review and away, protected machines and contacts are the core's own; an add-on declares its area in its
+manifest (`[rule_area]`, contracts/addon-manifest.md) and calls `record` after each change it saves.
 
 Two files, both JSON lines:
 - `.orch/rule-changes.jsonl`: changes made by people and helpers. Small and rare, never rotated (the page must
   still show last month's protected-machines change). The first line is a header with the day the log started.
-- `.orch/run/rule-actions.jsonl`: what the rules did by themselves (Usage switched accounts, Monitor held helper
-  starts). It can grow fast, so it rotates (one `.1` file) and never pushes a person's change out.
-Contacts are shared by every workspace of this computer: their changes go to `rule-changes.jsonl` in the orch home
-too, and the read merges them, marked as for all workspaces.
+- `.orch/run/rule-actions.jsonl`: what the rules did by themselves (Usage switched accounts, Monitor held
+  helper starts). It can grow fast, so it rotates (one `.1` file) and never pushes a person's change out.
+Contacts are shared by every workspace of this computer: their changes go to `rule-changes.jsonl` in the orch
+home too, and the read merges them, marked as for all workspaces.
 
 `record` never raises: a change the person made stays made. When the line cannot be written it says so once on
 stderr. Texts are short plain summaries (capped, scanned for secrets), never raw files or keys.
@@ -22,7 +22,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orch import statefile
@@ -79,11 +79,11 @@ CONFIG_KEYS: dict[str, tuple[str, str]] = {
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _iso(t: datetime) -> str:
-    return t.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return t.astimezone(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def changes_path(root: Path) -> Path:
@@ -95,8 +95,8 @@ def actions_path(root: Path) -> Path:
 
 
 def _home_path(root: Path) -> Path | None:
-    """The orch home's contacts log, or None when this workspace has no guarded home (a refusal is not an error
-    here: the change itself already went through its own checks)."""
+    """The orch home's contacts log, or None when this workspace has no guarded home (a refusal is not an
+    error here: the change itself already went through its own checks)."""
     try:
         from orch import home
 
@@ -113,7 +113,8 @@ def _say(msg: str) -> None:
 
 
 def clean(text, root: Path | None = None) -> str | None:
-    """One short plain line: no line breaks, at most TEXT_MAX characters, and nothing that looks like a secret."""
+    """One short plain line: no line breaks, at most TEXT_MAX characters, and nothing that looks like a
+    secret."""
     if text is None:
         return None
     s = " ".join(str(text).split())
@@ -189,7 +190,8 @@ def record(
     home: bool = False,
 ) -> bool:
     """Write one line. kind "change" (a person or a helper changed a rule) or "did" (a rule acted by itself;
-    `by` is then `orch:<area>`). `home`: the rule is shared by every workspace here (contacts). Never raises."""
+    `by` is then `orch:<area>`). `home`: the rule is shared by every workspace here (contacts). Never
+    raises."""
     try:
         if not ticket and str(by).startswith("agent:"):
             ticket = _run_ticket(root)  # a helper's change names the ticket it worked on
@@ -249,7 +251,7 @@ def _words(v) -> str:
     return str(v)
 
 
-# --- reading -------------------------------------------------------------------------------------------------
+# --- reading ------------------------------------------------------------------------------------------------
 
 
 def _read_lines(path: Path) -> tuple[list[dict], str | None]:
@@ -307,8 +309,8 @@ def read(
     before: str | None = None,
     limit: int = 200,
 ) -> list[dict]:
-    """Newest first. `who`: people or helpers. `did`: also what the rules did. `before`: rows older than that time
-    (paging). Contacts lines of the orch home are merged (marked home) without doubles."""
+    """Newest first. `who`: people or helpers. `did`: also what the rules did. `before`: rows older than that
+    time (paging). Contacts lines of the orch home are merged (marked home) without doubles."""
     import_past(root)
     rows, _ = _read_lines(changes_path(root))
     seen = {(r.get("at"), r.get("area"), r.get("what"), r.get("by")) for r in rows}
@@ -345,11 +347,12 @@ def read(
     return out[: max(1, min(int(limit), 1000))]
 
 
-# --- areas ---------------------------------------------------------------------------------------------------
+# --- areas --------------------------------------------------------------------------------------------------
 
 
 def addon_areas(root: Path) -> dict[str, dict]:
-    """`[rule_area]` of every add-on that is on here: id -> {label, who, page, page_label, now, past, addon}."""
+    """`[rule_area]` of every add-on that is on here: id -> {label, who, page, page_label, now, past,
+    addon}."""
     try:
         from orch import addons
 
@@ -420,7 +423,10 @@ def _core_now(root: Path, aid: str) -> str:
             "answers routine questions after 30 minutes" if wf.get("reviewer_answers") else None,
             "Away is " + ("on" if wf.get("away") else "off"),
         ]
-        return "; ".join(p for p in parts if p) + ". New wording, money, going live, deleting data and keys always wait for a person."
+        return (
+            "; ".join(p for p in parts if p)
+            + ". New wording, money, going live, deleting data and keys always wait for a person."
+        )
     if aid == "contacts":
         return "Only contacts a person accepted can send work here."
     return ""
@@ -436,8 +442,8 @@ def _cfg(root: Path) -> dict:
 
 
 def areas(root: Path, rows: list[dict] | None = None, now: bool = True) -> list[dict]:
-    """Every area here with its label, who can change it, where, the rule now (one line) and its last change by
-    a person or a helper (None when nothing was recorded)."""
+    """Every area here with its label, who can change it, where, the rule now (one line) and its last change
+    by a person or a helper (None when nothing was recorded)."""
     rows = rows if rows is not None else read(root, limit=1000)
     last: dict[str, dict] = {}
     for r in rows:
@@ -470,13 +476,13 @@ def areas(root: Path, rows: list[dict] | None = None, now: bool = True) -> list[
     return out
 
 
-# --- earlier history of add-ons ------------------------------------------------------------------------------
+# --- earlier history of add-ons -----------------------------------------------------------------------------
 
 
 def import_past(root: Path) -> int:
-    """Once per add-on: its `[rule_area] past` command prints its older changes as JSON rows in this log's form
-    ({at, what, by, before?, after?, kind?}); they are added with `imported: true`. Marked done even when the add-on
-    had nothing, so it never runs twice. Returns the number of rows added."""
+    """Once per add-on: its `[rule_area] past` command prints its older changes as JSON rows in this log's
+    form ({at, what, by, before?, after?, kind?}); they are added with `imported: true`. Marked done even when
+    the add-on had nothing, so it never runs twice. Returns the number of rows added."""
     mark = Path(root) / ".orch" / "run" / IMPORTED
     areas_ = {k: a for k, a in addon_areas(root).items() if isinstance(a.get("past"), list)}
     if not areas_:

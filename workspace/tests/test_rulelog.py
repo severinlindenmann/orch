@@ -52,7 +52,9 @@ def test_filters_did_rows_and_paging(proj, run):
     assert [r["who_kind"] for r in rulelog.read(proj)] == ["helper", "person"]
     assert [r["what"] for r in rulelog.read(proj, who="people")] == ["Away mode: on"]
     assert len(rulelog.read(proj, did=True)) == 3
-    assert (proj / ".orch" / "run" / rulelog.ACTIONS).exists()  # what rules did never goes in the changes file
+    assert (
+        proj / ".orch" / "run" / rulelog.ACTIONS
+    ).exists()  # what rules did never goes in the changes file
     first = rulelog.read(proj)[0]
     assert rulelog.read(proj, before=first["at"])  # the same second again; the page drops what it has
     assert rulelog.read(proj, before="2000-01-01T00:00:00Z") == []
@@ -69,7 +71,9 @@ def test_record_never_raises_and_says_so(proj, monkeypatch, capsys):
 
 
 def test_texts_are_short_lines_and_keys_are_hidden(proj):
-    rulelog.record(proj, "ask", "line one\nline two " + "x" * 400, "human:a", after="sk-ant-api03-" + "A" * 80)
+    rulelog.record(
+        proj, "ask", "line one\nline two " + "x" * 400, "human:a", after="sk-ant-api03-" + "A" * 80
+    )
     r = rulelog.read(proj)[0]
     assert "\n" not in r["what"] and len(r["what"]) <= rulelog.TEXT_MAX
     assert "sk-ant" not in r["after"]
@@ -94,7 +98,10 @@ def test_a_broken_line_is_skipped(proj):
 @pytest.mark.parametrize(
     "area,ok",
     [
-        ({"id": "web", "label": "Web pages helpers may read", "page": "#browse", "now": ["rules", "now"]}, True),
+        (
+            {"id": "web", "label": "Web pages helpers may read", "page": "#browse", "now": ["rules", "now"]},
+            True,
+        ),
         ({"id": "web"}, False),
         ({"id": "Web!", "label": "x"}, False),
         ({"id": "web", "label": "x", "page": "https://example.com"}, False),
@@ -106,7 +113,7 @@ def test_manifest_rule_area_is_checked(area, ok):
     if ok:
         addons._check_rule_area({"rule_area": area})
     else:
-        with pytest.raises(Exception):
+        with pytest.raises(addons.Refused):
             addons._check_rule_area({"rule_area": area})
 
 

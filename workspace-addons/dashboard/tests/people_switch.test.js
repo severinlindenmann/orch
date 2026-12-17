@@ -41,6 +41,16 @@ test('no person chosen yet: says so plainly and still offers Add person', () => 
   assert.doesNotMatch(c.texts(c.root), /Not set/);
   assert.match(c.texts(c.root), /Add person/);
 });
+test('no person chosen and nobody listed: no lone initial and no empty "You are" heading (ORCH-3780)', () => {
+  const c = load();
+  c.state({me:null, people:[]});
+  const face = summary(c).children[0];
+  assert.equal(face.attrs['data-testid'], 'person-face-none');
+  assert.doesNotMatch(c.texts(face), /\bY\b/);
+  assert.doesNotMatch(c.texts(c.root), /You are/);
+  c.state({me:null, people:['Anna']});
+  assert.match(c.texts(c.root), /You are/);
+});
 
 for (const [st, word] of [['signed-in', /Signed in/], ['view-only', /View only/], ['helper', /A helper opened this page, so you can only look\. To make changes, open orch yourself/]]) {
   test('badge for ' + st, async () => {

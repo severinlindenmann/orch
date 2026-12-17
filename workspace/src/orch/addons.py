@@ -57,8 +57,13 @@ TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
     "ticket_view recommended gitignore runs_agents requires needs leave page "
     "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
-    "api-credits setup run_card event_formats merge_queue chat_notes about rule_area".split()
+    "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch "
+    "rule_area".split()
 )
+# [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
+# marked when an update adds one. Declared, not enforced: an add-on runs as the person.
+PERMISSION_KINDS = ("network", "reads", "programs", "secrets")
+MIN_ORCH_RE = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,4})?")
 # [about] (ORCH-4149): how Settings shows the add-on: its group on the Settings home, what the workspace
 # can do while it is on, what is missing while it is not, and who turns it on. Plain words; the page never
 # names add-ons.
@@ -716,7 +721,7 @@ def registry_path() -> Path:
     return home() / "addons.json"
 
 
-_ENTRY_KEYS = ("name", "source", "version", "approved", "hash", "folder")
+_ENTRY_KEYS = ("name", "source", "version", "approved", "hash", "folder", "git", "env", "previous")
 
 
 def _skip_note(name: object, why: str) -> None:
@@ -971,6 +976,8 @@ def _tool_args(entries: list[dict]) -> list[str]:
         spec("workspace"),
     ]
     for e in entries:
+        if e.get("env") is not None:  # an add-on from a link has its own environment (ORCH-4320)
+            continue
         why = _missing_source(e)
         if why:
             n = e["name"]
@@ -1555,6 +1562,17 @@ def _ticket_links_fields_acts(base: Path, m: dict) -> None:
             raise _bad(f"[acts.{verb}] has summary, who (anyone or people) and writes (refs, ext.<name>)")
 
 
+def _check_permissions(m: dict) -> None:
+    p = m.get("permissions")
+    if p is None:
+        return
+    if not isinstance(p, dict) or set(p) - set(PERMISSION_KINDS):
+        raise _bad("[permissions] has network, reads, programs and secrets")
+    for k, v in p.items():
+        if not isinstance(v, list) or len(v) > 20 or not all(_text_ok(x, 120) and x.strip() for x in v):
+            raise _bad(f"permissions {k} is a list of at most 20 short plain words")
+
+
 def _check_about(m: dict) -> None:
     a = m.get("about")
     if a is None:
@@ -1572,8 +1590,10 @@ def _check_about(m: dict) -> None:
 
 def _check_rule_area(m: dict) -> None:
     """[rule_area] (ORCH-4334): the add-on's place on the page of who changed what helpers may do.
-    id, label, who (who can change it), page (a dashboard link, '#...'), page_label, and the optional commands after
-    `orch <name>`: now (prints {"line": "<the rule now>"}) and past (prints its older changes as JSON rows)."""
+    id, label, who (who can change it), page (a dashboard link, '#...'), page_label, and the optional
+    commands after
+    `orch <name>`: now (prints {"line": "<the rule now>"}) and past (prints its older changes as JSON
+    rows)."""
     a = m.get("rule_area")
     if a is None:
         return
@@ -1589,7 +1609,7 @@ def _check_rule_area(m: dict) -> None:
         raise _bad("rule_area page is a dashboard link such as #skills")
     for key in ("now", "past"):
         if key in a and not _args_ok(a[key]):
-            raise _bad(f"rule_area {key} is the command after orch <name>, e.g. [\"rules\", \"now\"]")
+            raise _bad(f'rule_area {key} is the command after orch <name>, e.g. ["rules", "now"]')
 
 
 def parse_manifest(file: Path, core: bool = False) -> dict:
@@ -1675,6 +1695,9 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         d["order"] = order
     _check_about(m)
     _check_rule_area(m)
+    _check_permissions(m)
+    if "min_orch" in m and not (isinstance(m["min_orch"], str) and MIN_ORCH_RE.fullmatch(m["min_orch"])):
+        raise _bad('min_orch is a version such as "0.30"')
     _check_selfcheck(m)
     if "merge_queue" in m:
         q = m["merge_queue"]
@@ -1849,7 +1872,29 @@ def discover() -> dict[str, dict]:
         if m["name"] != name or m["run"] != module:  # the entry point must say what the manifest says
             continue
         out[name] = m
+    for e in registry(ships_check=False):  # add-ons from a link: their own environment (ORCH-4320)
+        if e.get("env") is not None and e["name"] not in out and names.count(e["name"]) == 0:
+            from orch import addongit
+
+            gm = addongit.manifest_of(e)
+            if gm is not None:
+                out[e["name"]] = gm
     return {**out, **core_manifests()}
+
+
+def python_of(m: dict | None) -> str:
+    """The Python an add-on runs with: its own environment's (an add-on from a link), else orch's."""
+    return (m or {}).get("python") or sys.executable
+
+
+def addon_env(m: dict | None, env: dict[str, str]) -> dict[str, str]:
+    """The environment an add-on's process gets: an add-on from a link only the cleaned one (no keys, tokens
+    or dashboard login), every other one `env` as it is."""
+    if (m or {}).get("outside"):
+        from orch import addongit
+
+        return addongit.clean_env(env)
+    return env
 
 
 def folder_manifest(folder: Path) -> dict:
@@ -2271,7 +2316,7 @@ def run_setup(root: Path, names) -> list[str]:
         env = _child_env(root, name)
         try:
             r = subprocess.run(  # noqa: S603 - our own interpreter and the add-on's module
-                [sys.executable, "-P", "-m", m["run"], *args],
+                [python_of(m), "-P", "-m", m["run"], *args],
                 cwd=root,
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -2407,6 +2452,21 @@ def chat_notes() -> list[dict]:
 def _row(name: str, m: dict, source: str, installed: bool, active: bool, running: bool) -> dict:
     # an add-on added from a folder keeps no tier, even when it has a shipped add-on's name
     t = tier_of(name) if source == "built-in" else {}
+    out = m.get("outside")
+    extra = (
+        {
+            "source": "git",
+            "from": out["from"],
+            "commit": out["commit"][:12],
+            "permissions": {k: list((m.get("permissions") or {}).get(k, [])) for k in PERMISSION_KINDS},
+        }
+        if out
+        else {}
+    )
+    return {**_row_base(name, m, source, installed, active, running, t), **extra}
+
+
+def _row_base(name: str, m: dict, source: str, installed: bool, active: bool, running: bool, t: dict) -> dict:
     return {
         "name": name,
         "tier": t.get("tier"),
@@ -2444,6 +2504,9 @@ def listing(root: Path, *, catalog: bool = False) -> list[dict]:
         for name, m in sorted(discover().items())
         if catalog or name not in CORE_ADDONS or name in act
     ]
+    for r in out:  # an add-on from a link keeps the version before its last update (ORCH-4320)
+        if r.get("source") == "git":
+            r["can_go_back"] = isinstance(reg.get(r["name"], {}).get("previous"), dict)
     for name, m in sorted(shipped_available(fetch=False).items()):
         out.append(_row(name, m, "built-in", False, False, False))
     return out
@@ -2493,13 +2556,18 @@ def _child_env(root: Path, name: str) -> dict[str, str]:
     takes the code page (cp1252), and an add-on printing JSON with ensure_ascii=False then dies on the first
     character outside it (a lesson with an arrow: exit 1, page and self-check fail; ORCH-2968). orch's own
     output is UTF-8 too (cli.main), so readers decode one encoding."""
-    return {
+    env = {
         **os.environ,
         "ORCH_ADDON": name,
         "ORCH_ROOT": str(root),
         "ORCH_BIN": orch_bin(),
         "PYTHONIOENCODING": "utf-8",
     }
+    return addon_env(discover().get(name), env) if _outside(name) else env
+
+
+def _outside(name: str) -> bool:
+    return any(e["name"] == name and e.get("env") is not None for e in registry(ships_check=False))
 
 
 def dispatch(root: Path, name: str, argv: list[str]) -> int:
@@ -2514,7 +2582,7 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
         raise Refused(f"The {name} add-on is turned on here but is not installed. Run: orch addon add {name}")
     env = _child_env(root, name)
     # -P: the folder we run in is never put on the import path (a planted module there cannot take over)
-    cmd = [sys.executable, "-P", "-m", m["run"], *argv]
+    cmd = [python_of(m), "-P", "-m", m["run"], *argv]
     if argv[:1] in (["start"], ["restart"]):
         return _start_detached(root, name, cmd, env)
     verb = argv[1] if argv[:1] == ["act"] and len(argv) > 1 else None
@@ -3092,10 +3160,10 @@ def _remove_skill_folders(root: Path, name: str) -> None:
 
 def _run_leave(root: Path, name: str, m: dict) -> tuple[int, str] | None:
     """`orch <name> leave --json` in its own process: (exit code, stdout), None when it could not run."""
-    env = {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()}
+    env = addon_env(m, {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()})
     try:
         r = subprocess.run(
-            [sys.executable, "-P", "-m", m["run"], "leave", "--json"],
+            [python_of(m), "-P", "-m", m["run"], "leave", "--json"],
             cwd=root,
             env=env,
             capture_output=True,
@@ -3144,10 +3212,10 @@ def remove(root: Path, name: str, purge: bool = False) -> None:
         _purge_check(root, name)  # refuse before anything is changed
     m = discover().get(name) if consented(root, name) else None  # never run a package nobody turned on here
     if m is not None and m["background"]:
-        env = {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()}
+        env = addon_env(m, {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()})
         # its own "stopped" / "was not running" line is not for the person: the caller prints the summary
         r = subprocess.run(
-            [sys.executable, "-P", "-m", m["run"], "stop"], cwd=root, env=env, stdout=subprocess.DEVNULL
+            [python_of(m), "-P", "-m", m["run"], "stop"], cwd=root, env=env, stdout=subprocess.DEVNULL
         )
         if r.returncode != 0:
             print(f"Note: '{name} stop' did not finish cleanly; the process ends by itself.", file=sys.stderr)
@@ -3276,6 +3344,11 @@ def uninstall(root: Path, name: str) -> None:
         raise Refused(f"The {name} add-on is turned on here. Turn it off first: orch addon remove {name}")
     if not installed_here(name):
         raise Refused(f"The add-on '{name}' is not installed.")
+    if _outside(name):  # its own environment: nothing of orch is reinstalled (ORCH-4320)
+        from orch import addongit
+
+        addongit.uninstall(root, name)
+        return
     # every entry, also one this orch does not ship (any more): those must be removable too (ORCH-1369)
     rest = [e for e in _current_registry() if e["name"] != name]
     _reinstall(rest, save=True, then=[], root=root, done=f"{name} uninstalled")
