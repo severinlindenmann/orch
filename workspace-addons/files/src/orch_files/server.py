@@ -92,6 +92,12 @@ def _ctype(row: dict) -> str:
     return "application/octet-stream"
 
 
+def _num(q: dict[str, str], key: str, default: int) -> int:
+    """A count from the address: 0-9 only (int() refuses other digits such as ²), at most a billion."""
+    v = q.get(key) or ""
+    return min(int(v), 10**9) if v.isascii() and v.isdigit() else default
+
+
 class Indexer:
     """Keeps the index current while the page is used: on page open, then every 30 s while requests come in."""
 
@@ -231,13 +237,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/tree":
             return self._json(index.tree(root))
         if path == "/api/folder":
-            num = lambda k, d: min(int(q[k]), 10**9) if (q.get(k) or "").isdigit() else d
             return self._json(
                 index.folder(
                     root,
                     q.get("p", ""),
-                    offset=num("offset", 0),
-                    limit=num("limit", index.FOLDER_PAGE),
+                    offset=_num(q, "offset", 0),
+                    limit=_num(q, "limit", index.FOLDER_PAGE),
                     sort=q.get("sort", "name"),
                     desc=q.get("dir") == "desc",
                 )

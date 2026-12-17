@@ -113,14 +113,14 @@
       if (seq !== S.seq) return false;
     } else {
       // drawn again in place (a change came in): as many files as were loaded, so the scroll place stays
-      const had = drawList.what === listWhat() ? S.rows.filter(r => r.type === 'file').length : 0;
+      const had = drawList.what === listWhat() ? S.offset || 0 : 0;
       const res = await api(folderUrl(0, Math.min(2000, Math.max(300, had))));
       if (seq !== S.seq) return false;
       const dirs = res.folders.map(d => ({type: 'folder', path: d.path, count: d.count}));
       const key = S.sort || 'name';  // the files come sorted from the server; only the sub-folders are sorted here
       dirs.sort((a, b) => key === 'size' ? (a.count - b.count) * S.dir : key === 'name' ? dotLast(leaf(a.path), leaf(b.path)) || (leaf(a.path).toLowerCase() < leaf(b.path).toLowerCase() ? -S.dir : S.dir) : 0);
       rows = dirs.concat(res.files.map(f => ({type: 'file', f})));
-      S.total = res.total == null ? res.files.length : res.total; S.more = res.files.length < S.total;
+      S.total = res.total == null ? res.files.length : res.total; S.offset = res.files.length; S.more = S.offset < S.total;
     }
     if (!q) S.took = (performance.now() - t0) / 1000;
     const key = S.place === 'folder' && !q ? null : S.sort;
@@ -139,15 +139,15 @@
   const selRow = () => S.at && S.at.has(S.sel) ? S.rows[S.at.get(S.sel)] : null;
   // the next page of a big folder, when the list is scrolled near its end
   async function loadMore() {
-    if (!S.more || S.loadingMore || S.q.trim() || S.place !== 'folder') return;
-    S.loadingMore = true; const seq = S.seq, from = S.rows.filter(r => r.type === 'file').length;
+    if (!S.more || S.loadingMore || S.drawing || S.q.trim() || S.place !== 'folder') return;  // never during a redraw
+    S.loadingMore = true; const seq = S.seq, from = S.offset;
     try {
       const res = await api(folderUrl(from));
       if (seq !== S.seq) return;
       const add = res.files.map(f => ({type: 'file', f, key: f.path})).filter(r => !S.at.has(r.key));
       const start = S.rows.length;
       S.rows = S.rows.concat(add); add.forEach((r, i) => S.at.set(r.key, start + i));
-      S.total = res.total; S.more = res.files.length > 0 && from + res.files.length < S.total;
+      S.offset = from + res.files.length; S.total = res.total; S.more = res.files.length > 0 && S.offset < S.total;
       const host = $('#files-list'), box = S.view === 'grid' ? host.querySelector('.result-grid') : host;
       if (box) add.forEach((r, i) => box.append(S.view === 'grid' ? tileNode(r, start + i) : rowNode(r, start + i)));
     } catch (e) { S.more = false; UI.toast('The rest of this folder could not be read. Try again in a moment.', 'error'); }
@@ -497,8 +497,12 @@
     return drawOnce();
   }
   async function drawOnce() {
-    let ok;
-    try { ok = await compute(); } catch (e) { ok = true; S.rows = []; indexRows(); S.error = true; S.total = 0; S.more = false; }
+    let ok; const seq = S.seq + 1;
+    S.drawing = (S.drawing || 0) + 1;
+    try { ok = await compute(); } catch (e) {
+      if (seq !== S.seq) return;  // a newer draw is showing: an old failure never paints over it
+      ok = true; S.rows = []; indexRows(); S.error = true; S.total = 0; S.more = false;
+    } finally { S.drawing--; }
     if (ok === false) return;
     $('#files').removeAttribute('aria-busy');  // the skeleton of the first paint is gone now
     $('#files').dataset.mode = gallery() ? 'gallery' : 'list'; $('#files-mid').classList.toggle('searching', !!S.q.trim());

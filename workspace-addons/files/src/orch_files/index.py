@@ -184,7 +184,9 @@ def _tickets(root: Path) -> dict[str, dict]:
             if hit[1] is not None:
                 out[n[:-5]] = hit[1]
             continue
-        made = _ticket_of(e.path, n[:-5], st.st_size)
+        made, keep = _ticket_of(e.path, n[:-5], st.st_size)
+        if not keep:  # could not be read now (locked, half written): read again next pass, never kept as gone
+            continue
         if len(_TICKET_CACHE) > 50_000:  # gone tickets of many workspaces: start again rather than grow
             _TICKET_CACHE.clear()
         _TICKET_CACHE[e.path] = (sig, made)
@@ -193,16 +195,17 @@ def _tickets(root: Path) -> dict[str, dict]:
     return out
 
 
-def _ticket_of(path: str, tid: str, size: int) -> dict | None:
+def _ticket_of(path: str, tid: str, size: int) -> tuple[dict | None, bool]:
+    """What the page needs of one ticket file, and whether that answer may be kept until the file changes."""
     if size > 8 * 1024 * 1024:
-        return None
+        return None, True
     try:
         with open(path, encoding="utf-8") as fh:
             t = json.load(fh)
     except (OSError, ValueError):
-        return None
+        return None, False
     if not isinstance(t, dict):
-        return None
+        return None, True
     titles: dict[str, str] = {}
     for c in t.get("checklist") or []:
         for ev in (c or {}).get("evidence") or [] if isinstance(c, dict) else []:
@@ -214,7 +217,7 @@ def _ticket_of(path: str, tid: str, size: int) -> dict | None:
         "status": str(t.get("status") or ""),
         "updated": str(t.get("updated_at") or t.get("created_at") or ""),
         "titles": titles,
-    }
+    }, True
 
 
 def nice_title(name: str) -> str:
@@ -516,12 +519,14 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
     try:
         long, short = _terms(q)
         items: list[dict] = []
+        capped = False  # the database gave as many rows as asked: more may match than the filters here kept
         if long:
             names = con.execute(
                 f"SELECT {COLS} FROM fts JOIN files f ON f.id = fts.rowid WHERE fts MATCH ? "
                 "ORDER BY bm25(fts, 1.0, 0.0), f.mtime DESC LIMIT ?",
                 (_match(long, "name"), limit + 1 + len(short) * limit),
             ).fetchall()
+            capped = len(names) == limit + 1 + len(short) * limit
             seen = set()
             for r in names:
                 if short and not all(s in fold(r["name"] + " " + (r["title"] or "")) for s in short):
@@ -534,6 +539,7 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
                     "ORDER BY bm25(fts, 0.0, 1.0), f.mtime DESC LIMIT ?",
                     (_match(long), limit * 2 + 1),
                 ).fetchall()
+                capped = capped or len(rest) == limit * 2 + 1
                 for r in rest:
                     if r["id"] in seen:
                         continue
@@ -551,6 +557,7 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
                 "OR lower(coalesce(f.title, '')) LIKE ? ESCAPE '\\' ORDER BY f.mtime DESC LIMIT ?",
                 (like, like, limit * 4 + 1),
             ).fetchall()
+            capped = len(rows) == limit * 4 + 1
             for r in rows:
                 hay = fold(r["name"] + " " + (r["title"] or ""))
                 if all(s in hay for s in short):
@@ -566,7 +573,10 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
     return {
         "query": q,
         "items": items[:limit],
-        "more": len(items) > limit,  # more files match than these: the page says so, never "100 files"
+        "more": len(items) > limit
+        or (
+            capped and len(items) >= limit
+        ),  # more files match than these: the page says so, never "100 files"
         "total": total,
         "unread": unread,
         "ms": round((time.perf_counter() - t0) * 1000, 1),

@@ -385,3 +385,17 @@ def test_search_says_when_more_files_match_than_it_shows(ws):
     assert index.search(ws, "apricot", limit=5, names_only=True)["more"] is True
     got = index.search(ws, "apricot", limit=50)
     assert got["more"] is False and len(got["items"]) == 12
+
+
+def test_a_ticket_file_that_cannot_be_read_now_is_read_again(ws, monkeypatch):
+    index.refresh(ws)
+    p = ws / ".orch" / "tickets" / "t_abc123.json"
+    whole = p.read_text()
+    p.write_text(whole[:20])  # half written
+    index._TICKET_CACHE.clear()
+    assert "t_abc123" not in index._tickets(ws)
+    st = p.stat()
+    p.write_text(whole[:20].ljust(len(whole[:20])))  # same size and time again, now readable below
+    p.write_text(whole)
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert "t_abc123" in index._tickets(ws)  # the failure was not kept

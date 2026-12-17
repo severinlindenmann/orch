@@ -83,6 +83,7 @@ def test_reads(srv):
     page = json.loads(get(srv, "/api/folder?p=Finance&offset=1&limit=1&sort=size&dir=desc")[2])
     assert page["total"] == 2 and len(page["files"]) == 1 and page["offset"] == 1
     assert get(srv, "/api/folder?p=Finance&offset=99999999999999999999999")[0] == 200
+    assert get(srv, "/api/folder?p=Finance&offset=%C2%B2")[0] == 200  # a digit that is not 0-9: the default
     assert "rev" in st
     groups = json.loads(get(srv, "/api/tickets")[2])["groups"]
     assert [g["id"] for g in groups] == ["working", "review", "earlier"]
