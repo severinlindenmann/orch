@@ -1,0 +1,30 @@
+/* Live mockup state "Run here" (ORCH-4307, built from draft A of ORCH-4303). Only the mockup's own frame lives here:
+   the state line and the one session as tall as the window. The command block, its split button, the plain line,
+   the terminal and the one line when it ended are the product's looks from the master kit (widgets.css live-here,
+   live-runbtns, run-term). */
+
+/* the state line (mockup chrome, not part of the product) */
+.mk-run-here .dz-bar { display: flex; align-items: center; gap: var(--s1) var(--s2); flex-wrap: wrap; flex: none; padding: var(--s2) var(--s3); border: 1px dashed var(--border-strong); border-radius: var(--radius-card); font-size: var(--fs-meta); color: var(--text-muted); }
+.mk-run-here .dz-bar a { color: var(--text-muted); text-decoration: none; padding: var(--space-0) var(--s2); border-radius: var(--s1); }
+.mk-run-here .dz-bar a:hover { color: var(--text); background: var(--surface-2); }
+.mk-run-here .dz-bar a[aria-current] { color: var(--text); background: var(--surface-3); }
+.mk-run-here .dz-bar .dz-sep { width: 1px; height: var(--s4); background: var(--border); }
+.mk-run-here .dz-bar .grow { flex: 1; }
+
+/* the Live page: the state line, then the one session as tall as the window; the chat scrolls inside it */
+.mk-run-here.mk-focus-v4d #content { display: flex; flex-direction: column; gap: var(--s3); height: calc(100dvh - var(--topbar-height)); min-height: 0; padding: var(--s3) var(--page-gutter); }
+.mk-run-here.mk-focus-v4d .mw-zoom { flex: 1 1 0; height: auto; min-height: 0; padding: 0; }
+.mk-run-here .mw-pmain { overflow: hidden; }
+.mk-run-here .live-chat { padding-right: var(--s1); }
+.mk-run-here .live-chat-msg { max-width: min(100%, calc(var(--reading-width) + var(--s9))); }
+.mk-run-here .live-chat-msg[data-w=h] { width: 100%; }
+.mk-run-here .mw-pt { min-width: 0; }
+
+@media (max-width: 720px) {
+  .mk-run-here .dz-wide-only { display: none; }
+  .mk-run-here .dz-bar { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+  .mk-run-here .dz-bar > * { flex: none; }
+  .mk-run-here .dz-bar a { display: inline-flex; align-items: center; min-height: var(--touch); }
+  .mk-run-here.mk-focus-v4d #content { height: calc(100dvh - var(--topbar-height) - var(--tabbar-h, calc(var(--touch) + var(--s4)))); padding: var(--s2); gap: var(--s2); }
+  .mk-run-here.mk-focus-v4d .mw-zoom .mw-pmain { min-height: 0; }
+}
