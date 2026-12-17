@@ -1,0 +1,129 @@
+"""ORCH-4329 stage 2: the evidence challenger in watch mode (artifacts first, claims marked, seen / not seen /
+contradicted with quotes, the big model for visual work, never a silent pass). The call is a stand-in script."""
+
+from __future__ import annotations
+
+import json
+import sys
+
+from orch import challenger, tickets
+
+from test_pictures import _art, menu
+
+AGENT = "agent:claude"
+PR = "https://github.com/acme/app/pull/4474"
+DIFF = "diff --git a/menu.js b/menu.js\n+++ b/menu.js\n+  hint.textContent = 'More below';\n"
+
+
+def _ticket(proj, run, new_ticket, title="Left menu: hint when More is cut off", done_when="The menu shows a hint"):
+    tid = new_ticket(title)
+    assert run("ticket", "tidy", tid, title, "--description", "d", "--done-when", done_when,
+               "--by", "human:tester")[0] == 0  # fmt: skip
+    assert run("check", "add", tid, "Show the hint", "--covers", done_when, "--by", "human:tester")[0] == 0
+    tickets.set_summary(proj, tid, "The hint shows.", "human:tester")
+    return tid
+
+
+def _stand_in(tmp_path, answer: str, code: int = 0) -> list[list[str]]:
+    """A call that writes its argv to a file and prints the answer."""
+    script = tmp_path / "call.py"
+    seen = tmp_path / "argv.json"
+    script.write_text(
+        "import json, sys\n"
+        f"open({str(seen)!r}, 'w').write(json.dumps(sys.argv[1:]))\n"
+        f"print({answer!r})\n"
+        f"sys.exit({code})\n"
+    )
+    return [[sys.executable, str(script), "--model", "{model}", "--prompt", "{prompt}", "{pictures}"]]
+
+
+def _answer(*parts) -> str:
+    return "Looked at it.\n" + json.dumps({"parts": [dict(part=p, verdict=v, quote=q) for p, v, q in parts],
+                                          "line": "ok"})  # fmt: skip
+
+
+def test_the_bundle_puts_artifacts_first_and_marks_the_builders_claims(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket)
+    after = _art(proj, tid, "menu-after-1280x600.png", menu(300, 600, hint=True))
+    run("check", "done", tid, "c1", "--file", after, "--title", "After: hint", "--pr", PR,
+        "--command", "node --test menu.test.js", "--note", "I added the hint and it works everywhere",
+        "--by", "human:tester")  # fmt: skip
+    b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF)
+    text = b["text"].split("=====TICKET-DATA-")[2]  # the data part (the brief names the marker once)
+    assert text.index("ARTIFACTS") < text.index("hint.textContent") < text.index("BUILDER'S CLAIMS")
+    assert text.index("BUILDER'S CLAIMS") < text.index("I added the hint and it works everywhere")
+    assert "picture 1: menu-after-1280x600.png" in text and len(b["pictures"]) == 1
+    assert "ran: node --test menu.test.js" in text
+    assert b["parts"] == ["The menu shows a hint"]
+    assert b["model"] == challenger.BIG  # visual work: the big model, never skipped
+
+
+def test_a_cut_diff_says_so_and_code_work_gets_the_small_model(proj, run, new_ticket, monkeypatch):
+    monkeypatch.setattr(challenger, "DIFF_MAX", 40)
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    run("check", "done", tid, "c1", "--pr", PR, "--command", "pytest", "--by", "human:tester")
+    b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF * 5)
+    assert b["cut"] and "[CUT: the rest of" in b["text"] and "parts that depend on the rest are not seen" in b["text"]
+    assert b["model"] == challenger.SMALL
+
+
+def test_watch_mode_writes_the_points_and_sends_nothing_back(proj, run, new_ticket, tmp_path, monkeypatch):
+    monkeypatch.setattr(challenger, "_gh_diff", lambda url: DIFF)
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts; it resets at midnight")
+    run("check", "done", tid, "c1", "--pr", PR, "--command", "pytest", "--by", "human:tester")
+    assert run("check", "add", tid, "Reset at midnight", "--covers", "it resets at midnight", "--by", "human:tester")[0] == 0
+    run("check", "done", tid, "c2", "--note", "resets", "--by", "human:tester")
+    tickets.set_status(proj, tid, "done", AGENT)
+    cmds = _stand_in(tmp_path, _answer(("The counter counts", "seen", "+ count += 1"),
+                                       ("it resets at midnight", "not seen", "")))  # fmt: skip
+    res = challenger.challenge(proj, tickets.load(proj, tid), cmds, diff_of=lambda url: DIFF)
+    assert res["state"] == "checked"
+    assert [p["verdict"] for p in res["parts"]] == ["seen", "not seen"]
+    argv = json.loads((tmp_path / "argv.json").read_text())
+    assert argv[:2] == ["--model", challenger.SMALL] and argv[3].endswith("prompt.md")
+    t = challenger.record(proj, tid, res)
+    assert t["status"] == "review"  # watch mode: never sent back
+    assert t["challenge"]["state"] == "checked"
+    assert t["history"][-1]["text"].startswith(
+        "Evidence challenger (watch mode, nothing sent back): 1 of 2 parts of Done when seen. not seen: “it resets at midnight”"
+    )
+
+
+def test_a_failed_call_is_never_a_silent_pass(proj, run, new_ticket, tmp_path):
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    run("check", "done", tid, "c1", "--note", "done", "--by", "human:tester")
+    t = tickets.load(proj, tid)
+    res = challenger.challenge(proj, t, _stand_in(tmp_path, "credit balance is too low", code=1))
+    assert res["state"] == "not checked" and "exit 1" in res["why"]
+    assert res["line"].startswith("Not checked by the evidence challenger: ")
+    res = challenger.challenge(proj, t, [])
+    assert res["state"] == "not checked" and "no call is set up" in res["why"]
+    res = challenger.challenge(proj, t, _stand_in(tmp_path, "I think it is fine."))
+    assert res["state"] == "not checked" and "no answer line" in res["why"]
+
+
+def test_a_part_the_answer_leaves_out_is_not_seen():
+    v = challenger.parse(_answer(("first part", "seen", "x")), ["first part", "second part"])
+    assert [p["verdict"] for p in v["parts"]] == ["seen", "not seen"]
+    assert challenger.parse('{"parts": [{"part": "a", "verdict": "maybe"}]}', ["a"]) is None
+
+
+def test_watch_mode_is_off_by_default_and_only_a_person_turns_it_on(proj, run):
+    assert challenger.mode(proj) == "off"
+    code, _out, err = run("config", "set", "workflow.evidence_challenger", "watch", "--by", "agent:claude")
+    assert code == 2 and "Only a person" in (err + _out)
+    assert run("config", "set", "workflow.evidence_challenger", "watch", "--by", "human:tester")[0] == 0
+    assert challenger.mode(proj) == "watch"
+
+
+def test_the_move_to_review_starts_the_challenger_only_in_watch_mode(proj, run, new_ticket, monkeypatch):
+    started = []
+    monkeypatch.setattr(challenger, "start", lambda root, tid: started.append(tid) or True)
+    tid = _ticket(proj, run, new_ticket, "Water the plants", "The plants are watered")
+    run("check", "done", tid, "c1", "--note", "watered", "--by", "human:tester")
+    tickets.set_status(proj, tid, "done", AGENT)
+    assert started == [tid]  # start() itself returns at once while the mode is off
+    tid2 = _ticket(proj, run, new_ticket, "Water the roses", "The roses are watered")
+    run("check", "done", tid2, "c1", "--note", "watered", "--by", "human:tester")
+    tickets.set_status(proj, tid2, "review", "human:tester")
+    assert started == [tid]  # a person's move: no challenge

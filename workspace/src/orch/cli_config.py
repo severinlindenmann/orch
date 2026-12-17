@@ -17,6 +17,7 @@ from pathlib import Path
 from orch import (
     adapters,
     autoupdate,
+    challenger,
     config,
     devexpert,
     diag,
@@ -56,6 +57,8 @@ KEYS = (
     "workflow.reviewer_mode",
     "workflow.reviewer_look",
     "workflow.sort",
+    "workflow.evidence_challenger",
+    "workflow.evidence_challenger_call",
     "workflow.sort_on",
     "workflow.sort_sure",
     "workflow.release_merge",
@@ -382,6 +385,8 @@ def _config(args, root: Path) -> None:
             "workflow.reviewer_mode": lambda: config.reviewer_mode(root),
             "workflow.reviewer_look": lambda: config.reviewer_look_on(root),
             "workflow.sort": lambda: config.sort_mode(root),
+            "workflow.evidence_challenger": lambda: challenger.mode(root),
+            "workflow.evidence_challenger_call": lambda: challenger.call_setting(root) or "none",
             "workflow.sort_on": lambda: ",".join(config.sort_on(root)) or "none",
             "workflow.sort_sure": lambda: config.sort_sure_text(config.sort_sure_all(root)),
             "workflow.release_merge": lambda: config.release_merge_on(root),
@@ -599,6 +604,33 @@ def _config(args, root: Path) -> None:
             f"The Reviewer gives bigger finished work a second look: {args.value}."
             + ("" if config.reviewer_on(root) else " It works once workflow.reviewer is on too."),
         )
+    elif args.sub == "set" and args.key == "workflow.evidence_challenger":
+        if args.value not in challenger.MODES:
+            raise Refused("Choose " + " or ".join(challenger.MODES) + ".")
+        who = _actor(args)
+        if args.value != "off" and not who.startswith("human:"):  # it calls a model: costs money
+            raise Refused("Only a person turns this on: orch config set in their own terminal.")
+        config.set_key(root, "workflow", "evidence_challenger", args.value)
+        _out(
+            args,
+            {"workflow.evidence_challenger": args.value},
+            "Saved: work moved to Review gets a second check of each part of Done when; its points go on the "
+            "ticket and nothing is sent back."
+            + ("" if challenger.call_setting(root) else " Set the call too: workflow.evidence_challenger_call.")
+            if args.value == "watch"
+            else "Saved: no second check of finished work.",
+        )
+    elif args.sub == "set" and args.key == "workflow.evidence_challenger_call":
+        from orch import seccall
+
+        who = _actor(args)
+        if not who.startswith("human:"):  # the commands it runs are the person's
+            raise Refused("Only a person sets this: orch config set in their own terminal.")
+        value = "" if args.value in ("", "none") else args.value
+        if value and not seccall.commands(value):
+            raise Refused("Give one or more commands, separated by commas; {prompt}, {model} and {pictures} are filled in.")
+        config.set_key(root, "workflow", "evidence_challenger_call", value or None)
+        _out(args, {"workflow.evidence_challenger_call": value or "none"}, "Saved: the evidence challenger's call.")
     elif args.sub == "set" and args.key == "workflow.sort":
         who = _actor(args)
         if args.value != "off" and not who.startswith("human:"):  # it calls a model: costs money

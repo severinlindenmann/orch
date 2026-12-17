@@ -31,7 +31,19 @@ from orch import (
 )
 from orch.errors import Refused
 
-SUBS = ("list", "answer", "wait", "link", "tend", "tend-releases", "accepted", "verdict", "security", "undo")
+SUBS = (
+    "list",
+    "answer",
+    "wait",
+    "link",
+    "tend",
+    "tend-releases",
+    "accepted",
+    "verdict",
+    "security",
+    "undo",
+    "challenge",
+)
 CARD_KINDS = ("draft", "link", "plan", "choose", "run")
 SUGGEST_VERDICTS = ("ok", "no")
 LINKS_MAX = 5  # what a card without options can suggest: approve or don't do
@@ -150,6 +162,17 @@ def add_parsers(sub, common) -> None:
     )
     x.add_argument("ticket")
     x.add_argument("question", nargs="?", help="an answer to undo (q3); without it the accept or send-back")
+    x = s.add_parser(
+        "challenge",
+        parents=[common],
+        help="the evidence challenger checks one finished ticket now (each part of Done when: seen, not seen "
+        "or contradicted)",
+    )
+    x.add_argument("ticket")
+    x.add_argument(
+        "--dry-run", action="store_true", help="only print the points; nothing is written on the ticket"
+    )
+    x.add_argument("--show-prompt", action="store_true", help="print what would be sent and send nothing")
     x = s.add_parser("accepted", parents=[common], help="what the Reviewer accepted for you")
     x.add_argument(
         "--since", default="today", metavar="WHEN", help="today (default), yesterday or YYYY-MM-DD"
@@ -1138,6 +1161,21 @@ def _security(args, root: Path) -> None:
     _out(args, res, f"Pull request #{res['pr']}: security review {words}. {res['line']}")
 
 
+def _challenge(args, root: Path) -> None:
+    from orch import challenger
+
+    t = _ticket(root, args)
+    if args.show_prompt:
+        b = challenger.bundle(root, t)
+        _out(args, {k: b[k] for k in ("model", "parts", "cut", "pictures", "prs", "missing")} | {"prompt": b["text"]},
+             b["text"] + f"\n(model {b['model']}, {len(b['pictures'])} pictures; nothing was sent)")  # fmt: skip
+        return
+    res = challenger.challenge(root, t)
+    if not args.dry_run:
+        _guard(challenger.record, root, t["id"], res)
+    _out(args, res, res["line"] + ("" if args.dry_run else " (written on the ticket)"))
+
+
 def dispatch(args, root: Path) -> bool:
     if args.cmd != "review":
         return False
@@ -1160,5 +1198,6 @@ def dispatch(args, root: Path) -> bool:
         "verdict": _verdict,
         "undo": _undo,
         "security": _security,
+        "challenge": _challenge,
     }[args.sub](args, root)
     return True
