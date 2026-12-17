@@ -1484,6 +1484,23 @@ def load_inbox(root: Path, orch_bin: str | None, view: str = "waiting") -> dict 
     return d if isinstance(d, dict) else None
 
 
+RULES_PAGE_LIMIT = 200
+
+
+def load_rule_changes(root: Path, orch_bin: str | None, before: str | None = None) -> dict | None:
+    """ORCH-4334: the Rules page (`orch config changes --json --did`): who changed what helpers may do, newest first,
+    with what the rules did by themselves (the page filters those in the browser). `before` = the next page of older
+    rows. None with an older core or when the read failed. The read runs each area's "rule now" line, so it may take
+    a few seconds."""
+    args = ["config", "changes", "--json", "--did", "--limit", str(RULES_PAGE_LIMIT)]
+    if before:
+        if not re.fullmatch(r"[0-9TZ:+.\-]{10,40}", before):
+            return None
+        args += ["--before", before]
+    d = run_orch(orch_bin, args, root, timeout=20.0)
+    return d if isinstance(d, dict) and isinstance(d.get("changes"), list) and isinstance(d.get("areas"), list) else None
+
+
 def load_chat_day(root: Path, orch_bin: str | None, day: str) -> dict | None:
     """One day of History, read only (`orch chat day <day> --json`)."""
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):

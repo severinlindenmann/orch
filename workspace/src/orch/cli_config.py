@@ -367,7 +367,7 @@ def _ask_change(before: dict, now: dict) -> str:
         return f"Ask list: added “{added[0]}”"
     if len(gone) == 1 and not added:
         return f"Ask list: took out “{gone[0]}”"
-    return f"Ask list changed ({len(new)} points)"
+    return f"Ask list changed ({_points({'lines': new, 'own': True})})"
 
 
 def _shown(v) -> str:

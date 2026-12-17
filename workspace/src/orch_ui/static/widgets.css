@@ -4473,3 +4473,58 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
   .wsc-desc{min-height:0}
   .wsc-card-f .btn{min-height:var(--touch)}
 }
+
+/* Rule changes timeline (17 Dec, ORCH-4334, owner picked draft B on ORCH-4109): who changed what helpers may do, newest
+   first. `.rlog-filters` is the row of By, Area and the switch; `.rlog` the card of day headings (`.rlog-day`) and
+   rows (`details.rlog-item`: dot, time, what, area chip, who, chevron) on a thin rail; a row opens to `.rlog-more`
+   (`.rlog-fact` label and value, then `.rlog-acts`). `.rlog-did` is a quieter row for what a rule did by itself.
+   `.rlog-nohist` lists the areas with no change recorded yet. Gallery: Rule changes timeline. */
+.rlog-strip a{color:inherit}
+.rlog-filters{display:flex;align-items:center;gap:var(--s3) var(--s5);flex-wrap:wrap;padding:var(--s3) var(--s4)}
+.rlog-f{display:flex;align-items:center;gap:var(--s3);min-width:0}
+.rlog-f-area select{width:auto;min-width:calc(var(--s9) * 4)}
+.rlog-f-did{margin-left:auto;min-height:var(--touch);cursor:pointer}
+.rlog{padding-bottom:var(--s3)}
+.rlog-day{margin:0;padding:var(--s4) var(--s4) var(--s2);font-size:var(--fs-meta);line-height:var(--s4);font-weight:500;letter-spacing:0;color:var(--text-muted)}
+.rlog-item>summary{position:relative;display:grid;grid-template-columns:var(--s4) calc(var(--s9) * 2) minmax(0,1fr) auto calc(var(--s9) * 3) var(--s4);align-items:center;gap:var(--s1) var(--s3);min-height:var(--touch);padding:var(--s2) var(--s4);cursor:pointer;list-style:none}
+.rlog-item>summary::-webkit-details-marker{display:none}
+.rlog-item>summary::before{content:"";position:absolute;top:0;bottom:0;left:calc(var(--s5) - 0.5px);width:1px;background:var(--border)}
+.rlog-item>summary:hover,.rlog-item[open]>summary{background:var(--surface-2)}
+.rlog-item>summary:focus-visible{outline:none;box-shadow:inset var(--focus-ring)}
+.rlog-item[open]>summary .chev{transform:rotate(180deg)}
+.rlog-dot{position:relative;justify-self:center;width:var(--s2);height:var(--s2);border-radius:50%;background:var(--border-strong)}
+.rlog-item[data-who=person] .rlog-dot{background:var(--text)}
+.rlog-what{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s1) var(--s2);min-width:0;font-weight:500;color:var(--text)}
+.rlog-did .rlog-what{font-weight:400;color:var(--text-muted)}
+.rlog-item.rlog-did .rlog-dot,.rlog-item[data-who=person].rlog-did .rlog-dot{background:var(--surface);border:1px solid var(--border-strong)}
+.rlog-who{display:inline-flex;align-items:center;gap:var(--s2);min-width:0;white-space:nowrap;color:var(--text-muted);font-size:var(--fs-meta)}
+.rlog-orch{color:var(--brand);background:var(--brand-soft)}
+.rlog-orch .ic{width:var(--s3);height:var(--s3)}
+.rlog-more{margin:var(--s2) var(--s4) var(--s3) calc(var(--s4) * 2 + var(--s3));border:1px solid var(--border);border-radius:var(--r1);background:var(--bg)}
+.rlog-fact{display:flex;align-items:baseline;gap:var(--s3);padding:var(--s2) var(--s4)}
+.rlog-fact+.rlog-fact{border-top:1px solid var(--border)}
+.rlog-fact>.muted{flex:0 0 calc(var(--s9) * 3)}
+.rlog-fact>.grow{min-width:0}
+.rlog-acts{display:flex;justify-content:flex-end;padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
+.rlog-none{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2) var(--s3);margin:0;padding:var(--s4)}
+.rlog-nohist-row{flex-wrap:wrap;padding-block:var(--s3)}
+.rlog-nohist-row>.grow{display:grid;gap:var(--space-0);flex-basis:calc(var(--s9) * 4)}
+.rlog-nohist-row strong{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s1) var(--s2)}
+.rlog-nohist-ic{display:grid;place-items:center;flex:none;width:var(--s6);height:var(--s6);border-radius:var(--r1);background:var(--surface-2);color:var(--text-muted)}
+@media (max-width:720px){
+  .rlog-item>summary{grid-template-columns:var(--s4) minmax(0,1fr) var(--s4);padding-block:var(--s3)}
+  .rlog-item>summary>*{grid-column:2}
+  .rlog-item>summary>.rlog-dot{grid-column:1;grid-row:1}
+  .rlog-item>summary>.rlog-what{grid-row:1}
+  .rlog-item>summary>.chev{grid-column:3;grid-row:1}
+  .rlog-more{margin-left:var(--s4)}
+  .rlog-fact{flex-wrap:wrap;gap:var(--space-0) var(--s3)}
+  .rlog-fact>.muted{flex:0 0 100%}
+  .rlog-filters .segmented .btn,.rlog-f-area select{min-height:var(--touch)}
+  .rlog-f{flex:1 1 100%}
+  .rlog-f-area select{flex:1;min-width:0}
+  .rlog-f-did{margin-left:0}
+  .rlog-strip a{display:inline-flex;align-items:center;min-height:var(--touch)}
+  .rlog-acts .btn,.rlog-nohist-row>.btn{flex:1 1 100%}
+  .rlog-nohist-row>.grow{flex-basis:calc(100% - var(--s9))}
+}

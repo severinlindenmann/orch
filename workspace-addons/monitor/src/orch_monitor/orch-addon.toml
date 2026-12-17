@@ -21,6 +21,15 @@ group = "computer"
 can = "Watch this computer and stop programs that run away"
 until = "Nothing watches this computer"
 
+[rule_area]
+id = "computer"
+label = "Computer limits"
+who = "A person; a helper only for its own run"
+page = "#addon/monitor"
+page_label = "Change on Monitor page"
+now = ["rules", "now"]
+past = ["rules", "past"]
+
 [dashboard]
 label = "Monitor"
 subtitle = "This computer's processor, memory, disks and helper programs, and what the rules did."

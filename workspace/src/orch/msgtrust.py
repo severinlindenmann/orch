@@ -237,7 +237,7 @@ def set_refuse_unsigned(root: Path, on: bool, by: str) -> dict:
         rulelog.record(
             root,
             "contacts",
-            "Messages without a signature " + ("refused" if on else "let in"),
+            "Messages that cannot be checked " + ("refused" if on else "let in"),
             by,
             after="Refused" if on else "Let in",
             home=True,

@@ -347,12 +347,14 @@ def sites(root: Path) -> dict:
     return out
 
 
-def sites_change(root: Path, body: dict) -> tuple[int, str]:
+def sites_change(root: Path, body: dict, orch_bin: str | None = None) -> tuple[int, str]:
     """POST /api/browse/sites {scope: "workspace" | "ticket", ticket, add, remove, check} (the person's session).
     add: a pasted text or a list of entries; remove: stored names. check true only reads the paste: what would be
     stored, what the stored name of an entry is when it differs ("*.20min.ch" is 20min.ch), what cannot be a
     site and why, and how many are on the list already. Without check the same reading is saved, unless an
-    entry was refused (nothing is half added)."""
+    entry was refused (nothing is half added). The save is the add-on's own command (`orch browse sites ... --by
+    <person>`, run as the person like every other action), so there is one write path and it is written down in the
+    rules log."""
     paths, netcheck = _part("paths"), _part("netcheck")
     if paths is None or netcheck is None or not _on(root):
         return 404, NOT_ON
@@ -376,14 +378,56 @@ def sites_change(root: Path, body: dict) -> tuple[int, str]:
         return 400, "That request could not be read."
     lock = getattr(paths, "sites_lock", None)  # an older browse add-on has no lock
     try:
-        with lock(root) if lock else contextlib.nullcontext():  # read and save as one step (ORCH-3854)
-            return _sites_save(paths, netcheck, root, tid, add, remove, body["check"])
+        # A check reads the list under its lock. A save does not hold it: the add-on's command takes the lock itself
+        # and reads the list again, so a change made meanwhile stays (ORCH-3854).
+        with lock(root) if lock and body["check"] else contextlib.nullcontext():
+            return _sites_save(paths, netcheck, root, tid, add, remove, body["check"], orch_bin)
     except OSError as e:  # the lock waited too long (TimeoutError) or its file could not be opened
         return 409, f"The list could not be saved ({str(e)[:120]}). Try again."
 
 
+def _sites_cli(root: Path, orch_bin: str | None, tid: str | None, verb: str, names: list[str]) -> str | None:
+    """`orch browse sites [--ticket <id> | --workspace] add|remove -` as the person, the sites on stdin. None when
+    it worked, else one plain sentence."""
+    import subprocess
+
+    from . import actions
+
+    if not orch_bin:
+        return "The orch command is not available here."
+    argv = [
+        *actions.argv0(orch_bin),
+        "browse",
+        "sites",
+        *(["--ticket", tid] if tid else ["--workspace"]),
+        verb,
+        "-",
+        "--by",
+        actions.actor(root),
+    ]
+    try:
+        r = actions._run(
+            argv,
+            check=False,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            input="\n".join(names) + "\n",
+            timeout=60,
+            env=actions.human_env(root, orch_bin),
+        )
+    except subprocess.TimeoutExpired:
+        return "That took too long. Try again."
+    except (OSError, actions.Unavailable) as e:
+        return str(e)[:160] or "The orch command could not be started."
+    if r.returncode == 0:
+        return None
+    text = (r.stdout or r.stderr or "").strip().splitlines()
+    return (text[0] if text else "That did not work.").removeprefix("Refused: ")[:200]
+
+
 def _sites_save(
-    paths, netcheck, root: Path, tid: str | None, add, remove: list, check: bool
+    paths, netcheck, root: Path, tid: str | None, add, remove: list, check: bool, orch_bin: str | None = None
 ) -> tuple[int, str]:
     try:
         current = paths.load_ticket_sites(root, tid) if tid else paths.load_workspace_sites(root)
@@ -406,11 +450,12 @@ def _sites_save(
         after = sorted((set(current) | set(new)) - gone)
         if len(after) > paths.MAX_SITES:
             return 409, f"A list holds at most {paths.MAX_SITES} sites. Remove some first."
-        if after != sorted(set(current)):
-            try:
-                paths.save_sites(root, tid, after) if tid else paths.save_workspace_sites(root, after)
-            except (ValueError, OSError) as e:
-                return 409, f"The list could not be saved ({str(e)[:120]}). Try again."
+        gone_now = sorted(gone & set(current))
+        for verb, names in (("add", new), ("remove", gone_now)):
+            if names:
+                trouble = _sites_cli(root, orch_bin, tid, verb, names)
+                if trouble:
+                    return 409, f"The list could not be saved ({trouble[:120]}). Try again."
         doc["saved"] = True
         doc["removed"] = len(gone & set(current))
     return 200, json.dumps(doc)

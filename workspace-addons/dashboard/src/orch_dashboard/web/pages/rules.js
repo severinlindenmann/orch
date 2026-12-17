@@ -1,0 +1,176 @@
+'use strict';
+// Rules (#rules, ORCH-4334; draft B "one timeline" that Severin picked on ORCH-4109): every change to what helpers may
+// do here, newest first, with who made it. Menu word and page title: RULES_PAGE_NAME (pages/rules-name.js).
+// Data: /api/rules = `orch config changes --json --did` (workspace/src/orch/rulelog.py): {started, week_start, changes,
+// areas}. Read once with what the rules did; By, Area and the switch only filter here, in the browser. "Load earlier"
+// reads the next 200 with ?before=. The page shows and links: each rule is still changed on its own page.
+// Kit looks (widgets.css, gallery "Rule changes timeline"): .rlog-filters, .rlog, .rlog-day, .rlog-item, .rlog-more,
+// .rlog-nohist-row.
+const RL_PAGE = 200;
+const RL_ICON = {ask:'comment', review:'shield', protected:'box', contacts:'phone', skills:'list', usage:'chart', monitor:'monitor', browse:'globe'};
+const RL_MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const RL_DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const rlUi = {data:null, at:0, loading:false, failed:false, more:false, moreLoading:false, who:'all', area:'all', did:false, open:new Set()};
+const rlArr = v => Array.isArray(v) ? v : [];
+const rlKey = c => [c.at, c.area, c.what, c.by].join('|');
+
+// ---- reading
+async function rulesLoad(force = false) {
+  if (snapshot || rlUi.loading) return;
+  if (!force && (rlUi.data || rlUi.failed)) return;
+  rlUi.loading = true;
+  try {
+    const res = await fetch('/api/rules', {cache:'no-store'});
+    if (!res.ok) throw new Error(String(res.status));
+    const d = await res.json();
+    if (!Array.isArray(d?.changes) || !Array.isArray(d?.areas)) throw new Error('shape');
+    rlUi.data = d; rlUi.failed = false; rlUi.more = d.changes.length >= RL_PAGE;
+  } catch (_) { rlUi.failed = true; }
+  finally { rlUi.loading = false; rlUi.at = Date.now(); }  // a failed read waits as long as a good one
+  if (route().kind === 'rules') render();
+}
+async function rulesMore() {
+  const rows = rlArr(rlUi.data?.changes), last = rows[rows.length - 1];
+  if (!last || rlUi.moreLoading) return;
+  rlUi.moreLoading = true; render();
+  try {
+    const res = await fetch('/api/rules?before=' + encodeURIComponent(last.at), {cache:'no-store'});
+    if (!res.ok) throw new Error(String(res.status));
+    const d = await res.json(), have = new Set(rows.map(rlKey)), more = rlArr(d.changes).filter(c => !have.has(rlKey(c)));
+    rlUi.data = {...rlUi.data, changes:rows.concat(more)};
+    rlUi.more = rlArr(d.changes).length >= RL_PAGE && more.length > 0;
+  } catch (_) { window.orch.toast('Could not read the earlier changes. Try again.', 'error'); }
+  finally { rlUi.moreLoading = false; }
+  if (route().kind === 'rules') render();
+}
+
+// ---- small parts
+const rlClock = d => window.UI?.clock ? window.UI.clock(d) : String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+const rlSameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+// today, this week (since the core's week_start) or earlier
+function rlGroup(c, today, weekStart) {
+  const d = parse(c.at);
+  if (d && rlSameDay(d, today)) return 'today';
+  return d && weekStart && d >= weekStart ? 'week' : 'earlier';
+}
+function rlWhen(c, group) {
+  const d = parse(c.at);
+  if (!d) return '';
+  if (group === 'today') return rlClock(d);
+  const day = d.getDate() + ' ' + RL_MONTH[d.getMonth()] + (d.getFullYear() === now().getFullYear() ? '' : ' ' + d.getFullYear());
+  return (group === 'week' ? RL_DAY[d.getDay()] + ' ' : '') + day + ' ' + rlClock(d);
+}
+const rlDayHead = (group, today) => group === 'today' ? 'Today, ' + RL_DAY[today.getDay()] + ' ' + today.getDate() + ' ' + RL_MONTH[today.getMonth()] : group === 'week' ? 'This week' : 'Earlier';
+function rlAreaOf(areas, id) { return areas.find(a => a && a.id === id) || null; }
+const rlLink = a => a?.page && /^#/.test(a.page) ? h('a', {className:'btn outline sm', href:a.page, 'data-key':'rules-go-' + a.id}, clean(a.page_label || 'Change it') + ' →') : null;
+const rlIcon = id => iconEl(RL_ICON[id] || 'shield');
+function rlWho(c) {
+  if (c.who_kind === 'orch') return h('span', {className:'rlog-who'}, h('span', {className:'avatar sm rlog-orch', 'aria-hidden':'true'}, iconEl('refresh')), clean(c.who_name || 'orch itself'));
+  let name = clean(c.who_name || 'Unknown');
+  if (c.who_kind === 'helper' && c.ticket) {
+    const t = tickets().find(x => sameTicket(x, c.ticket));
+    if (t?.key) name += ' on ' + t.key;
+  }
+  return h('span', {className:'rlog-who'}, h('span', {className:'avatar sm' + (c.who_kind === 'helper' ? ' helper' : ''), 'aria-hidden':'true'}, (name.trim()[0] || '?').toUpperCase()), name);
+}
+const rlFact = (label, value) => h('div', {className:'rlog-fact'}, h('span', {className:'muted'}, label), h('span', {className:'grow'}, value));
+
+function rlItem(c, a, group) {
+  const did = c.kind === 'did', k = rlKey(c), open = rlUi.open.has(k);
+  const facts = [c.before != null ? rlFact('Before', clean(c.before)) : null, c.after != null ? rlFact('After', clean(c.after)) : null,
+    a?.now ? rlFact('The rule now', clean(a.now)) : null, a?.who ? rlFact('Who can change this', clean(a.who)) : null,
+    c.home ? rlFact('Applies to', 'For every workspace on this computer') : null, c.imported ? rlFact('History', 'From before this page') : null];
+  return h('details', {className:'rlog-item' + (did ? ' rlog-did' : ''), 'data-who':c.who_kind, 'data-rl-key':k, 'data-key':'rules-row', open:open ? '' : null},
+    h('summary', {},
+      h('span', {className:'rlog-dot', 'aria-hidden':'true'}), h('span', {className:'meta'}, rlWhen(c, group)),
+      h('span', {className:'rlog-what'}, clean(c.what), did ? h('span', {className:'chip'}, 'What a rule did') : null, c.who_kind === 'helper' ? h('span', {className:'badge needs'}, 'Made by a helper') : null),
+      h('span', {className:'chip'}, clean(a?.label || c.area)), rlWho(c), h('span', {className:'chev', 'aria-hidden':'true'})),
+    h('div', {className:'rlog-more'}, facts, rlLink(a) ? h('div', {className:'rlog-acts'}, rlLink(a)) : null));
+}
+
+// the rows the filters leave: By (people and helpers only show their own changes, what a rule did only under Everyone),
+// the Area, and what the rules did only with the switch on
+function rlShown(rows) {
+  return rows.filter(c => {
+    if (rlUi.area !== 'all' && c.area !== rlUi.area) return false;
+    if (c.kind === 'did') return rlUi.did && rlUi.who === 'all';
+    return rlUi.who === 'all' || (rlUi.who === 'people' ? c.who_kind === 'person' : c.who_kind === 'helper');
+  });
+}
+
+// ---- the page
+function rulesPage() {
+  const head = heading(RULES_PAGE_NAME, 'Every change to what helpers may do here, newest first, with who made it.');
+  rulesLoad();
+  if (rlUi.data && !rlUi.loading && Date.now() - rlUi.at > 20000) rulesLoad(true);
+  if (rlUi.failed && !rlUi.data) return fragment(head, pageNotice({tone:'error', what:'The changes could not be read.', still:'Nothing was changed. Your rules work as before.',
+    action:h('button', {type:'button', className:'btn primary sm', 'data-rl-act':'retry', 'data-key':'rules-retry'}, 'Try again'), dataKey:'rules-failed'}));
+  if (!rlUi.data) return fragment(head, h('div', {'data-key':'rules-loading', 'aria-busy':'true'}, skeletonFor('section')));
+  const d = rlUi.data, areas = rlArr(d.areas), rows = rlArr(d.changes);
+  const today = now(), weekStart = parse(d.week_start);
+  const weekAreas = new Set(rows.filter(c => c.kind !== 'did' && parse(c.at) && weekStart && parse(c.at) >= weekStart).map(c => c.area));
+  const quiet = areas.filter(a => !a.last);
+  const n = areas.length;
+  const strip = h('div', {className:'banner slim info rlog-strip', 'data-key':'rules-strip'}, h('p', {className:'grow'},
+    h('strong', {}, n + (n === 1 ? ' area' : ' areas')), ' · ', h('strong', {}, weekAreas.size + ' changed this week'),
+    quiet.length ? [' · ', h('a', {href:'#rules', 'data-rl-act':'nohist', 'data-key':'rules-to-nohist'}, h('strong', {}, quiet.length + (quiet.length === 1 ? ' area' : ' areas') + ' with no change recorded yet'))] : null));
+  const seg = h('div', {className:'segmented', role:'group', 'aria-labelledby':'rlog-who-l', 'data-key':'rules-who'},
+    [['all', 'Everyone'], ['people', 'People'], ['helpers', 'Helpers']].map(([v, w]) => h('button', {type:'button', className:'btn', 'data-rl-who':v, 'aria-pressed':String(rlUi.who === v)}, w)));
+  const sel = h('select', {id:'rlog-area', 'aria-label':'Area', 'data-key':'rules-area'}, h('option', {value:'all'}, 'All areas'),
+    areas.map(a => h('option', {value:a.id}, clean(a.label))));
+  sel.value = rlUi.area === 'all' || areas.some(a => a.id === rlUi.area) ? rlUi.area : 'all';
+  const sw = h('input', {id:'rlog-did', className:'switch', type:'checkbox', role:'switch', 'data-key':'rules-did'});
+  sw.checked = rlUi.did;
+  const filters = h('section', {className:'card rlog-filters', 'aria-label':'Show', 'data-key':'rules-filters'},
+    h('div', {className:'rlog-f'}, h('span', {className:'meta muted', id:'rlog-who-l'}, 'By'), seg),
+    h('label', {className:'rlog-f rlog-f-area'}, h('span', {className:'meta muted'}, 'Area'), sel),
+    h('label', {className:'row rlog-f-did'}, sw, h('span', {}, 'Show what the rules did')));
+
+  const nothingYet = !rows.some(c => c.kind !== 'did') && !(rlUi.did && rows.length);
+  let log;
+  if (nothingYet) {
+    log = window.UI.pageEmpty({title:'Nothing has changed yet', text:'When a person or a helper changes what helpers may do here, it shows up in this list.', dataKey:'rules-empty'});
+  } else {
+    const shown = rlShown(rows), kids = [];
+    let last = '';
+    for (const c of shown) {
+      const g = rlGroup(c, today, weekStart);
+      if (g !== last) { kids.push(h('h2', {className:'rlog-day'}, rlDayHead(g, today))); last = g; }
+      kids.push(rlItem(c, rlAreaOf(areas, c.area), g));
+    }
+    if (!shown.length) kids.push(h('p', {className:'rlog-none', 'data-key':'rules-nomatch'}, 'Nothing matches this filter.',
+      h('button', {type:'button', className:'btn outline sm', 'data-rl-act':'reset', 'data-key':'rules-reset'}, 'Show all')));
+    if (rlUi.more) kids.push(h('div', {className:'rlog-acts'}, h('button', {type:'button', className:'btn outline sm', 'data-rl-act':'more', 'data-key':'rules-more', disabled:rlUi.moreLoading ? '' : null}, rlUi.moreLoading ? 'Loading…' : 'Load earlier changes')));
+    log = h('section', {className:'card rlog', 'aria-label':'Rule changes', 'data-key':'rules-log'},
+      h('p', {className:'sr-only', role:'status', 'aria-live':'polite'}, shown.length + (shown.length === 1 ? ' line shown' : ' lines shown')), kids);
+  }
+  const since = d.started ? 'Nothing changed since ' + date(d.started) : 'Nothing recorded yet';
+  const nohist = quiet.length ? h('section', {className:'card', id:'rlog-nohist', 'aria-label':'No change recorded yet', 'data-key':'rules-nohist'},
+    h('div', {className:'card-h'}, h('h2', {}, 'No change recorded yet'), h('span', {className:'meta'}, 'These areas have not changed since the list began.')),
+    quiet.map(a => h('div', {className:'list-row rlog-nohist-row', 'data-key':'rules-nohist-' + a.id},
+      h('span', {className:'rlog-nohist-ic', 'aria-hidden':'true'}, rlIcon(a.id)),
+      h('span', {className:'grow'}, h('strong', {}, clean(a.label)), a.now ? h('span', {className:'meta muted'}, clean(a.now)) : null, h('span', {className:'meta muted'}, since)),
+      rlLink(a)))) : null;
+  return fragment(head, h('div', {className:'stack', 'data-key':'rules-body'}, strip, nothingYet ? null : filters, log, nohist));
+}
+
+document.addEventListener('click', e => {
+  const c = e.target.closest?.('[data-rl-act],[data-rl-who]');
+  if (!c || c.disabled) return;
+  if (c.dataset.rlWho) { rlUi.who = c.dataset.rlWho; render(); return; }
+  e.preventDefault();
+  const a = c.dataset.rlAct;
+  if (a === 'retry') { rlUi.failed = false; rulesLoad(true); render(); return; }
+  if (a === 'more') { rulesMore(); return; }
+  if (a === 'reset') { rlUi.who = 'all'; rlUi.area = 'all'; render(); return; }
+  if (a === 'nohist') document.getElementById('rlog-nohist')?.scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block:'start'});
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t?.id === 'rlog-area') { rlUi.area = t.value; render(); } else if (t?.id === 'rlog-did') { rlUi.did = t.checked; render(); }
+});
+// which rows are open stays when the page draws again
+document.addEventListener('toggle', e => {
+  const t = e.target, k = t?.dataset?.rlKey;
+  if (k && t.matches('details.rlog-item')) { if (t.open) rlUi.open.add(k); else rlUi.open.delete(k); }
+}, true);
