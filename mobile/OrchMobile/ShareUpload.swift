@@ -8,8 +8,9 @@ import UniformTypeIdentifiers
 // the extension never sees). Built into the app and the share extension.
 
 /// What the extension needs to upload a file (`POST /v1/phone/blobs`) and nothing else: the relay address, this phone's
-/// id and its relay token. In the keychain group the app shares with its extensions, this device only, readable after
-/// the first unlock; written by the app while paired, deleted at sign-out or a new pairing.
+/// id and its relay token. In a keychain group only the app and the share extension have (`io.severin.orch.share`; the
+/// notification extension has no access), this device only, readable after the first unlock; written by the app while
+/// paired, deleted at sign-out or a new pairing.
 struct ShareUploadPass: Codable, Sendable, Equatable {
     var relay: URL
     var phoneId: String
@@ -18,7 +19,7 @@ struct ShareUploadPass: Codable, Sendable, Equatable {
     private static let service = "io.severin.orch.mobile"
     private static let account = "share-upload-v1"
     private static var group: String {
-        (Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String ?? "") + "io.severin.orch.shared"
+        (Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String ?? "") + "io.severin.orch.share"
     }
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account,

@@ -130,14 +130,16 @@ final class SharedDropTests: XCTestCase {
     }
 
     @MainActor
-    func testADropForAWorkspaceThatIsGoneGoesToTheFirstPairedOne() async throws {
+    func testADropForAWorkspaceThatIsGoneNeverGoesToAnother() async throws {
         let store = paired()
-        _ = try store.write(files: [], text: "a note", workspace: "ws_gone000001")
+        let gone = try store.write(files: [], text: "a note", workspace: "ws_gone000001", ticket: "t_kitch01", ticketLabel: "PIL-12")
         let relay = MockRelay(latency: .zero)
         _ = await SharedDropSender.send(store, as: "ph_1", using: relay, workspaces: [ws])
-        let last = await relay.requests.last
-        let r = try XCTUnwrap(last)
-        XCTAssertEqual(r.to, ws)
+        let sent = await relay.requests.count
+        XCTAssertEqual(sent, 0, "never to another workspace than the one picked")
+        XCTAssertEqual(store.state(gone.id).phase, .couldNotSend)
+        XCTAssertNil(SharedDropSender.target(SharedDrop(id: "x", phone: "ph_1", createdAt: "", text: nil, files: [], ticket: "t_kitch01"), [ws]))
+        XCTAssertEqual(SharedDropSender.target(SharedDrop(id: "x", phone: "ph_1", createdAt: "", text: nil, files: []), [ws]), ws)
     }
 
     @MainActor

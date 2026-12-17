@@ -12,6 +12,7 @@
 	<array>
 		<string>$(AppIdentifierPrefix)io.severin.orch</string>
 		<string>$(AppIdentifierPrefix)io.severin.orch.shared</string>
+		<string>$(AppIdentifierPrefix)io.severin.orch.share</string>
 	</array>
 </dict>
 </plist>

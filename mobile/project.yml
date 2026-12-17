@@ -54,6 +54,8 @@ targets:
         keychain-access-groups:
           - $(AppIdentifierPrefix)io.severin.orch
           - $(AppIdentifierPrefix)io.severin.orch.shared
+          # the share extension's upload pass only (ORCH-4004); the notification extension has no access
+          - $(AppIdentifierPrefix)io.severin.orch.share
     info:
       path: OrchMobile/Info.plist
       properties:
@@ -125,7 +127,7 @@ targets:
           - group.io.severin.orch
         # only the upload pass (relay, phone id, token) the app writes there; never the phone key
         keychain-access-groups:
-          - $(AppIdentifierPrefix)io.severin.orch.shared
+          - $(AppIdentifierPrefix)io.severin.orch.share
     info:
       path: OrchShare/Info.plist
       properties:

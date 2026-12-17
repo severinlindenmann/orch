@@ -23,7 +23,7 @@ enum SharedDropSender {
         { _, f, url in try await client.uploadBlob(file: url, contentType: mime(f.type)) }
     }
 
-    /// `workspaces`: the paired workspaces (a drop for one that is gone goes to the first). `key`: this phone's own key
+    /// `workspaces`: the paired workspaces (a drop for one that is gone ends as Could not send). `key`: this phone's own key
     /// (nil = the message goes without an envelope, as every send without a key).
     @MainActor
     static func send(_ store: SharedDropStore, as phone: String, using client: any RelayAPI, workspaces: [String] = [],
@@ -59,9 +59,10 @@ enum SharedDropSender {
             }
             guard complete else { result.waiting.append(drop.id); continue }
             if state.sentAt == nil { state.sentAt = ISO8601DateFormatter().string(from: now); try? store.save(state, for: drop.id) }
-            guard let to = target(drop, workspaces), var request = request(for: drop, state: state, to: to) else {
-                result.waiting.append(drop.id); continue
+            guard let to = target(drop, workspaces) else {   // the picked workspace is gone from this phone: never elsewhere
+                state.badTries = SharedDropState.maxBadTries; try? store.save(state, for: drop.id); continue
             }
+            guard var request = request(for: drop, state: state, to: to) else { result.waiting.append(drop.id); continue }
             var facts: [String: (size: Int64, sha256: String)] = [:]
             for f in drop.files { if let b = state.blobIds[f.file] { facts[b] = (Int64(f.size), f.sha256) } }
             request.envelope = MessageSigner.dropEnvelope(request, phoneId: phone, key: key, facts: facts)
@@ -98,9 +99,11 @@ enum SharedDropSender {
         Set(store.all().compactMap { store.state($0.id).messageId })
     }
 
+    /// The workspace the person picked, only while this phone is still paired with it: a share never goes to another
+    /// workspace than the one picked (its ticket belongs to that one). No pick (an older drop): the first paired one.
     static func target(_ drop: SharedDrop, _ workspaces: [String]) -> String? {
-        if let w = drop.workspace, workspaces.isEmpty || workspaces.contains(w) { return w }
-        return workspaces.first
+        guard let w = drop.workspace else { return drop.ticket == nil ? workspaces.first : nil }
+        return workspaces.isEmpty || workspaces.contains(w) ? w : nil
     }
 
     /// The drop message: words, files (a recorded voice note as kind voice) and the picked ticket, nothing else.
