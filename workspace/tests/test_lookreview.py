@@ -107,6 +107,7 @@ def test_a_look_change_without_pictures_goes_back_once(proj, run, new_ticket, fa
     t = tickets.load(proj, tid)
     assert t["status"] == "ready"
     assert lookreview.NO_PICTURES in _lines(proj, tid)[-1]
+    reviewer.add_round(proj, tid)  # ORCH-4329: the proof check sent it back once too (one shared counter)
     tickets.set_status(proj, tid, "review", "human:tester")  # back again, still no pictures: the owner's
     reviewer.run(proj)
     assert tickets.load(proj, tid)["status"] == "review"
@@ -219,11 +220,12 @@ def test_back_goes_to_the_helper_once_then_it_is_left(proj, run, new_ticket, fac
     assert run("check", "done", tid, "c2", "--note", "redrew it", "--by", "human:tester")[0] == 0
     tickets.set_status(proj, tid, "review", "human:tester")
     reviewer.run(proj)  # back in line (pictures are there)
+    reviewer.add_round(proj, tid)  # ORCH-4329: the proof check sent it back once too (one shared counter)
     res = lookreview.verdict(proj, tid, "back", "still no mockup")
     assert res["verdict"] == "leave"
     assert tickets.load(proj, tid)["status"] == "review"
     assert _lines(proj, tid)[-1] == (
-        "Left for you by the Reviewer: second look: sent back once already and still: still no mockup"
+        "Left for you by the Reviewer: second look: sent back twice already and still: still no mockup"
     )
 
 

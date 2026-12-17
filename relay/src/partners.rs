@@ -97,7 +97,7 @@ fn sha_b64(b: &[u8]) -> String {
     b64(&Sha256::digest(b))
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -281,7 +281,7 @@ pub fn log(c: &Connection, partner: Option<&str>, dir: &str, typ: &str, result: 
 /// writes at most one line a minute per partner; the next line says how many were left out in between.
 pub const UNSIGNED_LOG_EVERY: i64 = 60;
 
-fn log_unsigned(c: &Connection, partner: &str, typ: &str, why: &str) {
+pub(crate) fn log_unsigned(c: &Connection, partner: &str, typ: &str, why: &str) {
     static LAST: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, (i64, u64)>>,
     > = std::sync::OnceLock::new();
@@ -330,7 +330,8 @@ pub fn blocked_at(c: &Connection, key: &[u8]) -> rusqlite::Result<Option<i64>> {
 /// The `/fed/v1` gate calls the log clean at most once a minute (FED_SWEEP_EVERY); the idle job and admin routes call this.
 pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
     clean_log(c)?;
-    expire_waiting(c)
+    expire_waiting(c)?;
+    crate::fed::sweep(c)
 }
 
 /// Log lines older than 90 days, and past the row cap the oldest lines from outside.
@@ -391,7 +392,7 @@ fn fed_open(c: &Connection) -> rusqlite::Result<bool> {
     )
 }
 
-fn own_relay_id(c: &Connection) -> rusqlite::Result<String> {
+pub(crate) fn own_relay_id(c: &Connection) -> rusqlite::Result<String> {
     c.query_row("SELECT v FROM meta WHERE k='relay_id'", [], |r| r.get(0))
 }
 
@@ -562,16 +563,19 @@ pub fn row_json(r: &Row, our_code: &str) -> Value {
 
 // ------------------------------------------------------------------ our own keys and card
 
-struct Me {
-    relay_id: String,
-    sign: ed25519_dalek::SigningKey,
-    sign_public: [u8; 32],
+pub(crate) struct Me {
+    pub(crate) relay_id: String,
+    pub(crate) sign: ed25519_dalek::SigningKey,
+    pub(crate) sign_public: [u8; 32],
+    /// ORCH-3385: partners seal items to it
+    pub(crate) box_secret: zeroize::Zeroizing<[u8; 32]>,
+    pub(crate) box_public: [u8; 32],
     /// The served card body `{"card","sig"}` and its signed bytes.
     card_body: String,
     card_bytes: Vec<u8>,
 }
 
-fn me(app: &AppState, c: &Connection) -> Res<Me> {
+pub(crate) fn me(app: &AppState, c: &Connection) -> Res<Me> {
     let Some(relaycard::KeyState::Ready(k)) = relaycard::load(c, &app.key)? else {
         return Err(conflict(
             "This relay's keys are lost, so it cannot connect to partners. See Signatures > Your relay's code.",
@@ -597,6 +601,8 @@ fn me(app: &AppState, c: &Connection) -> Res<Me> {
         relay_id: own_relay_id(c)?,
         sign: k.sign.clone(),
         sign_public: k.sign_public,
+        box_secret: k.box_secret.clone(),
+        box_public: k.box_public,
         card_body,
         card_bytes: card.bytes,
     })
@@ -613,7 +619,7 @@ fn sign(me: &Me, purpose: &str, bytes: &[u8]) -> String {
 
 /// Is this an address we may call: public https (looked up on every call), or with the test switch on,
 /// `http://127.0.0.1:<port>`.
-fn reachable(origin: &str) -> Result<reqwest::Url, String> {
+pub(crate) fn reachable(origin: &str) -> Result<reqwest::Url, String> {
     let u = reqwest::Url::parse(origin).map_err(|_| "not an address".to_string())?;
     if test_loopback()
         && u.scheme() == "http"
@@ -626,7 +632,7 @@ fn reachable(origin: &str) -> Result<reqwest::Url, String> {
         .map_err(|_| "their address must be a public https address".to_string())
 }
 
-async fn client_for(u: &reqwest::Url) -> Result<reqwest::Client, String> {
+pub(crate) async fn client_for(u: &reqwest::Url) -> Result<reqwest::Client, String> {
     let local = u.scheme() == "http";
     let mut b = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -644,7 +650,7 @@ async fn client_for(u: &reqwest::Url) -> Result<reqwest::Client, String> {
         .map_err(|_| "could not start the request".to_string())
 }
 
-async fn read_capped(mut r: reqwest::Response, cap: usize) -> Result<Vec<u8>, String> {
+pub(crate) async fn read_capped(mut r: reqwest::Response, cap: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     while let Some(chunk) = r
         .chunk()
@@ -732,7 +738,7 @@ async fn post_to(origin: &str, path: &str, body: &Value) -> Result<(u16, Value),
 }
 
 /// `post_to`'s error when the call never reached their relay (so it surely changed nothing there).
-const NO_CONNECT: &str = "could not connect";
+pub(crate) const NO_CONNECT: &str = "could not connect";
 /// `post_to`'s error start when the call was never sent (address refused, name not found, client not built).
 const NOT_SENT: &str = "not sent";
 
@@ -851,7 +857,7 @@ async fn deliver(
 // ------------------------------------------------------------------ public routes (/fed/v1/*)
 
 /// Only a short protocol code of the other relay is kept, never its free text (a rogue partner could write anything).
-fn peer_code(v: &Value) -> &str {
+pub(crate) fn peer_code(v: &Value) -> &str {
     let c = v["error"].as_str().or(v["code"].as_str()).unwrap_or("");
     if !c.is_empty() && c.len() <= 40 && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
         c
@@ -870,7 +876,8 @@ pub const FED_CALLS_PER_SOURCE_MINUTE: u32 = 60;
 pub const FED_REFUSED_PER_SOURCE_MINUTE: u32 = 10;
 
 /// The per-minute counters of one cap: (the minute they were last cleared, counts by (relay, key)).
-type Minutes = std::sync::Mutex<(i64, std::collections::HashMap<(String, String), (i64, u32)>)>;
+pub(crate) type Minutes =
+    std::sync::Mutex<(i64, std::collections::HashMap<(String, String), (i64, u32)>)>;
 /// Keys one cap counts in one minute (the map never grows past it). Past it, a new key of the minute is not counted
 /// per address (ORCH-3987 review): a shared overflow count would let a flood from many addresses refuse a real
 /// partner. Such a flood is still held: every hello counts against the shared cap (FED_CALLS_PER_MINUTE), and an
@@ -879,7 +886,7 @@ const WINDOW_KEYS_MAX: usize = 10_000;
 
 /// Count `add` more in this minute's window of `key` (per relay: two test relays in one process do not share it);
 /// with `add` 0 only read (nothing is stored). True while the count is within `limit`.
-fn window(
+pub(crate) fn window(
     w: &'static std::sync::OnceLock<Minutes>,
     relay: &str,
     key: &str,
@@ -1024,10 +1031,12 @@ pub fn router(app: AppState) -> Router<AppState> {
         .route("/fed/v1/accept", post(accept))
         .route("/fed/v1/state", post(state_note))
         .layer(DefaultBodyLimit::max(MAX_FED_BODY))
+        // ORCH-3385: deliver has its own body cap (1 MiB); the same gate stands in front of it
+        .merge(crate::fed::router())
         .layer(axum::middleware::from_fn_with_state(app, fed_gate))
 }
 
-fn refuse(status: StatusCode, code: &'static str, m: impl Into<String>) -> ApiError {
+pub(crate) fn refuse(status: StatusCode, code: &'static str, m: impl Into<String>) -> ApiError {
     ApiError {
         status,
         code,
@@ -1988,19 +1997,21 @@ async fn admin_get(
     let r = get_row(&c, &app.key, &id)?.ok_or_else(|| not_found("No such partner."))?;
     let mut v = row_json(&r, &our_code(&app, &c));
     v["log"] = log_lines(&c, Some(&id), 20)?.into();
+    v["items"] = crate::fed::counts(&c, &id);
     Ok(Json(v))
 }
 
 fn log_lines(c: &Connection, partner: Option<&str>, limit: i64) -> rusqlite::Result<Vec<Value>> {
     let mut st = c.prepare(
-        "SELECT seq, at, partner, dir, type, result, why FROM fed_log WHERE (?1 IS NULL OR partner=?1)
+        "SELECT seq, at, partner, dir, type, result, why, from_addr, to_addr, size FROM fed_log WHERE (?1 IS NULL OR partner=?1)
          ORDER BY seq DESC LIMIT ?2",
     )?;
     let rows = st
         .query_map(params![partner, limit], |r| {
             Ok(json!({"seq": r.get::<_, i64>(0)?, "at": fmt_time(r.get(1)?), "partner": r.get::<_, Option<String>>(2)?,
                 "dir": r.get::<_, String>(3)?, "type": r.get::<_, String>(4)?, "result": r.get::<_, String>(5)?,
-                "why": r.get::<_, Option<String>>(6)?}))
+                "why": r.get::<_, Option<String>>(6)?, "from": r.get::<_, Option<String>>(7)?,
+                "to": r.get::<_, Option<String>>(8)?, "size": r.get::<_, Option<i64>>(9)?}))
         })?
         .collect();
     rows
@@ -2025,7 +2036,7 @@ async fn admin_log_csv(State(app): State<AppState>, h: HeaderMap) -> Res<impl In
     // ORCH-3730: the rows are read under the lock, the file is built after it; a cut log says so in its last line
     let lines = log_lines(&app.db.lock().unwrap(), None, LOG_CSV_MAX + 1)?;
     let cut = lines.len() as i64 > LOG_CSV_MAX;
-    let mut out = String::from("time,partner,direction,what,result,why\n");
+    let mut out = String::from("time,partner,direction,what,from,to,size,result,why\n");
     for l in lines.iter().take(LOG_CSV_MAX as usize).rev() {
         let s = |k: &str| l[k].as_str().unwrap_or("").to_string();
         out.push_str(
@@ -2034,6 +2045,12 @@ async fn admin_log_csv(State(app): State<AppState>, h: HeaderMap) -> Res<impl In
                 s("partner"),
                 s("dir"),
                 s("type"),
+                s("from"),
+                s("to"),
+                l["size"]
+                    .as_i64()
+                    .map(|n| n.to_string())
+                    .unwrap_or_default(),
                 s("result"),
                 s("why"),
             ]
@@ -2046,7 +2063,7 @@ async fn admin_log_csv(State(app): State<AppState>, h: HeaderMap) -> Res<impl In
     }
     if cut {
         out.push_str(&format!(
-            ",,,,cut,\"Only the newest {LOG_CSV_MAX} lines are in this file.\"\n"
+            ",,,,,,,cut,\"Only the newest {LOG_CSV_MAX} lines are in this file.\"\n"
         ));
     }
     Ok((
@@ -2090,6 +2107,20 @@ async fn admin_action(
     Path((id, action)): Path<(String, String)>,
 ) -> Res<Json<Value>> {
     crate::auth::admin(&app, &h)?;
+    if action == "retry" {
+        // ORCH-3385: Try again now: every waiting text for this partner is due now
+        let v = {
+            let c = app.db.lock().unwrap();
+            sweep(&c)?;
+            let r = get_row(&c, &app.key, &id)?.ok_or_else(|| not_found("No such partner."))?;
+            crate::fed::retry_now(&c, &id)?;
+            let mut v = row_json(&r, &our_code(&app, &c));
+            v["items"] = crate::fed::counts(&c, &id);
+            v
+        };
+        crate::fed::wake(&app, &id);
+        return Ok(Json(v));
+    }
     let note = {
         let c = app.db.lock().unwrap();
         sweep(&c)?;
@@ -2183,6 +2214,8 @@ async fn admin_action(
             }
             _ => return Err(not_found("Unknown action.")),
         };
+        // ORCH-3385: texts waiting for a partner that was just removed or blocked are dropped at once
+        crate::fed::sweep(&c)?;
         match (what, me) {
             (None, _) => None,
             (Some((path, typ)), Ok(me)) => {

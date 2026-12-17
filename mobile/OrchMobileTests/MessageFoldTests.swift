@@ -54,6 +54,17 @@ final class MessageFoldTests: XCTestCase {
         XCTAssertNil(MessageChips.pullRequestURL(3538, in: text))
     }
 
+    func testKeyMarkOnWholeLinksOnly() {
+        XCTAssertEqual(MessageChips.find("Page is ready: https://pub.example/f/AbCd#k=Kk0123abc"), [.opensDirectly])
+        XCTAssertEqual(MessageChips.find("Board: https://pub.example/a/board/?token=apv_x1y2z3 ORCH-12"), [.opensDirectly, .ticket("ORCH-12")])
+        XCTAssertTrue(MessageChips.hasWholeLink("see (https://pub.example/a/board/index.html?x=1&token=abc)."))
+        XCTAssertFalse(MessageChips.hasWholeLink("Page is ready: https://pub.example/f/AbCd"))
+        XCTAssertFalse(MessageChips.hasWholeLink("https://pub.example/f/AbCd#k="))
+        XCTAssertFalse(MessageChips.hasWholeLink("https://pub.example/a/board/"))
+        XCTAssertFalse(MessageChips.hasWholeLink("http://pub.example/f/AbCd#k=abc"))
+        XCTAssertFalse(MessageChips.hasWholeLink("https://pub.example/docs/f#k=abc"))
+    }
+
     func testMarkdownBlocks() {
         let md = "# Title\nPara line\n\n- a\n- b\n1. one\n2. two\n> quoted\n```\ncode\n```\n| H1 | H2 |\n|---|:-:|\n| x | y |"
         XCTAssertEqual(MarkdownBlocks.parse(md), [

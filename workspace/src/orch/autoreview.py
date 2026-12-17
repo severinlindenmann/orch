@@ -315,12 +315,12 @@ def decide(root: Path, ticket: dict, facts: list[dict | None], sent_back: int = 
     points = points[:POINTS_MAX]
     if missing:
         why = "; ".join(missing[:3]) + (f" (and {len(missing) - 3} more)" if len(missing) > 3 else "")
-        if sent_back:
+        if reviewer.out_of_rounds(sent_back):
             return {
                 **res,
                 "points": points,
                 "verdict": "leave",
-                "why": f"sent back once already and still: {why}.",
+                "why": f"{reviewer.sent_back_text(sent_back)} and still: {why}.",
             }
         return {**res, "points": points, "verdict": "back", "why": why}
     return {

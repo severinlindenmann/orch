@@ -547,6 +547,15 @@ iframe.loading{opacity:0}
 .report-check .chip{flex:none}
 .report-sub{margin-top:8px}
 dialog.report-dialog{width:min(520px,calc(100% - 32px))}
+/* Report ready (ORCH-4020, owner picked draft C): the report first, then the health check of the whole workspace
+   apart from it under a line (.report-health), sorted by what to do: .report-group headings Needs you (a .banner.attn
+   per problem, its what-to-do line and one outline button) and Nothing to do (quiet .report-check lines) */
+.report-health{padding-top:var(--s4);border-top:1px solid var(--border)}
+.report-health p{margin:0}
+.report-health .report-group{display:flex;align-items:center;gap:var(--s2);margin-top:var(--s2)}
+.report-health .banner{padding:var(--s3);background:var(--surface-2);align-items:center}
+.report-health .banner strong{font-weight:500}
+.report-check .report-dot{flex:none;margin-top:var(--s2)}
 /* Reference list (15 Nov, linked work): one dense 32 px row per link. [16px tool mark] [key + title, one line, ellipsis]
    [state slot: 6px dot + sentence-case word]. Only the title shrinks; key and state never do. Full text (tool, key, title,
    state) in the native title tooltip and aria-label. Underline on hover only. Add row is a quiet row in the same list.
@@ -685,6 +694,9 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 .blk-above{display:block;margin-top:8px}
 .blk-above .blk-list{padding:0}
 .blk-pair{display:grid;grid-template-columns:minmax(0,1fr) 296px;gap:24px;align-items:start}
+/* An add-on's blocks inside a card of another page (ORCH-4320: a Home card, a ticket panel): the card's padding
+   around them, their titles one step under the card's own title. */
+.place-body{display:grid;gap:12px;min-width:0}.place-body .blk-title{font-size:14px;line-height:20px;padding-left:0;padding-right:0}
 @media(min-width:1600px){.blk-pair{grid-template-columns:minmax(0,1fr) 320px}}
 .share-dialog .field{margin-top:16px}
 .blk-pair>.blk{min-width:0}
@@ -1993,6 +2005,7 @@ button.gtree-row:hover{background:var(--surface-2)}
 .facts dd{margin:0;overflow-wrap:anywhere}
 @media(max-width:720px){
  .list-tools .input{width:100%}
+ .list-tools>.row{flex:1 1 100%}
  .switch-table,.switch-table tbody,.table-wrap .switch-table{display:block;min-width:0}
  .switch-table thead,.switch-table td:nth-child(3){display:none}
  .switch-table tr{display:grid;grid-template-columns:var(--s9) minmax(0,1fr);align-items:center;border-top:1px solid var(--border)}
@@ -4390,6 +4403,23 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .space-head-prog{width:calc(var(--s9)*3);flex:none}
 .space-head-acts{display:flex;align-items:center;gap:var(--s2);flex:none}
 .space-tabs{position:sticky;top:var(--topbar-height,0);z-index:15;background:var(--bg);flex-wrap:nowrap}
+/* ORCH-4412 (draft D on ORCH-4410): a Space's Review tab folds the head to one line (.space-fold: icon and name, the
+   tabs, how far); the Work head's "3 questions wait for you" (.space-wait) and a waiting row's "Asks you" (.plan-ask) in
+   quiet amber; the main Review's "In Spaces" block, one row per Space (.in-spaces-row, "3 waiting ›") */
+.space-fold{position:sticky;top:var(--topbar-height,0);z-index:15;display:flex;align-items:center;gap:var(--s5);background:var(--bg);border-bottom:1px solid var(--border)}
+.space-fold-name{display:inline-flex;align-items:center;gap:var(--s2);flex:none;color:var(--text);text-decoration:none;white-space:nowrap}
+.space-fold-name:hover strong{text-decoration:underline}
+.space-fold .space-tabs{position:static;flex:1;min-width:0;border-bottom:0;margin-bottom:-1px;background:none}
+.space-fold-prog{flex:none}
+.space-head-main a.space-wait{display:inline-flex;align-items:center;gap:var(--s2);color:var(--warning)}
+.space-wait .sdot{--c:var(--warning)}
+a.plan-ask{color:var(--warning);text-decoration:none}
+a.plan-ask:hover{text-decoration:underline}
+.in-spaces-row{display:flex;flex-wrap:nowrap;align-items:center;gap:var(--s3);color:var(--text);text-decoration:none}
+.in-spaces-row>.grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.in-spaces-row:hover{background:var(--surface-2)}
+.in-spaces-go{display:inline-flex;align-items:center;gap:var(--s1);white-space:nowrap}
+.in-spaces-go .ic{width:14px;height:14px}
 .space-calm{display:flex;align-items:center;gap:var(--s2);margin:0}
 .helper-cards{display:flex;gap:var(--s3);align-items:stretch;flex-wrap:wrap}
 .helper-card{flex:1 1 calc(var(--s9)*3);max-width:calc(var(--s9)*5);min-width:0;display:flex;flex-direction:column;gap:var(--s2);padding:var(--s3);border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface);container-type:inline-size}
@@ -4503,6 +4533,10 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 @media(min-width:1600px){.space-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:720px){
   .space-grid{grid-template-columns:minmax(0,1fr)}
+  .space-fold{top:0;flex-wrap:wrap;gap:0 var(--s3)}
+  .space-fold-name{min-height:var(--touch)}
+  .space-fold-prog{margin-left:auto}
+  .space-fold .space-tabs{order:3;flex:1 1 100%}
   .space-card{gap:var(--s3)}
   .space-head{flex-wrap:wrap;align-items:flex-start}
   .space-head-main{flex:1 1 calc(100% - var(--s7) - var(--s3))}
