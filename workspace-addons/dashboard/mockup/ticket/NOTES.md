@@ -378,3 +378,9 @@ product `pages/ticket.js` ticketStartWhenCard (`starts-when.js` here).
   around a `layout:'box'` composer, kit composer.css). At rest one row (words, Choose files, Record); a paste or a
   file opens it in place with Add to ticket. After Add one line: "Added to <title>. Not sent to the helper." (or
   "The helper reads it." / "The ticket stays closed.") with Undo. The three drafts are in `draft-4281/`.
+
+- 17 Dec 2026 (ORCH-4312): `ticket-keys.html?edit`: a ticket's text (title, note, done-when) refused on edit for one
+  password or token keeps its box under the same offer as New ticket: "Keep it as a key and save", "Edit it myself"
+  (the box again with what was typed, the line selected), "Cancel" (the old text stays). After the press the text says
+  [key shop-admin] and the Keys row shows the key. Product: `pages/ticket.js` (`keepInline`), core `orch ticket edit
+  --keep-key`.

@@ -6944,6 +6944,8 @@ ATTACH_ORIGINALS = {
 ATTACH_MAX = 25 * 1024 * 1024  # one attached file: the one limit (dashboard and Focus use it too)
 LONG_TEXT = 1500  # a text longer than this is kept as a file (note.md); the Note stays short
 PASTED_NAME = "note.md"
+LONG_TEXT_MAX = 500_000  # characters of a long text a new ticket keeps as note.md (ORCH-4312)
+LONG_TEXT_FIELD = "long text"  # its name in a secret refusal: "in its long text on line 34"
 
 
 def attach_name(hint, originals: bool = False) -> str:

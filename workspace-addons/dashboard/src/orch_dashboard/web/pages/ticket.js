@@ -3458,6 +3458,7 @@ async function saveField(t, field, value) {
   const same = o => String(o?.[field] ?? '') === String(t[field] ?? '');
   const result = await actRetry('ticket.edit', () => ({ticket:t.id, [field]:value, if_revision:(ticketOf(t.id) || t).revision}), () => same(ticketOf(t.id)));
   if (result.ok) return;
+  if (result.keepKey) return result;  // ORCH-4312: the box stays open with Keep it as a key (keepInline)
   const now = ticketOf(t.id), theirs = now ? String(now[field] ?? '') : '';
   if (result.status === 409 && now && !same(now) && theirs !== String(value)) {
     // ORCH-903: someone changed this field while it was being edited: keep what was typed, one click applies it.
@@ -3470,7 +3471,32 @@ async function saveField(t, field, value) {
   }
   window.orch.toast(changeError(result), 'error');
 }
-function startInline(control) {
+// ORCH-4312: a text refused for one password or token keeps its box open under the same offer as New ticket (draft
+// A, ORCH-3022): one press keeps the value as a key for this ticket and saves [key name] in its place. Edit it myself
+// opens the box again with what was typed, the line selected; Cancel keeps the old text.
+function keepInline(t, field, host, key, value, refused) {
+  const name = refused.keepKey;
+  // t-body and meta (kit): body size inside the title's heading too
+  const box = el('div', 'banner attn t-body ticket-key-offer'), body = el('div', 'grow'), buttons = el('div', 'actions');
+  body.append(el('strong', '', window.DashHelpers.scrubText(refused.text)), el('p', 'meta', 'It stays out of tickets, records and chats. The text says [key ' + name + '] instead, and this ticket’s helper can use it.'));
+  const close = () => { locks.delete(key); render(); };
+  const keep = button('Keep it as a key and save', 'primary sm', async () => {
+    keep.disabled = true;
+    const result = await act('ticket.edit', {ticket:t.id, [field]:value, keep_key:name, if_revision:(ticketOf(t.id) || t).revision});
+    if (result.ok) { window.orch.toast('Saved. Kept the key ' + name + ' for this ticket.', 'ok'); close(); return; }
+    keep.disabled = false; window.orch.toast(changeError(result), 'error');
+  });
+  const self = button('Edit it myself', 'ghost sm', () => {
+    locks.delete(key);
+    const line = Number((/line (\d+)/.exec(refused.text) || [])[1]) || 1;
+    startInline({dataset:{ticket:t.id, field}, parentElement:host}, {value, line});
+  });
+  buttons.append(keep, self, button('Cancel', 'ghost sm', close));
+  box.append(body, buttons);
+  host.replaceChildren(box);
+  keep.focus();
+}
+function startInline(control, typed = null) {
   const t = ticketOf(control.dataset.ticket), field = control.dataset.field, host = control.parentElement;
   if (!t || !host || locks.has(host.dataset.key)) return;
   const key = host.dataset.key;
@@ -3483,7 +3509,7 @@ function startInline(control) {
   const input = el(MULTILINE.includes(field) ? 'textarea' : 'input', 'input inline-input');
   if (MULTILINE.includes(field)) input.rows = 3; else input.type = 'text';
   if (field === 'title') input.maxLength = 200;
-  input.value = before;
+  input.value = typed ? typed.value : before;
   input.setAttribute('aria-label', FIELD_NAME[field] || capitalise(field));
   locks.add(key);
   const hint = el('span', 'hint', MULTILINE.includes(field) ? 'Enter saves · Shift+Enter new line · Esc cancels' : 'Enter saves · Esc cancels');
@@ -3501,13 +3527,20 @@ function startInline(control) {
     if (input.scrollHeight > input.clientHeight + 2) host.append(more);
     input.addEventListener('input', () => { if (open) fit(); });
   }
+  if (typed) {  // ORCH-4312: back from Keep it as a key: the refused line is selected
+    const lines = input.value.split('\n'), from = lines.slice(0, typed.line - 1).reduce((a, l) => a + l.length + 1, 0);
+    input.setSelectionRange?.(from, from + (lines[typed.line - 1] || '').length);
+  }
   let done = false;
   const finish = async save => {
     if (done) return;
     done = true;
     const value = MULTILINE.includes(field) ? input.value : input.value.trim();
     if (save && field === 'title' && !value && before) window.orch.toast('A ticket needs a title. The old one is kept.', 'error');  // ORCH-185: never restore it silently
-    else if (save && value !== before) await saveField(t, field, value);
+    else if (save && value !== before) {
+      const refused = await saveField(t, field, value);
+      if (refused) { keepInline(t, field, host, key, value, refused); return; }  // ORCH-4312: the lock stays with the offer
+    }
     locks.delete(key);
     // O-08: a row picked from + Add is only held open while its box is; saved, it shows by its value
     if (propsAdding.get(t.id)?.has(field)) propDrop(t.id, field); else render();

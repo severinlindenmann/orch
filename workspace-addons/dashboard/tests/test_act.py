@@ -1578,7 +1578,9 @@ def test_paste_long_text_keeps_the_note_short():
     )
     assert flags == ["--title-auto", "--texts-stdin"]  # ORCH-185: the Note stays empty; the text is note.md
     assert "note" not in json.loads(actions.new_ticket_input("ticket.paste", {"text": text}))
-    assert [n for n, _ in actions.attachments("ticket.paste", {"text": text})] == ["note.md"]
+    # ORCH-4312: the long text goes on stdin (the core checks it for secrets and keeps it as note.md)
+    assert json.loads(actions.new_ticket_input("ticket.paste", {"text": text}))["long_text"] == text
+    assert actions.attachments("ticket.paste", {"text": text}) == []
     # a short paste is unchanged: no file, the text is the note
     short = "Short title\nand some more"
     _, flags, _ = actions.OPS["ticket.paste"]({"text": short})
@@ -1624,7 +1626,7 @@ def test_attachments_shape_and_limits():
     many = actions.attachments(
         "ticket.new", {"title": "T", "long_text": "t", "files": [{"name": "a.md", "text": "x"}] * 12}
     )
-    assert len(many) == 13  # no file-count limit, only the per-file size limit
+    assert len(many) == 12  # no file-count limit, only the per-file size limit; the long text goes on stdin
     assert actions.attachments("log", {"files": [1]}) == []  # only a new ticket takes files
     with pytest.raises(actions.BadRequest):
         actions.build_argv("ticket.paste", {"text": "x", "files": []})
