@@ -3352,8 +3352,7 @@ def _renew_answer(extra) -> dict | None:
 
 class _Server(BurstAccept, ThreadingHTTPServer):
     def server_close(self):
-        other = getattr(self, "remote_server", None)
-        if other is not None:
+        for other in getattr(self, "remote_servers", ()):
             other.server_close()
         if hasattr(self, "revisions"):
             self.revisions.close()
@@ -3440,11 +3439,12 @@ def make_server(
     root: Path,
     port: int = DEFAULT_PORT,
     orch_bin: str | None = None,
-    remote: tuple[str, int] | None = None,
+    remote: tuple[str, int] | list[tuple[str, int]] | None = None,
 ) -> ThreadingHTTPServer:
     """`remote`: (address, port) to listen on for other computers as well (the [dashboard] setting, see
-    remote.py). It shares this server's sign-in; a port that cannot be had leaves the dashboard local only
-    (`remote_error` says why) instead of not starting at all."""
+    remote.py), or a list of them (an older all-addresses setting: the private network and 127.0.0.1). Each
+    shares this server's sign-in; a port that cannot be had leaves the dashboard without that socket
+    (`remote_error` says why) instead of not starting at all. `remote_server` is the first one."""
     # No ORCH_BIN from the environment (H1): the real server passes SELF (`sys.executable -I -m orch`); only a
     # test harness passes a fake path. None = standalone, reads files only.
     puller = ViewPuller(root, orch_bin)
@@ -3473,18 +3473,20 @@ def make_server(
     srv.act_ids = actids.ActIds()
     srv.root = root  # warm() reads every ticket for /api/tickets once the first state is built (ORCH-523)
     srv.puller = puller  # ... and pulls each add-on tab's view once (warm_views)
-    srv.remote_server, srv.remote_error = None, None
-    if remote is not None:
+    srv.remote_servers, srv.remote_error = [], None
+    for where in [remote] if isinstance(remote, tuple) else remote or []:
         try:
-            other = _RemoteServer(remote, handler)
+            other = _RemoteServer(where, handler)
         except OSError as e:
-            srv.remote_error = f"could not listen on {remote[0]} port {remote[1]} ({e.strerror or e})"
+            why = f"could not listen on {where[0]} port {where[1]} ({e.strerror or e})"
+            srv.remote_error = f"{srv.remote_error}; {why}" if srv.remote_error else why
         else:
             other.page_port = srv.page_port
             other.frame_passes = srv.frame_passes
             other.revisions, other.state_cache = srv.revisions, srv.state_cache
             other.act_ids = srv.act_ids
-            srv.remote_server = other
+            srv.remote_servers.append(other)
+    srv.remote_server = srv.remote_servers[0] if srv.remote_servers else None
     if orch_bin == actions.SELF:  # the real server: the automatic update looks once a minute (off by default)
         from . import update
 

@@ -780,9 +780,10 @@ def test_reinstall_hands_the_dashboard_addresses_to_the_finisher(proj, monkeypat
         done="x",
     )
     assert extras[0]["page"] == [["127.0.0.1", 8791], ["0.0.0.0", 8800]]
-    # ORCH-4310: an older default of all addresses (no listen_all) never makes the finisher listen on all
+    # ORCH-4310: an older default of all addresses (no listen_all) never makes the finisher listen on all;
+    # ORCH-4391: its port on 127.0.0.1 (where a gateway on this computer reaches it) still shows the page
     cfg.write_text('[dashboard]\nlisten = "0.0.0.0"\nlisten_port = 8800\n', encoding="utf-8")
-    assert addons._dashboard_addresses([ws]) == [["127.0.0.1", 8791]]
+    assert addons._dashboard_addresses([ws]) == [["127.0.0.1", 8791], ["127.0.0.1", 8800]]
 
 
 _SPAWN_STRAY = (
