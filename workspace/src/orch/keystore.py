@@ -804,6 +804,10 @@ def all_needles(root: Path) -> dict[str, str | dict | list]:
                         raise Refused("The key file is damaged.") from None
                     if not isinstance(value, dict):
                         raise Refused("The key file is damaged.")
+                    from orch import gateway
+
+                    if value.get("kind") in gateway.KINDS:  # a gateway's kind is a plain word, not a secret
+                        value = {k: v for k, v in value.items() if k != "kind"}
             out[label] = value
     from orch import signkey  # this workspace's signing key: never shown, never sent (signkey.py)
 
