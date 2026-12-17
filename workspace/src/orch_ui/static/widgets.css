@@ -4158,6 +4158,112 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .source-row .source-more .ic{width:14px;height:14px}
 .source-row .source-more .progress{width:56px}
 @media(max-width:720px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}}
+/* Pulse (ORCH-4232, owner picked C2 on ORCH-3984, 15 Dec): one trace per ticket like the lines of a heart monitor.
+   .pulse-row = label | trace | numbers. In the trace (.pulse-tr, UI.pulseTrace) a spike is a helper's step, a small dot
+   above it a file written, the thin line under it (.pulse-base) the ticket's state over time, a mark a line that
+   matters (amber ring: needs you). .pulse-fold folds the quiet tickets into one row; .pulse-lines holds a ticket's
+   lines (.act-list). On a phone a row stacks: label, trace across, numbers. */
+.pulse{--pulse-l:248px;--pulse-r:248px;display:grid;min-width:0}
+.pulse-row{display:grid;grid-template-columns:var(--pulse-l) minmax(0,1fr) var(--pulse-r);align-items:stretch;min-height:60px;border-top:1px solid var(--border)}
+.pulse-row.is-head{min-height:var(--s6);align-items:center;border-top:0;background:var(--sidebar)}
+.pulse-row.is-head .pulse-l,.pulse-row.is-head .pulse-r{padding-block:0;font-weight:600}
+.pulse-row.is-all{min-height:76px}
+.pulse-row.is-all .pulse-k b{font-size:var(--fs-body);line-height:20px}
+.pulse-row.is-needs{box-shadow:inset 2px 0 0 var(--warning)}
+.pulse-row.is-open{background:var(--surface-2)}
+.pulse-l{display:grid;gap:2px;align-content:center;min-width:0;padding:var(--s2) var(--s4);border:0;border-right:1px solid var(--border);background:none;color:var(--text);font:inherit;text-align:left}
+button.pulse-l{cursor:pointer}
+button.pulse-l:hover{background:var(--surface-2)}
+button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+.pulse-k{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-width:0}
+.pulse-k .pill{font-size:var(--fs-meta);line-height:16px;padding:0 var(--s2) 0 var(--s1)}
+.pulse-t{color:var(--text-muted);font-size:var(--fs-meta);line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pulse-ax{position:relative;height:var(--s6)}
+.pulse-tick{position:absolute;left:var(--x);top:var(--s2);transform:translateX(-50%);font-size:var(--fs-meta);line-height:16px;color:var(--text-faint);font-variant-numeric:tabular-nums;white-space:nowrap}
+.pulse-now{position:absolute;right:0;top:var(--s2);padding:0 var(--s1);border-radius:var(--s1);background:var(--brand-soft);color:var(--brand-strong);font-size:var(--fs-meta);line-height:16px}
+.pulse-tr{position:relative;min-width:0;cursor:pointer}
+.pulse-svg{position:absolute;inset:0;width:100%;height:100%}
+.pulse-svg path{fill:none;stroke:var(--text-faint);stroke-width:1.5;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.pulse-row.is-working .pulse-svg path{stroke:var(--info)}
+.pulse-row.is-all .pulse-svg path{stroke:var(--brand)}
+.pulse-file{position:absolute;left:var(--x);top:14%;width:var(--s2);height:var(--s2);margin-left:calc(-1 * var(--s1));border-radius:50%;background:var(--brand)}
+.pulse-burst{position:absolute;left:var(--x);width:var(--w);top:0;bottom:0;min-width:var(--s2)}
+.pulse-base{position:absolute;left:0;right:0;top:75%;height:3px;margin-top:-1px;pointer-events:none}
+.pulse-base i{position:absolute;left:var(--x);width:var(--w);top:0;bottom:0;background:var(--border-strong)}
+.pulse-base i.is-working,.pulse-sw.is-working{background:var(--info)}
+.pulse-base i.is-you,.pulse-sw.is-you{background:var(--warning)}
+.pulse-base i.is-review,.pulse-sw.is-review{background:var(--brand)}
+.pulse-base i.is-done,.pulse-sw.is-done{background:var(--success)}
+.pulse-mark{position:absolute;left:var(--x);top:75%;width:var(--s5);height:var(--s5);transform:translate(-50%,-50%);padding:0;border:0;background:none;cursor:pointer;z-index:1}
+.pulse-mark::after{content:"";position:absolute;left:50%;top:50%;width:var(--s3);height:var(--s3);transform:translate(-50%,-50%);border-radius:50%;background:var(--text-muted);box-shadow:0 0 0 2px var(--surface)}
+.pulse-mark.is-person::after{background:var(--text);border-radius:2px}
+.pulse-mark.is-person,.pulse-mark.is-helper{z-index:2}
+.pulse-mark.is-helper::after{background:var(--brand)}
+.pulse-mark.is-orch::after,.pulse-mark.is-quiet::after{width:var(--s2);height:var(--s2);background:var(--text-faint)}
+.pulse-mark.is-needs{z-index:3}
+.pulse-mark.is-needs::after{width:var(--s4);height:var(--s4);background:var(--warning-soft);box-shadow:inset 0 0 0 3px var(--warning),0 0 0 2px var(--surface)}
+.pulse-tr .pulse-mark.is-needs::before{content:"";position:absolute;left:50%;bottom:calc(50% + var(--s2));width:1px;height:var(--s5);background:var(--warning)}
+.pulse-mark:hover::after,.pulse-mark.is-sel::after,.pulse-mark:focus-visible::after{outline:2px solid var(--brand);outline-offset:2px}
+.pulse-mark:hover,.pulse-mark.is-sel,.pulse-mark:focus-visible{z-index:4;outline:0}
+.pulse-mark.is-dim{opacity:.2}
+.pulse-beat{position:absolute;right:calc(-1 * var(--s1));top:75%;width:var(--s2);height:var(--s2);margin-top:calc(-1 * var(--s1));border-radius:50%;background:var(--info);z-index:2}
+.pulse-row.is-all .pulse-beat{background:var(--brand)}
+@media (prefers-reduced-motion:no-preference){.pulse-beat{animation:pulse-beat 1.2s var(--ease-move) infinite}}
+@keyframes pulse-beat{0%{box-shadow:0 0 0 0 var(--info-soft);opacity:1}60%{box-shadow:0 0 0 8px transparent;opacity:.55}100%{box-shadow:0 0 0 0 transparent;opacity:1}}
+.pulse-r{display:grid;gap:2px;align-content:center;min-width:0;padding:var(--s2) var(--s4);border-left:1px solid var(--border);font-size:var(--fs-meta);line-height:16px}
+.pulse-n{color:var(--text-muted);font-size:var(--fs-body);line-height:20px;white-space:nowrap}
+.pulse-n b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.pulse-last{color:var(--text-muted);overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}
+.pulse-go{justify-self:start;display:inline-flex;align-items:center;min-height:var(--s5);padding:0;border:0;background:none;color:var(--warning);font:inherit;font-weight:600;text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.pulse-fold{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:var(--touch);padding:var(--s2) var(--s4);border:0;border-top:1px solid var(--border);background:none;color:var(--text-muted);font:inherit;text-align:left;cursor:pointer}
+.pulse-fold:hover{background:var(--surface-2);color:var(--text)}
+.pulse-fold:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+.pulse-fold[aria-expanded=true] .chev{transform:rotate(180deg)}
+.pulse-lines{border-top:1px solid var(--border);background:var(--bg);max-height:420px;overflow:auto}
+.pulse-legend{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s4);padding:var(--s2) var(--s4);border-top:1px solid var(--border);font-size:var(--fs-meta);line-height:16px;color:var(--text-muted)}
+.pulse-legend>span{display:inline-flex;align-items:center;gap:var(--s2)}
+.pulse-legend .pulse-file{position:static;margin:0;flex:none}
+.pulse-legend .pulse-mark{position:relative;left:auto;top:auto;width:var(--s4);height:var(--s4);transform:none;cursor:default;flex:none}
+.pulse-spike{display:inline-block;width:2px;height:var(--s3);background:var(--text-muted)}
+.pulse-sw{display:inline-block;width:var(--s5);height:4px;border-radius:2px;background:var(--border-strong)}
+.pulse-none{margin:0;padding:var(--s4);color:var(--text-muted)}
+/* The "since you left" line on top of a live page: one sentence, a bit larger than body text. */
+.since-line{display:flex;align-items:flex-start;gap:var(--s3);margin:0;font-size:16px;line-height:24px}
+.since-line .st{flex:none;margin-top:4px}
+/* The tools above the traces (chips, time choice, Pause): on a phone the chips scroll in one line and the time choice
+   and Pause share the next line edge to edge. */
+.pulse-tools{align-items:center}
+/* A row of filter chips (.chip-btn with a count): one group, wraps on a wide screen. */
+.chip-row{display:flex;flex-wrap:wrap;gap:var(--s2);min-width:0}
+@media(max-width:1100px){.pulse{--pulse-l:184px;--pulse-r:184px}}
+@media(max-width:720px){.pulse-tools>.grow{display:none}.pulse-tools>.chip-row{flex:1 0 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:var(--s1)}.pulse-tools>.chip-row .chip-btn{flex:none;min-height:var(--touch)}.pulse-tools>.segmented{flex:1 1 0;min-width:0;flex-wrap:nowrap}.pulse-tools>.segmented .btn{flex:1 1 0;justify-content:center;min-height:var(--touch);padding-inline:var(--s2);white-space:nowrap}.pulse-tools>.btn{min-height:var(--touch)}}
+@media(max-width:720px){.pulse-row{grid-template-columns:minmax(0,1fr);padding-block:var(--s1)}.pulse-row.is-head{display:none}.pulse-l{border-right:0;padding:var(--s2) var(--s3) 0}.pulse-tr{height:var(--touch);margin-inline:var(--s3)}.pulse-r{border-left:0;padding:0 var(--s3) var(--s2)}.since-line{font-size:var(--fs-body);line-height:20px}}
+/* Activity line (ORCH-4232): time, kind icon, ticket with its short title, one sentence, an end mark. Tiers: a person
+   is stronger, a helper plain, orch and small updates step back, needs you in the warning colour. .is-fold = several
+   lines of one helper folded into one. Built by UI.actRow; on a phone the sentence goes under time and ticket. */
+.act-list{list-style:none;margin:0;padding:0;display:grid}
+.act-row+.act-row{border-top:1px solid var(--border)}
+.act-b{display:flex;align-items:flex-start;gap:var(--s3);width:100%;min-height:var(--row-height);padding:var(--s3) var(--s4);border:0;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.act-b:hover{background:var(--surface-2)}
+.act-b:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+.act-row.is-sel>.act-b{background:var(--surface-2);box-shadow:inset 2px 0 0 var(--brand)}
+.act-when{flex:none;width:84px;color:var(--text-faint);font-size:var(--fs-meta);line-height:20px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.act-ic{display:grid;place-items:center;flex:none;width:var(--s5);height:var(--s5);margin-top:-2px;border-radius:50%;color:var(--text-faint)}
+.act-tk{flex:0 0 24%;max-width:300px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted);font-size:var(--fs-meta);line-height:20px}
+.act-tk .key{color:var(--text)}
+.act-say{flex:1 1 0;min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.act-say b{font-weight:600}
+.act-end{flex:none;display:inline-flex;align-items:center;gap:var(--s2)}
+.act-row.is-person .act-ic{background:var(--surface-3);color:var(--text)}
+.act-row.is-person .act-say{font-weight:500}
+.act-row.is-helper .act-ic{background:var(--brand-soft);color:var(--brand)}
+.act-row.is-orch .act-say{color:var(--text-muted)}
+.act-row.is-quiet .act-say{color:var(--text-faint)}
+.act-row.is-needs .act-ic{background:var(--warning-soft);color:var(--warning)}
+.act-row.is-needs>.act-b{box-shadow:inset 2px 0 0 var(--warning)}
+.act-row.is-fold .act-say{font-size:var(--fs-meta);-webkit-line-clamp:1;line-clamp:1}
+.act-list.no-tk .act-tk{display:none}
+@media(max-width:720px){.act-b{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--s1) var(--s2);padding:var(--s3)}.act-b>.act-ic{display:none}.act-when{width:auto}.act-tk{max-width:none}.act-say{grid-column:1/-1;grid-row:2}.act-list.no-tk .act-say{grid-column:2;grid-row:1}}
 /* Connection speed chip (ORCH-3592, owner picked draft A on ORCH-3572): a .topbar-chip with a dot, the delay and the
    data per second (a phone: dot and delay); its details panel says one plain sentence why, then four rows, then
    Details (requests, slowest answer, delay graph) and Copy for a problem report. Built by the dashboard's speed.js. */
