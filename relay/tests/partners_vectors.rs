@@ -170,3 +170,149 @@ fn invites() {
         }
     }
 }
+
+// ------------------------------------------------------------------ ORCH-3385: calls, answers, seals, items
+
+fn fed() -> Value {
+    vectors()["fed"].clone()
+}
+
+fn b(s: &Value) -> Vec<u8> {
+    URL_SAFE_NO_PAD.decode(s.as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn fed_hpke_matches_rfc9180() {
+    let v = &fed()["hpke_rfc9180"];
+    let h = |k: &str| hex::decode(v[k].as_str().unwrap()).unwrap();
+    let pk: [u8; 32] = h("pkRm").try_into().unwrap();
+    let sk: [u8; 32] = h("skRm").try_into().unwrap();
+    let (enc, ct) =
+        orch_relay::fedwire::seal(&pk, &h("info"), &h("aad"), &h("pt"), Some(&h("ikmE"))).unwrap();
+    assert_eq!(enc.to_vec(), h("enc"));
+    assert_eq!(ct, h("ct"));
+    assert_eq!(
+        orch_relay::fedwire::open(&sk, &enc, &h("info"), &h("aad"), &ct).unwrap(),
+        h("pt")
+    );
+}
+
+#[test]
+fn fed_seals() {
+    use orch_relay::fedwire as w;
+    let cases = fed()["seals"].as_array().unwrap().clone();
+    assert!(cases.len() >= 8);
+    for c in cases {
+        let name = c["name"].as_str().unwrap();
+        let sk: [u8; 32] = b(&c["box_secret"]).try_into().unwrap();
+        let enc: [u8; 32] = b(&c["enc"]).try_into().unwrap();
+        let s = |k: &str| c[k].as_str().unwrap();
+        let got = w::open(
+            &sk,
+            &enc,
+            &w::item_info(s("from_relay"), s("to_relay"), s("box_key_id")),
+            &w::item_aad(s("from_relay"), s("to_relay"), s("id")),
+            &b(&c["ct"]),
+        );
+        match c["result"].as_str().unwrap() {
+            "ok" => assert_eq!(got.as_deref(), Some(&b(&c["plain"])[..]), "{name}"),
+            _ => assert!(got.is_none(), "{name}: opened"),
+        }
+    }
+}
+
+#[test]
+fn fed_items() {
+    for c in fed()["items"].as_array().unwrap() {
+        let s = |k: &str| c[k].as_str().unwrap();
+        let got = orch_relay::fed::read_item(
+            &b(&c["plain"]),
+            s("id"),
+            s("from_relay"),
+            s("to_relay"),
+            c["now_ms"].as_i64().unwrap(),
+        );
+        let r = match got {
+            Ok(_) => "ok",
+            Err(e) => e,
+        };
+        assert_eq!(r, s("result"), "{}", s("name"));
+    }
+}
+
+#[test]
+fn fed_calls() {
+    use orch_relay::fedwire as w;
+    let cases = fed()["calls"].as_array().unwrap().clone();
+    for want in ["ok", "bad_digest", "bad_signature", "unknown_key"] {
+        assert!(
+            cases.iter().any(|c| c["result"] == want),
+            "no call case {want}"
+        );
+    }
+    for c in cases {
+        let s = |k: &str| c[k].as_str().unwrap();
+        let body = b(&c["body"]);
+        let key: [u8; 32] = b(&c["key"]).try_into().unwrap();
+        let got = if s("content_digest") != w::content_digest(&body) {
+            "bad_digest"
+        } else {
+            match w::read_sig_headers(
+                s("signature_input"),
+                s("signature"),
+                w::CALL_COMPONENTS,
+                w::TAG_CALL,
+            ) {
+                None => "bad_signature",
+                Some(h) => {
+                    let base = w::call_base(
+                        "POST",
+                        s("authority"),
+                        "/fed/v1/deliver",
+                        s("content_digest"),
+                        &h.params,
+                    );
+                    if let Some(want) = c["base"].as_str() {
+                        assert_eq!(base, want, "{}: signature base", s("name"));
+                    }
+                    assert_eq!(h.created, c["created"].as_i64().unwrap());
+                    if w::verify_base(&key, &base, &h.sig) {
+                        "ok"
+                    } else {
+                        "unknown_key"
+                    }
+                }
+            }
+        };
+        assert_eq!(got, s("result"), "{}", s("name"));
+    }
+}
+
+#[test]
+fn fed_answers() {
+    use orch_relay::fedwire as w;
+    for c in fed()["answers"].as_array().unwrap() {
+        let s = |k: &str| c[k].as_str().unwrap();
+        let body = b(&c["body"]);
+        let key: [u8; 32] = b(&c["key"]).try_into().unwrap();
+        let status = c["status"].as_u64().unwrap() as u16;
+        let ok = s("content_digest") == w::content_digest(&body)
+            && match w::read_sig_headers(
+                s("signature_input"),
+                s("signature"),
+                w::ANSWER_COMPONENTS,
+                w::TAG_ANSWER,
+            ) {
+                None => false,
+                Some(h) => {
+                    let base =
+                        w::answer_base(status, s("content_digest"), s("call_signature"), &h.params);
+                    if let Some(want) = c["base"].as_str() {
+                        assert_eq!(base, want, "{}: signature base", s("name"));
+                    }
+                    w::verify_base(&key, &base, &h.sig)
+                }
+            };
+        assert_eq!(if ok { "ok" } else { "bad" }, s("result"), "{}", s("name"));
+    }
+}
