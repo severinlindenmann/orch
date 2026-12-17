@@ -432,13 +432,15 @@
     // A counter shows near and over the limit; over it, Start is off and Chat is offered for the long text.
     field.placeholder = 'For example: a page that shows our opening hours'; field.style.width = '100%';
     const go = node('button', 'Start with this idea', 'btn primary'); go.type = 'button'; go.disabled = true;
+    // D5 (ORCH-3746): a disabled button says why, next to it.
+    const why = node('span', 'Write your idea first.', 'meta f-idea-why'); why.id = 'f-idea-why'; go.setAttribute('aria-describedby', why.id);
     const status = node('p', null, 'meta f-idea-status'); status.setAttribute('role', 'status'); status.hidden = true;
     const fallback = node('button', 'Send it to your helper in Chat instead', 'btn outline sm'); fallback.type = 'button'; fallback.hidden = true;
     const say = value => { status.textContent = value; status.hidden = !value; };
     const count = node('p', null, 'meta f-idea-count'); count.setAttribute('aria-live', 'polite'); count.hidden = true;
     field.addEventListener('input', () => {
       const n = ideaLength(field.value), over = n > IDEA_MAX;
-      go.disabled = !field.value.trim() || over; fallback.hidden = !over; say('');
+      go.disabled = !field.value.trim() || over; why.hidden = !!field.value.trim(); fallback.hidden = !over; say('');
       count.hidden = n < IDEA_MAX * 0.8;
       count.textContent = over ? 'Too long for an idea here: ' + n + ' of ' + IDEA_MAX + ' characters. Shorten it, or send it to your helper in Chat.' : n + ' of ' + IDEA_MAX + ' characters';
     });
@@ -456,7 +458,7 @@
       fallback.hidden = false;
     });
     // D4 (26 Nov): the idea box is the master's empty-page look (.page-empty): one sentence, the first step right there.
-    const step = group('page-empty-step'); step.append(field, count, group('row', go, fallback), status);
+    const step = group('page-empty-step'); step.append(field, count, group('row', go, why, fallback), status);
     el.append(step); el.classList.add('f-idea', 'page-empty'); return el;
   }
   // One idea box for the whole page: it is on screen before the order list has been read, and what you type in it

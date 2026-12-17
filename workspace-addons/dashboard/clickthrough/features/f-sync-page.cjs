@@ -34,14 +34,15 @@ module.exports = {
   async syncOn({ page, open, reload, act, must, text, orchAsPerson, sw, workspace }) {
     const first = await statusRead(page, () => open('#addon/sync'));
     must(first.status() === 200, `the Sync page's status call answered ${first.status()}`);
-    // W-058d, W-059 (owner 28 Nov): the page is called Backup and opens with one line and a link to its settings
-    await page.locator('[data-key="sync-line"]').waitFor({ timeout: 15000 });
+    // W-058d, W-059 (owner 28 Nov): the page is called Backup. ORCH-3746: while off it opens with one empty card
+    // whose only button, Turn on backup, leads to its settings (the status line with its link is for on)
+    await page.locator('[data-key="sync-off"]').waitFor({ timeout: 15000 });
     must(/Backup/.test(await text()), 'the Backup page shows no Backup line');
     const again = await statusRead(page, () => reload());
     must(again.status() === 200, `the Sync page's status call answered ${again.status()} after a reload`);
     // a copy on this computer only (ORCH-896): the choice sits on the add-on's own Settings page since W-058d;
     // pick it, Save, back on the Backup page a finished sync shows; then Off, Save: it is off again
-    await page.locator('[data-key="sync-settings-link"]').click();
+    await page.locator('[data-key="sync-turn-on"]').click();
     await page.locator('[data-key="sync-where-row-local"]').click();
     await page.locator('[data-key="sync-review-save"]').click();
     await page.locator('[data-key="sync-review"]').waitFor({ state: 'detached', timeout: 15000 });
