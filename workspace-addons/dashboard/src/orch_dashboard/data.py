@@ -73,6 +73,7 @@ ICONS = (
     "share",
     "users",
     "spark",
+    "monitor",
 )
 FORMATS = ("text", "time", "cron-human", "chips", "yes-no", "open-page")
 
