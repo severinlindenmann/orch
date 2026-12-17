@@ -326,7 +326,7 @@
   // name and date always in sight (ORCH-4414, draft B)
   function dayBounds() {
     const now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    return {today, week: today - ((now.getDay() + 6) % 7) * 864e5, year: now.getFullYear()};  // the week starts on Monday
+    return {today, week: new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7).getTime(), year: now.getFullYear()};  // the week starts on Monday
   }
   function dayOf(secs, b) {
     const t = secs * 1000, d = new Date(t);
@@ -350,12 +350,13 @@
       box.append(photoNode(r, start + k, b));
     });
   }
-  // Today / This week / Earlier: a jump to each part that is there, when there are two or more
+  // Today / This week / Earlier: a jump to each part that is there, when there are two or more; it goes to the part's
+  // first tile, as its heading sticks on top and is not where the part starts
   function drawJump() {
     const host = $('#files-jump'), list = $('#files-list'); host.replaceChildren();
     const days = [...list.querySelectorAll('.files-day')], tops = photoGrid() ? ['Today', 'This week', 'Earlier'].filter(l => days.some(h => h.dataset.day.startsWith(l))) : [];
     host.hidden = tops.length < 2;
-    tops.forEach(l => { const b = btn('chip outline', l); b.onclick = () => { const h = days.find(x => x.dataset.day.startsWith(l)); if (h) h.scrollIntoView({block: 'start'}); }; host.append(b); });
+    tops.forEach(l => { const b = btn('chip outline', l); b.onclick = () => { const h = days.find(x => x.dataset.day.startsWith(l)); if (h) (h.nextElementSibling || h).scrollIntoView({block: 'start'}); }; host.append(b); });
   }
   // the foot line: where the chosen file is in the list ("4 of 20,000")
   function drawPos() {
@@ -620,8 +621,22 @@
     const from = Math.max(0, at - 10), part = list.slice(from, at + 11);  // the neighbours for ← →, not the whole folder
     openOverlay(part.map(f => ({f, name: f.title})), at - from);
   }
-  // across a grid ↑ ↓ go one row of tiles up or down
-  const across = () => { const g = $('#files-list').querySelector('.files-photos, .result-grid'); return g ? getComputedStyle(g).gridTemplateColumns.split(' ').length : 1; };
+  // across a grid ↑ ↓ go to the tile above or below, found by where the tiles are on screen: day headings and short
+  // rows break the columns, so counting tiles would drift sideways
+  function moveRow(dir) {
+    const i = S.at && S.at.has(S.sel) ? S.at.get(S.sel) : -1, tile = k => document.getElementById('files-r' + k);
+    const cur = i < 0 ? null : tile(i);
+    if (!cur) { move(dir > 0 ? 'first' : 'last'); return; }
+    const top = cur.offsetTop, left = cur.offsetLeft;
+    let row = null, best = -1, gap = Infinity;
+    for (let k = i + dir; k >= 0 && k < S.rows.length; k += dir) {
+      const t = tile(k); if (!t) break;
+      if (t.offsetTop === top) continue;
+      if (row === null) row = t.offsetTop; else if (t.offsetTop !== row) break;
+      const d = Math.abs(t.offsetLeft - left); if (d < gap) { gap = d; best = k; }
+    }
+    if (best >= 0) select(S.rows[best].key, {scroll: true});
+  }
   function move(step) {
     if (!S.rows.length) return;
     const i = S.at && S.at.has(S.sel) ? S.at.get(S.sel) : -1, j = step === 'first' ? 0 : step === 'last' ? S.rows.length - 1 : Math.max(0, Math.min(S.rows.length - 1, (i < 0 ? (step > 0 ? -1 : S.rows.length) : i) + step));
@@ -648,8 +663,8 @@
   const keys = e => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const grid = S.view === 'grid';
-    if (e.key === 'ArrowDown') { e.preventDefault(); move(grid ? across() : 1); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); move(grid ? -across() : -1); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); grid ? moveRow(1) : move(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); grid ? moveRow(-1) : move(-1); }
     else if (grid && e.key === 'ArrowRight' && e.target === list) { e.preventDefault(); move(1); }
     else if (grid && e.key === 'ArrowLeft' && e.target === list) { e.preventDefault(); move(-1); }
     else if (e.key === 'Home' && e.target === list) { e.preventDefault(); move('first'); }

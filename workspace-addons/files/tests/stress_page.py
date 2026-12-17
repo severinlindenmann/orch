@@ -120,6 +120,14 @@ def run(root: Path, shots: Path | None) -> dict:
             out["grid_cards_in_page"] = pg.evaluate(
                 "document.querySelectorAll('#files-list .files-photo').length"
             )
+            # ↓ in the photo grid: the tile below, in the same column, also across a day heading
+            pg.focus("#files-list")
+            out["grid_down_same_column"] = []
+            for _ in range(6):
+                before = pg.evaluate("document.querySelector('#files-list [aria-selected=true]')?.offsetLeft")
+                pg.keyboard.press("ArrowDown")
+                after = pg.evaluate("document.querySelector('#files-list [aria-selected=true]')?.offsetLeft")
+                out["grid_down_same_column"].append(before == after)
             pg.click("[data-view=list]")
             pg.goto(base)
             pg.wait_for_function(
