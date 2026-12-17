@@ -18,6 +18,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "workspace" / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "e2e"))
+
+import headless
 
 from orch_files.server import make_server
 
@@ -33,7 +36,7 @@ def run(root: Path, shots: Path | None) -> dict:
     out: dict = {}
     try:
         with sync_playwright() as p:
-            b = p.chromium.launch(args=["--use-mock-keychain", "--password-store=basic"])
+            b = headless.launch(p.chromium)  # the shared start: no keychain window (ORCH-615)
             pg = b.new_context(viewport={"width": 1280, "height": 860}, bypass_csp=True).new_page()
             errors: list[str] = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
