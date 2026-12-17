@@ -1567,8 +1567,9 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
             " or Close it if that part does not matter."
         )
     chips = _checks_chips(ticket)
-    failed = any(c.get("tone") == "bad" for c in chips)
     proof = proofcheck.chip(ticket.get("proof_check"))  # ORCH-4329: the evidence check's points
+    # a missing piece of evidence the program is sure of: the card never says "done and tested"
+    failed = any(c.get("tone") == "bad" for c in chips) or bool(proof and proof["tone"] == "bad")
     if proof:
         chips.append(proof)
     paras += proofcheck.details(ticket.get("proof_check"))
@@ -1626,6 +1627,7 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
                     "text": "; ".join(_clip(m, 120) for m in miss[:3]) + ("…" if n > 3 else ""),
                     "fill": "\n".join(miss[:5]),
                 }
+    _evidence_strip(card, ticket.get("proof_check"))
     url = _check_open(ticket)
     if url:
         card["open"] = url
@@ -1657,6 +1659,24 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
             pv["details"] = paras[:50]
         card["preview"] = pv
     return card
+
+
+def _evidence_strip(card: dict, stored: dict | None) -> None:
+    """ORCH-4329: the evidence check's points in the strip above the buttons: all shown adds one line to a good
+    strip; a missing point (red: sure, yellow: a kind guessed from the ticket's words) takes over a good one."""
+    ch = proofcheck.chip(stored)
+    if not ch:
+        return
+    left = card["left"]
+    if ch["tone"] == "ok":
+        if left["tone"] == "ok":
+            left["text"] = " ".join(x for x in (str(left.get("text") or ""), ch["text"] + ".") if x)
+        return
+    if left["tone"] == "bad" or (left["tone"] == "warn" and ch["tone"] == "warn"):
+        return  # a stronger line is there already (no picture of the result, a failed check)
+    card["left"] = {"tone": ch["tone"], "title": ch["text"], "text": proofcheck.strip_text(stored), "icon": "list"}
+    if ch["tone"] == "bad":
+        card["suggest"] = "no"
 
 
 def decide(

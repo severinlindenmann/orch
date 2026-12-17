@@ -65,6 +65,11 @@ def test_out_of_rounds_it_goes_to_review_marked_never_blocked(proj, run, new_tic
     card = review.check_card(t, proj)
     assert {"text": "Evidence check: 1 missing", "tone": "bad"} in card["preview"]["chips"]
     assert any("a check or test that ran: missing" in d for d in card["preview"]["details"])
+    assert card["left"]["title"] == "Evidence check: 1 missing" and card["left"]["tone"] == "bad"
+    assert card["left"]["text"] == (
+        "A check or test that ran: missing (code work). Sent back twice already, so it is yours now."
+    )
+    assert card["suggest"] == "no" and "tested" not in card.get("why", "") and card["left"]["icon"] == "list"
 
 
 def test_the_reviewers_see_the_same_counter(proj, run, new_ticket):
@@ -128,10 +133,9 @@ def test_visual_work_needs_its_pictures_and_shows_them_as_a_point(proj, run, new
     t = _finish(proj, tid)
     pc = t["proof_check"]
     assert pc["kind"] == "screen" and (pc["shown"], pc["total"]) == (3, 3)
-    assert review.check_card(t, proj)["preview"]["chips"][-1] == {
-        "text": "Evidence check: 3 of 3 shown",
-        "tone": "ok",
-    }
+    card = review.check_card(t, proj)
+    assert card["preview"]["chips"][-1] == {"text": "Evidence check: 3 of 3 shown", "tone": "ok"}
+    assert card["left"]["tone"] == "ok" and card["left"]["text"].endswith("Evidence check: 3 of 3 shown.")
 
 
 def test_no_picture_is_marked_and_burns_no_round(proj, run, new_ticket):

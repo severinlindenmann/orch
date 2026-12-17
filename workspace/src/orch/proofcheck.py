@@ -298,7 +298,26 @@ def details(stored: dict | None) -> list[str]:
     bad = [p for p in pts if p.get("must") and p.get("state") in ("missing", "marked")]
     if not bad:
         return []
+    from orch import reviewer
+
     text = "; ".join(point_text({"must": True, **p}) for p in bad[:5])
     head = f"Evidence check ({stored.get('label') or 'other'} work)"
-    tail = f" Sent back {stored['rounds']} times already, so it is yours now." if stored.get("rounds") else ""
+    said = reviewer.sent_back_text(int(stored.get("rounds") or 0))
+    tail = f" {said[:1].upper()}{said[1:]}, so it is yours now." if stored.get("rounds") else ""
     return [_short(f"{head}: {text}.{tail}", 600)]
+
+
+def strip_text(stored: dict | None) -> str:
+    """The strip's line under its title ("Evidence check: 1 missing"): what is missing, without the title again."""
+    if not isinstance(stored, dict):
+        return ""
+    from orch import reviewer
+
+    pts = [p for p in stored.get("points") or [] if isinstance(p, dict) and p.get("must")]
+    bad = [p for p in pts if p.get("state") in ("missing", "marked")]
+    text = "; ".join(point_text({"must": True, **p}) for p in bad[:5])
+    text = text[:1].upper() + text[1:] + f" ({stored.get('label') or 'other'} work)." if text else ""
+    if stored.get("rounds"):
+        said = reviewer.sent_back_text(int(stored["rounds"]))
+        text += f" {said[:1].upper()}{said[1:]}, so it is yours now."
+    return _short(text, 400)
