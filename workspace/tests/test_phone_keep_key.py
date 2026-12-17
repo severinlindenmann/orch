@@ -20,7 +20,7 @@ from test_msgtrust import (
     homes,  # noqa: F401 - fixture
     inbox,
     person,  # noqa: F401 - fixture
-    signed_msg,
+    signed_msg as make_msg,
     ws,  # noqa: F401 - fixture
 )
 
@@ -33,7 +33,7 @@ def _kept(
     tid: str | None, name: str = "shop-api-key", value: str = VALUE, text: str | None = None, **kw
 ) -> dict:
     extra = {"ticket": tid} if tid else {}
-    return signed_msg(
+    return make_msg(
         kw.pop("seed", SEED_PHONE),
         frm=kw.pop("frm", PHONE),
         body={"text": text if text is not None else f"the shop: [key {name}]"},
@@ -115,7 +115,7 @@ def test_a_key_in_the_general_chat_is_a_workspace_key(ws, run, rel, person):  # 
 def test_another_workspace_cannot_keep_a_key_here_and_its_value_is_dropped(ws, run, rel, person):  # noqa: F811
     _phone_question(ws, rel)
     msgtrust.accept(ws, PEER, "human:tester", "cli")
-    m = signed_msg(
+    m = make_msg(
         SEED_PEER,
         frm=PEER,
         body={"text": "the shop: [key shop-api-key]"},
@@ -151,7 +151,7 @@ def test_a_failure_while_storing_never_stops_the_pull_or_saves_the_value(ws, run
 
     monkeypatch.setattr(keepkey, "_store_from_phone", broken)
     m = _kept(tid)
-    after = signed_msg(SEED_PHONE, frm=PHONE, body={"text": "and the next one"}, origin="person", ticket=tid)
+    after = make_msg(SEED_PHONE, frm=PHONE, body={"text": "and the next one"}, origin="person", ticket=tid)
     rel.inbox += [m, after]
     inbox(run)
     assert _saved(ws, m["id"])["key_refused"] == "not_stored"
@@ -163,7 +163,7 @@ def test_a_held_message_with_a_key_is_never_held(ws, run, rel, person):  # noqa:
     """A phone this workspace does not trust yet: held messages are saved whole, so one with a key is
     refused instead (the phone says Not sent)."""
     _phone_question(ws, rel)
-    m = signed_msg(
+    m = make_msg(
         bytes.fromhex("55" * 32),
         frm=OTHER,
         body={"text": "the shop: [key shop-api-key]"},
