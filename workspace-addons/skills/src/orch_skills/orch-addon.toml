@@ -19,6 +19,15 @@ group = "helper"
 can = "See what your helpers get, and turn any of it off"
 until = "No list of what helpers get"
 
+[rule_area]
+id = "skills"
+label = "Skills and logins"
+who = "Only a person"
+page = "#addon/skills"
+page_label = "Change on Skills page"
+now = ["rules", "now"]
+past = ["rules", "past"]
+
 [dashboard]
 label = "Skills"
 icon = "spark"

@@ -94,6 +94,36 @@ def _log(root: Path, who: str, what: str, item: dict) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(fd, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    _rule_log(root, who, what, item)
+
+
+RULE_WORD = {
+    "on": "turned on",
+    "off": "turned off",
+    "remove": "removed",
+    "restore": "put back",
+    "edited": "edited",
+    "delete": "moved to the bin",
+    "new": "made as a draft",
+}
+
+
+def _rule_what(what: str, name, kind) -> str:
+    word = {"skill": "Skill", "instructions": "Instructions", "service": "Service", "login": "Login"}.get(
+        str(kind), "Item"
+    )
+    return f"{word} \u201c{name}\u201d {RULE_WORD.get(what, what)}"
+
+
+def _rule_log(root: Path, who: str, what: str, item: dict) -> None:
+    """The one rules log (orch.rulelog, area skills): a short plain line next to the add-on's own history.
+    Never raises: the change is already made."""
+    try:
+        from orch import rulelog
+
+        rulelog.record(root, "skills", _rule_what(what, item.get("name"), item.get("kind")), who)
+    except Exception:  # noqa: BLE001, S110 - the change is already made; the log line is extra
+        pass
 
 
 def _a_helper_runs_this() -> bool:
@@ -123,6 +153,36 @@ def _history(root: Path) -> list[dict]:
         if isinstance(row, dict):
             out.append(row)
     return out[::-1]
+
+
+def _past(root: Path) -> list[dict]:
+    """Older changes in the rules log's form (oldest first, at most 500)."""
+    out = []
+    for r in reversed(_history(root)):
+        at = str(r.get("at") or "")
+        if not at:
+            continue
+        out.append(
+            {
+                "at": at if at.endswith("Z") else at.replace("+00:00", "Z"),
+                "what": _rule_what(
+                    r.get("what"), r.get("name") or r.get("item"), str(r.get("item") or "").split(":", 1)[0]
+                ),
+                "by": str(r.get("who") or "agent:unknown"),
+            }
+        )
+    return out[-500:]
+
+
+def _now_line(root: Path) -> str:
+    data = model.build(root)
+    total = off = 0
+    for kind in KIND_WORD:
+        for it in data.get(kind, []):
+            total += 1
+            off += 0 if it.get("on") else 1
+    line = f"{total} skills and logins; "
+    return line + (f"{off} turned off." if off else "none turned off.")
 
 
 def _emit(args, data, text: str) -> int:
@@ -352,6 +412,12 @@ def run(args) -> int:
     if args.cmd == "list":
         data = model.build(root)
         return _emit(args, data, _list_text(data))
+    if args.cmd == "rules":
+        if args.what == "now":
+            print(json.dumps({"line": _now_line(root)}, ensure_ascii=False))
+        else:
+            print(json.dumps(_past(root), ensure_ascii=False))
+        return 0
     if args.cmd == "history":
         rows = _history(root)
         text = "\n".join(
@@ -421,6 +487,8 @@ def main(argv=None) -> int:
     s.add_argument("target")
     s.add_argument("--by")
     s.add_argument("--value", help=argparse.SUPPRESS)
+    s = p("rules", help=argparse.SUPPRESS)
+    s.add_argument("what", choices=("now", "past"))
     s = p("run", help=argparse.SUPPRESS)
     s.add_argument("--port", type=int, default=None, help=argparse.SUPPRESS)
     for name in ("start", "stop", "status"):

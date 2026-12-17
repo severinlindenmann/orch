@@ -35,6 +35,15 @@
       "until": {"$ref": "#/$defs/text", "maxLength": 90, "description": "What is missing while it is off or not added (Cannot do, Until you turn it on)."},
       "turn_on": {"enum": ["helpers", "person"], "default": "helpers", "description": "person = only a person turns it on (its card says Only you turn this on)."}},
       "description": "How Settings shows the add-on (ORCH-4149, layout M). Plain words; the page never names add-ons."},
+    "rule_area": {"type": "object", "additionalProperties": false, "required": ["id", "label"], "properties": {
+      "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$", "description": "The area's id in the rule changes log."},
+      "label": {"$ref": "#/$defs/text", "maxLength": 40, "description": "Plain name of the area (Spending limits)."},
+      "who": {"$ref": "#/$defs/text", "maxLength": 90, "description": "Who can change it, one short line."},
+      "page": {"type": "string", "pattern": "^#[a-z0-9/_-]{1,80}$", "description": "Dashboard link where it is changed."},
+      "page_label": {"$ref": "#/$defs/text", "maxLength": 40, "description": "Words of that link's button."},
+      "now": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 6, "description": "Command after orch <name> that prints {\"line\": \"<the rule now>\"}."},
+      "past": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 6, "description": "Command after orch <name> that prints its older changes as JSON rows {at, what, by, before?, after?, kind?}; imported once."}},
+      "description": "The add-on's area on the page of who changed what helpers may do (ORCH-4334). The add-on calls orch.rulelog.record after each change it saves."},
     "dashboard": {
       "type": "object",
       "required": ["label", "icon"],

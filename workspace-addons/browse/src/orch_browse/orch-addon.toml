@@ -21,6 +21,15 @@ group = "helper"
 can = "Let helpers read the web pages you allowed"
 until = "Helpers read no web pages"
 
+[rule_area]
+id = "web"
+label = "Web pages helpers may read"
+who = "Only a person"
+page = "#addon/browse"
+page_label = "Change on Browser page"
+now = ["rules", "now"]
+past = ["rules", "past"]
+
 [[selfcheck]]                              # after every update: the browser is downloaded
 label = "Browser downloaded"
 fails = "the browser is not downloaded: run orch browse setup"

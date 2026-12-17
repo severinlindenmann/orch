@@ -410,7 +410,37 @@ def real_browse(monkeypatch, ws):
     monkeypatch.setattr(browseview, "_on", lambda root: True)
     import importlib
 
+    _sites_through_the_cli(monkeypatch, ws)
     return importlib.import_module("orch_browse.paths")
+
+
+def _sites_through_the_cli(monkeypatch, ws):
+    """The page's save runs `orch browse sites ... --by <person>` (ORCH-4334, one write path): here that command is
+    the add-on's own main() in this process, with the stdin and the workspace the real run would have."""
+    import contextlib
+    import importlib
+    import io
+    from types import SimpleNamespace
+
+    from orch_dashboard import actions
+
+    cli = importlib.import_module("orch_browse.cli")
+    ran = []
+    mute = threading.Lock()
+
+    def fake_run(argv, **kw):
+        ran.append(list(argv))
+        out = io.StringIO()
+        with mute, monkeypatch.context() as m:
+            m.setenv("ORCH_ROOT", str(ws))
+            m.setattr(sys, "stdin", io.StringIO(kw.get("input") or ""))
+            with contextlib.redirect_stdout(out):
+                code = cli.main(list(argv)[1:] if argv[1] != "browse" else list(argv)[2:])
+        return SimpleNamespace(returncode=code, stdout=out.getvalue(), stderr="")
+
+    monkeypatch.setattr(actions, "_run", fake_run)
+    monkeypatch.setattr(actions, "human_env", lambda root, orch_bin: {})
+    return ran
 
 
 def _sites_post(port, **body):
@@ -458,6 +488,27 @@ def test_a_pasted_list_is_checked_first_then_saved_as_read(real_browse, server, 
     assert paths.load_sites(ws, TID) == ["20min.ch", "sbb.ch", "www.nzz.ch"]  # holds for every ticket
     code, text = _sites_post(port, remove=["sbb.ch"])
     assert json.loads(text)["removed"] == 1 and paths.load_workspace_sites(ws) == ["20min.ch", "www.nzz.ch"]
+
+
+def test_a_save_goes_through_the_add_on_command_and_is_written_down(real_browse, server, ws, monkeypatch):
+    from orch import rulelog
+
+    paths = real_browse
+    ran = _sites_through_the_cli(monkeypatch, ws)
+    port = server()
+    code, text = _sites_post(port, add="*.20min.ch\nsbb.ch")
+    assert code == 200 and json.loads(text)["saved"] is True
+    assert paths.load_workspace_sites(ws) == ["20min.ch", "sbb.ch"]
+    assert len(ran) == 1 and ran[0][-5:-2] == ["--workspace", "add", "-"] and ran[0][-2] == "--by"
+    assert ran[0][-1].startswith("human:")
+    rows = rulelog.read(ws, area="web")
+    assert len(rows) == 1 and rows[0]["by"] == ran[0][-1] and rows[0]["kind"] == "change"
+    assert rows[0]["what"] == "2 sites allowed for every ticket: 20min.ch, sbb.ch"
+    code, text = _sites_post(port, remove=["sbb.ch"])  # a check or an unchanged list writes nothing
+    assert code == 200 and len(rulelog.read(ws, area="web")) == 2
+    _sites_post(port, add="20min.ch")
+    _sites_post(port, add="20min.ch", check=True)
+    assert len(rulelog.read(ws, area="web")) == 2
 
 
 def test_a_tickets_own_site_is_removed_on_the_same_path(real_browse, server, ws):
