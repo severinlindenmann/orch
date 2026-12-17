@@ -107,20 +107,20 @@ test('G2: a quiet ticket shows one line, "Quiet since" replaces "Updated"', () =
   assert.doesNotMatch(text(sentence), /Updated/);
 });
 
-test('ORCH-415: In progress with no helper says so in the pill and the line; the start is outlined with its cost; one start button (ORCH-1466)', () => {
+test('ORCH-415/3735: In progress with no helper says so in the pill and the line; the start is the filled next step with its cost; one start button (ORCH-1466)', () => {
   const c = ctx({state:{runs:{}}});
   const tree = c.detail({...base, status:'active', model:{name:'opus', by:'orch'}, estimate:{minutes:30, cost:1.2}});
   const all = nodes(tree), sentence = all.find(n => n.attrs?.['data-key'] === 'ticket-sentence');
   assert.equal(text(sentence), 'No helper is working on it right now.');
   assert.match(text(all.find(n => /^status-/.test(n.attrs?.['data-key'] || ''))), /In progress/);
   const go = nodes(all.find(n => n.attrs?.['data-key'] === 'ticket-start')).find(n => n.attrs?.['data-start'] === 'main');
-  assert.match(go.attrs.className, /\boutline\b/);
+  assert.match(go.attrs.className, /\bprimary\b/);
   // the cheaper model is picked in the Start choice behind the caret, never a second start button beside it
   assert.ok(!all.find(n => n.attrs?.['data-key'] === 'ticket-start-cheaper'));
   const again = nodes(c.detail({...base, status:'active', sessions:[{id:'s1'}], model:{name:'opus', by:'orch'}}));
   assert.ok(!again.some(n => n.tag === 'button' && /on Sonnet/.test(text(n))), 'no Continue on Sonnet');
   assert.equal(text(all.find(n => n.attrs?.['data-key'] === 'ticket-start-cost')), 'On Opus · estimate about $1.20');
-  assert.ok(!all.some(n => n.tag === 'button' && /\bprimary\b/.test(n.attrs?.className || '') && /Continue|Start|Resume/.test(text(n))), 'no filled start');
+  assert.equal(all.filter(n => n.tag === 'button' && /\bprimary\b/.test(n.attrs?.className || '')).length, 1, 'one filled button');
 });
 
 test('ORCH-415: a helper that may be stuck never reads "No helper"; no plain start beside Start anyway', () => {
@@ -130,10 +130,11 @@ test('ORCH-415: a helper that may be stuck never reads "No helper"; no plain sta
   assert.ok(!all.find(n => n.attrs?.['data-key'] === 'ticket-start'), 'no plain Continue while it may be stuck');
 });
 
-test('ORCH-415: next to Reopen the Continue is plain, with no cost line or cheaper choice; Sonnet has no cheaper choice', () => {
+test('ORCH-3735: a Done ticket offers Reopen, no start, no cost line or cheaper choice; Sonnet has no cheaper choice', () => {
   const c = ctx({state:{runs:{}}});
   const done = nodes(c.detail({...base, status:'done', model:{name:'opus', by:'orch'}}));
-  assert.ok(done.find(n => n.attrs?.['data-key'] === 'ticket-start'));
+  assert.ok(done.find(n => n.attrs?.['data-key'] === 'ticket-reopen'));
+  assert.ok(!done.find(n => n.attrs?.['data-key'] === 'ticket-start'));
   assert.ok(!done.find(n => n.attrs?.['data-key'] === 'ticket-start-cheaper'));
   assert.ok(!done.find(n => n.attrs?.['data-key'] === 'ticket-start-cost'));
   const sonnet = nodes(c.detail({...base, status:'active', model:{name:'sonnet', by:'orch'}}));
@@ -267,13 +268,16 @@ test('waitWords: a date with a reason, another ticket, the outside, nothing', ()
   assert.equal(helpers.startFailure({...crashed, waiting_on:{...crashed.waiting_on, agent:undefined}}, null, own).text, 'r12fake could not start: it stopped right away');
   assert.equal(helpers.agentLabel({}, {agent:'codex'}), 'Codex');
 });
-test('ORCH-255/475: a start (Continue, or Start helper with no earlier session) is on the ticket page in every state but Review while no helper runs', () => {
+test('ORCH-255/475/3735: a start (Continue, or Start helper with no earlier session) is on the ticket page in every open state but Review while no helper runs', () => {
   const label = (patch, st) => { const cc = st ? ctx({state:st}) : ctx(); const strip = nodes(cc.detail({...base, ...patch})).find(n => /(^| )strip( |$)/.test(n.attrs.className || '')); return nodes(strip).filter(n => n.tag === 'button').map(text); };
   // ORCH-483 (owner): with no earlier session there is nothing to continue, so the one Start button says Start helper
   assert.ok(label({status:'waiting', questions:[{id:'q', text:'?'}]}).includes('Start helper'), 'Needs you');
   // ORCH-2140 W4 (owner accepted draft A): in Review the way on is Send back under the Result card, not a start
   assert.ok(!label({status:'review', sessions:[{id:'s'}]}).includes('Continue'), 'Review');
-  assert.ok(label({status:'done', sessions:[{id:'s'}]}).includes('Continue'), 'Done');
+  for (const status of ['done', 'dropped']) {
+    const closed = label({status, sessions:[{id:'s'}]});
+    assert.ok(closed.includes('Reopen') && !closed.includes('Continue') && !closed.includes('Start helper'), status + ': Reopen, no start (ORCH-3735)');
+  }
   assert.ok(label({status:'waiting', sessions:[{id:'s'}], waiting_on:{kind:'time', until:'2030-01-07T08:00:00Z'}}).includes('Continue'), 'Waiting on a time (ORCH-435)');
   assert.ok(label({status:'waiting', sessions:[{id:'s'}], waiting_on:null}).includes('Continue'), 'Waiting on nothing (ORCH-435)');
   assert.ok(label({status:'active', sessions:[{id:'s'}]}).includes('Continue'), 'active, helper not running');
@@ -346,7 +350,9 @@ test('one start button (ORCH-1466), owner draft A (ORCH-2155): Open in Live firs
   const cells = bar.children.map(n => n.attrs['data-key']);
   assert.deepEqual(cells, ['ticket-open-layer', 'ticket-start', 'ticket-open-chat', 'ticket-menu-t_one']);
   assert.equal(text(bar.children[0]), 'targetOpen in Live');
-  assert.match(bar.children[0].attrs.className, /\bprimary\b/, 'Open in Live is the one filled button');
+  // ORCH-3735 (UX audit 10 Dec): the start is the next step, so it is the one filled button and Open in Live is outlined
+  assert.match(bar.children[0].attrs.className, /\boutline\b/, 'Open in Live is outlined next to a start');
+  assert.match(nodes(bar).find(n => n.attrs?.['data-start'] === 'main').attrs.className, /\bprimary\b/, 'the start is the one filled button');
   const off = nodes(ctx({state:{runs:{}}}).detail({...base, status:'active'}));
   assert.ok(!off.find(n => n.attrs?.['data-key'] === 'ticket-open-layer'), 'no Live button while the live layer is off');
   assert.ok(!off.some(n => n.attrs?.['aria-label'] === 'More ticket actions'), 'no "⋯" anywhere');
@@ -516,4 +522,49 @@ test('ORCH-2388: no helper tool: never a Start that cannot work; Set up a helper
   const tool = page({status:'waiting', questions:[{id:'q', text:'Which day?'}]}, [{name:'claude', label:'Claude', chosen:true}]);
   assert.ok(keyed(tool, 'ticket-start') && !keyed(tool, 'ticket-setup-helper'));
   assert.equal(StartChoiceState.why('main', {tools:StartChoiceState.tools([])}), 'No helper tool is set up yet.');  // R4.1a: no "on this computer"
+});
+
+// ORCH-3735 (UX audit 10 Dec, finding 4): the state line follows the tasks; a closed ticket offers Reopen only; the one
+// filled button is the next step.
+test('ORCH-3735: a ticket with a task done or in progress never says Not started', () => {
+  const done = {id:'c1', text:'Ask the team who comes', done:true}, doing = {id:'c2', text:'Book the table', state:'doing'}, todo = {id:'c3', text:'Send the address'};
+  for (const status of ['open', 'ready']) {
+    for (const checklist of [[done, doing, todo], [doing, todo]]) {
+      const all = nodes(ctx({state:{runs:{}}}).detail({...base, status, sessions:[], checklist}));
+      const line = text(keyed(all, 'ticket-sentence')), pill = text(all.find(n => /^status-/.test(n.attrs?.['data-key'] || '')));
+      assert.doesNotMatch(line + ' ' + pill, /Not started/, status + ': ' + line + ' / ' + pill);
+      assert.equal(line, 'No helper is working on it right now. Press Start helper to go on.');
+    }
+  }
+  // no helper tool set up: the line says so, not a start to press (ORCH-2388)
+  const none = ctx({state:{runs:{}, settings:{agents:[]}}}); none.window.StartChoiceState = {tools:() => ({tools:[]})};
+  assert.equal(text(keyed(nodes(none.detail({...base, status:'ready', sessions:[], checklist:[done, todo]})), 'ticket-sentence')), 'No helper is set up yet.');
+  // no task begun: a just-saved ticket still says Not started (ORCH-2149)
+  const fresh = nodes(ctx({state:{runs:{}}}).detail({...base, status:'ready', sessions:[], checklist:[todo]}));
+  assert.equal(text(keyed(fresh, 'ticket-sentence')), 'Not started. Your helper begins when you press Start helper.');
+});
+
+test("ORCH-3735: Won't do and Done tickets show Reopen, never Start helper or the paid-time line", () => {
+  for (const status of ['dropped', 'done']) {
+    for (const sessions of [[], [{id:'s'}]]) {
+      const all = nodes(ctx({state:{runs:{}}}).detail({...base, status, sessions, model:{name:'opus', by:'orch'}}));
+      assert.ok(keyed(all, 'ticket-reopen'), status + ': Reopen');
+      assert.ok(!keyed(all, 'ticket-start'), status + ': no start');
+      assert.ok(!keyed(all, 'ticket-start-cost'), status + ': no cost line');
+      assert.doesNotMatch(text(all[0]), /Start helper|paid helper time/, status);
+    }
+  }
+});
+
+test('ORCH-3735: the one filled button is the next step: the start while it can start, none while it cannot', () => {
+  const live = {liveFocusButton:() => h('button', {}, 'Open'), liveLayerName:() => 'Live'};
+  const filled = all => all.filter(n => (n.tag === 'button' || n.tag === 'a') && /(^| )primary( |$)/.test(n.attrs?.className || '')).map(n => n.attrs['data-start'] === 'main' ? 'start' : n.attrs['data-key']);
+  const c = ctx({state:{runs:{}}, ...live}); c.window.LiveLayer = {open(){}};
+  assert.deepEqual(filled(nodes(c.detail({...base, status:'ready', sessions:[]}))), ['start']);
+  // a question open: the answer is the next step (its card), not a start
+  assert.ok(!filled(nodes(c.detail({...base, status:'waiting', questions:[{id:'q', text:'Which day?'}]}))).includes('start'));
+  // the helper cannot start (signed out): no filled start that cannot be pressed
+  const out = ctx({state:{runs:{}, logins:{claude:{signed_in:false}}}, ...live}); out.window.LiveLayer = {open(){}};
+  out.window.DashHelpers = {...helpers, helperStartReason:() => 'Claude is not signed in yet.'};
+  assert.ok(!filled(nodes(out.detail({...base, status:'ready', sessions:[]}))).includes('start'));
 });
