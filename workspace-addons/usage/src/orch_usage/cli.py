@@ -437,6 +437,7 @@ def gather(root: Path) -> dict:
     if found is None and not warnings:
         warnings.append(NO_SWITCHER)
     at = _now()
+    apikey.from_admin(root)  # ORCH-4315: a key the relay admin gives this workspace becomes a credit
     with store.change(root) as (accounts, rows):
         store.expire(accounts, rows, at, say=_ender(root))
         if found:

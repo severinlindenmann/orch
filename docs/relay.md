@@ -136,6 +136,9 @@ home (`listed.json`), never the copy in the workspace folder (ORCH-2349): when `
 message is held and orch asks the relay again: once for a sender, not once for each of its messages; while its
 messages still wait, orch asks again at most every five minutes (ORCH-2376).
 The admin hands out shared skills, MCP servers and credentials per workspace, and can read all messages.
+A credential named `anthropic-api-key` or `anthropic-api-key-<name>` (OpenAI: `openai-api-key...`), its value the
+plain API key, becomes that workspace's API credit in Usage after the refresh: its helpers start on it with nothing
+typed (ORCH-4315). One value per name, so a different key per workspace needs a different name.
 Each workspace has a description and tags; refresh gives every workspace a directory (`workspaces.json`) of who it can work with.
 
 ## Tech stack
