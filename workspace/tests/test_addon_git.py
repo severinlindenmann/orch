@@ -277,6 +277,8 @@ def test_add_update_back_remove(ws, repo, run):
     code, out, _ = run("addon", "list", "--json")
     row = next(r for r in json.loads(out) if r["name"] == "printer")
     assert row["source"] == "git" and row["commit"] == card["short"] and row["active"]
+    # the dashboard counts only source "built-in" as shipped: this add-on's page runs sandboxed in an opaque
+    # origin with no frame pass, so it can never use the person's session (c4)
 
     # the author adds a permission and a new version
     repo.edit(MANIFEST, 'programs = ["lpstat"]', 'programs = ["lpstat"]\nnetwork = ["printer.local"]')
