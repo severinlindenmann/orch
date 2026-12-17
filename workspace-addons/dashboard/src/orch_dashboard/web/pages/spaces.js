@@ -164,7 +164,7 @@ function spacePage(r) {
   if (!d && spUi.failed.has(sid)) return h('section', {className:'card error-state', 'data-key':'space-failed'}, h('strong', {}, 'This space could not be read.'),
     h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'retry', 'data-space':sid}, 'Try again'));
   if (!d) return h('div', {'data-key':'space-loading', 'aria-busy':'true'}, typeof skeletonFor === 'function' ? skeletonFor('section') : null);
-  const ids = new Set(spArr(d.tickets).map(t => t.id)), tab = r.tab === 'files' ? 'files' : 'work';
+  const ids = new Set(spArr(d.tickets).map(t => t.id)), tab = ['files', 'chat'].includes(r.tab) ? r.tab : 'work';
   const rows = spRows(d), openN = rows.filter(x => !x.done).length, doneN = rows.length - openN, files = spArr(d.files);
   const helpers = spHelpers(ids), needs = spNeeds(ids);
   const finished = !!d.finished_at;
@@ -187,8 +187,9 @@ function spacePage(r) {
   const crew = helpers.length ? h('section', {className:'helper-cards', 'aria-label':'Who works here', 'data-key':'space-crew'}, helpers.map(spHelperCard)) : null;
   const tabs = h('div', {className:'tabs space-tabs', role:'tablist', 'aria-label':'This space', 'data-key':'space-tabs'},
     h('a', {role:'tab', href:'#space/' + sid, 'aria-selected':String(tab === 'work'), 'data-key':'space-tab-work'}, 'Work', h('sup', {}, String(openN))),
+    typeof spaceChatTab === 'function' ? h('a', {role:'tab', href:'#space/' + sid + '/chat', 'aria-selected':String(tab === 'chat'), 'data-key':'space-tab-chat'}, 'Chat') : null,
     h('a', {role:'tab', href:'#space/' + sid + '/files', 'aria-selected':String(tab === 'files'), 'data-key':'space-tab-files'}, 'Files', h('sup', {}, String(files.length))));
-  const body = tab === 'files' ? spFilesTab(d) : spWorkTab(d, rows, needs, finished);
+  const body = tab === 'files' ? spFilesTab(d) : tab === 'chat' && typeof spaceChatTab === 'function' ? spaceChatTab(d, finished) : spWorkTab(d, rows, needs, finished);
   return h('div', {className:'space-page stack', 'data-space-page':sid, 'data-key':'space-page-' + sid}, head, crew, tabs, body);
 }
 // a card per helper at work on one of the space's tickets: who, what it does, its steps, then Watch and what it needs
