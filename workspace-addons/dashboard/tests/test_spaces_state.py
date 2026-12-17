@@ -14,9 +14,10 @@ def test_spaces_with_name_and_icon_finished_ones_marked(tmp_path):
     trip = spaces.create(tmp_path, "World Trip 2026", "human:Severin", icon="🌏")
     fern = spaces.create(tmp_path, "Fernscout Mini", "human:Severin")
     spaces.finish(tmp_path, fern["id"], "human:Severin")
-    assert data.load_spaces(tmp_path) == [
-        {"id": trip["id"], "name": "World Trip 2026", "icon": "🌏"},
+    got = sorted(data.load_spaces(tmp_path), key=lambda s: s["name"])  # both made in the same second
+    assert got == [
         {"id": fern["id"], "name": "Fernscout Mini", "icon": "", "finished": True},
+        {"id": trip["id"], "name": "World Trip 2026", "icon": "🌏"},
     ]
 
 
