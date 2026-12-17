@@ -2037,7 +2037,7 @@ def _check_proof(root: Path, ticket: dict, by: str) -> None:
     The points land on the ticket for its Review card either way."""
     from orch import proofcheck, reviewer
 
-    if proofcheck.by_program(ticket, by):
+    if proofcheck.by_program(root, ticket, by):
         ticket.pop("proof_check", None)  # never an older check's points on the card
         return
     res = proofcheck.check(root, ticket)
