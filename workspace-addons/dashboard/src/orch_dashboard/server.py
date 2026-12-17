@@ -1978,9 +1978,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if not ok or (place == "ticket" and not re.fullmatch(r"t_[a-z0-9]{1,32}", tid)):
                 return self._send(404, b"not found", "text/plain")
             argv = [tid if x == "{ticket}" else x for x in items[int(i)]["args"]]
-            key = f"{name}#{place}{i}" + (f"@{tid}" if place == "ticket" else "")
+            key = f"{name}#{place}{int(i)}" + (f"@{tid}" if place == "ticket" else "")
             return self._send(
-                200, json.dumps(self.puller.pull_place(key, name, argv)).encode(), "application/json"
+                200,
+                json.dumps(self.puller.pull_place(key, name, argv)).encode(),
+                "application/json",
+                {"Cache-Control": "no-store"},
             )
         if path.startswith("/api/addon/"):  # only names that are active here and have a tab
             name = path[len("/api/addon/") :]

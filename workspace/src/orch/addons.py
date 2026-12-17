@@ -1577,7 +1577,6 @@ def _check_permissions(m: dict) -> None:
 # drawn by the dashboard from blocks only (stat, list, chart, chips), never the add-on's own HTML. `args` is
 # the command after `orch <name>` that prints an orch.addon-view/1 answer; a ticket panel's args hold the
 # slot "{ticket}" (the ticket id).
-PLACE_BLOCKS = ("stat", "list", "chart", "chips")
 TICKET_SLOT = "{ticket}"
 WHEN_RE = re.compile(r"[a-z0-9][a-z0-9 _-]{0,39}")
 

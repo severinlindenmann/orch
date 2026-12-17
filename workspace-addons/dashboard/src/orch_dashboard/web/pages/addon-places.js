@@ -30,8 +30,12 @@ function placeLoad(key, url, every) {
     entry.busy = false;
     entry.at = Date.now();
     if (res && typeof res === 'object') entry.res = res;
-    else if (!entry.res) entry.res = {state:'error', view:null, message:'It did not answer.'};
-    if (typeof render === 'function') render();
+    else entry.res = entry.res?.view ? {...entry.res, state:'stale', message:'It did not answer.'} : {state:'error', view:null, message:'It did not answer.'};
+    if (typeof render === 'function') {
+      render();
+      // asked again after `every` seconds while its page is open (a repaint there asks; another page does not)
+      if (typeof setTimeout === 'function') setTimeout(() => { if (placeViews.get(key) === entry) render(); }, every * 1000 + 50);
+    }
   });
   return entry.res;
 }
@@ -41,7 +45,9 @@ function placeBody(res, key, addon, cls = 'place-body') {
   if (!res) return box(h('p', {className:'meta', 'data-key':key + '-loading'}, 'Loading…'));
   if (!res.view) return box(h('p', {className:'meta', 'data-key':key + '-error'}, clean(res.message || 'It could not be read right now.')));
   const blocks = array(res.view.blocks);
-  return box(
+  // an older answer kept because the last read failed: said plainly, with the time it is from
+  const stale = res.state === 'stale' ? h('p', {className:'meta', 'data-key':key + '-stale'}, clean(res.message || 'It could not be read right now.') + (res.as_of && typeof UI !== 'undefined' && UI.stamp ? ' Shown: ' + UI.stamp(res.as_of) + '.' : '')) : null;
+  return box(stale,
     res.view.notice ? h('p', {className:'meta', 'data-key':key + '-notice'}, clean(res.view.notice)) : null,
     blocks.length ? OrchBlocks.render(blocks, {self:addon}) : h('p', {className:'meta', 'data-key':key + '-empty'}, 'Nothing to show yet.'));
 }

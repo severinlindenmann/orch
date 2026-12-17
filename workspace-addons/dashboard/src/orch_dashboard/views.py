@@ -933,9 +933,22 @@ def _paged(name: str, page: int) -> str:
 
 
 def place_view(v: dict) -> dict:
-    """A checked view as a Home card or a ticket panel shows it: the place blocks and the notice, nothing else."""
+    """A checked view as a Home card or a ticket panel shows it: the place blocks and the notice, nothing else.
+    A list row's switch and buttons are left out: a place only shows; its add-on's page is where things change."""
     out = {k: v[k] for k in ("schema", "generated_at", "notice", "notice_tone") if k in v}
-    return {**out, "blocks": [b for b in v["blocks"] if b.get("type") in PLACE_BLOCKS]}
+    blocks = []
+    for b in v["blocks"]:
+        if b.get("type") not in PLACE_BLOCKS:
+            continue
+        if b["type"] == "list":
+            b = {
+                **b,
+                "items": [
+                    {k: x for k, x in it.items() if k not in ("toggle", "actions")} for it in b["items"]
+                ],
+            }
+        blocks.append(b)
+    return {**out, "blocks": blocks}
 
 
 class ViewPuller:
@@ -1106,6 +1119,10 @@ class ViewPuller:
             cmd = self.cmds.get(name)
         if cmd:
             view, why = self._run(cmd[0], 1, cmd[1])
+        elif (
+            "#" in name
+        ):  # a place dropped from the kept ones while it was read: never `orch <name#...> view`
+            view, why = None, "It could not be read right now."
         else:
             addon, _, page = name.partition("?page=")
             view, why = self._run(addon, int(page or 1))

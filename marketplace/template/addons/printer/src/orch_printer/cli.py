@@ -83,7 +83,7 @@ def panel(ticket: str) -> dict:
     return _view([
         {"type": "chips", "title": "Printers", "items": [
             {"label": f'{p["name"]}: {p["state"]}'[:40], "tone": "good" if p["state"] == "ready" else "warn"}
-            for p in s["printers"]] or [{"label": (s.get("note") or "No printers")[:40], "tone": "neutral"}]},
+            for p in s["printers"]] or [{"label": "No printer set up", "tone": "neutral"}]},
     ])
 
 

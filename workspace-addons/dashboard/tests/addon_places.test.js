@@ -21,7 +21,7 @@ function page({list, snapshot = false, store = {}, answers = {}} = {}) {
     fetch: url => { asked.push(url); return Promise.resolve({ok: true, json: () => Promise.resolve(answers[url] || {state: 'ok', view: {blocks: [{type: 'stat'}]}})}); },
     window: {}, module: {},
   });
-  vm.runInContext(src + '\nthis.cards = homeAddonCards; this.panels = ticketAddonPanels; this.fits = ticketPanelFits;', c);
+  vm.runInContext(src + '\nthis.cards = homeAddonCards; this.panels = ticketAddonPanels; this.fits = ticketPanelFits; this.placeViews = placeViews;', c);
   return {c, asked, renders, store};
 }
 const text = n => n == null ? '' : typeof n === 'string' ? n : (n.kids || []).map(text).join('');
@@ -99,4 +99,18 @@ test('a place that does not answer says so in plain words, never the add-on text
   await new Promise(r => setTimeout(r, 0));
   const out = all(p.c.cards());
   assert.equal(text(find(out, n => n.props['data-key'] === 'home-addon-printer-0-error')[0]), 'It took too long to answer.');
+});
+
+test('a failed read keeps the last answer and says it is old', async () => {
+  const p = page({list: [PRINTER]});
+  p.c.cards();
+  await new Promise(r => setTimeout(r, 0));
+  const entry = [...p.c.placeViews.values()][0];
+  entry.at = 0;   // its refresh time has come
+  p.c.fetch = () => Promise.resolve({ok: false});
+  p.c.cards();
+  await new Promise(r => setTimeout(r, 0));
+  const out = all(p.c.cards());
+  assert.equal(text(find(out, n => n.props['data-key'] === 'home-addon-printer-0-stale')[0]), 'It did not answer.');
+  assert.equal(find(out, n => n.tag === 'blocks').length, 3, 'the old numbers stay');
 });

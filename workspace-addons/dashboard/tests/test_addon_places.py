@@ -87,3 +87,47 @@ def test_place_endpoint_runs_the_args_and_keeps_only_place_blocks(ws, fake_orch)
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_a_place_drops_row_switches_and_buttons():
+    from orch_dashboard.views import place_view
+
+    v = {
+        "schema": "orch.addon-view/1",
+        "generated_at": "2026-12-17T08:00:00Z",
+        "header": {"status": {"label": "x", "tone": "good"}},
+        "blocks": [
+            {"type": "table", "columns": [], "rows": []},
+            {
+                "type": "list",
+                "title": "Jobs",
+                "items": [{"title": "a", "toggle": {"on": True}, "actions": [{}]}],
+            },
+        ],
+    }
+    out = place_view(v)
+    assert "header" not in out
+    assert out["blocks"] == [{"type": "list", "title": "Jobs", "items": [{"title": "a"}]}]
+
+
+def test_a_dropped_place_never_runs_a_made_up_command(ws, fake_orch):
+    from orch_dashboard.views import ViewPuller
+
+    p = ViewPuller(ws, str(fake_orch))
+    out = p._pull("scheduler#home0")  # no longer kept: answered without starting anything
+    assert out["state"] == "error"
+    assert not (fake_orch.parent / "asked.txt").exists()
+
+
+def test_the_same_card_is_one_read_whatever_way_its_number_is_written(ws, fake_orch):
+    _with_places(fake_orch)
+    srv = make_server(ws, 0, orch_bin=str(fake_orch))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert _get(base + "/api/addon-place?addon=scheduler&place=home&i=00")[0] == 200
+        assert _get(base + "/api/addon-place?addon=scheduler&place=home&i=0")[0] == 200
+        assert list(srv.puller.cmds) == ["scheduler#home0"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
