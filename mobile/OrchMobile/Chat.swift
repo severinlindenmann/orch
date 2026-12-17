@@ -135,11 +135,13 @@ enum ChatBuilder {
     static func workspaceItems(_ ws: String, _ d: ChatData) -> [ChatItem] {
         var out: [ChatItem] = []
         let keyOf = Dictionary(d.tickets.filter { $0.workspace == ws }.compactMap { t in t.ticket.map { ($0, t) } }, uniquingKeysWith: { a, _ in a })
+        // Send to orch (ORCH-4004): a share and the workspace's ack for it are no topic
+        let drops = Set(d.messages.filter { $0.workspaceId == ws && $0.fromPhone && $0.message.body.isDrop }.map(\.id))
         for m in d.messages where m.workspaceId == ws {
             guard !(m.message.body.isSilentResult) else { continue }
             let msg = m.message
             if let u = msg.body.update {
-                guard u.kind == "ack" else { continue }          // the rest lives on the ticket card and in the ticket chat
+                guard u.kind == "ack", !drops.contains(msg.replyTo ?? "") else { continue }   // the rest lives on the ticket card and in the ticket chat
                 let key = msg.key ?? msg.ticket.flatMap { keyOf[$0]?.key }
                 let title = u.title ?? msg.body.text
                 out.append(ChatItem(id: "sys-" + m.id, at: msg.createdAt,

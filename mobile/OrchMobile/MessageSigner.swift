@@ -98,7 +98,7 @@ enum MessageSigner {
     }
 
     /// Body keys the relay copies from a send request into the message it stores (relay `phone.rs` send).
-    static let sendBodyKeys = ["client_id", "general", "text", "attachments", "voice", "location", "feedback", "team", "move", "load", "join"]
+    static let sendBodyKeys = ["client_id", "general", "text", "attachments", "voice", "location", "feedback", "team", "move", "load", "join", "drop"]
 
     /// Sign a send request: the signed body is built from the request exactly as the relay builds its body, so the
     /// workspace gets the person's own words. `fileFacts` gives size and SHA-256 of each named blob (from the
@@ -178,5 +178,18 @@ enum MessageSigner {
     static func facts(of url: URL) -> (size: Int64, sha256: String)? {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
         return (Int64(data.count), SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+    }
+}
+
+/// The phone's own key, as other files name it.
+typealias PhoneKeyValue = Curve25519.Signing.PrivateKey
+
+extension MessageSigner {
+    /// Send to orch (ORCH-4004): the envelope of a drop message; each file's size and SHA-256 come from the drop's own
+    /// copy on the phone (blob id -> facts). nil without a key: the message then goes unsigned, as every send without one.
+    static func dropEnvelope(_ r: SendRequest, phoneId: String, key: PhoneKeyValue?,
+                             facts: [String: (size: Int64, sha256: String)]) -> SignedEnvelope? {
+        guard let key else { return nil }
+        return sign(r, phoneId: phoneId, key: key) { facts[$0] }
     }
 }
