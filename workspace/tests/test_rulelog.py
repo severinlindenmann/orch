@@ -54,7 +54,8 @@ def test_filters_did_rows_and_paging(proj, run):
     assert len(rulelog.read(proj, did=True)) == 3
     assert (proj / ".orch" / "run" / rulelog.ACTIONS).exists()  # what rules did never goes in the changes file
     first = rulelog.read(proj)[0]
-    assert rulelog.read(proj, before=first["at"]) == []
+    assert rulelog.read(proj, before=first["at"])  # the same second again; the page drops what it has
+    assert rulelog.read(proj, before="2000-01-01T00:00:00Z") == []
     assert changes(run, "--who", "helpers")["changes"][0]["what"] == "Reviewer: on"
 
 
@@ -125,3 +126,14 @@ def test_addon_past_is_imported_once(proj, monkeypatch):
     rulelog.read(proj)
     assert calls == [["rules", "past"]]
     assert [(r["area"], r.get("imported")) for r in rows] == [("skills", True)]
+
+
+def test_import_skips_rows_already_written_here(proj, monkeypatch):
+    rulelog.record(proj, "skills", "Skill “a” turned off", "human:Severin")
+    since = rulelog.started(proj)
+    area = {"id": "skills", "label": "Skills", "addon": "x", "run": "x", "past": ["rules", "past"]}
+    monkeypatch.setattr(rulelog, "addon_areas", lambda root: {"skills": area})
+    old = {"at": "2026-12-01T09:30:00Z", "what": "Skill “b” turned off", "by": "human:Severin"}
+    new = {"at": since, "what": "Skill “a” turned off", "by": "human:Severin"}
+    monkeypatch.setattr(rulelog, "_run_addon", lambda root, a, args: json.dumps([old, new]))
+    assert [r["what"] for r in rulelog.read(proj)] == ["Skill “a” turned off", "Skill “b” turned off"]

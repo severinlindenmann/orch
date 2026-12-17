@@ -323,7 +323,7 @@ def cmd_rule(args, root: Path) -> int:
                 f"Rule {r['id']} waits for the person (they turned it off, or it acted too often). {WHO_PERSON}"
             )
         store.remove_rule(root, r["id"])
-        store.audit(root, {"rule": r["id"], "do": "removed", "by": who, "title": r["title"]})
+        store.audit(root, {"rule": r["id"], "do": "removed", "by": who, "title": r.get("title")})
         return emit(args, {"removed": r["id"]}, f"Removed rule {r['id']}. Next: orch monitor rules")
     if sub == "off":
         if not is_person(who) and (r.get("builtin") or not helpers_own(r)):

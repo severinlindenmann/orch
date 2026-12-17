@@ -8,6 +8,7 @@ are the hidden `orch monitor rules now|past`. Texts are plain; program names onl
 
 from __future__ import annotations
 
+import calendar
 import time
 from pathlib import Path
 
@@ -71,6 +72,14 @@ def _once_an_hour(root: Path, rule: str, do: str) -> bool:
     from orch import statefile
 
     p = _marker(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with statefile.locked(p.with_name(p.name + ".lock"), wait=2.0, stale_after=30):
+        return _once_locked(p, rule, do)
+
+
+def _once_locked(p: Path, rule: str, do: str) -> bool:
+    from orch import statefile
+
     seen = statefile.read_json(p, default={}) if p.exists() else {}
     if not isinstance(seen, dict):
         seen = {}
@@ -123,7 +132,7 @@ def past(root: Path) -> list[dict]:
 
 def _epoch(at: str) -> float | None:
     try:
-        return time.mktime(time.strptime(at, "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
+        return float(calendar.timegm(time.strptime(at, "%Y-%m-%dT%H:%M:%SZ")))
     except ValueError:
         return None
 

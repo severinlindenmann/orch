@@ -379,8 +379,7 @@ def _changes(args, root: Path) -> None:
     from orch import rulelog
 
     rows = rulelog.read(root, area=args.area, who=args.who, did=args.did, before=args.before, limit=args.limit)
-    every = rows if not (args.area or args.who or args.before) else rulelog.read(root, limit=1000)
-    areas = rulelog.areas(root, every, now=bool(args.json))
+    areas = rulelog.areas(root, rulelog.read(root, limit=1000), now=bool(args.json))
     data = {"started": rulelog.started(root), "week_start": rulelog.week_start(), "changes": rows, "areas": areas}
     if rows:
         lines = [

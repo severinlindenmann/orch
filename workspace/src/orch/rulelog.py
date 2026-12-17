@@ -319,7 +319,7 @@ def read(
             continue
         if who == "helpers" and wk != "helper":
             continue
-        if before and str(r.get("at")) >= before:
+        if before and str(r.get("at")) > before:  # the same second again: the page drops what it already has
             continue
         out.append({**r, "who_kind": wk, "who_name": who_name(r.get("by", ""))})
     out.reverse()  # written order: the later of two lines in the same second comes first
@@ -463,6 +463,16 @@ def import_past(root: Path) -> int:
     areas_ = {k: a for k, a in addon_areas(root).items() if isinstance(a.get("past"), list)}
     if not areas_:
         return 0
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with statefile.locked(mark.with_name(mark.name + ".lock"), wait=3.0, stale_after=60):
+            return _import_locked(root, mark, areas_)
+    except Exception:  # noqa: BLE001 - another read imports now; this one shows what is there
+        return 0
+
+
+def _import_locked(root: Path, mark: Path, areas_: dict) -> int:
+    since = started(root)  # rows the add-on wrote here itself from then on are already in the log
     done = statefile.read_json(mark, default={}) if mark.exists() else {}
     if not isinstance(done, dict):
         done = {}
@@ -481,6 +491,8 @@ def import_past(root: Path) -> int:
         rows = []
         for g in got if isinstance(got, list) else []:
             if not isinstance(g, dict) or not g.get("at") or not g.get("what"):
+                continue
+            if since and str(g["at"]) >= since:
                 continue
             r = row(
                 aid,
