@@ -938,6 +938,8 @@ def dispatch(args, root: Path) -> bool:
         )
         for note in r["notes"]:
             print(note, file=sys.stderr)
+        if r.get("sandbox") and not args.json:  # in --json it is the "sandbox" field
+            print(r["sandbox"], file=sys.stderr)
         how = "Continued the earlier conversation" if r["resumed"] else "Started fresh from the ticket"
         where = "in a live session" if r["mode"] == "live" else f"Log: {r['log']}"
         _out(

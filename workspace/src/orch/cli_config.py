@@ -27,6 +27,7 @@ from orch import (
     procs,
     releasekeeper,
     report_tickets,
+    sandbox,
     settingrules,
     tickets,
     unblock,
@@ -78,6 +79,7 @@ KEYS = (
     *ghlimit.SETTING_KEYS,
     "github.accounts",
     "github.dev_expert",
+    *sandbox.KEYS,
     "github.dev_expert_repo",
     "github.unblock",
     "github.unblock_merge",
@@ -108,12 +110,14 @@ def add_parsers(sub, common) -> None:
     )
     g = c.add_parser("get", parents=[common], help="show a setting, or all of them")
     g.add_argument("key", nargs="?", choices=(*KEYS, *GET_ALIASES))
+    g.add_argument("--ticket", help="sandbox.*: what is in force for this ticket")
     s = c.add_parser("set", parents=[common], help="change a setting")
     s.add_argument("key", choices=KEYS)
     s.add_argument("value")
     s.add_argument(
         "--if-current", dest="if_current", metavar="OLD", help="insights.*: refuse unless it is OLD"
     )
+    s.add_argument("--ticket", help="sandbox.mode/network: narrow it for this ticket only")
     c.add_parser("propose", parents=[common], help="a proposal for the workspace name, description and tags")
     aw = c.add_parser("ask-when", parents=[common], help="the list helpers read before they ask you")
     aw.add_argument("action", nargs="?", choices=("show", "set", "reset"), default="show")
@@ -339,7 +343,31 @@ def _shown(v) -> str:
     return ",".join(v) if isinstance(v, list) else str(v)
 
 
+def _sandbox(args, root: Path) -> None:
+    """ORCH-4378: sandbox.* for the workspace, or narrowed for one ticket (--ticket)."""
+    tid = tickets.resolve(root, args.ticket) if getattr(args, "ticket", None) else None
+    name = args.key.split(".", 1)[1]
+    if args.sub == "get":
+        v = sandbox.effective(root, tid)[name]
+        _out(args, {args.key: v, **({"ticket": tid} if tid else {})}, _shown(v) or "(none)")
+        return
+    v = sandbox.set_value(root, args.key, args.value, _actor(args), tid)[name]
+    line = sandbox.start_line(root, tid)
+    where = f"for {args.ticket}" if tid else "for this workspace"
+    _out(
+        args,
+        {args.key: v, **({"ticket": tid} if tid else {}), "start_line": line},
+        f"Saved {where}: {args.key} = {_shown(v) or 'none'}. It applies to the next helper start.\n"
+        f"Next start says: {line}",
+    )
+
+
 def _config(args, root: Path) -> None:
+    if getattr(args, "ticket", None) and getattr(args, "key", None) not in sandbox.KEYS:
+        raise Refused("--ticket works only with the sandbox settings.")
+    if args.sub in ("get", "set") and getattr(args, "key", None) in sandbox.KEYS:
+        _sandbox(args, root)
+        return
     if args.sub == "set" and args.key in settingrules.RULES:  # ORCH-4150: one rule for terminal and page
         settingrules.guard(root, args.key, args.value, _actor(args))
     if args.sub == "ask-when":
@@ -419,6 +447,7 @@ def _config(args, root: Path) -> None:
                 if key != "notify.quiet"
             },
             "notify.quiet": lambda: settingrules._current(root, "notify.quiet"),
+            **{key: (lambda k=key: sandbox.workspace(root)[k.split(".", 1)[1]]) for key in sandbox.KEYS},
         }
         if args.key:
             key = args.key

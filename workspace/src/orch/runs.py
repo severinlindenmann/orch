@@ -2002,7 +2002,7 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
         )
     if items:
         out.append("New since the work was asked for:\n" + _items_text(items))
-    out[2:2] = _ios_builds_plan(root) + copies_plan(root, tid)  # right behind "read the skill"
+    out[2:2] = _ios_builds_plan(root) + copies_plan(root, tid) + _sandbox_plan(root, tid)  # behind the skill
     return "\n\n".join(out)[:12000]
 
 
@@ -2029,6 +2029,16 @@ def _ios_builds_plan(root: Path) -> list[str]:
     from orch import iosbuilds
 
     return iosbuilds.prompt_lines(root)
+
+
+def _sandbox_plan(root: Path, tid: str) -> list[str]:
+    """ORCH-4378: when the sandbox is on, the helper is told what it limits and that it is not limited yet."""
+    from orch import sandbox
+
+    try:
+        return sandbox.prompt_lines(root, tid)
+    except Exception:  # noqa: BLE001  the start text never fails on it
+        return []
 
 
 PREPARE_MODEL = (
@@ -2170,7 +2180,7 @@ def resume_prompt(ticket: dict, items: list[dict], since: str | None, agent: str
         parts.append(f"Continue orch ticket {tid}: {_clip(ticket.get('title', ''), 200)}.")
     parts[:0] = _plan_first_plan(ticket) + prepared
     parts.extend(_done_when_plan(ticket) + _launcher_plan() + holders.family_plan(root, ticket))
-    parts.extend(_ios_builds_plan(root) + copies_plan(root, tid))
+    parts.extend(_ios_builds_plan(root) + copies_plan(root, tid) + _sandbox_plan(root, tid))
     return "\n\n".join(parts)[:12000]
 
 
@@ -2551,6 +2561,9 @@ def start(
     ok, why = people.start_allowed(root, tid, by)  # ORCH-1161: the Start work tick, at the moment of starting
     if not ok:
         raise Refused(f"No helper started: {why}. Someone who may start work can start it.")
+    from orch import sandbox
+
+    sandbox.check_start(root, tid)  # ORCH-4378: `required` and this computer cannot limit helpers yet
     # R8.6: paused, or over the daily cap, for an automatic start; counted below once it really began (#1293)
     brake.check_start(root, tid, by, count=False)
     gone = refuse_if_held(root, tid, take_over)  # ORCH-2510: no second helper next to a live outside session
@@ -2665,6 +2678,8 @@ def start(
             retry_of=_retry_of,
         )
         r["notes"] = notes + r.get("notes", []) + ([notice] if notice else [])
+        if not r.get("pending"):
+            r["sandbox"] = _say_sandbox(root, tid, r.get("run"))
         if gone:
             r["holder_ended"] = gone  # ORCH-3412: the page says it next to "The helper starts"
         if not r.get("pending"):
@@ -2788,8 +2803,25 @@ def start(
         "run": rec["run"],
         "log": log_rel,
         "notes": notes,
+        "sandbox": _say_sandbox(root, tid, rec["run"]),
         **({"holder_ended": gone} if gone else {}),
     }
+
+
+def _say_sandbox(root: Path, tid: str, run: str | None) -> str | None:
+    """ORCH-4378: every run start says what the sandbox limits: on the run record always, on the ticket when
+    the sandbox is not off (off is the default and says the same each time). Never undoes a start."""
+    from orch import sandbox
+
+    try:
+        line = sandbox.start_line(root, tid)
+        if run:
+            set_process_fields(root, tid, run, sandbox=line)
+        if sandbox.effective(root, tid)["mode"] != "off":
+            tickets.log(root, tid, line, "orch")
+        return line
+    except Exception:  # noqa: BLE001  a started helper is never undone by its start line
+        return None
 
 
 def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None, answered: bool = False) -> dict:

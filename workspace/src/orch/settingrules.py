@@ -29,12 +29,16 @@ WORDS = {
 }
 
 # key: (rule, plain name used in a refusal, kind) where kind says what "wider" means for a stricter rule:
-# "on" = turning it on, "more" = a larger number, "none-more" = a larger number or no limit at all.
+# "on" = turning it on, "more" = a larger number, "none-more" = a larger number or no limit at all,
+# "sandbox" = what sandbox.wider says (a looser mode or network, an address more).
 RULES: dict[str, tuple[str, str, str]] = {
     # Safety rules
     "workspace.protected_machines": (PERSON, "the protected machines", ""),
     "workspace.ios_builds": (PERSON, "where iPhone apps are built", ""),
     "github.accounts": (PERSON, "which GitHub login merges for you", ""),
+    "sandbox.mode": (STRICTER, "the helper sandbox", "sandbox"),
+    "sandbox.network": (STRICTER, "the helpers' network", "sandbox"),
+    "sandbox.hosts": (STRICTER, "the addresses helpers may reach", "sandbox"),
     # Limits
     "workspace.live_max": (STRICTER, "helpers at once", "none-more"),
     "workspace.auto_max": (STRICTER, "helpers orch starts by itself", "more"),
@@ -76,6 +80,9 @@ CHECKED_BEFORE = frozenset(
         "workflow.reviewer_answers",
         "workflow.reviewer_look",
         "workflow.sort",
+        "sandbox.mode",  # sandbox.set_value: a ticket's narrowing too (--ticket)
+        "sandbox.network",
+        "sandbox.hosts",
     }
 )
 
@@ -102,6 +109,11 @@ def _current(root: Path, key: str):
         "workspace.protected_machines": lambda: config.protected_machines(root),
         "workspace.ios_builds": lambda: config.ios_builds(root),
     }
+    if key.startswith("sandbox."):
+        from orch import sandbox
+
+        v = sandbox.workspace(root)[key.split(".", 1)[1]]
+        return ",".join(v) if isinstance(v, list) else v
     if key.startswith("models."):
         return config.model_rule(root, key.split(".", 1)[1])
     if key == "notify.quiet":
@@ -132,6 +144,10 @@ def wider(root: Path, key: str, value: str) -> bool:
     rule, _name, kind = RULES[key]
     if rule != STRICTER:
         return False
+    if kind == "sandbox":
+        from orch import sandbox
+
+        return sandbox.wider(root, key, value)
     v = str(value).strip().lower()
     if kind == "on":
         return v != "off" and not _current(root, key)
