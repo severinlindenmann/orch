@@ -13,10 +13,11 @@ w.CSS={escape:x=>x};w.HTMLDialogElement.prototype.showModal=function(){this.open
 w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'))};
 w.HTMLElement.prototype.getClientRects=function(){return this.isConnected&&!this.hidden?[{}]:[]};
 w.HTMLElement.prototype.checkVisibility=function(){return this.isConnected&&!this.closest('[hidden]')}; // jsdom 31 has no checkVisibility
+w.Element.prototype.checkVisibility??=function(){return this.getClientRects().length>0};
 w.sessionStorage.setItem('orch_admin','demo');
 w.eval(read('workspace-addons/dashboard/mockup/relay/portal-demo.js'));
 w.eval(read('relay/web/kit.js'));
-w.eval(source+`\nwindow.testPortal={route,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,versionLine,phoneEditor,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
+w.eval(source+`\nwindow.testPortal={route,ticketLabel,plainError,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,versionLine,phoneEditor,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
 const api=w.testPortal;
 const settle=async()=>{for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));if(!api.loading&&!api.refreshing)return}throw Error('Page did not settle')};
 const go=async key=>{w.history.replaceState(null,'','#'+key);await api.route();await settle()};
@@ -203,7 +204,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  await go('phones');
  check('ORCH-3440 phones: a table row per phone, filters with counts from the relay, the person it belongs to',()=>{
   const row=d.querySelector('tr[data-list-row=ph_demo]');assert.ok(row);assert.match(row.textContent,/Demo phone.*Anna.*Marketing.*Online/);
-  assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Online 1','Offline 0','Not set up 0','Seen long ago 0']);assert.equal(d.querySelector('#top-add').textContent,'New phone code');
+  assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Online 1','Offline 0','Not set up yet 0','Seen long ago 0']);assert.equal(d.querySelector('#top-add').textContent,'New phone code');
  });
  click(d.querySelector('tr[data-list-row=ph_demo] td'));await new Promise(r=>setTimeout(r,20));
  check('ORCH-2798 last contact, days left and the two limits',()=>{const t=dlg().textContent;assert.match(t,/Last contact .* Removed in 7 days without contact/);assert.equal(d.querySelector('[name=phone_days]').value,'7');assert.equal(d.querySelector('[name=workspace_days]').value,'30');
@@ -211,8 +212,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  check('ORCH-3440 the phone panel: belongs to with Change, can reach with search and add; P-014 textual status unchanged',()=>{
   const x=dlg();assert.match(x.textContent,/Belongs toAnna/);assert.match(x.querySelector('.access-picker legend').textContent,/Can reach · 1/);assert.ok(x.querySelector('button[aria-label="Remove Marketing"]'));
   assert.deepEqual([...d.querySelectorAll('#app h2')].map(n=>n.textContent),['When unused']);
-  assert.equal(api.networkStatus({online:true}),'Online');assert.equal(api.networkStatus({online:false}),'Not connected yet');
-  assert.equal(api.phoneState({paired:false}),'Waiting for its first scan');assert.equal(api.phoneState({paired:true,online:false}),'Set up · Not online');
+  assert.equal(api.networkStatus({online:true}),'Online');assert.equal(api.networkStatus({online:false}),'Not set up yet');
+  assert.equal(api.phoneState({paired:false}),'Not set up yet · waits for its first scan');assert.equal(api.phoneState({paired:true,online:false}),'Set up · Not online');
  });
  check('ORCH-2820 phone panel shows the app version; unknown says so; a browser shows none',()=>{
   assert.match(dlg().textContent,/Version: iOS 1\.4 \(212\)/);
@@ -267,7 +268,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
    check('ORCH-3747 '+l.label+' → '+l.href+' shows the same count',()=>{assert.ok(pressed,'a tab is pressed');assert.equal(n(pressed.textContent),l.want,pressed.textContent)});
    if(l.messages!=null)check('ORCH-3747 Messages waiting adds up over its tab',()=>assert.equal([...d.querySelectorAll('tr[data-ws-row] td:last-child')].reduce((s,c)=>s+(n(c.textContent)||0),0),l.messages))}
   await go('overview')}
- check('ORCH-3747 Online, Offline and Not connected yet hold every workspace once',()=>{const ws=w.portalDemo.workspaces,f=api.WS_STATE;for(const x of ws)assert.equal(['online','offline','never'].filter(k=>f[k](x)).length,1,x.name)});
+ check('ORCH-3747 Online, Offline and Not set up yet hold every workspace once',()=>{const ws=w.portalDemo.workspaces,f=api.WS_STATE;for(const x of ws)assert.equal(['online','offline','never'].filter(k=>f[k](x)).length,1,x.name)});
  api.workspaceSheet(w.portalDemo.workspaces[1]);
  check('P-010 empty workspace connections explain the absence',()=>assert.match(d.querySelector('dialog[open]').textContent,/No links/));
  const editForm=[...d.querySelectorAll('dialog[open] form')].find(f=>f.elements.name);editForm.elements.name.value='';editForm.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,10));
@@ -336,11 +337,11 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  {const asked=[],f0=w.fetch;w.fetch=async(u,o)=>{asked.push(String(u));return f0(u,o)};await go('people');w.fetch=f0;
   check('ORCH-3440 people: fifteen rows a page asked from the relay, never the whole list',()=>{assert.equal(d.querySelectorAll('tr[data-list-row]').length,15);assert.match(text(),/1–15 of 42 people/);assert.match(text(),/Page 1 of 3/);
    assert.ok(asked.some(u=>/\/people\?limit=15&offset=0/.test(u)));assert.ok(!asked.some(u=>/\/admin\/api\/people$/.test(u)),'no request for every person');
-   assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 42','Set up 21','Waiting for setup 21']);assert.equal(d.querySelector('#top-add').textContent,'Add person');
-   assert.match(d.querySelector('tr[data-list-row=rp_anna]').textContent,/Annaanna@example.com2 workspacesSet up/);assert.match(d.querySelector('tr[data-list-row=rp_ben]').textContent,/Ben–MarketingWaiting for setup/)})}
+   assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 42','Set up 21','Not set up yet 21']);assert.equal(d.querySelector('#top-add').textContent,'Add person');
+   assert.match(d.querySelector('tr[data-list-row=rp_anna]').textContent,/Annaanna@example.com2 workspacesSet up/);assert.match(d.querySelector('tr[data-list-row=rp_ben]').textContent,/Ben–MarketingNot set up yet/)})}
  {const qs=d.querySelector('[name=peopleSearch]');qs.value='tester 3';qs.dispatchEvent(new w.Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,320));await settle();
   check('ORCH-3440 people search goes to the relay and the counts follow it',()=>{assert.equal(d.querySelectorAll('tr[data-list-row]').length,10);assert.match(w.location.hash,/q=tester/);assert.equal(d.querySelector('#app .segmented button').textContent,'All 10')})}
- click(byText(app(),'.segmented button','Waiting for setup 5'));await wait();
+ click(byText(app(),'.segmented button','Not set up yet 5'));await wait();
  check('ORCH-3440 a filter narrows the search and lives in the address',()=>{assert.equal(d.querySelectorAll('tr[data-list-row]').length,5);assert.match(w.location.hash,/f=waiting/)});
  w.history.replaceState(null,'','#people?open=rp_anna');await api.route();await settle();await wait();
  check('ORCH-3440 the person panel lists only their workspaces, each with Member or Owner and ×',()=>{const x=dlg();assert.equal(x.getAttribute('aria-label'),'Anna');assert.match(x.querySelector('.access-picker legend').textContent,/Can open · 2/);
@@ -367,6 +368,13 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));
+ check('ORCH-3748 a ticket shows by title or key, never by its raw id; script errors never show their raw text',()=>{
+  assert.equal(api.ticketLabel({ticket:'t_demo09'}),'');assert.equal(api.ticketLabel({ticket:'ORCH-12'}),'ORCH-12');
+  assert.equal(api.ticketLabel({ticket:'t_demo09',body:JSON.stringify({update:{title:'Price check'}})}),'Price check');
+  const raw=new w.TypeError("Cannot read properties of undefined (reading 'all')");assert.doesNotMatch(api.plainError(raw),/undefined|reading/);assert.match(api.plainError(raw),/Reload the page/);
+  assert.equal(api.plainError(Object.assign(Error('That name is taken.'),{status:409})),'That name is taken.');
+  const nav=[...d.querySelectorAll('#nav .nav-item')].map(x=>x.textContent);assert.ok(nav.includes('Wake-up links')&&nav.includes('Message feeds'),nav.join());assert.ok(!nav.some(t=>/Webhook|Subscriber/.test(t)));
+ });
  console.log(`${passed} targeted DOM checks passed (no visual assertions).`);
  }finally{dom.window.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
