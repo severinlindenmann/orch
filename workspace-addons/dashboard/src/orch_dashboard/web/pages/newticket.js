@@ -560,7 +560,7 @@ function ticketForm(t, {host = null} = {}) {
     const keep = button('Keep it as a key and ' + (startAfter ? 'start' : 'save'), 'primary sm', () => { if (part) part.keepName = name; else keepName = name; where.replaceChildren(); form.requestSubmit(); });
     const self = button('Remove it myself', 'ghost sm', () => {
       where.replaceChildren();
-      if (!part && / long text /.test(refusal) && pastedText) {  // the long text sits in the note.md chip: back into the box
+      if (!part && / pasted text /.test(refusal) && pastedText) {  // the long text sits in the note.md chip: back into the box
         inputs.text.value = pastedText + (inputs.text.value ? '\n\n' + inputs.text.value : ''); pastedText = ''; updateAttachments(); grow();
       }
       const n = Number((/line (\d+)/.exec(refusal) || [])[1]) || 1, lines = field.value.split('\n');

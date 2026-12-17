@@ -157,7 +157,7 @@ def test_a_secret_in_the_long_text_is_refused_with_an_offer(ws, run):
     )
     assert code == 2, out + err
     answer = json.loads(out)
-    assert answer["keep_name"] == "shop-hook" and "in its long text on line 61" in answer["plain"]
+    assert answer["keep_name"] == "shop-hook" and "in its pasted text on line 61" in answer["plain"]
     assert SECRET not in out + err
     assert not list((ws / ".orch" / "tickets").glob("t_*.json"))  # nothing was made
 

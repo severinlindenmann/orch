@@ -881,7 +881,7 @@ test('ORCH-4312: a refused part of an epic gets the offer under that part; one p
 test('ORCH-4312: a refused long text offers the key; Remove it myself puts the text back in the box with the line selected', async () => {
   const s = setup();
   s.form.requestSubmit = () => s.form.fire('submit');
-  s.c.act = async (op, args) => { s.calls.push({op, args}); return {ok:false, status:422, text:'The ticket has an API key in its long text on line 3, so nothing was saved.', keepKey:'shop-hook'}; };
+  s.c.act = async (op, args) => { s.calls.push({op, args}); return {ok:false, status:422, text:'The ticket has an API key in its pasted text on line 3, so nothing was saved.', keepKey:'shop-hook'}; };
   const long = 'a'.repeat(1600) + '\nsecond\nhttps://shop.example.com/hook?token=Qz7Xp2mK9-vL4zR8sT-Wn5d';
   s.input.value = long; await s.input.fire('input');
   await s.form.fire('submit');

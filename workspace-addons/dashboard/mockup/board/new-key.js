@@ -4,7 +4,7 @@
 // and saves. Change name is there for those who want it; Remove it myself selects the value so it can be deleted.
 // Mockup only: the value is made up and nothing is stored. Open with ?key to start with such a text.
 // ORCH-4312: the same offer for one part of an epic (?key=part: the offer sits under that part, "Part 2: ...") and
-// for a long text kept as note.md (?key=long: "in its long text on line N"; Remove it myself puts the text back).
+// for a long text kept as note.md (?key=long: "in its pasted text on line N"; Remove it myself puts the text back).
 (()=>{
 const $=s=>document.querySelector(s),form=$('#ticket-form'),text=$('#request');
 if(!form||!text)return;
@@ -23,11 +23,11 @@ else if(MODE!==null)text.value=TOKEN_TEXT;
 const offer=mk('div','stack-sm new-ticket-key-offer');offer.setAttribute('aria-live','polite');text.closest('label').after(offer);
 // where the value is: the box, the long text (note.md chip) or one part of the epic
 const parts=()=>[...document.querySelectorAll('#epic-tickets .new-ticket-step')];
-const where=()=>{if(SECRET.test(text.value))return{field:text,kind:'note'};if(longText&&SECRET.test(longText))return{kind:'long text'};const i=parts().findIndex(b=>SECRET.test(b.querySelector('textarea').value));return i<0?null:{field:parts()[i].querySelector('textarea'),kind:'note',part:i}};
-const value=w=>w.kind==='long text'?longText:w.field.value;
+const where=()=>{if(SECRET.test(text.value))return{field:text,kind:'note'};if(longText&&SECRET.test(longText))return{kind:'pasted text'};const i=parts().findIndex(b=>SECRET.test(b.querySelector('textarea').value));return i<0?null:{field:parts()[i].querySelector('textarea'),kind:'note',part:i}};
+const value=w=>w.kind==='pasted text'?longText:w.field.value;
 const line=w=>{const v=value(w);return v.slice(0,SECRET.exec(v).index).split('\n').length};
-const keep=w=>{if(w.kind==='long text')longText=longText.replace(SECRET,(_,before)=>before+'[key '+name+']');else w.field.value=w.field.value.replace(SECRET,(_,before)=>before+'[key '+name+']')};
-const pickIt=w=>{if(w.kind==='long text'){text.value=longText;longText='';longChip?.remove();longChip=null;w={field:text}}const m=SECRET.exec(w.field.value);if(!m)return;const from=m.index+m[1].length;w.field.focus();w.field.setSelectionRange(from,from+m[2].length)};
+const keep=w=>{if(w.kind==='pasted text')longText=longText.replace(SECRET,(_,before)=>before+'[key '+name+']');else w.field.value=w.field.value.replace(SECRET,(_,before)=>before+'[key '+name+']')};
+const pickIt=w=>{if(w.kind==='pasted text'){text.value=longText;longText='';longChip?.remove();longChip=null;w={field:text}}const m=SECRET.exec(w.field.value);if(!m)return;const from=m.index+m[1].length;w.field.focus();w.field.setSelectionRange(from,from+m[2].length)};
 // a text over 1500 characters goes to a note.md chip on Save, as in the product
 const toChip=()=>{if(text.value.length<=1500)return;longText=text.value;text.value='';const li=mk('li','new-ticket-file'),main=mk('button','new-ticket-file-main'),k=mk('span','new-ticket-file-kind','MD'),x=btn('ghost xs new-ticket-file-remove','Remove');main.type='button';k.setAttribute('aria-hidden','true');main.append(k,mk('span','','Pasted text · '+longText.split('\n').length+' lines'));x.setAttribute('aria-label','Remove pasted text');x.onclick=()=>{li.remove();longText='';longChip=null};li.append(main,x);longChip=li;$('#file-list')?.prepend(li)};
 function save(){const l=UI.launch({title:start?'Starting…':'Saving…',sub:text.value.split('\n')[0],steps:['Keeping the key '+name,'Creating the ticket',...(start?['Starting your helper']:[]),'Opening it']});form.hidden=true;form.after(l.el);

@@ -116,7 +116,7 @@ def test_a_long_text_in_a_part_is_checked_too(ws, act_orch):
     long = "x\n" * 900 + NOTE
     steps = [{"title": "Long part", "long_text": long}]
     code, text, extra = actions.run_op(ws, str(act_orch), "ticket.new", {**EPIC_ARGS, "steps": steps}, True)
-    assert code == 422 and "its long text on line 901" in text and extra["keep_part"] == 0
+    assert code == 422 and "its pasted text on line 901" in text and extra["keep_part"] == 0
 
 
 def test_an_epic_part_may_keep_its_key(ws, act_orch, no_keys):

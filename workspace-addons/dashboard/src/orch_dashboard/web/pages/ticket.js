@@ -3472,13 +3472,15 @@ async function saveField(t, field, value) {
   window.orch.toast(changeError(result), 'error');
 }
 // ORCH-4312: a text refused for one password or token keeps its box open under the same offer as New ticket (draft
-// A, ORCH-3022): one press keeps the value as a key for this ticket and saves [key name] in its place. Edit it myself
-// opens the box again with what was typed, the line selected; Cancel keeps the old text.
+// A, ORCH-3022): one press keeps the value as a key for this ticket and saves [key name] in its place. Remove it myself
+// opens the box again with what was typed, the line selected; Change name as on New ticket; Cancel keeps the old text.
 function keepInline(t, field, host, key, value, refused) {
-  const name = refused.keepKey;
+  let name = refused.keepKey;
   // t-body and meta (kit): body size inside the title's heading too
   const box = el('div', 'banner attn t-body ticket-key-offer'), body = el('div', 'grow'), buttons = el('div', 'actions');
-  body.append(el('strong', '', window.DashHelpers.scrubText(refused.text)), el('p', 'meta', 'It stays out of tickets, records and chats. The text says [key ' + name + '] instead, and this ticket’s helper can use it.'));
+  const why = el('p', 'meta'), say = () => { why.textContent = 'It stays out of tickets, records and chats. The text says [key ' + name + '] instead, and this ticket’s helper can use it.'; };
+  say();
+  body.append(el('strong', '', window.DashHelpers.scrubText(refused.text)), why);
   const close = () => { locks.delete(key); render(); };
   const keep = button('Keep it as a key and save', 'primary sm', async () => {
     keep.disabled = true;
@@ -3486,12 +3488,19 @@ function keepInline(t, field, host, key, value, refused) {
     if (result.ok) { window.orch.toast('Saved. Kept the key ' + name + ' for this ticket.', 'ok'); close(); return; }
     keep.disabled = false; window.orch.toast(changeError(result), 'error');
   });
-  const self = button('Edit it myself', 'ghost sm', () => {
+  const self = button('Remove it myself', 'ghost sm', () => {
     locks.delete(key);
     const line = Number((/line (\d+)/.exec(refused.text) || [])[1]) || 1;
     startInline({dataset:{ticket:t.id, field}, parentElement:host}, {value, line});
   });
-  buttons.append(keep, self, button('Cancel', 'ghost sm', close));
+  const rename = button('Change name', 'ghost sm', () => {
+    const label = el('label', 'field'), input = el('input', 'input');
+    input.value = name; input.maxLength = 32; input.autocomplete = 'off'; input.spellcheck = false;
+    input.addEventListener('input', () => { name = input.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 32) || refused.keepKey; say(); });
+    label.append(el('span', '', 'Name'), input, el('span', 'meta', 'Shown in the text instead of the value.'));
+    rename.remove(); body.append(label); input.focus();
+  });
+  buttons.append(keep, self, rename, button('Cancel', 'ghost sm', close));
   box.append(body, buttons);
   host.replaceChildren(box);
   keep.focus();

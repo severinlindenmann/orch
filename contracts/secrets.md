@@ -195,7 +195,7 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   cuts the value out of the texts being changed (title, note, done-when), saves them with `[key <name>]` and keeps the
   value for that ticket, as above. A new ticket's long text comes as `long_text` in the `--texts-stdin` JSON (new only,
   at most 500000 characters; stdin up to 3 MB for a new ticket, 1 MB for an edit): it is scanned with the other texts
-  (the refusal says "in its long text on line N"), `--keep-key` cuts it too, and the core itself keeps it as `note.md`
+  (the refusal says "in its pasted text on line N", as the page's chip calls it), `--keep-key` cuts it too, and the core itself keeps it as `note.md`
   (a request file) after the ticket is made (`long_text_file` in the answer, or `long_text_failed`). Before, the
   dashboard attached it after the ticket was made, with no secret check. An epic's parts: the dashboard checks every
   part with the core's scanner before the epic is made (a refused part answers 422 "Part N: ..." with the offered name

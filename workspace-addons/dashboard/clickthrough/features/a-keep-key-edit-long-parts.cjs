@@ -17,7 +17,7 @@ module.exports = {
     await act('ticket.new', () => form.getByRole('button', { name: 'Save ticket' }).click(), { refused: true });
     let offer = form.locator('.new-ticket-key');
     await offer.waitFor();
-    must(/in its long text on line 41/.test(await offer.innerText()), 'the refusal names the long text: ' + await offer.innerText());
+    must(/in its pasted text on line 41/.test(await offer.innerText()), 'the refusal names the pasted text: ' + await offer.innerText());
     must(/\[key shop-hook\]/.test(await offer.innerText()), 'the offer names the key');
     await shot('long-text-offer', offer);
     await act('ticket.new', () => offer.getByRole('button', { name: 'Keep it as a key and save' }).click());

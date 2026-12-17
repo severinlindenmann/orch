@@ -1,6 +1,6 @@
 // ORCH-4312: a ticket's title, note or done-when refused on the ticket page for one password or token keeps its box
 // under the same offer as New ticket (draft A): one press keeps the value as a key for this ticket and saves the text;
-// Edit it myself opens the box again with what was typed; Cancel keeps the old text.
+// Remove it myself opens the box again with what was typed; Cancel keeps the old text.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,8 +11,9 @@ const block = src.slice(src.indexOf('// ORCH-4312: a text refused'), src.indexOf
 
 class Node {
   constructor(tag, className = '', text = '') { Object.assign(this, {tag, className, textContent:text, children:[], listeners:{}, dataset:{}, value:''}); }
-  append(...xs) { this.children.push(...xs); }
-  replaceChildren(...xs) { this.children = xs; }
+  append(...xs) { for (const x of xs) if (x && typeof x === 'object') x.parent = this; this.children.push(...xs); }
+  replaceChildren(...xs) { for (const x of xs) if (x && typeof x === 'object') x.parent = this; this.children = xs; }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(x => x !== this); }
   addEventListener(k, fn) { this.listeners[k] = fn; }
   setAttribute() {}
   focus() { this.focused = true; }
@@ -61,14 +62,24 @@ test('a refused note keeps the box under the offer; one press sends keep_key and
   assert.equal(s.locks.size, 0);
   assert.match(s.toasts.at(-1)[0], /Kept the key shop-hook/);
 });
-test('Edit it myself opens the box again with what was typed and the refused line selected', async () => {
+test('Remove it myself opens the box again with what was typed and the refused line selected', async () => {
   const s = setup([REFUSED]);
   await s.enter(TYPED);
-  await walk(s.host).find(n => n.textContent === 'Edit it myself').click();
+  await walk(s.host).find(n => n.textContent === 'Remove it myself').click();
   const box = s.host.children[0];
   assert.equal(box.tag, 'textarea'); assert.equal(box.value, TYPED);
   assert.deepEqual(box.selected, [14, TYPED.length]);
   assert.ok(s.locks.has('inline-note-t_one'));
+});
+test('Change name sends the new name', async () => {
+  const s = setup([REFUSED, {ok:true}]);
+  await s.enter(TYPED);
+  await walk(s.host).find(n => n.textContent === 'Change name').click();
+  const name = walk(s.host).find(n => n.tag === 'input');
+  name.value = 'Shop Order'; name.listeners.input();
+  assert.match(text(s.host), /\[key shop-order\]/);
+  await walk(s.host).find(n => n.textContent === 'Keep it as a key and save').click();
+  assert.equal(s.acts.at(-1)[1].keep_key, 'shop-order');
 });
 test('Cancel keeps the old text; a refusal without a name is an error toast as before', async () => {
   const s = setup([REFUSED]);

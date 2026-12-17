@@ -2988,7 +2988,7 @@ def _part_texts(step: dict) -> dict:
     """A part's texts as the core checks them (the long text under the name its refusal uses)."""
     texts = {k: step[k] for k in ("title", "note", "done_when") if isinstance(step.get(k), str) and step[k]}
     if isinstance(step.get("long_text"), str):
-        texts["long text"] = step["long_text"]  # tickets.LONG_TEXT_FIELD
+        texts["pasted text"] = step["long_text"]  # tickets.LONG_TEXT_FIELD
     return texts
 
 
