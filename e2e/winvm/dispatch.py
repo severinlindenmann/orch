@@ -16,6 +16,9 @@ develop and the dispatcher starts itself again on it. A copy left on an old comm
 a merged fix and turned develop red (WINVM_SELF_UPDATE=0 turns it off; a branch or local changes are left alone).
 Only release pull requests develop -> main of this repository count (public repository: never a fork).
 The release keeper reads a failed status on develop like a red develop run (releasekeeper.winvm_red).
+A full host is never a red (ORCH-4373): when the host guard refuses, pauses or stops the clone (run.sh exit 76), the
+commit keeps a 'pending' status that says "host full, try later", gets no re-run and no failure, and the dispatcher
+picks nothing for WINVM_HOST_FULL_PAUSE seconds (default 30 min); then the commit runs again.
 
     dispatch.py [--once] [--dry-run]       env: ORCH_REPO_DIR (git clone to fetch into), WINVM_OUT (results)
 """
@@ -38,6 +41,8 @@ REPO = "severinlindenmann/orch"
 CONTEXT = "windows (winvm)"
 VARIABLE = "WINDOWS_RUNNER"
 NIGHTLY_HOUR_UTC = 1
+HOST_FULL_RC = 76  # run.sh: the host guard refused, paused or stopped the clone
+HOST_FULL = "host full"
 HERE = Path(__file__).resolve().parent
 TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 
@@ -166,8 +171,9 @@ def keep_current(repo: Path) -> bool:
     return True
 
 
-def run(sha: str, why: str, repo_dir: Path, out_root: Path) -> tuple[bool, str]:
-    """Run e2e/winvm/run.sh on commit sha in a fresh clone; (passed, one-line text). The scripts that run on this
+def run(sha: str, why: str, repo_dir: Path, out_root: Path) -> tuple[str, str]:
+    """Run e2e/winvm/run.sh on commit sha in a fresh clone; (outcome, one-line text), outcome 'success', 'failure'
+    or HOST_FULL. The scripts that run on this
     Mac are this dispatcher's own (its checkout, updated by deploying develop), never the tested commit's: the
     tested code only runs inside the throwaway VM. No GitHub login reaches the run."""
     subprocess.run(["git", "-C", str(repo_dir), "fetch", "-q", "origin", sha], check=True)
@@ -182,7 +188,15 @@ def run(sha: str, why: str, repo_dir: Path, out_root: Path) -> tuple[bool, str]:
         rc = subprocess.run(["bash", str(HERE / "run.sh"), sha, str(out)], env=env, stdin=subprocess.DEVNULL,
                             stdout=log, stderr=subprocess.STDOUT).returncode
     mins = round((time.monotonic() - t0) / 60)
-    return rc == 0, f"{why}: {'passed' if rc == 0 else f'failed (exit {rc})'} in {mins} min on a fresh Windows VM"
+    return outcome_of(rc, why, mins)
+
+
+def outcome_of(rc: int, why: str, mins: int) -> tuple[str, str]:
+    if rc == HOST_FULL_RC:
+        return HOST_FULL, f"{why}: host full, try later (the host guard refused or paused the Windows VM)"
+    if rc == 0:
+        return "success", f"{why}: passed in {mins} min on a fresh Windows VM"
+    return "failure", f"{why}: failed (exit {rc}) in {mins} min on a fresh Windows VM"
 
 
 def kind_of(why: str) -> str:
@@ -204,11 +218,18 @@ def others_waiting() -> bool:
     return bool(line)
 
 
-def attempt(sha: str, why: str, repo_dir: Path, out_root: Path) -> tuple[bool, str]:
+def attempt(sha: str, why: str, repo_dir: Path, out_root: Path) -> tuple[str, str]:
     try:
         return run(sha, why, repo_dir, out_root)
     except Exception as e:  # a broken set-up is a failed check, never a silent one
-        return False, f"{why}: could not run ({type(e).__name__})"
+        return "failure", f"{why}: could not run ({type(e).__name__})"
+
+
+def host_full_pause() -> int:
+    try:
+        return int(os.environ.get("WINVM_HOST_FULL_PAUSE", "1800"))
+    except ValueError:
+        return 1800
 
 
 def main() -> int:
@@ -224,6 +245,13 @@ def main() -> int:
         if not (a.once or a.dry_run) and keep_current(HERE.parents[1]):  # the new dispatcher, on the new copy
             os.execv(sys.executable, [sys.executable, "-u", str(Path(__file__).resolve()), *sys.argv[1:]])
         st = json.loads(state_file.read_text()) if state_file.exists() else {}
+        rest = st.get("host_full_until", 0) - time.time()
+        if rest > 0:  # the host was full: no pick (and no gh call) until the pause is over
+            print(f"the Windows host was full: next pick in {round(rest / 60)} min", flush=True)
+            if a.once or a.dry_run:
+                return 0
+            time.sleep(min(rest, 60))
+            continue
         mode = runner_mode()
         heads = release_heads() if mode == "winvm" else []
         if heads is None:  # GitHub did not answer: no pick without the release pull requests, ask again next minute
@@ -248,13 +276,19 @@ def main() -> int:
         elif nxt:
             sha, why = nxt
             post(sha, "pending", f"{why}: running on a fresh Windows VM")
-            ok, text = attempt(sha, why, repo_dir, out_root)
-            if not ok:  # a test that failed by chance does not count: one re-run before the status says failure
+            outcome, text = attempt(sha, why, repo_dir, out_root)
+            if outcome == "failure":  # a test that failed by chance does not count: one re-run before it says failure
                 post(sha, "pending", f"{why}: failed once, running again")
-                ok, text = attempt(sha, why, repo_dir, out_root)
+                outcome, text = attempt(sha, why, repo_dir, out_root)
                 text += " (after one re-run)"
+            if outcome == HOST_FULL:  # not the commit's fault: no red, it runs again after the pause
+                post(sha, "pending", text)
+                print(text, flush=True)
+                st["host_full_until"] = time.time() + host_full_pause()
+                state_file.write_text(json.dumps(st))
+                continue
             try:
-                post(sha, "success" if ok else "failure", text)
+                post(sha, outcome, text)
             except RuntimeError as e:  # left pending: the next loop runs this commit again
                 print(e, flush=True)
                 continue

@@ -247,6 +247,10 @@ release pull request, the develop head once a night after 01:00 UTC, then the ne
 pushed while the clone was busy are skipped. A failed run is run once more before it counts. The result goes on
 the commit as the status `windows (winvm)`, and a failed one on develop opens the red-develop ticket
 (`releasekeeper.winvm_red`).
+A full host is never a red (ORCH-4373): the host's guard refuses a start that would book more than 40 of 48 GB or
+36 vCPUs and pauses (15 % free memory) or stops (5 %) test clones. `run.sh` waits up to 30 minutes for room, then
+ends with exit 76; the commit keeps a pending status "host full, try later", gets no re-run, and the dispatcher
+picks nothing for 30 minutes (`WINVM_HOST_FULL_PAUSE`) before it runs the commit again.
 The VM is ARM64, so release checks and pull requests keep GitHub's x86-64 Windows run.
 **Switch back:** delete the variable or set it to `github`. GitHub runs the Windows parts again on the next push,
 and the dispatcher stays idle. Logs: `~/.orch-test/winvm-runs/` on the Mac.
