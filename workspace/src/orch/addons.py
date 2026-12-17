@@ -57,7 +57,8 @@ TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
     "ticket_view recommended gitignore runs_agents requires needs leave page "
     "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
-    "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch".split()
+    "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
+    "ticket_panel".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -1572,6 +1573,61 @@ def _check_permissions(m: dict) -> None:
             raise _bad(f"permissions {k} is a list of at most 20 short plain words")
 
 
+# [[home_card]] and [[ticket_panel]] (ORCH-4320, concept ORCH-3575 section 4): new places for an add-on,
+# drawn by the dashboard from blocks only (stat, list, chart, chips), never the add-on's own HTML. `args` is
+# the command after `orch <name>` that prints an orch.addon-view/1 answer; a ticket panel's args hold the
+# slot "{ticket}" (the ticket id).
+PLACE_BLOCKS = ("stat", "list", "chart", "chips")
+TICKET_SLOT = "{ticket}"
+WHEN_RE = re.compile(r"[a-z0-9][a-z0-9 _-]{0,39}")
+
+
+def _check_places(m: dict) -> None:
+    cards = m.setdefault("home_card", [])
+    if not isinstance(cards, list) or len(cards) > 3:
+        raise _bad("home_card has at most 3 cards")
+    for c in cards:
+        if (
+            not isinstance(c, dict)
+            or set(c) - {"title", "args", "size", "refresh"}
+            or not {"title", "args"} <= set(c)
+        ):
+            raise _bad("a [[home_card]] needs title and args (size and refresh are optional)")
+        if not _text_ok(c["title"], 40) or not c["title"].strip():
+            raise _bad("home_card title is at most 40 plain characters")
+        if not _args_ok(c["args"]):
+            raise _bad('home_card args is the command after orch <name>, e.g. ["card", "--json"]')
+        c.setdefault("size", "small")
+        if c["size"] not in ("small", "wide"):
+            raise _bad("home_card size is small or wide")
+        r = c.setdefault("refresh", 300)
+        if isinstance(r, bool) or not isinstance(r, int) or not 30 <= r <= 86400:
+            raise _bad("home_card refresh is 30 to 86400 seconds")
+    panels = m.setdefault("ticket_panel", [])
+    if not isinstance(panels, list) or len(panels) > 2:
+        raise _bad("ticket_panel has at most 2 panels")
+    for p in panels:
+        if not isinstance(p, dict) or set(p) - {"title", "args", "when"} or not {"title", "args"} <= set(p):
+            raise _bad("a [[ticket_panel]] needs title and args (when is optional)")
+        if not _text_ok(p["title"], 40) or not p["title"].strip():
+            raise _bad("ticket_panel title is at most 40 plain characters")
+        a = p["args"]
+        plain = [x for x in a if x != TICKET_SLOT] if isinstance(a, list) else None
+        if plain is None or a.count(TICKET_SLOT) != 1 or len(a) > 6 or not _args_ok(plain):
+            raise _bad(
+                'ticket_panel args is the command after orch <name> with one "{ticket}", '
+                'e.g. ["panel", "{ticket}"]'
+            )
+        w = p.setdefault("when", "ext")
+        ok_when = w == "ext" or (
+            isinstance(w, list)
+            and 1 <= len(w) <= 8
+            and all(isinstance(x, str) and WHEN_RE.fullmatch(x) for x in w)
+        )
+        if not ok_when:
+            raise _bad('ticket_panel when is "ext" or a list of ticket kinds (bug, feature, other ...)')
+
+
 def _check_about(m: dict) -> None:
     a = m.get("about")
     if a is None:
@@ -1670,6 +1726,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         d["order"] = order
     _check_about(m)
     _check_permissions(m)
+    _check_places(m)
     if "min_orch" in m and not (isinstance(m["min_orch"], str) and MIN_ORCH_RE.fullmatch(m["min_orch"])):
         raise _bad('min_orch is a version such as "0.30"')
     _check_selfcheck(m)
@@ -2454,6 +2511,8 @@ def _row_base(name: str, m: dict, source: str, installed: bool, active: bool, ru
         "dashboard": m.get("dashboard"),
         "about": m.get("about"),
         "ticket_view": m["ticket_view"],
+        "home_card": [dict(c) for c in m.get("home_card") or []],
+        "ticket_panel": [dict(p) for p in m.get("ticket_panel") or []],
         "background": m["background"],
         "recommended": m["recommended"],
         "page": m.get("page"),

@@ -1,0 +1,102 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+// ORCH-4320: an add-on's Home card ([[home_card]]) and ticket panel ([[ticket_panel]]), pages/addon-places.js.
+const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/addon-places.js'), 'utf8');
+
+function page({list, snapshot = false, store = {}, answers = {}} = {}) {
+  const el = (tag, props, ...kids) => {
+    const n = {tag, props: props || {}, kids: kids.flat().filter(k => k != null), append(...k) { this.kids.push(...k); }};
+    Object.defineProperty(n, 'childNodes', {get() { return this.kids; }});
+    return n;
+  };
+  const asked = [], renders = [];
+  const c = vm.createContext({
+    snapshot, h: el, fragment: (...k) => el('#frag', {}, ...k), array: v => Array.isArray(v) ? v : [], clean: x => String(x),
+    iconEl: n => el('icon', {name: n}), addons: () => list || [], render: () => renders.push(1),
+    OrchBlocks: {render: blocks => el('blocks', {types: blocks.map(b => b.type).join(',')})},
+    localStorage: {getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }},
+    fetch: url => { asked.push(url); return Promise.resolve({ok: true, json: () => Promise.resolve(answers[url] || {state: 'ok', view: {blocks: [{type: 'stat'}]}})}); },
+    window: {}, module: {},
+  });
+  vm.runInContext(src + '\nthis.cards = homeAddonCards; this.panels = ticketAddonPanels; this.fits = ticketPanelFits;', c);
+  return {c, asked, renders, store};
+}
+const text = n => n == null ? '' : typeof n === 'string' ? n : (n.kids || []).map(text).join('');
+const find = (n, pred) => !n || typeof n !== 'object' ? [] : [...(pred(n) ? [n] : []), ...(n.kids || []).flatMap(k => find(k, pred))];
+const all = nodes => ({tag: 'root', props: {}, kids: nodes || []});
+const PRINTER = {name: 'printer', dashboard: {label: 'Printer'}, home_card: [
+  {title: 'Printer', args: ['card'], size: 'small', refresh: 120},
+  {title: 'Ink', args: ['ink'], size: 'small', refresh: 300},
+  {title: 'Queue', args: ['queue'], size: 'wide', refresh: 300},
+], ticket_panel: [{title: 'Printing', args: ['panel', '{ticket}'], when: ['bug']}, {title: 'Its jobs', args: ['jobs', '{ticket}'], when: 'ext'}]};
+
+test('Home: each card asks its own place once, shows Loading, then repaints with the answer', async () => {
+  const p = page({list: [PRINTER]});
+  const out = all(p.c.cards());
+  assert.deepEqual(p.asked, ['/api/addon-place?addon=printer&place=home&i=0', '/api/addon-place?addon=printer&place=home&i=1', '/api/addon-place?addon=printer&place=home&i=2']);
+  assert.equal(find(out, n => n.props['data-key'] === 'home-addon-printer-0-loading').length, 1);
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(p.renders.length, 3);
+  const again = all(p.c.cards());
+  assert.equal(p.asked.length, 3, 'not asked again before its refresh time');
+  assert.equal(find(again, n => n.tag === 'blocks').length, 3);
+  // two small cards share a row, the wide one stands alone; the card names its add-on
+  const rows = again.kids;
+  assert.equal(rows[0].props.className, 'grid-2');
+  assert.equal(rows[0].kids.length, 2);
+  assert.equal(rows[1].props['data-key'], 'home-addon-printer-2');
+  assert.match(text(rows[1]), /^QueuePrinter/);
+});
+
+test('Home: Move down and Hide are kept in this browser; a hidden card comes back with Show', () => {
+  const p = page({list: [PRINTER]});
+  const button = (out, key) => find(all(out), n => n.props['data-key'] === key)[0];
+  const first = button(p.c.cards(), 'home-addon-printer-0-up');
+  assert.equal(first, undefined, 'the first card cannot move up');
+  button(p.c.cards(), 'home-addon-printer-0-down').onclick({preventDefault() {}});
+  assert.deepEqual(JSON.parse(p.store['orch.home.addonCards']).order, ['printer#1', 'printer#0', 'printer#2']);
+  const moved = all(p.c.cards());
+  assert.deepEqual(find(moved, n => n.props['data-addon-card']).map(n => n.props['data-addon-card']), ['printer#1', 'printer#0', 'printer#2']);
+  button(p.c.cards(), 'home-addon-printer-2-hide').onclick({preventDefault() {}});
+  const hidden = all(p.c.cards());
+  assert.equal(find(hidden, n => n.props['data-addon-card'] === 'printer#2').length, 0);
+  assert.match(text(hidden), /1 add-on card is hidden\.Show/);
+  button(p.c.cards(), 'home-addon-show').onclick();
+  assert.equal(find(all(p.c.cards()), n => n.props['data-addon-card']).length, 3);
+});
+
+test('Home: no add-on card in a shared read-only copy, and none when no add-on has one', () => {
+  assert.equal(page({list: [PRINTER], snapshot: true}).c.cards(), null);
+  assert.equal(page({list: [{name: 'sync'}]}).c.cards(), null);
+});
+
+test('Home: bad saved choices are ignored', () => {
+  const p = page({list: [PRINTER], store: {'orch.home.addonCards': '{"hidden":["<x>", 3],"order":"no"}'}});
+  assert.equal(find(all(p.c.cards()), n => n.props['data-addon-card']).length, 3);
+  assert.equal(page({list: [PRINTER], store: {'orch.home.addonCards': 'not json'}}).c.cards().length, 2);
+});
+
+test('Ticket: a panel shows when its kind is listed or the ticket holds the add-on data, asking with the ticket id', () => {
+  const p = page({list: [PRINTER]});
+  assert.equal(p.c.panels({id: 't_abc123', kind: {name: 'feature'}}), null);
+  const bug = p.c.panels({id: 't_abc123', kind: {name: 'bug', by: 'x'}});
+  assert.equal(bug.length, 1);
+  assert.equal(bug[0].props['data-addon-panel'], 'printer#0');
+  assert.deepEqual(p.asked, ['/api/addon-place?addon=printer&place=ticket&i=0&ticket=t_abc123']);
+  const ext = p.c.panels({id: 't_def456', kind: {name: 'bug'}, ext: {printer: {job: 1}}});
+  assert.deepEqual(ext.map(n => n.props['data-addon-panel']), ['printer#0', 'printer#1']);
+  assert.match(text(ext[1]), /^Its jobsPrinter/);
+  assert.equal(p.c.panels({id: '../x', kind: {name: 'bug'}}), null);
+  assert.equal(page({list: [PRINTER], snapshot: true}).c.panels({id: 't_abc123', kind: {name: 'bug'}}), null);
+});
+
+test('a place that does not answer says so in plain words, never the add-on text as markup', async () => {
+  const p = page({list: [PRINTER], answers: {'/api/addon-place?addon=printer&place=home&i=0': {state: 'error', view: null, message: 'It took too long to answer.'}}});
+  p.c.cards();
+  await new Promise(r => setTimeout(r, 0));
+  const out = all(p.c.cards());
+  assert.equal(text(find(out, n => n.props['data-key'] === 'home-addon-printer-0-error')[0]), 'It took too long to answer.');
+});

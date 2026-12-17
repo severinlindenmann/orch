@@ -1962,6 +1962,26 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(
                 200, json.dumps(out).encode(), "application/json", {"Cache-Control": "no-store"}
             )
+        if (
+            path == "/api/addon-place"
+        ):  # ORCH-4320: a Home card or a ticket panel of an add-on that is on here
+            q = parse_qs(query)
+            name, place, i, tid = ((q.get(k) or [""])[0] for k in ("addon", "place", "i", "ticket"))
+            kind = {"home": "home_card", "ticket": "ticket_panel"}.get(place)
+            a = (
+                next((a for a in load_addons(self.root, self.orch_bin) if a["name"] == name), None)
+                if kind
+                else None
+            )
+            items = (a or {}).get(kind) or []
+            ok = i.isascii() and i.isdigit() and len(i) <= 2 and int(i) < len(items)
+            if not ok or (place == "ticket" and not re.fullmatch(r"t_[a-z0-9]{1,32}", tid)):
+                return self._send(404, b"not found", "text/plain")
+            argv = [tid if x == "{ticket}" else x for x in items[int(i)]["args"]]
+            key = f"{name}#{place}{i}" + (f"@{tid}" if place == "ticket" else "")
+            return self._send(
+                200, json.dumps(self.puller.pull_place(key, name, argv)).encode(), "application/json"
+            )
         if path.startswith("/api/addon/"):  # only names that are active here and have a tab
             name = path[len("/api/addon/") :]
             if not any(a["name"] == name and a["dashboard"] for a in load_addons(self.root, self.orch_bin)):

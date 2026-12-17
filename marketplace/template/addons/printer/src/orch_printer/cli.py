@@ -60,14 +60,43 @@ def view() -> dict:
             "blocks": blocks}
 
 
+def _view(blocks: list) -> dict:
+    return {"schema": "orch.addon-view/1",
+            "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "blocks": blocks}
+
+
+def card() -> dict:
+    """The Home card ([[home_card]]): one number and the last three documents."""
+    s, j = status(), jobs(3)
+    ready = sum(1 for p in s["printers"] if p["state"] == "ready")
+    return _view([
+        {"type": "stat", "label": "Printers ready", "value": ready, "tone": "good" if ready else "neutral"},
+        {"type": "list", "title": "Last printed", "items": [{"title": r["id"]} for r in j["jobs"]],
+         "empty": {"title": "Nothing printed yet", "text": s.get("note") or "Printed documents show here."}},
+    ])
+
+
+def panel(ticket: str) -> dict:
+    """The ticket panel ([[ticket_panel]]): the printers a helper on this ticket can use."""
+    s = status()
+    return _view([
+        {"type": "chips", "title": "Printers", "items": [
+            {"label": f'{p["name"]}: {p["state"]}'[:40], "tone": "good" if p["state"] == "ready" else "warn"}
+            for p in s["printers"]] or [{"label": (s.get("note") or "No printers")[:40], "tone": "neutral"}]},
+    ])
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="orch printer")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("status", "jobs", "view"):
+    for name in ("status", "jobs", "view", "card", "panel"):
         sp = sub.add_parser(name)
+        if name == "panel":
+            sp.add_argument("ticket")
         sp.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
-    out = {"status": status, "jobs": jobs, "view": view}[a.cmd]()
+    out = panel(a.ticket) if a.cmd == "panel" else {"status": status, "jobs": jobs, "view": view, "card": card}[a.cmd]()
     if a.json:
         print(json.dumps(out))
     elif a.cmd == "status":

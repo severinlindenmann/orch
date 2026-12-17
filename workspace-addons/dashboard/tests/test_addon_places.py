@@ -1,0 +1,89 @@
+"""ORCH-4320: an add-on's Home card and ticket panel (`[[home_card]]`, `[[ticket_panel]]`): listed to the page,
+pulled with `orch <name> <args>`, and drawn from the place blocks only (stat, list, chart, chips)."""
+
+import json
+import threading
+import urllib.error
+import urllib.request
+
+from orch_dashboard.data import load_addons
+from orch_dashboard.server import make_server
+
+
+def _get(url):
+    try:
+        with urllib.request.urlopen(url, timeout=20) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, b""
+
+
+def _with_places(fake_orch):
+    f = fake_orch.parent / "addons.json"
+    rows = json.loads(f.read_text())
+    rows[0]["home_card"] = [{"title": "Next runs", "args": ["card", "--json"], "size": "wide", "refresh": 60}]
+    rows[0]["ticket_panel"] = [
+        {"title": "Its runs", "args": ["panel", "{ticket}", "--json"], "when": ["chore"]}
+    ]
+    rows[1]["home_card"] = [{"title": "Off here", "args": ["card"]}]  # wiki: installed, not on
+    f.write_text(json.dumps(rows))
+
+
+def test_load_addons_passes_the_places_and_drops_bad_ones(ws):
+    raw = [
+        {
+            "name": "printer",
+            "active": True,
+            "home_card": [
+                {"title": "Printer", "args": ["card", "--json"]},
+                {"title": "<b>x</b>", "args": ["card"]},  # markup in the title
+                {"title": "Bad", "args": ["../x"]},
+                {"title": "Many", "args": ["a"] * 7},
+                {"title": "Two", "args": ["two"], "size": "huge", "refresh": True},
+                {"title": "Fourth", "args": ["four"]},  # past 3
+            ],
+            "ticket_panel": [
+                {"title": "No slot", "args": ["panel"]},
+                {"title": "Jobs", "args": ["panel", "{ticket}"], "when": ["Bad Kind!"]},
+            ],
+        }
+    ]
+    (a,) = load_addons(ws, None, raw)
+    assert a["home_card"] == [
+        {"title": "Printer", "args": ["card", "--json"], "size": "small", "refresh": 300},
+    ]
+    assert a["ticket_panel"] == [{"title": "Jobs", "args": ["panel", "{ticket}"], "when": "ext"}]
+
+
+def test_place_endpoint_runs_the_args_and_keeps_only_place_blocks(ws, fake_orch):
+    _with_places(fake_orch)
+    srv = make_server(ws, 0, orch_bin=str(fake_orch))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    asked = fake_orch.parent / "asked.txt"
+    try:
+        st = json.loads(_get(base + "/api/state")[1])
+        sched = next(a for a in st["addons"] if a["name"] == "scheduler")
+        assert sched["home_card"][0]["title"] == "Next runs" and sched["ticket_panel"][0]["when"] == ["chore"]
+        code, body = _get(base + "/api/addon-place?addon=scheduler&place=home&i=0")
+        out = json.loads(body)
+        assert code == 200 and out["state"] == "ok", body
+        assert asked.read_text() == "scheduler card --json"
+        assert [b["type"] for b in out["view"]["blocks"]] == ["stat", "stat", "stat", "list", "chips"]
+        code, body = _get(base + "/api/addon-place?addon=scheduler&place=ticket&i=0&ticket=t_abc123")
+        assert code == 200 and json.loads(body)["state"] == "ok"
+        assert asked.read_text() == "scheduler panel t_abc123 --json"
+        for bad in (
+            "addon=scheduler&place=home&i=1",  # no such card
+            "addon=scheduler&place=home&i=x",
+            "addon=scheduler&place=ticket&i=0&ticket=../x",  # never a path or a flag in the slot
+            "addon=scheduler&place=ticket&i=0&ticket=--help",
+            "addon=scheduler&place=ticket&i=0",
+            "addon=scheduler&place=page&i=0",
+            "addon=wiki&place=home&i=0",  # not on here
+            "addon=nope&place=home&i=0",
+        ):
+            assert _get(base + "/api/addon-place?" + bad)[0] == 404, bad
+    finally:
+        srv.shutdown()
+        srv.server_close()
