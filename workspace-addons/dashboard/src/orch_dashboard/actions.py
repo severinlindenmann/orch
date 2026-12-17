@@ -1507,6 +1507,24 @@ def _run_local(a):
     return ["run", "local", _tid(a.get("ticket"))], [], [_text(a.get("text"), "command", limit=1001)]
 
 
+def _chat_term(a):
+    """Run here on a command in a helper's chat message (ORCH-4307, draft A of ORCH-4303): `orch run here
+    <ticket> -- <line>`. The core opens a window in the plain terminal with the line waiting for the person's Enter
+    there (a one-time code, the workspace folder), as a card's Run in terminal (card.term). A person-grant op, the
+    owner's own sign-in only."""
+    _only(a, ("ticket", "text"))
+    return ["run", "here", _tid(a.get("ticket"))], [], [_text(a.get("text"), "command", limit=1001)]
+
+
+def _chat_term_stop(a):
+    """Stop in a chat Run here terminal's header (ORCH-4307): Ctrl+C into that job's own window only."""
+    _only(a, ("ticket", "job"))
+    job = a.get("job")
+    if not isinstance(job, str) or not re.fullmatch(r"j_[a-z0-9]{10}", job):
+        raise BadRequest("That is not a command of this ticket.")
+    return ["run", "here-stop", _tid(a.get("ticket")), job], [], []
+
+
 def _run_local_stop(a):
     _only(a, ("ticket", "job"))
     job = a.get("job")
@@ -2383,6 +2401,8 @@ OPS = {
     "run.take_back": _run_take_back,
     "run.continue": _run_continue,
     "run.local": _run_local,
+    "chat.term": _chat_term,
+    "chat.term.stop": _chat_term_stop,
     "run.local.stop": _run_local_stop,
     "card.once": _card_once,
     "run.allow": _run_allow,
@@ -2467,7 +2487,16 @@ TERMINAL_OWNER_ONLY = "Only the owner can turn typing into the plain terminal on
 # add-on page's pass (security review ORCH-3279).
 # ORCH-3274: Run once and the list of commands allowed without asking are the same kind of power
 LOCAL_RUN_OPS = frozenset(
-    {"run.local", "run.local.stop", "card.once", "card.term", "run.allow", "run.allow.remove"}
+    {
+        "run.local",
+        "run.local.stop",
+        "card.once",
+        "card.term",
+        "chat.term",
+        "chat.term.stop",
+        "run.allow",
+        "run.allow.remove",
+    }
 )
 LOCAL_RUN_OWNER_ONLY = (
     'Only the owner can run a "!" command, from their own sign-in (orch login). Ask the owner to run it.'
@@ -3221,6 +3250,8 @@ PERSON_GRANT_OPS = frozenset(
         "logins.replace",
         "card.run",
         "card.term",  # ORCH-3600: Run in terminal on a card (the person's click only)
+        "chat.term",  # ORCH-4307: Run here on a command in a helper's chat message (the person's click only)
+        "chat.term.stop",
         "contact.accept",  # ORCH-1203: accepting a contact and Stop trusting are a signed-in person's own clicks
         "contact.withdraw",
         "contact.take_back",  # ORCH-2538: Take back an Always is the signed-in person's own click too

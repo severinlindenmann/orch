@@ -3144,6 +3144,15 @@ def act_reply(body: dict, extra) -> dict:
             "again": extra.get("again") is True,
         }
     if (
+        body.get("op") == "chat.term"
+        and isinstance(extra, dict)
+        and isinstance(extra.get("terminal"), str)
+        and re.fullmatch(r"t_[a-z0-9]{6,16}", extra["terminal"])
+        and isinstance(extra.get("job"), str)
+        and re.fullmatch(r"j_[a-z0-9]{10}", extra["job"])
+    ):  # ORCH-4307: Run here's window (the chat mounts its terminal under the command) and its job
+        reply["term_result"] = {"terminal": extra["terminal"], "job": extra["job"]}
+    if (
         body.get("op") in ("run.local", "card.once")
         and isinstance(extra, dict)
         and isinstance(extra.get("id"), str)
