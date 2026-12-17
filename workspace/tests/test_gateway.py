@@ -407,8 +407,8 @@ def test_a_picked_gateway_start_runs_through_it_even_from_inside_a_helper(gw_ws,
         },
     )
     monkeypatch.setenv("ORCH_TICKET", "t_parent")  # as inside a helper
-    rec = runs.start(root, tid, "agent:claude", agent="claude")
-    assert rec["mode"] == "oneshot"  # a start on a credit works one step at a time
+    rec = runs.start(root, tid, "agent:claude", agent="claude", mode="oneshot")
+    assert rec["mode"] == "oneshot"  # a gateway may also run live (test_gateway_live.py); here one step
     monkeypatch.delenv("ORCH_TICKET")
     hist = _wait(root, tid)
     assert "Runs on Databricks EU: Runs on it." in hist
