@@ -8,6 +8,7 @@
       "detect": { "binary": "claude", "env_any": ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"] },
       "prompt_via": "arg",
       "run_env": { "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1" },
+      "run_settings": { "tui": "default" },
       "permission_env": { "full": { "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS": "1" } },
       "api_key": { "fd_env": "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "set": { "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "0" }, "drop": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"], "spend": "result-cost" },
       "gateway": { "url_env": "ANTHROPIC_BASE_URL", "token_env": "ANTHROPIC_AUTH_TOKEN", "models_env": { "opus": "ANTHROPIC_DEFAULT_OPUS_MODEL", "sonnet": "ANTHROPIC_DEFAULT_SONNET_MODEL", "haiku": "ANTHROPIC_DEFAULT_HAIKU_MODEL" }, "headers_env": "ANTHROPIC_CUSTOM_HEADERS", "set": { "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "0", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1" }, "drop": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"] },
@@ -39,6 +40,7 @@
           { "match": "Choose the text style", "answer": ["Enter"], "what": "theme", "say": "{label} wants its first-time setup. Open the live session to finish it: orch run attach {ticket}" },
           { "match": "Security notes:[\\s\\S]*Press Enter to continue", "answer": ["Enter"], "what": "notes", "say": "{label} shows its security notes. Open the live session to go on: orch run attach {ticket}" },
           { "match": "Is this a project you created or one you trust[\\s\\S]*❯\\s*No, exit[\\s\\S]*Yes, I trust this folder", "answer": ["Down", "Enter"], "what": "folder trust", "folder": true, "say": "{label} asks whether to trust this folder. Open the live session and answer: orch run attach {ticket}" },
+          { "match": "Try the new fullscreen renderer", "answer": ["Down", "Enter"], "what": "renderer", "say": "{label} asks whether to try its new fullscreen renderer. Open the live session and answer: orch run attach {ticket}" },
           { "match": "trust this folder|Do you trust the files", "say": "{label} asks whether to trust this folder. Open the live session and answer: orch run attach {ticket}" }
         ]
       },
