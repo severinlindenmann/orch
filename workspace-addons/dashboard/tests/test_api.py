@@ -1451,6 +1451,15 @@ def test_session_list_route_answers_for_a_ticket_id_only(art):
     assert _get(art, "/api/sessions/t_other000x", {"Sec-Fetch-Site": "cross-site"})[0] == 403
 
 
+def test_ORCH_4273_session_lists_of_several_tickets_in_one_read(art):
+    """The Tickets list's Start buttons read their tickets' earlier sessions here at once (the fake lists none)."""
+    code, body, _ = _get(art, "/api/sessions/many?ids=t_other000x,t_second00x,..%2fx,t_x")
+    none = {"available": False, "sessions": []}
+    assert code == 200 and json.loads(body) == {"lists": {"t_other000x": none, "t_second00x": none}}
+    assert json.loads(_get(art, "/api/sessions/many")[1]) == {"lists": {}}
+    assert _get(art, "/api/sessions/many?ids=t_other000x", {"Sec-Fetch-Site": "cross-site"})[0] == 403
+
+
 def test_talk_route_answers_for_a_ticket_id_only(art):
     """ORCH-2204: the pane's Chat reads the helper's real conversation here; none on file says unavailable."""
     code, body, _ = _get(art, "/api/talk/t_other000x")
