@@ -30,6 +30,8 @@ struct Composer: View {
     /// Who can be tagged with @ here (ticket chats with more than one workspace, group chats). Empty = no picker.
     var mentionables: [Mentionable] = []
     @State private var tagged: [String] = []
+    /// ORCH-3550: the typed text holds a password or token; the sheet asks before anything is sent.
+    @State private var keyAsk: KeyAsk?
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -168,6 +170,15 @@ struct Composer: View {
                 MediaPicker { selection in Task { await sendMedia(selection) } }
                     .tint(Theme.brand)
             }
+            .sheet(item: $keyAsk) { ask in
+                KeyAskSheet(ask: ask, workspaceName: target.flatMap { model.workspace($0.workspace)?.name } ?? "your workspace",
+                            onKeep: { _, _ in keyAsk = nil },  // ORCH-3550 q1: the workspace side comes first (canKeep is false until then)
+                            onRemove: { values in
+                                text = KeyHints.removing(values, from: text)
+                                keyAsk = nil
+                                Task { await sendText() }
+                            })
+            }
     }
     private var composeRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
@@ -290,6 +301,7 @@ struct Composer: View {
         guard let target, !busy else { return }
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty else { return }
+        if let ask = ComposerRules.keyAsk(text, target: target, answering: reply?.answering != nil) { focused = false; keyAsk = ask; return }
         if ComposerRules.freesFieldOnSend(target: target, answering: reply?.answering != nil) { await sendFreely(target); return }
         model.haptic(reply?.answering != nil ? .light : .firm)
         busy = true; error = nil; micError = false
@@ -470,6 +482,14 @@ struct Composer: View {
 
 /// What the composer does on Send (ORCH-3434).
 enum ComposerRules {
+    /// ORCH-3550: typed text (never an answer to a question) that holds a password or token opens the key sheet before
+    /// Send. Keep is offered only when the workspace can keep the value out of its files; until it says so, only Remove.
+    static func keyAsk(_ text: String, target: SendTarget, answering: Bool, workspaceKeepsKeys: Bool = false) -> KeyAsk? {
+        guard !answering else { return nil }
+        let found = KeyHints.find(text)
+        if found == .none { return nil }
+        return KeyAsk(found: found, canKeep: workspaceKeepsKeys, forTicket: target.ticket != nil)
+    }
     /// A new topic does not wait for the relay (ORCH-3540): saved on the phone is enough to open its placeholder and go on.
     static func handsOverAtOnce(_ target: SendTarget) -> Bool {
         if case .newTopic = target { return true }
