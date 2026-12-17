@@ -1,4 +1,4 @@
-"""ORCH-4316: a new Claude API key credit takes its monthly limit from the Claude Console workspace limit when an
+"""ORCH-4316: a new Claude API key credit takes its monthly limit from the Anthropic Console workspace limit when an
 Admin API key is saved. A fake Anthropic server on this computer answers the two read-only calls (shapes copied
 from the API reference); no real call is ever made."""
 
@@ -134,7 +134,7 @@ def test_workspace_limit_is_taken(here, fake):
     save_admin(here)
     a, notes = add(here)
     assert a["limit"] == 150
-    assert "$150" in notes[0] and "Claude Console" in notes[0]
+    assert "$150" in notes[0] and "Anthropic Console" in notes[0]
     models, limits = fake.seen
     assert models[0].startswith("/v1/models") and models[1]["x-api-key"] == KEY
     q = parse_qs(urlsplit(limits[0]).query)
@@ -289,7 +289,7 @@ def test_the_command_prints_the_line_and_never_a_key(here, fake, capsys, monkeyp
     out = capsys.readouterr()
     assert code == 0, out.err
     data = json.loads(out.out)
-    assert data["account"]["rule"]["limits"][0]["value"] == 150 and "Claude Console" in data["limit_note"]
+    assert data["account"]["rule"]["limits"][0]["value"] == 150 and "Anthropic Console" in data["limit_note"]
     assert KEY not in out.out + out.err and ADMIN not in out.out + out.err
 
 

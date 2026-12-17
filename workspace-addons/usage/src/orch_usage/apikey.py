@@ -178,9 +178,9 @@ def add(
         _save_key(root, a["keyname"], value)
         if console is not None and console.reason != "no-admin-key":
             what = (
-                "monthly limit from the Claude Console"
+                "monthly limit from the Anthropic Console"
                 if console.limit
-                else "no limit from the Claude Console"
+                else "no limit from the Anthropic Console"
             )
             rows.append(store._line(who, what, a, None, console.limit if console.limit else console.reason))
     if console is not None and notes is not None:

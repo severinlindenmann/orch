@@ -63,7 +63,7 @@ them to run it (they paste the key when asked), or to use the Usage page (API cr
 It comes first in the order; a start Usage picks it runs one step at a time on that key, and the spend the helper
 reports counts against its limit (at the limit, new starts wait). The credit stays with the workspace when its
 folder is moved. An Anthropic credit added without a limit takes the monthly limit of its key's workspace in the
-Claude Console, when an Anthropic Admin API key is saved in the key store as `anthropic-admin` (two read-only
+Anthropic Console, when an Anthropic Admin API key is saved in the key store as `anthropic-admin` (two read-only
 calls; when they cannot read it, the credit has no limit and one line says why).
 
 When the key's credit is used up, helpers fall back to a subscription. A person can stop that for this workspace;

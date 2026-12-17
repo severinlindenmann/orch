@@ -1,4 +1,4 @@
-"""A new Claude API key credit takes its monthly dollar limit from the Claude Console (ORCH-4316).
+"""A new Anthropic API key credit takes its monthly dollar limit from the Anthropic Console (ORCH-4316).
 
 Only when a person adds a credit with no limit, the provider is anthropic and an Anthropic Admin API key is saved
 in the workspace key store as `anthropic-admin` (typed by a person, or handed out by the relay admin). Two read-only
@@ -190,10 +190,10 @@ def note(result: Result, label: str) -> str | None:
         return None
     if result.limit is not None:
         return (
-            f"Monthly limit ${result.limit:g}, taken from the Claude Console: the limit of the key's workspace "
+            f"Monthly limit ${result.limit:g}, taken from the Anthropic Console: the limit of the key's workspace "
             "(every key in that workspace shares it)."
         )
     return (
-        f"No monthly limit was taken from the Claude Console: {REASONS.get(result.reason, result.reason)}. "
+        f"No monthly limit was taken from the Anthropic Console: {REASONS.get(result.reason, result.reason)}. "
         f"Set one with: orch usage limit \"{label}\" '$100'"
     )
