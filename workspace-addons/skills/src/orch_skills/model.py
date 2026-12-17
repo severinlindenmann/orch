@@ -170,7 +170,14 @@ def _file_fix(where: str, what: str) -> str:
     return f"In its file on this computer, {what}, " + OFF_HERE
 
 
-def _skill_looks(root: Path, head: dict, meta: dict, keys: set[str], where: str = "workspace") -> list[dict]:
+def _skill_looks(
+    root: Path,
+    head: dict,
+    meta: dict,
+    keys: set[str],
+    where: str = "workspace",
+    idle: set[str] | frozenset = frozenset(),
+) -> list[dict]:
     out = []
     if meta.get("status") == "retired":
         out.append(
@@ -212,6 +219,14 @@ def _skill_looks(root: Path, head: dict, meta: dict, keys: set[str], where: str 
                     f"Needs the login {login}, which is not stored here",
                     "It needs a login that is not stored here.",
                     f"Store the login {login} with orch" + SET_UP + OFF_HERE,
+                )
+            )
+        elif login in idle:  # stored (the admin's from the relay, or here) but helpers cannot use it yet: one click
+            out.append(
+                _look(
+                    f"Helpers cannot use the login {login} yet",
+                    "It needs a login that helpers cannot use yet.",
+                    f"Turn {login} on under Logins (one click)",
                 )
             )
     rb = meta.get("review-by") or ""
@@ -309,7 +324,9 @@ def _mark_copies(items: list[dict]) -> None:
             it["copy_row"] = "Helpers can get both: open it to keep one."  # the row's hint (r-1130-1253-ws-6)
 
 
-def skills(root: Path, account_home: Path | None = None, keys: set[str] | None = None) -> list[dict]:
+def skills(
+    root: Path, account_home: Path | None = None, keys: set[str] | None = None, idle: set[str] | None = None
+) -> list[dict]:
     from orch import skills as core
 
     off = core.off_names(root)
@@ -371,7 +388,7 @@ def skills(root: Path, account_home: Path | None = None, keys: set[str] | None =
             if limits and where == "workspace":
                 t = limits[0]
                 item["tool_limit"] = f"{t['label']} {t['switches']['skill_limit']}, so {t['label']} still sees it"
-        looks = _skill_looks(root, head, meta, keys or set(), where) if item["on"] else []
+        looks = _skill_looks(root, head, meta, keys or set(), where, idle or set()) if item["on"] else []
         item["problems"], item["looks"] = [x["detail"] for x in looks], looks
         if where == "admin":
             item["actions"] = ["remove"]
@@ -676,22 +693,35 @@ def logins(root: Path) -> list[dict]:
                 "problems": [],
             }
         )
+    try:
+        from orch import cli_secret
+    except Exception:  # noqa: BLE001  the stand-alone page without the orch package: keys stay locked
+        cli_secret = None
     for k in keys:
         if k["name"] in used:
             continue
-        items.append(
-            {
-                "id": item_id("login", "admin" if k["source"] == "admin" else "workspace", "key-" + k["name"]),
-                "kind": "login",
-                "name": k["name"],
-                "where": "admin" if k["source"] == "admin" else "workspace",
-                "on": False,
-                "locked": "No key profile uses this key, so helpers cannot use it. A profile makes it usable",
-                "description": kind.get(k["type"], "Key") + ". Not given to helpers.",
-                "tools": {},
-                "problems": [],
-            }
-        )
+        it = {
+            "id": item_id("login", "admin" if k["source"] == "admin" else "workspace", "key-" + k["name"]),
+            "kind": "login",
+            "name": k["name"],
+            "where": "admin" if k["source"] == "admin" else "workspace",
+            "on": False,
+            "description": kind.get(k["type"], "Key") + ". Not given to helpers yet.",
+            "tools": {},
+            "problems": [],
+        }
+        prof = cli_secret.helper_profile_name(k["name"]) if cli_secret else None
+        if prof is None or prof in _profiles(root):
+            it["locked"] = "No key profile uses this key, so helpers cannot use it. A profile makes it usable"
+        else:  # MGMT-137: one click makes its profile with helper use on, no terminal
+            it.update(
+                switch="key",
+                profile=prof,
+                on_means="On: helpers may use it with any command",
+                off_means="Off: helpers cannot use it; you still can",
+                scope=PER_WORKSPACE,
+            )
+        items.append(it)
     return items
 
 
@@ -707,7 +737,9 @@ def build(root: Path, account_home: Path | None = None) -> dict:
         "schema": SCHEMA,
         "generated_at": now(),
         "tools": [t["label"] for t in _tools(root).values()],
-        "skills": skills(root, account_home, {x["name"] for x in lg}),
+        "skills": skills(
+            root, account_home, {x["name"] for x in lg}, {x["name"] for x in lg if x.get("switch") == "key"}
+        ),
         "instructions": instructions(root, account_home),
         "services": services(root, account_home),
         "services_checked_at": signin.read(root)["checked_at"],
@@ -715,6 +747,7 @@ def build(root: Path, account_home: Path | None = None) -> dict:
         "bin": skill_bin.rows(root, account_home),
     }
     _edit_offers(root, data)
+    _needed_by(data)
     for it in data["skills"]:
         if "edit" not in it:  # no Edit button in its panel: the fix points at the file itself (ORCH-3741)
             for look in it.get("looks", []):
@@ -729,6 +762,20 @@ def build(root: Path, account_home: Path | None = None) -> dict:
                 it["note"] = " and ".join(seen) + (" still sees it" if len(seen) == 1 else " still see it")
             it.setdefault("actions", [])
     return data
+
+
+def _needed_by(data: dict) -> None:
+    """A key row helpers cannot use yet names the skills that need it (their `requires-logins`, MGMT-137)."""
+    rows = {it["name"]: it for it in data["logins"] if it.get("switch") == "key"}
+    for sk in data["skills"]:
+        for login in [p.strip() for p in (sk.get("fields", {}).get("requires-logins") or "").split(",")]:
+            if login in rows:
+                rows[login].setdefault("needed_by", []).append(sk["name"])
+    for it in rows.values():
+        if it.get("needed_by"):
+            it["needed_by"] = list(dict.fromkeys(it["needed_by"]))
+            # first: the list shows only the first sentence
+            it["description"] = "Needed by " + ", ".join(it["needed_by"]) + ". " + it["description"]
 
 
 NOT_EDITABLE = {
@@ -796,6 +843,13 @@ def turn(root: Path, target: str, on: bool, account_home: Path | None = None, wh
         _relink(root)
     elif it["kind"] == "service":
         changed = _turn_service(root, tl, it, on)
+    elif it["kind"] == "login" and it["switch"] == "key":
+        if not on:
+            return {"item": it, "changed": False}  # not given to helpers: already off
+        from orch import cli_secret
+
+        made = cli_secret.let_helpers_use_key(root, it["name"], who, it.get("needed_by", []))
+        return {"item": find(root, item_id("login", "workspace", made["profile"]), account_home), "changed": True}
     elif it["kind"] == "login":
         from orch import cli_secret
 

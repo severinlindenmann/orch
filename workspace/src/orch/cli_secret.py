@@ -100,6 +100,78 @@ def set_agents(root, name: str, on: bool, who: str) -> bool:
     return True
 
 
+def _a_helper_env() -> bool:
+    """A helper tool or an orch run in the environment: never a person's click, whatever `who` says."""
+    return bool(os.environ.get("ORCH_RUN") or os.environ.get("ORCH_AGENT") or tickets.agent_tool())
+
+
+def helper_profile_name(key: str) -> str | None:
+    """The profile name a key gets when a person lets helpers use it with one click (MGMT-137):
+    google-sa.json -> google-sa-json. None when no usable name comes out of it."""
+    name = re.sub(r"-+", "-", re.sub(r"[^a-z0-9-]", "-", key.lower())).strip("-")
+    name = re.sub(r"^[^a-z]+", "", name)[:32].rstrip("-")
+    if keystore.env_denied(helper_variable(key), "env"):  # PATH, LD_PRELOAD...: never a helper's variable
+        return None
+    return name if keystore.PROFILE_RE.match(name) else None
+
+
+def helper_variable(key: str) -> str:
+    """The variable helpers find the key in: teams-webhook -> TEAMS_WEBHOOK (KEY_ in front when it would start
+    with a digit)."""
+    var = env_name(key)
+    return var if keystore.ENV_RE.match(var) else "KEY_" + var
+
+
+def helper_profile(key: str, type_: str | None, skills: list[str] | tuple = ()) -> dict:
+    """The profile that lets helpers use `key` in any command: a key file comes as a file path in the
+    variable (`orch secret file`), every other key as the value in it (`orch secret env`)."""
+    var = helper_variable(key)
+    prof: dict = {"allow_get": False, "agents_may_env": True}
+    if type_ == "key-file":
+        prof.update(env={}, files={var: key}, extra=[var])
+    else:
+        prof["env"] = {var: key}
+    named = [x for x in dict.fromkeys(skills) if keystore.SKILL_RE.match(x)][:16]
+    if named:
+        prof["skills"] = named
+    return prof
+
+
+def let_helpers_use_key(root, key: str, who: str, skills: list[str] | tuple = ()) -> dict:
+    """One click on the Skills page (MGMT-137): a stored key (the admin's from the relay, or this workspace's)
+    that no profile uses gets its own profile with helper use on, so a shared skill that needs it works with
+    no terminal command. A person's action only (the caller checked). Returns {"profile", "variable", "mode"};
+    Refused when the key is not stored, already in a profile, or its name is taken by another profile."""
+    if not str(who).startswith("human:") or _a_helper_env():
+        raise Refused("Refused: only a person lets helpers use a key, on the Skills page.")
+    name = helper_profile_name(key)
+    if name is None:
+        raise Refused(f"Refused: orch cannot make a profile name from the key name {key}.")
+    with orch_home._key_lock(orch_home.key_dir(root)):
+        stored = {k["name"]: k for k in keystore.list_keys(root) if k.get("state") != keystore.NEEDS_REENTRY}
+        if key not in stored:
+            raise Refused(f"Refused: there is no key named {key}.")
+        profiles = keystore.read_profiles(root)
+        using = sorted(
+            p
+            for p, v in profiles.items()
+            if key in {*v.get("env", {}).values(), *v.get("files", {}).values()}
+        )
+        if using:
+            raise Refused(
+                f"Refused: the profile {using[0]} already uses {key}. Turn that one on for helpers."
+            )
+        if name in profiles:
+            raise Refused(f"Refused: there is already a profile named {name} for other uses.")
+        prof = helper_profile(key, stored[key].get("type"), skills)
+        profiles[name] = prof
+        keystore.write_profiles(root, profiles)
+    secretrun.record_change(root, "profile.set", name, who)
+    secretrun.record_change(root, "profile.agents_enable", name, who)
+    var = next(iter(prof.get("files") or prof["env"]))
+    return {"profile": name, "variable": var, "mode": "file" if prof.get("files") else "env"}
+
+
 def _ticket_id(root, ref) -> str:
     """The id of an existing ticket (a key like DM1-12 works too), or Refused."""
     tid = tickets.resolve(root, ref)
@@ -181,6 +253,24 @@ def keep_new_key(root, name: str, type_: str, value, ticket: str, who: str, *, f
             raise
 
 
+def _keeps_helper_use(old: dict | None, new: dict) -> bool:
+    """`profile set` keeps helper use (MGMT-137) only when the profile was on and reaches no more than before:
+    every key it names was named before, its command is the same or none, and the real home and any-command
+    only when it had them. A person who widens a profile turns helper use on again on purpose."""
+    if not old or old.get("agents_may_env") is not True:
+        return False
+
+    def keys(p):
+        return {*(p.get("env") or {}).values(), *(p.get("files") or {}).values()}
+
+    return (
+        keys(new) <= keys(old)
+        and (not new.get("run") or new["run"] == old.get("run"))
+        and all(not new.get(f) or old.get(f) is True for f in ("real_home", "any_command"))
+        and set(new.get("extra") or []) <= set(old.get("extra") or [])
+    )
+
+
 def _change_profile(root, args, who):
     """Returns the extra fields for the answer (the resolved command, warnings)."""
     name, action = args.name, args.profile_action
@@ -189,6 +279,10 @@ def _change_profile(root, args, who):
         profiles = keystore.read_profiles(root)  # a damaged file refuses here
         if action == "set":
             profile = {section: _pairs(getattr(args, section)) for section in ("env", "files", "set")}
+            # helper use stays as the person set it (MGMT-137): set after agents-enable no longer turns it
+            # off; printing the key (allow_get) is asked for again
+            # (outside review): only while it reaches no more than before: no other key, no new command,
+            # not the real home; else it goes off and the answer says so (decided below, once it is built)
             profile.update(allow_get=False, agents_may_env=False)
             secretrun.check_arguments(root, profile["set"].values())
             if args.real_home:
@@ -208,6 +302,14 @@ def _change_profile(root, args, who):
                 profile["extra"] = list(args.extra)
             if args.ticket:
                 profile["tickets"] = list(dict.fromkeys(_ticket_id(root, t) for t in args.ticket))
+            old = profiles.get(name)
+            profile["agents_may_env"] = _keeps_helper_use(old, profile)
+            if old and old.get("agents_may_env") is True and not profile["agents_may_env"]:
+                extra.setdefault("warnings", []).append(
+                    f"Helper use of {name} is off now: it names other keys or a new command. "
+                    f"Turn it on again on the Skills page (Logins) or with "
+                    f"orch secret profile agents-enable {name}."
+                )
             profiles[name] = profile
         else:
             if action == "remove":

@@ -577,7 +577,7 @@ def _listener():
 
 def _refused(run, *cmd, profile="lock", mode="env"):
     code, out, err = run("secret", mode, profile, "--", *cmd)
-    assert code == 2 and "agents may only run this profile's own command" in err, (code, out, err)
+    assert code == 2 and "helpers may only run this profile's own command" in err, (code, out, err)
     assert TOKEN2 not in out + err
     return out, err
 
@@ -714,14 +714,41 @@ def test_file_mode_has_the_same_limit(lock, run, ws):
     assert run("secret", "file", "flock", "--", PY, "-c", "pass")[0] == 0
 
 
-def test_profile_set_turns_the_switch_off_again(lock, run, ws, monkeypatch):
+def test_profile_set_keeps_helper_use_as_it_was(lock, run, ws, monkeypatch):
+    """MGMT-137: setting a profile up again after agents-enable never turns helper use off silently."""
+    _enable_agents(run, monkeypatch, ws)
+    code, out, err = _as_person(
+        run, monkeypatch, ws, ("set", "lock"), "lock", "--env", "LOCK_TOKEN=other-token"
+    )  # the same key, its command dropped: it reaches no more than before
+    assert code == 0, out + err
+    assert keystore.read_profiles(ws)["lock"]["agents_may_env"] is True and "off now" not in out + err
+    assert run("secret", "env", "lock", "--", "/bin/sh", "-c", "echo hi")[0] == 0
+
+
+def test_profile_set_that_names_another_key_turns_helper_use_off_and_says_so(lock, run, ws, monkeypatch):
     _enable_agents(run, monkeypatch, ws)
     code, out, err = _as_person(
         run, monkeypatch, ws, ("set", "lock"), "lock",
+        "--env", "LOCK_TOKEN=api-token", "--run", PY, "--run=-c", "--run", "pass",
+    )  # fmt: skip
+    assert code == 0, out + err
+    assert "Helper use of lock is off now" in out + err and "agents-enable lock" in out + err
+    _refused(run, "/bin/sh", "-c", "echo hi")
+
+
+def test_profile_set_of_a_new_profile_leaves_helper_use_off(lock, run, ws, monkeypatch):
+    code, out, err = _as_person(
+        run, monkeypatch, ws, ("set", "fresh"), "fresh",
         "--env", "LOCK_TOKEN=other-token", "--run", PY, "--run=-c", "--run", "pass",
     )  # fmt: skip
     assert code == 0, out + err
-    _refused(run, "/bin/sh", "-c", "echo hi")
+    _refused(run, "/bin/sh", "-c", "echo hi", profile="fresh")
+
+
+def test_the_refusal_names_the_switch_that_allows_it(lock, run):
+    out, err = _refused(run, "/bin/sh", "-c", "echo hi")
+    assert "orch secret profile agents-enable lock" in err and "Skills page" in err
+    assert "any command" not in err and "--any-command" not in err
 
 
 # --------------------------------------------------------------------------- review fixes (Opus, #459)
@@ -1447,7 +1474,7 @@ def test_h1_unproven_in_a_run_may_only_run_the_profiles_own_command(
     code, out, err = run(
         "secret", "env", "plain", "--", "/bin/sh", "-c", 'echo "$PLAIN_TOKEN"', unproven=True
     )
-    assert code == 2 and "agents may only run this profile's own command" in err
+    assert code == 2 and "helpers may only run this profile's own command" in err
     assert {e["refused"] for e in events} == {"agent_command"}
 
 
@@ -1991,3 +2018,78 @@ def test_a_helper_cannot_add_or_remove_a_key(ws, run, monkeypatch, env):
     assert run("secret", "add", "NAME", "--type", "token")[0] == 2
     assert run("secret", "remove", "NAME")[0] == 2
     assert run("secret", "add", "NAME", "--type", "token", unproven=True)[0] == 2
+
+
+# ----------------------------------------------------- one click for a shared key (MGMT-137, ORCH-4331)
+
+
+def _click(monkeypatch, ws, key, skills=()):
+    """A person's click on the Skills page: no helper in the environment for the call."""
+    from orch import cli_secret
+
+    with monkeypatch.context() as m:
+        for mark in ("CLAUDECODE", "ORCH_RUN", "ORCH_TICKET", "ORCH_AGENT"):
+            m.delenv(mark, raising=False)
+        return cli_secret.let_helpers_use_key(ws, key, "human:anna", skills)
+
+
+def test_one_click_lets_helpers_use_an_admin_key_with_any_command(store, run, in_run, events, monkeypatch):
+    """The admin shares a key by relay refresh; one click on the Skills page (let_helpers_use_key) and the
+    receiving workspace's helper runs any command with it: no profile set, no agents-enable."""
+    from orch import cli_secret
+
+    keystore.set_admin(store, {"acme-sql.key": TOKEN})
+    code, out, err = run("secret", "env", "acme-sql.key", "--", "/bin/sh", "-c", "echo hi")
+    assert (
+        code == 2 and "turn it on for helpers on the Skills page" in err
+    )  # before the click: the hint names the switch
+    with pytest.raises(Refused, match="only a person"):  # the helper itself cannot click
+        cli_secret.let_helpers_use_key(store, "acme-sql.key", "human:anna", ["acme-sql"])
+    made = _click(monkeypatch, store, "acme-sql.key", ["acme-sql"])
+    assert made == {"profile": "acme-sql-key", "variable": "ACME_SQL_KEY", "mode": "env"}
+    prof = keystore.read_profiles(store)["acme-sql-key"]
+    assert prof["agents_may_env"] is True and prof["skills"] == ["acme-sql"] and not prof.get("allow_get")
+    code, out, err = run(
+        "secret", "env", "acme-sql-key", "--", "/bin/sh", "-c", 'test "$ACME_SQL_KEY" = ' + TOKEN
+    )
+    assert code == 0, (out, err)
+    assert TOKEN not in out + err
+    assert {e["action"] for e in events if e.get("kind") == "secret.change"} >= {
+        "profile.set",
+        "profile.agents_enable",
+    }
+    items = {i["name"]: i for i in json.loads(run("secret", "list", "--json")[1])["items"]}
+    assert items["acme-sql.key"]["state"] == "ok" and items["acme-sql.key"]["source"] == "admin"
+    code, out, err = run("secret", "env", "acme-sql.key", "--", "/bin/sh", "-c", "echo hi")
+    assert code == 2 and "is in the profile acme-sql-key: use that name" in err
+
+
+def test_one_click_refuses_a_key_in_a_profile_a_missing_key_and_a_taken_name(store, monkeypatch):
+    with pytest.raises(Refused, match="already uses other-token"):
+        _click(monkeypatch, store, "other-token")
+    with pytest.raises(Refused, match="no key named"):
+        _click(monkeypatch, store, "nope")
+    keystore.add(store, "plain", "token", TOKEN)  # a key named like the profile plain, which uses another key
+    with pytest.raises(Refused, match="already a profile named plain"):
+        _click(monkeypatch, store, "plain")
+    keystore.add(store, "ld-preload", "token", TOKEN)  # its variable would be LD_PRELOAD: never
+    with pytest.raises(Refused, match="cannot make a profile name"):
+        _click(monkeypatch, store, "ld-preload")
+
+
+def test_a_key_file_comes_as_a_file_and_names_are_made_usable():
+    from orch import cli_secret
+
+    assert cli_secret.helper_profile_name("Google-SA.json") == "google-sa-json"
+    assert cli_secret.helper_profile_name("1password") == "password"
+    assert cli_secret.helper_profile_name("123") is None
+    assert cli_secret.helper_variable("1password") == "KEY_1PASSWORD"
+    prof = cli_secret.helper_profile("sa", "key-file")
+    assert prof["files"] == {"SA": "sa"} and prof["extra"] == ["SA"] and prof["env"] == {}
+    keystore._profile_check({"sa": prof}, set())
+
+
+def test_an_admin_key_no_profile_uses_lists_as_unused_not_managed(store, run):
+    keystore.set_admin(store, {"shared-one": TOKEN})
+    items = {i["name"]: i for i in json.loads(run("secret", "list", "--json")[1])["items"]}
+    assert items["shared-one"]["state"] == "unused" and items["shared-one"]["source"] == "admin"
