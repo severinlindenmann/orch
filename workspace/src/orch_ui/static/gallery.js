@@ -162,6 +162,7 @@ document.addEventListener('click', e => {
  boxes().forEach(x=>x.addEventListener('change',draw));all.addEventListener('change',()=>{boxes().forEach(x=>{x.checked=all.checked});draw()});draw();
  q('#g-bulk-busy').append(UI.bulkBar({label:'Selected tickets, saving (sample)',busy:'Saving 2 of 5…',actions:acts(),clear:{label:'Clear'}}))}}
 
+if(document.getElementById('notebook-sample')&&FileViewer.renderNotebook) fetch('samples/sample-notebook.ipynb').then(r=>r.json()).then(nb=>document.getElementById('notebook-sample').append(FileViewer.renderNotebook(nb))).catch(()=>{});
 if(document.getElementById('safe-prose-sample')) document.getElementById('safe-prose-sample').append(FileViewer.renderMd('## Preview ready\n\n- **Open** https://example.org/preview\n- [Read the notes](https://example.org/notes)\n\n`orch services list`\n\n<script> is text, never code.'));
 
 if(document.getElementById('device-qr-sample')) document.getElementById('device-qr-sample').append(OrchQR.svg('https://example.org/'));

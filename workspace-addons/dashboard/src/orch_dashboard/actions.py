@@ -40,41 +40,18 @@ except ImportError:  # standalone use without orch: nothing runs
 MAX_TEXT = 2000
 LONG_TEXT = 1500  # a longer new-ticket text is kept as a file (note.md), the Note stays short
 MAX_LONG = 500_000  # characters of one long text (core refuses a file over 2 MB)
-# Mirror of orch.tickets (ATTACH_TEXT/ATTACH_IMAGES/ATTACH_AUDIO/ATTACH_ORIGINALS/ATTACH_MAX): refuse early, before a
-# ticket is made. orch decides.
-ATTACH_EXT = frozenset(
+# Mirror of orch.tickets (ATTACH_REFUSED/ATTACH_MAX): refuse early, before a ticket is made. orch decides. A file
+# the person adds may be any type (ORCH-3941) but one that runs when opened: a program, an installer, an Office file
+# with macros.
+ATTACH_REFUSED = frozenset(
     {
-        "txt",
-        "md",
-        "csv",
-        "tsv",
-        "json",
-        "log",
-        "yml",
-        "yaml",
-        "toml",
-        "ini",
-        "png",
-        "jpg",
-        "jpeg",
-        "gif",
-        "webp",
-        "webm",
-        "ogg",
-        "m4a",
-        "mp3",
-        "wav",
-        # ORCH-2742: a PDF or an Office document, kept as it is (ATTACH_ORIGINALS)
-        "pdf",
-        "docx",
-        "xlsx",
-        "pptx",
-        "odt",
-        "ods",
-        "odp",
-        "rtf",
+        *("exe", "msi", "msix", "com", "scr", "bat", "cmd", "dll", "sys", "cpl", "pif", "vbs", "vbe", "wsf"),
+        *("wsh", "hta", "lnk", "jar", "apk", "app", "dmg", "pkg"),
+        *("doc", "dot", "docm", "dotm", "xls", "xlt", "xlsm", "xltm", "xlsb", "xlam"),
+        *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam"),
     }
 )
+ATTACH_TYPE = re.compile(r"[a-z0-9_-]{1,16}")
 ATTACH_MAX = 25 * 1024 * 1024
 TID = re.compile(r"t_[a-z0-9]{6,16}")
 QID = re.compile(r"q[0-9]{1,4}")
@@ -487,10 +464,14 @@ def attachments(op, args) -> list[tuple[str, bytes]]:
         else:
             raise BadRequest("That file could not be read. Add it again.")
         ext = f["name"].rsplit(".", 1)[-1].lower() if "." in f["name"] else ""
-        if ext not in ATTACH_EXT:
+        if ext in ATTACH_REFUSED:
             raise BadRequest(
-                f"{f['name'][:60]}: only text files, pictures, voice recordings, PDF and Office documents "
-                "can be added."
+                f"{f['name'][:60]}: this kind of file runs when opened (a program or an Office file with "
+                "macros) and cannot be added. Save a document as docx, xlsx or pptx, or zip the file."
+            )
+        if not ATTACH_TYPE.fullmatch(ext):
+            raise BadRequest(
+                f"{f['name'][:60]}: the file needs a name with a type at the end, like report.html."
             )
         if len(raw) > ATTACH_MAX:
             raise BadRequest(f"{f['name'][:60]} is over 25 MB. Choose a smaller file.")

@@ -6917,6 +6917,20 @@ ATTACH_ORIGINALS = {
     "odp": (b"PK\x03\x04",),
     "rtf": (b"{\\rtf",),
 }
+# ORCH-3941: a helper's or the person's own file (`originals=True`) may be any other type too: a web page,
+# code, a notebook, an SVG, a zip, a data export. It is kept byte for byte; orch never opens or runs it, and
+# the dashboard shows it in its file viewer (a web page only in a sandboxed frame) or hands it out as a
+# download. Only files that run when a person opens them stay out: programs and installers, and Office files
+# with macros (save those as docx, xlsx or pptx). A phone or another workspace still sends only text,
+# pictures and voice.
+ATTACH_REFUSED = frozenset(
+    {
+        *("exe", "msi", "msix", "com", "scr", "bat", "cmd", "dll", "sys", "cpl", "pif", "vbs", "vbe", "wsf"),
+        *("wsh", "hta", "lnk", "jar", "apk", "app", "dmg", "pkg"),
+        *("doc", "dot", "docm", "dotm", "xls", "xlt", "xlsm", "xltm", "xlsb", "xlam"),
+        *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam"),
+    }
+)
 ATTACH_MAX = 25 * 1024 * 1024  # one attached file: the one limit (dashboard and Focus use it too)
 LONG_TEXT = 1500  # a text longer than this is kept as a file (note.md); the Note stays short
 PASTED_NAME = "note.md"
@@ -6924,8 +6938,9 @@ PASTED_NAME = "note.md"
 
 def attach_name(hint, originals: bool = False) -> str:
     """The file name the SERVER keeps: the base name of the hint only, safe characters, an allowed type.
-    A name from a browser or a phone is a hint, never a path. `originals`: a file a helper made (a
-    presentation, a document, a spreadsheet, a PDF) is allowed too."""
+    A name from a browser or a phone is a hint, never a path. `originals`: a file a helper made or the
+    person added (`orch ticket attach`) may be any type but one that runs when opened (ATTACH_REFUSED,
+    ORCH-3941)."""
     base = re.split(r"[\\/]", clean_untrusted(str(hint), 1000))[-1].strip().strip(". ")
     base = _name_chars(base)
     base = re.sub(r"\.{2,}", ".", base)
@@ -6933,16 +6948,17 @@ def attach_name(hint, originals: bool = False) -> str:
     ext = ext.lower()
     stem = stem.strip()[:80].strip(". ")
     allowed = ext in ATTACH_TEXT or ext in ATTACH_IMAGES or ext in ATTACH_AUDIO
-    if originals and ext in ATTACH_ORIGINALS:
-        allowed = True
+    if originals:  # ORCH-3941: any type but one that runs when opened (ATTACH_REFUSED)
+        allowed = bool(re.fullmatch(r"[a-z0-9_-]{1,16}", ext)) and ext not in ATTACH_REFUSED
     if not dot or not stem.strip("._ -") or not allowed:
-        if originals:
+        if originals and dot and ext in ATTACH_REFUSED:
             raise Refused(
-                "That kind of file cannot be attached. Text files, pictures, voice recordings, PDF and "
-                "Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) can. Any other file (a web "
-                "page, a table, code, a zip): put it in the ticket's artifacts folder (orch ticket "
-                "artifacts-dir <id>); it shows on the ticket by itself."
+                "That kind of file cannot be attached: it runs when someone opens it (a program, an "
+                "installer or an Office file with macros). Save a document as docx, xlsx or pptx, or zip "
+                "the file."
             )
+        if originals:
+            raise Refused("That file needs a name with a type at the end, like report.html or data.csv.")
         raise Refused("That kind of file cannot be attached. Text files, pictures and voice recordings can.")
     if stem.split(".")[0].lower() in _WIN_RESERVED:
         stem = "_" + stem
@@ -6971,7 +6987,7 @@ def _check_attach(name: str, data) -> str:
         )
         if not ok:
             raise Refused("That recording is not what its name says.")
-    else:
+    elif ext in ATTACH_TEXT:
         if b"\x00" in data:
             raise Refused("That file is not plain text. Save it as plain text and add it again.")
         try:
