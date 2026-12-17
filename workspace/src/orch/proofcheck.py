@@ -1,18 +1,19 @@
 """ORCH-4329 (owner picked plan A on ORCH-3588, Part C): the proof check before Review.
 
-Stage 1, a program (no AI), runs when a helper moves its ticket to Review (or Done): it finds the kind of work,
-checks the must-proofs of that kind (orch's defaults, below), that every part of Done when has a task and that
-visual work shows its result (ORCH-4328, `pictures.check`). The points go on the ticket (`proof_check`) and on
-its Review card ("Evidence check: 4 of 4 shown").
+Stage 1, a program (no AI), runs when a helper moves its ticket to Review (or Done): it finds the kind of
+work, checks the must-proofs of that kind (orch's defaults, below), that every part of Done when has a task
+and that visual work shows its result (ORCH-4328, `pictures.check`). The points go on the ticket
+(`proof_check`) and on its Review card ("Evidence check: 4 of 4 shown").
 
 A must-proof that is missing sends the work back to the helper at once (the move is refused with the list).
 Send-backs share ONE counter with the Reviewer, its second look and the Auto Reviewer (`reviewer.rounds`): at
 most two rounds in all, then the ticket goes to Review with the missing points marked, never blocked. A point
 the helper cannot fix (no picture possible: `--no-picture`) is marked, it does not burn a round.
 
-Only what a program can see counts as a must: a linked pull request, a check that ran (`--command`, `orch check
-record`), a file or link, a picture of the result. "Also" points are shown and never send anything back; nor do
-the must-proofs of a kind guessed only from the ticket's words (campaign, data, ...): they show as missing.
+Only what a program can see counts as a must: a linked pull request, a check that ran (`--command`, `orch
+check record`), a file or link, a picture of the result. "Also" points are shown and never send anything back;
+nor do the must-proofs of a kind guessed only from the ticket's words (campaign, data, ...): they show as
+missing.
 """
 
 from __future__ import annotations
@@ -80,7 +81,10 @@ PROGRAMS = (
 )
 
 
-MAKERS = ("agent:release-keeper", "agent:dev-expert")  # their own role tickets (security reviews, release walks)
+MAKERS = (
+    "agent:release-keeper",
+    "agent:dev-expert",
+)  # their own role tickets (security reviews, release walks)
 
 
 def by_program(ticket: dict, actor: str) -> bool:
@@ -177,7 +181,7 @@ def _prs(root: Path, ticket: dict) -> list[str]:
 def check(root: Path, ticket: dict, pics: dict | None = None) -> dict:
     """Stage 1. {kind, label, points: [{name, state, must}], shown, total, missing: [names], marked: [names],
     line}. Pure reading: files only, no network, runs nothing."""
-    from orch import reviewer, tickets
+    from orch import tickets
 
     pics = pics if pics is not None else pictures.check(root, ticket)
     prs = _prs(root, ticket)
@@ -191,7 +195,12 @@ def check(root: Path, ticket: dict, pics: dict | None = None) -> dict:
         points.append({"name": PROOFS[p], "state": _has(p, ticket, prs, pics), "must": True, "sure": sure})
     if pics["visual"] and "pictures" not in must:  # Part B: visual work always shows its result
         points.append(
-            {"name": PROOFS["pictures"], "state": _has("pictures", ticket, prs, pics), "must": True, "sure": True}
+            {
+                "name": PROOFS["pictures"],
+                "state": _has("pictures", ticket, prs, pics),
+                "must": True,
+                "sure": True,
+            }
         )
     uncovered = tickets.proof_state(ticket)["uncovered"]
     if str(ticket.get("done_when") or "").strip():
@@ -246,7 +255,8 @@ def refusal(res: dict, key: str, round_no: int) -> str:
     """The plain refusal at the move to Review (exit 2): every missing point at once (round 1 lists all)."""
     miss = [p for p in res["points"] if p["must"] and p.get("sure") and p["state"] == "missing"]
     lines = [
-        f"Not done yet: the evidence check ({res['label']} work) found {len(miss)} thing{'s' if len(miss) != 1 else ''} "
+        f"Not done yet: the evidence check ({res['label']} work) found {len(miss)} "
+        f"thing{'s' if len(miss) != 1 else ''} "
         f"missing (send-back {round_no} of {MAX_ROUNDS}):"
     ]
     for p in miss:
@@ -291,7 +301,7 @@ def chip(stored: dict | None) -> dict | None:
 
 
 def strip_text(stored: dict | None) -> str:
-    """The strip's line under its title ("Evidence check: 1 missing"): what is missing, without the title again."""
+    """The strip's line under its title ("Evidence check: 1 missing"): what is missing, without the title."""
     if not isinstance(stored, dict):
         return ""
     from orch import reviewer

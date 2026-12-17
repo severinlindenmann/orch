@@ -144,7 +144,9 @@ def test_an_open_pull_request_goes_back_to_the_helper_once(proj, run, new_ticket
     tickets.set_status(proj, tid, "review", "human:tester")
     reviewer.run(proj)
     assert tickets.load(proj, tid)["status"] == "review"
-    assert _lines(proj, tid)[-1].startswith("Left for you by the Reviewer: sent back twice already and still:")
+    assert _lines(proj, tid)[-1].startswith(
+        "Left for you by the Reviewer: sent back twice already and still:"
+    )
 
 
 def test_an_open_release_into_main_waits_for_the_owner(proj, run, new_ticket, facts, on, no_starts):

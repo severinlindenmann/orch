@@ -1661,8 +1661,9 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
 
 
 def _evidence_strip(card: dict, stored: dict | None) -> None:
-    """ORCH-4329: the evidence check's points in the strip above the buttons: all shown adds one line to a good
-    strip; a missing point (red: sure, yellow: a kind guessed from the ticket's words) takes over a good one."""
+    """ORCH-4329: the evidence check's points in the strip above the buttons: all shown adds one line to a
+    good strip; a missing point (red: sure, yellow: a kind guessed from the ticket's words) takes over a good
+    one."""
     ch = proofcheck.chip(stored)
     if not ch:
         return
@@ -1673,7 +1674,12 @@ def _evidence_strip(card: dict, stored: dict | None) -> None:
         return
     if left["tone"] == "bad" or (left["tone"] == "warn" and ch["tone"] == "warn"):
         return  # a stronger line is there already (no picture of the result, a failed check)
-    card["left"] = {"tone": ch["tone"], "title": ch["text"], "text": proofcheck.strip_text(stored), "icon": "list"}
+    card["left"] = {
+        "tone": ch["tone"],
+        "title": ch["text"],
+        "text": proofcheck.strip_text(stored),
+        "icon": "list",
+    }
     if ch["tone"] == "bad":
         card["suggest"] = "no"
 

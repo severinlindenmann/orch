@@ -2032,9 +2032,9 @@ def _check_result_pictures(root: Path, ticket: dict, by: str, no_picture: str | 
 
 
 def _check_proof(root: Path, ticket: dict, by: str) -> None:
-    """ORCH-4329 stage 1: the must-proofs of the kind of work. Missing ones send the work back at once (exit 2,
-    one round on the counter the reviewers share); out of rounds it goes on with the points marked. The points
-    land on the ticket for its Review card either way."""
+    """ORCH-4329 stage 1: the must-proofs of the kind of work. Missing ones send the work back at once
+    (exit 2, one round on the counter the reviewers share); out of rounds it goes on with the points marked.
+    The points land on the ticket for its Review card either way."""
     from orch import proofcheck, reviewer
 
     if proofcheck.by_program(ticket, by):
@@ -2049,7 +2049,8 @@ def _check_proof(root: Path, ticket: dict, by: str) -> None:
     ticket["proof_check"] = proofcheck.record(ticket, res, now(), done if res["missing"] else 0)
     text = res["line"]
     if res["missing"]:
-        text += f" {reviewer.sent_back_text(done)[:1].upper()}{reviewer.sent_back_text(done)[1:]}: it is yours now."
+        said = reviewer.sent_back_text(done)
+        text += f" {said[:1].upper()}{said[1:]}: it is yours now."
     add_history(ticket, by, text[: proofcheck.LINE_MAX])
 
 
