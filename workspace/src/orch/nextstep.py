@@ -403,6 +403,9 @@ def _addon_add(d, args) -> str:
 
 
 def _addon_check(data, args) -> str:
+    made_here = "own-addons" in str(args.name).replace("\\", "/").split("/")
+    if isinstance(data, dict) and data.get("ok") and made_here:  # only a person turns it on (ORCH-4321)
+        return "try every command with orch addon try, then ask the person to turn it on: orch ask"
     if isinstance(data, dict) and data.get("ok"):
         return f"turn it on with: orch addon add {args.name}"
     return f"fix what is listed, then run orch addon check {args.name} again"

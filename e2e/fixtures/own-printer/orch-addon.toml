@@ -1,0 +1,27 @@
+schema = "orch.addon/1"
+orch_api = 1
+name = "printer"
+version = "0.1.0"
+description = "Ink watch: the office printer's state, its ink and the last documents printed."
+run = "main"
+skill = "skill"
+
+[about]
+group = "computer"
+can = "See the printer's state, its ink and what was printed"
+until = "Helpers cannot see the printer"
+
+[dashboard]
+label = "Ink watch"
+icon = "box"
+order = 80
+subtitle = "The office printer: state, ink and the last documents printed."
+
+[permissions]
+reads = ["fake-printer/printer.json"]
+
+[[home_card]]
+title = "Ink watch"
+args = ["card", "--json"]
+size = "wide"
+refresh = 60

@@ -114,11 +114,25 @@ def check_light(m: dict, name: str, base: Path) -> None:
             raise Refused(
                 f"An add-on made here cannot have {what} ({k}). Make it a full add-on in a git repo for that."
             )
+    left = [
+        k
+        for k, v in (("description", m["description"]), *(m.get("about") or {}).items())
+        if _template_words(v)
+    ]
+    if left:
+        raise Refused(f"Write its own words in {', '.join(left)}: it still has the template's.")
     for k, what in NOT_LIGHT_TRUE.items():
         if m.get(k) is True:
             raise Refused(
                 f"An add-on made here cannot have {what} ({k}). Make it a full add-on in a git repo for that."
             )
+
+
+TEMPLATE_WORDS = ("say in one sentence", "Say what helpers")
+
+
+def _template_words(v: object) -> bool:
+    return isinstance(v, str) and any(w.lower() in v.lower() for w in TEMPLATE_WORDS)
 
 
 def read_folder(root: Path, name: str) -> tuple[dict, dict[str, bytes], str]:
@@ -315,7 +329,7 @@ def card(root: Path, name: str) -> dict:
 def _commands(files: dict[str, bytes]) -> list[str]:
     """The subcommands main.py names in its COMMANDS tuple (the template's convention; read, never run)."""
     src = files.get(RUN_FILE, b"").decode("utf-8", "replace")
-    hit = re.search(r"^COMMANDS\s*=\s*\(([^)]*)\)", src, re.M)
+    hit = re.search(r"^COMMANDS\s*=\s*[({]([^)}]*)[)}]", src, re.M)
     if not hit:
         return []
     return [w for w in re.findall(r"['\"]([a-z][a-z0-9-]{0,20})['\"]", hit.group(1))][:12]
@@ -702,8 +716,8 @@ skill = "skill"
 
 [about]
 group = "computer"
-can = "Say what helpers can do with it"
-until = "Say what helpers cannot do without it"
+can = "Say what helpers can do with it (shown in Settings)"
+until = "Say what helpers cannot do while it is off"
 
 # Its page in the dashboard: drawn from the blocks `orch {name} view --json` prints.
 [dashboard]
@@ -727,20 +741,31 @@ refresh = 120
 _MAIN = '''"""orch {name}: an add-on made in this workspace (the light kind). Standard library only.
 
 Every command takes --json: exit 0 = one JSON value on stdout; exit 2 = refused, {{"error": "<plain words>"}}.
-`card` and `view` print an orch.addon-view/1 view (blocks: stat, list, chart, chips) that the dashboard draws.
-Made from skill: {skill}
+`card` (the Home card) and `view` (its page) print an orch.addon-view/1 view; the blocks they may use:
+  {{"type": "stat", "label": "...", "value": "..." or 3, "tone": "good|warn|bad|neutral"}}
+  {{"type": "list", "title": "...", "items": [{{"title": "...", "subtitle": "...", "meta": ["14:02"]}}],
+   "empty": {{"title": "...", "text": "..."}}}}
+  {{"type": "chart", "title": "...", "labels": ["a", "b"], "series": [{{"name": "...", "values": [1, 2]}}]}}
+  {{"type": "chips", "title": "...", "items": [{{"label": "...", "tone": "good"}}]}}
+It runs in the workspace folder (also in $ORCH_ROOT). Made from skill: {skill}
 """
 
 import argparse
 import datetime as dt
 import json
+import os
 import sys
+from pathlib import Path
 
-COMMANDS = ("status", "card", "view")
+ROOT = Path(os.environ.get("ORCH_ROOT") or ".")  # the workspace folder
+
+
+class Refused(Exception):
+    """Plain words for the person: the command exits 2 with {{"error": ...}}."""
 
 
 def status() -> dict:
-    """Replace this with the real reading (a program, a file, a local address)."""
+    """Replace this with the real reading (a program, a file in ROOT, a local address)."""
     return {{"state": "ready", "note": "Sample data: replace status() in main.py."}}
 
 
@@ -762,19 +787,22 @@ def view() -> dict:
     ])
 
 
+# every command: its name and the function that answers it (a new command is one more line here)
+COMMANDS = {{"status": status, "card": card, "view": view}}
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="orch {name}")
     sub = p.add_subparsers(dest="cmd", required=True)
     for c in COMMANDS:
         sub.add_parser(c).add_argument("--json", action="store_true")
     a = p.parse_args(argv)
-    out = {{"status": status, "card": card, "view": view}}[a.cmd]()
-    if a.json:
-        print(json.dumps(out))
-    elif a.cmd == "status":
-        print(f"{title}: {{out['state']}}")
-    else:
-        print(json.dumps(out, indent=1))
+    try:
+        out = COMMANDS[a.cmd]()
+    except Refused as e:
+        print(json.dumps({{"error": str(e)}}) if a.json else str(e))
+        return 2
+    print(json.dumps(out) if a.json else json.dumps(out, indent=1))
     return 0
 
 

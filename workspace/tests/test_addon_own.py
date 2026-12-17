@@ -104,7 +104,20 @@ def _make(run, ws, name="printer") -> Path:
     assert code == 0, err
     folder = ws / ".orch" / "own-addons" / name
     (folder / "main.py").write_text(PRINTER, encoding="utf-8")
+    _words(folder)
     return folder
+
+
+def _words(folder: Path) -> None:
+    """Its own words instead of the template's (check refuses those)."""
+    p = folder / "orch-addon.toml"
+    text = p.read_text(encoding="utf-8")
+    text = text.replace(
+        ": say in one sentence what it shows or does.", ": the printer's state, ink and documents."
+    )
+    text = text.replace("Say what helpers can do with it (shown in Settings)", "See the printer")
+    text = text.replace("Say what helpers cannot do while it is off", "Helpers cannot see the printer")
+    p.write_text(text, encoding="utf-8")
 
 
 def _hash(run) -> str:
@@ -127,7 +140,10 @@ def test_new_writes_the_light_template_that_checks_and_answers(ws, run):
         "skill/SKILL.md",
     ]
     code, out, err = run("addon", "check", "./.orch/own-addons/printer")
-    assert code == 0, out + err
+    assert code == 1 and "still has the template's" in out, out + err
+    _words(folder)
+    code, out, err = run("addon", "check", "./.orch/own-addons/printer")
+    assert code == 0 and "orch ask" in out + err, out + err  # the next step: ask the person, never turn it on
     for args in (["status", "--json"], ["card", "--json"], ["view", "--json"]):
         code, out, err = run("addon", "try", "printer", *args)
         assert code == 0 and "It answered as it should." in out, out + err
@@ -318,6 +334,7 @@ def test_the_same_name_from_another_workspace_is_refused(ws, run, tmp_path, monk
     monkeypatch.chdir(other)
     assert run("init", "--yes")[0] == 0
     assert run("addon", "new", "printer")[0] == 0
+    _words(other / ".orch" / "own-addons" / "printer")
     with pytest.raises(Refused, match="already on this computer"):
         addonown.turn_on(other, "printer", yes=True, expect=addonown.card(other, "printer")["hash"])
     assert all(r["name"] != "printer" or r.get("own", {}).get("state") != "on" for r in addons.listing(other))

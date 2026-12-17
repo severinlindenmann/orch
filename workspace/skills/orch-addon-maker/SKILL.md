@@ -28,9 +28,17 @@ The name: 2 to 32 lowercase letters, digits or dashes, not an orch command or an
 
 **3. Write the commands and the manifest**
 
-In `main.py`: keep `COMMANDS = (...)` listing every command, each takes `--json` and prints ONE JSON value; exit 2 with `{"error": "<plain words>"}` when it cannot. `card` (the Home card) and `view` (its page) print an `orch.addon-view/1` view with blocks `stat`, `list`, `chart` or `chips` only, never HTML. Read the computer with the standard library (`subprocess` with a timeout, `json`, `urllib`); when the tool or device is not there, say so in the view (a plain note), never crash.
+In `main.py`: `COMMANDS = {"status": status, ...}` is the one table of commands: a new command is a function plus one line there. Each takes `--json` and prints ONE JSON value; raise `Refused("<plain words>")` when it cannot (the template prints `{"error": ...}` and exits 2). It runs in the workspace folder, also given as `$ORCH_ROOT` (the template's `ROOT`): read workspace files from there. `card` (the Home card) and `view` (its page) print an `orch.addon-view/1` view, never HTML, with these blocks only:
 
-In `orch-addon.toml`: one-sentence `description`, `[about]`, its page `label` (as the template has it), one `[[home_card]]` (`args = ["card", "--json"]`), and `[permissions]`: every program it runs (`programs`), address it talks to (`network`), folder outside the workspace it reads (`reads`), key it asks for (`secrets`, the name only). The person reads this list before the yes.
+    {"type": "stat", "label": "Ink low", "value": "Cyan" or 3, "tone": "good|warn|bad|neutral"}
+    {"type": "list", "title": "Last printed", "items": [{"title": "flyer.pdf", "subtitle": "Anna · 2 pages", "meta": ["14:02"]}],
+     "empty": {"title": "Nothing yet", "text": "Printed documents show here."}}
+    {"type": "chart", "title": "Ink left (%)", "labels": ["Black", "Cyan"], "series": [{"name": "Ink", "values": [62, 18]}]}
+    {"type": "chips", "title": "Printers", "items": [{"label": "Office: ready", "tone": "good"}]}
+
+A chart has one number per label in each of its 1 to 3 series. Read the computer with the standard library (`subprocess` with a timeout, `json`, `urllib`); when the tool or device is not there, say so in the view (a plain note), never crash.
+
+In `orch-addon.toml`: one-sentence `description`; `[about]` `can` (what helpers can do with it) and `until` (what they cannot while it is off), shown in Settings; its page `label` (as the template has it), one `[[home_card]]` (`args = ["card", "--json"]`), and `[permissions]`: every program it runs (`programs`), address it talks to (`network`), folder outside the workspace it reads (`reads`), key it asks for (`secrets`, the name only). The person reads this list before the yes.
 
 Not for this kind: `background`, `[page]`, `setup`, `before_start`, `merge_queue`, `needs`, `runs_agents`. `orch addon check` refuses them.
 
@@ -45,7 +53,7 @@ Not for this kind: `background`, `[page]`, `setup`, `before_start`, `merge_queue
     orch addon try <name> card --json        # also checks the blocks the Home card gets
     orch addon try <name> view --json
 
-`try` runs the folder as it is now, once, without turning it on. Fix every problem it names. Record each run with `orch check record`.
+`try` runs the folder as it is now, once, without turning it on. Fix every problem it names (`check` also refuses the template's own words left in the manifest). Record each run: `orch check record <id> <task> --cmd "orch addon try <name> card" --exit 0`.
 
 **6. Hand it to the person**
 
