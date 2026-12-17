@@ -319,6 +319,9 @@ def skills(root: Path, account_home: Path | None = None, keys: set[str] | None =
     home = _home(account_home)
     offered, gone = shared.offered(root), shared.removed(root)
     waiting = shared.newer_waiting(root)
+    from . import changes
+
+    fresh = changes.tags(root)
     items = []
     for where, name, folder in _skill_sources(root, account_home):
         head = _header(folder)
@@ -375,6 +378,8 @@ def skills(root: Path, account_home: Path | None = None, keys: set[str] | None =
         item["problems"], item["looks"] = [x["detail"] for x in looks], looks
         if where == "admin":
             item["actions"] = ["remove"]
+            if fresh.get(name):  # new or changed since the person's last OK on the note (ORCH-4114)
+                item["fresh"] = fresh[name]
             if waiting:
                 item["newer"] = "Your admin has newer shared settings; they arrive with the next relay update"
         items.append(item)
