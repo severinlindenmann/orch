@@ -29,7 +29,7 @@ from orch.errors import Refused
 RUN = "main"
 RUN_FILE = "main.py"
 REL = ".orch/own-addons"
-# keys the light kind does not take in v1: no background process, no own page, no gate on helper starts, no
+# keys the light kind does not take in v1: no background process, no own page, no check on helper starts, no
 # collector, no merge queue, nothing that runs at turn-on or turn-off
 NOT_LIGHT = {
     "event_formats": "a collector",
