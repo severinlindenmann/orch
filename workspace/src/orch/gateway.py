@@ -29,6 +29,17 @@ shown (trimmed, anything that looks like a token taken out).
 `list_models()` reads the gateway's model names: its Anthropic model list (`GET <url>/v1/models`) first, which
 holds the names its messages address takes (Databricks: Unity Catalog names, `system.ai.<model>`);
 only when that cannot be read the workspace's serving endpoints.
+
+Kinds (ORCH-3949): the key's `kind` says how the gateway is spoken to; a key without one is `anthropic`.
+    anthropic    any Anthropic-compatible address (POST <url>/v1/messages, Bearer token; LiteLLM, ours)
+    databricks   the Databricks AI Gateway (an Anthropic address, its coding-agent header, service principals)
+    foundry      Microsoft Foundry's Anthropic address (the tool's own Foundry switch, `x-api-key`)
+    openai       an OpenAI-compatible address (POST <url>/v1/chat/completions, Bearer token)
+Each kind has a style (STYLE): the adapter's `gateway` block names the settings per style; a tool runs through
+a kind only when its adapter has that style.
+
+`health()` asks the gateway whether it answers and takes the key, without a message (no tokens spent): its
+model list (`GET <url>/v1/models`). Asked right before a start.
 """
 
 from __future__ import annotations
@@ -45,12 +56,30 @@ from pathlib import Path
 from orch.errors import Refused
 
 MODELS = ("opus", "sonnet", "haiku")
+KINDS = ("anthropic", "databricks", "foundry", "openai")
+STYLE = {"anthropic": "anthropic", "databricks": "anthropic", "foundry": "foundry", "openai": "openai"}
+STYLES = ("anthropic", "foundry", "openai")
 URL_MAX = 512
 TOKEN_MAX = 4096
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$")
 HEADER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,63}$")
 HEADER_VALUE_RE = re.compile(r"^[\x20-\x7e]{0,256}$")
 TIMEOUT = 20.0
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A gateway call carries the key in its headers: a redirect is an answer, never followed (urllib would
+    send the key on to the other address)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _open(req, timeout: float, opener=None):
+    return (opener or _OPENER.open)(req, timeout=timeout)
 
 
 def _loopback(host: str) -> bool:
@@ -90,6 +119,9 @@ def parse(value: object) -> dict:
         d = None
     if not isinstance(d, dict):
         raise Refused("The gateway key is not a JSON object. Set the gateway up again.")
+    kind = d.get("kind", "anthropic")
+    if kind not in KINDS:
+        raise Refused(f"The gateway key has an unknown kind. Kinds: {', '.join(KINDS)}.")
     url = check_url(d.get("url"))
     token = _secret(d.get("token"))
     client_id, client_secret = _secret(d.get("client_id")), _secret(d.get("client_secret"))
@@ -97,7 +129,7 @@ def parse(value: object) -> dict:
         raise Refused("The gateway key has no usable token. Set the gateway up again.")
     raw = d.get("models") if isinstance(d.get("models"), dict) else {}
     models = {k: v for k, v in raw.items() if k in MODELS and isinstance(v, str) and MODEL_RE.match(v)}
-    if not models:
+    if not models and kind != "openai":  # an OpenAI-style tool picks its model itself
         raise Refused("The gateway key names no model. Set the gateway up again with its model names.")
     rawa = d.get("allowed") if isinstance(d.get("allowed"), list) else []
     allowed = list(dict.fromkeys(m for m in rawa if isinstance(m, str) and MODEL_RE.match(m)))
@@ -116,7 +148,7 @@ def parse(value: object) -> dict:
         and isinstance(v, str)
         and HEADER_VALUE_RE.match(v)
     }
-    out = {"url": url, "token": token, "models": models, "allowed": allowed, "headers": headers}
+    out = {"kind": kind, "url": url, "token": token, "models": models, "allowed": allowed, "headers": headers}
     if not token:
         out.update(client_id=client_id, client_secret=client_secret)
     return out
@@ -144,11 +176,14 @@ def value(
     headers: dict | None = None,
     allowed: list | None = None,
     client: tuple[str, str] | None = None,
+    kind: str = "anthropic",
 ) -> str:
     """The json text to keep in the key store (checked like a read). `client`: (client id, client secret) of a
-    service principal, kept instead of a token."""
+    service principal, kept instead of a token. `kind`: KINDS (anthropic is not written: older keys read
+    the same)."""
     text = json.dumps(
         {
+            **({"kind": kind} if kind != "anthropic" else {}),
             "url": url,
             **({"client_id": client[0], "client_secret": client[1]} if client else {"token": token}),
             "models": models,
@@ -195,22 +230,45 @@ def keys(root: Path) -> list[str]:
 def _get_json(req, timeout: float, opener) -> object:
     """The json answer of one GET; None when it fails or is not json."""
     try:
-        with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
+        with _open(req, timeout, opener) as r:
             return json.loads(r.read(2 * 1024 * 1024) or b"{}")
     except (urllib.error.URLError, OSError, ValueError):
         return None
 
 
+def _auth(req, kind: str, token: str) -> None:
+    """The kind's sign-in headers on one request: Foundry takes the key as `x-api-key` (and `api-key`), the
+    others a Bearer token; the Anthropic styles also name the API version."""
+    style = STYLE.get(kind, "anthropic")
+    if style == "foundry":
+        req.add_header("x-api-key", token)
+        req.add_header("api-key", token)
+    else:
+        req.add_header("Authorization", "Bearer " + token)
+    if style != "openai":
+        req.add_header("anthropic-version", "2023-06-01")
+
+
+def _models_path(kind: str) -> str:
+    """An OpenAI-style base already ends in its version (`https://host/v1`, like OPENAI_BASE_URL); the
+    Anthropic styles do not (`https://host`, like ANTHROPIC_BASE_URL)."""
+    return "/models" if STYLE.get(kind) == "openai" else "/v1/models"
+
+
 def list_models(
-    base_url: str, token: str, headers: dict | None = None, timeout: float = TIMEOUT, opener=None
+    base_url: str,
+    token: str,
+    headers: dict | None = None,
+    timeout: float = TIMEOUT,
+    opener=None,
+    kind: str = "anthropic",
 ) -> list[str]:
     """The gateway's model names, as its messages address takes them. First its Anthropic model list
     (`GET <url>/v1/models`: {"data": [{"id": ...}, ...]}); the Databricks AI Gateway lists its Unity Catalog
     names there (`system.ai.<model>`) and refuses the older endpoint names. When that list cannot be
     read, the workspace's serving endpoints (`GET <host>/api/2.0/serving-endpoints`). [] when neither."""
-    req = urllib.request.Request(base_url.rstrip("/") + "/v1/models")
-    req.add_header("Authorization", "Bearer " + token)
-    req.add_header("anthropic-version", "2023-06-01")
+    req = urllib.request.Request(base_url.rstrip("/") + _models_path(kind))
+    _auth(req, kind, token)
     for k, v in (headers or {}).items():
         req.add_header(k, v)
     data = _get_json(req, timeout, opener)
@@ -220,7 +278,7 @@ def list_models(
         for e in rows or []
         if isinstance(e, dict) and isinstance(e.get("id"), str) and MODEL_RE.match(e["id"])
     ]
-    if names:
+    if names or kind not in ("anthropic", "databricks"):
         return list(dict.fromkeys(names))
     p = urllib.parse.urlsplit(base_url)
     req = urllib.request.Request(
@@ -274,7 +332,7 @@ def _sign_in(cfg: dict, timeout: float, opener) -> tuple[str | None, str, str]:
         "then set the gateway up again."
     )
     try:
-        with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
+        with _open(req, timeout, opener) as r:
             data = json.loads(r.read(64 * 1024) or b"{}")
     except urllib.error.HTTPError as e:
         why = reason(e, cfg["client_secret"])
@@ -308,14 +366,15 @@ def signed_in(cfg: dict, timeout: float = TIMEOUT, opener=None) -> dict:
     return {**cfg, "token": token}
 
 
-def tools(root: Path | None = None) -> list[str]:
-    """The helper tools whose adapter can run through a gateway (a `gateway` block), built-in ones first."""
+def tools(root: Path | None = None, kind: str = "anthropic") -> list[str]:
+    """The helper tools whose adapter can run through a gateway of this kind (a `gateway` block with its
+    style), built-in ones first."""
     from orch import adapters, agentsdata
 
     out = []
     for name in agentsdata.load()["adapters"]:
         try:
-            if spec(adapters.load(name, root)):
+            if spec(adapters.load(name, root), STYLE.get(kind, "anthropic")):
                 out.append(name)
         except Refused:
             continue
@@ -325,10 +384,17 @@ def tools(root: Path | None = None) -> list[str]:
 # ---- the helper's environment ----------------------------------------------------------------------------
 
 
-def spec(adapter: dict) -> dict | None:
-    """The adapter's `gateway` block, checked; None when the tool cannot run through a gateway."""
+def spec(adapter: dict, style: str = "anthropic") -> dict | None:
+    """The adapter's `gateway` block for one style (STYLES), checked; None when the tool cannot run through
+    such a gateway. A flat block (url_env at the top) is the anthropic style; else {style: block, ...}."""
     s = adapter.get("gateway")
     if not isinstance(s, dict):
+        return None
+    if "url_env" not in s:
+        s = s.get(style)
+        if not isinstance(s, dict):
+            return None
+    elif style != "anthropic":
         return None
     env_re = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
     url_env, token_env = s.get("url_env"), s.get("token_env")
@@ -433,10 +499,14 @@ def turn_spend(out: str) -> dict:
 # ---- does it work ----------------------------------------------------------------------------------------
 
 
-def _test_model(cfg: dict) -> tuple[str, str]:
+def _test_model(cfg: dict, timeout: float = TIMEOUT, opener=None) -> tuple[str, str]:
     for fam in ("haiku", "sonnet", "opus"):  # the cheapest model the gateway names
         if cfg["models"].get(fam):
             return fam, cfg["models"][fam]
+    if cfg.get("kind") == "openai" and cfg.get("token"):  # no names kept: the first one it lists
+        listed = list_models(cfg["url"], cfg["token"], cfg["headers"], timeout, opener, "openai")
+        if listed:
+            return "model", listed[0]
     raise Refused("The gateway key names no model.")
 
 
@@ -475,25 +545,30 @@ def _about_token(why: str) -> bool:
 def check(cfg: dict, timeout: float = TIMEOUT, opener=None) -> dict:
     """Send one tiny message through the gateway. {"ok", "fact", "next", "model", "status"}: plain words and
     the gateway's own short reason (reason()), never the token or the gateway's raw answer."""
-    fam, model = _test_model(cfg)
     if not cfg.get("token"):
         token, fact, nxt = _sign_in(cfg, timeout, opener)
         if not token:
-            return {"ok": False, "model": fam, "status": None, "fact": fact, "next": nxt}
+            return {"ok": False, "model": None, "status": None, "fact": fact, "next": nxt}
         cfg = {**cfg, "token": token}
+    kind = cfg.get("kind", "anthropic")
+    openai = STYLE.get(kind) == "openai"
+    try:
+        fam, model = _test_model(cfg, timeout, opener)
+    except Refused as e:
+        return {"ok": False, "model": None, "status": None, "fact": str(e), "next": "Name its models."}
     body = json.dumps(
         {"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "ping"}]}
     ).encode()
-    req = urllib.request.Request(cfg["url"] + "/v1/messages", data=body, method="POST")
+    path = "/chat/completions" if openai else "/v1/messages"
+    req = urllib.request.Request(cfg["url"] + path, data=body, method="POST")
     req.add_header("Content-Type", "application/json")
-    req.add_header("anthropic-version", "2023-06-01")
-    req.add_header("Authorization", "Bearer " + cfg["token"])
+    _auth(req, kind, cfg["token"])
     for k, v in cfg["headers"].items():
         req.add_header(k, v)
     out = {"ok": False, "model": fam, "status": None}
     host = urllib.parse.urlsplit(cfg["url"]).hostname or "the gateway"
     try:
-        with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
+        with _open(req, timeout, opener) as r:
             out["status"] = r.status
             try:
                 data = json.loads(r.read(64 * 1024) or b"{}")
@@ -540,10 +615,58 @@ def check(cfg: dict, timeout: float = TIMEOUT, opener=None) -> dict:
             "fact": f"{host} could not be reached ({str(why)[:80]}).",
             "next": "Check the workspace address and this computer's internet connection.",
         }
-    if not isinstance(data, dict) or data.get("type") != "message":
+    looks = (
+        isinstance(data, dict) and isinstance(data.get("choices"), list)
+        if openai
+        else isinstance(data, dict) and data.get("type") == "message"
+    )
+    if not looks:
+        style = "an OpenAI-style" if openai else "an Anthropic"
         return {
             **out,
-            "fact": f"{host} answered, but not like an Anthropic gateway.",
-            "next": "Check the workspace address: it must be the gateway's Anthropic address.",
+            "fact": f"{host} answered, but not like {style} gateway.",
+            "next": f"Check the address: it must be the gateway's {style.removeprefix('an ')} address.",
         }
     return {**out, "ok": True, "fact": f"{host} answers with {model}.", "next": ""}
+
+
+# ---- health before a start -------------------------------------------------------------------------------
+
+HEALTH_TIMEOUT = 5.0
+
+
+def health(cfg: dict, timeout: float = HEALTH_TIMEOUT, opener=None) -> dict:
+    """Does the gateway answer and take the key, right before a start? Its model list, no message (nothing
+    spent). {"ok", "state", "fact"}: state ok | key (the key was refused) | busy (429) | down (no answer,
+    5xx) | address (any other answer: a wrong address, a redirect).
+    Only Foundry, which has no model list, counts a 404 or 405 that does not refuse the key as answering. A
+    service principal signs in first (its refusal is state key). Never the token."""
+    host = urllib.parse.urlsplit(cfg["url"]).hostname or "the gateway"
+    if not cfg.get("token"):
+        token, fact, _ = _sign_in(cfg, timeout, opener)
+        if not token:
+            return {"ok": False, "state": "key", "fact": fact}
+        cfg = {**cfg, "token": token}
+    kind = cfg.get("kind", "anthropic")
+    req = urllib.request.Request(cfg["url"] + _models_path(kind))
+    _auth(req, kind, cfg["token"])
+    for k, v in cfg["headers"].items():
+        req.add_header(k, v)
+    try:
+        with _open(req, timeout, opener) as r:
+            code = r.status
+    except urllib.error.HTTPError as e:
+        code = e.code
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        why = getattr(e, "reason", e)
+        why = type(why).__name__ if not isinstance(why, str) else why
+        return {"ok": False, "state": "down", "fact": f"{host} could not be reached ({str(why)[:80]})."}
+    if code in (401, 403):
+        return {"ok": False, "state": "key", "fact": f"{host} refused the key ({code})."}
+    if code == 429:
+        return {"ok": False, "state": "busy", "fact": f"{host} is at its rate limit (429)."}
+    if code >= 500:
+        return {"ok": False, "state": "down", "fact": f"{host} answered with an error ({code})."}
+    if 200 <= code < 300 or (kind == "foundry" and code in (404, 405)):
+        return {"ok": True, "state": "ok", "fact": f"{host} answers."}
+    return {"ok": False, "state": "address", "fact": f"{host} does not know this gateway address ({code})."}
