@@ -44,10 +44,14 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 HOST_FULL=76; HOST_STOPPED=77
-# Words of a guard refusal (WINVM_GUARD_WORDS overrides them, an extended grep pattern, any case).
-guard_said() { printf '%s' "$1" | grep -qiE "${WINVM_GUARD_WORDS:-vm-guard|host guard|host (is )?full|would book|vcpus? booked|gb booked}"; }
+# A guard refusal (Management MGMT-150, checked on a real refused start): exit 1 like every winvm error, with
+#   vm-guard: no room to start <vm>: <reason>.[ Stop a test VM first: <vm> (<n> GB).]
+#   winvm: not started: no room on the host (see above)
+# so the words decide, never the exit code (WINVM_GUARD_WORDS overrides them, an extended grep pattern, any case).
+guard_said() { printf '%s' "$1" | grep -qiE "${WINVM_GUARD_WORDS:-no room to start|not started: no room on the host}"; }
 host_full() { echo "host full, try later: $*" | tee "$OUT/host-full.txt"; exit "${HOST_RC:-$HOST_FULL}"; }
-# The clone's state in winvm ls (running, stopped, paused ...); empty when ls did not answer or the clone is gone.
+# The clone's state in winvm ls (running, stopped, paused: the guard's pause shows as paused since MGMT-150); empty
+# when ls did not answer or the clone is gone.
 clone_state() { { WINVM_SLOT_SKIP=1 winvm ls 2>/dev/null || true; } | awk -v n="$NAME" '$1 == n { print $2 }'; }
 # After a failed step: a clone that is no longer running was paused or stopped by the host guard, not by the tests.
 guard_stopped() {

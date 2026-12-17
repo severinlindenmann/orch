@@ -325,7 +325,9 @@ case $1 in
   ls) echo "NAME STATUS CPUS MEM"; echo "o1127 $state 4 8G" ;;
   start) n=$(bump starts)
          if [ $n -le "${GUARD_REFUSE:-0}" ]; then
-           echo "vm-guard: refused: o1127 would book 44 of 48 GB (limit 40); stop win-develop first" >&2; exit 1; fi
+           echo "vm-guard: no room to start o1127: memory: VMs book 36 GB, o1127 needs 8, budget is 40 GB. Stop a test VM first: w82 (4 GB)." >&2
+           echo "winvm: not started: no room on the host (see above)" >&2; exit 1; fi
+         if [ $n -le "${OTHER_FAIL:-0}" ]; then echo "winvm: vm-guard log: ssh did not come up" >&2; exit 1; fi
          echo "o1127 started" ;;
   run) case " $* " in *" --detach "*) echo "job j42 started" ;; esac; exit 0 ;;
   wait) n=$(bump waits)
@@ -366,7 +368,7 @@ def test_a_start_the_host_guard_refuses_waits_for_room(tmp_path):
 def test_a_start_still_refused_after_the_wait_is_host_full_not_a_failure(tmp_path):
     r, out = _guard_run(tmp_path, GUARD_REFUSE="99", WINVM_HOST_WAIT="0")
     assert r.returncode == 76, r.stdout + r.stderr
-    assert "host full, try later" in r.stdout and "would book 44 of 48 GB" in (out / "host-full.txt").read_text()
+    assert "host full, try later" in r.stdout and "VMs book 36 GB, o1127 needs 8" in (out / "host-full.txt").read_text()
     calls = (tmp_path / "calls").read_text()
     assert "setup.ps1" not in calls and "rm o1127" in calls  # nothing ran in it, and the clone is removed
 
@@ -459,3 +461,11 @@ def test_a_commit_whose_clone_stops_again_and_again_counts_as_failed(monkeypatch
     rcs[:] = [1, 76]
     assert d.main() == 0
     assert posts[-1][:2] == ("fff000", "failure") and "re-run found the host full" in posts[-1][2]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_start_that_fails_for_another_reason_is_a_failure_not_host_full(tmp_path):
+    # exit 1 is every winvm error: only the guard's words make it host full (a log line naming vm-guard does not).
+    r, out = _guard_run(tmp_path, OTHER_FAIL="1")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert not (out / "host-full.txt").exists() and "waiting for room" not in r.stdout
