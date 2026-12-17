@@ -1986,6 +1986,7 @@ def _finish_status(
     target, actor = _finish_target(root, ticket, status, by, person)
     if target in ("review", "done") and actor.startswith("agent:") and old not in ("review", "done"):
         _check_result_pictures(root, ticket, actor, no_picture)
+        _check_proof(root, ticket, actor)
     elif no_picture is not None:
         _clean_no_picture(no_picture)
     return target, actor
@@ -2028,6 +2029,29 @@ def _check_result_pictures(root: Path, ticket: dict, by: str, no_picture: str | 
         add_history(
             ticket, by, pictures.left_over_line(res) + ". Put the ones that show the result on a task."
         )
+
+
+def _check_proof(root: Path, ticket: dict, by: str) -> None:
+    """ORCH-4329 stage 1: the must-proofs of the kind of work. Missing ones send the work back at once
+    (exit 2, one round on the counter the reviewers share); out of rounds it goes on with the points marked.
+    The points land on the ticket for its Review card either way."""
+    from orch import proofcheck, reviewer
+
+    if proofcheck.by_program(root, ticket, by):
+        ticket.pop("proof_check", None)  # never an older check's points on the card
+        return
+    res = proofcheck.check(root, ticket)
+    tid = ticket["id"]
+    done = reviewer.rounds(root, tid)
+    if res["missing"] and not reviewer.out_of_rounds(done):
+        n = reviewer.add_round(root, tid)  # its own file: kept although the move is refused
+        raise Refused(proofcheck.refusal(res, ticket.get("key") or tid, n))
+    ticket["proof_check"] = proofcheck.record(ticket, res, now(), done if res["missing"] else 0)
+    text = res["line"]
+    if res["missing"]:
+        said = reviewer.sent_back_text(done)
+        text += f" {said[:1].upper()}{said[1:]}: it is yours now."
+    add_history(ticket, by, text[: proofcheck.LINE_MAX])
 
 
 NO_PICTURE_LINE = "No picture of the result: "
