@@ -1993,6 +1993,7 @@ button.gtree-row:hover{background:var(--surface-2)}
 .facts dd{margin:0;overflow-wrap:anywhere}
 @media(max-width:720px){
  .list-tools .input{width:100%}
+ .list-tools>.row{flex:1 1 100%}
  .switch-table,.switch-table tbody,.table-wrap .switch-table{display:block;min-width:0}
  .switch-table thead,.switch-table td:nth-child(3){display:none}
  .switch-table tr{display:grid;grid-template-columns:var(--s9) minmax(0,1fr);align-items:center;border-top:1px solid var(--border)}
