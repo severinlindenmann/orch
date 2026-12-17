@@ -371,11 +371,13 @@ def live_alive(root: Path) -> list[dict]:
     ]
 
 
-def oneshot_alive(root: Path) -> list[dict]:
+def oneshot_alive(root: Path, live: list[dict] | None = None) -> list[dict]:
     """Every alive one-step run except the hidden General (Chat) and Manager tickets': each holds a helper
     place like a live session that works (ORCH-1677). A space's lead helper holds one place however many
-    tickets it holds (ORCH-4226): its claims count once."""
-    out, leads = [], set()
+    tickets it holds (ORCH-4226): its claims count once, and not at all while its own session counts in
+    live_alive (ORCH-4337). live: live_alive(root) when the caller has it already."""
+    live = live_alive(root) if live is None else live
+    out, leads = [], {s for s in (runs.lead_space(r) for r in live) if s}
     for r in records(root):
         if (
             r.get("mode") == "live"
@@ -395,7 +397,8 @@ def oneshot_alive(root: Path) -> list[dict]:
 
 def helpers_alive(root: Path) -> list[dict]:
     """The helpers that hold a place against the limit: live sessions that count plus one-step runs alive."""
-    return live_alive(root) + oneshot_alive(root)
+    live = live_alive(root)
+    return live + oneshot_alive(root, live)
 
 
 def places(root: Path) -> dict:
@@ -423,8 +426,9 @@ def _full(root: Path) -> int | None:
     n = max_live(root)
     if n is None:
         return None
-    oneshot = len(oneshot_alive(root))
-    if len(live_alive(root)) + oneshot >= n:
+    live = live_alive(root)
+    oneshot = len(oneshot_alive(root, live))
+    if len(live) + oneshot >= n:
         return n
     if len(live_all(root)) + oneshot >= n + HARD_EXTRA:
         return n + HARD_EXTRA
