@@ -333,7 +333,8 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const apply=(cards,force)=>{lastCards=cards;const all=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it))).map((it,i)=>[it,i]).sort((a,b)=>laneRank(a[0])-laneRank(b[0])||a[1]-b[1]).map(x=>x[0]);/* R2 A: the list's groups in order, the stack's own order inside */
   lastItems=all;const items=round?all.filter(i=>groupOf(i)===round.group):all;syncGroups();
   if(!items.length&&!(deck&&Object.keys(deck.answers).length)){deck=null;/* D4: the one empty page; its step is See answers (ORCH-2094). The heading already says "Nothing waits for you." */
-   const e={title:"You're up to date",text:'New cards appear here when a helper needs you.',...(typeof o.empty==='function'?o.empty()||{}:{})},see={label:'See answers',onClick:()=>setView('answered')};
+   /* o.empty() may bring its own step (ORCH-3780: a workspace with no tickets has no answers yet: New ticket) */
+   const e={title:"You're up to date",text:'New cards appear here when a helper needs you.',...(typeof o.empty==='function'?o.empty()||{}:{})},see=e.step||{label:'See answers',onClick:()=>setView('answered')};delete e.step;
    deckEl.replaceChildren(UI.pageEmpty?UI.pageEmpty({...e,step:see}):UI.state({kind:'empty',...e,action:see}));waitCount(0);if(o.onChange)o.onChange(null);return}
   if(!items.length)return;/* everything answered here: keep the summary */
   const df=dfNow(),dfFlip=df!==dfDrawn;/* ORCH-2182: the switch changed (or the settings came after the first draw): draw again */

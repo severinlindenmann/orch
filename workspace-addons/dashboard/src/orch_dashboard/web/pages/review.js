@@ -168,6 +168,12 @@ function reviewAnswered() { return array(state?.review?.answered); }
 const REVIEW_TRUST_MS = 15000;
 let reviewOddSince = 0, reviewMain = null;  // reviewMain: the page the deck is mounted in (mountReview)
 // A list that keeps failing past that time is said as an error (the kit's Can't reach state), never as up to date.
+// ORCH-3780: no ticket at all, finished ones counted too (ticket_counts covers every ticket, state.tickets only the live ones)
+function reviewNoTickets() {
+  const total = state?.ticket_counts?.total;
+  return typeof total === 'number' ? total === 0 : Array.isArray(state?.tickets) && !state.tickets.length;
+}
+
 // A snapshot carries no card list: it is never waited for.
 function reviewStackReady(cards, total, now) {
   if (snapshot) return true;
@@ -1175,7 +1181,9 @@ function mountReview(main) {
     const want = /[?&]card=([^&]+)/.exec(typeof location === 'undefined' ? '' : location.hash || '');  // the ticket page's "Look and answer" opens this card
     // with helpers waiting on their screen (listed above the deck) the empty deck does not say "Nothing waits for you"
     // ORCH-1643: never "No cards to check" beside things that wait: the list above says it all
-    const empty = () => reviewExtraRows().length ? {title:'No other cards', text:'What waits for you is listed ' + (reviewExtraFirst() ? 'above.' : 'below.')} : null;
+    // ORCH-3780: a workspace with no tickets yet has nothing answered either: the step is New ticket, not See answers
+    const empty = () => reviewExtraRows().length ? {title:'No other cards', text:'What waits for you is listed ' + (reviewExtraFirst() ? 'above.' : 'below.')}
+      : !snapshot && reviewNoTickets() ? {step:{label:'New ticket', href:'#new'}} : null;
     // nav: the switch stands above the Reviewer's blocks of Answered; compare:false: no Compare in the kit's own lists (O-06)
     const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, compare:false, empty, extra:() => reviewExtraRows().length, startId:want ? decodeURIComponent(want[1]) : null, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
     mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListOpen.clear(); reviewPanelWas = null; reviewMotionWas = null; reviewPanelGoing = null; reviewMainFrom = null; reviewGroup = ''; page.destroy(); }, page});
