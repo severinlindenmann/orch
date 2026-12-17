@@ -272,6 +272,7 @@ struct ConversationView: View {
             .background(Theme.bg.ignoresSafeArea(edges: .top))
             .foregroundStyle(Theme.text).accessibilityElement(children: .contain).accessibilityIdentifier("conversation-view")
             .navigationBarBackButtonHidden()
+            .edgeSwipeBack()   // ORCH-4236: the own round back button must not cost the swipe from the edge
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { dismiss() } label: { headerIcon("chevron.left") }
