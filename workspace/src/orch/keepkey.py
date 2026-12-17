@@ -12,6 +12,7 @@ is not offered: the person removes it themselves, as before.
 
 from __future__ import annotations
 
+import contextlib
 import re
 from pathlib import Path
 
@@ -245,3 +246,149 @@ def last_uses(root: Path, ticket: str, names: list[str]) -> dict[str, str | None
         if None not in out.values() or not isinstance(after, str):
             break
     return out
+
+
+# ---------------------------------------------------------------- from the person's own phone (ORCH-3550)
+
+PHONE_NAME = re.compile(r"[a-z][a-z0-9-]{1,23}")  # KeyHints.nameOK on the phone
+PHONE_TRIES = 9  # name, name-2 ... name-9: a name another value has is never replaced
+
+
+def from_phone_parts(m: dict) -> tuple[dict, dict | None]:
+    """(the message without the kept key's value, the `ext.keep_key` the phone signed: a dict, {} when it is
+    not one, None when there is none). The copy has no `ext.keep_key` and no signed bytes in its envelope
+    (their SHA-256 stays), so the value is never saved in .orch/inbox or the held messages. Every other
+    message comes back as it is."""
+    import hashlib
+
+    from orch import msgsig
+
+    ext = m.get("ext")
+    top = ext.get("keep_key") if isinstance(ext, dict) else None
+    env = m.get("envelope")
+    inner = _signed_keep_key(env) if isinstance(env, dict) else None
+    if top is None and inner is None:
+        return m, None
+    out = dict(m)
+    if isinstance(ext, dict):
+        rest = {k: v for k, v in ext.items() if k != "keep_key"}
+        if rest:
+            out["ext"] = rest
+        else:
+            out.pop("ext", None)
+    if isinstance(env, dict):
+        e = {k: v for k, v in env.items() if k != "signed"}
+        with contextlib.suppress(msgsig.SigError, TypeError, ValueError):
+            e["signed_sha256"] = hashlib.sha256(msgsig.read_envelope(env).signed).hexdigest()
+        out["envelope"] = e
+    kk = top if top is not None else inner  # a verified message's ext is its signed one: the same
+    return out, kk if isinstance(kk, dict) else {}
+
+
+def _signed_keep_key(env: dict):
+    """The `ext.keep_key` inside an envelope's signed bytes (also of a held or refused message), else None."""
+    import json
+
+    from orch import msgsig
+
+    try:
+        s = json.loads(msgsig.read_envelope(env).signed)
+    except (msgsig.SigError, TypeError, ValueError):
+        return None
+    ext = s.get("ext") if isinstance(s, dict) else None
+    return ext.get("keep_key") if isinstance(ext, dict) else None
+
+
+def holds_key(m: dict) -> bool:
+    """Whether a received message carries a kept key, in its fields or in its signed bytes."""
+    return from_phone_parts(m)[1] is not None
+
+
+def from_phone(root: Path, m: dict, verified: bool) -> dict:
+    """ORCH-3550: a text from the person's own paired phone may carry, signed, `ext.keep_key` {name, value}
+    (the phone's Keep it as a key). The value is stored as a workspace key (for the message's ticket when it
+    has one, its helper may use it) and never saved anywhere else. Returns the message to save: without the
+    value, with `key_kept` <name> or `key_refused` <code>. Only a verified text from a phone paired with this
+    workspace, whose text names [key <name>] and not the value itself; anything else is refused (nothing
+    stored, the value still dropped)."""
+    from orch import diag
+
+    out, kk = from_phone_parts(m)
+    if kk is None:
+        return m
+    frm = str(m.get("from") or "")
+    code = _phone_refusal(root, out, kk, frm, verified)
+    if code:
+        out["key_refused"] = code
+        diag.log("relay.key_refused", "warn", root=root, id=str(m.get("id")), sender=frm, code=code)
+        return out
+    name, value = kk["name"], kk["value"]
+    who = f"human:{frm}"
+    ticket = out.get("ticket") if isinstance(out.get("ticket"), str) else None
+    try:
+        kept = _store_from_phone(root, name, value, ticket, who)
+    except (Refused, OSError, ValueError) as e:
+        out["key_refused"] = "not_stored"
+        diag.log(
+            "relay.key_refused",
+            "warn",
+            root=root,
+            id=str(m.get("id")),
+            sender=frm,
+            code="not_stored",
+            why=str(e)[:200],
+        )
+        return out
+    if kept != name:  # the name had another value: the text names the one it was kept as
+        body = dict(out.get("body") or {})
+        body["text"] = str(body.get("text", "")).replace(f"[key {name}]", f"[key {kept}]")
+        out["body"] = body
+    out["key_kept"] = kept
+    diag.log(
+        "relay.key_kept", "info", root=root, id=str(m.get("id")), sender=frm, name=kept, ticket=ticket or ""
+    )
+    return out
+
+
+def _phone_refusal(root: Path, m: dict, kk: dict, frm: str, verified: bool) -> str | None:
+    from orch import relay
+
+    if not verified:
+        return "not_signed"
+    if m.get("type") != "text" or not frm.startswith("ph_") or relay._paired_phone(root, frm) is None:
+        return "not_own_phone"
+    name, value = kk.get("name"), kk.get("value")
+    if not isinstance(name, str) or not PHONE_NAME.fullmatch(name):
+        return "bad_name"
+    if not isinstance(value, str) or not MIN_LEN <= len(value) <= 4096 or any(c in value for c in "\r\n\x00"):
+        return "bad_value"
+    body = m.get("body") if isinstance(m.get("body"), dict) else {}
+    text = str(body.get("text") or "")
+    if value in text or f"[key {name}]" not in text:
+        return "text_mismatch"
+    return None
+
+
+def _store_from_phone(root: Path, name: str, value: str, ticket: str | None, who: str) -> str:
+    """Store the value under `name`, or name-2 ... when another value has that name (the same value again is
+    the same key: a message the relay handed over twice). Returns the name it is kept as."""
+    from orch import cli_secret, keystore
+    from orch import home as orch_home
+
+    with orch_home._key_lock(orch_home.key_dir(root)):
+        mine = {k["name"] for k in keystore.list_keys(root) if k["source"] == "workspace"}
+        for n in range(1, PHONE_TRIES + 1):
+            cand = name if n == 1 else f"{name}-{n}"
+            if cand in mine:
+                if keystore.get_value(root, cand) != value:
+                    continue
+                if ticket:
+                    cli_secret.keep_for_ticket(root, cand, ticket, who)
+                return cand
+            if ticket:
+                cli_secret.keep_new_key(root, cand, "token", value, ticket, who, fresh=True)
+                cli_secret.ticket_line(root, cli_secret._ticket_id(root, ticket), cand, True, who)
+            else:
+                keystore.add(root, cand, "token", value)
+            return cand
+    raise Refused(f"Refused: the names {name} to {name}-{PHONE_TRIES} all hold other keys.")

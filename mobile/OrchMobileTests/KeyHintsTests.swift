@@ -56,6 +56,26 @@ final class KeyHintsTests: XCTestCase {
         XCTAssertEqual(ComposerRules.keyAsk(token, target: .general(workspace: "ws_a"), answering: false)?.forTicket, false)
     }
 
+    func testKeepIsOfferedOnlyWhenTheWorkspaceKeepsKeys() {
+        let token = "ghp_" + String(repeating: "Zq9x", count: 9)
+        XCTAssertEqual(ComposerRules.keyAsk(token, target: .general(workspace: "ws_a"), answering: false, workspaceKeepsKeys: true)?.canKeep, true)
+        let snap = try? JSONCoding.decoder.decode(TicketSnapshot.self, from: Data(#"{"title":"T","keeps_keys":true}"#.utf8))
+        XCTAssertEqual(snap?.keepsKeys, true)
+        let old = try? JSONCoding.decoder.decode(TicketSnapshot.self, from: Data(#"{"title":"T"}"#.utf8))
+        XCTAssertNil(old?.keepsKeys)
+    }
+
+    func testTheOutboxNeverSavesAKeptValue() throws {
+        let item = OutboxItem(clientId: "c1", phone: "ph_a", kind: .send, workspace: "ws_a", createdAt: "2026-12-17T10:00:00Z", text: "[key shop-key]", keyName: "shop-key")
+        let saved = String(decoding: try JSONEncoder().encode(item), as: UTF8.self)
+        XCTAssertTrue(saved.contains("shop-key"))
+        KeyCarry.shared.put("c1", KeptKey(name: "shop-key", value: "value-of-the-key"))
+        XCTAssertFalse(saved.contains("value-of-the-key"))
+        XCTAssertEqual(KeyCarry.shared.get("c1")?.value, "value-of-the-key")
+        KeyCarry.shared.drop("c1")
+        XCTAssertNil(KeyCarry.shared.get("c1"))
+    }
+
     func testNames() {
         XCTAssertTrue(KeyHints.nameOK("shop-api-key"))
         XCTAssertFalse(KeyHints.nameOK("Shop key"))

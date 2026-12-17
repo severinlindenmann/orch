@@ -430,6 +430,8 @@ struct V2Fold: Codable, Equatable, Sendable {
     /// "<workspace>|<ticket>" (its `state` `ticket` snapshots, its work updates, its first note on a ticket). The
     /// older `/v1/phone/updates` list never holds them, so without this its topics never show or refresh.
     var tickets: [String: TicketUpdate] = [:]
+    /// ORCH-3550: the workspaces whose ticket pages said `keeps_keys` (optional: older saved folds have none).
+    var keepsKeys: Set<String>? = nil
 
     struct ReadMark: Codable, Equatable, Sendable { var upTo: Int; var at: String; var ticket: String?; var workspace: String }
     struct ItemState: Codable, Equatable, Sendable { var value: String; var where_: String?; var rev: Int; var reason: String? }
@@ -539,6 +541,7 @@ struct V2Fold: Codable, Equatable, Sendable {
     /// The ticket's snapshot (§6.1 `state` `ticket`, the workspace's quiet page of it): its status, tasks and chat.
     private mutating func applyTicketState(_ m: V2Message) {
         guard let t = Self.ownTicket(m), let snap = Self.snapshot(m.state?["ticket_view"]) else { return }
+        if snap.keepsKeys == true { keepsKeys = (keepsKeys ?? []).union([m.from]) }
         if let rev = m.state?["rev"]?.int {
             let key = "\(m.from)|\(t)", light = m.state?["ticket_view"]?["light"] == .bool(true)
             if rev < (light ? anyRevs[key] : fullRevs[key]) ?? Int.min { return }

@@ -32,6 +32,8 @@ struct Composer: View {
     @State private var tagged: [String] = []
     /// ORCH-3550: the typed text holds a password or token; the sheet asks before anything is sent.
     @State private var keyAsk: KeyAsk?
+    /// The key the person chose to keep, sent with the next message that still names it (`[key <name>]`); memory only.
+    @State private var keptKey: KeptKey?
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -172,7 +174,12 @@ struct Composer: View {
             }
             .sheet(item: $keyAsk) { ask in
                 KeyAskSheet(ask: ask, workspaceName: target.flatMap { model.workspace($0.workspace)?.name } ?? "your workspace",
-                            onKeep: { _, _ in keyAsk = nil },  // ORCH-3550 q1: the workspace side comes first (canKeep is false until then)
+                            onKeep: { value, name in
+                                text = KeyHints.keeping(value, as: name, in: text)
+                                keptKey = KeptKey(name: name, value: value)
+                                keyAsk = nil
+                                Task { await sendText() }
+                            },
                             onRemove: { values in
                                 text = KeyHints.removing(values, from: text)
                                 keyAsk = nil
@@ -301,7 +308,10 @@ struct Composer: View {
         guard let target, !busy else { return }
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty else { return }
-        if let ask = ComposerRules.keyAsk(text, target: target, answering: reply?.answering != nil) { focused = false; keyAsk = ask; return }
+        if let ask = ComposerRules.keyAsk(text, target: target, answering: reply?.answering != nil,
+                                          workspaceKeepsKeys: groupKey == nil && model.v2.keepsKeys?.contains(target.workspace) == true) {
+            focused = false; keyAsk = ask; return
+        }
         if ComposerRules.freesFieldOnSend(target: target, answering: reply?.answering != nil) { await sendFreely(target); return }
         model.haptic(reply?.answering != nil ? .light : .firm)
         busy = true; error = nil; micError = false
@@ -335,12 +345,14 @@ struct Composer: View {
                 let replyTo = reply?.messageId, quoted = reply
                 text = ""; Self.drafts[draftKey(target)] = nil; reply = nil
                 var draft = MessageDraft(text: sent, replyTo: replyTo)
+                draft.keptKey = takeKept(for: sent)
                 let wasTagged = tagged
                 draft.mentions = MentionRules.kept(tagged, in: sent, mentionables: mentionables)
                 tagged = []
                 do { try await dispatch(draft, to: target) }
                 catch {
                     if tagged.isEmpty { tagged = wasTagged }   // Send again keeps who was tagged
+                    if keptKey == nil { keptKey = draft.keptKey }
                     // Never overwrite what was typed meanwhile. The quote comes back too, so Send again is the same message.
                     if text.isEmpty { text = sent; Self.drafts[draftKey(target)] = sent; if reply == nil { reply = quoted } }
                     throw error
@@ -358,6 +370,7 @@ struct Composer: View {
         let replyTo = reply?.messageId, quoted = reply
         text = ""; Self.drafts[draftKey(target)] = nil; reply = nil
         var draft = MessageDraft(text: sent, replyTo: replyTo)
+        draft.keptKey = takeKept(for: sent)
         let wasTagged = tagged
         draft.mentions = MentionRules.kept(tagged, in: sent, mentionables: mentionables)
         tagged = []
@@ -365,9 +378,16 @@ struct Composer: View {
         do { try await dispatch(draft, to: target) }
         catch {
             if tagged.isEmpty { tagged = wasTagged }
+            if keptKey == nil { keptKey = draft.keptKey }
             if text.isEmpty { text = sent; Self.drafts[draftKey(target)] = sent; if reply == nil { reply = quoted } }
             self.error = error.localizedDescription
         }
+    }
+    /// ORCH-3550: the kept key goes with this text only while the text still names it; else it is forgotten.
+    private func takeKept(for sent: String) -> KeptKey? {
+        defer { keptKey = nil }
+        guard let k = keptKey, sent.contains("[key \(k.name)]") else { return nil }
+        return k
     }
     /// A free-text answer goes only to a question that is still open: listed by the relay and not answered on this phone.
     static func isOpen(_ q: Question, in model: AppModel) -> Bool {

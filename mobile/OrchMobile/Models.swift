@@ -772,6 +772,9 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
     var prepare: TicketPrepare? = nil
     /// What Prepare read (ORCH-740/742): the What I found row and sheet; full snapshots only.
     var found: TicketFound? = nil
+    /// ORCH-3550: the workspace keeps a key sent from this phone out of its files (`keeps_keys`); only then the phone
+    /// offers "Keep it as a key". Never encoded back: it only says what the workspace can.
+    var keepsKeys: Bool? = nil
     /// Files of the ticket that stay on the computer (ORCH-3541: a PDF, an Office file, one the secret check can't read);
     /// full snapshots only. Shown as On the computer only, never downloaded.
     var away: [AwayFile] = []
@@ -814,6 +817,7 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         due = try? c.decodeIfPresent(String.self, forKey: .due)
         prepare = try? c.decodeIfPresent(TicketPrepare.self, forKey: .prepare)
         found = try? c.decodeIfPresent(TicketFound.self, forKey: .found)
+        keepsKeys = try? c.decodeIfPresent(Bool.self, forKey: .keepsKeys)
         results = light == true ? [] : TicketResult.decodeList(c, forKey: .results)
         if light != true {   // one malformed row skips only itself
             away = ((try? c.decodeIfPresent([JSONValue].self, forKey: .away)) ?? []).prefix(50).compactMap { v in
@@ -823,7 +827,7 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
             filesTotal = (try? c.decodeIfPresent(Int.self, forKey: .filesTotal)).flatMap { $0 >= 0 ? $0 : nil }
         }
     }
-    enum CodingKeys: String, CodingKey { case title, status, agent, summary, checklist, done, total, wontDo, running, started, attachments, historyTail, refs, results, light, due, prepare, found, away, filesTotal }
+    enum CodingKeys: String, CodingKey { case title, status, agent, summary, checklist, done, total, wontDo, running, started, attachments, historyTail, refs, results, light, due, prepare, found, away, filesTotal, keepsKeys }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(title, forKey: .title)

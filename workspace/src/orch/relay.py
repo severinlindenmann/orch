@@ -3276,7 +3276,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     wait = max(0, min(30, wait))
     messages, cut = _inbox_pages(root, wait)
     later = _unsettled_device_writes(root, messages) if cut else set()
-    from orch import msgtrust
+    from orch import keepkey, msgtrust
 
     d = root / ".orch" / "inbox"
     ok = []
@@ -3297,6 +3297,19 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
             v = msgtrust.check_incoming(root, m, hold_unlisted=True)
         except Refused as e:  # the trust list cannot be read: leave it on the relay for the next pull
             log_send_failure(root, "check of a received message", e)
+            continue
+        if v.kind == "held" and keepkey.holds_key(m):
+            # ORCH-3550: a key kept on a phone is never held (held messages are saved whole): refused, the
+            # phone says Not sent and the person types it again once this phone is trusted
+            acked.append(m["id"])
+            diag.log(
+                "relay.key_refused",
+                "warn",
+                root=root,
+                id=str(m["id"]),
+                sender=str(m.get("from")),
+                code="not_trusted_yet",
+            )
             continue
         if v.kind == "held":
             due = v.code == "not_accepted" and _settle_due(root, v.peer)  # before this one is kept
@@ -3328,6 +3341,8 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         m = v.message
         if not msgtrust.inbox_slot_free(d / f"{m['id']}.json", m):
             continue  # another sender's message already has this id
+        # ORCH-3550: a key kept on the person's own phone goes to the workspace keys; its value is never saved
+        m = keepkey.from_phone(root, m, verified=v.kind in ("ok", "duplicate"))
         try:
             net.write_json(d / f"{m['id']}.json", m)
         except OSError as e:  # ORCH-3981: a Windows lock; not acked, the relay delivers it again next pull
