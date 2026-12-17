@@ -29,6 +29,8 @@
   const plural = (n, one) => Number(n).toLocaleString('en-US') + ' ' + one + (n === 1 ? '' : 's');
   const STATUS = {working: ['Working', 'working'], review: ['In review', 'review'], done: ['Done', 'done']};
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const SERVE_MAX = 4 * 1048576;  // the server hands out files up to 4 MB: a bigger picture shows its icon
   const SHOW_STEP = 30;  // ticket parts a gallery shows at first and per Show more
   const PLACES = {recent: 'Recent', starred: 'Starred', new: 'New for you'};
   const TICKETS = {label: 'Open tickets', href: '/#tickets', target: '_top'};  // where helpers make files: the one next step of an empty page
@@ -55,9 +57,16 @@
     closed: new Set(['working', 'review', 'done', 'earlier']), status: {}, tree: [], kids: new Map(), counts: new Map(), groups: [], node: null,
     sections: [], stars: new Set(), loaded: false, seq: 0, rev: null,
     total: 0, more: false, error: false,  // a folder comes in pages of 300 files: total in it, whether more follow
-    tfiles: new Map(), shown: SHOW_STEP  // a ticket's files, asked for when its part is shown (ORCH-3584)
+    tfiles: new Map(), shown: SHOW_STEP,  // a ticket's files, asked for when its part is shown (ORCH-3584)
+    // List or Grid: the person's choice wins; until they choose, a folder that is mostly pictures opens as the photo
+    // grid, newest first, and every other place as the list (ORCH-4414, owner picked draft AB)
+    userView: null, photo: false, photoDirs: new Map(), tile: 156, dirs: 0
   };
   const gallery = () => S.place === 'tickets' && !S.q.trim();
+  // rows from many folders (a search, Recent, Starred, New): the folder is a column, the whole name shows
+  const anywhere = () => !!S.q.trim() || (S.place !== 'folder' && S.place !== 'tickets');
+  const photoGrid = () => S.place === 'folder' && !S.q.trim() && S.photo && S.view === 'grid';
+  const mostlyPictures = files => { const n = files.filter(f => f.kind === 'picture').length; return n > 0 && n * 2 > files.length; };
   const ticketOf = id => { for (const g of S.groups) { const t = g.tickets.find(x => x.id === id); if (t) return t; } return null; };
   const nodeOf = id => { for (const g of S.groups) { if (g.id === id) return {g}; const tn = g.tickets.find(x => 't:' + x.id === id); if (tn) return {g, tn}; } return null; };
 
@@ -94,6 +103,8 @@
   async function compute() {
     const seq = ++S.seq, t0 = performance.now(); let rows;
     const q = S.q.trim();
+    if (!S.userView && (q || S.place !== 'folder')) S.view = 'list';
+    S.dirs = 0;
     if (q) {
       // Names answer at once; the text hits follow (draw() calls again with full set)
       const res = await api('/api/search?q=' + encodeURIComponent(q) + '&limit=100' + (S.namesFirst ? '&names=1' : ''));
@@ -113,27 +124,36 @@
       if (seq !== S.seq) return false;
     } else {
       // drawn again in place (a change came in): as many files as were loaded, so the scroll place stays
-      const had = drawList.what === listWhat() ? S.offset || 0 : 0;
-      const res = await api(folderUrl(0, Math.min(2000, Math.max(300, had))));
+      const had = drawList.what === listWhat() ? S.offset || 0 : 0, limit = Math.min(2000, Math.max(300, had));
+      // the photo grid shows the newest first: a folder seen before asks for that order at once; a new one is
+      // looked at in its first page, then asked again in that order when it is mostly pictures
+      const grid = () => S.userView ? S.userView === 'grid' : true;
+      let known = S.photoDirs.get(S.path);
+      let res = await api(folderUrl(0, limit, known === true && grid()));
       if (seq !== S.seq) return false;
+      if (known === undefined) {
+        known = mostlyPictures(res.files); S.photoDirs.set(S.path, known);
+        if (known && grid()) { res = await api(folderUrl(0, limit, true)); if (seq !== S.seq) return false; }
+      }
+      S.photo = known; if (!S.userView) S.view = known ? 'grid' : 'list';
       const dirs = res.folders.map(d => ({type: 'folder', path: d.path, count: d.count}));
       const key = S.sort || 'name';  // the files come sorted from the server; only the sub-folders are sorted here
       dirs.sort((a, b) => key === 'size' ? (a.count - b.count) * S.dir : key === 'name' ? dotLast(leaf(a.path), leaf(b.path)) || (leaf(a.path).toLowerCase() < leaf(b.path).toLowerCase() ? -S.dir : S.dir) : 0);
-      rows = dirs.concat(res.files.map(f => ({type: 'file', f})));
+      rows = dirs.concat(res.files.map(f => ({type: 'file', f}))); S.dirs = dirs.length;
       S.total = res.total == null ? res.files.length : res.total; S.offset = res.files.length; S.more = S.offset < S.total;
     }
     if (!q) S.took = (performance.now() - t0) / 1000;
     const key = S.place === 'folder' && !q ? null : S.sort;
     if (key) {
-      const val = r => r.type === 'folder' ? (key === 'name' ? leaf(r.path).toLowerCase() : key === 'size' ? r.count : '') : key === 'name' ? r.f.title.toLowerCase() : key === 'kind' ? r.f.word : r.f[key];
-      rows.sort((a, b) => (a.type === b.type ? 0 : a.type === 'folder' ? -1 : 1) || (key === 'name' ? dotLast(a.type === 'folder' ? leaf(a.path) : a.f.title, b.type === 'folder' ? leaf(b.path) : b.f.title) : 0) || (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * S.dir);
+      const val = r => r.type === 'folder' ? (key === 'name' ? leaf(r.path).toLowerCase() : key === 'size' ? r.count : '') : key === 'name' ? r.f.name.toLowerCase() : key === 'kind' ? r.f.word : key === 'where' ? whereWords(r.f) : r.f[key];
+      rows.sort((a, b) => (a.type === b.type ? 0 : a.type === 'folder' ? -1 : 1) || (key === 'name' ? dotLast(a.type === 'folder' ? leaf(a.path) : a.f.name, b.type === 'folder' ? leaf(b.path) : b.f.name) : 0) || (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * S.dir);
     }
     rows.forEach(r => { r.key = r.type === 'folder' ? 'dir:' + r.path : r.f.path; });
     S.rows = rows; S.error = false; indexRows();
     if (!rows.some(r => r.key === S.sel)) S.sel = phone() ? null : (rows.find(r => r.type === 'file' && !r.f.private) || rows.find(r => r.type === 'file') || rows[0] || {}).key || null;
     return true;
   }
-  const folderUrl = (offset, limit) => '/api/folder?p=' + encodeURIComponent(S.path) + '&offset=' + offset + '&limit=' + (limit || 300) + '&sort=' + (S.sort || 'name') + (S.dir < 0 ? '&dir=desc' : '');
+  const folderUrl = (offset, limit, newest) => '/api/folder?p=' + encodeURIComponent(S.path) + '&offset=' + offset + '&limit=' + (limit || 300) + (newest ? '&sort=changed&dir=desc' : '&sort=' + (S.sort || 'name') + (S.dir < 0 ? '&dir=desc' : ''));
   // where each row is, by key: a step with the arrow keys looks at two rows, not at 20,000 (ORCH-4414)
   function indexRows() { S.at = new Map(); S.rows.forEach((r, i) => S.at.set(r.key, i)); }
   const selRow = () => S.at && S.at.has(S.sel) ? S.rows[S.at.get(S.sel)] : null;
@@ -142,14 +162,19 @@
     if (!S.more || S.loadingMore || S.drawing || S.q.trim() || S.place !== 'folder') return;  // never during a redraw
     S.loadingMore = true; const seq = S.seq, from = S.offset;
     try {
-      const res = await api(folderUrl(from));
+      const res = await api(folderUrl(from, 300, photoGrid()));
       if (seq !== S.seq) return;
       const add = res.files.map(f => ({type: 'file', f, key: f.path})).filter(r => !S.at.has(r.key));
       const start = S.rows.length;
       S.rows = S.rows.concat(add); add.forEach((r, i) => S.at.set(r.key, start + i));
       S.offset = from + res.files.length; S.total = res.total; S.more = res.files.length > 0 && S.offset < S.total;
-      const host = $('#files-list'), box = S.view === 'grid' ? host.querySelector('.result-grid') : host;
-      if (box) add.forEach((r, i) => box.append(S.view === 'grid' ? tileNode(r, start + i) : rowNode(r, start + i)));
+      const host = $('#files-list');
+      if (photoGrid()) { const box = host.querySelector('.files-photos'); if (box) { photoNodes(add, start, box); drawJump(); } }
+      else {
+        const box = S.view === 'grid' ? host.querySelector('.result-grid') : host;
+        if (box) add.forEach((r, i) => box.append(S.view === 'grid' ? tileNode(r, start + i) : rowNode(r, start + i)));
+      }
+      drawPos();
     } catch (e) { S.more = false; UI.toast('The rest of this folder could not be read. Try again in a moment.', 'error'); }
     finally { S.loadingMore = false; }
   }
@@ -239,36 +264,48 @@
     }
     const took = S.took < 0.01 ? 'under 0.01 s' : S.took.toFixed(2) + ' s';
     // the count names what the list shows: folders too, so "1 file" never sits over two folders and a file (ORCH-1691)
-    const dirs = !q && S.place === 'folder' ? S.rows.filter(r => r.type === 'folder').length : 0;
+    const dirs = !q && S.place === 'folder' ? S.dirs : 0;
     // more matches than shown: the first ones, never "100 files" as if that were all of them (ORCH-4414)
     $('#files-count').textContent = q ? (S.moreHits ? 'The first ' + plural(n, 'file') + ' found' : plural(n, 'file') + ' of ' + Number(S.status.total || 0).toLocaleString('en-US')) + ', ' + took : (dirs ? plural(dirs, 'folder') + ', ' : '') + plural(n, 'file');
   }
   const COLS = [['name', 'Name', ''], ['kind', 'Kind', 'kindcol'], ['size', 'Size', ''], ['changed', 'Changed', '']];
+  const HEAD = $('#files-head');  // drawn inside the list, so it stays on top while the rows scroll under it
   function drawHead() {
-    const h = $('#files-head'); h.replaceChildren(); h.hidden = S.view === 'grid' || !S.rows.length || gallery();
-    COLS.forEach(([key, label, cls]) => {
+    const h = HEAD; h.replaceChildren(); h.hidden = S.view === 'grid' || !S.rows.length || gallery();
+    (anywhere() ? [COLS[0], ['where', 'Folder', ''], COLS[2], COLS[3]] : COLS).forEach(([key, label, cls]) => {
       const b = btn(cls, label); b.append(UI.chevron());
       b.setAttribute('aria-sort', S.sort === key || (!S.sort && key === 'name' && !S.q.trim() && S.place === 'folder') ? (S.dir > 0 ? 'ascending' : 'descending') : 'none');
       b.setAttribute('aria-label', 'Sort by ' + label.toLowerCase());
       b.onclick = () => { const cur = S.sort || (!S.q.trim() && S.place === 'folder' ? 'name' : null); S.dir = cur === key ? -S.dir : (key === 'changed' || key === 'size' ? -1 : 1); S.sort = key; draw(); };
       h.append(b);
     });
-    h.append(el('span'));
   }
   const whereWords = f => f.ticket ? 'From tickets › ' + ((ticketOf(f.ticket) || {}).title || f.ticket) : f.folder ? 'Your folders › ' + f.folder.split('/').join(' › ') : 'Your folders';
+  // a picture shows itself, small in a row and big on a tile; it loads when it scrolls into sight
+  const picSrc = f => f.thumb || fileUrl('api/file?p=' + encodeURIComponent(f.path));  // thumb: the mockup's own picture
+  function picOf(f, cls) {
+    if (f.kind !== 'picture' || f.private || f.size > SERVE_MAX) return iconOf(f);
+    const im = el('img', cls); im.alt = ''; im.loading = 'lazy'; im.decoding = 'async';
+    im.onerror = () => im.replaceWith(iconOf(f)); im.src = picSrc(f);
+    return im;
+  }
+  // the folder, cut from the left when it is long: the end of the path tells two rows apart
+  function lcut(text) { const s = el('span', 'files-lcut'), b = el('bdi', '', text); b.dir = 'ltr'; s.title = text; s.append(b); return s; }
   function rowNode(r, i) {
     const row = el('div', 'files-row'); row.id = 'files-r' + i; row.dataset.key = r.key; row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(r.key === S.sel));
     const name = el('div', 'files-name');
     if (r.type === 'folder') {
       name.append(svg(IC.folder), el('span', '', leaf(r.path)), el('span', 'sub phone', 'Folder · ' + plural(r.count, 'file')));
-      row.append(name, el('span', 'kindcol', 'Folder'), el('span', 'num', plural(r.count, 'file')), el('span', '', ''), el('span', '', ''));
+      row.append(name, el('span', 'kindcol', 'Folder'), el('span', 'num', plural(r.count, 'file')), el('span', '', ''));
       return row;
     }
-    const f = r.f, ws = r.hit !== undefined || S.q.trim() ? words() : [], below = f.name + (S.place !== 'folder' || S.q.trim() ? '  ·  ' + whereWords(f) : '');
-    name.append(iconOf(f), marked(f.title, ws), marked(below, ws, 'sub'));
+    const f = r.f, any = anywhere(), ws = S.q.trim() ? words() : [], nm = marked(f.name, ws);
+    nm.title = f.name;
+    if (any && f.ticket) { const t = ticketOf(f.ticket); nm.append(el('span', 'files-key', t ? t.key : '')); }
+    name.append(picOf(f, 'files-pic'), nm);
     if (r.hit) name.append(marked(r.hit, ws, 'sub hit'));
-    name.append(el('span', 'sub phone', f.word + ' · ' + sizeText(f.size) + ' · ' + when(f.changed)));
-    row.append(name, el('span', 'kindcol cut', f.word), el('span', 'num', sizeText(f.size)), el('span', 'cut', when(f.changed, false)), el('span', '', ''));
+    name.append(el('span', 'sub phone', (any ? whereWords(f) : f.word) + ' · ' + sizeText(f.size) + ' · ' + when(f.changed)));
+    row.append(name, any ? lcut(whereWords(f)) : el('span', 'kindcol cut', f.word), el('span', 'num', sizeText(f.size)), el('span', 'cut', when(f.changed, false)));
     return row;
   }
   function tileNode(r, i) {
@@ -284,6 +321,46 @@
     }
     card.id = 'files-r' + i; card.dataset.key = r.key; card.setAttribute('role', 'option'); card.setAttribute('aria-selected', String(r.key === S.sel));
     return card;
+  }
+  // ---- the photo grid of a folder that is mostly pictures: newest first under day headings, each tile with its
+  // name and date always in sight (ORCH-4414, draft B)
+  function dayBounds() {
+    const now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    return {today, week: today - ((now.getDay() + 6) % 7) * 864e5, year: now.getFullYear()};  // the week starts on Monday
+  }
+  function dayOf(secs, b) {
+    const t = secs * 1000, d = new Date(t);
+    return t >= b.today ? 'Today' : t >= b.week ? 'This week' : 'Earlier · ' + MONTHS[d.getMonth()] + (d.getFullYear() === b.year ? '' : ' ' + d.getFullYear());
+  }
+  function photoNode(r, i, b) {
+    const t = el('div', 'files-photo' + (r.type === 'folder' ? ' is-folder' : '')), pic = el('span', 'files-photo-pic'), cap = el('span', 'files-photo-cap');
+    t.id = 'files-r' + i; t.dataset.key = r.key; t.setAttribute('role', 'option'); t.setAttribute('aria-selected', String(r.key === S.sel));
+    if (r.type === 'folder') { pic.append(svg(IC.folder, 20)); cap.append(el('span', '', leaf(r.path)), el('span', 'meta', plural(r.count, 'file'))); }
+    else { const f = r.f; pic.append(picOf(f)); cap.append(el('span', '', f.name), el('span', 'meta', when(f.changed, f.changed * 1000 >= b.week))); t.title = f.name; }
+    t.append(pic, cap);
+    return t;
+  }
+  function photoNodes(rows, start, box) {
+    const b = dayBounds();
+    rows.forEach((r, k) => {
+      if (r.type === 'file') {
+        const day = dayOf(r.f.changed, b);
+        if (day !== S.day) { S.day = day; const h = el('div', 'files-day', day); h.dataset.day = day; h.setAttribute('aria-hidden', 'true'); box.append(h); }
+      }
+      box.append(photoNode(r, start + k, b));
+    });
+  }
+  // Today / This week / Earlier: a jump to each part that is there, when there are two or more
+  function drawJump() {
+    const host = $('#files-jump'), list = $('#files-list'); host.replaceChildren();
+    const days = [...list.querySelectorAll('.files-day')], tops = photoGrid() ? ['Today', 'This week', 'Earlier'].filter(l => days.some(h => h.dataset.day.startsWith(l))) : [];
+    host.hidden = tops.length < 2;
+    tops.forEach(l => { const b = btn('chip outline', l); b.onclick = () => { const h = days.find(x => x.dataset.day.startsWith(l)); if (h) h.scrollIntoView({block: 'start'}); }; host.append(b); });
+  }
+  // the foot line: where the chosen file is in the list ("4 of 20,000")
+  function drawPos() {
+    const i = S.at && S.at.has(S.sel) ? S.at.get(S.sel) : -1, of = S.place === 'folder' && !S.q.trim() ? S.dirs + S.total : S.rows.length;
+    $('#files-pos').textContent = i < 0 ? '' : Number(i + 1).toLocaleString('en-US') + ' of ' + Number(of).toLocaleString('en-US');
   }
   function drawList() {
     const host = $('#files-list'), same = drawList.what === listWhat(), keep = host.scrollTop; host.replaceChildren();
@@ -306,9 +383,14 @@
           {action: S.place !== 'folder' ? {label: 'Show your folders', onClick: () => openFolder('')} : S.path ? {label: 'Up one folder', onClick: () => openFolder(S.path.split('/').slice(0, -1).join('/'))} : TICKETS})));
       return;
     }
-    const box = S.view === 'grid' ? el('div', 'result-grid') : host;
-    S.rows.forEach((r, i) => box.append(S.view === 'grid' ? tileNode(r, i) : rowNode(r, i)));
-    if (box !== host) host.append(box);
+    if (photoGrid()) {
+      const box = el('div', 'files-photos'); box.style.setProperty('--files-tile', S.tile + 'px'); S.day = null;
+      photoNodes(S.rows, 0, box); host.append(box);
+    } else if (S.view === 'grid') {
+      const box = el('div', 'result-grid'); S.rows.forEach((r, i) => box.append(tileNode(r, i))); host.append(box);
+    } else {
+      host.append(HEAD); S.rows.forEach((r, i) => host.append(rowNode(r, i)));
+    }
     if (q && S.moreHits) host.append(el('p', 'files-note', 'More files match. Add a word to find the one you want.'));
     const cur = host.querySelector('[aria-selected=true]');
     if (cur) host.setAttribute('aria-activedescendant', cur.id); else host.removeAttribute('aria-activedescendant');
@@ -446,7 +528,7 @@
     const wb = btn('', whereWords(f)); wb.onclick = () => f.ticket ? openTicket(f) : openFolder(f.folder); fact('Folder', wb);
     if (f.ticket) { const t = ticketOf(f.ticket), dd = el('span'); dd.append((t ? t.title : f.ticket) + ' ', el('span', 'files-key', t ? t.key : '')); fact('Ticket', dd); }
     if (r.hit) fact('Found', marked(r.hit, words()));
-    host.replaceChildren(back, card, acts, facts, el('p', 'meta files-keys', '↑ ↓ choose · Enter opens it big · Esc closes'));
+    host.replaceChildren(back, card, acts, facts);
   }
   drawPreview.seq = 0;
   // the switch in What is included: list what .gitignore names too; the list redraws after the next check
@@ -505,8 +587,11 @@
     } finally { S.drawing--; }
     if (ok === false) return;
     $('#files').removeAttribute('aria-busy');  // the skeleton of the first paint is gone now
-    $('#files').dataset.mode = gallery() ? 'gallery' : 'list'; $('#files-mid').classList.toggle('searching', !!S.q.trim());
+    $('#files').dataset.mode = gallery() ? 'gallery' : 'list'; $('#files-mid').classList.toggle('searching', anywhere());
     drawTree(); drawWhere(); drawHead(); drawList(); drawPreview();
+    const photos = photoGrid() && S.rows.length > 0;
+    $('#files-size').hidden = !photos; drawJump();
+    $('#files-foot').hidden = gallery() || S.error || !S.rows.length; drawPos();
     document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === S.view)));
   }
   function pane(p) { $('#files').dataset.pane = p; }
@@ -524,6 +609,7 @@
     clearTimeout(previewSoon);
     // held arrow keys: one preview when they rest, not one request per row passed (ORCH-4414)
     if (opts && opts.scroll) previewSoon = setTimeout(drawPreview, 90); else drawPreview();
+    drawPos();
     if (S.more && S.at.get(key) > S.rows.length - 40) loadMore();
   }
   function openBig() {
@@ -534,6 +620,8 @@
     const from = Math.max(0, at - 10), part = list.slice(from, at + 11);  // the neighbours for ← →, not the whole folder
     openOverlay(part.map(f => ({f, name: f.title})), at - from);
   }
+  // across a grid ↑ ↓ go one row of tiles up or down
+  const across = () => { const g = $('#files-list').querySelector('.files-photos, .result-grid'); return g ? getComputedStyle(g).gridTemplateColumns.split(' ').length : 1; };
   function move(step) {
     if (!S.rows.length) return;
     const i = S.at && S.at.has(S.sel) ? S.at.get(S.sel) : -1, j = step === 'first' ? 0 : step === 'last' ? S.rows.length - 1 : Math.max(0, Math.min(S.rows.length - 1, (i < 0 ? (step > 0 ? -1 : S.rows.length) : i) + step));
@@ -560,8 +648,10 @@
   const keys = e => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const grid = S.view === 'grid';
-    if (e.key === 'ArrowDown' || (grid && e.key === 'ArrowRight' && e.target === list)) { e.preventDefault(); move(1); }
-    else if (e.key === 'ArrowUp' || (grid && e.key === 'ArrowLeft' && e.target === list)) { e.preventDefault(); move(-1); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(grid ? across() : 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(grid ? -across() : -1); }
+    else if (grid && e.key === 'ArrowRight' && e.target === list) { e.preventDefault(); move(1); }
+    else if (grid && e.key === 'ArrowLeft' && e.target === list) { e.preventDefault(); move(-1); }
     else if (e.key === 'Home' && e.target === list) { e.preventDefault(); move('first'); }
     else if (e.key === 'End' && e.target === list) { e.preventDefault(); move('last'); }
     else if (e.key === 'Enter') { e.preventDefault(); openBig(); }
@@ -570,7 +660,12 @@
   let typing = null;
   q.addEventListener('keydown', e => { if (e.key === 'Escape' && q.value) { e.preventDefault(); clearSearch(); } else keys(e); });
   q.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { S.q = q.value; S.sort = null; S.dir = 1; S.sel = null; draw(); }, 60); });
-  document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => { S.view = b.dataset.view; draw(); }; });
+  document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => { S.view = S.userView = b.dataset.view; draw(); }; });
+  // the size of the photo tiles (not on a phone)
+  const sizer = $('#files-size'), range = sizer.querySelector('input');
+  sizer.querySelector('.files-size-s').append(kitIcon('image', 12)); sizer.querySelector('.files-size-l').append(kitIcon('image', 20));
+  range.value = String(S.tile);
+  range.addEventListener('input', () => { S.tile = +range.value; $('#files-list .files-photos')?.style.setProperty('--files-tile', S.tile + 'px'); });
   document.addEventListener('keydown', e => {
     if (document.querySelector('dialog[open]')) return;
     const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
@@ -631,7 +726,7 @@
       const want = params.get('ticket');
       for (const g of S.groups) { const tn = g.tickets.find(x => x.key === want || x.id === want); if (tn) { S.node = 't:' + tn.id; S.closed.delete(g.id); break; } }
     }
-    if (params.get('view') === 'grid') S.view = 'grid';
+    if (params.get('view') === 'grid' || params.get('view') === 'list') S.view = S.userView = params.get('view');
     if (params.get('q')) { S.q = params.get('q'); q.value = S.q; }
     await draw();
     if (params.get('pane')) pane(params.get('pane'));
