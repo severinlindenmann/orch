@@ -123,7 +123,8 @@ def test_without_a_policy_a_gateway_that_does_not_answer_holds_the_start(two, ws
     state, _ = two
     state["A"] = False
     ans = routing.decide(ws, req(ws))
-    assert ans["go"] is False and ans["why"].startswith("Gateway A does not answer now: 127.0.0.1 could not")
+    assert ans["go"] is False and ans["why"] == "Gateway A does not answer now: no answer."
+    assert "127.0.0.1" not in ans["why"]  # the host never goes on the ticket
 
 
 def test_fallback_starts_on_the_next_account_and_says_which_gateway_it_passed(two, ws, cli):
@@ -132,7 +133,8 @@ def test_fallback_starts_on_the_next_account_and_says_which_gateway_it_passed(tw
     state["A"] = False
     ans = routing.decide(ws, req(ws))
     assert ans["go"] is True and ans["account"] == "Gateway B"
-    assert ans["say"].startswith("Gateway A did not answer (127.0.0.1 could not be reached (refused)), so it")
+    assert ans["say"].startswith("Gateway A did not answer (no answer), so it")
+    assert "127.0.0.1" not in ans["say"]
 
 
 def test_direct_never_picks_a_gateway(two, ws, cli):

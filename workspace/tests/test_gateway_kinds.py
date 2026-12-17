@@ -244,9 +244,11 @@ def test_a_foundry_gateway_uses_the_tools_own_foundry_switch_and_no_anthropic_ad
 
 def test_an_openai_style_gateway_goes_to_a_tool_that_speaks_it():
     env = _env("codex", "openai")
-    assert env == {"OPENAI_BASE_URL": "https://gw.example.test/v1", "OPENAI_API_KEY": TOKEN}
+    # CODEX_API_KEY is the key `codex exec` takes over a sign-in stored in ~/.codex/auth.json; OPENAI_API_KEY is
+    # skipped when a sign-in is stored, so the person's own OpenAI or ChatGPT sign-in would go to the gateway host.
+    assert env == {"OPENAI_BASE_URL": "https://gw.example.test/v1", "CODEX_API_KEY": TOKEN}
     full = gateway.helper_env(gateway.spec(adapters.load("codex"), "openai"), _cfg_plain("openai"), STRAY)
-    assert "CODEX_API_KEY" not in full
+    assert "OPENAI_API_KEY" not in full and full["CODEX_API_KEY"] == TOKEN
     assert gateway.spec(adapters.load("claude"), "openai") is None
     assert gateway.spec(adapters.load("codex"), "anthropic") is None
     assert gateway.tools(kind="openai") == ["codex"]
@@ -357,7 +359,8 @@ import json, os, sys, urllib.request
 args = sys.argv[1:]
 if args[:1] in (["--help"], ["--version"]):
     print("codex-cli 0.50.0"); sys.exit(0)
-base, token = os.environ["OPENAI_BASE_URL"], os.environ["OPENAI_API_KEY"]
+assert "OPENAI_API_KEY" not in os.environ  # a gateway start uses Codex's exec key, never a stored sign-in
+base, token = os.environ["OPENAI_BASE_URL"], os.environ["CODEX_API_KEY"]
 req = urllib.request.Request(base + "/chat/completions", method="POST",
     data=json.dumps({"model": "gw-gpt-a", "messages": [{"role": "user", "content": "x"}]}).encode())
 req.add_header("Authorization", "Bearer " + token)
@@ -389,6 +392,7 @@ def kinds_ws(proj, run, subprocess_home, fake, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_REPORT", str(report))
     monkeypatch.setenv("ORCH_CMD", f"{shlex.quote(sys.executable)} -m orch")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "inherited-value-that-must-not-reach-the-helper")
+    monkeypatch.setenv("OPENAI_API_KEY", "inherited-value-that-must-not-reach-the-helper")
     for k in ("ORCH_RUN", "ORCH_TICKET"):
         monkeypatch.delenv(k, raising=False)
     root = Path(tempfile.mkdtemp(prefix="pytest-gwkinds-", dir=subprocess_home.parent))

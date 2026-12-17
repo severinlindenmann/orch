@@ -117,6 +117,16 @@ def gateway_policy(root: Path) -> str | None:
 HEALTH_OK_SECONDS = 60  # a gateway that answered is not asked again for a minute (twenty starts, one ask)
 
 
+# What a failed health check says on the ticket: fixed words by state, never the gateway's host or address
+# (ticket text syncs; the host is only a part of the hidden address, so it may not be hidden).
+HEALTH_SAY = {
+    "key": "the key was refused",
+    "busy": "it is at its rate limit",
+    "down": "no answer",
+    "address": "the address is wrong",
+}
+
+
 def _health(root: Path, a: dict, at: datetime) -> dict:
     """The gateway's health right before a start (orch.gateway.health: its model list, nothing spent). A
     healthy answer is kept a minute per account (never the key); a failed one is never kept."""
@@ -440,9 +450,9 @@ def decide(
                 out = _go(root, kind, a, req, at)
                 return _passed_say(out, passed)
             if policy in ("fallback", "gateway"):  # the next account (gateway: only another gateway)
-                passed.append(f"{a['label']} did not answer ({h['fact'].rstrip('.')})")
+                passed.append(f"{a['label']} did not answer ({HEALTH_SAY.get(h['state'], 'no answer')})")
                 continue
-            why = f"{a['label']} does not answer now: {h['fact']}"
+            why = f"{a['label']} does not answer now: {HEALTH_SAY.get(h['state'], 'no answer')}."
             again = store.utc_text(at + timedelta(seconds=HEALTH_OK_SECONDS))
             _hold(root, kind, req, why, again, at)
             return {"go": False, "why": why[:200], "until": again}

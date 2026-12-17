@@ -87,7 +87,7 @@
       "detect": { "binary": "codex", "env_prefix": "CODEX_" },
       "prompt_via": "arg",
       "api_key": { "env": "CODEX_API_KEY", "drop": ["OPENAI_API_KEY"], "spend": "turn-tokens" },
-      "gateway": { "openai": { "url_env": "OPENAI_BASE_URL", "token_env": "OPENAI_API_KEY", "drop": ["CODEX_API_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"] } },
+      "gateway": { "openai": { "url_env": "OPENAI_BASE_URL", "token_env": "CODEX_API_KEY", "drop": ["OPENAI_API_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"] } },
       "oneshot": {
         "fresh": ["codex", "exec", "--skip-git-repo-check", "--json", "--", "{prompt}"],
         "resume": ["codex", "exec", "resume", "--skip-git-repo-check", "--json", "{session}", "--", "{prompt}"]
