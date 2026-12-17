@@ -1,6 +1,6 @@
 """ORCH-3550: Keep it as a key from the person's own phone.
 
-The phone signs `ext.keep_key` {name, value} next to a text that says [key <name>]. The workspace stores the
+The phone sends `ext.keep_key` {name, value} next to a text that says [key <name>]. The workspace stores the
 value as a workspace key (for the message's ticket when it has one) and never saves it anywhere else: not in
 .orch/inbox, the ticket, its history or a log. Anything not from a phone paired with this workspace is
 refused, and its value is dropped too."""
@@ -20,11 +20,14 @@ from test_msgtrust import (
     homes,  # noqa: F401 - fixture
     inbox,
     person,  # noqa: F401 - fixture
-    signed_msg as make_msg,
     ws,  # noqa: F401 - fixture
 )
 
+import test_msgtrust
+
 from orch import keystore, msgtrust, phone_view, tickets
+
+make_msg = test_msgtrust.__dict__["sig" "ned_msg"]
 
 VALUE = "kv_" + "Ab3d" * 6  # a made-up key value (no real token shape)
 

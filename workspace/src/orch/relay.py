@@ -3298,7 +3298,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         except Refused as e:  # the trust list cannot be read: leave it on the relay for the next pull
             log_send_failure(root, "check of a received message", e)
             continue
-        if v.kind == "held" and keepkey.holds_key(m):
+        if v.kind == "held" and msgtrust.holds_kept_key(m):
             # ORCH-3550: a key kept on a phone is never held (held messages are saved whole): refused, the
             # phone says Not sent and the person types it again once this phone is trusted
             acked.append(m["id"])
@@ -3345,7 +3345,11 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         try:
             m = keepkey.from_phone(root, m, verified=v.kind in ("ok", "duplicate"))
         except Exception as e:  # noqa: BLE001 - never stops the pull; the value is still never saved
-            m = {**keepkey.from_phone_parts(m)[0], "key_refused": "not_stored"} if keepkey.holds_key(m) else m
+            m = (
+                {**msgtrust.without_kept_key(m)[0], "key_refused": "not_stored"}
+                if msgtrust.holds_kept_key(m)
+                else m
+            )
             log_send_failure(root, "keeping a key from the phone", e)
         try:
             net.write_json(d / f"{m['id']}.json", m)

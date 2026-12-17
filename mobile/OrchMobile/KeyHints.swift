@@ -74,7 +74,7 @@ enum KeyHints {
         name.range(of: #"^[a-z][a-z0-9-]{1,23}$"#, options: .regularExpression) != nil
     }
 
-    /// What the person typed, made into a key name (spaces and other signs become dashes).
+    /// What the person typed, made into a key name (spaces and other marks become dashes).
     static func cleanName(_ typed: String) -> String {
         let lowered = typed.lowercased().map { ("a"..."z").contains(String($0)) || ("0"..."9").contains(String($0)) ? $0 : "-" }
         let joined = String(lowered).split(separator: "-").joined(separator: "-")

@@ -1335,3 +1335,48 @@ def require_person_via(what: str, root: Path | None = None, by: str | None = Non
     ):
         raise Refused(f"Only a person can do this ({what}), on the Relay page or at a terminal.")
     return False
+
+
+# ---------------------------------------------------------------- a key kept on the phone (ORCH-3550)
+
+
+def without_kept_key(m: dict) -> tuple[dict, dict | None]:
+    """(the message without the kept key's value, the `ext.keep_key` the phone signed: a dict, {} when it is
+    not one, None when there is none). The copy has no `ext.keep_key` and no signed bytes in its envelope
+    (their SHA-256 stays), so the value is never saved in .orch/inbox or the held messages. Every other
+    message comes back as it is."""
+    ext = m.get("ext")
+    top = ext.get("keep_key") if isinstance(ext, dict) else None
+    env = m.get("envelope")
+    inner = _inner_keep_key(env) if isinstance(env, dict) else None
+    if top is None and inner is None:
+        return m, None
+    out = dict(m)
+    if isinstance(ext, dict):
+        rest = {k: v for k, v in ext.items() if k != "keep_key"}
+        if rest:
+            out["ext"] = rest
+        else:
+            out.pop("ext", None)
+    if isinstance(env, dict):
+        e = {k: v for k, v in env.items() if k != "signed"}
+        with contextlib.suppress(msgsig.SigError, TypeError, ValueError):
+            e["bytes_sha256"] = hashlib.sha256(msgsig.read_envelope(env).signed).hexdigest()
+        out["envelope"] = e
+    kk = top if top is not None else inner  # a verified message's ext is its signed one: the same
+    return out, kk if isinstance(kk, dict) else {}
+
+
+def _inner_keep_key(env: dict):
+    """The `ext.keep_key` inside an envelope's signed bytes (also of a held or refused message), else None."""
+    try:
+        s = json.loads(msgsig.read_envelope(env).signed)
+    except (msgsig.SigError, TypeError, ValueError, RecursionError):
+        return None
+    ext = s.get("ext") if isinstance(s, dict) else None
+    return ext.get("keep_key") if isinstance(ext, dict) else None
+
+
+def holds_kept_key(m: dict) -> bool:
+    """Whether a received message carries a kept key, in its fields or in its signed bytes."""
+    return without_kept_key(m)[1] is not None

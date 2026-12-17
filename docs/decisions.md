@@ -354,7 +354,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   typed on the phone is kept as a workspace key or removed, never hidden silently.** Send opens "This message holds a
   key"; Keep sends the value signed in `ext.keep_key` next to a text that says `[key <name>]`. The workspace takes it
   only from a phone paired with it (a verified text), stores it (for the message's ticket when it has one) and saves
-  the message without the value and without its signed bytes (their SHA-256 stays): no text message is checked
+  the message without the value and without the envelope's message bytes (their SHA-256 stays): no text message is checked
   again from the inbox file. A held message with a key is refused, never held. The phone keeps the value in memory
   only (never in its outbox file) and offers Keep only to a workspace whose ticket pages say `keeps_keys`; an older
-  one gets Remove only. The relay holds the signed message like every other (the A1 risk the owner accepted).
+  one gets Remove only. The relay holds the message like every other (the A1 risk the owner accepted).

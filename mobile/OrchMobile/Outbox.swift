@@ -68,7 +68,7 @@ final class KeyCarry: @unchecked Sendable {
     /// An envelope whose signed bytes carry a kept key is never kept on the phone (the value would be saved with it).
     static func withoutKeptKey(_ env: SignedEnvelope?) -> SignedEnvelope? {
         guard let env else { return nil }
-        guard let e = try? MessageSignature.readEnvelope(env.wire) else { return env }
+        guard let e = try? MessageSignature.readEnvelope(env.wire) else { return nil }   // unreadable: never kept
         return Data(e.signed).range(of: Data("\"keep_key\"".utf8)) == nil ? env : nil
     }
 }

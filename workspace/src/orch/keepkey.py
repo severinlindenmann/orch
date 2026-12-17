@@ -13,7 +13,6 @@ is not offered: the person removes it themselves, as before.
 from __future__ import annotations
 
 import contextlib
-import json
 import re
 from pathlib import Path
 
@@ -255,64 +254,16 @@ PHONE_NAME = re.compile(r"[a-z][a-z0-9-]{1,23}")  # KeyHints.nameOK on the phone
 PHONE_TRIES = 9  # name, name-2 ... name-9: a name another value has is never replaced
 
 
-def from_phone_parts(m: dict) -> tuple[dict, dict | None]:
-    """(the message without the kept key's value, the `ext.keep_key` the phone signed: a dict, {} when it is
-    not one, None when there is none). The copy has no `ext.keep_key` and no signed bytes in its envelope
-    (their SHA-256 stays), so the value is never saved in .orch/inbox or the held messages. Every other
-    message comes back as it is."""
-    import hashlib
-
-    from orch import msgsig
-
-    ext = m.get("ext")
-    top = ext.get("keep_key") if isinstance(ext, dict) else None
-    env = m.get("envelope")
-    inner = _signed_keep_key(env) if isinstance(env, dict) else None
-    if top is None and inner is None:
-        return m, None
-    out = dict(m)
-    if isinstance(ext, dict):
-        rest = {k: v for k, v in ext.items() if k != "keep_key"}
-        if rest:
-            out["ext"] = rest
-        else:
-            out.pop("ext", None)
-    if isinstance(env, dict):
-        e = {k: v for k, v in env.items() if k != "signed"}
-        with contextlib.suppress(msgsig.SigError, TypeError, ValueError):
-            e["bytes_sha256"] = hashlib.sha256(msgsig.read_envelope(env).signed).hexdigest()
-        out["envelope"] = e
-    kk = top if top is not None else inner  # a verified message's ext is its signed one: the same
-    return out, kk if isinstance(kk, dict) else {}
-
-
-def _signed_keep_key(env: dict):
-    """The `ext.keep_key` inside an envelope's signed bytes (also of a held or refused message), else None."""
-    from orch import msgsig
-
-    try:
-        s = json.loads(msgsig.read_envelope(env).signed)
-    except (msgsig.SigError, TypeError, ValueError, RecursionError):
-        return None
-    ext = s.get("ext") if isinstance(s, dict) else None
-    return ext.get("keep_key") if isinstance(ext, dict) else None
-
-
-def holds_key(m: dict) -> bool:
-    """Whether a received message carries a kept key, in its fields or in its signed bytes."""
-    return from_phone_parts(m)[1] is not None
-
-
 def from_phone(root: Path, m: dict, verified: bool) -> dict:
-    """ORCH-3550: a text from the person's own paired phone may carry, signed, `ext.keep_key` {name, value}
+    """ORCH-3550: a text from the person's own paired phone may carry `ext.keep_key` {name, value}
     (the phone's Keep it as a key). The value is stored as a workspace key (for the message's ticket when it
     has one, its helper may use it) and never saved anywhere else. Returns the message to save: without the
     value, with `key_kept` <name> or `key_refused` <code>. Only a verified text from a phone paired with this
     workspace, whose text names [key <name>] and not the value itself; anything else is refused (nothing
     stored, the value still dropped)."""
-    from orch import diag
+    from orch import diag, msgtrust
 
-    out, kk = from_phone_parts(m)
+    out, kk = msgtrust.without_kept_key(m)
     if kk is None:
         return m
     frm = str(m.get("from") or "")
@@ -320,7 +271,7 @@ def from_phone(root: Path, m: dict, verified: bool) -> dict:
     if code:
         out["key_refused"] = code
         diag.log("relay.key_refused", "warn", root=root, id=str(m.get("id")), sender=frm, code=code)
-        if code not in ("not_signed", "not_own_phone"):  # only the person's own phone writes on the ticket
+        if code not in ("not_checked", "not_own_phone"):  # only the person's own phone writes on the ticket
             _refused_line(
                 root,
                 out.get("ticket") if isinstance(out.get("ticket"), str) else None,
@@ -372,7 +323,7 @@ def _phone_refusal(root: Path, m: dict, kk: dict, frm: str, verified: bool) -> s
     from orch import relay
 
     if not verified:
-        return "not_signed"
+        return "not_checked"
     if m.get("type") != "text" or not frm.startswith("ph_") or relay._paired_phone(root, frm) is None:
         return "not_own_phone"
     name, value = kk.get("name"), kk.get("value")
@@ -382,9 +333,24 @@ def _phone_refusal(root: Path, m: dict, kk: dict, frm: str, verified: bool) -> s
         return "bad_value"
     body = m.get("body") if isinstance(m.get("body"), dict) else {}
     text = str(body.get("text") or "")
-    if f"[key {name}]" not in text or value in json.dumps(body, ensure_ascii=False):
+    if f"[key {name}]" not in text or any(value in x for x in _strings(body)):
         return "text_mismatch"
     return None
+
+
+def _strings(obj, depth: int = 0):
+    """Every string in a JSON value, keys too (depth-limited: a body nests little)."""
+    if depth > 20:
+        return
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield str(k)
+            yield from _strings(v, depth + 1)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _strings(v, depth + 1)
 
 
 def _store_from_phone(root: Path, name: str, value: str, ticket: str | None, who: str) -> str:
