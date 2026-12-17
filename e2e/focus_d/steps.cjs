@@ -1569,6 +1569,11 @@ async function startChoice(page, dash) {
     { id: 's-old', label: 'Claude Code', last_used: at(200), title: 'First draft of the newsletter', turns: 1, current: false, reopenable: true },
   ];
   await page.route(/\/api\/sessions\/t_[a-z0-9]+$/, route => route.fulfill({ json: { available: true, sessions: rows } }));
+  // the Start buttons ask for their tickets' earlier sessions together (ORCH-4273: GET /api/sessions/many?ids=a,b)
+  await page.route(/\/api\/sessions\/many\?ids=/, route => {
+    const ids = (new URL(route.request().url()).searchParams.get('ids') || '').split(',').filter(Boolean);
+    route.fulfill({ json: { lists: Object.fromEntries(ids.map(id => [id, { available: true, sessions: rows }])) } });
+  });
   const asked = [];
   await page.route('**/api/act', async route => {
     const body = route.request().postDataJSON();

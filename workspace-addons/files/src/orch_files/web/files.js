@@ -51,8 +51,10 @@
   // ---- what the page shows right now
   const S = {
     place: 'folder', path: '', q: '', view: 'list', sort: null, dir: 1, sel: null, rows: [], took: 0, found: 0,
-    closed: new Set(['earlier']), status: {}, tree: [], kids: new Map(), counts: new Map(), groups: [], node: null,
-    sections: [], stars: new Set(), loaded: false, seq: 0,
+    // ticket groups start folded: 1,500 tickets made the tree 950 rows long (ORCH-4414); the current one opens
+    closed: new Set(['working', 'review', 'done', 'earlier']), status: {}, tree: [], kids: new Map(), counts: new Map(), groups: [], node: null,
+    sections: [], stars: new Set(), loaded: false, seq: 0, rev: null,
+    total: 0, more: false, error: false,  // a folder comes in pages of 300 files: total in it, whether more follow
     tfiles: new Map(), shown: SHOW_STEP  // a ticket's files, asked for when its part is shown (ORCH-3584)
   };
   const gallery = () => S.place === 'tickets' && !S.q.trim();
@@ -97,7 +99,7 @@
       const res = await api('/api/search?q=' + encodeURIComponent(q) + '&limit=100' + (S.namesFirst ? '&names=1' : ''));
       if (seq !== S.seq) return false;
       rows = res.items.map(f => ({type: 'file', f, hit: f.found === 'text' ? f.line : null}));
-      S.took = (res.ms || 0) / 1000; S.unread = res.unread;
+      S.took = (res.ms || 0) / 1000; S.unread = res.unread; S.moreHits = !!res.more;
     } else if (S.place === 'recent' || S.place === 'starred' || S.place === 'new') {
       const res = await api('/api/' + S.place);
       if (seq !== S.seq) return false;
@@ -110,22 +112,47 @@
       await ticketFiles(S.sections.slice(0, S.shown));
       if (seq !== S.seq) return false;
     } else {
-      const res = await api('/api/folder?p=' + encodeURIComponent(S.path));
+      // drawn again in place (a change came in): as many files as were loaded, so the scroll place stays
+      const had = drawList.what === listWhat() ? S.offset || 0 : 0;
+      const res = await api(folderUrl(0, Math.min(2000, Math.max(300, had))));
       if (seq !== S.seq) return false;
-      rows = res.folders.map(d => ({type: 'folder', path: d.path, count: d.count})).concat(res.files.map(f => ({type: 'file', f})));
+      const dirs = res.folders.map(d => ({type: 'folder', path: d.path, count: d.count}));
+      const key = S.sort || 'name';  // the files come sorted from the server; only the sub-folders are sorted here
+      dirs.sort((a, b) => key === 'size' ? (a.count - b.count) * S.dir : key === 'name' ? dotLast(leaf(a.path), leaf(b.path)) || (leaf(a.path).toLowerCase() < leaf(b.path).toLowerCase() ? -S.dir : S.dir) : 0);
+      rows = dirs.concat(res.files.map(f => ({type: 'file', f})));
+      S.total = res.total == null ? res.files.length : res.total; S.offset = res.files.length; S.more = S.offset < S.total;
     }
     if (!q) S.took = (performance.now() - t0) / 1000;
-    const key = S.sort || (q || S.place !== 'folder' ? null : 'name');
+    const key = S.place === 'folder' && !q ? null : S.sort;
     if (key) {
       const val = r => r.type === 'folder' ? (key === 'name' ? leaf(r.path).toLowerCase() : key === 'size' ? r.count : '') : key === 'name' ? r.f.title.toLowerCase() : key === 'kind' ? r.f.word : r.f[key];
       rows.sort((a, b) => (a.type === b.type ? 0 : a.type === 'folder' ? -1 : 1) || (key === 'name' ? dotLast(a.type === 'folder' ? leaf(a.path) : a.f.title, b.type === 'folder' ? leaf(b.path) : b.f.title) : 0) || (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * S.dir);
     }
     rows.forEach(r => { r.key = r.type === 'folder' ? 'dir:' + r.path : r.f.path; });
-    S.rows = rows;
+    S.rows = rows; S.error = false; indexRows();
     if (!rows.some(r => r.key === S.sel)) S.sel = phone() ? null : (rows.find(r => r.type === 'file' && !r.f.private) || rows.find(r => r.type === 'file') || rows[0] || {}).key || null;
     return true;
   }
-  const selRow = () => S.rows.find(r => r.key === S.sel);
+  const folderUrl = (offset, limit) => '/api/folder?p=' + encodeURIComponent(S.path) + '&offset=' + offset + '&limit=' + (limit || 300) + '&sort=' + (S.sort || 'name') + (S.dir < 0 ? '&dir=desc' : '');
+  // where each row is, by key: a step with the arrow keys looks at two rows, not at 20,000 (ORCH-4414)
+  function indexRows() { S.at = new Map(); S.rows.forEach((r, i) => S.at.set(r.key, i)); }
+  const selRow = () => S.at && S.at.has(S.sel) ? S.rows[S.at.get(S.sel)] : null;
+  // the next page of a big folder, when the list is scrolled near its end
+  async function loadMore() {
+    if (!S.more || S.loadingMore || S.drawing || S.q.trim() || S.place !== 'folder') return;  // never during a redraw
+    S.loadingMore = true; const seq = S.seq, from = S.offset;
+    try {
+      const res = await api(folderUrl(from));
+      if (seq !== S.seq) return;
+      const add = res.files.map(f => ({type: 'file', f, key: f.path})).filter(r => !S.at.has(r.key));
+      const start = S.rows.length;
+      S.rows = S.rows.concat(add); add.forEach((r, i) => S.at.set(r.key, start + i));
+      S.offset = from + res.files.length; S.total = res.total; S.more = res.files.length > 0 && S.offset < S.total;
+      const host = $('#files-list'), box = S.view === 'grid' ? host.querySelector('.result-grid') : host;
+      if (box) add.forEach((r, i) => box.append(S.view === 'grid' ? tileNode(r, start + i) : rowNode(r, start + i)));
+    } catch (e) { S.more = false; UI.toast('The rest of this folder could not be read. Try again in a moment.', 'error'); }
+    finally { S.loadingMore = false; }
+  }
   const fileRows = () => S.rows.filter(r => r.type === 'file').map(r => r.f);
 
   // ---- marking the words found (nodes only, never innerHTML)
@@ -193,7 +220,7 @@
   // ---- middle: where you are, the count, the head, the list, grid or gallery
   function drawWhere() {
     const c = $('#files-crumb'); c.replaceChildren();
-    const q = S.q.trim(), n = gallery() ? S.sections.reduce((a, x) => a + x.count, 0) : S.rows.filter(r => r.type === 'file').length;
+    const q = S.q.trim(), n = gallery() ? S.sections.reduce((a, x) => a + x.count, 0) : !q && S.place === 'folder' ? S.total : S.rows.filter(r => r.type === 'file').length;
     const trail = crumbs => crumbs.forEach(([label, go], i) => {
       if (i) { const sep = el('span', '', '›'); sep.setAttribute('aria-hidden', 'true'); c.append(sep); }
       if (i === crumbs.length - 1) { const s = el('span', '', label); s.setAttribute('aria-current', 'page'); c.append(s); }
@@ -213,7 +240,8 @@
     const took = S.took < 0.01 ? 'under 0.01 s' : S.took.toFixed(2) + ' s';
     // the count names what the list shows: folders too, so "1 file" never sits over two folders and a file (ORCH-1691)
     const dirs = !q && S.place === 'folder' ? S.rows.filter(r => r.type === 'folder').length : 0;
-    $('#files-count').textContent = q ? plural(n, 'file') + ' of ' + Number(S.status.total || 0).toLocaleString('en-US') + ', ' + took : (dirs ? plural(dirs, 'folder') + ', ' : '') + plural(n, 'file');
+    // more matches than shown: the first ones, never "100 files" as if that were all of them (ORCH-4414)
+    $('#files-count').textContent = q ? (S.moreHits ? 'The first ' + plural(n, 'file') + ' found' : plural(n, 'file') + ' of ' + Number(S.status.total || 0).toLocaleString('en-US')) + ', ' + took : (dirs ? plural(dirs, 'folder') + ', ' : '') + plural(n, 'file');
   }
   const COLS = [['name', 'Name', ''], ['kind', 'Kind', 'kindcol'], ['size', 'Size', ''], ['changed', 'Changed', '']];
   function drawHead() {
@@ -258,12 +286,19 @@
     return card;
   }
   function drawList() {
-    const host = $('#files-list'); host.replaceChildren();
+    const host = $('#files-list'), same = drawList.what === listWhat(), keep = host.scrollTop; host.replaceChildren();
+    drawList.what = listWhat();
+    if (same) requestAnimationFrame(() => { host.scrollTop = keep; });
     const q = S.q.trim();
     host.hidden = gallery(); $('#files-gallery').hidden = !gallery();
     if (gallery()) return drawGallery();
     host.setAttribute('aria-label', q ? 'Files found' : 'Files in ' + (S.place === 'folder' ? leaf(S.path) : PLACES[S.place]));
     if (q && S.unread) host.append(el('p', 'files-note', 'Names are complete. Text inside ' + plural(S.unread, 'file') + ' is still being read, so some files may be missing here for a moment.'));
+    if (S.error) {  // a refused or failed read is never "This folder is empty" (ORCH-4414)
+      host.removeAttribute('aria-activedescendant');
+      host.append(UI.state({title: q ? 'The search did not work' : 'This could not be opened', text: 'Orch could not read it just now. Try again in a moment.', action: {label: 'Try again', onClick: () => draw()}}));
+      return;
+    }
     if (!S.rows.length) {
       host.removeAttribute('aria-activedescendant');
       host.append(q ? UI.state({title: 'Nothing found for “' + q + '”', text: 'Try fewer letters or another word, for example a customer or a month. Pictures and videos are found by their name only.', action: {label: 'Clear search', onClick: clearSearch}})
@@ -274,10 +309,12 @@
     const box = S.view === 'grid' ? el('div', 'result-grid') : host;
     S.rows.forEach((r, i) => box.append(S.view === 'grid' ? tileNode(r, i) : rowNode(r, i)));
     if (box !== host) host.append(box);
+    if (q && S.moreHits) host.append(el('p', 'files-note', 'More files match. Add a word to find the one you want.'));
     const cur = host.querySelector('[aria-selected=true]');
     if (cur) host.setAttribute('aria-activedescendant', cur.id); else host.removeAttribute('aria-activedescendant');
   }
 
+  const listWhat = () => [S.place, S.path, S.q.trim(), S.view, S.sort, S.dir, S.node].join('|');
   // ---- previews: the server hands the widget its content; file addresses get this frame's file pass
   const previews = new Map();
   function itemFrom(f, got, name, meta) {
@@ -460,8 +497,12 @@
     return drawOnce();
   }
   async function drawOnce() {
-    let ok;
-    try { ok = await compute(); } catch (e) { ok = true; S.rows = []; UI.toast('That could not be read. Try again in a moment.', 'error'); }
+    let ok; const seq = S.seq + 1;
+    S.drawing = (S.drawing || 0) + 1;
+    try { ok = await compute(); } catch (e) {
+      if (seq !== S.seq) return;  // a newer draw is showing: an old failure never paints over it
+      ok = true; S.rows = []; indexRows(); S.error = true; S.total = 0; S.more = false;
+    } finally { S.drawing--; }
     if (ok === false) return;
     $('#files').removeAttribute('aria-busy');  // the skeleton of the first paint is gone now
     $('#files').dataset.mode = gallery() ? 'gallery' : 'list'; $('#files-mid').classList.toggle('searching', !!S.q.trim());
@@ -472,12 +513,18 @@
   function openFolder(path, quiet) { S.place = 'folder'; S.path = path; path.split('/').forEach((p, i, all) => S.closed.delete(all.slice(0, i + 1).join('/'))); S.closed.delete(''); S.q = ''; $('#files-q').value = ''; S.sort = null; S.dir = 1; S.sel = null; pane('files'); return draw().then(() => { if (!quiet) $('#files-list').focus({preventScroll: true}); }); }
   function openTicket(f) { S.place = 'tickets'; S.node = 't:' + f.ticket; const n = nodeOf(S.node); if (n) S.closed.delete(n.g.id); S.q = ''; $('#files-q').value = ''; S.sel = null; pane('files'); draw(); }
   function clearSearch() { S.q = ''; $('#files-q').value = ''; S.sel = null; draw(); $('#files-q').focus(); }
+  let previewSoon = null;
   function select(key, opts) {
-    S.sel = key; const host = $('#files-list');
-    host.querySelectorAll('[role=option]').forEach(n => n.setAttribute('aria-selected', String(n.dataset.key === key)));
-    const cur = host.querySelector('[aria-selected=true]');
-    if (cur) { host.setAttribute('aria-activedescendant', cur.id); if (opts && opts.scroll) cur.scrollIntoView({block: 'nearest'}); }
-    drawPreview();
+    const host = $('#files-list'), was = S.at && S.at.has(S.sel) ? $('#files-r' + S.at.get(S.sel)) : null;
+    S.sel = key;
+    if (was) was.setAttribute('aria-selected', 'false');
+    const cur = S.at && S.at.has(key) ? $('#files-r' + S.at.get(key)) : null;
+    if (cur) { cur.setAttribute('aria-selected', 'true'); host.setAttribute('aria-activedescendant', cur.id); if (opts && opts.scroll) cur.scrollIntoView({block: 'nearest'}); }
+    else host.removeAttribute('aria-activedescendant');
+    clearTimeout(previewSoon);
+    // held arrow keys: one preview when they rest, not one request per row passed (ORCH-4414)
+    if (opts && opts.scroll) previewSoon = setTimeout(drawPreview, 90); else drawPreview();
+    if (S.more && S.at.get(key) > S.rows.length - 40) loadMore();
   }
   function openBig() {
     const r = selRow(); if (!r) return;
@@ -489,7 +536,7 @@
   }
   function move(step) {
     if (!S.rows.length) return;
-    const i = S.rows.findIndex(r => r.key === S.sel), j = step === 'first' ? 0 : step === 'last' ? S.rows.length - 1 : Math.max(0, Math.min(S.rows.length - 1, (i < 0 ? (step > 0 ? -1 : S.rows.length) : i) + step));
+    const i = S.at && S.at.has(S.sel) ? S.at.get(S.sel) : -1, j = step === 'first' ? 0 : step === 'last' ? S.rows.length - 1 : Math.max(0, Math.min(S.rows.length - 1, (i < 0 ? (step > 0 ? -1 : S.rows.length) : i) + step));
     select(S.rows[j].key, {scroll: true});
   }
 
@@ -500,12 +547,15 @@
   list.addEventListener('click', e => {
     const row = e.target.closest('[role=option]'); if (!row) return;
     e.preventDefault(); e.stopPropagation();
-    const r = S.rows.find(x => x.key === row.dataset.key); if (!r) return;
+    const r = S.at && S.at.has(row.dataset.key) ? S.rows[S.at.get(row.dataset.key)] : null; if (!r) return;
     if (r.type === 'folder') return openFolder(r.path);
     if (e.detail === 0 && r.key === S.sel) return openBig();
     select(r.key); list.focus({preventScroll: true});
     if (phone()) { pane('preview'); scrollTo(0, 0); }
   }, true);
+  const nearEnd = () => list.scrollHeight - list.scrollTop - list.clientHeight < 800 || (phone() && document.documentElement.scrollHeight - scrollY - innerHeight < 800);
+  list.addEventListener('scroll', () => { if (nearEnd()) loadMore(); }, {passive: true});
+  addEventListener('scroll', () => { if (phone() && nearEnd()) loadMore(); }, {passive: true});
   list.addEventListener('dblclick', e => { if (e.target.closest('[role=option]') && !phone()) openBig(); });
   const keys = e => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
@@ -553,12 +603,13 @@
       }
       pollTimer = setTimeout(poll, 10000); return;
     }
-    const changed = st.checked_at !== lastChecked || st.total !== S.status.total || !S.loaded;
+    // rev moves only when what is listed changed; a quiet re-check every 30 s no longer redraws the page (ORCH-4414)
+    const changed = (st.rev != null ? st.rev !== S.rev : st.checked_at !== lastChecked) || st.total !== S.status.total || !S.loaded;
     S.status = Object.assign(S.status, st);
     if (wanted !== undefined) { if (st.show_ignored === wanted) wanted = undefined; else S.status.show_ignored = wanted; }
     drawNotice();
     if (st.ready && changed) {
-      lastChecked = st.checked_at;
+      lastChecked = st.checked_at; S.rev = st.rev;
       const first = !S.loaded;
       await loadAll().catch(() => null);
       previews.clear();

@@ -161,6 +161,9 @@ def test_the_page_links_every_own_file_with_its_content_version(page):
     assert len(links) > 3
     for link in links:
         name, _, v = link.partition("?v=")
+        if name == srv_mod.APP_MANIFEST:  # ORCH-4388: named after the workspace and the sign-in, never kept
+            assert not v, link
+            continue
         if srv_mod.BUNDLE_NAME.fullmatch(name):  # a bundle: its name is its content version
             assert (
                 name[7 : 7 + srv_mod.VERSION_LEN]

@@ -1,5 +1,11 @@
-"""A model gateway account (ORCH-2795): helpers run through the Databricks AI Gateway, picked like any other
-account (order, limits, kinds of work), spend counted in Usage.
+"""A model gateway account (ORCH-2795): helpers run through a model gateway, picked like any other account
+(order, limits, kinds of work), spend counted in Usage.
+
+Kinds (ORCH-3949, orch.gateway KINDS): `databricks` (the Databricks AI Gateway: a workspace address is made its
+Anthropic address, its coding-agent header, service principals), `anthropic` (any Anthropic-compatible address,
+like our own Management gateway), `foundry` (Microsoft Foundry's Anthropic address; model names are its
+deployment names), `openai` (an OpenAI-compatible address ending in its version, like https://host/v1). The
+kind picks the helper tool (the first whose adapter speaks it). An account made before kinds is `databricks`.
 
 Set up once per workspace (`orch usage gateway <label> --url <workspace address>`, token on stdin or typed; or the
 Usage page): the gateway's Anthropic address, its token, its model names and the models it may pick (`--allow`)
@@ -19,24 +25,71 @@ from pathlib import Path
 from . import store
 
 PROVIDER = "databricks"
+KINDS = ("databricks", "anthropic", "foundry", "openai")
+PROVIDERS = {"databricks": "databricks", "anthropic": "gateway", "foundry": "microsoft", "openai": "gateway"}
+KIND_WORDS = {
+    "databricks": "Databricks AI Gateway",
+    "anthropic": "Anthropic-style gateway",
+    "foundry": "Microsoft Foundry",
+    "openai": "OpenAI-style gateway",
+}
+
+
+def kind_of(a: dict | None) -> str:
+    """The kind of a gateway account; one made before kinds is a Databricks gateway."""
+    k = ((a or {}).get("gateway") or {}).get("kind")
+    return k if k in KINDS else "databricks"
+
+
+def check_kind(kind: str | None) -> str:
+    k = (kind or "databricks").strip().lower()
+    if k not in KINDS:
+        raise store.Refused(f"Pick one of the gateway kinds: {', '.join(KINDS)}.")
+    return k
+
+
+def headers_for(kind: str) -> dict:
+    return dict(HEADERS) if kind == "databricks" else {}
+
+
 ANTHROPIC_PATH = (
     "/ai-gateway/anthropic"  # Databricks AI Gateway: the Anthropic Messages API for coding agents
 )
 HEADERS = {"x-databricks-use-coding-agent-mode": "true"}  # Databricks' own setup for coding agents sends it
 
 
+def _check_sign_in(kind: str, client_id: str | None, allow: list | None) -> None:
+    if client_id and kind != "databricks":
+        raise store.Refused(
+            "Only a Databricks gateway signs in as a service principal. Give its key instead."
+        )
+    if allow and kind == "openai":
+        raise store.Refused(
+            "An OpenAI-style gateway's helper picks its model itself, so orch cannot hold it to a list. "
+            "Limit the models in the gateway itself."
+        )
+
+
 def keyname(account_id: str) -> str:
     return "usage-gateway-" + account_id.removeprefix("a_")
 
 
-def base_url(workspace: str) -> str:
+def base_url(workspace: str, kind: str = "databricks") -> str:
     """The Anthropic address of a Databricks workspace: `https://adb-1.2.azuredatabricks.net` (any path, ?o=...
     dropped) -> `https://adb-1.2.azuredatabricks.net/ai-gateway/anthropic`. An address that already ends in an
-    Anthropic path is kept as it is."""
+    Anthropic path is kept as it is. Another kind: the address as given (https added when it has no scheme),
+    checked like every gateway address."""
     from orch import gateway as core
     from orch.errors import Refused as CoreRefused
 
     s = (workspace or "").strip()
+    if kind != "databricks":
+        if s and "://" not in s:
+            s = "https://" + s
+        try:
+            return core.check_url(s)
+        except CoreRefused as e:
+            raise store.Refused(str(e)) from None
     if s and "://" not in s:
         s = "https://" + s
     try:
@@ -71,7 +124,11 @@ def _names(given: list | None, what: str) -> list[str]:
 
 
 def models_from(
-    given: dict | None, have: dict | None = None, allowed: list | None = None, listed: list | None = None
+    given: dict | None,
+    have: dict | None = None,
+    allowed: list | None = None,
+    listed: list | None = None,
+    openai: bool = False,
 ) -> dict:
     """The gateway's names for opus, sonnet and haiku: the ones the person gave, else the ones kept before, else
     the newest of the allowed models, else of the ones the gateway lists (orch.gateway.newest). A kept name
@@ -94,6 +151,8 @@ def models_from(
                 f"{v} is not one of the allowed models ({', '.join(allowed)}). Allow it with --allow, or pick one of them."
             )
         out[k] = v
+    if not out and openai:
+        return {}  # an OpenAI-style tool picks its model itself
     if not out and allowed:
         raise store.Refused(
             "None of the allowed models is an Opus, Sonnet or Haiku. Pick them: --opus <name> --sonnet <name>."
@@ -105,12 +164,12 @@ def models_from(
     return out
 
 
-def tool(root: Path) -> str:
+def tool(root: Path, kind: str = "databricks") -> str:
     from orch import gateway as core
 
-    names = core.tools(root)
+    names = core.tools(root, kind)
     if not names:
-        raise store.Refused("No helper tool here can run through a model gateway.")
+        raise store.Refused(f"No helper tool here can run through a {KIND_WORDS.get(kind, kind)}.")
     return names[0]
 
 
@@ -119,6 +178,13 @@ def _core_refused():
 
     return Refused
 
+
+EXAMPLE = {
+    "databricks": "https://adb-123.azuredatabricks.net",
+    "anthropic": "https://gateway.example.com",
+    "foundry": "https://<resource>.services.ai.azure.com/anthropic",
+    "openai": "https://gateway.example.com/v1",
+}
 
 NO_TOKEN = (
     "Give the gateway's token (a Databricks personal access token), or sign in as a service principal: "
@@ -148,11 +214,11 @@ def sign_in(token: str | None, client_id: str | None, old: dict | None = None) -
     raise store.Refused(NO_TOKEN)
 
 
-def bearer(url: str, cred: dict) -> str:
+def bearer(url: str, cred: dict, kind: str = "databricks") -> str:
     """The token to send now: the kept one, or a fresh one from the service principal's sign-in."""
     from orch import gateway as core
 
-    cfg = {"url": url, "token": cred["token"]}
+    cfg = {"url": url, "token": cred["token"], "kind": kind}
     if cred["client"]:
         cfg.update(client_id=cred["client"][0], client_secret=cred["client"][1])
     try:
@@ -161,7 +227,15 @@ def bearer(url: str, cred: dict) -> str:
         raise store.Refused(str(e)) from None
 
 
-def save_key(root: Path, name: str, url: str, cred: dict, models: dict, allowed: list | None = None) -> None:
+def save_key(
+    root: Path,
+    name: str,
+    url: str,
+    cred: dict,
+    models: dict,
+    allowed: list | None = None,
+    kind: str = "databricks",
+) -> None:
     """The address, sign-in (sign_in()), model names and allowed models into the workspace's key store (one
     json key). Never printed."""
     from orch import gateway as core
@@ -172,7 +246,9 @@ def save_key(root: Path, name: str, url: str, cred: dict, models: dict, allowed:
             root,
             name,
             "json",
-            core.value(url, cred["token"], models, HEADERS, allowed, client=cred["client"]),
+            core.value(
+                url, cred["token"], models, headers_for(kind), allowed, client=cred["client"], kind=kind
+            ),
         )
     except _core_refused() as e:
         raise store.Refused(str(e)) from None
@@ -212,6 +288,7 @@ def setup(
     first: bool = False,
     allowed: list[str] | None = None,
     client_id: str | None = None,
+    kind: str | None = None,
 ) -> tuple[dict, bool]:
     """Add a gateway account, or set a new address, token, model names or allowed models on one: (account,
     added). `allowed`: None keeps the list kept before, [] allows every model the gateway has.
@@ -220,46 +297,57 @@ def setup(
 
     label = (label or "").strip()
     allow = None if allowed is None else _names(allowed, "Allow only names the gateway lists.")
+    if kind is not None:
+        kind = check_kind(kind)
     doc = store.load(root)
     have = next(
         (a for a in doc["accounts"] if a["label"].lower() == label.lower() and a.get("gateway")), None
     )
     if have is not None:
+        if kind is not None and kind != kind_of(have):
+            raise store.Refused(
+                f"{have['label']} is a {KIND_WORDS[kind_of(have)]}. Remove it and add it again as another kind."
+            )
+        kind = kind_of(have)
+        _check_sign_in(kind, client_id, allow)
+        remember_health(root, have["id"], None)  # a new address or key is asked again before the next start
         name = have["gateway"]["keyname"]
         old = None
         try:
             old = core.read(root, name)
         except _core_refused():
             pass
-        url = base_url(workspace) if workspace else (old or {}).get("url")
+        url = base_url(workspace, kind) if workspace else (old or {}).get("url")
         if not url:
-            raise store.Refused("Give the workspace address: --url https://adb-123.azuredatabricks.net")
+            raise store.Refused(f"Give the gateway's address: --url {EXAMPLE[kind]}")
         cred = sign_in(token, client_id, old)
         kept = (old or {}) if url == (old or {}).get("url") else {}  # a new address: picked again
         if allow is None:
             allow = kept.get("allowed") or []
-        listed = core.list_models(url, bearer(url, cred), HEADERS)
-        mods = models_from(models, kept.get("models"), allow, listed)
-        save_key(root, name, url, cred, mods, allow)
+        listed = core.list_models(url, bearer(url, cred, kind), headers_for(kind), kind=kind)
+        mods = models_from(models, kept.get("models"), allow, listed, kind == "openai")
+        save_key(root, name, url, cred, mods, allow, kind)
         remember_models(root, have["id"], listed)
         with store.change(root) as (accounts, rows):
             a = store.find(accounts, have["id"])
             rows.append(store._line(who, "gateway set again", a, None, None))
         return a, False
+    kind = kind or "databricks"
+    _check_sign_in(kind, client_id, allow)
     if not workspace:
-        raise store.Refused("Give the workspace address: --url https://adb-123.azuredatabricks.net")
-    url = base_url(workspace)
+        raise store.Refused(f"Give the gateway's address: --url {EXAMPLE[kind]}")
+    url = base_url(workspace, kind)
     cred = sign_in(token, client_id)
-    listed = core.list_models(url, bearer(url, cred), HEADERS)
-    mods = models_from(models, None, allow, listed)
-    helper = tool(root)
+    listed = core.list_models(url, bearer(url, cred, kind), headers_for(kind), kind=kind)
+    mods = models_from(models, None, allow, listed, kind == "openai")
+    helper = tool(root, kind)
     with store.change(root) as (accounts, rows):
         a = store.add_gateway(
             accounts,
             rows,
             who,
             label=label,
-            provider=PROVIDER,
+            provider=PROVIDERS[kind],
             keyname="usage-gateway-pending",
             spend_log=spend_log(root),
             tool=helper,
@@ -269,13 +357,19 @@ def setup(
             **store.owner(root),  # its key is in this workspace's key store (ORCH-2746, ORCH-4313)
         )
         a["gateway"]["keyname"] = keyname(a["id"])
-        save_key(root, a["gateway"]["keyname"], url, cred, mods, allow)
+        a["gateway"]["kind"] = kind
+        save_key(root, a["gateway"]["keyname"], url, cred, mods, allow, kind)
     remember_models(root, a["id"], listed)
     return a, True
 
 
 def listing(
-    root: Path, label: str, workspace: str | None, token: str | None, client_id: str | None = None
+    root: Path,
+    label: str,
+    workspace: str | None,
+    token: str | None,
+    client_id: str | None = None,
+    kind: str | None = None,
 ) -> dict:
     """`orch usage gateway <label> --models`: the names the gateway lists, with the picked and allowed ones.
     A gateway set up here uses its saved address and token; a new one needs both. Changes nothing but the
@@ -296,10 +390,13 @@ def listing(
             cfg = core.read(root, have["gateway"]["keyname"])
         except _core_refused():
             cfg = {}
-    url = base_url(workspace) if workspace else cfg.get("url")
+    kind = kind_of(have) if have is not None else check_kind(kind)
+    url = base_url(workspace, kind) if workspace else cfg.get("url")
     if not url:
-        raise store.Refused("Give the workspace address: --url https://adb-123.azuredatabricks.net")
-    names = core.list_models(url, bearer(url, sign_in(token, client_id, cfg)), HEADERS)
+        raise store.Refused(f"Give the gateway's address: --url {EXAMPLE[kind]}")
+    names = core.list_models(
+        url, bearer(url, sign_in(token, client_id, cfg), kind), headers_for(kind), kind=kind
+    )
     if not names:
         raise store.Refused(
             "The gateway did not list its models. Check the address and the token: orch usage check"
@@ -357,8 +454,51 @@ def check(root: Path, a: dict) -> dict:
     out = {**out, "ok": r["ok"], "fact": r["fact"], "next": r["next"]}
     remember(root, a["id"], out)
     if r.get("status") is not None:  # it answered: read its model list again for the page
-        remember_models(root, a["id"], core.list_models(cfg["url"], cfg["token"], cfg["headers"]))
+        remember_models(
+            root, a["id"], core.list_models(cfg["url"], cfg["token"], cfg["headers"], kind=cfg["kind"])
+        )
     return out
+
+
+# ---- health before a start ------------------------------------------------------------------------------------
+
+# per account: when it last answered a health check (a time only; per workspace)
+HEALTH = "gateway-health.json"
+
+
+def health_of(cfg: dict) -> dict:
+    """orch.gateway.health of one gateway key (tests stand in here)."""
+    from orch import gateway as core
+
+    try:
+        cfg = core.signed_in(cfg, timeout=core.HEALTH_TIMEOUT)
+    except _core_refused() as e:
+        return {"ok": False, "state": "key", "fact": str(e)}
+    return core.health(cfg)
+
+
+def last_health(root: Path) -> dict:
+    from orch import statefile
+
+    from . import computer
+
+    return statefile.read_json(computer.local_dir(root) / HEALTH)
+
+
+def remember_health(root: Path, account_id: str, at: float | None) -> None:
+    """Keep when the gateway last answered; a failed check forgets it (the next start asks again)."""
+    from orch import statefile
+
+    from . import computer
+
+    data = last_health(root)
+    if at is None:
+        if account_id not in data:
+            return
+        data.pop(account_id, None)
+    else:
+        data[account_id] = at
+    statefile.write_json(computer.local_dir(root) / HEALTH, data, indent=None)
 
 
 # ---- the Usage page: last check, the save item ----------------------------------------------------------------
@@ -418,6 +558,8 @@ def page_view(root: Path, a: dict, checks: dict) -> dict:
     listed = entry.pop("models", None)
     pick = picked(root, a)
     return {
+        "kind": kind_of(a),
+        "kind_words": KIND_WORDS[kind_of(a)],
         "here": has_key(root, a),
         "check": entry if "ok" in entry else None,
         "item": item(a["id"]),
@@ -482,6 +624,9 @@ def save(root: Path, who: str, target: str, rev: str, text: str) -> dict:
     allowed = form.get("allowed") if isinstance(form.get("allowed"), list) else None
     if (picks is not None or allowed is not None) and have is None and not url:
         raise store.Refused("Add the gateway first, then pick its models.")
-    a, added = setup(root, who, label, url, token, picks, kinds=kinds, limit=limit, allowed=allowed)
+    kind = None if have else (str(form.get("kind") or "").strip() or None)
+    a, added = setup(
+        root, who, label, url, token, picks, kinds=kinds, limit=limit, allowed=allowed, kind=kind
+    )
     r = check(root, a)
     return {"saved": True, "revision": revision(root), "changed": True, "added": added, "check": r}

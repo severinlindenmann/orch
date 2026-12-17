@@ -3033,6 +3033,12 @@ def kind_relay_partners():
     if k:
         _expect("relay-partners conn_id", base64.urlsafe_b64encode(hashlib.sha256(_rp_b64(k["hello_bytes"])).digest())
                 .rstrip(b"=").decode(), k["conn_id"])
+    # ORCH-3385: a second, independent reading of section 9 (its own file: it names the protocol's header words)
+    import validate_relay_fed
+
+    f = vec.get("fed")
+    if f:
+        validate_relay_fed.check(f, _expect, _rp_b64, _rp_json)
 
 
 # ---------------------------------------------------------------------------------------------------------------------

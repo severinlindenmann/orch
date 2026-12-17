@@ -94,6 +94,7 @@
    }
   ],
   "gitignore": [],
+  "home_card": [],
   "leave": false,
   "name": "automation",
   "needs": true,
@@ -110,6 +111,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [
    {
     "field": "cron",
@@ -265,6 +267,7 @@
   "gitignore": [
    ".orch/addons/browse/"
   ],
+  "home_card": [],
   "leave": false,
   "name": "browse",
   "needs": false,
@@ -307,6 +310,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -390,6 +394,7 @@
   "gitignore": [
    ".orch/addons/context/"
   ],
+  "home_card": [],
   "leave": false,
   "name": "context",
   "needs": false,
@@ -405,6 +410,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -477,6 +483,7 @@
    }
   ],
   "gitignore": [],
+  "home_card": [],
   "leave": false,
   "name": "dashboard",
   "needs": false,
@@ -492,6 +499,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.2.0"
  },
@@ -604,6 +612,7 @@
    }
   ],
   "gitignore": [],
+  "home_card": [],
   "leave": false,
   "name": "factory",
   "needs": true,
@@ -633,6 +642,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [
    {
     "field": "stage",
@@ -742,6 +752,7 @@
    ".orch/cache/files/",
    ".orch/addons/files/"
   ],
+  "home_card": [],
   "leave": false,
   "name": "files",
   "needs": false,
@@ -761,6 +772,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -847,6 +859,7 @@
    }
   ],
   "gitignore": [],
+  "home_card": [],
   "leave": false,
   "name": "focus",
   "needs": true,
@@ -870,6 +883,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -959,6 +973,7 @@
    "claude-transcript/1"
   ],
   "gitignore": [],
+  "home_card": [],
   "leave": false,
   "name": "insights",
   "needs": true,
@@ -978,6 +993,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -1074,6 +1090,7 @@
   "gitignore": [
    ".orch/addons/lessons/"
   ],
+  "home_card": [],
   "leave": false,
   "name": "lessons",
   "needs": false,
@@ -1089,6 +1106,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -1219,6 +1237,7 @@
   "gitignore": [
    ".orch/addons/monitor/"
   ],
+  "home_card": [],
   "leave": false,
   "name": "monitor",
   "needs": true,
@@ -1253,6 +1272,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -1351,6 +1371,7 @@
   "gitignore": [
    ".orch/addons/personal/"
   ],
+  "home_card": [],
   "leave": false,
   "name": "personal",
   "needs": false,
@@ -1401,6 +1422,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -1532,6 +1554,7 @@
   "gitignore": [
    ".orch/addons/pull-requests/"
   ],
+  "home_card": [],
   "leave": false,
   "merge_queue": {
    "add": [
@@ -1692,6 +1715,7 @@
     ]
    }
   ],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.2.0"
  },
@@ -1778,6 +1802,7 @@
   "gitignore": [
    ".orch/addons/services/"
   ],
+  "home_card": [],
   "leave": true,
   "name": "services",
   "needs": true,
@@ -1793,6 +1818,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -1969,6 +1995,7 @@
    ".orch/skills-off.json",
    ".orch/skills-removed.json"
   ],
+  "home_card": [],
   "leave": false,
   "name": "skills",
   "needs": false,
@@ -2003,6 +2030,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -2085,6 +2113,7 @@
    }
   ],
   "gitignore": [],
+  "home_card": [],
   "leave": false,
   "name": "sync",
   "needs": true,
@@ -2101,6 +2130,7 @@
   "ticket_ext_inert": true,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.1.0"
  },
@@ -2288,6 +2318,7 @@
   "gitignore": [
    ".orch/addons/usage/"
   ],
+  "home_card": [],
   "leave": false,
   "name": "usage",
   "needs": true,
@@ -2322,6 +2353,7 @@
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
+  "ticket_panel": [],
   "ticket_view": [],
   "version": "0.1.0"
  }
