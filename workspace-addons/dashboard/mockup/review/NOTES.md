@@ -276,3 +276,7 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   after picture of the same width right beside it in its files row, captioned "Before: ..." and "After: ...". Work moved on with
   no picture of the result has a red strip "No picture of the result" with the fixed reason (built in CI only / not
   visible yet), a red chip in the card, and suggests Keep working (kit `.swipe-left.bad`). Cards s2b and s2c.
+
+- 17 Dec (ORCH-2408, owner said yes): the decision-first card is the default here and in the product
+  (`workflow.decision_first` on by default; `orch config set workflow.decision_first off` brings the old card back).
+  `review.html` shows it without a parameter; `?decide=0` shows the old card.
