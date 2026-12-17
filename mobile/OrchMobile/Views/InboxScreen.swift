@@ -252,10 +252,10 @@ struct InboxScreen: View {
                 .strokeBorder(selected ? Theme.brand : (any ? Theme.borderStrong : Theme.border), lineWidth: selected ? 3 : 1))
         }
         .buttonStyle(PressStyle())
-        .overlay(alignment: .topTrailing) { openButton(it, group: g) }
         .accessibilityLabel(InboxRules.name(it)).accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityHint(selected ? "Tap to leave it out" : "Tap to pick it")
         .accessibilityIdentifier("inbox-tile-\(it.id)")
+        .overlay(alignment: .topTrailing) { openButton(it, group: g) }
     }
 
     private func row(_ it: InboxSnapshot.Item, group g: InboxSnapshot.Group, selected: Bool) -> some View {
@@ -276,9 +276,9 @@ struct InboxScreen: View {
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(selected ? Theme.brand : Theme.border, lineWidth: selected ? 2 : 1))
         }
         .buttonStyle(PressStyle())
-        .overlay(alignment: .trailing) { openButton(it, group: g).padding(.trailing, 4) }
         .accessibilityLabel(InboxRules.name(it)).accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("inbox-row-\(it.id)")
+        .overlay(alignment: .trailing) { openButton(it, group: g).padding(.trailing, 4) }
     }
 
     private func openButton(_ it: InboxSnapshot.Item, group g: InboxSnapshot.Group) -> some View {
