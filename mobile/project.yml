@@ -18,7 +18,11 @@ targets:
     type: application
     platform: iOS
     sources:
-      - OrchMobile
+      - path: OrchMobile
+        excludes:
+          - PrivacyInfo.xcprivacy
+      - path: OrchMobile/PrivacyInfo.xcprivacy
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.severin.orch
@@ -37,15 +41,21 @@ targets:
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: orch shares your current location only when you tap Location in a chat.
     dependencies:
       - target: OrchNotify
+      - target: OrchShare
     entitlements:
       path: OrchMobile/OrchMobile.entitlements
       properties:
         aps-environment: development
+        # The folder the share extension saves into (share spike ORCH-4003).
+        com.apple.security.application-groups:
+          - group.io.severin.orch
         # The app's own group first (its token and key stay there); the shared one holds only what the
         # notification extension reads: accepted public keys and the phone id (ORCH-1296).
         keychain-access-groups:
           - $(AppIdentifierPrefix)io.severin.orch
           - $(AppIdentifierPrefix)io.severin.orch.shared
+          # the share extension's upload pass only (ORCH-4004); the notification extension has no access
+          - $(AppIdentifierPrefix)io.severin.orch.share
     info:
       path: OrchMobile/Info.plist
       properties:
@@ -81,9 +91,63 @@ targets:
       path: OrchNotify/Info.plist
       properties:
         AppIdentifierPrefix: $(AppIdentifierPrefix)
+        # the app's version and build: App Store Connect wants an extension's to match its app's (spike finding 9)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+  OrchShare:
+    # Send to orch (ORCH-4004, spike ORCH-4003) from any app: it copies the files as they are and a small list into the
+    # app group and starts their upload (upload pass only); the app sends the message to the Inbox.
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: OrchShare
+        excludes:
+          - PrivacyInfo.xcprivacy
+      - path: OrchShare/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: OrchMobile/SharedDrops.swift
+      - path: OrchMobile/ShareUpload.swift
+      - path: OrchMobile/ShareSheetRules.swift
+      - path: OrchMobile/Theme.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.severin.orch.share
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: orch
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: orch records a voice note to send with what you share.
+        APPLICATION_EXTENSION_API_ONLY: YES
+    entitlements:
+      path: OrchShare/OrchShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.io.severin.orch
+        # only the upload pass (relay, phone id, token) the app writes there; never the phone key
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)io.severin.orch.share
+    info:
+      path: OrchShare/Info.plist
+      properties:
+        AppIdentifierPrefix: $(AppIdentifierPrefix)
+        NSMicrophoneUsageDescription: orch records a voice note to send with what you share.
+        # the app's version and build: App Store Connect wants an extension's to match its app's
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              # at most 10 files in one message (message.schema.json attachments)
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsMovieWithMaxCount: 10
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+              NSExtensionActivationSupportsAttachmentsWithMaxCount: 10
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
   OrchMobileTests:
     type: bundle.unit-test
     platform: iOS
