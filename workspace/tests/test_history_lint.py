@@ -135,6 +135,7 @@ PERSON_OK = {
     ("workspace/src/orch/people.py", "phones_of_writer"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/cli_people.py", "dispatch"): "a device record of the people list, not a ticket",
     ("workspace/src/orch/cli_people.py", "_list_text"): "a phone row of the people list, not a ticket",
+    ("workspace/src/orch/phone_inbox.py", "scope"): "a device record of the people list, not a ticket",
     (
         "workspace/src/orch/adapters.py",
         "render",
