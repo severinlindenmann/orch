@@ -605,11 +605,13 @@ def _config(args, root: Path) -> None:
             + ("" if config.reviewer_on(root) else " It works once workflow.reviewer is on too."),
         )
     elif args.sub == "set" and args.key == "workflow.evidence_challenger":
+        from orch import worktrees
+
         if args.value not in challenger.MODES:
             raise Refused("Choose " + " or ".join(challenger.MODES) + ".")
         who = _actor(args)
-        if args.value != "off" and not who.startswith("human:"):  # it calls a model: costs money
-            raise Refused("Only a person turns this on: orch config set in their own terminal.")
+        if args.value != "off" and (not who.startswith("human:") or worktrees._agent_ticket(root) is not None):
+            raise Refused("Only a person turns this on: orch config set in their own terminal.")  # it costs money
         config.set_key(root, "workflow", "evidence_challenger", args.value)
         _out(
             args,

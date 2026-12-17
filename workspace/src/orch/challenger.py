@@ -23,10 +23,12 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import secrets
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from orch import pictures, tickets
@@ -44,7 +46,20 @@ CLAIMS_MAX = 12 * 1024
 CALL_TIMEOUT = 600
 LINE_MAX = 1500
 VERDICTS = ("seen", "not seen", "contradicted")
-TEXT_EXT = (".md", ".txt", ".json", ".jsonl", ".csv", ".tsv", ".log", ".html", ".htm", ".yaml", ".yml", ".toml")
+TEXT_EXT = (
+    ".md",
+    ".txt",
+    ".json",
+    ".jsonl",
+    ".csv",
+    ".tsv",
+    ".log",
+    ".html",
+    ".htm",
+    ".yaml",
+    ".yml",
+    ".toml",
+)
 WATCH_LINE = "Evidence challenger (watch mode, nothing sent back): "
 NOT_CHECKED_LINE = "Not checked by the evidence challenger: "
 
@@ -165,18 +180,26 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
     for p in pics["results"][:PICTURES_MAX]:
         path = pictures._resolve(root, ticket, p["ref"])
         if path is not None and path.is_file() and path.suffix.lower() in pictures.IMAGES:
+            if _picture_has_secret(path, root):
+                art.append(f"- picture held back (it looks like it shows a secret): {p['name']}")
+                continue
             paths.append(str(path))
             art.append(f"- picture {len(paths)}: {p['name']} ({p.get('title') or 'no title'}; "
                        f"{p.get('width') or '?'} px wide)")  # fmt: skip
         else:
             art.append(f"- result file (not attached): {p['name']} ({p.get('title') or 'no title'})")
     if pics["before"]:
-        art.append("- before pictures (not the result, not attached): " + ", ".join(b["name"] for b in pics["before"][:5]))
+        art.append(
+            "- before pictures (not the result, not attached): "
+            + ", ".join(b["name"] for b in pics["before"][:5])
+        )
     prs = proofcheck._prs(root, ticket)
     from orch import ghmerge
     from orch import refs as refs_mod
 
-    for _n, r in refs_mod.all_refs(root, ticket):  # what orch itself knows: merged, in the queue (not a claim)
+    for _n, r in refs_mod.all_refs(
+        root, ticket
+    ):  # what orch itself knows: merged, in the queue (not a claim)
         url = " ".join(str(refs_mod.target(r) or "").split())[:300]
         state = " ".join(str(r.get("status") or "").split())[:60]
         if url and state and refs_mod.STATUS_RE.fullmatch(state) and ghmerge.PR_URL.fullmatch(url):
@@ -197,7 +220,9 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
         t = e.get("type")
         if t == "command":
             ex = e.get("exit")
-            head = f"- ran: {str(e.get('ref') or '')[:300]}" + (f" (exit {ex})" if isinstance(ex, int) else "")
+            head = f"- ran: {str(e.get('ref') or '')[:300]}" + (
+                f" (exit {ex})" if isinstance(ex, int) else ""
+            )
             tail = str(e.get("output_tail") or "")[-OUTPUT_MAX:]
             runs.append(head + (f"\n  output (last lines):\n{tail}" if tail else ""))
         elif t == "file" and len(files) < FILES_MAX and str(e.get("ref") or "").lower().endswith(TEXT_EXT):
@@ -268,7 +293,7 @@ def parse(answer: str, parts: list[str]) -> dict | None:
         try:
             v = json.loads(ln)
         except ValueError:
-            return None
+            continue  # prose that looks like the answer; a real line may be above it
         got = v.get("parts") if isinstance(v, dict) else None
         if not isinstance(got, list):
             return None
@@ -351,8 +376,21 @@ def line(res: dict) -> str:
         if xs:
             bits.append(f"{word}: " + "; ".join(f"“{p['part'][:80]}”" + (f" ({p['quote'][:120]})" if p["quote"] else "")
                                                for p in xs[:3]))  # fmt: skip
+    if res.get("missing"):
+        bits.append("could not read: " + ", ".join(str(m) for m in res["missing"][:3]))
     model = "big model" if res.get("model") == BIG else "small model"
     return (WATCH_LINE + ". ".join(bits) + f" ({model}).")[:LINE_MAX]
+
+
+def _picture_has_secret(path: Path, root: Path) -> bool:
+    """The scan every door uses for file bytes (secretscan.scan_file); a picture it cannot scan is held back too."""
+    from orch import secretscan
+
+    try:
+        hits, _inside = secretscan.scan_file(path.read_bytes(), root, name=path.name)
+    except Exception:  # noqa: BLE001 - cannot scan: never send
+        return True
+    return bool(hits)
 
 
 HELD = "[a line held back here: it looks like a secret]"
@@ -380,9 +418,11 @@ def hold_back(b: dict, root: Path) -> int:
 def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, diff_of=_gh_diff) -> dict:
     """One challenge of the ticket as it is now. {state: checked | not checked, why, parts, model, line, ...}.
     Writes nothing."""
-    from orch import seccall, secretscan
+    from orch import seccall
 
-    if cmds is None:  # only full paths of programs (seccall.check_commands); a hand-edited bad value runs nothing
+    if (
+        cmds is None
+    ):  # only full paths of programs (seccall.check_commands); a hand-edited bad value runs nothing
         try:
             cmds = seccall.commands(seccall.check_commands(call_setting(root))) if call_setting(root) else []
         except Refused:
@@ -399,7 +439,11 @@ def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, dif
     held = hold_back(b, root)
     base["held_back"] = held
     if held < 0:
-        res = {**base, "state": "not checked", "why": "something in the work looks like a secret, so nothing was sent"}
+        res = {
+            **base,
+            "state": "not checked",
+            "why": "something in the work looks like a secret, so nothing was sent",
+        }
         return {**res, "line": line(res)}
     name, v, failed = run_commands(cmds, b)
     if v is None:
@@ -413,10 +457,19 @@ def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, dif
 def record(root: Path, tid: str, res: dict) -> dict:
     """The result on the ticket (`challenge`) and one history line. Watch mode: nothing else happens."""
 
+    from orch import secretscan
+
+    text = res["line"]
+    if secretscan.find(text + "\n" + json.dumps(res.get("parts") or []), root, code=True):
+        res = {**res, "parts": [{**p, "quote": ""} for p in res.get("parts") or []], "said": ""}
+        text = line({**res})  # the model quoted something that looks like a secret: quotes dropped
+
     def op(t):
-        t["challenge"] = {k: res[k] for k in ("at", "revision", "state", "why", "model", "parts", "cut")
+        if t.get("status") != "review":
+            raise Refused("The ticket left Review while the challenger ran: its points are not written.")
+        t["challenge"] = {k: res[k] for k in ("at", "revision", "state", "why", "model", "parts", "cut", "missing")
                           if k in res}  # fmt: skip
-        tickets.add_history(t, BY, res["line"])
+        tickets.add_history(t, BY, text)
 
     return tickets.apply_op(root, tid, op, by=BY)[0]
 
@@ -432,6 +485,13 @@ def start(root: Path, tid: str) -> bool:
 
     log = runs.run_dir(root) / "challenger.log"
     log.parent.mkdir(parents=True, exist_ok=True)
+    lock = runs.run_dir(root) / f"challenger.{tid}.lock"
+    try:
+        if lock.exists() and time.time() - lock.stat().st_mtime < LOCK_S:
+            return False  # one paid call per ticket per LOCK_S: a loop of moves to Review never spends twice
+        lock.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        return False
     argv = [sys.executable, "-I", "-P", "-m", "orch.challenger", str(root), tid]
     with open(log, "ab") as out:
         subprocess.Popen(  # noqa: S603 - fixed argv
@@ -446,6 +506,9 @@ def start(root: Path, tid: str) -> bool:
     return True
 
 
+LOCK_S = 900  # longer than one call's time limit; also the cooldown between two paid calls of one ticket
+
+
 def main(root: Path, tid: str) -> int:
     try:
         t = tickets.load(root, tid)
@@ -453,9 +516,11 @@ def main(root: Path, tid: str) -> int:
     except Exception as ex:  # noqa: BLE001 - fail visible, never silent
         res = {"at": tickets.now(), "state": "not checked", "why": f"{type(ex).__name__}: {ex}"[:300]}
         res["line"] = line(res)
-    with contextlib.suppress(Refused, OSError, ValueError):
+    try:
         record(root, tid, res)
-    return 0 if res["state"] == "checked" else 1
+    except (Refused, OSError, ValueError) as ex:
+        print(f"challenger {tid}: not written: {ex}", file=sys.stderr)  # goes to challenger.log
+    return 0  # the lock stays: its time is the cooldown if res["state"] == "checked" else 1
 
 
 if __name__ == "__main__":  # started by start(): root ticket

@@ -6,16 +6,18 @@ from __future__ import annotations
 import json
 import sys
 
-from orch import challenger, tickets
-
 from test_pictures import _art, menu
+
+from orch import challenger, tickets
 
 AGENT = "agent:claude"
 PR = "https://github.com/acme/app/pull/4474"
 DIFF = "diff --git a/menu.js b/menu.js\n+++ b/menu.js\n+  hint.textContent = 'More below';\n"
 
 
-def _ticket(proj, run, new_ticket, title="Left menu: hint when More is cut off", done_when="The menu shows a hint"):
+def _ticket(
+    proj, run, new_ticket, title="Left menu: hint when More is cut off", done_when="The menu shows a hint"
+):
     tid = new_ticket(title)
     assert run("ticket", "tidy", tid, title, "--description", "d", "--done-when", done_when,
                "--by", "human:tester")[0] == 0  # fmt: skip
@@ -63,7 +65,11 @@ def test_a_cut_diff_says_so_and_code_work_gets_the_small_model(proj, run, new_ti
     tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
     run("check", "done", tid, "c1", "--pr", PR, "--command", "pytest", "--by", "human:tester")
     b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF * 5)
-    assert b["cut"] and "[CUT: the rest of" in b["text"] and "parts that depend on the rest are not seen" in b["text"]
+    assert (
+        b["cut"]
+        and "[CUT: the rest of" in b["text"]
+        and "parts that depend on the rest are not seen" in b["text"]
+    )
     assert b["model"] == challenger.SMALL
 
 
@@ -71,7 +77,19 @@ def test_watch_mode_writes_the_points_and_sends_nothing_back(proj, run, new_tick
     monkeypatch.setattr(challenger, "_gh_diff", lambda url: DIFF)
     tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts; it resets at midnight")
     run("check", "done", tid, "c1", "--pr", PR, "--command", "pytest", "--by", "human:tester")
-    assert run("check", "add", tid, "Reset at midnight", "--covers", "it resets at midnight", "--by", "human:tester")[0] == 0
+    assert (
+        run(
+            "check",
+            "add",
+            tid,
+            "Reset at midnight",
+            "--covers",
+            "it resets at midnight",
+            "--by",
+            "human:tester",
+        )[0]
+        == 0
+    )
     run("check", "done", tid, "c2", "--note", "resets", "--by", "human:tester")
     tickets.set_status(proj, tid, "done", AGENT)
     cmds = _stand_in(tmp_path, _answer(("The counter counts", "seen", "+ count += 1"),
@@ -148,7 +166,9 @@ def test_a_line_that_looks_like_a_secret_is_held_back_not_the_whole_check(proj, 
     res = challenger.challenge(proj, tickets.load(proj, tid), cmds, diff_of=lambda url: DIFF + fake)
     assert res["state"] == "checked" and res["held_back"] == 1
     sent = json.loads((tmp_path / "argv.json").read_text())[3]
-    assert sent  # the prompt file was given; its text is gone with the temp folder, the count says what was held
+    assert (
+        sent
+    )  # the prompt file was given; its text is gone with the temp folder, the count says what was held
 
 
 def test_a_private_key_in_the_work_sends_nothing():
