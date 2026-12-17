@@ -1,0 +1,52 @@
+/* ORCH-4020 "Report ready" drafts A, B, C. The one draft sheet (DESIGN.md rule 3): tokens and components from the
+   master only, every rule under the drafts' own body class. Product pages never link it. */
+
+/* the page behind, the dialog on top and the draft switches (draft chrome, not part of the product) */
+.d4020 [hidden] { display: none !important; }
+.d4020 .dz-ov { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3); padding: var(--s4); background: var(--scrim); }
+.d4020 .dz-bar { flex: none; display: flex; align-items: center; justify-content: center; gap: var(--s1) var(--s2); flex-wrap: wrap; max-width: 100%; padding: var(--s1) var(--s3); border: 1px dashed var(--border-strong); border-radius: var(--radius-card); background: var(--surface); font-size: var(--fs-meta); color: var(--text-muted); }
+.d4020 .dz-bar a, .d4020 .dz-bar button { color: var(--text-muted); text-decoration: none; padding: var(--space-0) var(--s2); border-radius: var(--s1); border: 1px solid transparent; background: none; font: inherit; cursor: pointer; }
+.d4020 .dz-bar button { border-color: var(--border); }
+.d4020 .dz-bar a:hover, .d4020 .dz-bar button:hover { color: var(--text); background: var(--surface-2); }
+.d4020 .dz-bar a[aria-current], .d4020 .dz-bar button[aria-pressed=true] { color: var(--text); background: var(--surface-3); }
+.d4020 .dz-bar .dz-sep { width: 1px; height: var(--s4); background: var(--border); }
+@media (min-width: 1100px) { .d4020 .dz-bar { position: absolute; top: var(--s4); left: var(--s4); max-width: var(--panel-width); justify-content: flex-start; } }
+.d4020 .dz-toast { position: fixed; right: var(--s4); bottom: var(--s4); z-index: 60; }
+
+/* the dialog: title and buttons stay in view, only the middle scrolls (as the product's dialog-fit does) */
+.d4020 .dz-dlg { display: flex; flex-direction: column; width: 520px; max-width: 100%; min-height: 0; max-height: 100%; }
+.d4020 .dz-dlg > * { flex: none; }
+.d4020 .dz-dlg > .dz-body { flex: 0 1 auto; min-height: 0; overflow: hidden auto; display: grid; gap: var(--s4); }
+.d4020 .dz-body p, .d4020 .dz-body h3 { margin: 0; }
+.d4020 .dz-body .report-sub { margin-top: var(--s2); }
+.d4020 .dz-body .rp-line .input { flex: 1 1 var(--panel-width); }
+.d4020 .dz-body .rp-notsent > .grow { flex: 1 1 calc(var(--s9) * 3); }
+.d4020 .dz-body .rp-folder { white-space: nowrap; color: var(--text-muted); }
+.d4020 .dz-body .rp-dot { margin-top: var(--s2); }
+
+/* A: two parts. The second part sits in a quieter panel so it reads as "something else" */
+.d4020-a .rp-quiet { padding: var(--s3) var(--s4); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-2); }
+.d4020-a .rp-quiet .report-checks { gap: 0; }
+.d4020-a .rp-item { display: grid; gap: var(--s1); padding: var(--s2) 0; border-top: 1px solid var(--border); }
+.d4020-a .rp-item .row { min-height: var(--s6); }
+.d4020-a .rp-ok { padding-top: var(--s3); border-top: 1px solid var(--border); }
+
+/* B: the report result is the one big thing; the health check is one line that opens in place */
+.d4020-b .rp-hero { display: grid; justify-items: center; gap: var(--s2); padding: var(--s2) 0; text-align: center; }
+.d4020-b .rp-hero strong { white-space: nowrap; }
+.d4020-b .rp-mark { display: grid; place-items: center; width: var(--s8); height: var(--s8); border-radius: 50%; background: var(--success-soft); color: var(--success); }
+.d4020-b .rp-mark.rp-mark-off { background: var(--surface-3); color: var(--text-muted); }
+.d4020-b .rp-mark .ic { width: var(--s5); height: var(--s5); }
+.d4020-b .rp-fold { padding: 0; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-2); }
+.d4020-b .rp-fold > summary { display: flex; align-items: center; gap: var(--s2); min-height: var(--touch); padding: var(--s2) var(--s3); cursor: pointer; list-style: none; color: var(--text); }
+.d4020-b .rp-fold > summary::-webkit-details-marker { display: none; }
+.d4020-b .rp-fold .rp-chev { flex: none; width: var(--s4); height: var(--s4); color: var(--text-faint); transition: transform var(--dur-fast) var(--ease-out); }
+.d4020-b .rp-fold[open] .rp-chev { transform: rotate(90deg); }
+.d4020-b .rp-fold[open] .rp-closed { display: none; }
+.d4020-b .rp-fold > .report-checks { padding: var(--s3); border-top: 1px solid var(--border); }
+
+/* C: sorted by what to do */
+.d4020-c .rp-health { padding-top: var(--s4); border-top: 1px solid var(--border); }
+.d4020-c .rp-group { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s2); }
+.d4020-c .rp-health .banner { padding: var(--s3); background: var(--surface-2); align-items: center; }
+.d4020-c .rp-health .banner strong { font-weight: 500; }
