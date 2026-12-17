@@ -5,6 +5,8 @@ pub mod cli;
 pub mod crypto;
 pub mod error;
 pub mod fanout;
+pub mod fed;
+pub mod fedwire;
 pub mod feed;
 pub mod groups;
 pub mod idle;
