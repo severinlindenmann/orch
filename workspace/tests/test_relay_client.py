@@ -224,6 +224,7 @@ def test_answer_from_phone_updates_ticket(proj, run, new_ticket, rel):
         "text": "DATE or TIMESTAMP?",
         "options": ["DATE", "TIMESTAMP"],
         "recommended": "TIMESTAMP",
+        "decision_first": True,  # on by default since ORCH-2408
     }
     rel.inbox.append(
         msg(
@@ -3524,7 +3525,7 @@ def test_a_question_tells_the_phone_the_decision_first_lines_only_with_the_switc
     """ORCH-2187 (Focused review F), contracts/vectors/question-decision-first-v1.json: with [workflow]
     decision_first on, a question to the phones carries decision_first plus the helper's "If you wait" and
     "What matters" lines (one line each, cut like the title); a question without them carries only the flag.
-    Off (the default): the body is as before (RULE A)."""
+    Off (on is the default since ORCH-2408): the body is as before (RULE A)."""
     from conftest import CONTRACTS, ensure_keys
 
     from orch import addons, config, relay, tickets
@@ -3545,6 +3546,7 @@ def test_a_question_tells_the_phone_the_decision_first_lines_only_with_the_switc
         if_wait=full["if_wait"].replace(" ends ", "  ends\n"), facts=full["facts"],
     )  # fmt: skip
     tickets.ask(proj, tid, "Any colour?", ["red", "blue"], None, "agent:claude")
+    config.set_decision_first(proj, False)
     t = tickets.load(proj, tid)
     new_keys = {"decision_first", "if_wait", "facts"}
     relay.send_question(proj, t, t["questions"][0])
