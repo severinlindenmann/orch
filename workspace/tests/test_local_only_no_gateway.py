@@ -14,6 +14,7 @@ import os
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -102,14 +103,22 @@ def _calls(report):
     return [json.loads(ln) for ln in report.read_text().splitlines()] if report.exists() else []
 
 
+def _wrappers(tid):
+    """The detached `orch run _wrap ... --ticket <tid>` processes still alive (ps, POSIX only)."""
+    out = subprocess.run(["ps", "-ax", "-o", "pid=,command="], capture_output=True, text=True).stdout
+    return [ln for ln in out.splitlines() if " run _wrap " in ln and f" --ticket {tid} " in ln]
+
+
 def _wait(root, tid, timeout=30):
+    """Until the claim has ended AND the wrapper process has exited: the wrapper releases the claim and then
+    still finishes (its output, its session), and a test may not leave it running (ORCH-4130)."""
     assert runs.read(root, tid) is not None, "the start holds the ticket"
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        if runs.read(root, tid) is None:
+        if runs.read(root, tid) is None and not _wrappers(tid):
             return
         time.sleep(0.05)
-    raise AssertionError(f"run on {tid} did not end: {runs.read(root, tid)}")
+    raise AssertionError(f"run on {tid} did not end: {runs.read(root, tid)} {_wrappers(tid)}")
 
 
 def _no_gateway_here(root):
