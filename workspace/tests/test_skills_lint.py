@@ -37,6 +37,9 @@ HUMAN_ONLY = {
     "run once",  # ORCH-3274: Run once on a run card (the signed-in dashboard's grant)
     "run allow",  # ORCH-3274: Allow without asking next time (the person's click only)
     "run allow-remove",  # ORCH-3274: Remove in Settings, Allowed without asking (the person's click only)
+    "run here",  # ORCH-4307: Run here on a command in a helper's chat message (the person's click only)
+    "run here-window",  # ORCH-4307: only the terminal window Run here opened runs it
+    "run here-stop",  # ORCH-4307: Stop in a Run here terminal's header (the person's click only)
     "inbox back",  # ORCH-4002: Undo of a put on the Inbox page (helpers are refused)
     "inbox sort",  # ORCH-4002: Settings > Inbox switch per source (helpers are refused)
     "relay always",  # a person's Always list: give and Take back are refused for helpers (ORCH-2536)

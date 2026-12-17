@@ -84,7 +84,15 @@ LEAN_OPS = ("chat.send_ws", "chat.sync_ws", "workspace.propose", "session.pin", 
 # Not chat.say: the Chats page shows the sent line from the ticket itself, so it keeps the quick re-read.
 MESSAGE_OPS = ("run.send", "run.continue")
 # ops that name a ticket but change more than it (settings, add-ons, the workspace): answered with a full build
-WIDE_OPS = ("addon.act", "addon.set", "addon.uninstall", "addon.start", "update.start", "dashboard.restart")
+WIDE_OPS = (
+    "addon.act",
+    "addon.set",
+    "addon.uninstall",
+    "addon.start",
+    "addon.link",
+    "update.start",
+    "dashboard.restart",
+)
 # Settings choices that change only what Settings (or the phone switch) shows: answered at once with the Settings
 # values read again, the full build follows in the background (ORCH-227: a choice took 4 to 12 s to show)
 SETTINGS_OPS = (
@@ -2828,6 +2836,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             )  # the owner's own sign-in: run_op lets these ops through (ORCH-4350)
         if body.get("op") in actions.OWNER_ONLY_OPS and (self._frame is not None or not launch):
             return self._send(403, actions.WEB_APP_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
+        if body.get("op") == "addon.link" and (self._frame is not None or not launch):
+            # outside code that runs as the owner: the sign-in link's session only (ORCH-4320)
+            return self._send(403, actions.ADDON_LINK_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
         if tok is not None:  # a password, outside-account or (retired) token sign-in acts as its own person
             if body.get("op") in ("person.set", "person.add"):  # never the computer's "You: ..."
@@ -3056,6 +3067,9 @@ def act_reply(body: dict, extra) -> dict:
     renew = _renew_answer(extra) if str(body.get("op")).startswith("logins.") else None
     if renew is not None:  # the Renew window's answer (ORCH-46): a few plain facts, never a code or a key
         reply["renew_result"] = renew
+    # the card of an add-on from a link, or its result (ORCH-4320)
+    if body.get("op") == "addon.link" and isinstance(extra, dict):
+        reply["addon_link"] = extra
     if body.get("op") == "chat.send_ws" and isinstance(extra, dict):
         reply["chat_dm_result"] = extra
     if body.get("op") == "space.new" and isinstance(extra, dict) and isinstance(extra.get("space"), dict):
@@ -3143,6 +3157,15 @@ def act_reply(body: dict, extra) -> dict:
             "agent": ag[:40] if isinstance(ag, str) else None,
             "again": extra.get("again") is True,
         }
+    if (
+        body.get("op") == "chat.term"
+        and isinstance(extra, dict)
+        and isinstance(extra.get("terminal"), str)
+        and re.fullmatch(r"t_[a-z0-9]{6,16}", extra["terminal"])
+        and isinstance(extra.get("job"), str)
+        and re.fullmatch(r"j_[a-z0-9]{10}", extra["job"])
+    ):  # ORCH-4307: Run here's window (the chat mounts its terminal under the command) and its job
+        reply["term_result"] = {"terminal": extra["terminal"], "job": extra["job"]}
     if (
         body.get("op") in ("run.local", "card.once")
         and isinstance(extra, dict)

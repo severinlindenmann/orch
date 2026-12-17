@@ -449,3 +449,64 @@ def test_hold_looks_at_every_ticket_first_and_refuses_review(proj, run):
     # nothing asked for was taken: the command says why and exits 2
     err = refused(run, "space", "hold", sp["id"], b["key"])
     assert "in Review" in err
+
+
+# ---- the lead's own session and its stop (ORCH-4337) ----------------------------------------------------
+
+
+def lead_session(proj, sp):
+    """The lead's own session as runs.start(mode=live) claims it, with this process as its helper."""
+    from orch import spacelead
+
+    tid = spacelead.ensure(proj, sp["id"], "human:tester")
+    return runs.claim(proj, tid, "human:tester", "claude", "live", pid=os.getpid())
+
+
+def test_the_lead_session_and_its_holds_count_as_one_helper(proj, sent, monkeypatch):
+    sp = space(proj)
+    a, b, c = (tk(proj, sp, x) for x in ("A", "B", "C"))
+    rec = lead_session(proj, sp)
+    assert rec["lead"] == sp["id"] and not rec.get("hand") and runs.lead_of(rec) is None
+    assert spaces_work.helpers(proj, sp["id"]) == {"lead": [], "session": True, "sent": [], "count": 1}
+    config.set_space_max_helpers(proj, "1")
+    assert hold(proj, sp, a["key"], b["key"])["held"] == [a["key"], b["key"]]  # its session holds the place
+    h = spaces_work.helpers(proj, sp["id"])
+    assert h["count"] == 1 and h["session"] and len(h["lead"]) == 2
+    with pytest.raises(Refused, match="1 helper works in .*its lead counts as one"):
+        spaces_work.send(proj, sp["id"], c["key"], "human:tester")
+    # the workspace: the session counts in live_alive, its holds then not at all
+    monkeypatch.setattr(runs_live, "live_alive", lambda root: [runs.read(root, rec["ticket"])])
+    mine = [r for r in runs_live.helpers_alive(proj) if runs.lead_space(r) == sp["id"]]
+    assert len(mine) == 1 and mine[0]["ticket"] == rec["ticket"]
+    # a session that does not count (idle, waiting): its holds count once instead
+    monkeypatch.setattr(runs_live, "live_alive", lambda root: [])
+    assert len([r for r in runs_live.helpers_alive(proj) if runs.lead_space(r) == sp["id"]]) == 1
+    # the session is never taken for a hold: releasing every hold leaves it alone
+    assert sorted(spaces_work.release(proj, sp["id"], [], LEAD)) == sorted([a["key"], b["key"]])
+    assert runs.read(proj, rec["ticket"])["run"] == rec["run"]
+
+
+def test_stopping_the_lead_lets_its_tickets_go_at_once(proj, monkeypatch):
+    from orch import spacelead
+
+    sp = space(proj)
+    a, b = tk(proj, sp, "A"), tk(proj, sp, "B")
+    rec = lead_session(proj, sp)
+    hold(proj, sp, a["key"], b["key"])
+    stopped = []
+
+    def stop(root, tid, hold=False):
+        stopped.append(tid)
+        runs.release(root, tid, runs.read(root, tid)["run"])
+        return True
+
+    monkeypatch.setattr(runs_live, "stop", stop)
+    res = spacelead.stop(proj, sp["id"], "human:tester")
+    assert res["stopped"] and stopped == [rec["ticket"]]
+    assert sorted(res["released"]) == sorted([a["key"], b["key"]])
+    for t in (a, b):
+        assert not runs.held(proj, t["id"])
+    assert spaces_work.helpers(proj, sp["id"]) == {"lead": [], "session": False, "sent": [], "count": 0}
+    # a lead that was not running still lets go of claims left behind
+    hold(proj, sp, a["key"])
+    assert spacelead.stop(proj, sp["id"], "human:tester")["released"] == [a["key"]]

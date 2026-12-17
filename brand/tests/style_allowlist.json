@@ -175,10 +175,6 @@
   "hex": 1,
   "style": 0
  },
- "workspace-addons/dashboard/mockup/pulse/pulse.html": {
-  "hex": 8,
-  "style": 0
- },
  "workspace-addons/dashboard/mockup/relay/relay.html": {
   "hex": 1,
   "style": 0
@@ -216,10 +212,6 @@
   "style": 0
  },
  "workspace-addons/dashboard/mockup/settings/settings-limits.html": {
-  "hex": 11,
-  "style": 0
- },
- "workspace-addons/dashboard/mockup/settings/settings-notify.html": {
   "hex": 11,
   "style": 0
  },
@@ -301,6 +293,18 @@
  },
  "workspace-addons/insights/src/orch_insights/web/insights.css": {
   "hex": 0,
+  "style": 0
+ },
+ "workspace-addons/dashboard/mockup/settings/settings-notify.html": {
+  "hex": 11,
+  "style": 0
+ },
+ "workspace-addons/dashboard/mockup/focus/run-here/run-here.css": {
+  "hex": 0,
+  "style": 0
+ },
+ "workspace-addons/dashboard/mockup/pulse/pulse.html": {
+  "hex": 8,
   "style": 0
  }
 }

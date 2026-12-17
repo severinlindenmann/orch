@@ -396,8 +396,10 @@ function paintUpdated() {
   if (!node) return;
   const banner = document.getElementById('connection');
   const down = banner && banner.hidden === false && banner.dataset.kind !== 'slow';
-  // unreachable or failing: the real time of the last good answer, never a fresh-looking "just now"
-  const text = !lastOk ? '' : down ? ' · Last updated ' + new Date(lastOk).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : ' · ' + window.DashHelpers.updatedText(lastOk, Date.now());
+  // unreachable or failing: the real time of the last good answer, never a fresh-looking "just now"; in the one date and
+  // time format of every page ("today 15:34", ORCH-3780: not the browser's "03:35 PM")
+  const at = new Date(lastOk), when = window.UI?.stamp ? window.UI.stamp(at) : at.toTimeString().slice(0, 5);
+  const text = !lastOk ? '' : down ? ' · Last updated ' + when : ' · ' + window.DashHelpers.updatedText(lastOk, Date.now());
   if (node.textContent !== text) node.textContent = text;
 }
 // ORCH-3004 (4 Dec look): the page name in the top bar stays a whole word. When it is cut (beside an open side panel, on a
