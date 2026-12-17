@@ -1053,18 +1053,27 @@ def load_counts(
 
 
 def load_spaces(root: Path) -> list[dict]:
-    """ORCH-4223: the open spaces as the Tickets page needs them (id, name, icon): its Show menu hides their tickets
-    and each such ticket carries a small chip with the space's name. Finished spaces are left out, so their open
-    tickets show as every other ticket. [] with an older core or no spaces."""
+    """ORCH-4223: the spaces as the Tickets page needs them (id, name, icon): its Show menu hides the tickets of the
+    open ones and each such ticket carries a small chip with the space's name. A finished space comes with
+    `finished: true` (ORCH-4412: its open questions still wait in its own Review); the Tickets page and the menu leave
+    it out, so its open tickets show as every other ticket. [] with an older core or no spaces."""
     try:
         from orch import spaces
     except ImportError:
         return []
     try:
-        rows = spaces.list_all(root, include_finished=False)
+        rows = spaces.list_all(root, include_finished=True)
     except Exception:  # noqa: BLE001 - an unreadable folder: no chips, nothing hidden
         return []
-    return [{"id": s["id"], "name": s.get("name") or "", "icon": s.get("icon") or ""} for s in rows]
+    return [
+        {
+            "id": s["id"],
+            "name": s.get("name") or "",
+            "icon": s.get("icon") or "",
+            **({"finished": True} if s.get("finished_at") else {}),
+        }
+        for s in rows
+    ]
 
 
 def load_spaces_page(root: Path) -> dict | None:

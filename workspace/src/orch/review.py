@@ -2218,7 +2218,8 @@ def stack(root: Path) -> list[dict]:
     """Everything waiting for a person's swipe: card questions, plain open questions (as options cards) and
     tickets in Review (as Check cards), grouped by ticket (the round whose oldest card waited longest first),
     then by the task a question belongs to (`orch ask --check`), then oldest first. Each item:
-    {id, ticket, ticket_key, ticket_title, key, kind, card, digest, since, options, recommended} (a question
+    {id, ticket, ticket_key, ticket_title, key, kind, card, digest, since, options, recommended} plus `space`
+    when its ticket is in a Space (ORCH-4412; not part of the card or its digest) (a question
     also has `one_tap`: answered with one tap on its named answer, ORCH-1847) and, when the
     question belongs to a task, `about` (its text, one line) and `task` (its id). Neither is part of the card
     or its digest."""
@@ -2246,6 +2247,8 @@ def stack(root: Path) -> list[dict]:
         if t.get("general") is True or not isinstance(t.get("id"), str):
             continue
         base = {"ticket": t["id"], "ticket_key": t.get("key"), "ticket_title": t.get("title", t["id"])}
+        if counts.space_of(t):  # ORCH-4412: its card shows in that Space's Review, not the main one
+            base["space"] = counts.space_of(t)
         tasks = {
             c.get("id"): (i, c.get("text"))
             for i, c in enumerate(t.get("checklist") or [])
