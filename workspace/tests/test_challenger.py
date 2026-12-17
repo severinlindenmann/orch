@@ -127,3 +127,14 @@ def test_the_move_to_review_starts_the_challenger_only_in_watch_mode(proj, run, 
     run("check", "done", tid2, "c1", "--note", "watered", "--by", "human:tester")
     tickets.set_status(proj, tid2, "review", "human:tester")
     assert started == [tid]  # a person's move: no challenge
+
+
+def test_helpers_cannot_run_the_challenger_or_set_its_call(proj, run, new_ticket, monkeypatch):
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, out, err = run("review", "challenge", tid, "--dry-run")
+    assert code != 0 and "Only a person" in (out + err)
+    monkeypatch.delenv("CLAUDECODE")
+    code, out, err = run("config", "set", "workflow.evidence_challenger_call", "relative/call.py {prompt}",
+                         "--by", "human:tester")  # fmt: skip
+    assert code == 2 and "full path" in (out + err)

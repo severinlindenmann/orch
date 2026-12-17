@@ -352,7 +352,11 @@ def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, dif
     Writes nothing."""
     from orch import seccall, secretscan
 
-    cmds = cmds if cmds is not None else seccall.commands(call_setting(root))
+    if cmds is None:  # only full paths of programs (seccall.check_commands); a hand-edited bad value runs nothing
+        try:
+            cmds = seccall.commands(seccall.check_commands(call_setting(root))) if call_setting(root) else []
+        except Refused:
+            cmds = []
     base = {"at": tickets.now(), "revision": ticket.get("revision")}
     if not cmds:
         res = {**base, "state": "not checked", "why": "no call is set up (workflow.evidence_challenger_call)"}

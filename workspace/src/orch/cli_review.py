@@ -1162,8 +1162,11 @@ def _security(args, root: Path) -> None:
 
 
 def _challenge(args, root: Path) -> None:
-    from orch import challenger
+    """A person's replay: it spends the person's credit (helpers are refused, like the call setting)."""
+    from orch import challenger, worktrees
 
+    if tickets.agent_tool() or worktrees._agent_ticket(root) is not None:
+        raise ReviewError("refused", "Only a person runs the evidence challenger by hand: it spends their credit.")
     t = _ticket(root, args)
     if args.show_prompt:
         b = challenger.bundle(root, t)

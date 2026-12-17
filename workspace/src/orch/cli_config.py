@@ -621,14 +621,12 @@ def _config(args, root: Path) -> None:
             else "Saved: no second check of finished work.",
         )
     elif args.sub == "set" and args.key == "workflow.evidence_challenger_call":
-        from orch import seccall
+        from orch import seccall, worktrees
 
         who = _actor(args)
-        if not who.startswith("human:"):  # the commands it runs are the person's
+        if not who.startswith("human:") or worktrees._agent_ticket(root) is not None:  # the person's commands
             raise Refused("Only a person sets this: orch config set in their own terminal.")
-        value = "" if args.value in ("", "none") else args.value
-        if value and not seccall.commands(value):
-            raise Refused("Give one or more commands, separated by commas; {prompt}, {model} and {pictures} are filled in.")
+        value = "" if args.value in ("", "none") else seccall.check_commands(args.value)
         config.set_key(root, "workflow", "evidence_challenger_call", value or None)
         _out(args, {"workflow.evidence_challenger_call": value or "none"}, "Saved: the evidence challenger's call.")
     elif args.sub == "set" and args.key == "workflow.sort":
