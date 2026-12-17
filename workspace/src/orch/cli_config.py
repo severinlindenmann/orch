@@ -114,6 +114,12 @@ def add_parsers(sub, common) -> None:
     s.add_argument(
         "--if-current", dest="if_current", metavar="OLD", help="insights.*: refuse unless it is OLD"
     )
+    ch = c.add_parser("changes", parents=[common], help="who changed what helpers may do, newest first")
+    ch.add_argument("--area", help="only this area (its id, as --json lists them)")
+    ch.add_argument("--who", choices=("people", "helpers"), help="only changes by people, or by helpers")
+    ch.add_argument("--did", action="store_true", help="also what the rules did by themselves")
+    ch.add_argument("--before", metavar="TIME", help="only changes older than this time (the next page)")
+    ch.add_argument("--limit", type=int, default=200)
     c.add_parser("propose", parents=[common], help="a proposal for the workspace name, description and tags")
     aw = c.add_parser("ask-when", parents=[common], help="the list helpers read before they ask you")
     aw.add_argument("action", nargs="?", choices=("show", "set", "reset"), default="show")
@@ -316,6 +322,9 @@ def _ask_when(args, root: Path) -> None:
             "Only a person changes when helpers ask. Propose a line with a card: orch ask <ticket> "
             '"Add this line to When helpers ask you?" --option yes --option no'
         )
+    from orch import rulelog
+
+    before = askwhen.read(root)
     if args.action == "set":
         changed = askwhen.save(root, list(args.lines))
         text = "Saved. Helpers read the new list from their next step." if changed else "No change."
@@ -330,16 +339,96 @@ def _ask_when(args, root: Path) -> None:
         changed = False
         text = ""
     now = askwhen.read(root)
+    if changed:
+        rulelog.record(
+            root,
+            "ask",
+            "Ask list set back to orch's own list" if args.action == "reset" else _ask_change(before, now),
+            _actor(args),
+            before=_points(before),
+            after=_points(now),
+        )
     lines = "\n".join(f"- {ln}" for ln in now["lines"])
     head = "Your list:" if now["own"] else "orch's default list:"
     _out(args, {**now, "changed": changed}, (text + "\n" if text else "") + head + "\n" + lines)
+
+
+def _points(d: dict) -> str:
+    n = len(d.get("lines") or [])
+    return f"{n} point{'' if n == 1 else 's'}" + ("" if d.get("own") else " (orch's own list)")
+
+
+def _ask_change(before: dict, now: dict) -> str:
+    """One line for a changed ask list: the point added or taken out when it is one, else the count."""
+    old, new = list(before.get("lines") or []), list(now.get("lines") or [])
+    added = [ln for ln in new if ln not in old]
+    gone = [ln for ln in old if ln not in new]
+    if len(added) == 1 and not gone:
+        return f"Ask list: added “{added[0]}”"
+    if len(gone) == 1 and not added:
+        return f"Ask list: took out “{gone[0]}”"
+    return f"Ask list changed ({len(new)} points)"
 
 
 def _shown(v) -> str:
     return ",".join(v) if isinstance(v, list) else str(v)
 
 
+def _changes(args, root: Path) -> None:
+    """`orch config changes`: every recorded change to what helpers may do, with who made it (ORCH-4334)."""
+    from orch import rulelog
+
+    rows = rulelog.read(root, area=args.area, who=args.who, did=args.did, before=args.before, limit=args.limit)
+    every = rows if not (args.area or args.who or args.before) else rulelog.read(root, limit=1000)
+    areas = rulelog.areas(root, every, now=bool(args.json))
+    data = {"started": rulelog.started(root), "week_start": rulelog.week_start(), "changes": rows, "areas": areas}
+    if rows:
+        lines = [
+            f"{r['at'][:16].replace('T', ' ')}  {r['what']}  ({r['who_name']}"
+            + (", what a rule did" if r.get("kind") == "did" else "")
+            + ")"
+            for r in rows
+        ]
+    else:
+        lines = ["No change recorded yet."]
+    quiet = [a["label"] for a in areas if not a["last"]]
+    if quiet:
+        lines.append("No change recorded for: " + ", ".join(quiet) + ".")
+    _out(args, data, "\n".join(lines))
+
+
+def _rule_value(root: Path, key: str):
+    """The value of a recorded rule key (rulelog.CONFIG_KEYS) before or after `config set`."""
+    try:
+        return {
+            "workflow.reviewer": config.reviewer_on,
+            "workflow.auto_reviewer": config.auto_reviewer_on,
+            "workflow.away": config.away_on,
+            "workflow.reviewer_answers": config.reviewer_answers_on,
+            "workflow.reviewer_kinds": config.reviewer_kinds,
+            "workflow.reviewer_mode": config.reviewer_mode,
+            "workflow.reviewer_look": config.reviewer_look_on,
+            "workspace.protected_machines": config.protected_machines,
+        }[key](root)
+    except Exception:  # noqa: BLE001 - an unreadable value is recorded as not set
+        return None
+
+
 def _config(args, root: Path) -> None:
+    from orch import rulelog
+
+    if args.sub == "changes":
+        _changes(args, root)
+        return
+    if args.sub == "set" and args.key in rulelog.CONFIG_KEYS:  # ORCH-4334: who changed a rule
+        before = _rule_value(root, args.key)
+        _config_rest(args, root)
+        rulelog.record_config(root, args.key, before, _rule_value(root, args.key), _actor(args))
+        return
+    _config_rest(args, root)
+
+
+def _config_rest(args, root: Path) -> None:
     if args.sub == "set" and args.key in settingrules.RULES:  # ORCH-4150: one rule for terminal and page
         settingrules.guard(root, args.key, args.value, _actor(args))
     if args.sub == "ask-when":

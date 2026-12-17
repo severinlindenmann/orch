@@ -57,7 +57,7 @@ TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
     "ticket_view recommended gitignore runs_agents requires needs leave page "
     "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
-    "api-credits setup run_card event_formats merge_queue chat_notes about".split()
+    "api-credits setup run_card event_formats merge_queue chat_notes about rule_area".split()
 )
 # [about] (ORCH-4149): how Settings shows the add-on: its group on the Settings home, what the workspace
 # can do while it is on, what is missing while it is not, and who turns it on. Plain words; the page never
@@ -1570,6 +1570,28 @@ def _check_about(m: dict) -> None:
         raise _bad("about turn_on is helpers or person")
 
 
+def _check_rule_area(m: dict) -> None:
+    """[rule_area] (ORCH-4334): the add-on's place on the page of who changed what helpers may do.
+    id, label, who (who can change it), page (a dashboard link, '#...'), page_label, and the optional commands after
+    `orch <name>`: now (prints {"line": "<the rule now>"}) and past (prints its older changes as JSON rows)."""
+    a = m.get("rule_area")
+    if a is None:
+        return
+    keys = {"id", "label", "who", "page", "page_label", "now", "past"}
+    if not isinstance(a, dict) or set(a) - keys or not {"id", "label"} <= set(a):
+        raise _bad("[rule_area] has id, label, who, page, page_label, now and past (id and label needed)")
+    if not isinstance(a["id"], str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,31}", a["id"]):
+        raise _bad("rule_area id is a short lowercase name")
+    for key, n in (("label", 40), ("who", 90), ("page_label", 40)):
+        if key in a and not _text_ok(a[key], n):
+            raise _bad(f"rule_area {key} is at most {n} plain characters")
+    if "page" in a and not (isinstance(a["page"], str) and re.fullmatch(r"#[a-z0-9/_-]{1,80}", a["page"])):
+        raise _bad("rule_area page is a dashboard link such as #skills")
+    for key in ("now", "past"):
+        if key in a and not _args_ok(a[key]):
+            raise _bad(f"rule_area {key} is the command after orch <name>, e.g. [\"rules\", \"now\"]")
+
+
 def parse_manifest(file: Path, core: bool = False) -> dict:
     """Validate orch-addon.toml (addon-manifest.schema.json) and the paths it names. Never runs add-on code.
     Returns the manifest plus `dir` (its folder). Refused when anything is off."""
@@ -1652,6 +1674,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
             raise _bad("dashboard order is 0 to 99")
         d["order"] = order
     _check_about(m)
+    _check_rule_area(m)
     _check_selfcheck(m)
     if "merge_queue" in m:
         q = m["merge_queue"]

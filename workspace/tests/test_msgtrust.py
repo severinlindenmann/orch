@@ -1975,3 +1975,16 @@ def test_a_late_allow_marked_as_a_helpers_changes_nothing(ws, run, rel, person):
     got = relay.receipts(ws)["got"].get(sent["id"]) or {}
     assert got.get("state") != "allowed"
     assert not any("asks them again" in str(h) for h in tickets.load(ws, tid)["history"])
+
+
+def test_allow_and_remove_record_who_for_every_workspace(ws, run, rel, person, homes):
+    """ORCH-4334: who allowed and who removed a contact is on the rule changes log, here and in the orch home."""
+    from orch import rulelog
+
+    accept(ws, PEER)
+    assert run("relay", "contacts", "withdraw", PEER, "--by", "human:Anna")[0] == 0
+    rows = rulelog.read(ws)
+    assert [(r["area"], r["who_name"]) for r in rows] == [("contacts", "Anna"), ("contacts", "tester")]
+    assert rows[0]["what"].endswith("removed") and rows[1]["what"].endswith("allowed")
+    home_log = homes[ws.resolve()] / rulelog.CHANGES
+    assert len(rulelog._read_lines(home_log)[0]) == 2
