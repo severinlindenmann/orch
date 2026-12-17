@@ -79,11 +79,14 @@ enum MessageFold {
 
 /// Ticket keys and pull request numbers named in a message: chips in the item's footer (message standard §9).
 enum MessageChips {
-    enum Chip: Hashable { case ticket(String), pullRequest(Int) }
+    /// opensDirectly: the text holds a whole link (a shared file's key or an app's token, ORCH-3539) that opens
+    /// without sign-in; it gets the key mark (ORCH-3550).
+    enum Chip: Hashable { case ticket(String), pullRequest(Int), opensDirectly }
 
     static func find(_ text: String, limit: Int = 4) -> [Chip] {
         var out: [Chip] = []
         let ns = text as NSString
+        if hasWholeLink(text) { out.append(.opensDirectly) }
         for m in keyPattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
             let chip = Chip.ticket(ns.substring(with: m.range(at: 1)))
             if !out.contains(chip) { out.append(chip) }
@@ -99,6 +102,20 @@ enum MessageChips {
     private static let keyPattern = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9/_-])([A-Z][A-Z0-9]{1,9}-[0-9]{1,6})(?![A-Za-z0-9_-])"#)
     /// "PR 3600", "pull request #3600", "#3600" or a GitHub pull link.
     private static let prPattern = try! NSRegularExpression(pattern: #"\bPR\s*#?([0-9]{1,6})\b|\bpull request\s*#?([0-9]{1,6})\b|/pull/([0-9]{1,6})\b|(?<![A-Za-z0-9&/])#([0-9]{2,6})\b"#, options: [.caseInsensitive])
+
+    /// An https link to a shared file with its key (`/f/<id>#k=…`) or to an app with its token (`/a/<name>/…?token=…`).
+    static func hasWholeLink(_ text: String) -> Bool {
+        let ns = text as NSString
+        for m in linkPattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            guard let parts = URLComponents(string: ns.substring(with: m.range)), parts.scheme == "https", parts.host?.isEmpty == false else { continue }
+            let segments = parts.path.split(separator: "/", omittingEmptySubsequences: false)
+            guard segments.count >= 3, segments[0].isEmpty, !segments[2].isEmpty else { continue }
+            if segments[1] == "f", (parts.fragment ?? "").split(separator: "&").contains(where: { $0.hasPrefix("k=") && $0.count > 2 }) { return true }
+            if segments[1] == "a", parts.queryItems?.contains(where: { $0.name == "token" && !($0.value ?? "").isEmpty }) == true { return true }
+        }
+        return false
+    }
+    private static let linkPattern = try! NSRegularExpression(pattern: #"https://[^\s<>"')\]]+"#)
 
     /// The address of a pull request when the text links it (github.com/<owner>/<repo>/pull/<n>); nil = no link.
     static func pullRequestURL(_ n: Int, in text: String) -> URL? {

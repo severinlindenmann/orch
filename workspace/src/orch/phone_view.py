@@ -2307,6 +2307,7 @@ def build(root: Path, ticket: dict, atts: list[dict], h=None, extra: dict | None
         view["prepare"] = prep  # full snapshots only, as due
     if found := _found_view(ticket, h):
         view["found"] = found  # full snapshots only, as due
+    view["keeps_keys"] = True  # ORCH-3550: a key kept on the own phone (ext.keep_key) never lands in a file
     try:
         results = phone_results.prepare(root, result_candidates(root, ticket), h)
     except Exception:  # whatever is wrong with a result: the snapshot goes without results

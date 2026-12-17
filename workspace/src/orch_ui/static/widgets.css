@@ -547,6 +547,15 @@ iframe.loading{opacity:0}
 .report-check .chip{flex:none}
 .report-sub{margin-top:8px}
 dialog.report-dialog{width:min(520px,calc(100% - 32px))}
+/* Report ready (ORCH-4020, owner picked draft C): the report first, then the health check of the whole workspace
+   apart from it under a line (.report-health), sorted by what to do: .report-group headings Needs you (a .banner.attn
+   per problem, its what-to-do line and one outline button) and Nothing to do (quiet .report-check lines) */
+.report-health{padding-top:var(--s4);border-top:1px solid var(--border)}
+.report-health p{margin:0}
+.report-health .report-group{display:flex;align-items:center;gap:var(--s2);margin-top:var(--s2)}
+.report-health .banner{padding:var(--s3);background:var(--surface-2);align-items:center}
+.report-health .banner strong{font-weight:500}
+.report-check .report-dot{flex:none;margin-top:var(--s2)}
 /* Reference list (15 Nov, linked work): one dense 32 px row per link. [16px tool mark] [key + title, one line, ellipsis]
    [state slot: 6px dot + sentence-case word]. Only the title shrinks; key and state never do. Full text (tool, key, title,
    state) in the native title tooltip and aria-label. Underline on hover only. Add row is a quiet row in the same list.
@@ -685,6 +694,9 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 .blk-above{display:block;margin-top:8px}
 .blk-above .blk-list{padding:0}
 .blk-pair{display:grid;grid-template-columns:minmax(0,1fr) 296px;gap:24px;align-items:start}
+/* An add-on's blocks inside a card of another page (ORCH-4320: a Home card, a ticket panel): the card's padding
+   around them, their titles one step under the card's own title. */
+.place-body{display:grid;gap:12px;min-width:0}.place-body .blk-title{font-size:14px;line-height:20px;padding-left:0;padding-right:0}
 @media(min-width:1600px){.blk-pair{grid-template-columns:minmax(0,1fr) 320px}}
 .share-dialog .field{margin-top:16px}
 .blk-pair>.blk{min-width:0}
