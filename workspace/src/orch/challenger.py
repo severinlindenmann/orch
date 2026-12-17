@@ -173,6 +173,12 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
     if pics["before"]:
         art.append("- before pictures (not the result, not attached): " + ", ".join(b["name"] for b in pics["before"][:5]))
     prs = proofcheck._prs(root, ticket)
+    from orch import refs as refs_mod
+
+    for _n, r in refs_mod.all_refs(root, ticket):  # what orch itself knows: merged, in the queue (not a claim)
+        url, state = str(refs_mod.target(r) or "")[:300], str(r.get("status") or "").strip()[:60]
+        if url and state:
+            art.append(f"- linked, as orch recorded it: {url} ({state})")
     diff, cut = "", False
     for url in prs[:3]:
         d = diff_of(url)

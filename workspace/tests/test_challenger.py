@@ -155,3 +155,14 @@ def test_a_private_key_in_the_work_sends_nothing():
     pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nabcdefghijklmnop\n-----END PRIVATE KEY-----"
     b = {"text": "Done when: x\n+" + pem + "\n"}
     assert challenger.hold_back(b, None) == -1
+
+
+def test_the_bundle_says_what_orch_knows_of_a_linked_pull_request(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts; merged through the queue")
+    tickets.ref_add(proj, tid, PR, "agent:x")
+    t = tickets.load(proj, tid)
+    t["refs"][0].update(kind="github-pr", status="merged")
+    tickets.save(proj, t)
+    b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF)
+    data = b["text"].split("=====TICKET-DATA-")[2]
+    assert f"linked, as orch recorded it: {PR} (merged)" in data.split("BUILDER'S CLAIMS")[0]
