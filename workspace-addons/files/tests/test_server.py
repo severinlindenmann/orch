@@ -76,6 +76,7 @@ def test_first_paint_shows_the_skeleton_not_empty_panes(srv):
 def test_reads(srv):
     st = json.loads(get(srv, "/api/status")[2])
     assert st["ready"] and st["total"] >= 10 and st["workspace"] == "Demo"
+    assert st["folder"].endswith("Demo"), "the empty state names where the folder is (ORCH-3746)"
     tree = json.loads(get(srv, "/api/tree")[2])
     assert any(f["path"] == "Finance" for f in tree["folders"])
     fin = json.loads(get(srv, "/api/folder?p=Finance")[2])
