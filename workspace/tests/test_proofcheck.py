@@ -186,3 +186,54 @@ def test_a_ticket_the_relay_made_is_ordinary_work_and_checked(proj, run, new_tic
     _done(run, tid, "--pr", PR)
     with pytest.raises(tickets.Refused):
         _finish(proj, tid)
+
+
+DW_4412 = (
+    "One pull request with core (space on cards and counts) and dashboard (Space Review tab, "
+    "In Spaces block, menu numbers, Work tab, Tickets list, Home row, Finish question), mockup, kit and "
+    "click-through is in the merge queue."
+)
+
+
+def test_orch_4412_a_pr_step_not_linked_to_the_done_when_part_is_sent_back_then_the_card_agrees(
+    proj, run, new_ticket
+):
+    """ORCH-4425: ORCH-4412 reached Review with its one Done-when part on no task (the PR step had no
+    --proves), and the card said 'A part you asked for may be missing'. The move is sent back; once the
+    step proves the part, the card shows it with evidence."""
+    tid = new_ticket("Space Review 1")
+    assert run("check", "add", tid, "Test it, open the pull request and put it in the merge queue",
+               "--by", "human:tester")[0] == 0  # fmt: skip
+    assert run("ticket", "tidy", tid, "Space Review 1", "--description", "d", "--done-when", DW_4412,
+               "--by", "human:tester")[0] == 0  # fmt: skip
+    tickets.set_summary(proj, tid, "Done.", "human:tester")
+    _done(run, tid, "--pr", PR, "--command", "uv run pytest -q")
+    with pytest.raises(tickets.Refused) as e:
+        _finish(proj, tid)
+    assert "every part of Done when has a task: missing" in str(e.value)
+    code, _out, err = run("check", "done", tid, "c1", "--pr", PR, "--proves", DW_4412, "--by", "human:tester")
+    assert code == 0, err
+    t = _finish(proj, tid)
+    assert t["status"] == "review"
+    card = review.check_card(t, proj)
+    assert [p["state"] for p in card["parts"]] == ["ok"]
+    assert card.get("need") != "A part you asked for may be missing"
+
+
+def test_a_wont_do_step_does_not_cover_a_done_when_part_at_the_move_to_review(proj, run, new_ticket):
+    """ORCH-4425: the gate and the Review card use one rule: a part whose only task is Won't do has no
+    evidence on the card, so the move to Review is sent back for it too."""
+    tid = _ticket(
+        proj, run, new_ticket, "Tidy the notes", done_when="Notes are tidy; the old ones are archived"
+    )
+    assert run("check", "add", tid, "Archive", "--covers", "the old ones are archived",
+               "--by", "human:tester")[0] == 0  # fmt: skip
+    tickets.apply_op(proj, tid, lambda t: tickets._mark_wont_do(t, "c2", "human:tester"), by="human:tester")
+    code, _out, err = run("check", "done", tid, "c1", "--note", "tidied", "--proves", "Notes are tidy",
+                          "--by", "human:tester")  # fmt: skip
+    assert code == 0, err
+    parts = review.check_parts(tickets.load(proj, tid))
+    assert [p["state"] for p in parts] == ["ok", "missing"]
+    with pytest.raises(tickets.Refused) as e:
+        _finish(proj, tid)
+    assert "archived" in str(e.value)
