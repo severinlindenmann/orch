@@ -18,7 +18,9 @@ Only release pull requests develop -> main of this repository count (public repo
 The release keeper reads a failed status on develop like a red develop run (releasekeeper.winvm_red).
 A full host is never a red (ORCH-4373): when the host guard refuses, pauses or stops the clone (run.sh exit 76), the
 commit keeps a 'pending' status that says "host full, try later", gets no re-run and no failure, and the dispatcher
-picks nothing for WINVM_HOST_FULL_PAUSE seconds (default 30 min); then the commit runs again.
+picks nothing for WINVM_HOST_FULL_PAUSE seconds (default 30 min); then the commit runs again. A stopped clone is
+read from 'winvm ls', which the tested code could cause itself (a shutdown inside Windows): after
+WINVM_HOST_FULL_MAX host-full results in a row (default 4) the same commit counts as failed.
 
     dispatch.py [--once] [--dry-run]       env: ORCH_REPO_DIR (git clone to fetch into), WINVM_OUT (results)
 """
@@ -225,11 +227,15 @@ def attempt(sha: str, why: str, repo_dir: Path, out_root: Path) -> tuple[str, st
         return "failure", f"{why}: could not run ({type(e).__name__})"
 
 
-def host_full_pause() -> int:
+def _env_int(name: str, default: int) -> int:
     try:
-        return int(os.environ.get("WINVM_HOST_FULL_PAUSE", "1800"))
+        return int(os.environ.get(name, str(default)))
     except ValueError:
-        return 1800
+        return default
+
+
+def host_full_pause() -> int:
+    return _env_int("WINVM_HOST_FULL_PAUSE", 1800)
 
 
 def main() -> int:
@@ -281,12 +287,20 @@ def main() -> int:
                 post(sha, "pending", f"{why}: failed once, running again")
                 outcome, text = attempt(sha, why, repo_dir, out_root)
                 text += " (after one re-run)"
+            full = st.get("host_full", {}) if outcome == HOST_FULL else {}
+            if outcome == HOST_FULL and full.get(sha, 0) + 1 >= _env_int("WINVM_HOST_FULL_MAX", 4):
+                outcome, text = "failure", f"{text}; {full.get(sha, 0) + 1} times in a row on this commit: counted as failed"
             if outcome == HOST_FULL:  # not the commit's fault: no red, it runs again after the pause
+                st["host_full"] = {sha: full.get(sha, 0) + 1}  # one commit at a time: a new one starts at 1
                 post(sha, "pending", text)
                 print(text, flush=True)
                 st["host_full_until"] = time.time() + host_full_pause()
                 state_file.write_text(json.dumps(st))
+                if a.once:
+                    return 0
                 continue
+            if st.pop("host_full", None) is not None:
+                state_file.write_text(json.dumps(st))
             try:
                 post(sha, outcome, text)
             except RuntimeError as e:  # left pending: the next loop runs this commit again

@@ -413,3 +413,27 @@ def test_host_full_is_pending_try_later_never_a_failure_or_a_rerun(monkeypatch, 
     # During the pause the dispatcher picks nothing.
     monkeypatch.setattr(d, "runner_mode", lambda: pytest.fail("no pick while the host was full"))
     assert d.main() == 0
+
+
+def test_a_commit_that_is_host_full_again_and_again_counts_as_failed(monkeypatch, tmp_path):
+    """A clone stopped from inside Windows (the tested code shut it down) looks like a guard stop in winvm ls: after
+    WINVM_HOST_FULL_MAX host-full results in a row on one commit it counts as failed, so it can never hide a red."""
+    import json
+    d = _dispatch()
+    monkeypatch.setenv("WINVM_OUT", str(tmp_path))
+    monkeypatch.setenv("WINVM_SELF_UPDATE", "0")
+    monkeypatch.setenv("WINVM_HOST_FULL_PAUSE", "0")
+    monkeypatch.setenv("WINVM_HOST_FULL_MAX", "3")
+    monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
+    monkeypatch.setattr(d, "runner_mode", lambda: "winvm")
+    monkeypatch.setattr(d, "release_heads", lambda: [])
+    monkeypatch.setattr(d, "develop_head", lambda: "abc123")
+    monkeypatch.setattr(d, "status_of", lambda sha: "")
+    monkeypatch.setattr(d, "others_waiting", lambda: False)
+    posts = []
+    monkeypatch.setattr(d, "post", lambda sha, state, text: posts.append(state))
+    monkeypatch.setattr(d, "attempt", lambda *a: d.outcome_of(76, a[1], 0))
+    for _ in range(3):
+        assert d.main() == 0
+    assert posts[-1] == "failure" and "failure" not in posts[:-1]
+    assert "host_full" not in json.loads((tmp_path / "dispatch-state.json").read_text())
