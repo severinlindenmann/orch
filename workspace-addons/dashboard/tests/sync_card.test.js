@@ -389,7 +389,6 @@ test('W-058d: #addon/sync opens with "Backed up to <place>, last time <when>" an
     [{...BASE, mode:'local', remote:null}, 'Backed up to this computer only, last time 10:15.'],
     [{...BASE, mode:'local', remote:null, last_ok:null, shown:'never'}, 'Backed up to this computer only, last time not yet.'],
     [{...BASE, remote:null, unconfirmed:true}, 'Backed up to this computer (no storage address yet), last time 10:15.'],
-    [{...BASE, mode:'off', remote:null}, 'Backup is off: no copy is kept.'],
   ];
   for (const [card, words] of cases) {
     const {page} = syncPage(card);
@@ -400,6 +399,17 @@ test('W-058d: #addon/sync opens with "Backed up to <place>, last time <when>" an
     assert.equal(byKey(page, 'settings-sync'), undefined, 'the choice is not edited here');
     assert.equal(all(page, n => n.attrs?.type === 'radio').length, 0);
   }
+});
+
+test('ORCH-3746: Backup off is one empty card with one Turn on backup button, not a quiet line', async () => {
+  const {page} = syncPage({...BASE, mode:'off', remote:null});
+  assert.equal(byKey(page, 'sync-line'), undefined);
+  assert.equal(byKey(page, 'sync-settings-link'), undefined, 'no second route next to the page Settings button');
+  const off = byKey(page, 'sync-off');
+  assert.match(off.attrs.className, /\bpage-empty\b/);
+  assert.equal(text(all(off, n => n.tag === 'h2')[0]), 'Backup is off');
+  const go = byKey(off, 'sync-turn-on');
+  assert.deepEqual([go.tag, go.attrs.href, text(go)], ['a', '#settings/addons/sync', 'Turn on backup']);
 });
 
 test('W-058d: before the setting is read the page says so; a failed read has Try again; what needs you stays on the page', async () => {
