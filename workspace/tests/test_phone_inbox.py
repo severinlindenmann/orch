@@ -214,3 +214,30 @@ def test_a_secret_item_shows_no_name_words_or_thumb(proj):
 def test_the_vector_views_are_what_build_makes_in_shape(case):
     v = case["message"]["body"]["inbox_view"]
     assert phone_inbox.size(v) <= phone_inbox.CAP
+
+
+def test_another_persons_phone_sees_and_acts_only_on_its_own_drops(proj, run, conn, monkeypatch):
+    """Security review (ORCH-4005): with a people list, only the owner's phones see the whole Inbox."""
+    from orch import people
+
+    lea_phone = "ph_iphone0002"
+    doc = {
+        "people": [
+            {"id": "pr_o", "name": "Owner", "owner": True},
+            {"id": "pr_l", "name": "Lea", "rights": ["write"]},
+        ],
+        "devices": [{"id": PHONE, "person": "pr_l"}, {"id": lea_phone, "person": "pr_l"}],
+    }
+    monkeypatch.setattr(people, "load", lambda root: doc)
+    own = _drop(proj, frm=lea_phone)
+    owners = _drop(proj, files=(("plan.png", PNG + b"o"),), frm="ph_owner00001")
+    inbox_drop.drop(proj, [], text="Invoice", source="mail", frm="mail:x", by="orch")
+    v = phone_inbox.build(proj, PHONE)
+    assert [g["batch"] for g in v["groups"]] == [own["batch"]] and v["waiting"] == 1
+    _act(run, conn, "m_ia00000000000009", {"do": "delete", "items": [owners["items"][0]["id"]]})
+    row = next(e for e in inbox_sorted.items(proj) if e["id"] == owners["items"][0]["id"])
+    assert row["reason"] == "drop"  # untouched
+    done = _views(conn)[-1]["body"]["inbox_view"]["done"][-1]
+    assert done["ok"] is False and done["words"] == "Only your own drops can be put from here."
+    doc["devices"][0]["person"] = "pr_o"  # the owner's phone sees everything
+    assert len(phone_inbox.build(proj, PHONE)["groups"]) == 3

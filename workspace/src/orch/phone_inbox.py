@@ -245,6 +245,16 @@ def build(
     """The phone's Inbox view (message.schema.json `inbox_view`), not yet fitted to CAP (fit does that)."""
     st = st if st is not None else _load(root)
     d = inbox_drop.listing(root, "all")
+    allowed = scope(root, phone)
+    if allowed is not None:  # another person's phone: only their own drops (counts follow)
+        d["groups"] = [g for g in d["groups"] if g.get("source") == "phone" and g.get("from") in allowed]
+        rows = [it for g in d["groups"] for it in g["items"]]
+        d["counts"] = {
+            "waiting": sum(1 for it in rows if it.get("reason") in inbox_drop.WAITING),
+            "put_by_itself_today": sum(
+                1 for it in rows if it.get("reason") == "guess" and _today(it.get("at"))
+            ),
+        }
     cache: dict = {}
     waiting = [g for g in d["groups"] if any(it.get("reason") in inbox_drop.WAITING for it in g["items"])]
     put = [
@@ -333,6 +343,30 @@ def fit(view: dict) -> dict:
     return v
 
 
+def scope(root: Path, phone: str) -> set[str] | None:
+    """Whose drops this phone may see and act on: None = the whole Inbox (no people list, or the phone is the
+    owner's); else the phones of the same person (a person sees only their own drops, never mail, webhooks or
+    another person's pictures and places)."""
+    from orch import people
+
+    try:
+        doc = people.load(root)
+    except people.Broken:
+        return {phone}  # fail closed: only this phone's own drops
+    if doc is None:
+        return None
+    d = people._device(doc, phone)
+    pid = (d or {}).get("person")
+    owner = people.owner(doc)
+    if pid and owner and owner.get("id") == pid:
+        return None
+    mine = {phone}
+    for x in doc.get("devices") or []:
+        if pid and x.get("person") == pid and not x.get("cut_at") and isinstance(x.get("id"), str):
+            mine.add(x["id"])
+    return mine
+
+
 def phones(root: Path) -> list[str]:
     """The phones paired here whose person may act on the Inbox (the people check for texts)."""
     from orch import people, relay
@@ -416,6 +450,22 @@ def act(root: Path, msg: dict, who: str) -> str:
     ):
         return "refused: not an Inbox action"
     by = "human:" + (line(who, 100) or "phone")
+    allowed = scope(root, phone)
+    if allowed is not None and items:  # another person's phone acts only on drops of their own phones
+        from orch import inbox_sorted
+
+        rows = {e["id"]: e for e in inbox_sorted.items(root)}
+        if any(
+            (rows.get(m) or {}).get("source") != "phone" or rows[m].get("from") not in allowed for m in items
+        ):
+            _done(
+                root,
+                phone,
+                {"client_id": cid, "ok": False, "words": "Only your own drops can be put from here."},
+            )
+            with contextlib.suppress(Refused, OSError, ValueError):
+                send(root, only={phone}, force=True)
+            return "refused: not this person's drops"
     row: dict = {"client_id": cid, "ok": True}
     cache: dict = {}
     try:
