@@ -45,7 +45,7 @@ class FakeGateway:
                     return self.headers.get("x-api-key") == TOKEN
                 return self.headers.get("Authorization") == "Bearer " + TOKEN
 
-            def _gate(self):
+            def _allowed(self):
                 outer.seen.append(
                     {
                         "method": self.command,
@@ -65,7 +65,7 @@ class FakeGateway:
                 return True
 
             def do_GET(self):
-                if not self._gate():
+                if not self._allowed():
                     return
                 if self.path == "/anthropic-style/v1/models":
                     return self._send(200, {"data": [{"id": m} for m in MODELS.values()]})
@@ -76,7 +76,7 @@ class FakeGateway:
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
-                if not self._gate():
+                if not self._allowed():
                     return
                 outer.seen[-1]["body"] = body
                 if self.path in ("/anthropic-style/v1/messages", "/foundry/anthropic/v1/messages"):
