@@ -389,9 +389,9 @@ final class PhonePairingKeyTests: XCTestCase {
 
     /// Send to orch (ORCH-4004): the relay copies `drop` into the body, so the signed body carries it too.
     func testTheSignedBodyCarriesDrop() throws {
-        var r = SendRequest(to: MockRelay.pilatus, clientId: UUID().uuidString.lowercased(), text: "x")
+        var r = SendRequest(to: "ws_abcdefghij", clientId: UUID().uuidString.lowercased(), text: "x")
         r.drop = true
-        let env = try XCTUnwrap(MessageSigner.sign(r, phoneId: "ph_1", key: Curve25519.Signing.PrivateKey()) { _ in nil })
+        let env = try XCTUnwrap(MessageSigner.sign(r, phoneId: "ph_abcdefghij", key: Curve25519.Signing.PrivateKey()) { _ in nil })
         let bytes = try XCTUnwrap(MessageSignature.b64urlDecodeStrict(env.signed))
         let written = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any])
         let body = try XCTUnwrap(written["body"] as? [String: Any])
