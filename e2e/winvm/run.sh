@@ -9,7 +9,9 @@
 # The host guard (vm-guard on BATTLEBOX, Management MGMT-148) refuses a start that would book more than 40 of 48 GB
 # or 36 vCPUs, runs test clones at background priority on a busy host, and pauses (15 % free memory) or stops (5 %)
 # them. None of that says anything about the tested commit: run.sh waits WINVM_HOST_WAIT seconds (default 30 min)
-# for room, and a clone the guard refused, paused or stopped ends in exit 76, "host full, try later" (ORCH-4373).
+# for room; a start the guard still refuses ends in exit 76, a clone found paused or stopped after a failed step in
+# exit 77, both "host full, try later" (ORCH-4373). 77 is read from winvm ls, which a shutdown inside Windows could
+# also cause: the dispatcher counts it, and the same commit host-full too often counts as failed.
 set -euo pipefail
 COMMIT="${1:?commit}"; OUT="${2:-$PWD/winvm-out}"
 NAME="${WINVM_CLONE:-o1127}"; CPUS="${WINVM_CPUS:-4}"; MEM="${WINVM_MEM:-8G}"; PART="${WINVM_PART:-1/1}"
@@ -41,17 +43,17 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-HOST_FULL=76
+HOST_FULL=76; HOST_STOPPED=77
 # Words of a guard refusal (WINVM_GUARD_WORDS overrides them, an extended grep pattern, any case).
 guard_said() { printf '%s' "$1" | grep -qiE "${WINVM_GUARD_WORDS:-vm-guard|host guard|host (is )?full|would book|vcpus? booked|gb booked}"; }
-host_full() { echo "host full, try later: $*" | tee "$OUT/host-full.txt"; exit $HOST_FULL; }
+host_full() { echo "host full, try later: $*" | tee "$OUT/host-full.txt"; exit "${HOST_RC:-$HOST_FULL}"; }
 # The clone's state in winvm ls (running, stopped, paused ...); empty when ls did not answer or the clone is gone.
-clone_state() { WINVM_SLOT_SKIP=1 winvm ls 2>/dev/null | awk -v n="$NAME" '$1 == n { print $2 }'; }
+clone_state() { { WINVM_SLOT_SKIP=1 winvm ls 2>/dev/null || true; } | awk -v n="$NAME" '$1 == n { print $2 }'; }
 # After a failed step: a clone that is no longer running was paused or stopped by the host guard, not by the tests.
 guard_stopped() {
-  local s; s="$(clone_state)"
+  local s; s="$(clone_state)" || s=""
   case "$s" in ""|running) return 0 ;; esac
-  host_full "the host guard $([ "$s" = stopped ] && echo stopped || echo paused) the clone $NAME during $1 (state: $s)"
+  HOST_RC=$HOST_STOPPED host_full "the host guard $([ "$s" = stopped ] && echo stopped || echo paused) the clone $NAME during $1 (state: $s)"
 }
 
 t0=$SECONDS
@@ -62,11 +64,12 @@ stamp() { echo "STEP $1 $((SECONDS - $2))s" | tee -a "$OUT/timings.txt"; }
 winvm ls | grep -q "^$NAME " && { winvm stop "$NAME" >/dev/null 2>&1 || true; winvm rm "$NAME"; }
 # The host allows one remotely created clone: when another one holds the slot (a helper's own clone), wait for it
 # instead of failing the commit in 0 min (ORCH-4097); WINVM_SLOT_WAIT seconds (default 2 h), then it counts as failed.
-t=$SECONDS
+t=$SECONDS; tg=""
 while ! made="$(winvm create "$NAME" "$CPUS" "$MEM" 2>&1)"; do
   echo "$made"
   if guard_said "$made"; then
-    [ $((SECONDS - t)) -lt "${WINVM_HOST_WAIT:-1800}" ] || host_full "the host guard refused the clone $NAME: $made"
+    tg=${tg:-$SECONDS}
+    [ $((SECONDS - tg)) -lt "${WINVM_HOST_WAIT:-1800}" ] || host_full "the host guard refused the clone $NAME: $made"
     echo "the host is full (host guard): waiting for room"; sleep "${WINVM_SLOT_PAUSE:-60}"; continue
   fi
   case "$made" in *"limit of"*"reached"*) ;; *) exit 1 ;; esac

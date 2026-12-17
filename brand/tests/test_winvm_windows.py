@@ -374,7 +374,7 @@ def test_a_start_still_refused_after_the_wait_is_host_full_not_a_failure(tmp_pat
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
 def test_a_clone_the_host_guard_stops_during_the_tests_is_host_full(tmp_path):
     r, out = _guard_run(tmp_path, GUARD_TESTS="stop")
-    assert r.returncode == 76, r.stdout + r.stderr
+    assert r.returncode == 77, r.stdout + r.stderr
     assert "the host guard stopped the clone o1127 during tests" in (out / "host-full.txt").read_text()
     assert "smoke.ps1" not in (tmp_path / "calls").read_text()
 
@@ -391,6 +391,7 @@ def test_host_full_is_pending_try_later_never_a_failure_or_a_rerun(monkeypatch, 
     d = _dispatch()
     assert d.outcome_of(76, "develop push", 3)[0] == d.HOST_FULL
     assert "host full, try later" in d.outcome_of(76, "develop push", 3)[1]
+    assert d.outcome_of(77, "develop push", 3)[0] == d.HOST_STOPPED
     assert d.outcome_of(1, "develop push", 3)[0] == "failure" and d.outcome_of(0, "nightly", 3)[0] == "success"
 
     monkeypatch.setenv("WINVM_OUT", str(tmp_path))
@@ -409,15 +410,17 @@ def test_host_full_is_pending_try_later_never_a_failure_or_a_rerun(monkeypatch, 
     assert [s for s, _ in posts] == ["pending", "pending"] and "host full, try later" in posts[-1][1]
     st = __import__("json").loads((tmp_path / "dispatch-state.json").read_text())
     assert st["host_full_until"] > __import__("time").time() + 1000 and "nightly_done" not in st
+    assert not st.get("host_stopped")  # a refused start is never counted against the commit
 
     # During the pause the dispatcher picks nothing.
     monkeypatch.setattr(d, "runner_mode", lambda: pytest.fail("no pick while the host was full"))
     assert d.main() == 0
 
 
-def test_a_commit_that_is_host_full_again_and_again_counts_as_failed(monkeypatch, tmp_path):
+def test_a_commit_whose_clone_stops_again_and_again_counts_as_failed(monkeypatch, tmp_path):
     """A clone stopped from inside Windows (the tested code shut it down) looks like a guard stop in winvm ls: after
-    WINVM_HOST_FULL_MAX host-full results in a row on one commit it counts as failed, so it can never hide a red."""
+    WINVM_HOST_FULL_MAX such results on one commit it counts as failed, so it can never hide a red. Another commit
+    in between does not reset the count; a refused start (76) is never counted; a real failure stays a failure."""
     import json
     d = _dispatch()
     monkeypatch.setenv("WINVM_OUT", str(tmp_path))
@@ -427,13 +430,32 @@ def test_a_commit_that_is_host_full_again_and_again_counts_as_failed(monkeypatch
     monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
     monkeypatch.setattr(d, "runner_mode", lambda: "winvm")
     monkeypatch.setattr(d, "release_heads", lambda: [])
-    monkeypatch.setattr(d, "develop_head", lambda: "abc123")
+    head = ["abc123"]
+    monkeypatch.setattr(d, "develop_head", lambda: head[0])
     monkeypatch.setattr(d, "status_of", lambda sha: "")
     monkeypatch.setattr(d, "others_waiting", lambda: False)
     posts = []
-    monkeypatch.setattr(d, "post", lambda sha, state, text: posts.append(state))
-    monkeypatch.setattr(d, "attempt", lambda *a: d.outcome_of(76, a[1], 0))
-    for _ in range(3):
+    monkeypatch.setattr(d, "post", lambda sha, state, text: posts.append((sha, state, text)))
+    rcs = []
+    monkeypatch.setattr(d, "attempt", lambda *a: d.outcome_of(rcs.pop(0), a[1], 0))
+    state = lambda: json.loads((tmp_path / "dispatch-state.json").read_text())
+
+    for rc in (77, 76, 76, 77):
+        rcs[:] = [rc]
         assert d.main() == 0
-    assert posts[-1] == "failure" and "failure" not in posts[:-1]
-    assert "host_full" not in json.loads((tmp_path / "dispatch-state.json").read_text())
+    head[0] = "def456"  # another commit in between, stopped too
+    rcs[:] = [77]
+    assert d.main() == 0
+    assert all(s != "failure" for _, s, _ in posts)
+    head[0] = "abc123"
+    rcs[:] = [77]
+    assert d.main() == 0
+    assert posts[-1][:2] == ("abc123", "failure") and "3 times on this commit" in posts[-1][2]
+    assert state()["host_stopped"] == {"def456": 1}
+
+    # A real failure, then host full on the re-run: the failure stands.
+    posts.clear()
+    head[0] = "fff000"
+    rcs[:] = [1, 76]
+    assert d.main() == 0
+    assert posts[-1][:2] == ("fff000", "failure") and "re-run found the host full" in posts[-1][2]
