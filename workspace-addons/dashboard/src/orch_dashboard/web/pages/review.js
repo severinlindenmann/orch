@@ -424,7 +424,8 @@ const RUN_CARD_LINK_ONLY = 'Run once works only in the dashboard opened with the
 const RUN_CARD_LINK_ONLY_BOTH = 'Run once and Run in terminal work only in the dashboard opened with the sign-in link. At the computer orch runs on, run orch login in your own terminal or click Open dashboard in the orch menu, then answer this card there.';
 function runCardLinkOnly(login = window.orchLogin) {
   const kind = typeof login?.kind === 'function' ? login.kind() : undefined;
-  return typeof kind === 'string' && kind !== 'link';
+  const owner = typeof login?.owner === 'function' && login.owner();  // ORCH-4350: the owner's own sign-in may
+  return typeof kind === 'string' && kind !== 'link' && !owner;
 }
 // Run in terminal types into the plain terminal: any signed-in browser may while its typing is on; only the sign-in
 // link turns it on (terminal-typing.set).

@@ -130,12 +130,12 @@ test('a card drawn again after Run in terminal starts as typed while that termin
 // ORCH-3863: Run once and the card's own terminal window run only from the sign-in link (ORCH-3279).
 // A browser signed in another way does not get those buttons; the card says how to get the sign-in link. The owner saw the server's
 // refusal after the click.
-function cardFor(kind, {typing = false} = {}) {
+function cardFor(kind, {typing = false, owner = false} = {}) {
   const c = review({typing});
   const made = [];
   c.window.UI = {runCard:(card, o) => { made.push(o); return {}; }};
   c.window.LiveTerm = {mount() { return true; }};
-  c.window.orchLogin = {kind:() => kind};
+  c.window.orchLogin = {kind:() => kind, owner:() => owner};
   c.liveTermsOpen = () => [];
   c.runCardNode('t_abc123', {id:'q1', run_terminal:true, card:{kind:'run', run:{command:'kill 8674', class:'copy'}}});
   return {o:made[0], api:c.reviewApi(), c};
@@ -164,6 +164,17 @@ test('another sign-in (password, relay, old token): no Run once, no terminal win
   const on = cardFor('password', {typing:true});
   assert.equal(typeof on.o.typeIn, 'function', 'typing already on: Run in terminal types there (ORCH-3197)');
   assert.equal(on.o.refused, vm.runInContext("RUN_CARD_LINK_ONLY", on.c));
+});
+
+test('ORCH-4350: the owner on their own password or relay sign-in gets Run once and Run in terminal', () => {
+  for (const kind of ['password', 'relay']) {
+    const {o, api} = cardFor(kind, {owner:true});
+    assert.equal(typeof o.once, 'function', kind);
+    assert.equal(typeof o.termRun, 'function', kind);
+    assert.equal(typeof o.typeIn, 'function', kind + ': the owner turns typing on with the click');
+    assert.equal(o.refused, undefined, kind);
+    assert.equal(typeof api.termRun, 'function', kind);
+  }
 });
 
 test('the Review deck asks when it draws: a sign-in answer after the mount takes the buttons away', () => {
