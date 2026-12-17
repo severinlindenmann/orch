@@ -116,3 +116,11 @@ def test_the_skills_list_tags_new_and_changed_shared_skills(ws, capsys):
     (folder / ".orch-shared").write_text("")
     items = {i["name"]: i for i in model.build(ws)["skills"] if i["where"] == "admin"}
     assert items["tagged"]["fresh"] == "new"
+
+
+def test_a_damaged_seen_copy_shows_every_shared_skill_as_new(ws, capsys):
+    _relay(ws, {"a": 1, "b": 2})
+    _needs(ws, capsys)
+    (ws / changes.SEEN).write_text("not json")
+    rows = _needs(ws, capsys)
+    assert rows and rows[0]["title"] == "Shared skills: 2 new since you last looked"

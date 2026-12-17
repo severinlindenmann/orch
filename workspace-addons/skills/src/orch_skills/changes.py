@@ -47,16 +47,24 @@ def taken(root: Path) -> dict[str, int]:
     return {n: offered[n] for n in names if isinstance(n, str) and n in offered}
 
 
+def _damaged() -> dict:
+    return {"seen": {}, "logged": {}, "since": None}
+
+
 def _read(root: Path) -> dict | None:
+    """The copy; None only when there is none yet (the quiet first look). A damaged copy counts as nothing seen,
+    so every taken skill shows as new: a broken file never hides a new skill."""
     p = Path(root) / SEEN
     try:
-        if _is_link(p) or not p.is_file() or p.stat().st_size > MAX_BYTES:
+        if not os.path.lexists(p):
             return None
+        if _is_link(p) or not p.is_file() or p.stat().st_size > MAX_BYTES:
+            return _damaged()
         doc = json.loads(p.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
-        return None
+        return _damaged()
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
-        return None
+        return _damaged()
     return {"seen": _ints(doc.get("seen")), "logged": _ints(doc.get("logged")), "since": doc.get("since")}
 
 
