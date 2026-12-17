@@ -32,12 +32,12 @@ import tempfile
 import time
 from pathlib import Path
 
-from orch import pictures, tickets
+from orch import adapters, pictures, tickets
 from orch.errors import Refused
 
 BY = "agent:evidence-challenger"
 MODES = ("off", "watch")
-SMALL, BIG = "claude-sonnet-5-5", "claude-opus-5-5"
+SMALL, BIG = adapters.EVIDENCE_MODELS
 DIFF_MAX = 120 * 1024  # all pull requests together
 FILE_MAX = 4096  # of each text file
 FILES_MAX = 5
