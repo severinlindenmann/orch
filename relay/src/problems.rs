@@ -414,7 +414,7 @@ async fn set_status(
             let n: i64 = tx.query_row("SELECT COUNT(*) FROM problem_readers", [], |r| r.get(0))?;
             if n > 1 && !mine {
                 return Err(conflict(
-                    "Several workspaces may pick problems up. Ask the relay admin to choose one under Report a problem.",
+                    "Several workspaces may pick problems up. Ask the relay admin to choose one under Problem reports.",
                 ));
             }
             if holder.is_some() && !mine {

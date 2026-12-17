@@ -862,7 +862,7 @@ async fn answer(
         // Answering needs Questions on too: a subscriber that does not see questions cannot answer them.
         if !s.can_answer || !s.kinds.questions {
             return Err(not_allowed(
-                "This subscriber may only read. In the relay admin, open Subscribers and turn on Can answer questions.",
+                "This message feed may only read. In the relay admin, open Message feeds and turn on Can answer questions.",
             ));
         }
         let v = parse_body(&body)?;
