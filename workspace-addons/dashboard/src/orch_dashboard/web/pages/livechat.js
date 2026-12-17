@@ -233,6 +233,51 @@ function liveSubagentRow(x) {
     teaser:str(x.teaser), text:str(x.text), ...(tech && Object.keys(tech).length ? {tech} : {}),
     sub:str(x.key) || str(x.tech?.tool) || str(x.tech?.task) || str(x.at)};
 }
+// ---- Run here (ORCH-4307, owner picked draft A on ORCH-4303): a command in a helper's message runs in a small
+// terminal right under it. These are the plain parts the page draws from (tested in tests/live_chat.test.js).
+// The parts of a helper's words with each command marked when the helper offers it only as a fallback: the words
+// right before it start with "If ..." or say "only if" (it gets a quiet label and an outlined button, never the
+// look of the next step).
+function liveCmdParts(text) {
+  const parts = liveChatParts(text);
+  return parts.map((p, i) => {
+    if (p.t !== 'cmd') return p;
+    const before = i > 0 && parts[i - 1].t === 'text' ? parts[i - 1].text.trim().split('\n').filter(x => x.trim()).pop() || '' : '';
+    const last = before.split(/(?<=[.!?])\s+/).pop() || '';
+    return /\bonly if\b/i.test(before) || /^\W*if\b/i.test(last) ? {...p, fallback:true} : p;
+  });
+}
+// The one plain line above the terminal: what the command changes, read before Enter (orch did not check it).
+const LIVE_HERE_PASSWORD = /(^|[\s;&|(])(sudo|doas|su|ssh|passwd)(\s|$)/;
+function liveHereSay(cmd, running = false) {
+  return LIVE_HERE_PASSWORD.test(String(cmd)) ? 'It may change this computer and ask for your password. Type it only in the terminal line below: orch does not keep it and the helper does not see it.'
+    : running ? 'orch did not check this command. It runs in the terminal below: Stop ends it.'
+    : 'orch did not check this command: read it, then press Enter in the terminal below.';
+}
+// Which Run here job shows under which command: each job under the newest message with the same command that came
+// before the click, so the same command in two messages keeps its own runs. blocks [{key, cmd, at}], jobs as
+// liveJobRows gives them ({at, text, job}); returns Map key -> the newest job row.
+function liveHereMatch(blocks, jobs) {
+  const out = new Map(), t = x => { const n = Date.parse(x || ''); return Number.isFinite(n) ? n : 0; };
+  for (const j of (Array.isArray(jobs) ? jobs : []).filter(j => j?.job?.kind === 'here')) {
+    let best = null;
+    for (const b of blocks) if (b.cmd === j.text && t(b.at) <= t(j.at) + 1000 && (!best || t(b.at) >= t(best.at))) best = b;
+    if (!best) continue;
+    const had = out.get(best.key);
+    if (!had || t(j.at) >= t(had.at)) out.set(best.key, j);
+  }
+  return out;
+}
+// How a Run here ended, in plain words: {st: done|failed|stopped, line, why?}. hm(iso) gives the time of day.
+function liveHereEnd(job, hm) {
+  const at = hm(job.ended || job.at), lines = (Array.isArray(job.lines) ? job.lines : []).map(String).filter(x => x.trim());
+  if (job.state === 'done') return {st:'done', line:'Ran at ' + at + ' \u00b7 exit 0'};
+  if (job.state === 'stopped') return /^Not run/.test(job.why || '') ? {st:'stopped', line:'Not run: the terminal closed before Enter'}
+    : {st:'stopped', line:'Stopped at ' + at, note:'Stopped before it finished. The helper is told how it ended.'};
+  const last = lines.length ? lines[lines.length - 1].slice(0, 160) : '';
+  return {st:'failed', line:'Ran at ' + at + (job.exit != null ? ' \u00b7 exit ' + job.exit : ''),
+    why:'It did not work' + (last ? ': ' + last : '.') + (last && !/[.!?]$/.test(last) ? '.' : '') + ' The helper is told how it ended and answers here.'};
+}
 // --- the page ---
 let liveViews = null;
 const liveChatSent = new Map();  // messages sent from this page, per session, until the page reloads
@@ -364,14 +409,149 @@ function liveChatFiles(tid, names) {
       h('span', {className:'live-chat-fname'}, n));
   }));
 }
-// A suggested command with its "Run in terminal" menu: it types the command, the person presses Enter.
-function liveCmdBlock(cmd, tid, old = false) {
-  // ORCH-3272: from before the stop: greyed, no Run in terminal (the helper it would type into is gone)
-  if (old) return h('div', {className:'live-cmd is-old', 'data-key':'live-cmd-old'}, h('code', {}, cmd), h('span', {className:'meta'}, 'From before the stop'));
-  const item = (to, word) => h('button', {type:'button', className:'btn ghost sm', role:'menuitem', 'data-live-run':to, 'data-ticket':tid, 'data-cmd':cmd, 'data-key':'live-run-' + to}, word);
-  return h('div', {className:'live-cmd'}, h('code', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(cmd) : cmd),
-    h('details', {className:'menu live-run'}, h('summary', {className:'btn primary sm', 'data-key':'live-run'}, 'Run in terminal ▾'),
-      h('div', {className:'menu-pop', role:'menu', 'aria-label':'Where to type it'}, item('helper', 'This helper'), item('plain', 'Plain terminal'))));
+// A suggested command (ORCH-4307, draft A): Run here opens a small terminal right under it with the command typed,
+// the person presses Enter there; the menu keeps Type into the side terminal. What it shows is exactly what runs (a
+// helper's "!" is its own shell mark: never shown, never run). at: when the message came (which runs are its own);
+// fallback: the helper offers it only if the one before did not work.
+function liveCmdBlock(cmd, tid, old = false, at = '', fallback = false) {
+  const shown = liveCmdTyped(cmd, true);
+  // ORCH-3272: from before the stop: greyed, nothing to run it with (the helper it belonged to is gone)
+  if (old) return h('div', {className:'live-cmd is-old', 'data-key':'live-cmd-old'}, h('code', {}, shown), h('span', {className:'meta'}, 'From before the stop'));
+  const wrap = h('div', {className:'live-here', 'data-live-here':tid + '\u0001' + (at || '') + '\u0001' + shown, 'data-ticket':tid, 'data-cmd':shown, 'data-at':at || '',
+    ...(fallback ? {'data-fallback':'1'} : {})});
+  liveHereDraw(wrap);
+  return wrap;
+}
+const liveHereClicked = new Map();   // block key -> {state: opening|opened|error, job, terminal, error, seen}
+const liveHereOut = new Set();       // block keys whose output the person opened
+const liveHereHosts = new Map();     // job id -> the host its window's live screen is mounted in (kept across redraws)
+// Run here needs the live terminal and the owner's own sign-in (the same rule as a card's Run in terminal, ORCH-3863)
+const liveHereCan = () => !(typeof snapshot !== 'undefined' && snapshot) && !!window.LiveTerm?.mount
+  && !(typeof runCardLinkOnly === 'function' && runCardLinkOnly());
+const liveHereHm = iso => { const d = new Date(iso || Date.now()); return isNaN(d) ? '' : String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+const liveHereIcon = (name, cls) => { const k = h('span', {className:'live-here-mark' + (cls ? ' ' + cls : ''), 'aria-hidden':'true'}); if (typeof window === 'object' && window.icon) k.innerHTML = window.icon(name, 16); return k; };
+// The job shown under this block: what the jobs list says, or the window this page just opened (until the list has it)
+function liveHereJob(wrap) {
+  const key = wrap.dataset.liveHere, c = liveHereClicked.get(key), j = wrap.liveJob || null;
+  if (c?.state === 'opened') {
+    if (j && j.job.id === c.job) { c.seen = true; return j; }
+    if (!c.seen && Date.now() - c.at < 20000) return {at:new Date(c.at).toISOString(), text:wrap.dataset.cmd, job:{id:c.job, kind:'here', state:'waiting', terminal:c.terminal, folder:'', lines:[]}};
+    liveHereClicked.delete(key);  // the window closed before Enter (nothing ran): Run here again
+  }
+  return j;
+}
+// The live screen is mounted only for the workspace's open plain terminal (never a helper's or another session a job
+// record names: the record lives in the workspace), and typing in it starts at once only for the window this page
+// opened with the person's own click; any other is shown to watch, typing needs a click into it.
+function liveHereHost(job, id, mine) {
+  let host = liveHereHosts.get(job);
+  if (host) return host;
+  const wait = h('div', {className:'term-b'}, h('div', {}, 'Opening the terminal\u2026'));
+  host = h('div', {className:'run-term-live'}, wait);
+  for (const [k, x] of liveHereHosts) if (!x.isConnected) liveHereHosts.delete(k);
+  liveHereHosts.set(job, host);
+  const tryMount = n => {
+    if (liveHereHosts.get(job) !== host) return;
+    if (!host.isConnected) { if (n < 100) setTimeout(() => tryMount(n + 1), 100); return; }
+    let ok = false;
+    try { ok = !!window.LiveTerm.mount(host, id, 'the terminal', true); } catch (e) { ok = false; }
+    if (ok) {
+      if (wait.parentNode === host) wait.remove();
+      if (typeof mounts === 'object' && mounts) mounts.set(host, {runTerm:true, update() {}, destroy() {}});  // a page redraw leaves it alone
+      if (mine) window.LiveTerm.want(id);  // typing in it at once: the person's own click here opened it
+    } else if (n < 20) setTimeout(() => tryMount(n + 1), 250);
+    else host.replaceChildren(h('div', {className:'term-b'}, h('div', {}, 'This terminal shows in another pane. Close it there to see it here.')));
+  };
+  setTimeout(() => tryMount(0), 0);
+  return host;
+}
+// Draws one block: the command with Run here, then (opened) the plain line, the terminal with Stop in its header,
+// then (ended) one line with Show output. Drawn again only when what it shows changed (the terminal host is kept).
+function liveHereDraw(wrap) {
+  const key = wrap.dataset.liveHere, tid = wrap.dataset.ticket, cmd = wrap.dataset.cmd, c = liveHereClicked.get(key);
+  const row = liveHereJob(wrap), job = row?.job || null, open = liveHereOut.has(key), can = liveHereCan();
+  const live = !!job && (job.state === 'waiting' || job.state === 'running'), opening = c?.state === 'opening';
+  const shows = !!job?.terminal && liveTermsOpen().some(x => x.id === job.terminal);  // the plain terminal is open
+  const sig = [can, opening, c?.state === 'error' ? c.error : '', job ? [job.id, job.state, job.exit, (job.lines || []).length, job.terminal, shows].join('/') : '', open].join('\u0001');
+  if (wrap.liveHereSig === sig) return;
+  wrap.liveHereSig = sig;
+  const fallback = wrap.dataset.fallback === '1', ended = !!job && !live;
+  wrap.dataset.state = opening ? 'opening' : live ? job.state : ended ? job.state : 'idle';
+  const kids = [];
+  if (fallback) kids.push(h('span', {className:'meta live-here-if'}, 'Only if needed: read the line above first'));
+  const side = h('button', {type:'button', className:'btn ghost sm', role:'menuitem', 'data-live-run':'plain', 'data-ticket':tid, 'data-cmd':cmd, 'data-key':'live-run-plain'}, 'Type into the side terminal');
+  let acts = null;
+  if (!live && !opening) {
+    const kind = ended || fallback ? 'outline' : 'primary';
+    const menu = h('details', {className:'menu live-run'}, h('summary', {className:'btn ' + kind + ' sm icon', 'aria-label':'More ways to run it', 'data-key':'live-run'}, '\u25be'),
+      h('div', {className:'menu-pop', role:'menu', 'aria-label':'Where to run it'},
+        can ? h('button', {type:'button', className:'btn ghost sm', role:'menuitem', 'data-live-here-run':'1', 'data-key':'live-here-menu'}, 'Run here') : null, side));
+    acts = can ? h('span', {className:'live-split'}, h('button', {type:'button', className:'btn ' + kind + ' sm', 'data-live-here-run':'1', 'data-key':'live-here-run'}, ended ? 'Run again' : 'Run here'), menu)
+      : h('details', {className:'menu live-run'}, h('summary', {className:'btn primary sm', 'data-key':'live-run'}, 'Run in terminal \u25be'),
+        h('div', {className:'menu-pop', role:'menu', 'aria-label':'Where to type it'}, side));
+  }
+  kids.push(h('div', {className:'live-cmd'}, h('code', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(cmd) : cmd), acts));
+  if (live || opening) {
+    kids.push(h('p', {className:'live-here-say'}, liveHereIcon(LIVE_HERE_PASSWORD.test(cmd) ? 'lock' : 'shield'), h('span', {}, liveHereSay(cmd, job?.state === 'running'))));
+    const running = job?.state === 'running', right = h('span', {className:'run-right', role:'status'});
+    if (opening) right.append(h('span', {className:'spinner'}), h('span', {}, 'Opening\u2026'));
+    else right.append(h('span', {}, running ? 'Running' : 'Waiting for your Enter'),
+      h('button', {type:'button', className:'btn ghost xs', 'data-live-here-stop':job.id, 'data-key':'live-here-stop', 'aria-label':'Stop this command'}, 'Stop'));
+    const folder = job?.folder || '';
+    kids.push(h('div', {className:'term run-out run-term' + (running ? '' : ' is-waiting'), role:'group', 'aria-label':'Terminal in this chat'},
+      h('div', {className:'term-h'}, h('span', {className:'live-here-where'}, 'Terminal in this chat' + (folder ? ' \u00b7 ' + folder : '')), right),
+      shows ? liveHereHost(job.id, job.terminal, c?.state === 'opened' && c.job === job.id) : h('div', {className:'term-b'}, h('div', {className:'c'}, '$ ' + cmd + ' \u258d'))));
+    if (!running && !opening) kids.push(h('p', {className:'meta live-here-help'}, 'Typed, not run yet. Click into the terminal and press Enter to run it.'));
+  }
+  if (ended) {
+    const end = liveHereEnd(job, liveHereHm), line = h('p', {className:'live-here-ran', 'data-st':end.st, role:'status'},
+      liveHereIcon(end.st === 'done' ? 'check' : end.st === 'failed' ? 'x' : 'minus'), h('span', {}, end.line));
+    if ((job.lines || []).length) line.append(h('button', {type:'button', className:'btn ghost sm', 'data-live-here-out':'1', 'aria-expanded':String(open), 'data-key':'live-here-out'}, open ? 'Hide output' : 'Show output'));
+    kids.push(line);
+    if (end.why) kids.push(h('p', {className:'run-help run-error', role:'alert'}, end.why));
+    if (end.note) kids.push(h('p', {className:'meta live-here-help'}, end.note));
+    if (open && (job.lines || []).length) kids.push(h('pre', {className:'live-job-out', tabindex:'0', 'aria-label':'What it printed'}, typeof liveJobText === 'function' ? liveJobText(job.lines) : job.lines.join('\n')));
+  }
+  if (c?.state === 'error') kids.push(h('p', {className:'run-help run-error', role:'alert'}, c.error));
+  wrap.replaceChildren(...kids);
+}
+// After the chat is drawn and on every read of the jobs: each Run here job goes under its own command.
+function liveHereSync(box, tid) {
+  const blocks = [...box.querySelectorAll('[data-live-here]')];
+  if (!blocks.length) return;
+  const all = typeof window === 'object' && typeof window.liveJobsFor === 'function' ? window.liveJobsFor(tid) : [];
+  const got = liveHereMatch(blocks.map(b => ({key:b.dataset.liveHere, cmd:b.dataset.cmd, at:b.dataset.at})), all);
+  for (const b of blocks) { b.liveJob = got.get(b.dataset.liveHere) || null; liveHereDraw(b); }
+}
+// Stop in the terminal's header: Ctrl+C into this command's own window (op chat.term.stop), never another window
+async function liveHereStop(wrap, b) {
+  b.disabled = true;
+  const r = await act('chat.term.stop', {ticket:wrap.dataset.ticket, job:b.dataset.liveHereStop}, {quiet:true});
+  if (!r.ok) { b.disabled = false; window.orch?.toast?.(String(r.text || 'It did not stop. Press Ctrl+C in the terminal.').slice(0, 300), 'error'); }
+  window.liveJobsLoad?.(wrap.dataset.ticket, true);
+}
+// The person's click: typing into the plain terminal is the owner's setting, turned on by this click (as a card's
+// Run in terminal); then the core opens the window with the command waiting for Enter (op chat.term).
+async function liveHereRun(wrap) {
+  const key = wrap.dataset.liveHere, tid = wrap.dataset.ticket, cmd = wrap.dataset.cmd;
+  if (liveHereClicked.get(key)?.state === 'opening') return;
+  liveHereClicked.set(key, {state:'opening', at:Date.now()});
+  liveHereDraw(wrap);
+  const fail = text => { liveHereClicked.set(key, {state:'error', error:String(text || 'The terminal did not open. Try again.').slice(0, 300), at:Date.now()}); liveHereDraw(wrap); };
+  if (state?.settings?.terminal_typing_on !== true) {
+    const t = await act('terminal-typing.set', {on:true}, {quiet:true});
+    if (!t.ok) return fail(t.text || 'Typing did not turn on.');
+    if (state?.settings) state.settings.terminal_typing_on = true;
+  }
+  const r = await act('chat.term', {ticket:tid, text:cmd}, {quiet:true});
+  const res = r.ok ? r.state?.term_result : null;
+  if (!res?.terminal) return fail(r.text || 'The terminal did not open. Use Type into the side terminal instead.');
+  liveHereClicked.set(key, {state:'opened', job:res.job, terminal:res.terminal, at:Date.now()});
+  try { await window.LiveSessions?.refresh?.(); } catch (e) { /* it mounts anyway */ }
+  liveHereDraw(wrap);
+  // the line about what it changes stays in view over the terminal (read before Enter)
+  wrap.querySelector('.live-here-say')?.scrollIntoView?.({block:'start', behavior:'smooth'});
+  window.liveJobsLoad?.(tid, true);
 }
 // ---- an answer of the real conversation with what the helper did and what came out (ORCH-3273, look "cards") ----
 // Over the words: ONE line that names the outcome (UI.activity), opened the steps as a timeline. Under them: pictures as a
@@ -381,14 +561,14 @@ const LIVE_FOLD = 25;              // lines of an answer shown before Show all
 const liveShown = new Map();       // '<ticket> <turn or time>' -> the whole text once Show all was pressed
 const liveChatOpen = new Map();    // session id -> keys of the details the person opened in its chat
 const liveTalkKey = (tid, r) => tid + ' ' + (r.turn || r.at);
-function liveTalkMd(text, tid, old = false) {
-  return liveChatParts(text).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, old)
+function liveTalkMd(text, tid, old = false, at = '') {
+  return liveCmdParts(text).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, old, at, p.fallback)
     : window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text));
 }
 function liveTalkWords(r, tid) {
   const all = liveShown.get(liveTalkKey(tid, r));
   const lines = String(r.text).split('\n'), fold = !all && (r.long || lines.length > LIVE_FOLD + 5);
-  const box = h('div', {className:'live-talk-words'}, ...liveTalkMd(all || (fold ? lines.slice(0, LIVE_FOLD).join('\n').trimEnd() + ' …' : r.text), tid, r.old));
+  const box = h('div', {className:'live-talk-words'}, ...liveTalkMd(all || (fold ? lines.slice(0, LIVE_FOLD).join('\n').trimEnd() + ' …' : r.text), tid, r.old, r.at));
   if (!fold) return box;
   const more = h('button', {type:'button', className:'btn ghost xs', 'data-key':'live-show-all-' + liveTalkKey(tid, r)}, 'Show all');
   more.addEventListener('click', async () => {
@@ -667,7 +847,7 @@ function liveChatRow(r, tid = '') {
       : r.done ? h('span', {className:'meta msg-state sent', role:'status'}, 'You · Sent' + (stamp ? ' · ' + stamp : ''))
       : h('span', {className:'meta'}, (r.w === 'y' ? r.who || 'You' : 'Helper') + (stamp ? ' · ' + stamp : '')),
     ...(r.w === 'h' && r.full && typeof chatBody === 'function' ? [chatBody(r.full, {helper:true, summary:r.summary, who:'Your helper', when:stamp, key:'live-' + tid + '-' + r.at})]
-      : (r.w === 'h' && r.text ? liveChatParts(r.text) : r.text ? [{t:'text', text:r.text}] : []).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old) : r.w === 'h' && window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text))),
+      : (r.w === 'h' && r.text ? liveCmdParts(r.text) : r.text ? [{t:'text', text:r.text}] : []).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old, r.at, p.fallback) : r.w === 'h' && window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text))),
     liveChatFiles(tid, r.files),
     links.length ? h('div', {className:'live-links'}, links) : null,
     widgets ? resultsHost(tid, {key:'chat-results-' + tid + '-' + r.step, step:r.step, cls:'live-results', label:'Results of this step'}) : null);
@@ -697,7 +877,8 @@ function liveChatFill(box) {
   // (the commands stay in the chat after the helper goes on again)
   const stopped = !!box.closest?.('[data-stopped-chat]'), page = typeof window === 'object';
   if (page && typeof window.liveJobsLoad === 'function') window.liveJobsLoad(id);
-  const jobs = page && typeof window.liveJobsFor === 'function' ? window.liveJobsFor(id) : [];
+  // ORCH-4307: a chat Run here shows under its own command (liveHereSync), never as a row of its own
+  const jobs = (page && typeof window.liveJobsFor === 'function' ? window.liveJobsFor(id) : []).filter(j => j?.job?.kind !== 'here');
   const rows = stopped ? liveChatStopped(base, jobs, window.liveStoppedAt?.(id) || '') : liveChatWith(base, jobs);
   // the label says the chat is a summary once orch knows it cannot read the real conversation (not while it asks)
   const src = talk && !liveTalkReal(talk) ? 'summary' : '';
@@ -708,7 +889,7 @@ function liveChatFill(box) {
     (r.did || []).map(s => (s.id || '') + ':' + s.state + (s.note ? ':' + JSON.stringify(s.note) : '')).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : '',
     r.old ? 'old' : '', r.pending ? 'p' + (r.slow ? 's' : '') : r.done ? 'd' : '', r.w === 'n' ? [r.state, r.end, r.name, r.teaser, r.since, r.text, JSON.stringify(r.tech || null)].join('\u0003') : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : ''].join('\u0001'))];
   const was = box.liveChatSigs, sig = sigs.join('\u0002');
-  if (was && was.join('\u0002') === sig && box.dataset.sig) return;
+  if (was && was.join('\u0002') === sig && box.dataset.sig) { liveHereSync(box, id); return; }
   // new rows at the end only: they are added, so a focused link or a selection in the older rows stays
   const added = !!was && was.length > 1 && sigs.length > was.length && was.every((x, i) => x === sigs[i]);
   // ORCH-3977: copy always works: while the person selects text in the chat, a redraw that would write rows again
@@ -751,6 +932,7 @@ function liveChatFill(box) {
   // a step inside an answer opened again: its timeline is built on the toggle, so its own steps open after it
   if (opened.size) setTimeout(() => { for (const d of box.querySelectorAll('details[data-key]')) if (opened.has(d.dataset.key) && !d.open) d.open = true; }, 0);
   if (typeof resultsFillAll === 'function') resultsFillAll(box);
+  liveHereSync(box, id);
   if (end) box.scrollTop = box.scrollHeight;
   liveChatFollow(box);
 }
@@ -827,6 +1009,17 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
   document.addEventListener('click', e => {
     const f = e.target.closest?.('#live-dock [data-live-file]');
     if (f && typeof previewFile === 'function') { previewFile(f.dataset.ticket, 'artifacts', f.dataset.liveFile); return; }
+    const here = e.target.closest?.('#live-dock [data-live-here]');
+    if (here && e.target.closest('[data-live-here-run]')) { e.target.closest('details')?.removeAttribute('open'); liveHereRun(here); return; }
+    if (here && e.target.closest('[data-live-here-out]')) {
+      const k = here.dataset.liveHere;
+      if (liveHereOut.has(k)) liveHereOut.delete(k); else liveHereOut.add(k);
+      liveHereDraw(here);
+      here.querySelector('[data-live-here-out]')?.focus();
+      return;
+    }
+    const stop = e.target.closest?.('#live-dock [data-live-here-stop]');
+    if (stop && here) { liveHereStop(here, stop); return; }
     const run = e.target.closest?.('#live-dock [data-live-run]');
     if (run) { run.closest('details')?.removeAttribute('open'); if (typeof liveRunIn === 'function') liveRunIn(run.dataset.liveRun, run.dataset.ticket, run.dataset.cmd); return; }
     const b = e.target.closest?.('#live-dock button[data-live-view]');  // the pane body carries data-live-view too

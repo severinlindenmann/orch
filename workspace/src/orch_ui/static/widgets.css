@@ -1329,7 +1329,7 @@ button.live-pt:hover{color:var(--brand)}
 .live-chat-msg{display:grid;gap:var(--s1);max-width:min(100%,var(--reading-width))}
 .live-chat-msg p{margin:0;padding:var(--s2) var(--s3);border-radius:var(--radius);background:var(--surface-2);overflow-wrap:anywhere;white-space:pre-line}
 .live-cmd{display:flex;gap:var(--s2);align-items:center;justify-content:space-between;padding:var(--s2) var(--s3);border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
-.live-cmd code{font-family:var(--font-mono);overflow-wrap:anywhere;min-width:0}
+.live-cmd code{font-family:var(--font-mono);min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:normal;word-break:normal;overflow-x:auto}
 .live-cmd .live-run{flex:none}
 .live-cmd .live-run .menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:60;min-width:176px}
 .live-cmd .live-run .menu-pop .btn{width:100%;justify-content:flex-start}
@@ -1344,6 +1344,33 @@ button.live-pt:hover{color:var(--brand)}
 .live-job-out{margin:0;max-height:16em;overflow:auto;padding:var(--s2) var(--s3);border:1px solid var(--border);border-radius:var(--r1);background:var(--surface-2);color:var(--text);font-family:var(--font-mono);font-size:var(--fs-meta);white-space:pre-wrap;overflow-wrap:anywhere}
 .live-job-end{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
 .live-cmd.is-old{opacity:.6}
+/* ORCH-4307 (draft A of ORCH-4303): Run here. A command in a helper's message with its split button; opened, the plain
+   line, then the small terminal of the card (run-term) right under it; ended, one line with Show output. Commands wrap
+   at spaces only (a long path scrolls); on the phone the command stands over its button. */
+.live-here{display:grid;gap:var(--s2);min-width:0}
+.live-here>*{min-width:0}
+.live-here .term{min-width:0}
+.live-here-if{padding-left:var(--s3)}
+.live-split{display:inline-flex;flex:none;gap:1px}
+.live-split>.btn{border-top-right-radius:0;border-bottom-right-radius:0}
+.live-split .live-run{position:relative}
+.live-split .live-run>summary{border-top-left-radius:0;border-bottom-left-radius:0;padding-inline:var(--s1);list-style:none}
+.live-split .live-run>summary::-webkit-details-marker{display:none}
+.live-here-mark{display:inline-flex;flex:none}
+.live-chat-msg .live-here p{background:none;white-space:normal;padding:0 0 0 var(--s3);border-radius:0}
+.live-here-say{display:flex;align-items:flex-start;gap:var(--s2);margin:0;padding:0 0 0 var(--s3);scroll-margin-top:var(--s9)}
+.live-here-say .live-here-mark{color:var(--warning);margin-top:2px}
+.live-here-ran{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;margin:0;padding:0 0 0 var(--s3);color:var(--text-muted);font-size:var(--fs-meta)}
+.live-here-ran[data-st=done] .live-here-mark{color:var(--success)}
+.live-here-ran[data-st=failed]{color:var(--danger)}
+.live-here-help{margin:0;padding:0 0 0 var(--s3)}
+.live-here .run-out .term-h{gap:var(--s2)}
+.live-here-where{min-width:0;overflow-wrap:anywhere}
+@media(max-width:720px){
+ .live-here .live-cmd{flex-wrap:wrap;justify-content:flex-end}
+ .live-here .live-cmd code{flex:1 1 100%}
+ .live-here .btn,.live-here .live-run>summary{min-height:var(--touch);min-width:var(--touch)}
+}
 /* ORCH-3274: what waits for you, pinned above the message box: one card per ask, newest on top, at most three ("and 2 more");
    an answered one leaves one quiet line in the chat. A tall stack scrolls inside itself so the message box stays. */
 .live-pb>.live-ask{flex:none;margin:var(--s2) 0 0}
