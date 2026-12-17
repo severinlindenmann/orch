@@ -190,7 +190,19 @@
         "live_session": { "type": "boolean", "description": "true: this page shows one ticket's live session. The dashboard's Watch live opens the page of the add-on that says so, never just the first add-on with a page." }
       },
       "description": "The add-on serves its own local page (needs background = true). The dashboard shows a button that opens it in a new tab."
-    }
+    },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "network": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "description": "Internet addresses it talks to." },
+        "reads": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "description": "Folders or files outside its own folder it reads." },
+        "programs": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "description": "Programs on the computer it runs." },
+        "secrets": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "description": "Keys or logins it uses." }
+      },
+      "description": "What the add-on says it may touch (ORCH-4320): shown on the card of an add-on from a link; a new entry is marked on its update card. Its author's words: orch cannot fence an add-on in."
+    },
+    "min_orch": { "type": "string", "pattern": "^[0-9]{1,3}\\.[0-9]{1,3}(\\.[0-9]{1,4})?$", "description": "The oldest orch it works with; an older orch refuses to add it (ORCH-4320)." }
   },
   "$defs": {
     "text": { "type": "string", "minLength": 1, "pattern": "^[^<>]*$", "description": "Plain text, no HTML." },
