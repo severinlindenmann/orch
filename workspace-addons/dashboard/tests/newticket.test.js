@@ -319,7 +319,7 @@ test('several helpers: a short list, each once, no "good at" line; a non-default
 test('due date uses the shared date picker; the chosen day is sent with the ticket', async () => {
   const seen = [], s = setupWith(ONE_HELPER, {UI:{date:(value, toggle) => seen.push([value, toggle])}});
   const toggle = walk(s.d).find(n => n.className.includes('new-ticket-date-toggle'));
-  assert.equal(toggle.textContent, '▦ No date');
+  assert.equal(toggle.textContent, 'No date');
   assert.deepEqual(seen.map(([value, t]) => [value.type, value.name, t === toggle]), [['hidden', 'due', true]]);
   seen[0][0].value = '2026-11-20';
   s.input.value = 'Work'; await s.input.fire('input'); await s.form.fire('submit');
