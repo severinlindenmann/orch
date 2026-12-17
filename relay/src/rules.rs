@@ -46,6 +46,18 @@ pub fn space_name(body: &Value) -> Option<&str> {
     ((1..=MAX_SPACE_NAME).contains(&n) && !name.chars().any(bad_reason_char)).then_some(name)
 }
 
+/// Longest Space name at the start of a push (characters), so the question keeps most of the 120 the push shows.
+pub const PUSH_SPACE_NAME: usize = 40;
+
+/// The Space name as a push starts with it: a longer one is cut to 39 characters and "…".
+pub fn push_space_name(name: &str) -> String {
+    if name.chars().count() <= PUSH_SPACE_NAME {
+        return name.to_string();
+    }
+    let cut: String = name.chars().take(PUSH_SPACE_NAME - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
 /// A `key` that is not a valid display key is dropped (never stored, listed or pushed); the message itself is kept.
 pub fn clean_ticket_key(msg: &mut Value) {
     if msg["body"].get("proposal_result").is_some() {

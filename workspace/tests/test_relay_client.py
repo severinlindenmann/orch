@@ -3524,7 +3524,7 @@ def test_a_question_of_a_space_ticket_names_its_space_for_the_phone(proj, monkey
     """ORCH-4413: body.space {id, name} so the phone shows a Space's questions as one row and the push starts
     with the Space's name; the name is cleaned like the title. A ticket in no Space sends nothing new
     (RULE A), and so does one whose Space file cannot be read."""
-    from conftest import ensure_keys
+    from conftest import CONTRACTS, ensure_keys
 
     from orch import addons, relay, spaces, tickets
 
@@ -3549,6 +3549,9 @@ def test_a_question_of_a_space_ticket_names_its_space_for_the_phone(proj, monkey
     t = tickets.load(proj, inside)
     relay.send_question(proj, t, t["questions"][0])
     assert "space" not in sent[2]  # a damaged Space file: the question still goes, without its Space
+    schema = json.loads((CONTRACTS / "message.schema.json").read_text(encoding="utf-8"))
+    name = schema["$defs"]["question"]["properties"]["space"]["properties"]["name"]
+    assert relay.SPACE_NAME_MAX == name["maxLength"] >= spaces.MAX_NAME  # never a 422 for a long name
 
 
 def test_a_question_tells_the_phone_the_decision_first_lines_only_with_the_switch_on(proj, monkeypatch):

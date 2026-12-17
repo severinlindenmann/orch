@@ -1945,6 +1945,9 @@ def _question_task(root: Path, ticket: dict, q: dict) -> dict:
     return {"task": cid, "about": about} if about else {}
 
 
+SPACE_NAME_MAX = 80  # message.schema.json question.space.name maxLength: a longer name would be refused (422)
+
+
 def _question_space(root: Path, ticket: dict) -> dict:
     """body.space (relay-api.md 'Questions', ORCH-4413): the Space the question's ticket is in, so the phone
     shows the questions of one Space as one row and the push starts with the Space's name. The name is hidden
@@ -1958,7 +1961,7 @@ def _question_space(root: Path, ticket: dict) -> dict:
         name = spaces.load(root, sid).get("name")
     except (Refused, OSError, ValueError):
         return {}
-    line = _phone_line(root, name, spaces.MAX_NAME) if isinstance(name, str) else None
+    line = _phone_line(root, name, SPACE_NAME_MAX) if isinstance(name, str) else None
     return {"space": {"id": sid, "name": line}} if line else {}
 
 

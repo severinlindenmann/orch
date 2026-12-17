@@ -52,6 +52,23 @@ async fn a_space_question_push_starts_with_the_space_name() {
 }
 
 #[tokio::test]
+async fn a_long_space_name_is_cut_so_the_question_still_shows() {
+    let name = format!("{} end", "Long name ".repeat(7)); // 74 characters, fit for the contract
+    let p = pushes_of(
+        "question",
+        question(json!({"id": "s_trip27", "name": name})),
+    )
+    .await;
+    let body = p[0]["aps"]["alert"]["body"].as_str().unwrap().to_string();
+    assert!(body.ends_with("… · ORCH-1 · Which day?"), "{body}");
+    assert_eq!(
+        body.split(" · ").next().unwrap().chars().count(),
+        39,
+        "{body}"
+    );
+}
+
+#[tokio::test]
 async fn a_question_in_no_space_is_pushed_as_before() {
     let mut b = question(json!(null));
     b.as_object_mut().unwrap().remove("space");
