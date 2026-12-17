@@ -831,9 +831,45 @@ def _first_sentence(text) -> str:
 
 
 def _back_or_leave(why: str, sent_back: int) -> dict:
-    if sent_back:
-        return {"verdict": "leave", "why": f"sent back once already and still: {why}."}
+    if out_of_rounds(sent_back):
+        return {"verdict": "leave", "why": f"{sent_back_text(sent_back)} and still: {why}."}
     return {"verdict": "back", "why": why}
+
+
+# ORCH-4329: ONE send-back counter for the proof check at the move to Review, this Reviewer, its second look
+# and the Auto Reviewer: at most proofcheck.MAX_ROUNDS rounds in all, then the ticket is the person's.
+
+
+def out_of_rounds(sent_back: int) -> bool:
+    from orch import proofcheck
+
+    return int(sent_back or 0) >= proofcheck.MAX_ROUNDS
+
+
+def sent_back_text(sent_back: int) -> str:
+    n = int(sent_back or 0)
+    return (
+        "sent back once already"
+        if n == 1
+        else "sent back twice already"
+        if n == 2
+        else f"sent back {n} times already"
+    )
+
+
+def rounds(root: Path, tid: str) -> int:
+    """How often the ticket was sent back so far (every reviewer and the proof check together)."""
+    return int(_read_state(root).get(tid, {}).get("back") or 0)
+
+
+def add_round(root: Path, tid: str) -> int:
+    """One more send-back on the shared counter; returns the new count."""
+    st = _read_state(root)
+    mine = st.get(tid, {})
+    mine["back"] = int(mine.get("back") or 0) + 1
+    st[tid] = mine
+    _write_state(root, st)
+    return mine["back"]
 
 
 # ------------------------------------------------------------------ the pass
@@ -879,6 +915,11 @@ def _read_state(root: Path) -> dict:
 
 
 def _write_state(root: Path, state: dict) -> None:
+    disk = _read_state(root)  # ORCH-4329: a send-back counted meanwhile (the proof check) is never lost
+    for tid, mine in state.items():
+        was = int((disk.get(tid) or {}).get("back") or 0)
+        if was > int(mine.get("back") or 0):
+            mine["back"] = was
     with contextlib.suppress(OSError):
         runs.run_dir(root).mkdir(parents=True, exist_ok=True)
         runs._atomic(_state_path(root), json.dumps(state, indent=1) + "\n")
