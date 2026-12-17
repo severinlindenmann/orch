@@ -142,6 +142,36 @@ Labelled "From <host/path>, not checked by orch" everywhere (CLI, Settings › A
   owner's own sign-in at this computer may use it (never another person's sign-in, never a framed page). Its page, if
   any, runs sandboxed like every add-on orch does not ship.
 
+### Add-ons made in a workspace: the light kind (ORCH-4321)
+
+Labelled "Made here, not checked by orch" (CLI `orch addon list`, Settings › Add-ons "Made here").
+
+- **Where:** `.orch/own-addons/<name>/` inside the workspace (in its git, so the team has it): `orch-addon.toml`,
+  `main.py` (ONE file, standard library only), `skill/SKILL.md` and `skill/AGENTS-block.md`. No `pyproject.toml`, no
+  packages, nothing is installed. The folder name is the `name`; `run = "main"`.
+- **What it may have:** every key above except `event_formats`, `before_start`, `merge_queue`, `[page]`, `setup`,
+  `api-credits`, and `background`, `runs_agents`, `needs`, `leave` set to true (`orch addon check` refuses them).
+- **Make and try:** `orch addon new <name> [--from-skill <skill>] [--title <words>]` writes the template;
+  `orch addon try <name> <args...>` runs the folder's `main.py` once (cleaned environment, 30 s, turns nothing on) and
+  checks what a Home card, ticket panel or page command prints against the blocks. The skill `orch-addon-maker`
+  (installed with `orch init`) says how a helper makes one.
+- **The yes:** `orch addon add <name>` (or its folder) shows the card: made in this workspace, who last changed it
+  (git: author, commit, date, subject; or "not saved in git yet"), what it adds, `[permissions]`, the helper text.
+  Only a person gives it: refused under a helper's tool, inside an orch run, and from the process of an add-on orch
+  does not ship. Off a terminal it needs `--yes --expect <hash>` (the card's content hash); the dashboard's
+  `addon.link` op does `own_read` (the card) and `own_on` (exactly that hash).
+- **What runs:** the folder is copied into the guarded home (`addonsnap`, the same snapshot rule as folder add-ons)
+  and that copy runs: `<orch's python> -I <snapshot>/main.py <args>`, with the cleaned environment of an outside
+  add-on. Installed list entry: `{"name", "source": "<snapshot>", "version", "hash", "folder":
+  ".orch/own-addons/<name>", "own": {"workspace", "by", "commit"}}`; `.orch/addons.json` lists
+  `"source": {"own": ".orch/own-addons/<name>"}`. One name per computer: the same name from another workspace, a link
+  or orch is refused.
+- **A change needs a new yes:** while the folder's content hash differs from the yes, the add-on is off on this
+  computer (`orch <name>` says so). The new card lists the changed, new and removed files, a unified diff (first
+  120 lines), new permissions marked `NEW`, whether the helper text changed, and who changed it.
+- **Off and gone:** `orch addon remove <name>` turns it off here; `orch addon uninstall <name>` drops the entry (the
+  folder stays in the workspace).
+
 `orch update` updates orch **and every installed add-on together** (one `uv tool install --reinstall` with all of them),
 then refreshes skills and AGENTS blocks of the active add-ons in this workspace. Add-ons never update on their own.
 

@@ -483,4 +483,4 @@ function settingsRulesPage(settings) {
     typeof finishingReviewCard === 'function' ? finishingReviewCard(settings) : null];
 }
 
-if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_TIERS, SH_PAGES, SH_TABS, shPageLine, shHit, shTier};
+if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_TIERS, SH_PAGES, SH_TABS, shPageLine, shHit, shTier, shAddons, ownMadeLine};
