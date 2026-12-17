@@ -28,6 +28,7 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 | text with `body.sorted` / `body.move` | as text, plus the rules in "Sorted for you on the phone" (`sorted`: a workspace tells the phone that wrote a General text where it went; the relay checks `to`, `reply_to` (a text of that phone to the sender) and the size. `move`: only a phone sends it, through `POST /v1/phone/send`, for one of its own General texts; a workspace message with it → `422 invalid`) |
 | text with `body.load` | only a phone sends it, through `POST /v1/phone/send`, with `ticket` and nothing else (rules in "Load on open"); a workspace message with it → `422 invalid` |
 | text with `body.drop` | only a phone sends it, through `POST /v1/phone/send`, with text, attachments or voice and optionally `ticket` (rules in "Share into the Inbox"); a workspace message with it → `422 invalid` |
+| text with `body.inbox` / `body.inbox_view` | rules in "The Inbox on the phone" (`inbox`: only a phone sends it, through `POST /v1/phone/send`, with general true and a client_id and nothing else; a workspace message with it → `422 invalid`. `inbox_view`: a workspace note to one phone, at most 16 KB, every thumb a blob of the sender with its size) |
 | question with `body.digest` / `card` / `card_files` | as question, plus the rules in "Review cards on the phone" (card size, file blobs uploaded by the sender, sizes and hashes, indexes) |
 | text (phone fields) | `body.client_id`, `attachments`, `voice`, `location` and `feedback` are set only by the relay on the texts it builds for `POST /v1/phone/send`; a workspace text with any of them → `422 invalid` |
 | text, question | to a workspace: pair rule `text` from → to. `to: "ph_…"`: that phone is paired (signed in) and the sender is on its list, else `403 not_allowed` naming the phone and why (`The phone "<name>" (ph_…) is not paired with <name>. In the relay admin, open Phones and tick <name> …`; signed out, removed or unknown: **Silent phones and workspaces**). A workspace unlinked for silence takes nothing: `403 not_allowed`. `to: "phones"` = every paired phone with the sender on its list (none = stored, reaches nobody). Only text and questions go to phones |
@@ -721,6 +722,21 @@ Never with general, reply_to, move, load, join, feedback, team, human_review or 
 `{drop}` into the body, signed by the phone like every send. The workspace keeps the words and files in its Inbox (a picked
 ticket gets them at once) and answers with an `ack` (`reply_to` = the share): "In the Inbox: N items" or "On KEY: N items";
 then the phone deletes its own copy.
+
+*The Inbox on the phone (ORCH-4005; message.schema.json body `inbox`, `inbox_view`; vectors/inbox-phone-v1.json).* The
+phone's Inbox tab shows the workspace's Inbox grouped by drop and acts on its items. **Workspace → phone:** one text to one
+phone (`to` = `ph_…`), general true, update kind `note` (never pushed, never unread, never a bubble), no ticket, no
+reply_to, body only `{text, general, update, inbox_view}`. `inbox_view` holds the waiting drops (newest first, at most
+20), the drops put today (at most 5), each with its items (at most 12: id, kind, name, words, thumb, time / place /
+camera, where it is) and the workspace's proposal (ticket, sureness, one reason), plus `done`: the phone's last actions by
+client_id with ok or the reason. The relay refuses (`422`) a view over 16384 bytes as compact UTF-8 JSON and a thumb whose
+size does not match its upload; a thumb that is not a blob THIS sender uploaded answers `404 not_found`. Only the phone the
+view went to may read its thumbs (`GET /v1/phone/blobs/<id>`). The phone keeps the view with the newest `at`, then `rev`.
+**Phone → workspace:** `POST /v1/phone/send` with `{to, client_id, general: true, inbox: {do, items?, ticket?, title?}}`
+and nothing else; `do` = put (needs `ticket`), new (optional `title`), back, delete, restore or load (no items). The relay
+checks only the shape (items are the workspace's Inbox ids, not relay messages) and copies `{client_id, general, inbox}`,
+signed by the phone like every send. The workspace acts as the phone's person (the same check as for its texts), checks
+every item and ticket itself, and answers with a fresh `inbox_view` whose `done` names the client_id.
 
 *Relay rules* (`422 invalid` unless noted; every entry of vectors/sorted-phone-v1.json `relay` is replayed against the
 relay): `sorted`: the schema shape; `to` a `ph_…`; `reply_to` a `text` that phone (`to`) sent to THIS sender (`404

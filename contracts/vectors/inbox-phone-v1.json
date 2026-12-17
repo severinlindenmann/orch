@@ -1,0 +1,4080 @@
+{
+ "about": "The Inbox on the phone (ORCH-4005, relay-api.md 'The Inbox on the phone'). The workspace sends one phone its Inbox (body.inbox_view on a General note to that phone, no reply_to); the phone acts on Inbox items with body.inbox (put, new, back, delete, restore, load). valid / invalid: messages that pass / fail message.schema.json. relay: what the relay answers (expect = HTTP status, error = code) for a workspace `message` from ws_pilatus001 (POST /v1/messages; `thumbs` = blobs the workspace uploads first, by vector id and size) or a phone `request` (POST /v1/phone/send; stored_body = the body the relay stores). phone: what the app shows for a view (InboxRules).",
+ "workspace_id": "ws_pilatus001",
+ "phone_id": "ph_iphone0001",
+ "valid": [
+  {
+   "name": "full-view",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_iv00000000000001",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox: 2 waiting",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "inbox_view": {
+      "rev": 7,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 5,
+      "by_itself_today": 1,
+      "by_itself": [
+       "m_ib00000000000009"
+      ],
+      "done": [
+       {
+        "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+        "ok": true,
+        "ticket": {
+         "id": "t_kitch412",
+         "key": "ORCH-412",
+         "title": "Kitchen offer Meier"
+        }
+       }
+      ],
+      "groups": [
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib00000000000001",
+          "kind": "picture",
+          "name": "IMG_4101.HEIC",
+          "where": "waiting",
+          "thumb": {
+           "blob_id": "b_th00000000000001",
+           "size": 2048
+          },
+          "meta": {
+           "taken": "2026-12-17T13:40:00Z",
+           "place": "Zürich",
+           "camera": "iPhone 17"
+          }
+         },
+         {
+          "id": "m_ib00000000000002",
+          "kind": "voice",
+          "words": "The counter is three metres twenty.",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_9f8e7d6c5b4a3f2e",
+        "came_at": "2026-12-17T09:10:00Z",
+        "source": "mail",
+        "from_name": "Mail: offers@example.com",
+        "items": [
+         {
+          "id": "m_ib00000000000003",
+          "kind": "file",
+          "name": "invoice.pdf",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000004",
+          "kind": "file",
+          "where": "waiting",
+          "secret": true
+         }
+        ]
+       },
+       {
+        "batch": "m_ib00000000000009",
+        "came_at": "2026-12-17T08:00:00Z",
+        "source": "webhook",
+        "items": [
+         {
+          "id": "m_ib00000000000009",
+          "kind": "text",
+          "words": "Order 1182 paid",
+          "where": "ticket",
+          "ticket": {
+           "id": "t_order118",
+           "key": "ORCH-418",
+           "title": "Orders"
+          },
+          "how": "guess"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "empty",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_iv00000000000002",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox: 2 waiting",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "inbox_view": {
+      "rev": 1,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 0,
+      "groups": []
+     }
+    }
+   }
+  },
+  {
+   "name": "action-put",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ia00000000000001",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+     "general": true,
+     "inbox": {
+      "do": "put",
+      "items": [
+       "m_ib00000000000001"
+      ],
+      "ticket": "t_kitch412"
+     }
+    }
+   }
+  },
+  {
+   "name": "action-load",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ia00000000000002",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a62",
+     "general": true,
+     "inbox": {
+      "do": "load"
+     }
+    }
+   }
+  }
+ ],
+ "invalid": [
+  {
+   "name": "view-to-phones",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ix00000000000001",
+    "from": "ws_pilatus001",
+    "to": "phones",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox: 2 waiting",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "inbox_view": {
+      "rev": 7,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 5,
+      "by_itself_today": 1,
+      "by_itself": [
+       "m_ib00000000000009"
+      ],
+      "done": [
+       {
+        "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+        "ok": true,
+        "ticket": {
+         "id": "t_kitch412",
+         "key": "ORCH-412",
+         "title": "Kitchen offer Meier"
+        }
+       }
+      ],
+      "groups": [
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib00000000000001",
+          "kind": "picture",
+          "name": "IMG_4101.HEIC",
+          "where": "waiting",
+          "thumb": {
+           "blob_id": "b_th00000000000001",
+           "size": 2048
+          },
+          "meta": {
+           "taken": "2026-12-17T13:40:00Z",
+           "place": "Zürich",
+           "camera": "iPhone 17"
+          }
+         },
+         {
+          "id": "m_ib00000000000002",
+          "kind": "voice",
+          "words": "The counter is three metres twenty.",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_9f8e7d6c5b4a3f2e",
+        "came_at": "2026-12-17T09:10:00Z",
+        "source": "mail",
+        "from_name": "Mail: offers@example.com",
+        "items": [
+         {
+          "id": "m_ib00000000000003",
+          "kind": "file",
+          "name": "invoice.pdf",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000004",
+          "kind": "file",
+          "where": "waiting",
+          "secret": true
+         }
+        ]
+       },
+       {
+        "batch": "m_ib00000000000009",
+        "came_at": "2026-12-17T08:00:00Z",
+        "source": "webhook",
+        "items": [
+         {
+          "id": "m_ib00000000000009",
+          "kind": "text",
+          "words": "Order 1182 paid",
+          "where": "ticket",
+          "ticket": {
+           "id": "t_order118",
+           "key": "ORCH-418",
+           "title": "Orders"
+          },
+          "how": "guess"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "view-with-ticket",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ix00000000000002",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox: 2 waiting",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "inbox_view": {
+      "rev": 7,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 5,
+      "by_itself_today": 1,
+      "by_itself": [
+       "m_ib00000000000009"
+      ],
+      "done": [
+       {
+        "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+        "ok": true,
+        "ticket": {
+         "id": "t_kitch412",
+         "key": "ORCH-412",
+         "title": "Kitchen offer Meier"
+        }
+       }
+      ],
+      "groups": [
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib00000000000001",
+          "kind": "picture",
+          "name": "IMG_4101.HEIC",
+          "where": "waiting",
+          "thumb": {
+           "blob_id": "b_th00000000000001",
+           "size": 2048
+          },
+          "meta": {
+           "taken": "2026-12-17T13:40:00Z",
+           "place": "Zürich",
+           "camera": "iPhone 17"
+          }
+         },
+         {
+          "id": "m_ib00000000000002",
+          "kind": "voice",
+          "words": "The counter is three metres twenty.",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_9f8e7d6c5b4a3f2e",
+        "came_at": "2026-12-17T09:10:00Z",
+        "source": "mail",
+        "from_name": "Mail: offers@example.com",
+        "items": [
+         {
+          "id": "m_ib00000000000003",
+          "kind": "file",
+          "name": "invoice.pdf",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000004",
+          "kind": "file",
+          "where": "waiting",
+          "secret": true
+         }
+        ]
+       },
+       {
+        "batch": "m_ib00000000000009",
+        "came_at": "2026-12-17T08:00:00Z",
+        "source": "webhook",
+        "items": [
+         {
+          "id": "m_ib00000000000009",
+          "kind": "text",
+          "words": "Order 1182 paid",
+          "where": "ticket",
+          "ticket": {
+           "id": "t_order118",
+           "key": "ORCH-418",
+           "title": "Orders"
+          },
+          "how": "guess"
+         }
+        ]
+       }
+      ]
+     }
+    },
+    "ticket": "t_kitch412"
+   }
+  },
+  {
+   "name": "view-with-reply",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ix00000000000003",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox: 2 waiting",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "inbox_view": {
+      "rev": 7,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 5,
+      "by_itself_today": 1,
+      "by_itself": [
+       "m_ib00000000000009"
+      ],
+      "done": [
+       {
+        "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+        "ok": true,
+        "ticket": {
+         "id": "t_kitch412",
+         "key": "ORCH-412",
+         "title": "Kitchen offer Meier"
+        }
+       }
+      ],
+      "groups": [
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib00000000000001",
+          "kind": "picture",
+          "name": "IMG_4101.HEIC",
+          "where": "waiting",
+          "thumb": {
+           "blob_id": "b_th00000000000001",
+           "size": 2048
+          },
+          "meta": {
+           "taken": "2026-12-17T13:40:00Z",
+           "place": "Zürich",
+           "camera": "iPhone 17"
+          }
+         },
+         {
+          "id": "m_ib00000000000002",
+          "kind": "voice",
+          "words": "The counter is three metres twenty.",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_9f8e7d6c5b4a3f2e",
+        "came_at": "2026-12-17T09:10:00Z",
+        "source": "mail",
+        "from_name": "Mail: offers@example.com",
+        "items": [
+         {
+          "id": "m_ib00000000000003",
+          "kind": "file",
+          "name": "invoice.pdf",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000004",
+          "kind": "file",
+          "where": "waiting",
+          "secret": true
+         }
+        ]
+       },
+       {
+        "batch": "m_ib00000000000009",
+        "came_at": "2026-12-17T08:00:00Z",
+        "source": "webhook",
+        "items": [
+         {
+          "id": "m_ib00000000000009",
+          "kind": "text",
+          "words": "Order 1182 paid",
+          "where": "ticket",
+          "ticket": {
+           "id": "t_order118",
+           "key": "ORCH-418",
+           "title": "Orders"
+          },
+          "how": "guess"
+         }
+        ]
+       }
+      ]
+     }
+    },
+    "reply_to": "m_dr00000000000001"
+   }
+  },
+  {
+   "name": "view-pushed",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ix00000000000004",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox",
+     "general": true,
+     "update": {
+      "kind": "result"
+     },
+     "inbox_view": {
+      "rev": 7,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 5,
+      "by_itself_today": 1,
+      "by_itself": [
+       "m_ib00000000000009"
+      ],
+      "done": [
+       {
+        "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+        "ok": true,
+        "ticket": {
+         "id": "t_kitch412",
+         "key": "ORCH-412",
+         "title": "Kitchen offer Meier"
+        }
+       }
+      ],
+      "groups": [
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib00000000000001",
+          "kind": "picture",
+          "name": "IMG_4101.HEIC",
+          "where": "waiting",
+          "thumb": {
+           "blob_id": "b_th00000000000001",
+           "size": 2048
+          },
+          "meta": {
+           "taken": "2026-12-17T13:40:00Z",
+           "place": "Zürich",
+           "camera": "iPhone 17"
+          }
+         },
+         {
+          "id": "m_ib00000000000002",
+          "kind": "voice",
+          "words": "The counter is three metres twenty.",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_9f8e7d6c5b4a3f2e",
+        "came_at": "2026-12-17T09:10:00Z",
+        "source": "mail",
+        "from_name": "Mail: offers@example.com",
+        "items": [
+         {
+          "id": "m_ib00000000000003",
+          "kind": "file",
+          "name": "invoice.pdf",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000004",
+          "kind": "file",
+          "where": "waiting",
+          "secret": true
+         }
+        ]
+       },
+       {
+        "batch": "m_ib00000000000009",
+        "came_at": "2026-12-17T08:00:00Z",
+        "source": "webhook",
+        "items": [
+         {
+          "id": "m_ib00000000000009",
+          "kind": "text",
+          "words": "Order 1182 paid",
+          "where": "ticket",
+          "ticket": {
+           "id": "t_order118",
+           "key": "ORCH-418",
+           "title": "Orders"
+          },
+          "how": "guess"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "word-with-direction-mark",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ix00000000000005",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox: 2 waiting",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "inbox_view": {
+      "rev": 7,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 5,
+      "by_itself_today": 1,
+      "by_itself": [
+       "m_ib00000000000009"
+      ],
+      "done": [
+       {
+        "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+        "ok": true,
+        "ticket": {
+         "id": "t_kitch412",
+         "key": "ORCH-412",
+         "title": "Kitchen offer Meier"
+        }
+       }
+      ],
+      "groups": [
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib00000000000001",
+          "kind": "picture",
+          "name": "IMG‮.HEIC",
+          "where": "waiting",
+          "thumb": {
+           "blob_id": "b_th00000000000001",
+           "size": 2048
+          },
+          "meta": {
+           "taken": "2026-12-17T13:40:00Z",
+           "place": "Zürich",
+           "camera": "iPhone 17"
+          }
+         },
+         {
+          "id": "m_ib00000000000002",
+          "kind": "voice",
+          "words": "The counter is three metres twenty.",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_9f8e7d6c5b4a3f2e",
+        "came_at": "2026-12-17T09:10:00Z",
+        "source": "mail",
+        "from_name": "Mail: offers@example.com",
+        "items": [
+         {
+          "id": "m_ib00000000000003",
+          "kind": "file",
+          "name": "invoice.pdf",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000004",
+          "kind": "file",
+          "where": "waiting",
+          "secret": true
+         }
+        ]
+       },
+       {
+        "batch": "m_ib00000000000009",
+        "came_at": "2026-12-17T08:00:00Z",
+        "source": "webhook",
+        "items": [
+         {
+          "id": "m_ib00000000000009",
+          "kind": "text",
+          "words": "Order 1182 paid",
+          "where": "ticket",
+          "ticket": {
+           "id": "t_order118",
+           "key": "ORCH-418",
+           "title": "Orders"
+          },
+          "how": "guess"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "ticket-item-without-ticket",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ix00000000000006",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox: 2 waiting",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "inbox_view": {
+      "rev": 7,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 5,
+      "by_itself_today": 1,
+      "by_itself": [
+       "m_ib00000000000009"
+      ],
+      "done": [
+       {
+        "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+        "ok": true,
+        "ticket": {
+         "id": "t_kitch412",
+         "key": "ORCH-412",
+         "title": "Kitchen offer Meier"
+        }
+       }
+      ],
+      "groups": [
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib00000000000001",
+          "kind": "picture",
+          "name": "IMG_4101.HEIC",
+          "where": "ticket",
+          "thumb": {
+           "blob_id": "b_th00000000000001",
+           "size": 2048
+          },
+          "meta": {
+           "taken": "2026-12-17T13:40:00Z",
+           "place": "Zürich",
+           "camera": "iPhone 17"
+          }
+         },
+         {
+          "id": "m_ib00000000000002",
+          "kind": "voice",
+          "words": "The counter is three metres twenty.",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_9f8e7d6c5b4a3f2e",
+        "came_at": "2026-12-17T09:10:00Z",
+        "source": "mail",
+        "from_name": "Mail: offers@example.com",
+        "items": [
+         {
+          "id": "m_ib00000000000003",
+          "kind": "file",
+          "name": "invoice.pdf",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000004",
+          "kind": "file",
+          "where": "waiting",
+          "secret": true
+         }
+        ]
+       },
+       {
+        "batch": "m_ib00000000000009",
+        "came_at": "2026-12-17T08:00:00Z",
+        "source": "webhook",
+        "items": [
+         {
+          "id": "m_ib00000000000009",
+          "kind": "text",
+          "words": "Order 1182 paid",
+          "where": "ticket",
+          "ticket": {
+           "id": "t_order118",
+           "key": "ORCH-418",
+           "title": "Orders"
+          },
+          "how": "guess"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "thumb-too-big",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ix00000000000007",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox: 2 waiting",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "inbox_view": {
+      "rev": 7,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 5,
+      "by_itself_today": 1,
+      "by_itself": [
+       "m_ib00000000000009"
+      ],
+      "done": [
+       {
+        "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+        "ok": true,
+        "ticket": {
+         "id": "t_kitch412",
+         "key": "ORCH-412",
+         "title": "Kitchen offer Meier"
+        }
+       }
+      ],
+      "groups": [
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib00000000000001",
+          "kind": "picture",
+          "name": "IMG_4101.HEIC",
+          "where": "waiting",
+          "thumb": {
+           "blob_id": "b_th00000000000001",
+           "size": 70000
+          },
+          "meta": {
+           "taken": "2026-12-17T13:40:00Z",
+           "place": "Zürich",
+           "camera": "iPhone 17"
+          }
+         },
+         {
+          "id": "m_ib00000000000002",
+          "kind": "voice",
+          "words": "The counter is three metres twenty.",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_9f8e7d6c5b4a3f2e",
+        "came_at": "2026-12-17T09:10:00Z",
+        "source": "mail",
+        "from_name": "Mail: offers@example.com",
+        "items": [
+         {
+          "id": "m_ib00000000000003",
+          "kind": "file",
+          "name": "invoice.pdf",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000004",
+          "kind": "file",
+          "where": "waiting",
+          "secret": true
+         }
+        ]
+       },
+       {
+        "batch": "m_ib00000000000009",
+        "came_at": "2026-12-17T08:00:00Z",
+        "source": "webhook",
+        "items": [
+         {
+          "id": "m_ib00000000000009",
+          "kind": "text",
+          "words": "Order 1182 paid",
+          "where": "ticket",
+          "ticket": {
+           "id": "t_order118",
+           "key": "ORCH-418",
+           "title": "Orders"
+          },
+          "how": "guess"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "unknown-field",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ix00000000000008",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox: 2 waiting",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "inbox_view": {
+      "rev": 7,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 5,
+      "by_itself_today": 1,
+      "by_itself": [
+       "m_ib00000000000009"
+      ],
+      "done": [
+       {
+        "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+        "ok": true,
+        "ticket": {
+         "id": "t_kitch412",
+         "key": "ORCH-412",
+         "title": "Kitchen offer Meier"
+        }
+       }
+      ],
+      "groups": [
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib00000000000001",
+          "kind": "picture",
+          "name": "IMG_4101.HEIC",
+          "where": "waiting",
+          "thumb": {
+           "blob_id": "b_th00000000000001",
+           "size": 2048
+          },
+          "meta": {
+           "taken": "2026-12-17T13:40:00Z",
+           "place": "Zürich",
+           "camera": "iPhone 17"
+          },
+          "url": "https://example.com"
+         },
+         {
+          "id": "m_ib00000000000002",
+          "kind": "voice",
+          "words": "The counter is three metres twenty.",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_9f8e7d6c5b4a3f2e",
+        "came_at": "2026-12-17T09:10:00Z",
+        "source": "mail",
+        "from_name": "Mail: offers@example.com",
+        "items": [
+         {
+          "id": "m_ib00000000000003",
+          "kind": "file",
+          "name": "invoice.pdf",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000004",
+          "kind": "file",
+          "where": "waiting",
+          "secret": true
+         }
+        ]
+       },
+       {
+        "batch": "m_ib00000000000009",
+        "came_at": "2026-12-17T08:00:00Z",
+        "source": "webhook",
+        "items": [
+         {
+          "id": "m_ib00000000000009",
+          "kind": "text",
+          "words": "Order 1182 paid",
+          "where": "ticket",
+          "ticket": {
+           "id": "t_order118",
+           "key": "ORCH-418",
+           "title": "Orders"
+          },
+          "how": "guess"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "action-without-client-id",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ix00000000000009",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "general": true,
+     "inbox": {
+      "do": "load"
+     }
+    }
+   }
+  }
+ ],
+ "relay": [
+  {
+   "name": "view-ok",
+   "thumbs": [
+    [
+     "b_th00000000000001",
+     2048
+    ]
+   ],
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ir00000000000001",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox: 2 waiting",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "inbox_view": {
+      "rev": 7,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 5,
+      "by_itself_today": 1,
+      "by_itself": [
+       "m_ib00000000000009"
+      ],
+      "done": [
+       {
+        "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+        "ok": true,
+        "ticket": {
+         "id": "t_kitch412",
+         "key": "ORCH-412",
+         "title": "Kitchen offer Meier"
+        }
+       }
+      ],
+      "groups": [
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib00000000000001",
+          "kind": "picture",
+          "name": "IMG_4101.HEIC",
+          "where": "waiting",
+          "thumb": {
+           "blob_id": "b_th00000000000001",
+           "size": 2048
+          },
+          "meta": {
+           "taken": "2026-12-17T13:40:00Z",
+           "place": "Zürich",
+           "camera": "iPhone 17"
+          }
+         },
+         {
+          "id": "m_ib00000000000002",
+          "kind": "voice",
+          "words": "The counter is three metres twenty.",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_9f8e7d6c5b4a3f2e",
+        "came_at": "2026-12-17T09:10:00Z",
+        "source": "mail",
+        "from_name": "Mail: offers@example.com",
+        "items": [
+         {
+          "id": "m_ib00000000000003",
+          "kind": "file",
+          "name": "invoice.pdf",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000004",
+          "kind": "file",
+          "where": "waiting",
+          "secret": true
+         }
+        ]
+       },
+       {
+        "batch": "m_ib00000000000009",
+        "came_at": "2026-12-17T08:00:00Z",
+        "source": "webhook",
+        "items": [
+         {
+          "id": "m_ib00000000000009",
+          "kind": "text",
+          "words": "Order 1182 paid",
+          "where": "ticket",
+          "ticket": {
+           "id": "t_order118",
+           "key": "ORCH-418",
+           "title": "Orders"
+          },
+          "how": "guess"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   "expect": 201
+  },
+  {
+   "name": "view-thumb-not-uploaded",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ir00000000000002",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox: 2 waiting",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "inbox_view": {
+      "rev": 7,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 5,
+      "by_itself_today": 1,
+      "by_itself": [
+       "m_ib00000000000009"
+      ],
+      "done": [
+       {
+        "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+        "ok": true,
+        "ticket": {
+         "id": "t_kitch412",
+         "key": "ORCH-412",
+         "title": "Kitchen offer Meier"
+        }
+       }
+      ],
+      "groups": [
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib00000000000001",
+          "kind": "picture",
+          "name": "IMG_4101.HEIC",
+          "where": "waiting",
+          "thumb": {
+           "blob_id": "b_th00000000000001",
+           "size": 2048
+          },
+          "meta": {
+           "taken": "2026-12-17T13:40:00Z",
+           "place": "Zürich",
+           "camera": "iPhone 17"
+          }
+         },
+         {
+          "id": "m_ib00000000000002",
+          "kind": "voice",
+          "words": "The counter is three metres twenty.",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_9f8e7d6c5b4a3f2e",
+        "came_at": "2026-12-17T09:10:00Z",
+        "source": "mail",
+        "from_name": "Mail: offers@example.com",
+        "items": [
+         {
+          "id": "m_ib00000000000003",
+          "kind": "file",
+          "name": "invoice.pdf",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000004",
+          "kind": "file",
+          "where": "waiting",
+          "secret": true
+         }
+        ]
+       },
+       {
+        "batch": "m_ib00000000000009",
+        "came_at": "2026-12-17T08:00:00Z",
+        "source": "webhook",
+        "items": [
+         {
+          "id": "m_ib00000000000009",
+          "kind": "text",
+          "words": "Order 1182 paid",
+          "where": "ticket",
+          "ticket": {
+           "id": "t_order118",
+           "key": "ORCH-418",
+           "title": "Orders"
+          },
+          "how": "guess"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   "expect": 404,
+   "error": "not_found",
+   "thumbs": []
+  },
+  {
+   "name": "view-too-big",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ir00000000000003",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "text": "Inbox: 2 waiting",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "inbox_view": {
+      "rev": 7,
+      "at": "2026-12-17T14:02:00Z",
+      "waiting": 5,
+      "by_itself_today": 1,
+      "by_itself": [
+       "m_ib00000000000009"
+      ],
+      "done": [
+       {
+        "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+        "ok": true,
+        "ticket": {
+         "id": "t_kitch412",
+         "key": "ORCH-412",
+         "title": "Kitchen offer Meier"
+        }
+       }
+      ],
+      "groups": [
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib00000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib00000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib01000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib01000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib01000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib01000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib01000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib01000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib01000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib01000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib01000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib01000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib01000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib01000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib02000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib02000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib02000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib02000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib02000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib02000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib02000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib02000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib02000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib02000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib02000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib02000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib03000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib03000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib03000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib03000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib03000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib03000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib03000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib03000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib03000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib03000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib03000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib03000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib04000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib04000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib04000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib04000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib04000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib04000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib04000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib04000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib04000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib04000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib04000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib04000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib05000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib05000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib05000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib05000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib05000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib05000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib05000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib05000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib05000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib05000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib05000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib05000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib06000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib06000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib06000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib06000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib06000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib06000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib06000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib06000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib06000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib06000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib06000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib06000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib07000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib07000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib07000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib07000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib07000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib07000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib07000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib07000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib07000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib07000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib07000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib07000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib08000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib08000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib08000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib08000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib08000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib08000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib08000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib08000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib08000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib08000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib08000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib08000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib09000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib09000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib09000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib09000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib09000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib09000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib09000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib09000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib09000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib09000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib09000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib09000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib10000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib10000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib10000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib10000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib10000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib10000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib10000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib10000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib10000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib10000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib10000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib10000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib11000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib11000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib11000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib11000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib11000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib11000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib11000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib11000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib11000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib11000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib11000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib11000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib12000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib12000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib12000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib12000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib12000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib12000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib12000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib12000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib12000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib12000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib12000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib12000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib13000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib13000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib13000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib13000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib13000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib13000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib13000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib13000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib13000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib13000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib13000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib13000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib14000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib14000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib14000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib14000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib14000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib14000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib14000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib14000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib14000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib14000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib14000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib14000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib15000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib15000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib15000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib15000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib15000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib15000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib15000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib15000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib15000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib15000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib15000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib15000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib16000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib16000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib16000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib16000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib16000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib16000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib16000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib16000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib16000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib16000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib16000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib16000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib17000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib17000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib17000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib17000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib17000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib17000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib17000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib17000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib17000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib17000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib17000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib17000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib18000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib18000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib18000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib18000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib18000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib18000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib18000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib18000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib18000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib18000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib18000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib18000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib19000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib19000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib19000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib19000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib19000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib19000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib19000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib19000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib19000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib19000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib19000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib19000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib20000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib20000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib20000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib20000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib20000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib20000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib20000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib20000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib20000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib20000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib20000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib20000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib21000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib21000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib21000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib21000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib21000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib21000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib21000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib21000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib21000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib21000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib21000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib21000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib22000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib22000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib22000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib22000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib22000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib22000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib22000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib22000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib22000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib22000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib22000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib22000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib23000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib23000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib23000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib23000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib23000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib23000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib23000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib23000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib23000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib23000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib23000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib23000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       },
+       {
+        "batch": "b_1a2b3c4d5e6f7a8b",
+        "came_at": "2026-12-17T13:41:00Z",
+        "source": "phone",
+        "mine": true,
+        "message": "m_dr00000000000001",
+        "from_name": "Severin",
+        "proposal": {
+         "ticket": {
+          "id": "t_kitch412",
+          "key": "ORCH-412",
+          "title": "Kitchen offer Meier"
+         },
+         "sure": 72,
+         "why": "Same place and time as the site visit on ORCH-412."
+        },
+        "items": [
+         {
+          "id": "m_ib24000000000000",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib24000000000001",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib24000000000002",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib24000000000003",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib24000000000004",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib24000000000005",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib24000000000006",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib24000000000007",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib24000000000008",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib24000000000009",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib24000000000010",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         },
+         {
+          "id": "m_ib24000000000011",
+          "kind": "voice",
+          "words": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "where": "waiting"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   "expect": 422,
+   "error": "invalid",
+   "beyond_schema": true
+  },
+  {
+   "name": "inbox-from-workspace",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_ir00000000000004",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-17T14:02:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a69",
+     "general": true,
+     "inbox": {
+      "do": "load"
+     }
+    }
+   },
+   "expect": 422,
+   "error": "invalid"
+  },
+  {
+   "name": "put",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+    "general": true,
+    "inbox": {
+     "do": "put",
+     "items": [
+      "m_ib00000000000001",
+      "m_ib00000000000002"
+     ],
+     "ticket": "t_kitch412"
+    }
+   },
+   "expect": 201,
+   "stored_body": {
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+    "general": true,
+    "inbox": {
+     "do": "put",
+     "items": [
+      "m_ib00000000000001",
+      "m_ib00000000000002"
+     ],
+     "ticket": "t_kitch412"
+    }
+   }
+  },
+  {
+   "name": "new",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a62",
+    "general": true,
+    "inbox": {
+     "do": "new",
+     "items": [
+      "m_ib00000000000003"
+     ],
+     "title": "Invoice Meier"
+    }
+   },
+   "expect": 201,
+   "stored_body": {
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a62",
+    "general": true,
+    "inbox": {
+     "do": "new",
+     "items": [
+      "m_ib00000000000003"
+     ],
+     "title": "Invoice Meier"
+    }
+   }
+  },
+  {
+   "name": "load",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a63",
+    "general": true,
+    "inbox": {
+     "do": "load"
+    }
+   },
+   "expect": 201,
+   "stored_body": {
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a63",
+    "general": true,
+    "inbox": {
+     "do": "load"
+    }
+   }
+  },
+  {
+   "name": "put-without-ticket",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a64",
+    "general": true,
+    "inbox": {
+     "do": "put",
+     "items": [
+      "m_ib00000000000001"
+     ]
+    }
+   },
+   "expect": 422,
+   "error": "invalid"
+  },
+  {
+   "name": "with-text",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a65",
+    "general": true,
+    "inbox": {
+     "do": "load"
+    },
+    "text": "hi"
+   },
+   "expect": 422,
+   "error": "invalid"
+  },
+  {
+   "name": "with-ticket",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a66",
+    "general": false,
+    "inbox": {
+     "do": "load"
+    },
+    "ticket": "t_kitch412"
+   },
+   "expect": 422,
+   "error": "invalid"
+  },
+  {
+   "name": "without-client-id",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "general": true,
+    "inbox": {
+     "do": "load"
+    }
+   },
+   "expect": 422,
+   "error": "invalid"
+  },
+  {
+   "name": "too-many-items",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a67",
+    "general": true,
+    "inbox": {
+     "do": "delete",
+     "items": [
+      "m_ib00000000000000",
+      "m_ib00000000000001",
+      "m_ib00000000000002",
+      "m_ib00000000000003",
+      "m_ib00000000000004",
+      "m_ib00000000000005",
+      "m_ib00000000000006",
+      "m_ib00000000000007",
+      "m_ib00000000000008",
+      "m_ib00000000000009",
+      "m_ib00000000000010",
+      "m_ib00000000000011",
+      "m_ib00000000000012",
+      "m_ib00000000000013",
+      "m_ib00000000000014",
+      "m_ib00000000000015",
+      "m_ib00000000000016",
+      "m_ib00000000000017",
+      "m_ib00000000000018",
+      "m_ib00000000000019",
+      "m_ib00000000000020",
+      "m_ib00000000000021",
+      "m_ib00000000000022",
+      "m_ib00000000000023",
+      "m_ib00000000000024",
+      "m_ib00000000000025",
+      "m_ib00000000000026",
+      "m_ib00000000000027",
+      "m_ib00000000000028",
+      "m_ib00000000000029",
+      "m_ib00000000000030",
+      "m_ib00000000000031",
+      "m_ib00000000000032",
+      "m_ib00000000000033",
+      "m_ib00000000000034",
+      "m_ib00000000000035",
+      "m_ib00000000000036",
+      "m_ib00000000000037",
+      "m_ib00000000000038",
+      "m_ib00000000000039",
+      "m_ib00000000000040"
+     ]
+    }
+   },
+   "expect": 422,
+   "error": "invalid"
+  }
+ ],
+ "phone": [
+  {
+   "name": "full-view",
+   "view": {
+    "rev": 7,
+    "at": "2026-12-17T14:02:00Z",
+    "waiting": 5,
+    "by_itself_today": 1,
+    "by_itself": [
+     "m_ib00000000000009"
+    ],
+    "done": [
+     {
+      "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a61",
+      "ok": true,
+      "ticket": {
+       "id": "t_kitch412",
+       "key": "ORCH-412",
+       "title": "Kitchen offer Meier"
+      }
+     }
+    ],
+    "groups": [
+     {
+      "batch": "b_1a2b3c4d5e6f7a8b",
+      "came_at": "2026-12-17T13:41:00Z",
+      "source": "phone",
+      "mine": true,
+      "message": "m_dr00000000000001",
+      "from_name": "Severin",
+      "proposal": {
+       "ticket": {
+        "id": "t_kitch412",
+        "key": "ORCH-412",
+        "title": "Kitchen offer Meier"
+       },
+       "sure": 72,
+       "why": "Same place and time as the site visit on ORCH-412."
+      },
+      "items": [
+       {
+        "id": "m_ib00000000000001",
+        "kind": "picture",
+        "name": "IMG_4101.HEIC",
+        "where": "waiting",
+        "thumb": {
+         "blob_id": "b_th00000000000001",
+         "size": 2048
+        },
+        "meta": {
+         "taken": "2026-12-17T13:40:00Z",
+         "place": "Zürich",
+         "camera": "iPhone 17"
+        }
+       },
+       {
+        "id": "m_ib00000000000002",
+        "kind": "voice",
+        "words": "The counter is three metres twenty.",
+        "where": "waiting"
+       }
+      ]
+     },
+     {
+      "batch": "b_9f8e7d6c5b4a3f2e",
+      "came_at": "2026-12-17T09:10:00Z",
+      "source": "mail",
+      "from_name": "Mail: offers@example.com",
+      "items": [
+       {
+        "id": "m_ib00000000000003",
+        "kind": "file",
+        "name": "invoice.pdf",
+        "where": "waiting"
+       },
+       {
+        "id": "m_ib00000000000004",
+        "kind": "file",
+        "where": "waiting",
+        "secret": true
+       }
+      ]
+     },
+     {
+      "batch": "m_ib00000000000009",
+      "came_at": "2026-12-17T08:00:00Z",
+      "source": "webhook",
+      "items": [
+       {
+        "id": "m_ib00000000000009",
+        "kind": "text",
+        "words": "Order 1182 paid",
+        "where": "ticket",
+        "ticket": {
+         "id": "t_order118",
+         "key": "ORCH-418",
+         "title": "Orders"
+        },
+        "how": "guess"
+       }
+      ]
+     }
+    ]
+   },
+   "groups": [
+    {
+     "batch": "b_1a2b3c4d5e6f7a8b",
+     "title": "A photo and a voice note",
+     "from": "from this phone",
+     "main": "Put all 2 on ORCH-412 Kitchen offer Meier",
+     "sure": "72% sure",
+     "waiting": 2
+    },
+    {
+     "batch": "b_9f8e7d6c5b4a3f2e",
+     "title": "2 files",
+     "from": "from outside: Mail",
+     "main": null,
+     "sure": null,
+     "waiting": 2
+    },
+    {
+     "batch": "m_ib00000000000009",
+     "title": "A text",
+     "from": "from outside: Webhook",
+     "main": null,
+     "sure": null,
+     "waiting": 0
+    }
+   ],
+   "strip": "1 put by itself today"
+  }
+ ]
+}
