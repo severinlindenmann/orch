@@ -310,3 +310,162 @@ def test_the_windows_waits_never_count_on_the_clock():
         assert "[Diagnostics.Stopwatch]::StartNew()" in src, name
     setup = (ROOT / "e2e" / "winvm" / "setup.ps1").read_text(encoding="utf-8")
     assert setup.index('Step "clock"') < setup.index('Step "uv"') and "w32tm /resync /force" in setup
+
+
+# ORCH-4373: the host guard (vm-guard on BATTLEBOX) refuses a start that would book too much, pauses test clones at
+# 15 % free memory and stops them at 5 %. A full host is "host full, try later", never a red develop.
+FAKE_WINVM_GUARD = r"""#!/usr/bin/env bash
+# Fake winvm: GUARD_REFUSE starts are refused by the guard; GUARD_TESTS says what the guard does during the tests
+# (stop: the clone is stopped; pause: it is paused for two waits, then runs on).
+echo "$*" >> "$HOME/calls"
+bump() { n=$(cat "$HOME/$1" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$HOME/$1"; echo $n; }
+state=running
+[ -f "$HOME/state" ] && state=$(cat "$HOME/state")
+case $1 in
+  ls) echo "NAME STATUS CPUS MEM"; echo "o1127 $state 4 8G" ;;
+  start) n=$(bump starts)
+         if [ $n -le "${GUARD_REFUSE:-0}" ]; then
+           echo "vm-guard: no room to start o1127: memory: VMs book 36 GB, o1127 needs 8, budget is 40 GB. Stop a test VM first: w82 (4 GB)." >&2
+           echo "winvm: not started: no room on the host (see above)" >&2; exit 1; fi
+         if [ $n -le "${OTHER_FAIL:-0}" ]; then echo "winvm: vm-guard log: ssh did not come up" >&2; exit 1; fi
+         echo "o1127 started" ;;
+  run) case " $* " in *" --detach "*) echo "job j42 started" ;; esac; exit 0 ;;
+  wait) n=$(bump waits)
+        case "${GUARD_TESTS:-}" in
+          stop) echo stopped > "$HOME/state"; echo "ssh: connect to host: Connection refused" >&2; exit 255 ;;
+          pause) if [ $n -le 2 ]; then echo paused > "$HOME/state"; exit 255; fi; echo running > "$HOME/state" ;;
+        esac
+        echo "42 passed"; exit 0 ;;
+  *) exit 0 ;;
+esac
+"""
+
+
+def _guard_run(tmp_path, **extra):
+    bin_dir = tmp_path / ".local" / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    fake = bin_dir / "winvm"
+    fake.write_text(FAKE_WINVM_GUARD, encoding="utf-8")
+    fake.chmod(0o755)
+    out = tmp_path / "out"
+    env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": str(tmp_path),
+           "WINVM_SLOT_DIR": str(tmp_path / "slot"), "WINVM_SLOT_PAUSE": "0", "WINVM_DROP_PAUSE": "0",
+           "WINVM_REPO": str(ROOT), **extra}
+    r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(out)],
+                       env=env, capture_output=True, text=True, timeout=120)
+    return r, out
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_start_the_host_guard_refuses_waits_for_room(tmp_path):
+    r, out = _guard_run(tmp_path, GUARD_REFUSE="2")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.count("the host is full (host guard): waiting for room") == 2
+    assert not (out / "host-full.txt").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_start_still_refused_after_the_wait_is_host_full_not_a_failure(tmp_path):
+    r, out = _guard_run(tmp_path, GUARD_REFUSE="99", WINVM_HOST_WAIT="0")
+    assert r.returncode == 76, r.stdout + r.stderr
+    assert "host full, try later" in r.stdout and "VMs book 36 GB, o1127 needs 8" in (out / "host-full.txt").read_text()
+    calls = (tmp_path / "calls").read_text()
+    assert "setup.ps1" not in calls and "rm o1127" in calls  # nothing ran in it, and the clone is removed
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_clone_the_host_guard_stops_during_the_tests_is_host_full(tmp_path):
+    r, out = _guard_run(tmp_path, GUARD_TESTS="stop")
+    assert r.returncode == 77, r.stdout + r.stderr
+    assert "the host guard stopped the clone o1127 during tests" in (out / "host-full.txt").read_text()
+    assert "smoke.ps1" not in (tmp_path / "calls").read_text()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_paused_clone_is_waited_for_and_not_counted_as_a_drop(tmp_path):
+    r, out = _guard_run(tmp_path, GUARD_TESTS="pause", WINVM_SSH_DROPS="0")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.count("the clone o1127 is paused (host guard): waiting") == 2
+    assert "connection drops" not in (out / "tests.log").read_text()
+
+
+def test_host_full_is_pending_try_later_never_a_failure_or_a_rerun(monkeypatch, tmp_path):
+    d = _dispatch()
+    assert d.outcome_of(76, "develop push", 3)[0] == d.HOST_FULL
+    assert "host full, try later" in d.outcome_of(76, "develop push", 3)[1]
+    assert d.outcome_of(77, "develop push", 3)[0] == d.HOST_STOPPED
+    assert d.outcome_of(1, "develop push", 3)[0] == "failure" and d.outcome_of(0, "nightly", 3)[0] == "success"
+
+    monkeypatch.setenv("WINVM_OUT", str(tmp_path))
+    monkeypatch.setenv("WINVM_SELF_UPDATE", "0")
+    monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
+    monkeypatch.setattr(d, "runner_mode", lambda: "winvm")
+    monkeypatch.setattr(d, "release_heads", lambda: [])
+    monkeypatch.setattr(d, "develop_head", lambda: "abc123")
+    monkeypatch.setattr(d, "status_of", lambda sha: "")
+    monkeypatch.setattr(d, "others_waiting", lambda: False)
+    posts, runs = [], []
+    monkeypatch.setattr(d, "post", lambda sha, state, text: posts.append((state, text)))
+    monkeypatch.setattr(d, "attempt", lambda *a: runs.append(a) or d.outcome_of(76, a[1], 0))
+    assert d.main() == 0
+    assert len(runs) == 1  # no re-run of a full host
+    assert [s for s, _ in posts] == ["pending", "pending"] and "host full, try later" in posts[-1][1]
+    st = __import__("json").loads((tmp_path / "dispatch-state.json").read_text())
+    assert st["host_full_until"] > __import__("time").time() + 1000 and "nightly_done" not in st
+    assert not st.get("host_stopped")  # a refused start is never counted against the commit
+
+    # During the pause the dispatcher picks nothing.
+    monkeypatch.setattr(d, "runner_mode", lambda: pytest.fail("no pick while the host was full"))
+    assert d.main() == 0
+
+
+def test_a_commit_whose_clone_stops_again_and_again_counts_as_failed(monkeypatch, tmp_path):
+    """A clone stopped from inside Windows (the tested code shut it down) looks like a guard stop in winvm ls: after
+    WINVM_HOST_FULL_MAX such results on one commit it counts as failed, so it can never hide a red. Another commit
+    in between does not reset the count; a refused start (76) is never counted; a real failure stays a failure."""
+    import json
+    d = _dispatch()
+    monkeypatch.setenv("WINVM_OUT", str(tmp_path))
+    monkeypatch.setenv("WINVM_SELF_UPDATE", "0")
+    monkeypatch.setenv("WINVM_HOST_FULL_PAUSE", "0")
+    monkeypatch.setenv("WINVM_HOST_FULL_MAX", "3")
+    monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
+    monkeypatch.setattr(d, "runner_mode", lambda: "winvm")
+    monkeypatch.setattr(d, "release_heads", lambda: [])
+    head = ["abc123"]
+    monkeypatch.setattr(d, "develop_head", lambda: head[0])
+    monkeypatch.setattr(d, "status_of", lambda sha: "")
+    monkeypatch.setattr(d, "others_waiting", lambda: False)
+    posts = []
+    monkeypatch.setattr(d, "post", lambda sha, state, text: posts.append((sha, state, text)))
+    rcs = []
+    monkeypatch.setattr(d, "attempt", lambda *a: d.outcome_of(rcs.pop(0), a[1], 0))
+    state = lambda: json.loads((tmp_path / "dispatch-state.json").read_text())
+
+    for rc in (77, 76, 76, 77):
+        rcs[:] = [rc]
+        assert d.main() == 0
+    head[0] = "def456"  # another commit in between, stopped too
+    rcs[:] = [77]
+    assert d.main() == 0
+    assert all(s != "failure" for _, s, _ in posts)
+    head[0] = "abc123"
+    rcs[:] = [77]
+    assert d.main() == 0
+    assert posts[-1][:2] == ("abc123", "failure") and "3 times on this commit" in posts[-1][2]
+    assert state()["host_stopped"] == {"def456": 1}
+
+    # A real failure, then host full on the re-run: the failure stands.
+    posts.clear()
+    head[0] = "fff000"
+    rcs[:] = [1, 76]
+    assert d.main() == 0
+    assert posts[-1][:2] == ("fff000", "failure") and "re-run found the host full" in posts[-1][2]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_start_that_fails_for_another_reason_is_a_failure_not_host_full(tmp_path):
+    # exit 1 is every winvm error: only the guard's words make it host full (a log line naming vm-guard does not).
+    r, out = _guard_run(tmp_path, OTHER_FAIL="1")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert not (out / "host-full.txt").exists() and "waiting for room" not in r.stdout
