@@ -1074,6 +1074,9 @@ def folder_switches() -> dict[str, dict]:
 # start so the Usage add-on cannot move it to another tool.
 SECURITY_REVIEW_AGENT = "claude"
 SECURITY_REVIEW_MODEL = "opus"
+# The evidence challenger's two models (ORCH-4329), as the person's call gets them in {model}: the small one
+# for most work, the big one for visual, security, relay and publish work.
+EVIDENCE_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5")
 
 
 def security_review_agent(root: Path | None = None) -> str | None:
