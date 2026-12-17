@@ -68,7 +68,8 @@ def test_a_key_from_the_own_phone_is_kept_for_its_ticket_and_saved_nowhere_else(
     assert keystore.get_value(ws, "shop-api-key") == VALUE
     saved = _saved(ws, m["id"])
     assert saved["key_kept"] == "shop-api-key"
-    assert "signed" not in saved["envelope"] and len(saved["envelope"]["signed_sha256"]) == 64
+    assert set(saved["envelope"]) == {"sig_v", "key_id", "sig", "bytes_sha256"}
+    assert len(saved["envelope"]["bytes_sha256"]) == 64
     assert "ext" not in saved
     assert _files_with(ws, VALUE) == [], "the value is only in the key store (outside the workspace folder)"
     hist = "\n".join(h.get("text", "") for h in tickets.load(ws, tid)["history"])

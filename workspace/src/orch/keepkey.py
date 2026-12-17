@@ -280,7 +280,7 @@ def from_phone_parts(m: dict) -> tuple[dict, dict | None]:
     if isinstance(env, dict):
         e = {k: v for k, v in env.items() if k != "signed"}
         with contextlib.suppress(msgsig.SigError, TypeError, ValueError):
-            e["signed_sha256"] = hashlib.sha256(msgsig.read_envelope(env).signed).hexdigest()
+            e["bytes_sha256"] = hashlib.sha256(msgsig.read_envelope(env).signed).hexdigest()
         out["envelope"] = e
     kk = top if top is not None else inner  # a verified message's ext is its signed one: the same
     return out, kk if isinstance(kk, dict) else {}
