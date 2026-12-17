@@ -46,6 +46,13 @@ module.exports = {
   covers: ['page:pulse'],
   async run({ page, open, reload, orch, python, must, shot }) {
     orch('addon', 'add', 'focus', '--yes');  // Pulse sits under Live, which shows while Focus is on
+    try { await pulseWalk({ page, open, reload, orch, python, must, shot }); }
+    finally { orch('addon', 'remove', 'focus'); }  // the add-ons start off for the next click-through (q-docs reads Off)
+  },
+};
+
+async function pulseWalk({ page, open, reload, orch, python, must, shot }) {
+  {
     const seeded = JSON.parse(python(SEED).trim().split('\n').pop());
     await open('#pulse');
     await reload();
@@ -104,5 +111,5 @@ module.exports = {
     await reload();
     await page.locator('[data-key="pulse-mon"]').waitFor({ timeout: 20000 });
     must(!(await page.locator('.page-notice').count()), 'the page says it is not live after a reload');
-  },
-};
+  }
+}
