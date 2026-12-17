@@ -81,7 +81,7 @@ def test_ended_unknown_and_tokened_pins_are_left_out(ws, calls):
     net.write_json(publish._ledger_path(ws), led, True)
     publish.pin(ws, "board")
     assert calls[-1][2]["items"] == [{"kind": "app", "title": "board", "url": f"{PUB}/a/board/"}], (
-        "a view token never goes out on this path (A1 does that): query and fragment are dropped"
+        "a token in the address never goes out (only a saved one): query and fragment dropped"
     )
     led["apps"][0]["url"] = "http://192.168.1.10/a/board"  # the relay would refuse the whole list
     net.write_json(publish._ledger_path(ws), led, True)
@@ -307,6 +307,9 @@ def test_only_the_saved_token_of_that_app_goes_out(ws, calls):
     net.write_json(publish._ledger_path(ws), led, True)
     publish.pin(ws, "board")
     assert calls[-1][2]["items"][0]["url"] == f"{PUB}/a/board/"
+    save_token(ws)  # the token in the address is replaced by the saved one, never kept
+    phone_pins.push(ws)
+    assert calls[-1][2]["items"][0]["url"] == f"{PUB}/a/board/?token={TOK}"
     led["apps"][0]["url"] = "https://elsewhere.example/a/board"  # not this workspace's publish server
     led["apps"][0].pop("reach")  # (a private-network app's own address is, A1)
     net.write_json(publish._ledger_path(ws), led, True)
@@ -325,3 +328,10 @@ def test_a_renewed_token_is_sent_again_on_sync(ws, calls):
     save_token(ws, tok=new)
     phone_pins.sync(ws)
     assert len(calls) == n + 1 and new in calls[-1][2]["items"][0]["url"]
+
+
+def test_a_token_that_would_pass_the_relay_limit_is_left_off(ws, monkeypatch):
+    save_token(ws)
+    monkeypatch.setattr(phone_pins, "URL_MAX", len(f"{PUB}/a/board/?token={TOK}") - 1)
+    origins = phone_pins._app_origins(ws)
+    assert phone_pins._app_url(f"{PUB}/a/board/", origins) == f"{PUB}/a/board/"

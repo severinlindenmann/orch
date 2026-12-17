@@ -24,6 +24,7 @@ from orch import net
 
 MAX = 50  # the relay keeps at most 50 (relay-api.md)
 TITLE_MAX = 80
+URL_MAX = 2048  # the relay's limit for a pin's url
 RETRY_S = 600  # after a failed send, `sync` waits this long before it tries again (one log line per try)
 
 
@@ -56,7 +57,7 @@ def _app_url(url: str, origins: list) -> str:
     for origin, tokens in origins:
         whole = phone_view._with_token(bare, origin, tokens)
         if whole != bare:
-            return whole
+            return whole if len(whole) <= URL_MAX else bare  # one item too long: the relay refuses the list
     return bare
 
 
