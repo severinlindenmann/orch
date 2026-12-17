@@ -611,8 +611,9 @@ function relayCode(rc){
  if(!rc)return null;
  const host=String(rc.origin||'').replace(/^https?:\/\//,'');
  if(rc.state==='ready')return panel("Your relay's code",el('div',{class:'form-body'},el('div',{class:'copy-wrap'},el('pre',{class:'copy-box',id:'relay-code'},rc.fingerprint),button('Copy',()=>copy(rc.fingerprint))),
-  sub(rc.name&&rc.name!==host?rc.name+' · '+rc.origin:rc.origin),el('p',{},'Before your relay connects with another relay, you and its admin read your codes to each other on a call.'),
-  el('p',{class:'meta muted'},'Back up the database and the master key together: the keys are kept in the database.')));
+  el('p',{},'Before your relay connects with another relay, you and its admin read your codes to each other on a call.'),
+  // ORCH-3778: one quiet line at the bottom, no raw http:// address (owner rule: no Details toggles).
+  el('p',{class:'meta muted'},'Partners reach it at '+(rc.name&&rc.name!==host?rc.name+' ('+host+')':host)+'. Back up the database and the master key together: the keys are kept in the database.')));
  const cmd='orch-relay admin keys new --confirm-lost';
  return panel("Your relay's code",el('div',{class:'form-body'},el('p',{class:'voice-status'},el('span',{class:'chip danger'},'Keys lost'),' This relay cannot show its code: its keys are missing or the master key cannot open them.'),
   el('p',{},'Restore the database and the master key from the same backup. If there is no backup, run this on the server. New keys give this relay a new code: every relay it was connected with must connect again.'),
@@ -686,16 +687,18 @@ function addPartnerSheet(){const result=el('div',{class:'stack'});let d;
  const f=form(async f=>{const r=await api('/partners/invites','POST',{label:f.elements.label.value.trim()||null});f.hidden=true;inviteResult(result,r);result.querySelector('button')?.focus()},
   sub('Two steps: send them an invite, then compare one code with their admin on a call. Nothing passes before both of you confirmed.'),
   field('Their company name (only you see it)',input('label','',{maxLength:80,placeholder:'e.g. Pilatus Logistik',autocomplete:'off'})),submit('Make invite'));
- d=sheet('Add partner',f,result,el('hr',{'aria-hidden':'true'}),el('p',{class:'meta'},'Got an invite from them instead? ',button('Accept invite',async()=>{await orch.close(d);acceptInviteSheet()},'ghost')));d.onclosed=()=>{if(lastRoute==='partners')route()};f.elements.label.focus()}
+ // ORCH-3778: no divider here (a sheet's stack drew it as a lone dot under Make invite). Accept invite draws the page
+ // first: route() closes every open panel, so the redraw on close used to shut the Accept invite panel at once.
+ d=sheet('Add partner',f,result,el('p',{class:'meta'},'Got an invite from them instead? ',button('Accept invite',async()=>{d.onclosed=null;await orch.close(d);if(lastRoute==='partners')await route();acceptInviteSheet()},'ghost')));d.onclosed=()=>{if(lastRoute==='partners')route()};f.elements.label.focus()}
 function acceptInviteSheet(){let d;
  const f=form(async f=>{const t=f.elements.invite.value.trim();if(!t)throw new FieldError('Paste the invite text.','invite');const p=await api('/partners/accept','POST',{invite:t});await orch.close(d);await route();setParams({open:p.id},true)},
   sub('Paste the invite text their admin sent. Your relay fetches their relay’s card and checks it matches the invite.'),
-  field('Invite text',chk(el('textarea',{name:'invite',rows:4,placeholder:'orch-partner:1:…',autocomplete:'off',spellcheck:false}),needs('Paste the invite text.'))),submit('Check the invite'));
+  field('Invite text',chk(el('textarea',{name:'invite',rows:4,autocomplete:'off',spellcheck:false}),needs('Paste the invite text.'))),submit('Check the invite'));
  d=sheet('Accept invite',f);f.elements.invite.focus()}
 const PARTNER_FILTERS=[['','All',()=>true],['needs','Needs you',p=>p.shown==='needs_you'],['live','Connected',p=>p.state==='active'],['ended','Ended',p=>p.state==='removed']];
 async function partnersPage(v){
  const [data,rc]=await Promise.all([api('/partners'),api('/relay-card').catch(()=>null)]);if(v!==epoch)return;const rows=data.items||[];
- const lv=listView({label:'Partners',search:'partnerSearch',find:'Find a partner',filters:PARTNER_FILTERS.map(([k,l])=>[k,l]),more:15,noun:['partner','partners'],cols:[['Partner','title-cell'],['Address'],['State'],['Last contact']],id:p=>p.id,
+ const lv=listView({label:'Partners',quiet:true,search:'partnerSearch',find:'Find a partner',filters:PARTNER_FILTERS.map(([k,l])=>[k,l]),more:15,noun:['partner','partners'],cols:[['Partner','title-cell'],['Address'],['State'],['Last contact']],id:p=>p.id,
   load:(s,offset,limit)=>{const t=s.q.toLocaleLowerCase(),base=rows.filter(p=>[p.name,p.label,p.origin].some(x=>String(x||'').toLocaleLowerCase().includes(t)));return localPage(base,PARTNER_FILTERS.map(([k,,fn])=>[k,fn]),s,offset,limit)},
   cells:p=>[el('span',{},el('strong',{},p.name||hostOf(p.origin)),p.label&&p.label!==p.name?el('span',{class:'muted'},' · '+p.label):null),hostOf(p.origin),partnerChip(p),p.last_ok_at?ago(p.last_ok_at):'–'],
   none:()=>empty('No partners yet','A partner is another company’s relay. Make an invite, send it to their admin, then compare one code on a call.',button('Add partner',()=>addPartnerSheet(),'primary'))});
@@ -1099,9 +1102,9 @@ function listView(o){
   if(r!==rev||!here())return;
   if(!o.more&&!res.items.length&&res.total&&s.page>1){const lastPage=Math.ceil(res.total/LIST_PAGE);setParams({p:lastPage>1?lastPage:''});return draw()}
   last=res.items;const num=n=>Number(n).toLocaleString(),[one,many]=o.noun,word=n=>n===1?one:many;
-  seg.replaceChildren(...o.filters.map(([k,l])=>el('button',{type:'button',class:'btn','aria-pressed':String(k===s.f),onclick:async()=>{await set({f:k,p:''});seg.querySelector('[aria-pressed=true]')?.focus()}},l+(res.counts?.[k]!=null?' '+num(res.counts[k]):''))));
-  if(!res.items.length){const narrowed=s.f||s.q||(o.extras||[]).some(x=>s[x.param]);body.replaceChildren(narrowed?empty('Nothing matches','Change the filter or the search.',button('Show all',async()=>{const p={f:'',q:'',p:''};for(const x of o.extras||[])p[x.param]='';await set(p);focusSoon(q)},'outline')):o.none());foot.hidden=true;return}
-  body.replaceChildren(el('div',{class:'table-wrap'},el('table',{class:'blk-table data-table compact','aria-label':o.label},
+  seg.replaceChildren(...o.filters.filter(([k])=>!o.quiet||!k||k===s.f||s.q||res.counts?.[k]!==0).map(([k,l])=>el('button',{type:'button',class:'btn','aria-pressed':String(k===s.f),onclick:async()=>{await set({f:k,p:''});seg.querySelector('[aria-pressed=true]')?.focus()}},l+(res.counts?.[k]!=null?' '+num(res.counts[k]):''))));seg.hidden=!!o.quiet&&seg.children.length<2;
+  if(!res.items.length){const narrowed=s.f||s.q||(o.extras||[]).some(x=>s[x.param]);tools.hidden=!!o.quiet&&!narrowed;body.replaceChildren(narrowed?empty('Nothing matches','Change the filter or the search.',button('Show all',async()=>{const p={f:'',q:'',p:''};for(const x of o.extras||[])p[x.param]='';await set(p);focusSoon(q)},'outline')):o.none());foot.hidden=true;return}
+  tools.hidden=false;body.replaceChildren(el('div',{class:'table-wrap'},el('table',{class:'blk-table data-table compact','aria-label':o.label},
    el('thead',{},el('tr',{},o.cols.map(([t,c])=>el('th',c?{scope:'col',class:c}:{scope:'col'},t)))),
    el('tbody',{},res.items.map(it=>{const id=o.id(it);return el('tr',{'data-list-row':id,tabindex:'0',onclick:e=>{if(e.target.closest('input,button,a,label'))return;openRow(id)},onkeydown:e=>{if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();openRow(id)}}},
     o.cells(it).map((c,i)=>el('td',Object.assign({},o.cols[i][1]?{class:o.cols[i][1]}:{},i?{'data-label':o.cols[i][0]}:{}),c)))})))));
@@ -1113,7 +1116,9 @@ function listView(o){
  for(const x of o.extras||[])x.node.onchange=()=>set({[x.param]:x.node.value,p:''});
  let typing;q.oninput=()=>{clearTimeout(typing);typing=setTimeout(()=>set({q:q.value.trim(),p:''}),o.server?250:150)};
  q.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(typing);set({q:q.value.trim(),p:''})}};
- const node=el('section',{class:'card list-card'},el('div',{class:'pad'},el('div',{class:'list-tools'},seg,el('div',{class:'row'},...(o.extras||[]).map(x=>x.node),q))),body,foot);
+ // ORCH-3778: o.quiet hides the tabs and search while the list is empty, the tabs with nothing in them, and a lone All.
+ const tools=el('div',{class:'pad'},el('div',{class:'list-tools'},seg,el('div',{class:'row'},...(o.extras||[]).map(x=>x.node),q)));
+ const node=el('section',{class:'card list-card'},tools,body,foot);
  return {node,draw,find:id=>last.find(it=>o.id(it)===id)};
 }
 // The open= part of the address opens a row's panel; Back closes it. Changed filters draw the list again.
