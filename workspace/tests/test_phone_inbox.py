@@ -112,6 +112,10 @@ def test_put_from_the_phone_puts_the_items_as_its_person_and_names_the_ticket(pr
         cid="3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a02",
     )
     assert all(e["ticket"] is None for e in inbox_sorted.items(proj) if e["id"] in ids)
+    # the first put again with its client_id (a retry whose answer was lost): never done twice
+    _act(run, conn, "m_ia00000000000003", {"do": "put", "items": ids, "ticket": tid})
+    assert all(e["ticket"] is None for e in inbox_sorted.items(proj) if e["id"] in ids)
+    assert [d["ok"] for d in _views(conn)[-1]["body"]["inbox_view"]["done"]] == [True, True]
     check_sent_valid(conn)
 
 

@@ -39,6 +39,7 @@ GROUPS_PUT = 5
 ITEMS = 12
 DONE_KEEP = 10
 DEBOUNCE = 20  # seconds between two views to one phone, unless the phone asked or acted
+LOAD_FLOOR = 5  # seconds: a phone's load asks for a fresh view at most this often
 THUMB_MAX = 65536
 THUMB_KEEP_DAYS = 30
 DOS = ("put", "new", "back", "delete", "restore", "load")
@@ -449,6 +450,14 @@ def act(root: Path, msg: dict, who: str) -> str:
         or not all(isinstance(m, str) and _MID.fullmatch(m) for m in items)
     ):
         return "refused: not an Inbox action"
+    mine = (_load(root)["phones"].get(phone) or {}) if do else {}
+    if isinstance(mine, dict) and any(d.get("client_id") == cid for d in mine.get("done") or []):
+        # the same action again (a retry whose answer was lost): never act twice, send the answer again
+        with contextlib.suppress(Refused, OSError, ValueError):
+            send(root, only={phone}, force=True)
+        return f"Inbox {do}: already done"
+    if do == "load" and isinstance(mine, dict) and time.time() - mine.get("sent", 0) < LOAD_FLOOR:
+        return "Inbox load: sent just now"
     by = "human:" + (line(who, 100) or "phone")
     allowed = scope(root, phone)
     if allowed is not None and items:  # another person's phone acts only on drops of their own phones

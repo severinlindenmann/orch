@@ -61,6 +61,7 @@ struct InboxScreen: View {
             }
             .sheet(item: $choosing) { c in choiceSheet(c) }
             .sheet(item: $opened) { o in InboxItemSheet(item: o.item, group: o.group, workspace: workspace ?? "") }
+            .task(id: workspace.flatMap { model.inboxSnapshots[$0]?.view.rev }) { model.tidyInboxPending() }
         }
         .accessibilityIdentifier("inbox-screen")
     }
@@ -190,7 +191,7 @@ struct InboxScreen: View {
         let sel = picked[g.batch].map { $0.intersection(waiting.map(\.id)) } ?? []
         let pictures = waiting.filter { $0.kind == "picture" }
         let rows = waiting.filter { $0.kind != "picture" }
-        let refusal = model.inboxRefusal(ws, clientIds: model.inboxPending.map(\.clientId))
+        let refusal = model.inboxRefusal(ws, items: Set(g.items.map(\.id)))
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -213,7 +214,16 @@ struct InboxScreen: View {
             if let more = g.itemsMore { Text("\(more) more in this drop on the computer").themeFont(13).foregroundStyle(Theme.muted) }
             Divider().overlay(Theme.border)
             proposal(g)
-            if let refusal { Text(refusal).themeFont(14).foregroundStyle(Theme.warn).accessibilityIdentifier("inbox-refusal") }
+            if let refusal {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.warn)
+                    Text(refusal.words + " · " + (refusal.refusal ?? "Not done.")).themeFont(14).foregroundStyle(Theme.text)
+                    Spacer(minLength: 0)
+                    Button { model.closeInboxRefusal(refusal.clientId) } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Close").foregroundStyle(Theme.muted)
+                }
+                .accessibilityElement(children: .contain).accessibilityIdentifier("inbox-refusal")
+            }
             actions(g, ws: ws, items: sel.isEmpty ? waiting.map(\.id) : waiting.map(\.id).filter(sel.contains))
         }
         .padding(16).themeCard(Theme.Radius.l)
@@ -394,7 +404,7 @@ struct InboxScreen: View {
 
     @ViewBuilder private func doneBar(now: Date) -> some View {
         if let ws = workspace, let p = model.inboxPending.last(where: { p in
-            p.workspace == ws && p.action.do != .load
+            p.workspace == ws && p.action.do != .load && p.phase != .refused
                 && (p.phase == .chosen || p.phase == .sending || p.phase == .failed || now.timeIntervalSince(p.at) < 8)
                 && model.inboxSnapshots[ws].flatMap { InboxRules.answer($0.view, clientId: p.clientId) } == nil
         }) {
@@ -406,7 +416,7 @@ struct InboxScreen: View {
                 Spacer(minLength: 0)
                 if p.phase == .failed {
                     Button("Try again") { Task { await model.sendInbox(p.clientId) } }.buttonStyle(SecondaryButtonStyle()).frame(width: 120)
-                } else if [.put, .new, .delete].contains(p.action.do) {
+                } else if p.canUndo {
                     Button("Undo") { model.undoInbox(p.clientId) }.buttonStyle(SecondaryButtonStyle()).frame(width: 100)
                         .accessibilityIdentifier("inbox-undo")
                 }

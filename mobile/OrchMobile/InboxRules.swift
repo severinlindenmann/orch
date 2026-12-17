@@ -90,7 +90,8 @@ struct InboxAction: Codable, Sendable, Equatable {
 
 /// An action the person chose: shown at once with Undo, sent when the window ends (the answers' Undo, ORCH-3434).
 struct InboxPending: Sendable, Equatable, Identifiable {
-    enum Phase: Sendable, Equatable { case chosen, sending, sent, failed }
+    /// refused: the workspace said no (`done.ok` false); its words stay on the drop's card until the person closes them.
+    enum Phase: Sendable, Equatable { case chosen, sending, sent, failed, refused }
     var id: String { clientId }
     var clientId = UUID().uuidString.lowercased()
     var workspace: String
@@ -101,6 +102,9 @@ struct InboxPending: Sendable, Equatable, Identifiable {
     var target: InboxSnapshot.TicketRef? = nil
     var phase: Phase = .chosen
     var at = Date()
+    var refusal: String? = nil
+    /// Undo is offered while nothing is on its way: before the send, and once it arrived.
+    var canUndo: Bool { (phase == .chosen || phase == .sent) && [.put, .new, .delete].contains(action.do) }
 }
 
 enum InboxRules {
@@ -233,7 +237,7 @@ enum InboxRules {
     static func overlay(_ v: InboxSnapshot, _ pending: [InboxPending], now: Date = Date()) -> InboxSnapshot {
         let answered = Set((v.done ?? []).map(\.clientId))
         var out = v
-        for p in pending where !answered.contains(p.clientId) && p.phase != .failed {
+        for p in pending where !answered.contains(p.clientId) && p.phase != .failed && p.phase != .refused {
             if p.phase == .sent && now.timeIntervalSince(p.at) > pendingWait { continue }
             let ids = Set(p.action.items ?? [])
             for gi in out.groups.indices {

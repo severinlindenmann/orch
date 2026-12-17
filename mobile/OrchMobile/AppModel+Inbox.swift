@@ -66,8 +66,9 @@ extension AppModel {
     func undoInbox(_ clientId: String) {
         guard let i = inboxPending.firstIndex(where: { $0.clientId == clientId }) else { return }
         let p = inboxPending[i]
+        guard p.phase != .sending else { return }   // on its way: Undo comes back once it arrived (never a race)
         haptic(.light)
-        if p.phase == .chosen || p.phase == .failed {
+        if p.phase == .chosen || p.phase == .failed || p.phase == .refused {
             inboxTimers[clientId]?.cancel(); inboxTimers[clientId] = nil
             inboxPending.remove(at: i)
             return
@@ -128,20 +129,29 @@ extension AppModel {
         tidyInboxPending()
     }
 
-    /// Drop pending actions the workspace answered (its `done` names them) or that waited too long.
+    /// Drop pending actions the workspace did (its `done` names them ok) or that waited too long; one it refused
+    /// stays, with its words, until the person closes it.
     func tidyInboxPending(now: Date = Date()) {
         let views = inboxSnapshots
+        for i in inboxPending.indices where inboxPending[i].phase != .refused {
+            if let a = InboxRules.answer(views[inboxPending[i].workspace]?.view, clientId: inboxPending[i].clientId), !a.ok {
+                inboxPending[i].phase = .refused
+                inboxPending[i].refusal = a.words ?? "Not done."
+            }
+        }
         inboxPending.removeAll { p in
+            if p.phase == .refused { return false }
             if InboxRules.answer(views[p.workspace]?.view, clientId: p.clientId) != nil { return true }
             return p.phase == .sent && now.timeIntervalSince(p.at) > InboxRules.pendingWait
         }
     }
 
-    /// The workspace's answer to an action that did not work (shown on the card), nil when it worked or none came.
-    func inboxRefusal(_ workspace: String, clientIds: [String]) -> String? {
-        guard let v = inboxSnapshots[workspace]?.view else { return nil }
-        return (v.done ?? []).last { !$0.ok && clientIds.contains($0.clientId) }?.words
+    /// The workspace's no to an action on these items (shown on that drop's card only).
+    func inboxRefusal(_ workspace: String, items: Set<String>) -> InboxPending? {
+        inboxPending.last { $0.workspace == workspace && $0.phase == .refused && !items.isDisjoint(with: $0.action.items ?? []) }
     }
+
+    func closeInboxRefusal(_ clientId: String) { inboxPending.removeAll { $0.clientId == clientId } }
 
     /// Opening the tab: ask each workspace for a fresh view when this phone's is older than a minute.
     func loadInboxIfOld(now: Date = Date()) async {

@@ -91,6 +91,12 @@ final class InboxPhoneTests: XCTestCase {
         XCTAssertEqual(InboxRules.overlay(v, [failed]).waiting, v.waiting)
         failed.phase = .chosen
         XCTAssertEqual(InboxRules.overlay(v, [failed]).waiting, v.waiting - 1)
+        failed.phase = .refused
+        XCTAssertEqual(InboxRules.overlay(v, [failed]).waiting, v.waiting)   // a no puts it back at once
+        failed.phase = .sending
+        XCTAssertFalse(failed.canUndo)   // never Undo while it is on its way
+        failed.phase = .sent
+        XCTAssertTrue(failed.canUndo)
     }
 
     func testNewestViewWins() throws {
