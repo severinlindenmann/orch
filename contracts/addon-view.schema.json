@@ -51,13 +51,14 @@
     "block": {
       "type": "object",
       "required": ["type"],
-      "properties": { "type": { "enum": ["stat", "list", "calendar", "timeline", "chips", "table", "footnote", "settings", "radio", "split", "chart", "flow", "contacts", "conversations"] } },
+      "properties": { "type": { "enum": ["stat", "list", "calendar", "timeline", "chips", "table", "footnote", "settings", "radio", "split", "chart", "flow", "contacts", "conversations", "workspaces"] } },
       "oneOf": [
         { "$ref": "#/$defs/stat" }, { "$ref": "#/$defs/list" }, { "$ref": "#/$defs/calendar" },
         { "$ref": "#/$defs/timeline" }, { "$ref": "#/$defs/chips" }, { "$ref": "#/$defs/table" },
         { "$ref": "#/$defs/footnote" }, { "$ref": "#/$defs/settings" }, { "$ref": "#/$defs/radio" },
         { "$ref": "#/$defs/split" }, { "$ref": "#/$defs/chart" }, { "$ref": "#/$defs/flow" },
-        { "$ref": "#/$defs/contacts" }, { "$ref": "#/$defs/conversations" }
+        { "$ref": "#/$defs/contacts" }, { "$ref": "#/$defs/conversations" },
+        { "$ref": "#/$defs/workspaces" }
       ]
     },
     "stat": {
@@ -317,6 +318,52 @@
             "withdrawn_at": { "$ref": "#/$defs/time" }
           }
         } }
+      }
+    },
+    "right": { "enum": ["yes", "always", "ask", "no"], "description": "One right on a workspace card: yes = allowed (this once), always = always allowed, ask = allowed but asked each time, no = not allowed (the relay admin decides)." },
+    "rights": { "type": "object", "required": ["tasks", "work"], "additionalProperties": false, "properties": { "tasks": { "$ref": "#/$defs/right" }, "work": { "$ref": "#/$defs/right" } } },
+    "lookicon": { "oneOf": [{ "type": "string", "pattern": "^[a-z0-9-]{1,40}$" }, { "type": "null" }], "description": "An icon id of contracts/look.json; null or unknown = the first letter of the name." },
+    "lookcolor": { "oneOf": [{ "type": "string", "pattern": "^[a-z]{1,20}$" }, { "type": "null" }], "description": "A colour token of contracts/look.json; null or unknown = a colour from the name." },
+    "workspaces": {
+      "type": "object", "required": ["type", "items"], "additionalProperties": false,
+      "description": "The workspaces this one can talk to as contact cards (added 16 Dec 2026, ORCH-4229): this workspace's own card (what the others see), then one card per workspace with its icon and colour, description, tags, whether messages and files go both ways, what you may do there and what it may do here (give tasks, start work), and Open in Chat; a tag filter above the cards; the paired phones in a row below. The dashboard says every word for the states itself. Descriptions are plain text, never markup.",
+      "properties": {
+        "type": { "const": "workspaces" },
+        "title": { "$ref": "#/$defs/text", "maxLength": 60 },
+        "own": { "type": "object", "required": ["name"], "additionalProperties": false, "properties": {
+          "name": { "$ref": "#/$defs/text", "maxLength": 60 },
+          "icon": { "$ref": "#/$defs/lookicon" }, "color": { "$ref": "#/$defs/lookcolor" },
+          "description": { "$ref": "#/$defs/text" },
+          "tags": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z0-9-]{1,24}$" } }
+        } },
+        "items": { "type": "array", "maxItems": 50, "items": {
+          "type": "object", "required": ["id", "name", "online", "tags", "messages", "you", "they"], "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "pattern": "^ws_[a-z0-9]{10}$" },
+            "name": { "$ref": "#/$defs/text", "maxLength": 60 },
+            "icon": { "$ref": "#/$defs/lookicon" }, "color": { "$ref": "#/$defs/lookcolor" },
+            "online": { "type": "boolean" },
+            "seen": { "$ref": "#/$defs/text", "maxLength": 40, "description": "When it was last seen, in words; only when not online." },
+            "description": { "$ref": "#/$defs/text", "description": "UNTRUSTED when the workspace wrote it: plain text only." },
+            "tags": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z0-9-]{1,24}$" } },
+            "messages": { "enum": ["both", "out", "in", "none"], "description": "Messages and files: both ways, only from here to it (out), only from it to here (in), or none." },
+            "you": { "$ref": "#/$defs/rights", "description": "What this workspace may do there." },
+            "they": { "$ref": "#/$defs/rights", "description": "What it may do here." },
+            "link": { "$ref": "#/$defs/link", "description": "app:chat/<workspace id>: its conversation in Chat." },
+            "last": { "$ref": "#/$defs/text", "maxLength": 40, "description": "When the last message went or came, in words." }
+          }
+        } },
+        "phones": { "type": "array", "maxItems": 20, "items": {
+          "type": "object", "required": ["name", "kind", "online"], "additionalProperties": false,
+          "properties": {
+            "name": { "$ref": "#/$defs/text", "maxLength": 60 },
+            "kind": { "enum": ["phone", "browser"] },
+            "online": { "type": "boolean" },
+            "seen": { "$ref": "#/$defs/text", "maxLength": 40 },
+            "days_left": { "type": "integer", "minimum": 0, "description": "Days until the relay removes it unless it is used." }
+          }
+        } },
+        "empty": { "$ref": "#/$defs/empty" }
       }
     },
     "conversations": {
