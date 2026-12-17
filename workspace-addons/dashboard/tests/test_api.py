@@ -1590,3 +1590,21 @@ def test_app_name_is_the_workspace_name_and_safe(tmp_path):
     assert json.loads(app_manifest(""))["name"] == "orch"
     page = named_page(b'<meta name="apple-mobile-web-app-title" content="orch">', '<b>"x"')
     assert page == b'<meta name="apple-mobile-web-app-title" content="&lt;b&gt;&quot;x&quot;">'
+
+
+def test_app_name_without_orch_is_the_folder(tmp_path, monkeypatch):
+    """A stand-alone dashboard (dashboard service) has no orch module: the app is named after the folder and the
+    page still loads (CI light, ORCH-4388)."""
+    import builtins
+
+    from orch_dashboard.server import app_name
+
+    real = builtins.__import__
+
+    def no_orch(name, *a, **k):
+        if name == "orch" or name.startswith("orch."):
+            raise ModuleNotFoundError("No module named 'orch'")
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", no_orch)
+    assert app_name(tmp_path) == tmp_path.name

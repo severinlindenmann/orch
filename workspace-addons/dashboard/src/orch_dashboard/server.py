@@ -547,12 +547,13 @@ APP_TITLE_META = b'<meta name="apple-mobile-web-app-title" content="orch">'
 def app_name(root) -> str:
     """The installed app's name (ORCH-4388, owner q1): this workspace's own name, or its folder's, so each
     workspace's app in the Dock or on the home screen can be told apart. Empty when there is no name."""
-    from orch import config
-
+    folder = root.name if root is not None else ""
     try:
-        name = config.workspace_name(root) or (root.name if root is not None else "")
-    except Exception:  # noqa: BLE001 - an unreadable config: the plain orch name
-        name = ""
+        from orch import config  # a stand-alone dashboard has no orch to ask: then the folder's name
+
+        name = config.workspace_name(root) or folder
+    except Exception:  # noqa: BLE001 - no orch or an unreadable config: the folder's name
+        name = folder
     return "".join(c for c in str(name) if c.isprintable()).strip()[:40]
 
 
