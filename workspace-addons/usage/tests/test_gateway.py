@@ -521,3 +521,20 @@ def test_a_token_replaces_a_service_principal_and_back(setup, cli, ws, standin):
     code, _, err = setup("Databricks EU", SECRET, "--client-id", CLIENT_ID)
     assert code == 0, err
     assert core.read(ws, name)["client_id"] == CLIENT_ID
+
+
+def test_with_no_gateway_set_up_usage_never_picks_one_and_the_page_shows_none(ws, no_switcher):
+    """ORCH-3950: local only stays first class. A workspace with only the helper tool signed in on this computer
+    starts on that tool's own sign-in: Usage names no gateway key, and its page lists no gateway account (adding
+    one is an offer under Add an account, nothing more)."""
+    from orch_usage import cli as usage_cli
+    from orch_usage import page
+
+    ask = {**req(ws), "agent": "claude", "agents": ["claude"]}
+    ans = routing.decide(ws, ask)
+    assert ans["go"] is True and "keyname" not in ans and "gateway" not in json.dumps(ans).lower()
+    m = page.build(usage_cli.gather(ws), ws)
+    assert not any(a.get("gateway") for a in m["accounts"])
+    from orch import gateway as core
+
+    assert core.keys(ws) == []
