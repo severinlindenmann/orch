@@ -630,7 +630,7 @@ async function signaturesPage(v){
    lost?el('span',{class:'chip danger'},'Without the old signature'):el('span',{class:'chip warning'},'Changed'),
    el('div',{class:'actions'},sigAct(w,'approve','Approve','Approving…','Approved. The new signature is now in use.',main?'primary':'small',p),sigAct(w,'reject','Keep current','Keeping…','Kept the current signature.','small',p)))});
  // ORCH-3440 (lists A): the compact table with a filter, search and Show more; a row opens the full code.
- // ORCH-3779: the filter uses the rows' words: Not signed (no signature yet); a blocked, withdrawn or replaced one gets its own filter only when there is one.
+ // ORCH-3779: the filter uses the rows' own words (unsignedLabel); a blocked, withdrawn or replaced key gets its own filter only when there is one.
  const VALID=[['','All',()=>true],['other',unsignedLabel,w=>!w.key],...(rows.some(w=>w.key&&w.key.state!=='active')?[['ended','Blocked or withdrawn',w=>!!w.key&&w.key.state!=='active']]:[]),['valid','Valid',w=>w.key?.state==='active']];
  const openSig=w=>{const k=w.key;return sheet(w.name,el('div',{class:'row'},k?sigChip(k.state):el('span',{class:'chip outline'},unsignedLabel)),k?el('pre',{class:'copy-box full'},k.fingerprint||'—'):sub('No signature yet: this workspace has not updated orch.'),k?sub('Since '+time(k.registered_at)):null,
    ...(w.ended||[]).map(e=>el('div',{},sub('Earlier · '+(SIG_STATE[e.state]||[e.state])[0]+' · '+time(e.at)),el('pre',{class:'copy-box full'},e.fingerprint||'—'))),
