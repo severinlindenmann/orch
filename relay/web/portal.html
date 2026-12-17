@@ -43,10 +43,13 @@ function touched(){const u=$('#upd');if(!u)return;lastOk=Date.now();u.textConten
 let lastOk=0;setInterval(()=>{const u=$('#upd');if(u&&lastOk&&token)u.textContent='Updated '+ago(lastOk)},30000)
 class FieldError extends Error{constructor(m,field){super(m);this.field=field}}
 // Inline error next to the cause; the user's input is kept.
-function errBody(e,retry){return [el('span',{},e.message||'Something went wrong. Try again.'),retry?el('button',{type:'button',class:'small',onclick:retry},'Try again'):null].filter(Boolean)}
+// ORCH-3748: a script error (the page is older than the relay, or a bug) never shows its raw text.
+const SCRIPT_ERRORS=['TypeError','ReferenceError','SyntaxError','RangeError','URIError'];
+function plainError(e){return !e||SCRIPT_ERRORS.includes(e.name)?'Something on this page went wrong. Reload the page to get the newest version.':e.message||'Something went wrong. Try again.'}
+function errBody(e,retry){return [el('span',{},plainError(e)),retry?el('button',{type:'button',class:'small',onclick:retry},'Try again'):null].filter(Boolean)}
 function showError(scope,e,retry){
  if(e.name==='AbortError')return;
- if(!scope){orch.toast(e.message||'Something went wrong. Try again.','error');return}
+ if(!scope){orch.toast(plainError(e),'error');return}
  const target=e.field&&scope.elements?.[e.field];
  let box=target?target.closest('.field')?.querySelector('.field-error'):scope.querySelector(':scope > .form-error');
  if(!box){box=el('div',{class:'form-error',role:'alert',id:'err-'+Math.random().toString(36).slice(2,8)});const s=scope.querySelector('button[type=submit]');if(target){box.className='field-error';target.closest('.field').append(box)}else s?s.before(box):scope.append(box)}
@@ -142,7 +145,7 @@ function promptResult(r,title,extra){
  show(...head('',title),el('section',{class:'card form-body'},extra||null,el('p',{},'Copy this and paste it into your helper, in the project that should use this workspace.'),el('div',{class:'copy-wrap'},el('pre',{class:'copy-box',id:'install-prompt'},r.prompt||''),button('Copy',()=>copy(r.prompt||''))),el('p',{class:'meta muted'},'This is shown only once. Copy it before you leave this page.'),el('a',{href:'#overview',class:'btn ghost',onclick:e=>{if(location.hash==='#overview'){e.preventDefault();route()}}},'Done')));
 }
 let lastSeenShown='';
-function status(w){let t='Online';if(!w.online){t=w.last_seen?'Last seen '+ago(w.last_seen):'Not connected yet';const full=t;if(t===lastSeenShown)t='Offline';else lastSeenShown=t;return el('span',{class:'status',title:full},el('span',{class:'dot idle'}),t)}return el('span',{class:'status running'},el('span',{class:'dot live'}),t)}
+function status(w){let t='Online';if(!w.online){t=w.last_seen?'Last seen '+ago(w.last_seen):'Not set up yet';const full=t;if(t===lastSeenShown)t='Offline';else lastSeenShown=t;return el('span',{class:'status',title:full},el('span',{class:'dot idle'}),t)}return el('span',{class:'status running'},el('span',{class:'dot live'}),t)}
 function reviewCard(w){
  const p=w.pending,tagText=t=>(t&&t.length)?t.join(', '):'none';
  const line=(label,cur,next)=>[el('span',{class:'diff-label'},label),el('span',{class:'muted'},cur),el('span',{},next)];
@@ -154,7 +157,7 @@ function reviewCard(w){
   try{await api('/workspaces/'+enc(w.id)+'/profile/'+path,'POST',{rev:p.rev});handled=true;await refreshRow(w.id,done,true)}
   catch(e){
    if(!handled&&(e.status===409||e.status===404)){try{await refreshRow(w.id,e.status===409?w.name+' sent a newer version while you were looking. Check the text, then confirm or keep the current text.':'This change was already handled.',true,true);return}catch{}}
-   box.querySelectorAll('.actions button').forEach(x=>{x.disabled=false});result.className='review-note form-error';result.textContent=/try again[.!]?$/i.test(e.message||'')?e.message:(e.message||'Something went wrong.')+' Try again.';busy(b,false);b.focus()}
+   box.querySelectorAll('.actions button').forEach(x=>{x.disabled=false});result.className='review-note form-error';result.textContent=SCRIPT_ERRORS.includes(e.name)?plainError(e):/try again[.!]?$/i.test(e.message||'')?e.message:(e.message||'Something went wrong.')+' Try again.';busy(b,false);b.focus()}
   finally{delete box.dataset.busy}}},label);return b};
  box.append(result,el('div',{class:'actions'},act('Confirm','Confirming…','approve','Confirmed. The new text is now in use.','primary'),act('Keep current','Keeping…','reject','Kept the current text.','small')));
  return box;
@@ -226,8 +229,8 @@ async function overview(v){
  const tile=(label,value,href,...notes)=>{const parts=notes.filter(Boolean);
   if(parts.every(x=>typeof x==='string'))return el('a',{class:'stat-tile',href},el('span',{class:'stat-label'},label),el('span',{class:'stat-value'},value),el('span',{class:'stat-delta'},parts.join(' · ')));
   return el('div',{class:'stat-tile'},el('span',{class:'stat-label'},label),el('a',{class:'stat-value',href,'aria-label':label+': '+value},value),el('span',{class:'stat-delta'},...parts.flatMap((x,i)=>[i?' · ':null,typeof x==='string'?x:link(x[0],x[1])]).filter(Boolean)))};
- const tiles=el('div',{class:'stat-row four'},tile('Workspaces',num(workspaces.length),'#workspaces',[num(on)+' online','#workspaces?f=online'],never?[num(never)+' not connected yet','#workspaces?f=never']:null),
-  tile('Phones and browsers',num(phoneList.length),'#phones',[num(pOn)+' online','#phones?f=online'],pNew?[num(pNew)+' not set up','#phones?f=waiting']:null),
+ const tiles=el('div',{class:'stat-row four'},tile('Workspaces',num(workspaces.length),'#workspaces',[num(on)+' online','#workspaces?f=online'],never?[num(never)+' not set up yet','#workspaces?f=never']:null),
+  tile('Phones and browsers',num(phoneList.length),'#phones',[num(pOn)+' online','#phones?f=online'],pNew?[num(pNew)+' not set up yet','#phones?f=waiting']:null),
   ppl?tile('People',num(ppl.counts.all),'#people',[num(ppl.counts.set_up)+' set up','#people?f=set_up']):null,
   tile('Messages waiting',num(waiting),waitWs.length?'#workspaces?f=waiting':'#workspaces',waitWs.length?'for '+num(waitWs.length)+(waitWs.length===1?' workspace':' workspaces'):'Nothing waits'));
  const busiest=panel('Busiest connections',...((top.items||[]).filter(x=>isKnown(x.from)&&isKnown(x.to)).map(x=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},name(x.from)+' → '+name(x.to)),el('p',{class:'meta muted'},num(x.messages)+(x.messages===1?' message':' messages')))))));busiest.firstChild.append(el('span',{class:'meta muted'},'this week'));
@@ -366,7 +369,9 @@ async function rules(v){
 function workspaceSelect(label='All workspaces'){return el('select',{'aria-label':'Filter by workspace'},el('option',{value:''},label),workspaces.map(w=>el('option',{value:w.id},w.name)))}
 const clock=v=>{const d=new Date(v);return isNaN(d)?'':d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})};
 // O-31 (B): one list of one-line rows, loaded page by page and by day, with search; P-015: progress hidden by default.
-const ticketLabel=m=>{const t=body(m)?.update?.title;return typeof t==='string'&&t.trim()?t.trim():m.ticket||''};
+// ORCH-3748: a ticket shows by its title or its key (ORCH-12); a raw id (t_7k3f9q) means nothing to an admin.
+const ticketKey=t=>typeof t==='string'&&/^[A-Z][A-Z0-9]*-\d+$/.test(t)?t:'';
+const ticketLabel=m=>{const t=body(m)?.update?.title;return typeof t==='string'&&t.trim()?t.trim():ticketKey(m.ticket)};
 // The admin API supplies only the acknowledgement flag, not a pickup timestamp.
 // How long a message has waited, short: '4 min', '3 h', '1 d' (the full time stays in the row's title).
 function since(v){const d=new Date(typeof v==='number'&&v<1e12?v*1000:v);if(isNaN(d))return time(v);const s=Math.max(0,(Date.now()-d)/1000);if(s<3600)return Math.max(1,Math.round(s/60))+' min';if(s<86400)return Math.round(s/3600)+' h';return Math.round(s/86400)+' d'}
@@ -390,7 +395,7 @@ function messageSheet(m){
  const b=body(m),tl=ticketLabel(m),files=m.type==='file'?(Array.isArray(b?.files)?b.files:[b]):[];
  return sheet(name(m.from)+' → '+name(m.to),
   sub(time(m.created_at)+' · '+(typeLabel[m.type]||'Update')+' · '+deliveryLabel(m)),
-  tl?el('p',{},el('span',{class:'chip',title:m.ticket||''},tl)):null,
+  tl?el('p',{},el('span',{class:'chip',title:tl},tl)):null,
   files.length?el('div',{class:'row'},files.map(f=>el('span',{class:'chip file-chip'},uiIcon('file'),(f?.name||f?.filename||'A file')+(f?.size!==undefined?' · '+bytes(f.size):'')))):el('p',{class:'message-text expanded'},m.type==='question'?(typeof b==='string'?b:b?.text||'A question'):readable(m)),
   m.type==='question'&&Array.isArray(b?.options)?el('div',{class:'row'},b.options.map(o=>el('span',{class:'chip'},typeof o==='string'?o:o?.label||o?.text||''))):null);
 }
@@ -424,7 +429,7 @@ function messages(v){
     for(const m of (r.items||[])){if(!past.checked&&!(isKnown(m.from)&&isKnown(m.to))){hiddenPast++;continue}render(m);got++}
     next=r.next;if(next&&seenPages.has(next))throw Error('The relay repeated a page. Try again.');if(next)seenPages.add(next)}while(next&&got<40&&++guard<40);
    if(!shown)list.append(empty(search.value.trim()?'Nothing found':day.value?'No messages on this day':'No messages',search.value.trim()?'No message matches “'+search.value.trim()+'”'+(day.value?' on this day':'')+'. Check the spelling or clear the search.':hiddenPast?'Everything here is from past connections.':hiddenProgress?'Only progress updates here. Untick Hide progress updates to see them.':'Nothing matches yet. Messages between your workspaces and phones show up here.',search.value.trim()||day.value?button('Clear search and day',()=>{search.value='';day.value='';apply()},'outline'):null));
-   summary();more.hidden=!next}catch(e){if(v!==epoch||rev!==revision)return;if(refreshDraft)throw e;if(reset)list.replaceChildren(empty('Messages could not be loaded',e.message,button('Try again',()=>load(true))));else showError(null,e)}}
+   summary();more.hidden=!next}catch(e){if(v!==epoch||rev!==revision)return;if(refreshDraft)throw e;if(reset)list.replaceChildren(empty('Messages could not be loaded',plainError(e),button('Try again',()=>load(true))));else showError(null,e)}}
  let openId='',typing;
  async function sync(p){
   if(filterKey(p)!==lastKey){fromParams(p);lastKey=filterKey(p);load(true)}
@@ -597,7 +602,7 @@ async function config(v){
 }
 async function webhooks(v){
  const hooks=await all('/webhooks');if(v!==epoch)return;const filter=workspaceSelect(),list=panel('Webhooks'),rows=el('div');list.append(rows);
- function render(){const items=hooks.filter(h=>isKnown(h.workspace)&&(!filter.value||h.workspace===filter.value));rows.replaceChildren(...(items.length?items.map(h=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},name(h.workspace)),sub((h.last_call_at?'Last event '+ago(h.last_call_at):'No events yet')+' · Made '+time(h.created_at)+(h.ticket?' · for ticket '+h.ticket:''))),el('span',{class:'chip'},h.mode==='once'?'One time':'Ongoing'),moreMenu(name(h.workspace),button('Delete webhook',async()=>{if(!await confirmDialog('Delete this webhook?','Outside services using it stop working.','Delete webhook'))return;await api('/webhooks/'+enc(h.id),'DELETE');hooks.splice(hooks.indexOf(h),1);render();toast('Webhook deleted');focusMain()},'ghost danger')))):[empty('No webhooks','Your helpers create these when an outside service should wake a workspace.')]))}
+ function render(){const items=hooks.filter(h=>isKnown(h.workspace)&&(!filter.value||h.workspace===filter.value));rows.replaceChildren(...(items.length?items.map(h=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},name(h.workspace)),sub((h.last_call_at?'Last event '+ago(h.last_call_at):'No events yet')+' · Made '+time(h.created_at)+(ticketKey(h.ticket)?' · for ticket '+h.ticket:''))),el('span',{class:'chip'},h.mode==='once'?'One time':'Ongoing'),moreMenu(name(h.workspace),button('Delete webhook',async()=>{if(!await confirmDialog('Delete this webhook?','Outside services using it stop working.','Delete webhook'))return;await api('/webhooks/'+enc(h.id),'DELETE');hooks.splice(hooks.indexOf(h),1);render();toast('Webhook deleted');focusMain()},'ghost danger')))):[empty('No webhooks','Your helpers create these when an outside service should wake a workspace.')]))}
  filter.onchange=render;render();show(...head('','Webhooks'),el('div',{class:'filters'},field('Workspace',filter)),list);
 }
 
@@ -822,7 +827,7 @@ async function subscriberActivity(s,host){
  async function load(failed){const rev=++revision;filters.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',String(!!i===failed)));content.replaceChildren(sub('Loading…'));
   try{const r=await api(subscriberPath(s)+'/log'+(failed?'?failed=1':''));if(v!==epoch||rev!==revision||!card.isConnected)return;
    const headers=['Time','What','Event','Result'];content.replaceChildren(r.items?.length?el('table',{class:'sub-log'},el('thead',{},el('tr',{},headers.map(t=>el('th',{scope:'col'},t)))),el('tbody',{},r.items.map(row=>el('tr',{},[time(row.at),labels[row.what]||row.what,row.event||'—',row.result||'—'].map((value,i)=>el('td',{'data-label':headers[i],class:i===3?(row.ok?'sub-ok':'sub-warn'):''},value)))))):empty('No activity yet',failed?'No failed activity for this subscriber.':'Calls and changes will appear here.'));
-  }catch(e){if(v===epoch&&rev===revision&&card.isConnected)content.replaceChildren(empty('Could not load activity',e.message,button('Try again',()=>load(failed))))}
+  }catch(e){if(v===epoch&&rev===revision&&card.isConnected)content.replaceChildren(empty('Could not load activity',plainError(e),button('Try again',()=>load(failed))))}
  }
  [false,true].forEach(failed=>filters.append(el('button',{type:'button',class:'chip','aria-pressed':String(!failed),onclick:()=>load(failed)},failed?'Failed':'All')));await load(false);
 }
@@ -849,7 +854,7 @@ function idleLine(x,gone){if(x.unlinked_at)return el('div',{class:'sub'},el('spa
 // the phone's panel. New phone code is the top button (browsers sign in with an account, ORCH-4140).
 // ORCH-3747: Online, Offline and Not set up hold every phone once; Seen long ago is the part of Offline the relay
 // removes first. The relay counts the same way (state in admin.rs list_phones).
-const PHONE_FILTERS=[['','All'],['online','Online'],['offline','Offline'],['waiting','Not set up'],['away','Seen long ago']];
+const PHONE_FILTERS=[['','All'],['online','Online'],['offline','Offline'],['waiting','Not set up yet'],['away','Seen long ago']];
 function phoneKey(p){return p.paired===false?'waiting':p.online?'online':'offline'}
 function phoneStatus(p){if(p.paired===false)return 'Not set up yet';if(p.online)return 'Online';return p.last_seen?'Last seen '+ago(p.last_seen):'Not online'}
 function reachText(ids){const k=(ids||[]).filter(id=>workspaces.some(w=>w.id===id));return k.length===1?wsName(k[0]):k.length?k.length+' workspaces':'No workspace'}
@@ -994,10 +999,10 @@ function dashboardForm(w){const f=form(async f=>{const url=f.elements.dashboard.
 // The master widgets sheet (data-table, list-tools) is on only for list pages that use it, so no other page changes look.
 // Every page but these four is a list page (ORCH-3440).
 const WIDGET_PAGES=screens.map(([k])=>k).filter(k=>!['messages','config','webhooks','add'].includes(k)),WS_PAGE=15;
-// ORCH-3747: one rule per state, used by these tabs and by the Overview. Online, Offline and Not connected yet hold
+// ORCH-3747: one rule per state, used by these tabs and by the Overview. Online, Offline and Not set up yet hold
 // every workspace once.
 const WS_STATE={online:w=>!!w.online,offline:w=>!w.online&&!!w.last_seen,never:w=>!w.online&&!w.last_seen,waiting:w=>Number(w.unread)>0};
-const WS_FILTERS=[['','All',()=>true],['online','Online',WS_STATE.online],['offline','Offline',WS_STATE.offline],['never','Not connected yet',WS_STATE.never],['waiting','Messages waiting',WS_STATE.waiting],['noaddr','No dashboard address',w=>!w.dashboard_url],['update','Needs update',w=>!!w.phone_outdated],['webapp','Web app on',w=>webAppOn(w)]];
+const WS_FILTERS=[['','All',()=>true],['online','Online',WS_STATE.online],['offline','Offline',WS_STATE.offline],['never','Not set up yet',WS_STATE.never],['waiting','Messages waiting',WS_STATE.waiting],['noaddr','No dashboard address',w=>!w.dashboard_url],['update','Needs update',w=>!!w.phone_outdated],['webapp','Web app on',w=>webAppOn(w)]];
 // ORCH-4140: the Web app switch per workspace; the workspace may turn it off for itself (that wins)
 function webAppOn(w){return !!w.web_app?.on&&!w.web_app?.workspace_off}
 function webAppState(w){return !w.web_app?.on?'Off':w.web_app.workspace_off?'Off (turned off by the workspace)':'On'}
@@ -1037,13 +1042,13 @@ async function workspacesPage(v){
 }
 // ORCH-3440 (people A): the relay sends one page of people at a time and searches and filters itself; a row opens the
 // person's panel with the workspaces they can open. Add person is the top button.
-const PEOPLE_FILTERS=[['','All'],['set_up','Set up'],['waiting','Waiting for setup']];
+const PEOPLE_FILTERS=[['','All'],['set_up','Set up'],['waiting','Not set up yet']];
 // ORCH-4140: the browsers a person is signed in with in the web app; the admin ends one at once
 async function signOutBrowser(b,after){if(!await confirmDialog('Sign out '+b.name+'?','The browser is signed out at once. The person can sign in again with their account.','Sign out browser'))return;await api('/browsers/'+enc(b.id)+'/signout','POST');toast(b.name+' signed out');if(after)await after()}
 function browserLines(p,after){const list=p.browsers||[];if(!list.length)return '–';return el('div',{class:'stack'},list.map(b=>el('div',{class:'row'},el('span',{class:'grow'},b.name,el('span',{class:'meta muted'},' · '+(b.online?'Now':b.last_seen?ago(b.last_seen):'Not seen yet'))),el('button',{type:'button',class:'btn outline sm',onclick:e=>{e.stopPropagation();signOutBrowser(b,after).catch(err=>showError(null,err))}},'Sign out this browser'))))}
 function personSheet(p,after){const pick=accessPicker(p.workspaces||{},true);let d;
  const f=form(async f=>{const r=await api('/people/'+enc(p.id),'PATCH',{workspaces:pick.value()});p.workspaces=r.workspaces;pick.reset(r.workspaces);toast('Saved');if(after)await after()},pick.node,el('div',{class:'actions'},submit('Save access')));dirtySave(f,()=>JSON.stringify(Object.entries(pick.value()).sort()));
- d=sheet(p.name,sub([p.email,p.set_up?'Set up':'Waiting for setup'].filter(Boolean).join(' · ')),(p.links||[]).length?sub('Also signs in with: '+p.links.map(l=>l.provider).join(', ')):null,f,
+ d=sheet(p.name,sub([p.email,p.set_up?'Set up':'Not set up yet'].filter(Boolean).join(' · ')),(p.links||[]).length?sub('Also signs in with: '+p.links.map(l=>l.provider).join(', ')):null,f,
   el('h3',{},'Browsers'),(p.browsers||[]).length?browserLines(p,async()=>{p.browsers=(await api('/people/'+enc(p.id))).browsers;await orch.close(d);if(after)await after()}):sub('Not signed in with a browser. They sign in at this relay’s /app page with their account.'),
   el('div',{class:'actions'},button('New setup link',()=>resetPerson(p),'outline'),button('Remove person',()=>removePerson(p),'ghost danger')));return d}
 function addPersonSheet(){const pick=accessPicker({},true),result=el('div',{class:'stack'});let d;
@@ -1055,7 +1060,7 @@ async function peoplePage(v){
  const lv=listView({label:'People',search:'peopleSearch',find:'Find by name or e-mail',server:true,filters:PEOPLE_FILTERS,extras:[{param:'ws',node:wsSel}],noun:['person','people'],
   cols:[['Name','title-cell'],['E-mail'],['Can open'],['Sign-in'],['Browsers']],id:p=>p.id,
   load:async(s,offset,limit)=>{const q=new URLSearchParams({limit,offset});if(s.q)q.set('q',s.q);if(s.f)q.set('state',s.f);if(s.ws)q.set('ws',s.ws);const r=await api('/people?'+q);return {items:r.items||[],total:Number(r.total)||0,counts:{'':r.counts?.all,set_up:r.counts?.set_up,waiting:r.counts?.waiting}}},
-  cells:p=>[el('strong',{},p.name),p.email||'–',canOpenText(p),p.set_up?'Set up':el('span',{class:'chip warning'},'Waiting for setup'),browserLines(p,()=>lv.draw())],
+  cells:p=>[el('strong',{},p.name),p.email||'–',canOpenText(p),p.set_up?'Set up':el('span',{class:'chip warning'},'Not set up yet'),browserLines(p,()=>lv.draw())],
   none:()=>empty('No people yet','Add a person: they get a setup link to choose a password.',button('Add person',()=>addPersonSheet(),'primary'))});
  const [top]=await Promise.all([api('/people?limit=1'),lv.draw()]);if(v!==epoch)return;
  show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'People'),el('p',{class:'meta muted'},Number(top.counts?.all||0).toLocaleString()+' · '+Number(top.counts?.set_up||0).toLocaleString()+' set up')),lv.node);
@@ -1078,7 +1083,7 @@ function workspaceSheet(w){let d;const gsel=groupOptions(el('select',{name:'grou
  d=sheet(w.name,status(w),versionLine(w),outdatedLine(w),idleLine(w,'Unlinked'),sub(Number(w.unread)?Number(w.unread)+(Number(w.unread)===1?' message waiting':' messages waiting'):'No messages waiting'),dashboardForm(w),webAppRow(w),el('h3',{},'Connections'),connections,edit,el('div',{class:'danger-zone'},button('Replace access key',async()=>{if(!await confirmDialog('Replace the access key?','The current key for '+w.name+' stops working and you must reconnect it.','Replace access key'))return;const r=await api('/workspaces/'+enc(w.id)+'/token','POST');await orch.close(d);promptResult(r,'New access key')}),button('Remove workspace',async()=>{let n;try{n=(await api('/workspaces/'+enc(w.id)+'/removal')||{}).removes||{}}catch(e){showError(null,e);return}if(!await confirmDialog('Remove “'+w.name+'”?',removeText(n),'Remove workspace'))return;await api('/workspaces/'+enc(w.id),'DELETE');await orch.close(d);toast(w.name+' removed');await route();focusMain()},'danger')));
  return d;
 }
-function networkStatus(w){return w.unlinked_at?'Unlinked':w.idle_warning?'Unlinked in '+daysWord(w.days_left)+' without contact':w.online?'Online':w.last_seen?'Last seen '+ago(w.last_seen):'Not connected yet'}
+function networkStatus(w){return w.unlinked_at?'Unlinked':w.idle_warning?'Unlinked in '+daysWord(w.days_left)+' without contact':w.online?'Online':w.last_seen?'Last seen '+ago(w.last_seen):'Not set up yet'}
 
 // ---------- list pages (ORCH-3440 layout A, owner 8 Dec) ----------
 // One compact table with filters and their counts, search, 15 rows a page (or Show more for short lists); a row opens
@@ -1095,7 +1100,7 @@ function listView(o){
  async function draw(){const s=state(),r=++rev;
   for(const x of o.extras||[])x.node.value=[...x.node.options].some(op=>op.value===s[x.param])?s[x.param]:'';if(document.activeElement!==q)q.value=s.q;
   const size=o.more?more:LIST_PAGE,offset=o.more?0:(s.page-1)*LIST_PAGE;let res;
-  try{res=await o.load(s,offset,size)}catch(e){if(r!==rev||!here()||e.name==='AbortError')return;if(refreshDraft)throw e;body.replaceChildren(empty('This list could not be loaded',e.message,button('Try again',()=>draw())));foot.hidden=true;return}
+  try{res=await o.load(s,offset,size)}catch(e){if(r!==rev||!here()||e.name==='AbortError')return;if(refreshDraft)throw e;body.replaceChildren(empty('This list could not be loaded',plainError(e),button('Try again',()=>draw())));foot.hidden=true;return}
   if(r!==rev||!here())return;
   if(!o.more&&!res.items.length&&res.total&&s.page>1){const lastPage=Math.ceil(res.total/LIST_PAGE);setParams({p:lastPage>1?lastPage:''});return draw()}
   last=res.items;const num=n=>Number(n).toLocaleString(),[one,many]=o.noun,word=n=>n===1?one:many;
@@ -1167,7 +1172,7 @@ document.body.classList.remove('menu-open');$('#menu').setAttribute('aria-expand
  if(!token){auth();return}document.body.classList.remove('signedout');const v=++epoch;
  const topAdd=$('#top-add'),top=TOP_ACTIONS[key];topWanted=!!top;pageLoading=true;syncTopAdd();if(top){topAdd.textContent=top[0];topAdd.href=typeof top[1]==='string'?top[1]:'#'+key;topAdd.onclick=typeof top[1]==='function'?e=>{e.preventDefault();top[1]()}:null}document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));const changed=lastRoute!==null&&lastRoute!==key;lastRoute=key;
  pageLoading=true;const slow=loadingTimer=setTimeout(()=>{if(v===epoch)app.replaceChildren(skeleton())},300);
- try{await loadPage(v);if(v===epoch){touched();if(changed)orch.enter(app)}}catch(e){if(v!==epoch||!token)return;show(panel('This page could not be loaded',empty('Could not load this page',e.message,button('Try again',()=>route()))))}finally{clearTimeout(slow);if(v===epoch){pageLoading=false;syncTopAdd()}}
+ try{await loadPage(v);if(v===epoch){touched();if(changed)orch.enter(app)}}catch(e){if(v!==epoch||!token)return;show(panel('This page could not be loaded',empty('Could not load this page',plainError(e),button('Try again',()=>route()))))}finally{clearTimeout(slow);if(v===epoch){pageLoading=false;syncTopAdd()}}
 }
 for(const [key,title,hidden]of screens)if(!hidden){if(['groups','webhooks'].includes(key))$('#nav').append(el('hr',{'aria-hidden':'true'}));$('#nav').append(el('a',{href:'#'+key,class:'nav-item'},uiIcon(key),title))}
 // P-011: the skip link moves focus past the menu to the page title without changing the address.
