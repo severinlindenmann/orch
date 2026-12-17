@@ -104,10 +104,8 @@ def record(root: Path, entry: dict) -> None:
             return
         if d["kind"] == "did" and not _once_an_hour(root, str(entry.get("rule")), str(entry.get("do"))):
             return
-        rulelog.record(
-            root, AREA, d["what"], d["by"], after=d.get("after"), kind=d["kind"], ticket=entry.get("ticket")
-        )
-    except Exception:  # noqa: BLE001
+        rulelog.record(root, AREA, d["what"], d["by"], after=d.get("after"), kind=d["kind"], ticket=entry.get("ticket"))
+    except Exception:  # noqa: BLE001, S110 - the rule is already saved; the log line is extra
         pass
 
 

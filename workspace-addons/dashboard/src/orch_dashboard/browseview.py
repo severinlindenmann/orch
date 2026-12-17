@@ -456,7 +456,10 @@ def _sites_save(
             if names:
                 trouble = _sites_cli(root, orch_bin, tid, verb, names)
                 if trouble and verb == "add" and gone_now:
-                    return 409, f"The sites you took out are gone, but the new ones were not added ({trouble[:120]}). Try again."
+                    return (
+                        409,
+                        f"The sites you took out are gone, but the new ones were not added ({trouble[:120]}). Try again.",
+                    )
                 if trouble:
                     return 409, f"The list could not be saved ({trouble[:120]}). Try again."
         doc["saved"] = True

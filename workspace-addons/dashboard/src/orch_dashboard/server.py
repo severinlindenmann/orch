@@ -1773,10 +1773,14 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
-        if path == "/api/rules":  # ORCH-4334: the Rules page (every recorded rule change, the areas and their "now" line)
+        if (
+            path == "/api/rules"
+        ):  # ORCH-4334: the Rules page (every recorded rule change, the areas and their "now" line)
             from .data import load_rule_changes
 
-            d = load_rule_changes(self.root, self.orch_bin, (parse_qs(query).get("before") or [""])[0] or None)
+            d = load_rule_changes(
+                self.root, self.orch_bin, (parse_qs(query).get("before") or [""])[0] or None
+            )
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")

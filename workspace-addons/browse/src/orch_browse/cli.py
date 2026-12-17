@@ -239,7 +239,9 @@ def _browser(root: Path, tid: str, cmd: str, rest: list[str]) -> tuple[int, str]
     return (0 if r.get("ok") else 2), r.get("out", "")
 
 
-def _sites(root: Path, tid: str | None, rest: list[str], as_json: bool, by: str | None = None) -> tuple[int, str]:
+def _sites(
+    root: Path, tid: str | None, rest: list[str], as_json: bool, by: str | None = None
+) -> tuple[int, str]:
     """The ticket's own list, or with tid None the workspace's permanent one (O-21). `list` for a ticket shows
     what may open: both lists, each site with where it comes from."""
     action = rest[0] if rest else "list"
@@ -298,7 +300,9 @@ def _sites(root: Path, tid: str | None, rest: list[str], as_json: bool, by: str 
     return 0, f"{verb}{scope}: {shown}. The browser uses the list from its next request."
 
 
-def _rule_log(root: Path, tid, action: str, names: list[str], before: list[str], after: list[str], by) -> None:
+def _rule_log(
+    root: Path, tid, action: str, names: list[str], before: list[str], after: list[str], by
+) -> None:
     """The one rules log (orch.rulelog, area "web", ORCH-4334): one line per change that really changed a list.
     Never raises: the list is already saved."""
     try:
@@ -320,7 +324,7 @@ def _rule_log(root: Path, tid, action: str, names: list[str], before: list[str],
             after=f"{len(after)} sites",
             ticket=tid,
         )
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001, S110 - the list is already saved; the log line is extra
         pass
 
 
@@ -401,7 +405,9 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(USAGE)
         return 0
-    if len(argv) == 2 and argv[0] == "rules" and argv[1] in ("now", "past"):  # the rules page's reads (hidden)
+    if (
+        len(argv) == 2 and argv[0] == "rules" and argv[1] in ("now", "past")
+    ):  # the rules page's reads (hidden)
         return _rules_read(argv[1])
     p = argparse.ArgumentParser(prog="orch browse", add_help=False)
     p.add_argument("--ticket")

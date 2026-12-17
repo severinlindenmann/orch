@@ -20,10 +20,12 @@ def test_a_limit_change_is_one_row_in_the_rules_log(cli, fake_switcher, ws):
 
 def test_what_usage_does_by_itself_is_a_did_line_by_orch(ws):
     from orch import rulelog
+
     from orch_usage import rulelines, store
 
     rulelines.record_rows(
-        ws, [{"at": store.now(), "who": "usage", "what": "switched to Main", "label": "Usage", "after": "Main"}]
+        ws,
+        [{"at": store.now(), "who": "usage", "what": "switched to Main", "label": "Usage", "after": "Main"}],
     )
     assert rulelog.read(ws, area="spending") == []  # not a person's change
     rows = rulelog.read(ws, area="spending", did=True)
@@ -32,6 +34,7 @@ def test_what_usage_does_by_itself_is_a_did_line_by_orch(ws):
 
 def test_a_seen_warning_is_not_a_rule_change(ws):
     from orch import rulelog
+
     from orch_usage import rulelines
 
     rulelines.record_rows(ws, [{"who": "human:Anna", "what": "warning seen: x", "label": "Usage"}])

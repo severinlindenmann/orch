@@ -22,7 +22,9 @@ def _limit(lim: dict) -> str:
     try:
         v = store.fmt_value(lim["value"], lim["unit"])
         p = lim["period"]
-        return f"{v} until {str(lim.get('until') or '')[:10]}" if p == "until" else f"{v} per {PERIOD.get(p, p)}"
+        return (
+            f"{v} until {str(lim.get('until') or '')[:10]}" if p == "until" else f"{v} per {PERIOD.get(p, p)}"
+        )
     except (KeyError, TypeError, ValueError):
         return "a limit"
 
@@ -82,7 +84,7 @@ def record_rows(root: Path, rows: list[dict]) -> None:
                 rulelog.record(
                     root, AREA, d["what"], d["by"], before=d["before"], after=d["after"], kind=d["kind"]
                 )
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001, S110 - already in Usage's own history; the log line is extra
         pass
 
 
@@ -103,7 +105,7 @@ def now_line(root: Path) -> str:
     with_limit = [a for a in accounts if (a.get("rule") or {}).get("limits")]
     free = [a["label"] for a in accounts if a not in with_limit]
     n = len(with_limit)
-    head = f"{n} account{'s' if n != 1 else ''} stop{'' if n == 1 else ''} at {'its' if n == 1 else 'their'} limit"
+    head = f"{n} account{'s' if n != 1 else ''} stop{'s' if n == 1 else ''} at {'its' if n == 1 else 'their'} limit"
     if n == 0:
         head = "No account has a limit"
     if not free or n == 0:

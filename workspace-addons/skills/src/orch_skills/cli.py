@@ -122,7 +122,7 @@ def _rule_log(root: Path, who: str, what: str, item: dict) -> None:
         from orch import rulelog
 
         rulelog.record(root, "skills", _rule_what(what, item.get("name"), item.get("kind")), who)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001, S110 - the change is already made; the log line is extra
         pass
 
 

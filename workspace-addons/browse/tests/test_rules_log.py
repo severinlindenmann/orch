@@ -32,7 +32,10 @@ def run(capsys, *argv):
 def test_adding_and_removing_a_site_is_one_row_each(ws, capsys):
     from orch import rulelog
 
-    assert run(capsys, "sites", "--workspace", "add", "example.com", "docs.python.org", "--by", "human:Anna")[0] == 0
+    assert (
+        run(capsys, "sites", "--workspace", "add", "example.com", "docs.python.org", "--by", "human:Anna")[0]
+        == 0
+    )
     assert run(capsys, "sites", "add", "t_abc123", "sbb.ch", "--by", "human:Anna")[0] == 0
     assert run(capsys, "sites", "--workspace", "remove", "example.com", "--by", "human:Anna")[0] == 0
     rows = rulelog.read(ws, area="web")

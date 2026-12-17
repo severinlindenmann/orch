@@ -1498,7 +1498,11 @@ def load_rule_changes(root: Path, orch_bin: str | None, before: str | None = Non
             return None
         args += ["--before", before]
     d = run_orch(orch_bin, args, root, timeout=20.0)
-    return d if isinstance(d, dict) and isinstance(d.get("changes"), list) and isinstance(d.get("areas"), list) else None
+    return (
+        d
+        if isinstance(d, dict) and isinstance(d.get("changes"), list) and isinstance(d.get("areas"), list)
+        else None
+    )
 
 
 def load_chat_day(root: Path, orch_bin: str | None, day: str) -> dict | None:

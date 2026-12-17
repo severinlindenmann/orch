@@ -5,6 +5,7 @@ import json
 import pytest
 
 from orch_monitor import cli, rulelines, store
+
 from .test_cli import ADD, person, run  # noqa: F401  (the fixtures)
 
 
@@ -14,7 +15,7 @@ def _rows(root, did=False):
     return rulelog.read(root, area="computer", did=did)
 
 
-def test_a_rule_added_and_switched_by_a_person_are_rows(capsys, person):
+def test_a_rule_added_and_switched_by_a_person_are_rows(capsys, person):  # noqa: F811
     root, _ = person
     capsys.readouterr()  # the fixtures' own output
     rc, out, _ = run(capsys, *ADD, "--by", "human:Anna", "--title", "Simulators at most 2")
@@ -29,7 +30,7 @@ def test_a_rule_added_and_switched_by_a_person_are_rows(capsys, person):
     assert all(r["by"] == "human:Anna" and r["kind"] == "change" for r in rows)
 
 
-def test_a_removed_rule_keeps_its_name(capsys, person):
+def test_a_removed_rule_keeps_its_name(capsys, person):  # noqa: F811
     root, _ = person
     capsys.readouterr()  # the fixtures' own output
     rid = json.loads(run(capsys, *ADD, "--by", "human:Anna", "--title", "Simulators at most 2")[1])["id"]
@@ -54,7 +55,7 @@ def test_loop_rows_are_one_did_line_per_rule_per_hour(ws):
     assert _rows(root) == []  # a did line is not a person's change
 
 
-def test_now_and_past_print_json(capsys, person):
+def test_now_and_past_print_json(capsys, person):  # noqa: F811
     root, _ = person
     capsys.readouterr()  # the fixtures' own output
     rid = json.loads(run(capsys, *ADD, "--by", "human:Anna", "--title", "Simulators at most 2")[1])["id"]
