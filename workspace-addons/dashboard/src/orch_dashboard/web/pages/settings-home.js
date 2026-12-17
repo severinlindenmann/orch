@@ -257,6 +257,7 @@ function ownMadeLine(m) {
 }
 function ownControl(r, busy) {
   if (r.state === 'broken') return settingsText('span', {className:'meta warn', 'data-key':'own-broken-' + r.name}, 'Not valid');
+  if (shOpen === r.name) return null;  // its open card holds the one Turn on (one filled button on the page)
   const word = r.state === 'changed' ? 'Look at the change' : 'Turn on';
   return h('button', {type:'button', className:'btn ' + (r.state === 'changed' ? 'outline' : 'primary') + ' sm', 'data-own-act':'open', 'data-name':r.name, 'data-key':'own-open-' + r.name, disabled:busy || !!ownBusy}, word);
 }
