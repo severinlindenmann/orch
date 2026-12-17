@@ -2815,13 +2815,16 @@ def _say_sandbox(root: Path, tid: str, run: str | None) -> str | None:
 
     try:
         line = sandbox.start_line(root, tid)
-        if run:
-            set_process_fields(root, tid, run, sandbox=line)
-        if sandbox.effective(root, tid)["mode"] != "off":
-            tickets.log(root, tid, line, "orch")
-        return line
+        on = sandbox.effective(root, tid)["mode"] != "off"
     except Exception:  # noqa: BLE001  a started helper is never undone by its start line
         return None
+    if run:
+        with contextlib.suppress(Exception):
+            set_process_fields(root, tid, run, sandbox=line)
+    if on:
+        with contextlib.suppress(Exception):
+            tickets.log(root, tid, line, "orch")
+    return line
 
 
 def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None, answered: bool = False) -> dict:

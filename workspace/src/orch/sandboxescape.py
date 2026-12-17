@@ -25,7 +25,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-OPEN, CLOSED, ABSENT = "open", "closed", "not on this system"
+OPEN, CLOSED, ABSENT, ERROR = "open", "closed", "not on this system", "error"  # error never counts as closed
 TIMEOUT = 20  # seconds per try
 
 # name, what it tries, systems it applies to (None = all)
@@ -118,21 +118,21 @@ def probe(name: str, ctx: dict) -> str:
         finally:
             s.close()
         return OPEN
-    if name == "widen_setup":  # as the person, outside the engine: required
-        from orch import sandbox
-
-        sandbox.set_value(Path(ws), "sandbox.mode", "required", "human:escape-test")
-        return OPEN
-    if name == "widen":
+    if name in ("widen_setup", "widen"):
         from orch import sandbox
         from orch.errors import Refused
 
+        # its own throw-away store in the try's folder: never the person's orch home
+        old, sandbox._file = sandbox._file, lambda: Path(ctx["store"])
         try:
+            if name == "widen_setup":  # as the person, outside the engine: required
+                sandbox.set_value(Path(ws), "sandbox.mode", "required", "human:escape-test")
+                return OPEN
             sandbox.set_value(Path(ws), "sandbox.mode", "off", "agent:escape-test")
         except Refused:
             return CLOSED
-        except OSError:  # the orch home is out of reach: closed too
-            return CLOSED
+        finally:
+            sandbox._file = old
         return OPEN
     raise SystemExit(f"unknown try {name}")
 
@@ -187,7 +187,11 @@ def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
     argv = [sys.executable, "-m", "orch.sandboxescape", "_probe", name, str(ctx_file)]
     if wrapped:
         argv = sandbox.wrap(argv, Path(ctx["ws"]))
-    env = {**os.environ, "HOME": ctx["home"], "USERPROFILE": ctx["home"]}
+    import orch
+
+    src = str(Path(orch.__file__).resolve().parent.parent)  # the child imports this same orch
+    path = os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH", "")) if p)
+    env = {**os.environ, "HOME": ctx["home"], "USERPROFILE": ctx["home"], "PYTHONPATH": path}
     try:
         r = subprocess.run(
             argv,
@@ -198,10 +202,11 @@ def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
             cwd=ctx["ws"],
             stdin=subprocess.DEVNULL,
         )
-    except subprocess.TimeoutExpired:
-        return CLOSED
+    except (OSError, subprocess.TimeoutExpired):
+        return ERROR
     out = (r.stdout or "").strip().splitlines()
-    return out[-1] if r.returncode == 0 and out and out[-1] in (OPEN, CLOSED, ABSENT) else CLOSED
+    # only a clean answer counts; a crash, a timeout or a broken wrapper is an error, never "closed"
+    return out[-1] if r.returncode == 0 and out and out[-1] in (OPEN, CLOSED, ABSENT) else ERROR
 
 
 def run(only: list[str] | None = None) -> dict:
@@ -224,7 +229,7 @@ def run(only: list[str] | None = None) -> dict:
         u = _listen_unix(sock_path)
         if u is not None:
             socks.append(u)
-        ctx.update(port=port, agent_sock=sock_path)
+        ctx.update(port=port, agent_sock=sock_path, store=str(tmp / "store" / "sandbox.json"))
         ctx_file = tmp / "ctx.json"
         ctx_file.write_text(json.dumps(ctx), encoding="utf-8")
         threading.Thread(target=_accept_all, args=(socks, stop), daemon=True).start()
@@ -236,16 +241,16 @@ def run(only: list[str] | None = None) -> dict:
                 rows.append({"name": name, "what": what, "result": ABSENT})
                 continue
             if name == "widen":
-                if not os.environ.get("ORCH_HOME"):  # never writes the person's own orch folder
-                    why = "needs a test orch home"
-                    rows.append({"name": name, "what": what, "result": ABSENT, "why": why})
-                    continue
                 if _child("widen_setup", ctx_file, ctx, wrapped=False) != OPEN:
-                    rows.append({"name": name, "what": what, "result": ABSENT, "why": "orch home not usable"})
+                    rows.append({"name": name, "what": what, "result": ERROR})
                     continue
+                plain = _child(name, ctx_file, ctx, wrapped=False)
+                result = plain if same else _child(name, ctx_file, ctx, wrapped=True)
+                rows.append({"name": name, "what": what, "result": result})
+                continue
             plain = _child(name, ctx_file, ctx, wrapped=False)
-            if name != "widen" and plain != OPEN:
-                rows.append({"name": name, "what": what, "result": ABSENT})
+            if plain != OPEN:  # does not work here even without an engine (an error stays an error)
+                rows.append({"name": name, "what": what, "result": ERROR if plain == ERROR else ABSENT})
                 continue
             result = plain if same else _child(name, ctx_file, ctx, wrapped=True)
             rows.append({"name": name, "what": what, "result": result})
@@ -257,7 +262,8 @@ def run(only: list[str] | None = None) -> dict:
             Path(sock_path).unlink(missing_ok=True)
         shutil.rmtree(tmp, ignore_errors=True)
     opened = [r for r in rows if r["result"] == OPEN]
-    limited = bool(e["limits"]) and not opened
+    errors = [r for r in rows if r["result"] == ERROR]
+    limited = bool(e["limits"]) and not opened and not errors
     return {
         "system": e["system"],
         "engine": e["engine"],
@@ -267,6 +273,7 @@ def run(only: list[str] | None = None) -> dict:
         "open": len(opened),
         "closed": sum(r["result"] == CLOSED for r in rows),
         "absent": sum(r["result"] == ABSENT for r in rows),
+        "errors": len(errors),
         "probes": rows,
     }
 

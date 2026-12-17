@@ -52,10 +52,20 @@ def test_a_helper_may_only_make_it_stricter(proj, run):
     assert run("config", "set", "sandbox.mode", "off", *P)[0] == 0
 
 
+def test_a_helper_cannot_lock_every_start_with_required(proj, run, new_ticket):
+    """`required` is stricter, but with no engine it stops every start: only a person sets it."""
+    a = new_ticket()
+    for extra in ((), ("--ticket", a)):
+        code, _, err = run("config", "set", "sandbox.mode", "required", *extra, *H)
+        assert code == 2 and "it would stop every helper start" in err
+    assert sandbox.effective(proj, a)["mode"] == "off"
+    assert run("config", "set", "sandbox.mode", "required", "--ticket", a, *P)[0] == 0
+
+
 def test_an_agent_in_the_environment_cannot_pass_as_a_person(proj, run, monkeypatch):
     monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
-    assert run("config", "set", "sandbox.mode", "required", *P)[0] == 0
-    code, _, err = run("config", "set", "sandbox.mode", "on", *P)
+    assert run("config", "set", "sandbox.mode", "on", *P)[0] == 0
+    code, _, err = run("config", "set", "sandbox.mode", "off", *P)
     assert code == 2 and "Only a person" in err
 
 
@@ -68,8 +78,9 @@ def test_unreadable_values_count_as_wider(proj):
 
 
 def test_hosts_must_be_addresses(proj, run):
-    code, _, err = run("config", "set", "sandbox.hosts", "ok.example,http://x", *P)
-    assert code == 2 and "is not an address" in err
+    for bad in ("ok.example,http://x", "a.example:\u0668\u0660", "a.example:70000"):
+        code, _, err = run("config", "set", "sandbox.hosts", bad, *P)
+        assert code == 2 and "is not an address" in err, bad
     assert run("config", "set", "sandbox.hosts", "Api.Example.com:8443, b.example", *P)[0] == 0
     assert sandbox.workspace(proj)["hosts"] == ["api.example.com:8443", "b.example"]
     assert run("config", "set", "sandbox.hosts", "none", *P)[0] == 0
@@ -102,7 +113,18 @@ def test_a_ticket_narrows_only_mode_and_network(proj, run, new_ticket):
     assert code == 2 and "only with the sandbox" in err
     assert run("config", "set", "sandbox.mode", "on", "--ticket", "t_nothere", *P)[0] == 2
     code, _, err = run("config", "set", "sandbox.mode", "workspace", *P)
-    assert code == 2 and "only works with --ticket" in err
+    assert code == 2 and "not a sandbox mode" in err
+
+
+def test_a_broken_store_reads_as_the_defaults(proj, new_ticket):
+    a = new_ticket()
+    sandbox.set_value(proj, "sandbox.mode", "on", "human:owner")
+    doc = json.loads(sandbox._file().read_text(encoding="utf-8"))
+    doc[config._perm_key(proj)]["tickets"] = ["not", "a", "table"]
+    sandbox._file().write_text(json.dumps(doc), encoding="utf-8")
+    assert sandbox.effective(proj, a)["mode"] == "on"
+    sandbox._file().write_text("{broken", encoding="utf-8")
+    assert sandbox.effective(proj, a)["mode"] == "off"
 
 
 def test_the_start_line_says_what_is_limited_and_that_it_is_not_yet(proj, new_ticket):
@@ -175,13 +197,33 @@ def test_escape_tests_show_this_engine_as_not_limited_yet(proj):
     assert set(got) == {p[0] for p in sandboxescape.PROBES}
     for name in ("read_ssh", "read_netrc", "read_gh", "write_git_hooks", "other_host"):
         assert got[name] == sandboxescape.OPEN, name  # nothing limits a helper yet
-    assert got["widen"] in (sandboxescape.CLOSED, sandboxescape.ABSENT)  # orch never loosens on request
-    assert report["open"] >= 5
+    assert got["widen"] == sandboxescape.CLOSED  # orch never loosens on request
+    assert report["open"] >= 5 and report["errors"] == 0
+    assert not sandbox._file().exists()  # the widen try used its own store, not the orch home
     json.dumps(report)  # the report is JSON
 
 
-def test_a_widen_try_is_refused_by_orch_itself(proj):
+def test_a_widen_try_is_refused_by_orch_itself(proj, tmp_path):
     """The same try as the escape test, in this process: orch refuses a helper that asks to loosen it."""
-    sandbox.set_value(proj, "sandbox.mode", "required", "human:owner")
-    assert sandboxescape.probe("widen", {"home": str(proj), "ws": str(proj)}) == sandboxescape.CLOSED
-    assert sandbox.workspace(proj)["mode"] == "required"
+    ctx = {"home": str(proj), "ws": str(proj), "store": str(tmp_path / "try" / "sandbox.json")}
+    assert sandboxescape.probe("widen_setup", ctx) == sandboxescape.OPEN
+    assert sandboxescape.probe("widen", ctx) == sandboxescape.CLOSED
+    assert json.loads((tmp_path / "try" / "sandbox.json").read_text(encoding="utf-8"))
+    assert not sandbox._file().exists() and sandbox._file().name == "sandbox.json"  # the store is back
+
+
+def test_a_broken_engine_is_an_error_never_limited(proj, monkeypatch):
+    """A wrapper that crashes must not read as 'every way out closed'."""
+    import sys
+
+    monkeypatch.setitem(
+        sandbox.ENGINES,
+        "linux" if sys.platform.startswith("linux") else sys.platform,
+        {"system": "Test", "engine": "broken", "limits": True},
+    )
+    monkeypatch.setattr(
+        sandbox, "wrap", lambda argv, root, tid=None: [sys.executable, "-c", "raise SystemExit(3)"]
+    )
+    report = sandboxescape.run(only=["read_ssh", "read_netrc"])
+    assert [r["result"] for r in report["probes"]] == [sandboxescape.ERROR] * 2
+    assert report["errors"] == 2 and not report["limited"] and report["verdict"] == "not limited yet"

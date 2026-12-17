@@ -32,7 +32,7 @@ TICKET_KEYS = ("sandbox.mode", "sandbox.network")
 CLEAR = "workspace"  # `orch config set sandbox.mode workspace --ticket <id>`: the workspace's value again
 MAX_HOSTS = 50
 _LABEL = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
-_HOST = re.compile(rf"^(?=.{{1,253}}\Z){_LABEL}(\.{_LABEL})*(:\d{{1,5}})?\Z")
+_HOST = re.compile(rf"^(?=.{{1,253}}\Z){_LABEL}(\.{_LABEL})*(:[0-9]{{1,5}})?\Z")
 _TID = re.compile(r"^t_[a-z0-9]{1,32}\Z")
 
 # One engine per system: the step that builds it sets `limits` once every escape test passes there.
@@ -109,7 +109,8 @@ def ticket(root: Path | None, tid: str | None) -> dict:
     """The ticket's own narrowing (only the keys it set)."""
     if root is None or not tid:
         return {}
-    t = (_mine(root).get("tickets") or {}).get(tid)
+    all_t = _mine(root).get("tickets")
+    t = all_t.get(tid) if isinstance(all_t, dict) else None
     return {k: v for k, v in _clean(t).items() if k != "hosts"} if isinstance(t, dict) else {}
 
 
@@ -147,7 +148,7 @@ def _parse(key: str, value: str):
     if v in ("", "none"):
         return []
     hosts = sorted({h.strip() for h in v.split(",") if h.strip()})
-    bad = [h for h in hosts if not _HOST.match(h)]
+    bad = [h for h in hosts if not _HOST.match(h) or int(h.rpartition(":")[2] if ":" in h else 1) > 65535]
     if bad:
         raise Refused(
             f"'{bad[0][:80]}' is not an address. Give host names like api.example.com, comma separated."
@@ -161,7 +162,7 @@ def wider(root: Path, key: str, value: str, tid: str | None = None) -> bool:
     """Would this value let helpers do more than what is in force now (for the ticket, when given)?
     Fails closed: a value that cannot be read counts as wider."""
     try:
-        new = _parse(key, value) if str(value).strip().lower() != CLEAR else None
+        new = None if tid and str(value).strip().lower() == CLEAR else _parse(key, value)
     except Refused:
         return True
     now = effective(root, tid) if tid else workspace(root)
@@ -193,6 +194,18 @@ def set_value(root: Path, key: str, value: str, who: str, tid: str | None = None
         tid = _check_tid(root, tid)
         if key not in TICKET_KEYS:
             raise Refused("A ticket narrows only sandbox.mode and sandbox.network.")
+    if (
+        not person
+        and key == "sandbox.mode"
+        and str(value).strip().lower() == "required"
+        and not engine()["limits"]
+    ):
+        # stricter on paper, but with no engine it stops every start: a helper must not lock the person out
+        raise Refused(
+            "Only a person sets the sandbox to required while orch cannot limit helpers on "
+            f"{engine()['system']}: "
+            "it would stop every helper start. Ask the person on your ticket with orch ask."
+        )
     if not person and wider(root, key, value, tid):
         import shlex
 
@@ -203,9 +216,7 @@ def set_value(root: Path, key: str, value: str, who: str, tid: str | None = None
             + shlex.quote(f"orch config set {key} {shlex.quote(str(value))}{target}")
         )
     name = key.split(".", 1)[1]
-    clear = str(value).strip().lower() == CLEAR
-    if clear and not tid:
-        raise Refused(f"'{CLEAR}' only works with --ticket: the ticket follows the workspace again.")
+    clear = bool(tid) and str(value).strip().lower() == CLEAR
     new = None if clear else _parse(key, value)
 
     def change(mine: dict) -> None:
