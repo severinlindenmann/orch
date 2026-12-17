@@ -167,14 +167,21 @@ def main(argv: list[str] | None = None) -> int:
         service.write_ready(Path(args.ready_file), srv.server_address[1])
     service.watch_superseded(root, srv)  # a later start replaced this one: it ends (ORCH-3967)
     print(f"orch dashboard for {root.name}: http://127.0.0.1:{srv.server_address[1]}  (Ctrl+C to stop)")
-    why = why or srv.remote_error
-    if why:
-        print(f"Other computers cannot open it: {why}", flush=True)
-    elif srv.remote_server is not None:
-        threading.Thread(target=srv.remote_server.serve_forever, daemon=True, name="remote").start()
-        print(f"Other computers: port {listen[1]} on {listen[0]} (sign in with a link from orch)", flush=True)
-        if listen[0] == remote.ALL:
-            print("Other computers: listening on all addresses, also the local network", flush=True)
+    if why or not srv.remote_servers:
+        why = why or srv.remote_error
+        if why:
+            print(f"Other computers cannot open it: {why}", flush=True)
+    else:
+        for other in srv.remote_servers:
+            threading.Thread(target=other.serve_forever, daemon=True, name="remote").start()
+            host, rport = other.server_address[:2]
+            print(f"Other computers: port {rport} on {host} (sign in with a link from orch)", flush=True)
+            if host == remote.ALL:
+                print("Other computers: listening on all addresses, also the local network", flush=True)
+        if srv.remote_error:
+            print(f"Other computers: {srv.remote_error}", flush=True)
+        if note := _older_note(root):
+            print(f"Other computers: {note}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -198,13 +205,25 @@ def _remote_on(root: Path) -> bool:
     return _listen(root)[0] is not None
 
 
-def _listen(root: Path) -> tuple[tuple[str, int] | None, str | None]:
-    """(address, port) for other computers from the [dashboard] setting, or None; a broken setting says why."""
+def _listen(root: Path):
+    """(address, port) for other computers from the [dashboard] setting, a list of them for an older
+    all-addresses setting (ORCH-4391), or None; a broken setting says why."""
     try:
         s = remote.settings(root)
     except Exception as e:  # noqa: BLE001 - a bad setting leaves the dashboard local, never down
         return None, str(e)
-    return ((s["listen"], s["port"]), None) if s else (None, None)
+    if not s:
+        return None, None
+    found = remote.addresses(s)
+    return (found[0] if len(found) == 1 else found), None
+
+
+def _older_note(root: Path) -> str:
+    try:
+        s = remote.settings(root)
+    except Exception:  # noqa: BLE001 - _listen already said why
+        return ""
+    return remote.older_note(s) if s else ""
 
 
 def _remote(args, root: Path) -> int:
@@ -242,6 +261,8 @@ def _remote(args, root: Path) -> int:
             )
         elif s.get("url"):
             text += f" The gateway passes it on to port {s['port']} on {s['listen']}."
+        if note := remote.older_note(s):
+            text += " " + note
     if args.action != "status":
         text += " Restart the dashboard to apply it: orch stop, then orch start."
     out({"on": s is not None, **({**s, "url": remote.url(s)} if s else {})}, text)
