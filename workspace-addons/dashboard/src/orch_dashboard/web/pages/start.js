@@ -3,7 +3,7 @@
 // (continue, fresh start with tool and model, an earlier session; helper places in use), it says Starting… until the
 // helper runs, a double click starts one run, and a greyed choice says why.
 // A page puts startHost(t, key, opts) where the button goes; after each render startMount(main) builds the button once
-// per host (mounts skip reconcile) and feeds it the newest state. Earlier sessions come from GET /api/sessions/<ticket>.
+// per host (mounts skip reconcile) and feeds it the newest state. Earlier sessions come from GET /api/sessions/many (several tickets in one read).
 
 const startOpts = new Map();  // host key -> {label, continueLabel, style, align, fresh, caretOnly, before, running}
 const startSess = new Map();  // ticket id -> {at, data}
@@ -16,11 +16,24 @@ function startSessions(id, ran = true) {
   const hit = startSess.get(id);
   if (hit && Date.now() - hit.at < 15000) return hit.data;
   startSess.set(id, {at:Date.now(), data:hit?.data || null});
-  fetch('/api/sessions/' + encodeURIComponent(id)).then(r => r.ok ? r.json() : {available:false}).catch(() => ({available:false})).then(data => {
-    startSess.set(id, {at:Date.now(), data});
-    startRefresh(id);
-  });
+  if (!startAsk.size) Promise.resolve().then(startAskAll);
+  startAsk.add(id);
   return hit?.data || null;
+}
+// ORCH-4273: the buttons of one draw ask together, in reads of up to 50 tickets (GET /api/sessions/many): one read per
+// row (about 26 on a Tickets list open) queued behind the browser's six connections and held the list's reopen.
+const startAsk = new Set();
+const UNREAD = Object.freeze({available:false});
+function startAskAll() {
+  const ids = [...startAsk];
+  startAsk.clear();
+  for (let i = 0; i < ids.length; i += 50) {
+    const part = ids.slice(i, i + 50);
+    fetch('/api/sessions/many?ids=' + part.map(encodeURIComponent).join(',')).then(r => r.ok ? r.json() : {}).catch(() => ({})).then(got => {
+      const lists = got && typeof got.lists === 'object' && got.lists ? got.lists : {};
+      part.forEach(id => { startSess.set(id, {at:Date.now(), data:lists[id] || UNREAD}); startRefresh(id); });
+    });
+  }
 }
 // What the button needs from the page state, read fresh on every render.
 function startFacts(t, o = {}) {

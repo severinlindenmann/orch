@@ -72,6 +72,23 @@ def listing(root: Path, orch_bin: str | None, tid: str) -> dict:
     return out
 
 
+TICKET = re.compile(r"t_[a-z0-9]{6,16}")
+MANY_MAX = 60  # ticket ids in one read: more than one Tickets list page shows Start buttons for
+MANY_WORKERS = 3  # unkept lists read side by side, as the single reads went through the three read workers
+
+
+def listings(root: Path, orch_bin: str | None, ids) -> dict:
+    """{ticket id: listing()} for several tickets in one read (ORCH-4273); a malformed id is left out, at most
+    MANY_MAX. Kept lists answer at once; the others are read side by side."""
+    want = list(dict.fromkeys(i for i in ids if isinstance(i, str) and TICKET.fullmatch(i)))[:MANY_MAX]
+    if len(want) <= 1:
+        return {tid: listing(root, orch_bin, tid) for tid in want}
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=min(MANY_WORKERS, len(want))) as pool:
+        return dict(zip(want, pool.map(lambda tid: listing(root, orch_bin, tid), want)))
+
+
 def _listing(root: Path, orch_bin: str | None, tid: str) -> dict:
     d = run_orch(orch_bin, ["run", "history", tid, "--json"], root, timeout=15.0)
     rows = d.get("sessions") if isinstance(d, dict) else None
