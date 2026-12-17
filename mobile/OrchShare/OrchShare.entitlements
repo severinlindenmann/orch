@@ -6,5 +6,9 @@
 	<array>
 		<string>group.io.severin.orch</string>
 	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)io.severin.orch.shared</string>
+	</array>
 </dict>
 </plist>

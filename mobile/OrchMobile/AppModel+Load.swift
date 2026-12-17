@@ -54,6 +54,7 @@ extension AppModel {
     /// `TicketLoad.wait`. One load per ticket at a time; a cancelled task (the screen closed) stops waiting, and a page
     /// that comes later still folds in through the feed.
     func loadTicket(workspace: String, ticket: String, now: Date = Date()) async {
+        rememberOpenTicket(workspace: workspace, ticket: ticket)   // the share sheet offers it first (ORCH-4004)
         let key = Self.loadKey(workspace: workspace, ticket: ticket)
         if ticketLoads[key]?.phase == .loading { return }
         if let asked = ticketLoadAsked[key], now.timeIntervalSince(asked) < TicketLoad.again, ticketLoads[key] == nil { return }

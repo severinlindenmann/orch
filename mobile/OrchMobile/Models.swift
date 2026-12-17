@@ -352,7 +352,9 @@ struct TextBody: Codable, Sendable, Equatable {
     /// This phone's extra take of the new topic its reply_to started (`body.join`, ORCH-3546): shown in that topic.
     var join: Bool? = nil
     /// Workspace texts that only update a card and never show as a chat bubble.
-    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting || isLoad }
+    /// This phone's share into the workspace's Inbox (`body.drop`, ORCH-4004): never a bubble, never a new topic.
+    var isDrop: Bool = false
+    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting || isLoad || isDrop }
     /// Empty when the text only carries attachments, a voice memo, a location or feedback.
     var text: String = ""
     /// Work update about the message's ticket; nil on a plain text.
@@ -394,7 +396,7 @@ struct TextBody: Codable, Sendable, Equatable {
     }
     private enum CodingKeys: String, CodingKey {
         case text, update, clientId, general, speak, attachments, voice, location, feedback, ticketView, proposalResult, reviewResult, takenBack, toolAlert
-        case sorted, move, load, join
+        case sorted, move, load, join, drop
         case group, groupEvent, by, via, phone, day, origin, echoOf, toPerson, task, sharedFiles
     }
     init(from d: Decoder) throws {
@@ -412,6 +414,7 @@ struct TextBody: Codable, Sendable, Equatable {
         sorted = try? c.decodeIfPresent(SortedLine.self, forKey: .sorted)
         move = try? c.decodeIfPresent(ItemMove.self, forKey: .move)
         isLoad = c.contains(.load)
+        isDrop = c.contains(.drop)
         join = try? c.decodeIfPresent(Bool.self, forKey: .join)
         text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
         update = try? c.decodeIfPresent(TextUpdate.self, forKey: .update)
@@ -443,6 +446,7 @@ struct TextBody: Codable, Sendable, Equatable {
         try c.encodeIfPresent(toolAlert, forKey: .toolAlert)
         try c.encodeIfPresent(sorted, forKey: .sorted); try c.encodeIfPresent(move, forKey: .move)
         if isLoad { try c.encode(true, forKey: .load) }
+        if isDrop { try c.encode(true, forKey: .drop) }
         try c.encodeIfPresent(join, forKey: .join)
         if !text.isEmpty { try c.encode(text, forKey: .text) }
         try c.encodeIfPresent(update, forKey: .update); try c.encodeIfPresent(clientId, forKey: .clientId)
@@ -1149,8 +1153,11 @@ struct SendRequest: Codable, Sendable, Equatable {
     var load: Bool? = nil
     /// An extra take of the new topic `replyTo` started, sent before its ack (ORCH-3546). Only with replyTo, no ticket, no general.
     var join: Bool? = nil
+    /// Send to orch (ORCH-4004): what the person shared from another app goes to the workspace's Inbox, never to a helper
+    /// until it is on a ticket. With text, files or voice and an optional picked ticket; nothing else.
+    var drop: Bool? = nil
 
-    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove, badLoad, badJoin }
+    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove, badLoad, badJoin, badDrop }
     static let maxBlobBytes = 25 * 1024 * 1024
     static func isClientId(_ s: String) -> Bool { s.range(of: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", options: .regularExpression) != nil }
 
@@ -1173,6 +1180,11 @@ struct SendRequest: Codable, Sendable, Equatable {
                   replyTo == nil, text == nil, attachments == nil, voice == nil, location == nil, feedback == nil, team == nil,
                   humanReview == nil, move == nil else { throw Problem.badLoad }
             return
+        }
+        if let d = drop {
+            guard d, general != true, replyTo == nil, move == nil, load == nil, join == nil, feedback == nil, team == nil,
+                  humanReview == nil, location == nil else { throw Problem.badDrop }
+            if let t = ticket, t.range(of: "^t_[a-z0-9]{6,16}$", options: .regularExpression) == nil { throw Problem.badDrop }
         }
         guard (text?.isEmpty == false) || !(attachments ?? []).isEmpty || voice != nil || location != nil || feedback != nil else { throw Problem.nothingToSend }
         if general == true, ticket != nil { throw Problem.generalWithTicket }
