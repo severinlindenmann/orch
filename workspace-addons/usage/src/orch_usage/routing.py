@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import apikey, computer, gateway, left, store, switching, when
@@ -93,6 +93,56 @@ def only_keys(root: Path) -> bool:
     except (ValueError, ImportError):
         return "only_keys" in text  # a broken file that names it: closed, never a subscription by mistake
     return isinstance(v, dict) and v.get("only_keys") is True
+
+
+POLICIES = ("direct", "gateway", "fallback")
+
+
+def gateway_policy(root: Path) -> str | None:
+    """[usage] gateway_policy in .orch/config.toml (ORCH-3949): how helper starts here use model gateways.
+    direct: never a gateway; gateway: only gateways (a gateway that does not answer holds the start);
+    fallback: gateways first, and a gateway that does not answer gives the start to the next account, said on
+    the ticket. None (not set): accounts in their order; a gateway that does not answer holds the start (never a
+    silent switch to another provider)."""
+    try:
+        import tomllib
+
+        v = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8")).get("usage", {})
+    except (OSError, ValueError, ImportError):
+        return None
+    p = v.get("gateway_policy") if isinstance(v, dict) else None
+    return p if p in POLICIES else None
+
+
+HEALTH_OK_SECONDS = 60  # a gateway that answered is not asked again for a minute (twenty starts, one ask)
+
+
+# What a failed health check says on the ticket: fixed words by state, never the gateway's host or address
+# (ticket text syncs; the host is only a part of the hidden address, so it may not be hidden).
+HEALTH_SAY = {
+    "key": "the key was refused",
+    "busy": "it is at its rate limit",
+    "down": "no answer",
+    "address": "the address is wrong",
+}
+
+
+def _health(root: Path, a: dict, at: datetime) -> dict:
+    """The gateway's health right before a start (orch.gateway.health: its model list, nothing spent). A
+    healthy answer is kept a minute per account (never the key); a failed one is never kept."""
+    from orch import gateway as core
+    from orch.errors import Refused
+
+    seen = gateway.last_health(root).get(a["id"])
+    if isinstance(seen, (int, float)) and 0 <= at.timestamp() - seen < HEALTH_OK_SECONDS:
+        return {"ok": True, "state": "ok", "fact": ""}
+    try:
+        cfg = core.read(root, a["gateway"]["keyname"])
+    except (Refused, OSError) as e:
+        return {"ok": False, "state": "key", "fact": str(e)}
+    r = gateway.health_of(cfg)
+    gateway.remember_health(root, a["id"], at.timestamp() if r["ok"] else None)
+    return r
 
 
 def kind_of(req: dict) -> str:
@@ -377,22 +427,55 @@ def decide(
     only = only_keys(root)
     if only:
         usable = [a for a in usable if a.get("keyname") or a.get("gateway")]  # a key, never a sign-in
+    policy = gateway_policy(root)
+    if policy == "direct":
+        usable = [a for a in usable if not a.get("gateway")]
+    elif policy == "gateway":
+        usable = [a for a in usable if a.get("gateway")]
+    elif policy == "fallback":
+        usable = [a for a in usable if a.get("gateway")] + [a for a in usable if not a.get("gateway")]
     subs = _Subs(root, at, clock)
     reasons: list[str] = []
     wakes: list[str] = []
+    passed: list[str] = []  # the gateways that did not answer, said on the start that went elsewhere
     for a in usable:
+        if a.get("gateway"):
+            ok, why, wake = _credit_room(a, at, accounts, doc["together"], root)
+            if not ok:
+                reasons += [why] if why else []
+                wakes += [wake] if wake else []
+                continue
+            h = _health(root, a, at)
+            if h["ok"]:
+                out = _go(root, kind, a, req, at)
+                return _passed_say(out, passed)
+            if policy in ("fallback", "gateway"):  # the next account (gateway: only another gateway)
+                passed.append(f"{a['label']} did not answer ({HEALTH_SAY.get(h['state'], 'no answer')})")
+                continue
+            why = f"{a['label']} does not answer now: {HEALTH_SAY.get(h['state'], 'no answer')}."
+            again = store.utc_text(at + timedelta(seconds=HEALTH_OK_SECONDS))
+            _hold(root, kind, req, why, again, at)
+            return {"go": False, "why": why[:200], "until": again}
         if a["type"] == "subscription":
             ok, why, wake, c = subs.check(a)
             if ok:
-                return _go(root, kind, a, req, at, sub=c, found=subs.found, switch=switch, clock=clock)
+                out = _go(root, kind, a, req, at, sub=c, found=subs.found, switch=switch, clock=clock)
+                return _passed_say(out, passed)
         else:
             ok, why, wake = _credit_room(a, at, accounts, doc["together"], root)
-            if ok:
-                return _go(root, kind, a, req, at)  # its helper tool runs on this credit, not a subscription
+            if ok:  # its helper tool runs on this credit, not a subscription
+                return _passed_say(_go(root, kind, a, req, at), passed)
         if why:
             reasons.append(why)
         if wake:
             wakes.append(wake)
+    reasons += passed
+    if policy == "gateway":  # only gateways: never a subscription start as usual, whatever else is open
+        if not usable:
+            reasons.append("the gateway policy allows only model gateways, and none can run this work here")
+        why = f"No room for {word}: {reasons[0]}." if reasons else f"No room for {word}."
+        _hold(root, kind, req, why, min(wakes) if wakes else None, at)
+        return {"go": False, "why": why[:200], **({"until": min(wakes)} if wakes else {})}
     if (
         subs.stale and not only
     ):  # no account had room, but one Usage cannot judge (old numbers): it never holds a start back
@@ -414,6 +497,14 @@ def decide(
         why += f" Waits until {_words_time(until, tz)}."
     _hold(root, kind, req, why, until, at)
     return {"go": False, "why": why[:200], **({"until": until} if until else {})}
+
+
+def _passed_say(out: dict, passed: list[str]) -> dict:
+    """A fallback start (gateway_policy fallback) names the gateway it passed over, on the ticket."""
+    if passed:
+        said = f"{passed[0]}, so it started on {out.get('account') or 'the usual account'}."
+        out["say"] = (said + (" " + out["say"] if out.get("say") else ""))[:300]
+    return out
 
 
 def _every_full(full: tuple[list[str], list[str]]) -> tuple[str, str | None]:

@@ -42,6 +42,7 @@ Admin commands:
   partners pause|resume <id>         pause or resume a partner (your pause only)
   partners remove <id>               end the partnership (connect again only with a new invite)
   partners block <id>                remove it and refuse its code for good
+  partners retry <id>                send the texts waiting for a partner now
   partners log                       the partner log as CSV (no content)
 
 Admin options:
@@ -165,11 +166,11 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
         ["partners", "accept", text @ ..] if !text.is_empty() => {
             AdminWhat::Partners(Partners::Accept(text.join("")))
         }
-        ["partners", act @ ("confirm" | "pause" | "resume" | "remove" | "block"), id] => {
+        ["partners", act @ ("confirm" | "pause" | "resume" | "remove" | "block" | "retry"), id] => {
             AdminWhat::Partners(Partners::Act(id.to_string(), act.to_string()))
         }
         ["partners", "accept"] => return Err("accept needs the invite text their admin sent you.".into()),
-        ["partners", "confirm" | "pause" | "resume" | "remove" | "block"] => {
+        ["partners", "confirm" | "pause" | "resume" | "remove" | "block" | "retry"] => {
             return Err("this needs a partner id (see partners list).".into())
         }
         [] => return Err("admin needs a command. Try 'orch-relay --help'.".into()),

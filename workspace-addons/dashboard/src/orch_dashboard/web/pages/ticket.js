@@ -3312,7 +3312,7 @@ function detail(t) {
     typeof browsePeekHost === 'function' ? browsePeekHost(t.id, 'ticket') : null,
     ticketProgressBeside(t, review || planQ ? null : overviewTasksLine(t)),
     planQ ? null : ticketParts(t, children),
-    addonRows(t), ticketLinks(t),
+    addonRows(t), typeof ticketAddonPanels === 'function' ? ticketAddonPanels(t) : null, ticketLinks(t),
     // O-07 improved: the Overview ends with the last three and "Open the conversation"
     // under a result that waits for the person, Latest would only repeat it (tasks finished, moved to Review): it is left out,
     // so the result, its two buttons and what was asked fit one screen; the whole story is one click away on Conversation

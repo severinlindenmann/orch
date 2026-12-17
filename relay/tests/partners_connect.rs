@@ -295,7 +295,7 @@ async fn both_admins_confirm_the_codes_before_partners_are_connected() {
         .text()
         .await
         .unwrap();
-    assert!(csv.starts_with("time,partner,direction,what,result,why\n"));
+    assert!(csv.starts_with("time,partner,direction,what,from,to,size,result,why\n"));
     assert!(!csv.contains(secret));
 }
 

@@ -15,7 +15,16 @@ function reviewFileStamp(tid, kind, name) {
   const stamp = window.FileViewer.stampOf(files.find(file => file.name === name));
   return stamp ? '&v=' + encodeURIComponent(stamp) : '';
 }
-function reviewCards() { return [...reviewStuckCards(), ...array(state?.review?.cards).map(reviewPlainCard), ...reviewDraftCards()]; }
+// ORCH-4412 (owner's pick A and draft D on ORCH-4410): the page shows one scope of cards: '' = the main Review (the cards
+// of tickets in no Space), a space id = that Space's Review tab (#space/<id>/review). reviewPage sets it at each draw.
+let reviewScope = '';
+const reviewMine = c => (typeof itemSpace === 'function' ? itemSpace(c) : '') === reviewScope;
+const reviewOnPage = () => { const r = typeof route === 'function' ? route() : null; return !!r && (r.kind === 'review' || (r.kind === 'space' && r.tab === 'review')); };
+const reviewOwnCards = () => array(state?.review?.cards).filter(reviewMine);
+const reviewNeeds = () => needsToday(reviewScope);
+// the number this scope's heading says: the main Review's is the menu badge (needsYouTotal), a Space's its tab number
+const reviewTotal = () => !reviewScope ? (typeof needsYouTotal === 'function' ? needsYouTotal() || 0 : 0) : typeof needsToday === 'function' ? reviewNeeds().count || 0 : 0;
+function reviewCards() { return [...reviewStuckCards(), ...reviewOwnCards().map(reviewPlainCard), ...reviewDraftCards().filter(reviewMine)]; }
 // ORCH-1108 (owner's pick on ORCH-1102): work that stopped (Home's rows: a pull request left open, an idle helper, checks
 // that keep failing, a helper waiting for an OK on its screen, a ticket the Reviewer was not sure about) is a card here
 // too, first in line as on Home, so THE number and the Waiting cards are the same count. The same rows as needsToday()
@@ -24,7 +33,7 @@ function reviewCards() { return [...reviewStuckCards(), ...array(state?.review?.
 const STUCK_CARD = /^stuck:(.{1,200})$/;
 function reviewStuckRows() {
   if (!state || typeof needsToday !== 'function') return [];
-  return needsToday().stuck.map(g => g.row).filter(row => !(row.kind === 'reviewer:unsure' && ticketOf(row.ticket)?.status === 'review'));
+  return reviewNeeds().stuck.map(g => g.row).filter(row => !(row.kind === 'reviewer:unsure' && ticketOf(row.ticket)?.status === 'review'));
 }
 // W-040, CX-02: what a click that starts paid helper work costs, in the card's own words: the ticket's estimate when
 // the helper gave one, else the plain truth. Never an invented number.
@@ -159,7 +168,7 @@ function reviewPlainCard(c) {
     ? [{label:'Read proposal', url:location.origin + location.pathname + factoryOrderHref(c.ticket, 'proposal')}, ...array(c.links)].slice(0, 5) : c.links;
   return {...c, text:p.goal + (p.meta ? '\n' + p.meta : ''), card, ...(links ? {links} : {}), ...(answers.length ? {answers} : {})};
 }
-function reviewAnswered() { return array(state?.review?.answered); }
+function reviewAnswered() { return array(state?.review?.answered).filter(reviewMine); }  // ORCH-4412: this scope's answers
 // ORCH-4161 (e2e r12 #15): "You're up to date" only after a good read. The deck gets null (the kit keeps what it
 // shows: the loading state, or the cards it has) while the card list is not read yet or could not be read (a busy
 // computer times it out: state.review.failed), and for a short while when the badge says things wait but no card
@@ -185,7 +194,7 @@ function reviewStackReady(cards, total, now) {
   return true;
 }
 function reviewStack() {
-  const cards = reviewCards(), total = typeof needsYouTotal === 'function' ? needsYouTotal() || 0 : 0;
+  const cards = reviewCards(), total = reviewTotal();
   // the subtitle follows the badge on every look of the deck too, not only when the deck changes
   const sub = reviewMain?.isConnected ? reviewMain.querySelector('[data-key="heading"] p.muted') : null;
   if (sub && sub.textContent !== reviewSubtitle()) sub.textContent = reviewSubtitle();
@@ -199,7 +208,7 @@ function reviewCount() { return reviewCards().length; }
 let reviewWaiting = null;  // the cards waiting in the deck now (null before it is drawn): the list's "N waiting"
 function reviewShown() { return (reviewWaiting != null ? reviewWaiting : reviewCount()) + reviewExtraRows().length; }
 function reviewSubtitle() {
-  const n = typeof needsYouTotal === 'function' ? needsYouTotal() || 0 : reviewShown(), shown = reviewShown();
+  const n = typeof needsYouTotal === 'function' || reviewScope ? reviewTotal() : reviewShown(), shown = reviewShown();
   if (!n && !shown) return 'Nothing waits for you.';
   // A card put off on Home ("Later today") is not in the one number, but it is still a card here: the page names
   // that part instead of saying "Nothing waits" above cards (ORCH-420), and never another number than the badge
@@ -677,7 +686,7 @@ function reviewReviewerLine() {
   return h('div', {className:'card-row', 'data-review-reviewer':''}, h('p', {className:'meta grow'}, 'The Reviewer ' + parts.join(', ') + ' for you today.'), look);
 }
 function reviewListNodes(deck, follow = false) {
-  const m = reviewListModel(deck, follow), queue = reviewQueueLine(), reviewer = reviewReviewerLine();
+  const m = reviewListModel(deck, follow), queue = reviewQueueLine(), reviewer = reviewScope ? null : reviewReviewerLine();
   // one card alone needs no list; the lines under it still show
   if (m.total < 2 && !queue && !reviewer) return [];
   const step = (word, key, go) => { const b = h('button', {type:'button', className:'btn ' + (key === 'next' ? 'outline' : 'ghost') + ' sm', 'data-review-more':key}, word); b.onclick = () => { go(); reviewDrawList(); }; return b; };
@@ -901,7 +910,7 @@ async function reviewSwitch(key) {
 function reviewExtraRows() {
   if (!state || typeof needsToday !== 'function') return [];
   let n;
-  try { n = needsToday(); } catch (e) { return []; }
+  try { n = reviewNeeds(); } catch (e) { return []; }
   const carded = new Set(reviewCards().map(c => c && (c.ticket || c.ticketId)).filter(Boolean));
   const out = [], seen = new Set(), add = (t, what, text) => {
     if (!t || carded.has(t.id) || seen.has(what + ':' + t.id)) return;
@@ -980,7 +989,7 @@ function reviewTicketHref(id, tab = '', term = '') {
     if (REVIEW_TABS.includes(tab) && tab !== 'ticket') rest.push('tab=' + tab);
     if (tab === 'helper' && REVIEW_TICKET.test(String(term || ''))) rest.push('term=' + term);
   }
-  return '#review' + (rest.length ? '?' + rest.join('&') : '');
+  return (reviewScope ? '#space/' + reviewScope + '/review' : '#review') + (rest.length ? '?' + rest.join('&') : '');
 }
 // ORCH-3005 (docs/wording.md: one Later on a Review card, the choices under it are times only): a ticket's own question
 // card gets times under Later (Tomorrow, Next Monday, In a week, When I bring it back, Pick a day); each parks its
@@ -1062,7 +1071,7 @@ function reviewAsk(it) {
 // Run it on Review with the panel: the terminal shows in the panel's helper tab beside the card (true), not on a phone
 function reviewPanelRun(term, ticket) {
   const id = REVIEW_TICKET.test(String(ticket || '')) ? ticket : reviewCurrentTicket;
-  if (!reviewPanelTabsOn() || !REVIEW_TICKET.test(String(id || '')) || typeof route !== 'function' || route().kind !== 'review') return false;
+  if (!reviewPanelTabsOn() || !REVIEW_TICKET.test(String(id || '')) || typeof route !== 'function' || !reviewOnPage()) return false;
   if (typeof liveLayerPhone === 'function' && liveLayerPhone()) return false;
   location.hash = reviewTicketHref(id, 'helper', term);
   return true;
@@ -1120,7 +1129,19 @@ function reviewTicketFollow(deck) {
   return true;
 }
 let reviewDrawnNarrow = null;  // how the page was last drawn (the layout watcher below draws again only on a change)
-function reviewPage() {
+// ORCH-4412, draft D: the main Review's "In Spaces" block, one row per Space that waits ("World Trip 2027 · 3 waiting ›"),
+// under the Needs you list (wide) or right under the card's answers (narrow); a row opens that Space's Review.
+function reviewInSpaces() {
+  const list = reviewScope || snapshot || typeof spacesWaiting !== 'function' ? [] : spacesWaiting();
+  if (!list.length) return null;
+  return h('section', {className:'card in-spaces', 'aria-label':'In Spaces', 'data-key':'review-in-spaces'},
+    h('header', {className:'card-h'}, h('h2', {}, 'In Spaces')),
+    list.map(({space:sp, n}) => h('a', {className:'card-row in-spaces-row', href:'#space/' + sp.id + '/review', 'aria-label':clean(sp.name) + ', ' + n + ' waiting. Open its Review', 'data-key':'review-in-space-' + sp.id},
+      h('span', {className:'grow'}, h('span', {className:'nav-sub-ic', 'aria-hidden':'true'}, sp.icon || '•'), ' ' + clean(sp.name)),
+      h('span', {className:'meta in-spaces-go'}, n + ' waiting', iconEl('chevron-right')))));
+}
+function reviewPage(scope = '') {
+  if (reviewScope !== scope) { reviewScope = scope; reviewOddSince = 0; }
   const open = snapshot ? '' : reviewTicketId(), narrow = reviewDrawnNarrow = reviewNarrow(), answered = (reviewView = reviewViewNow()) === 'answered';
   // the page's own list: an aside beside the card (wide), or a card after it in the same scroll (narrow). The kit's
   // deck.drawList with its Compare button is not used any more (O-06).
@@ -1132,27 +1153,30 @@ function reviewPage() {
   // closed by itself are the first blocks of Answered (O-04).
   // With no card at all there is no decision to keep on top: what waits is listed first and the empty deck's "No other
   // cards" comes after it (else that filler pushed the waiting questions out of reach over a bottom panel).
+  // each scope has its own deck: a host of another scope is a new mount (the old one is destroyed with its node)
+  const spaces = answered ? null : reviewInSpaces(), own = scope ? '-' + scope : '';
   const main = h('div', {className:'review-main stack', 'data-key':'review-main'},
-    h('div', {'data-review-nav':'', 'data-key':'review-nav'}),
+    h('div', {'data-review-nav':'', 'data-key':'review-nav' + own}),
     answered ? reviewAcceptedCard() : null, answered ? reviewClosedCard() : null,
     !answered && reviewExtraFirst() ? reviewExtraCard() : null,
-    h('div', {'data-review-host':'', 'data-key':'review-host'}),
+    h('div', {'data-review-host':'', 'data-key':'review-host' + own}),
+    narrow ? spaces : null,
     !answered && !reviewExtraFirst() ? reviewExtraCard() : null, answered ? null : next);
-  const rail = h('div', {className:'stack review-rail', 'data-key':'review-rail'}, side, reviewAutoCard());
+  const rail = h('div', {className:'stack review-rail', 'data-key':'review-rail'}, side, narrow ? null : spaces, scope ? null : reviewAutoCard());
   return fragment(
-    heading('Review', reviewSubtitle()),
-    reviewPausedLine(),
+    scope ? null : heading('Review', reviewSubtitle()),
+    scope ? null : reviewPausedLine(),
     // The card comes before the list in the page in every layout, so Tab reaches the decision first (W-036). Wide: the
     // master still stands the list on the left; an open ticket takes the list's place (ORCH-1804). Narrow: one column.
     h('div', {className:'review-layout' + (open ? ' with-ticket' : ''), 'data-key':'review-layout', 'data-narrow':narrow ? 'yes' : null},
       open ? reviewTicketPanel(open) : null, main, rail));
 }
 // What has no card is listed first only while the page has no card at all (see reviewPage); with a card it comes after it.
-const reviewExtraFirst = () => !array(state?.review?.cards).length;
+const reviewExtraFirst = () => !reviewOwnCards().length;
 // FX-04: results whose pull request is on its way in (in the merge queue, or its checks only just passed) have no card
 // here: one quiet line under the list.
 function reviewQueueLine() {
-  const n = array(state?.counts?.needs_you?.queue).length;
+  const n = reviewScope ? 0 : array(state?.counts?.needs_you?.queue).length;
   return n ? h('p', {className:'meta grow', 'data-key':'review-queue-line'}, n + (n === 1 ? ' waits' : ' wait') + ' to be merged, nothing to do') : null;
 }
 function reviewSetWaiting(main, deck) {
@@ -1274,13 +1298,13 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   // a click that opens, closes or changes the ticket beside the card: remember where the page stands
   document.addEventListener('click', e => {
     const a = e.target.closest?.('a[href^="#review"]');
-    if (a && typeof route === 'function' && route().kind === 'review' && (/[?&]ticket=/.test(a.getAttribute('href')) || reviewTicketId())) { reviewKeepY = {y:window.scrollY || 0, at:Date.now()}; reviewMainTake(); }
+    if (a && typeof route === 'function' && reviewOnPage() && (/[?&]ticket=/.test(a.getAttribute('href')) || reviewTicketId())) { reviewKeepY = {y:window.scrollY || 0, at:Date.now()}; reviewMainTake(); }
     if (a && a.closest('[data-key="review-ticket-close"]')) reviewPanelTake();  // W-039: it leaves the way it came
     // Waiting / Answered (also the empty page's "See answers"): the page's own blocks follow the view on screen
-    if (e.target.closest?.('[data-review-nav],[data-review-host]')) setTimeout(() => { if (reviewViewNow() !== reviewView && typeof route === 'function' && route().kind === 'review') render(); }, 0);
+    if (e.target.closest?.('[data-review-nav],[data-review-host]')) setTimeout(() => { if (reviewViewNow() !== reviewView && typeof route === 'function' && reviewOnPage()) render(); }, 0);
   }, true);
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || e.defaultPrevented || typeof route !== 'function' || route().kind !== 'review' || !reviewTicketId()) return;
+    if (e.key !== 'Escape' || e.defaultPrevented || typeof route !== 'function' || !reviewOnPage() || !reviewTicketId()) return;
     // Esc first closes what is open on top (a dialog, a menu, a sheet of the card) and leaves a text field alone
     if (document.querySelector('dialog[open]') || e.target.closest?.('textarea,input,select,[contenteditable],details[open],[role="menu"],[role="listbox"],.swipe-viewer,.swipe-sheet')) return;
     if (reviewCloseTicket()) e.preventDefault();
@@ -1290,7 +1314,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 // its marks again at every paint (pages/live-layer.js liveLayerPad), and a watcher sees every write: the page is drawn
 // again only when the layout really differs from the one on screen, so a paint can never start the next paint.
 function reviewLayoutChanged() {
-  if (typeof route !== 'function' || typeof render !== 'function' || route().kind !== 'review' || reviewDrawnNarrow == null) return false;
+  if (typeof route !== 'function' || typeof render !== 'function' || !reviewOnPage() || reviewDrawnNarrow == null) return false;
   if (reviewNarrow() === reviewDrawnNarrow) return false;
   render();
   return true;

@@ -1,0 +1,161 @@
+{
+  "name": "key-hints-v1",
+  "description": "ORCH-3550: texts typed on the phone and the key the phone finds before Send (mobile KeyHints.swift). Every value is prefix + fill * n, so no whole token stands in the repo. Each found value is also hidden by the workspace's scanner (secretscan / phone_view.redact). misses: ordinary text where the phone finds nothing.",
+  "cases": [
+    {
+      "name": "stripe-like key",
+      "text": "here is the API key for the shop: {V}",
+      "value": {
+        "prefix": "sk_live_",
+        "fill": "Ab3d",
+        "n": 6
+      },
+      "want": "one",
+      "suggest": "api-key"
+    },
+    {
+      "name": "github token",
+      "text": "use {V} for the repo",
+      "value": {
+        "prefix": "ghp_",
+        "fill": "Zq9x",
+        "n": 9
+      },
+      "want": "one",
+      "suggest": "github-token"
+    },
+    {
+      "name": "gitlab token",
+      "text": "{V}",
+      "value": {
+        "prefix": "glpat-",
+        "fill": "Mn4k",
+        "n": 5
+      },
+      "want": "one",
+      "suggest": "gitlab-token"
+    },
+    {
+      "name": "slack token",
+      "text": "bot token {V} please",
+      "value": {
+        "prefix": "xoxb-",
+        "fill": "12ab",
+        "n": 6
+      },
+      "want": "one",
+      "suggest": "slack-token"
+    },
+    {
+      "name": "aws key id",
+      "text": "aws {V}",
+      "value": {
+        "prefix": "AKIA",
+        "fill": "Q7RT",
+        "n": 4
+      },
+      "want": "one",
+      "suggest": "aws-key"
+    },
+    {
+      "name": "google api key",
+      "text": "maps key: {V}",
+      "value": {
+        "prefix": "AIza",
+        "fill": "Sy0_bc1",
+        "n": 5
+      },
+      "want": "one",
+      "suggest": "google-api-key"
+    },
+    {
+      "name": "hugging face",
+      "text": "{V} is the hf one",
+      "value": {
+        "prefix": "hf_",
+        "fill": "Kx2p",
+        "n": 8
+      },
+      "want": "one",
+      "suggest": "huggingface-token"
+    },
+    {
+      "name": "npm token",
+      "text": "npm: {V}",
+      "value": {
+        "prefix": "npm_",
+        "fill": "Ab12",
+        "n": 9
+      },
+      "want": "one",
+      "suggest": "npm-token"
+    },
+    {
+      "name": "orch app token",
+      "text": "the board token {V}",
+      "value": {
+        "prefix": "apv_",
+        "fill": "Hk7w",
+        "n": 6
+      },
+      "want": "one",
+      "suggest": "orch-token"
+    },
+    {
+      "name": "bearer header",
+      "text": "Authorization: Bearer {V}",
+      "value": {
+        "prefix": "",
+        "fill": "Tq8mZ",
+        "n": 4
+      },
+      "want": "one",
+      "suggest": "token"
+    },
+    {
+      "name": "same value twice",
+      "text": "{V} and again {V}",
+      "value": {
+        "prefix": "ghp_",
+        "fill": "Zq9x",
+        "n": 9
+      },
+      "want": "one",
+      "suggest": "github-token"
+    },
+    {
+      "name": "value inside a link",
+      "text": "open https://hooks.example/x?k={V}",
+      "value": {
+        "prefix": "sk_live_",
+        "fill": "Ab3d",
+        "n": 6
+      },
+      "want": "remove_only"
+    },
+    {
+      "name": "two different values",
+      "text": "{V} and {W}",
+      "value": {
+        "prefix": "ghp_",
+        "fill": "Zq9x",
+        "n": 9
+      },
+      "other": {
+        "prefix": "glpat-",
+        "fill": "Mn4k",
+        "n": 5
+      },
+      "want": "remove_only"
+    }
+  ],
+  "misses": [
+    "Can you look at ORCH-3550 today?",
+    "The build ran 12 minutes, see https://github.com/acme/app/pull/3600",
+    "sk_live is the prefix Stripe uses, nothing else here",
+    "my password is long but I will not type it",
+    "eyJ alone is not a token",
+    "AKIA12 is too short",
+    "Bearer token goes in the header"
+  ]
+}

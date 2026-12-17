@@ -195,14 +195,24 @@ def mkt_git_dash(e):
         check("printer" in _registry(e), "the click did not add it")
         rc, out, err = e.orch(ws, "printer", "status", "--json", ok=False)
         check(rc == 0, f"its command does not answer after the click: {err[-300:]}")
+        # the new places (ORCH-4320 second part): its Home card, and its panel on a ticket of kind other
+        title = "Print the price list for the fair"
+        tid = e.orchj(ws, "ticket", "new", title)["id"]
+        e.orch(ws, "ticket", "tidy", tid, title, "--kind", "other")
+        launch = next((x["url"] for x in e.orchj(ws, "start", "--print-launch-url").get("launch") or []
+                       if x.get("addon") == "dashboard"), "")
+        got3 = _browser(e, "places", url, launch, str(shots), json.dumps({**plan, "ticket": tid}), timeout=10 * 60)
+        check(got3.get("card") and got3.get("hidden") and got3.get("shownAgain"), f"Home card: {got3}")
+        check(got3.get("panel"), f"ticket panel: {got3}")
         repo.network_version()
         launch = next((x["url"] for x in e.orchj(ws, "start", "--print-launch-url").get("launch") or []
                        if x.get("addon") == "dashboard"), "")  # a sign-in link works once
         got2 = _browser(e, "update", url, launch, str(shots), json.dumps(plan), timeout=20 * 60)
     finally:
         e.sh(["orch", "stop", "--all"], cwd=e.path_of(ws))
-    (shots / "dash-journey.json").write_text(json.dumps({"add": got, "update": got2}, indent=1), encoding="utf-8")
+    (shots / "dash-journey.json").write_text(json.dumps({"add": got, "places": got3, "update": got2}, indent=1), encoding="utf-8")
     check(got2.get("newMarked"), f"the update card does not mark the new permission: {got2}")
     check(got2.get("updated") and got2.get("wentBack") and got2.get("removed"), f"update / back / remove: {got2}")
-    check(not got.get("errors") and not got2.get("errors"), f"page errors: {(got.get('errors') or got2.get('errors'))[:3]}")
+    bad = got.get("errors") or got3.get("errors") or got2.get("errors")
+    check(not bad, f"page errors: {(bad or [])[:3]}")
     return f"added by one click, updated with the new permission marked, went back, removed; pictures in {shots}"

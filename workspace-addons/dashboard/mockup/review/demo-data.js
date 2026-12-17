@@ -91,6 +91,18 @@ window.SWIPE_ITEMS=[
   left:{tone:'bad',title:'No picture of the result',text:'Built in CI only. Look at the work itself before you close it.'},suggest:'no',
   then:'The ticket is done. Nothing else starts.',
   preview:{type:'doc',heading:'What was done',chips:[{text:'No picture of the result: built in CI only',tone:'bad'}],paras:['In short: pinned tickets stay in one row on the phone; built and tested in CI only.']}},
+ /* ORCH-4329: the evidence check's points at the move to Review: all shown (one more line in a good strip), or a piece
+    of evidence still missing after two send-backs (red strip, Keep working suggested). */
+ {id:'s2d',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-56',ticketId:'DT-56',ticketTitle:'Lunch poll: close at noon',when:'today 08:05',title:'The lunch poll closes its vote at noon by itself.',
+  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',
+  left:{tone:'ok',title:'All steps are done',text:'The one step is done. Evidence check: 3 of 3 shown.'},suggest:'ok',
+  then:'The ticket is done. Nothing else starts.',
+  preview:{type:'doc',heading:'What was done',chips:[{text:'Evidence check: 3 of 3 shown',tone:'ok'}],paras:['In short: the lunch poll closes its vote at 12:00 by itself.']}},
+ {id:'s2e',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-57',ticketId:'DT-57',ticketTitle:'Lunch poll: remember the last choice',when:'today 08:10',title:'The poll remembers what each person picked last time.',
+  okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',
+  left:{tone:'bad',icon:'list',title:'Evidence check: 1 missing',text:'A check or test that ran: missing (code work). Sent back twice already, so it is yours now.'},suggest:'no',
+  then:'The ticket is done. Nothing else starts.',
+  preview:{type:'doc',heading:'What was done',chips:[{text:'Evidence check: 1 missing',tone:'bad'}],paras:['In short: the poll remembers what each person picked last time.']}},
  {id:'s3',kind:'choice',kindLabel:'Choose',icon:'cards',ticket:'DT-46',ticketId:'DT-46',ticketTitle:'New start page',when:'today 10:20',need:'Blocks the new start page',title:'Start page: which layout?',
   why:'Three ways to show the start page. Pick the one you want.',
   then:'The helper builds the one you pick. You check it before it goes live.',

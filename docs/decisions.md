@@ -350,6 +350,14 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   `reply_to` = that message (the relay id: the relay checks ids it stores), right after it in the same line. The relay
   takes it only for this phone's own new topic; the workspace puts it on that topic's ticket, waits while that has no
   ticket yet and makes it a ticket of its own on the last try. Voice still waits a few seconds for its words (owner A).
+- 2026-12-17 (ORCH-3550, A1 follow-up; owner approved the plan on ORCH-3550 q1, `security`): **a password or token
+  typed on the phone is kept as a workspace key or removed, never hidden silently.** Send opens "This message holds a
+  key"; Keep sends the value signed in `ext.keep_key` next to a text that says `[key <name>]`. The workspace takes it
+  only from a phone paired with it (a verified text), stores it (for the message's ticket when it has one) and saves
+  the message without the value and without the envelope's message bytes (their SHA-256 stays): no text message is checked
+  again from the inbox file. A held message with a key is refused, never held. The phone keeps the value in memory
+  only (never in its outbox file) and offers Keep only to a workspace whose ticket pages say `keeps_keys`; an older
+  one gets Remove only. The relay holds the message like every other (the A1 risk the owner accepted).
 - 2026-12-17 (ORCH-2408, owner yes on q1): **the focused review is the default.** `workflow.decision_first` is on
   by default: Review cards, the orch review page and the phone lead with "You decide", "If you wait" and "What
   matters" (slices A-F, ORCH-2182..2187). `orch config set workflow.decision_first off` brings the old card back.

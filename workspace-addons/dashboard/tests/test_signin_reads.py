@@ -299,3 +299,24 @@ def test_the_helper_screen_needs_the_sign_in(live):
     assert st == 401 and body.decode().startswith("Sign in to ")
     ck = sign_in(root, port)
     assert call(port, "GET", "/api/term?ticket=t_abcdef", {**h, "Cookie": ck})[0] == 200
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "ws-team.example.org"])
+def test_the_app_description_comes_without_the_sign_in(live, host):
+    """ORCH-4388: a browser fetches the web app description and its icons without the sign-in cookie; the sign-in
+    page links it too, so the dashboard can be installed as an app before the first sign-in."""
+    _root, port = live
+    h = {"Host": f"{host}:{port}"}
+    page = call(port, "GET", "/", {**h, "Accept": "text/html"})[2].decode()
+    assert "data-signin-only" in page
+    assert '<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">' in page
+    for path in ("/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"):
+        assert call(port, "GET", path, h)[0] == 200, path
+    # The sign-in page names no workspace: neither does the app description before the sign-in (owner q1)
+    assert json.loads(call(port, "GET", "/manifest.webmanifest", h)[2])["name"] == "orch"
+    if (
+        host == "127.0.0.1"
+    ):  # signed in, the browser sends the cookie with it: the app is named after the workspace
+        ck = sign_in(_root, port)
+        m = json.loads(call(port, "GET", "/manifest.webmanifest", {**h, "Cookie": ck})[2])
+        assert m["name"] == f"orch · {_root.name}"
