@@ -142,7 +142,7 @@ function lkTouch(perms, card) {
       lkNewIn(card, k).includes(x) ? h('span', {className:'chip warning', 'data-key':'link-new-' + k}, 'New') : null]))));
   return h('div', {}, h('h4', {}, 'What it may touch'),
     rows.length ? h('ul', {className:'consent-list'}, rows) : settingsText('p', {className:'meta'}, 'Nothing outside its own folder, says its author.'),
-    settingsText('p', {className:'meta'}, 'This is what its author says. An add-on is a program that runs as you on this computer. orch reads it before it runs and keeps this exact version, but it cannot fence it in.'));
+    settingsText('p', {className:'meta'}, 'This list is what its author says. An add-on is a program that runs as you on this computer, so it can do more than the list says. Add it only if you trust who made it.'));
 }
 function lkCardView(c, acts) {
   const pk = array(c.packages);
@@ -152,7 +152,7 @@ function lkCardView(c, acts) {
     h('div', {}, h('h4', {}, 'What it adds'), h('ul', {className:'consent-list'}, array(c.adds).map(a => h('li', {}, settingsText('strong', {}, a))),
       h('li', {}, settingsText('strong', {}, 'A skill for helpers'), h('details', {'data-key':'link-helper-text'}, h('summary', {}, 'Read what helpers get'), settingsText('pre', {className:'meta'}, String(c.helper_text || '')))))),
     lkTouch(c.permissions, c),
-    settingsText('p', {className:'meta', 'data-key':'link-packages'}, 'Packages: ' + (pk.length ? pk.map(p => p.name + ' ' + p.version).join(', ') : 'none')),
+    settingsText('p', {className:'meta', 'data-key':'link-packages'}, pk.length ? 'Also installs: ' + pk.map(p => p.name + ' ' + p.version).join(', ') : 'Installs nothing else.'),
     acts);
 }
 function lkGetMore() {
@@ -181,7 +181,7 @@ function lkRowBody(r) {
   const update = up ? h('div', {className:'banner attn', 'data-key':'link-update-' + r.name}, h('div', {className:'grow stack'},
     settingsText('strong', {}, 'Update available: version ' + String(l.version || '') + ' → ' + String(up.version || '')),
     h('ul', {className:'consent-list'}, array(up.changes?.lines).map(line => h('li', {}, h('div', {className:'actions mkt-acts'},
-      /^NEW permission/.test(line) ? h('span', {className:'chip warning'}, 'New') : null, settingsText('strong', {}, String(line).replace(/^NEW permission: /, 'It wants to: ')))))),
+      /^NEW permission/.test(line) ? h('span', {className:'chip warning'}, 'New') : null, settingsText('strong', {}, String(line).replace(/^NEW permission: /, '')))))),
     settingsText('p', {className:'meta'}, 'Nothing updates by itself. The version you have stays on this computer, so going back is one click.'),
     h('div', {className:'actions mkt-acts'},
       h('button', {type:'button', className:'btn primary sm', 'data-link-act':'update', 'data-name':r.name, 'data-key':'link-update-go-' + r.name, disabled:!!lkBusy}, lkBusy === 'update:' + r.name ? 'Updating…' : 'Update'),

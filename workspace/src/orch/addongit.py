@@ -200,14 +200,17 @@ def _fetch_words(rc: int, err: str, ref: str | None) -> str:
     if rc == 127:
         return "git is not installed on this computer. Install git, then try again."
     if rc == 124:
-        return "Fetching that repository took too long. Nothing was changed."
+        return "Reading that link took too long. Nothing was changed."
     if ref and ("couldn't find remote ref" in low or "not our ref" in low or "no such remote ref" in low):
-        return f"That repository has no version '{ref}'."
+        return f"There is no version '{ref}' at that link."
     if "could not read" in low or "authentication" in low or "permission denied" in low or "denied" in low:
-        return "orch could not sign in to that repository with your git login. Check that you can clone it."
+        return (
+            "orch could not sign in at that link with your own git sign-in. "
+            "Check that you can open it yourself."
+        )
     if "not found" in low or "does not appear to be a git repository" in low or "does not exist" in low:
-        return "There is no git repository at that link."
-    return "orch could not fetch that repository. Check the link and that you can clone it."
+        return "Nothing was found at that link. Check the link."
+    return "orch could not open that link. Check that it is right and that you can open it yourself."
 
 
 def check_tree(raw: bytes) -> None:
