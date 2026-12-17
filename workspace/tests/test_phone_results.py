@@ -1197,13 +1197,19 @@ def test_r3_m1_jwt_pattern_is_linear():
     """One start per run: "eyJ-" * 5000 was 5000 starts each scanning to the end (seconds)."""
     import time
 
-    text = "eyJ-" * 5000
-    took = []
-    for _ in range(3):  # the best of three: a busy machine never makes it flaky, a quadratic scan stays slow
-        t0 = time.perf_counter()
-        phone_view.redact(text)
-        took.append(time.perf_counter() - t0)
-    assert min(took) < 0.05, took
+    # Growth, not wall time (ORCH-4338: a slow Windows runner took 0.06 s against a fixed 0.05 s limit), so the
+    # speed of the machine drops out. 16x the input, both under the ~20000-character cut of clean_untrusted: the
+    # linear scan takes about 15x the time, the old quadratic one about 105x. The best of five, taken in turns,
+    # so a busy moment slows both sizes alike.
+    small, large = "eyJ-" * 300, "eyJ-" * 4800
+    took = {small: [], large: []}
+    for _ in range(5):
+        for text in (small, large):
+            t0 = time.perf_counter()
+            phone_view.redact(text)
+            took[text].append(time.perf_counter() - t0)
+    growth = min(took[large]) / max(min(took[small]), 1e-6)
+    assert growth < 40, (round(growth, 1), took[small], took[large])
     jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig12345"
     for shown in (f"jwt {jwt} ok", f"t={jwt}", f"({jwt})"):
         assert jwt[:12] not in phone_view.redact(shown), shown
