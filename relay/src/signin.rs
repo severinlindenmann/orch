@@ -677,6 +677,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/signin/exchange", post(exchange))
         .route("/v1/signin/key", get(key))
         .route("/v1/signin/check", post(check))
+        .route("/v1/signin/places", post(crate::places::workspace_places))
         .merge(crate::signin_pages::router())
 }
 
@@ -779,9 +780,11 @@ async fn exchange(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res
     );
     let sk = handover_key(&app.key);
     let sig = sk.sign(text.as_bytes());
+    // ORCH-4249: names this sign-in for `places` (the switcher's list), only while it stays live
+    let handover = crate::places::new_handover(&c, &ws, &person, gen)?;
     Ok(Json(
         json!({"ticket": text, "sig": B64URL.encode(sig.to_bytes()),
-        "key": B64URL.encode(sk.verifying_key().to_bytes())}),
+        "key": B64URL.encode(sk.verifying_key().to_bytes()), "handover": handover}),
     ))
 }
 
@@ -1168,6 +1171,7 @@ async fn reset_person(
     tx.commit()?;
     // a Reset signs every browser of the person out (ORCH-4140)
     end_web_devices(&c, &app.key, &id)?;
+    crate::places::end_handovers(&c, &id);
     let mut p = person_json(&c, &id)?;
     p["setup_url"] = url.into();
     Ok(Json(p))
@@ -1183,6 +1187,7 @@ async fn del_person(
     person_json(&c, &id)?;
     // their browsers in the web app end with them (ORCH-4140)
     end_web_devices(&c, &app.key, &id)?;
+    crate::places::end_handovers(&c, &id);
     let phones: Vec<String> = c
         .prepare("SELECT id FROM phones WHERE person_id=?1")?
         .query_map([&id], |r| r.get(0))?

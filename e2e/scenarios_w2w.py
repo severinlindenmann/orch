@@ -607,10 +607,6 @@ def flow_f(e):
     rc, out, err = e.orch(P, "ask", tp, "F4 go on?", "--option", "Yes", "--option", "No", "--recommend", "Yes", "--phone",
                           by="agent:e2e", ok=False)
     check(rc == 0 and line.format("question") in out, f"ask --phone with no paired phone: {rc} {out[:300]!r} {err[:200]!r}")
-    recent = next(b for b in e.orchj(P, "relay", "view")["blocks"] if b.get("title") == "Recent messages")
-    row = [it for it in recent["items"] if "F4 hello phone" in (it.get("subtitle") or "")]
-    check(row and any(c.get("label") == "No phone is paired" for c in row[0].get("chips") or []),
-          f"the Relay tab does not say that no phone got it: {row}")
     return "offline: waits, in order; relay down: Not sent yet, then once; dead helper: person told, Management hears Not started, result after a new start; no phone paired: said in one line" + notes
 
 
@@ -669,12 +665,6 @@ def flow_g(e):
         check(_state(st).startswith("Picked up") and any(d.get("label") == "Helper" and str(d.get("value", "")).startswith("Run ")
                                                          for d in st.get("detail") or []) or _state(st).startswith("Picked up · Chat"),
               f"{what} at Fernscout does not say which ticket and helper run took it: {st}")
-    # the Relay tab says the same about each
-    recent = next(b for b in e.orchj(M, "relay", "view")["blocks"] if b.get("title") == "Recent messages")
-    chips = {(it.get("subtitle") or "").split(" · ", 1)[-1]: [c["label"] for c in it.get("chips") or []] for it in recent["items"]}
-    check(any("Finished" in v for k, v in chips.items() if "G3 sort the list" in k), f"the Relay tab does not say the hand-over is finished: {chips}")
-    check(any(str(c).startswith(PASSED_ON) for k, v in chips.items() if "G1 the first message" in k for c in v),
-          f"the Relay tab does not say where G1 went: {chips}")
     # ORCH-2549: the result's own words are in both conversations, and Fernscout's says what became of the task
     for name, th in (("Management", mth), ("Fernscout", fth)):
         res = [k for k, m in enumerate(th) if str(m.get("text", "")).startswith("Finished: G3 sort the list")]

@@ -57,13 +57,40 @@ struct TrustStore: Sendable {
         SecItemAdd(q as CFDictionary, nil)
     }
 
-    static let keychain = TrustStore(
+    private static func readList() -> [String: Entry]? {
+        guard let d = TrustStore.read(TrustStore.account), let m = try? JSONDecoder().decode([String: Entry].self, from: d) else { return nil }
+        return m
+    }
+    private static func writeList(_ m: [String: Entry]) {
+        TrustStore.write(TrustStore.account, m.isEmpty ? nil : try? JSONEncoder().encode(m))
+    }
+
+    /// Read from the keychain on every use: the notification extension (the app may accept a key while it lives).
+    static let keychain = TrustStore(load: { readList() ?? [:] }, save: { m in
+        memo.lock.lock(); defer { memo.lock.unlock() }
+        writeList(m); memo.list = m   // the same process's cached copy stays right
+    })
+
+    /// The app's own: the list as last read or written by the app (ORCH-4235). Every poll asks for it, and a keychain
+    /// read per poll was main-thread work. Only the app writes the list; the extension only reads it.
+    private final class Memo: @unchecked Sendable {
+        let lock = NSLock()
+        var list: [String: Entry]?
+    }
+    private static let memo = Memo()
+
+    static let appKeychain = TrustStore(
         load: {
-            guard let d = TrustStore.read(TrustStore.account), let m = try? JSONDecoder().decode([String: Entry].self, from: d) else { return [:] }
+            memo.lock.lock(); defer { memo.lock.unlock() }
+            if let m = memo.list { return m }
+            guard let m = readList() else { return [:] }   // nothing read (none yet, or the phone not unlocked yet): ask again next time
+            memo.list = m
             return m
         },
         save: { m in
-            TrustStore.write(TrustStore.account, m.isEmpty ? nil : try? JSONEncoder().encode(m))
+            memo.lock.lock(); defer { memo.lock.unlock() }
+            writeList(m)
+            memo.list = m
         }
     )
 

@@ -385,6 +385,11 @@ def add_parsers(sub, common) -> None:
     g = x.add_mutually_exclusive_group(required=True)
     g.add_argument("--once", action="store_true")
     g.add_argument("--permanent", action="store_true")
+    x.add_argument(
+        "--inbox",
+        action="store_true",
+        help="an Inbox address: each call sends one file (up to 25 MB) that waits in the Inbox, from outside",
+    )
     w.add_parser("list", parents=[common], help="list webhooks")
     x = w.add_parser("delete", parents=[common], help="delete a webhook")
     x.add_argument("id")
@@ -889,6 +894,12 @@ def _add_contacts(rel, common) -> None:
     y.add_argument("state", nargs="?", choices=["refuse", "allow", "status"], default="status")
 
 
+_CARD_WORDS = {
+    "both": "messages and files both ways",
+    "out": "messages and files only from here",
+    "in": "messages and files only to here",
+    "none": "no messages or files",
+}
 _STATE_WORDS = {
     "accepted": "Accepted",
     # RP3 A: nobody has to accept a workspace the admin paired; the old "Not accepted yet" read like a to-do
@@ -1169,6 +1180,8 @@ def _run_relay(args, root: Path, out) -> None:
             if b["type"] == "list"
             else f"{i['name']}  {i.get('last', '')}".strip()
             if b["type"] == "conversations"
+            else f"{i['name']}  {_CARD_WORDS.get(i['messages'], '')}".strip()
+            if b["type"] == "workspaces"  # ORCH-4229: one line per workspace card
             else f"{i['name']}  {i['fingerprint']}  {_STATE_WORDS.get(i['state'], i['state'])}"
             for b in v["blocks"]
             for i in b["items"]
@@ -1365,11 +1378,22 @@ def _run_relay(args, root: Path, out) -> None:
     elif sub == "webhook":
         if args.wsub == "new":
             mode = "once" if args.once else "permanent"
-            r = relay.webhook_new(root, mode, t)
-            out(args, r, f"Webhook {r['id']} ({mode})\n{r['url']}\nThis address is shown only now.")
+            r = relay.webhook_new(root, mode, t, inbox=bool(getattr(args, "inbox", False)))
+            how = (
+                "\nSend one file per call as the body (name=<file name>, text=<words> in the address). "
+                "It waits in "
+                "the Inbox from outside; no helper starts."
+                if getattr(args, "inbox", False)
+                else ""
+            )
+            out(args, r, f"Webhook {r['id']} ({mode})\n{r['url']}\nThis address is shown only now.{how}")
         elif args.wsub == "list":
             r = relay.webhook_list(root)
-            lines = [f"{w['id']}  {w['mode']:<9}  last call: {w['last_call_at'] or 'never'}" for w in r]
+            lines = [
+                f"{w['id']}  {w['mode']:<9}{'  Inbox' if w.get('inbox') else ''}  last call: "
+                f"{w['last_call_at'] or 'never'}"
+                for w in r
+            ]
             out(args, r, "\n".join(lines) or "No webhooks.")
         else:
             relay.webhook_delete(root, args.id)

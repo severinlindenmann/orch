@@ -804,7 +804,7 @@
   function inboxRow(part, r, cur, ready) {
     const row = el('div', 'list-row' + (r.id === cur ? ' cur' : ''));
     const title = part === 'mail' ? r.subject : r.chat;
-    const sub = [part === 'mail' ? r.from : r.preview, r.source, when(r.when), r.flagged ? 'marked by you' : '', ready ? 'reply ready' : ''].filter(Boolean).join(' · ');
+    const sub = [part === 'mail' ? r.from : r.preview, r.source, when(r.when), r.flagged ? 'marked by you' : '', r.in_inbox ? 'in your Inbox' : '', ready ? 'reply ready' : ''].filter(Boolean).join(' · ');
     const a = link('#' + part + '/' + encodeURIComponent(r.id), 'grow', title, el('span', 'subline', sub));
     if (r.id === cur) a.setAttribute('aria-current', 'true');
     row.append(a);
@@ -858,11 +858,24 @@
     m.drafts.forEach(d => panel.append(draftCard(part, d, m)));
     const acts = el('div', 'row');
     acts.append(button('Use in a ticket', calm || m.drafts.some(d => d.state === 'local') ? 'btn outline' : 'btn primary', () => openUse({id: m.id, title: m.title, part})));
+    // ORCH-4006 Send to Inbox (owner, card q2): a copy waits in the workspace Inbox; the mail itself stays as it is
+    const toInbox = part === 'mail' && 'in_inbox' in m;
+    if (toInbox && !m.in_inbox) acts.append(button('Send to Inbox', 'btn outline', () => inboxAct('to_inbox', {id: m.id}, () => 'In your Inbox.')));
     if (m.link) acts.append(link(m.link, 'btn ghost', 'Open in ' + m.source));
     panel.append(acts);
+    if (toInbox && !m.in_inbox) panel.append(el('p', 'meta', 'Send to Inbox keeps a copy, without attachments, until you put it on a ticket. The mail stays as it is.'));
+    if (toInbox && m.in_inbox) {
+      const open = prefix ? link('/#inbox', null, 'Open the Inbox') : null;
+      if (open) open.target = '_top';
+      const undo = button('Undo', 'btn ghost xs', () => inboxAct('to_inbox_undo', {id: m.id}, () => 'Taken out of the Inbox.'));
+      const line = el('p', 'meta', el('span', 'dot-ok', null), ' ', el('strong', null, 'In your Inbox'), open ? ' · ' : null, open, ' · ', undo);
+      line.setAttribute('role', 'status');
+      panel.append(line);
+      panel.append(el('p', 'meta', 'No helper reads it until you put it on a ticket.'));
+    }
     const side = el('div', 'card');
     side.append(el('div', 'card-h', el('h3', null, 'On the ticket side'), el('span', 'meta', 'Helpers on a ticket use only what is attached to it')));
-    if (!m.tickets_using.length) side.append(el('p', 'pad muted', 'Not attached to a ticket yet.'));
+    if (!m.tickets_using.length) side.append(el('p', 'pad muted', m.in_inbox ? 'Waiting in your Inbox. Not on a ticket yet.' : 'Not attached to a ticket yet.'));
     m.tickets_using.forEach(t => side.append(el('div', 'list-row', el('span', 'chip', m.keys[t] || t), el('span', 'grow meta', 'Attached from Personal: this ' + INBOX[part].noun))));
     panel.append(side);
     return panel;
@@ -923,6 +936,8 @@
     const need = d.need.items, needIds = new Set(need.map(r => r.id));
     const ready = new Set(d.drafts.filter(x => x.state === 'local' || x.state === 'saved').map(x => x.item));
     const rest = d.recent.filter(r => !needIds.has(r.id)).slice(0, 30);
+    const held = new Set(d.in_inbox || []);  // ORCH-4006: mails whose copy waits in the Inbox
+    [...need, ...rest].forEach(r => { r.in_inbox = held.has(r.id); });
     if (!id && matchMedia('(min-width: 721px)').matches) id = (need[0] || rest[0] || wa[0] || {}).id || null;
     const split = el('section', 'split-view');
     if (location.hash.startsWith('#' + part + '/')) split.dataset.picked = '';

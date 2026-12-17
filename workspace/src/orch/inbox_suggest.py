@@ -163,6 +163,13 @@ def reachable(root: Path, item: dict, every: list[dict] | None = None) -> list[d
         allowed = None
     elif src == "workspace" and frm.startswith("ws_"):
         allowed = _linked_ids(root, frm)
+    elif src in ("tool", "webhook"):
+        # ORCH-4006: an outside tool or webhook reaches only the tickets it is linked to (a webhook: the
+        # ticket it was made for; both: the tickets a person put its drops on). Mail gets no guess: a From
+        # line can be forged.
+        from orch import inbox_drop
+
+        allowed = inbox_drop.linked(root, src, frm)
     elif src == "call" and isinstance(item.get("point"), dict):
         allowed = None  # ORCH-3062: a point of the owner's own call (inbox_points) may reach any open ticket
     elif src == "computer" and item.get("reason") == "drop":

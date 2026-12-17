@@ -342,6 +342,36 @@ def set_source(
     return settings(root)["parts"][name]
 
 
+# --- sent to the workspace Inbox (Send to Inbox, ORCH-4006) ------------------------------------------------------
+def _inboxed_clean(raw: dict) -> dict:
+    return {
+        k: v
+        for k, v in raw.items()
+        if isinstance(k, str)
+        and isinstance(v, dict)
+        and re.fullmatch(r"b_[a-z0-9]{6,32}", str(v.get("batch")))
+    }
+
+
+def inboxed(root: Path) -> dict:
+    """Mail id -> {batch, at}: which mails the person sent to the Inbox (the group their copy is in)."""
+    return _inboxed_clean(_read_json(base(root) / "inboxed.json", {}))
+
+
+def mark_inboxed(root: Path, item: str, batch: str) -> None:
+    def apply(data: dict) -> None:
+        data[item] = {"batch": batch, "at": now()}
+
+    locked_update(base(root) / "inboxed.json", apply, {}, clean=_inboxed_clean)
+
+
+def forget_inboxed(root: Path, item: str) -> None:
+    def apply(data: dict) -> None:
+        data.pop(item, None)
+
+    locked_update(base(root) / "inboxed.json", apply, {}, clean=_inboxed_clean)
+
+
 # --- handed to tickets (Use in a ticket) ---------------------------------------------------------------------
 def used(root: Path) -> dict:
     return _used_clean(_read_json(base(root) / "used.json", {}))

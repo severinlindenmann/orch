@@ -84,7 +84,15 @@ LEAN_OPS = ("chat.send_ws", "chat.sync_ws", "workspace.propose", "session.pin", 
 # Not chat.say: the Chats page shows the sent line from the ticket itself, so it keeps the quick re-read.
 MESSAGE_OPS = ("run.send", "run.continue")
 # ops that name a ticket but change more than it (settings, add-ons, the workspace): answered with a full build
-WIDE_OPS = ("addon.act", "addon.set", "addon.uninstall", "addon.start", "update.start", "dashboard.restart")
+WIDE_OPS = (
+    "addon.act",
+    "addon.set",
+    "addon.uninstall",
+    "addon.start",
+    "addon.link",
+    "update.start",
+    "dashboard.restart",
+)
 # Settings choices that change only what Settings (or the phone switch) shows: answered at once with the Settings
 # values read again, the full build follows in the background (ORCH-227: a choice took 4 to 12 s to show)
 SETTINGS_OPS = (
@@ -1003,6 +1011,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         actions.REQUEST_PERSON.set(person)
         return True
 
+    def _owner_session(self) -> bool:
+        """The sign-in link's session, or the workspace owner's own password or remote sign-in (ORCH-4350,
+        tokenlogin.is_owner: from the session record, never the request). Never an add-on page's pass."""
+        if getattr(self, "_frame", None) is not None:
+            return False
+        if self._launch_session():
+            return True
+        return tokenlogin.is_owner(self, tokenlogin.current(self, need_page=True))
+
     def _launch_session(self) -> bool:
         """The sign-in link's session (not a password or remote sign-in)."""
         if getattr(self, "session", None) is None:
@@ -1044,6 +1061,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         self._frame_owner = self._frame_person = self._frame_tok = None
         self.__dict__.pop("_tok_cache", None)
         actions.REQUEST_PERSON.set(None)
+        actions.REQUEST_OWNER.set(False)
         header = self.headers.get(framepass.FRAME_HEADER)
         file = None
         if header is None and query and framepass.FRAME_PARAM in parse_qs(query, keep_blank_values=True):
@@ -1605,6 +1623,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(200, json.dumps(body).encode(), "application/json", hdr)
         if path == "/api/events":
             return self._events()
+        if path == "/api/activity":  # the workspace's activity since a time, and live (ORCH-4231)
+            return self._activity(query)
         if path == "/api/ref-file":
             q = parse_qs(query)
             if "evidence" in q:  # the current file behind a task's evidence copy (ORCH-1874)
@@ -1815,8 +1835,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             from orch import localrun
 
             rows = []
-            # the owner's command lines and output: the sign-in link's session only, as running them (ORCH-3279)
-            if getattr(self, "_frame", None) is None and self._launch_session():
+            # the owner's command lines and output: the owner's own sign-in only, as running them (ORCH-3279, 4350)
+            if self._owner_session():
                 try:
                     rows = localrun.listing(self.root, m.group(1))
                 except Exception:  # noqa: BLE001  an unreadable folder shows no commands
@@ -1824,11 +1844,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(
                 200, json.dumps({"jobs": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
             )
+        if path == "/api/places":  # ORCH-4249: the person's other workspaces, for the switcher
+            return relaylogin.places_get(self)
         if path == "/api/allowed":  # ORCH-3274: the commands helpers may run without asking here, read only
             from orch import runonce
 
             rows = []
-            if getattr(self, "_frame", None) is None and self._launch_session():  # as running them
+            if self._owner_session():  # as running them (ORCH-4350: the owner's own sign-in too)
                 try:
                     rows = runonce.listing(self.root)
                 except Exception:  # noqa: BLE001  an unreadable list shows none
@@ -2048,6 +2070,75 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             pass
         finally:
             revisions.leave()
+
+    def _activity_viewer(self) -> tuple[bool, str | None]:
+        """(the owner reads, the sign-in person id or None) for /api/activity: the sign-in link's session and its
+        frames are the owner; any other sign-in is the owner only when the sign-in record says so
+        (tokenlogin.is_owner, never from the request)."""
+        frame = getattr(self, "_frame", None)
+        tok = (
+            getattr(self, "_frame_tok", None)
+            if frame is not None
+            else tokenlogin.current(self, need_page=True)
+        )
+        if frame is not None and not getattr(self, "_frame_owner", None):
+            return True, None  # a frame pass of the sign-in link's own session (as _vouch_person)
+        if frame is None and self._launch_session():
+            return True, None
+        person = tok.get("person") if isinstance(tok, dict) and tok.get("door") == "password" else None
+        return tokenlogin.is_owner(self, tok), person if isinstance(person, str) else None
+
+    def _activity(self, query: str):
+        """GET /api/activity?since=&ticket=[&follow=1]: orch.feed/1 as JSON, or with follow=1 as server-sent
+        events (activity.stream). A page that comes back sends Last-Event-ID (the last line's time)."""
+        from . import activity
+
+        try:
+            since, ticket, follow = activity.params(parse_qs(query))
+            if follow and self.headers.get("Last-Event-ID"):
+                since, _, _ = activity.params({"since": [self.headers.get("Last-Event-ID")]})
+        except activity.Bad as e:
+            return self._send(400, str(e).encode(), "text/plain; charset=utf-8")
+        owner, person = self._activity_viewer()
+
+        def view(answer: dict) -> dict:
+            return activity.for_viewer(answer, owner, person)
+
+        if not follow:
+            answer = activity.read(self.orch_bin, self.root, since, ticket)
+            if answer is None:
+                return self._send(503, b"The activity cannot be read just now.", "text/plain; charset=utf-8")
+            body = json.dumps(view(answer), ensure_ascii=False).encode()
+            return self._send(200, body, "application/json", {"Cache-Control": "no-store"})
+        if not activity.join():
+            return self._send(503, b"Too many open pages.", "text/plain")
+
+        def write(b: bytes) -> None:
+            self.wfile.write(b)
+            self.wfile.flush()
+
+        def gone() -> bool:  # the page closed, or its sign-in ended
+            return _client_gone(getattr(self, "connection", None)) or not (self._frame or self._signed_in())
+
+        sock = getattr(self, "connection", None)
+        if (
+            sock is not None
+        ):  # a page that stops reading: a write gives up, the stream ends, its place is free
+            sock.settimeout(30)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            if getattr(self, "_frame_cors", False):
+                self.send_header("Access-Control-Allow-Origin", "null")
+                self.send_header("Vary", "Origin")
+            self.end_headers()
+            activity.stream(self.orch_bin, self.root, since, ticket, view, write, gone)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            activity.leave()
 
     def _refuse(self):
         self._send(405, b"read only", "text/plain")
@@ -2728,11 +2819,26 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         ):
             # the people list is the owner's at this computer: the sign-in link's session only (ORCH-1486)
             return self._send(403, actions.PEOPLE_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
-        if body.get("op") in actions.LOCAL_RUN_OPS and (self._frame is not None or not launch):
-            # a "!" line is a shell with the owner's logins and keys: the sign-in link's session only (ORCH-3279)
+        if body.get("op") in actions.LOCAL_RUN_OPS and (
+            self._frame is not None or not (launch or self._owner_session())
+        ):
+            # a "!" line is a shell with the owner's logins and keys: the sign-in link's session or the owner's
+            # own password or remote sign-in only (ORCH-3279, ORCH-4350); never another person or a page's pass
             return self._send(403, actions.LOCAL_RUN_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
+        if (
+            body.get("op") in actions.OWNER_SIGNIN_OPS
+            and self._frame is None
+            and not launch
+            and self._owner_session()
+        ):
+            actions.REQUEST_OWNER.set(
+                True
+            )  # the owner's own sign-in: run_op lets these ops through (ORCH-4350)
         if body.get("op") in actions.OWNER_ONLY_OPS and (self._frame is not None or not launch):
             return self._send(403, actions.WEB_APP_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
+        if body.get("op") == "addon.link" and (self._frame is not None or not launch):
+            # outside code that runs as the owner: the sign-in link's session only (ORCH-4320)
+            return self._send(403, actions.ADDON_LINK_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
         if tok is not None:  # a password, outside-account or (retired) token sign-in acts as its own person
             if body.get("op") in ("person.set", "person.add"):  # never the computer's "You: ..."
@@ -2961,6 +3067,9 @@ def act_reply(body: dict, extra) -> dict:
     renew = _renew_answer(extra) if str(body.get("op")).startswith("logins.") else None
     if renew is not None:  # the Renew window's answer (ORCH-46): a few plain facts, never a code or a key
         reply["renew_result"] = renew
+    # the card of an add-on from a link, or its result (ORCH-4320)
+    if body.get("op") == "addon.link" and isinstance(extra, dict):
+        reply["addon_link"] = extra
     if body.get("op") == "chat.send_ws" and isinstance(extra, dict):
         reply["chat_dm_result"] = extra
     if body.get("op") == "space.new" and isinstance(extra, dict) and isinstance(extra.get("space"), dict):
@@ -3048,6 +3157,15 @@ def act_reply(body: dict, extra) -> dict:
             "agent": ag[:40] if isinstance(ag, str) else None,
             "again": extra.get("again") is True,
         }
+    if (
+        body.get("op") == "chat.term"
+        and isinstance(extra, dict)
+        and isinstance(extra.get("terminal"), str)
+        and re.fullmatch(r"t_[a-z0-9]{6,16}", extra["terminal"])
+        and isinstance(extra.get("job"), str)
+        and re.fullmatch(r"j_[a-z0-9]{10}", extra["job"])
+    ):  # ORCH-4307: Run here's window (the chat mounts its terminal under the command) and its job
+        reply["term_result"] = {"terminal": extra["terminal"], "job": extra["job"]}
     if (
         body.get("op") in ("run.local", "card.once")
         and isinstance(extra, dict)
