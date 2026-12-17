@@ -207,7 +207,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   const x=dlg();assert.match(x.textContent,/Belongs toAnna/);assert.match(x.querySelector('.access-picker legend').textContent,/Can reach · 1/);assert.ok(x.querySelector('button[aria-label="Remove Marketing"]'));
   assert.deepEqual([...d.querySelectorAll('#app h2')].map(n=>n.textContent),['When unused']);
   assert.equal(api.networkStatus({online:true}),'Online');assert.equal(api.networkStatus({online:false}),'Not set up yet');
-  assert.equal(api.phoneState({paired:false}),'Waiting for its first scan');assert.equal(api.phoneState({paired:true,online:false}),'Set up · Not online');
+  assert.equal(api.phoneState({paired:false}),'Not set up yet · waits for its first scan');assert.equal(api.phoneState({paired:true,online:false}),'Set up · Not online');
  });
  check('ORCH-2820 phone panel shows the app version; unknown says so; a browser shows none',()=>{
   assert.match(dlg().textContent,/Version: iOS 1\.4 \(212\)/);

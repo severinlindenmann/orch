@@ -145,7 +145,7 @@ function promptResult(r,title,extra){
  show(...head('',title),el('section',{class:'card form-body'},extra||null,el('p',{},'Copy this and paste it into your helper, in the project that should use this workspace.'),el('div',{class:'copy-wrap'},el('pre',{class:'copy-box',id:'install-prompt'},r.prompt||''),button('Copy',()=>copy(r.prompt||''))),el('p',{class:'meta muted'},'This is shown only once. Copy it before you leave this page.'),el('a',{href:'#overview',class:'btn ghost',onclick:e=>{if(location.hash==='#overview'){e.preventDefault();route()}}},'Done')));
 }
 let lastSeenShown='';
-function status(w){let t='Online';if(!w.online){t=w.last_seen?'Last seen '+ago(w.last_seen):'Not set up yet';const full=t;if(t===lastSeenShown)t='Offline';else lastSeenShown=t;return el('span',{class:'status',title:full},el('span',{class:'dot idle'}),t)}return el('span',{class:'status running'},el('span',{class:'dot live'}),t)}
+function status(w){let t='Online';if(!w.online){t=w.last_seen?'Last seen '+ago(w.last_seen):'Not set up yet';const full=t;if(w.last_seen&&t===lastSeenShown)t='Offline';else if(w.last_seen)lastSeenShown=t;return el('span',{class:'status',title:full},el('span',{class:'dot idle'}),t)}return el('span',{class:'status running'},el('span',{class:'dot live'}),t)}
 function reviewCard(w){
  const p=w.pending,tagText=t=>(t&&t.length)?t.join(', '):'none';
  const line=(label,cur,next)=>[el('span',{class:'diff-label'},label),el('span',{class:'muted'},cur),el('span',{},next)];
@@ -846,7 +846,7 @@ function versionLine(x){return isBrowser(x)?null:sub('Version: '+(x.orch_version
 function outdatedLine(x){return x.phone_outdated?el('div',{class:'sub'},el('span',{class:'chip warning'},'Needs an update'),' Its chats on the phones are not up to date. Run orch update in this workspace.'):null}
 function isBrowser(p){return p.kind==='browser'||p.kind==='web'}
 function kindWord(p){return p.kind==='web'?'Browser':p.kind==='browser'?'Old browser link':'Phone'}
-function phoneState(p){if(p.paired===false)return p.kind==='browser'?'Waiting for its first sign-in':'Waiting for its first scan';if(p.online)return 'Online';return 'Set up · Not online'+(p.last_seen?' · Last seen '+ago(p.last_seen):'')}
+function phoneState(p){if(p.paired===false)return p.kind==='browser'?'Not set up yet · waits for its first sign-in':'Not set up yet · waits for its first scan';if(p.online)return 'Online';return 'Set up · Not online'+(p.last_seen?' · Last seen '+ago(p.last_seen):'')}
 // ORCH-2798: last contact and days left before the relay removes a silent phone or unlinks a silent workspace.
 function daysWord(n){return n===1?'1 day':n+' days'}
 function idleLine(x,gone){if(x.unlinked_at)return el('div',{class:'sub'},el('span',{class:'chip warning'},'Unlinked'),' No contact for a long time. Replace its access key to link it again.');if(x.days_left==null)return null;const t='Last contact '+(x.last_contact?ago(x.last_contact):'never')+' · '+gone+' in '+daysWord(x.days_left)+' without contact';return x.idle_warning?el('div',{class:'sub'},el('span',{class:'chip warning'},gone+' soon'),' '+t):sub(t)}
