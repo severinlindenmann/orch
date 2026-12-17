@@ -25,10 +25,11 @@ module.exports = {
     must((await key('settings-tab-home').getAttribute('aria-current')) === 'page', 'Settings does not open on the Add-ons tab');
     // ORCH-4319 (Marketplace, draft B): one list, a card per tier, every row says where it comes from
     must(await key('settings-tier-built-in').isVisible(), 'no Built in group');
-    const rows = page.locator('#settings-panel-home .mkt-row:visible');
+    const rows = page.locator('#settings-panel-home .mkt-row[data-key^="settings-row-"]:visible');  // not Get more's row
     const all = await rows.count();
     must(all > 0, 'the list shows no add-on');
     must((await page.locator('#settings-panel-home .mkt-src').count()) === all, 'a row does not say where it comes from');
+    must(await key('settings-get-more').isVisible(), 'no Get more card (Add from a link, ORCH-4320)');
     await shot('list');
     // On shows only the add-ons that are on; All brings every row back
     await key('settings-filter-on').click();

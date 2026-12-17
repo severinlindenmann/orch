@@ -892,3 +892,12 @@ test('W-039: the card beside the ticket glides to its new place when the ticket 
   const css = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
   assert.match(css, /\.review-layout\.with-ticket \[data-review-nav\] \.segmented \.btn\{padding-inline:8px;gap:4px\}/);
 });
+test('ORCH-3780: an empty Review on a workspace with no tickets offers New ticket, not See answers', () => {
+  assert.equal(ctx({ticket_counts:{total:0, by_status:{}}, tickets:[]}).reviewNoTickets(), true);
+  assert.equal(ctx({ticket_counts:{total:3, by_status:{done:3}}, tickets:[]}).reviewNoTickets(), false, 'finished tickets can have answers');
+  assert.equal(ctx({tickets:[]}).reviewNoTickets(), true, 'an older server without ticket_counts: the live list');
+  assert.equal(ctx({}).reviewNoTickets(), false, 'nothing known: keep See answers');
+  assert.match(read('pages/review.js'), /reviewNoTickets\(\) \? \{step:\{label:'New ticket', href:'#new'\}\}/);
+  const kitSrc = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/review.js'), 'utf8');
+  assert.match(kitSrc, /see=e\.step\|\|\{label:'See answers'/, 'the kit takes the page\'s own empty step');
+});

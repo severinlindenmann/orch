@@ -2034,6 +2034,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
                 **_requires(r, manifests),
                 "detail": _addon_detail(root, r["name"]),
                 **_tier(r),
+                **_link(r),
                 # core says: part of orch, only turned off; so does the Built in tier of the marketplace index
                 "removable": r["name"] not in _core_addons() and r.get("tier") != "built-in",
                 # the add-on page of a live-session add-on carries the Typing switch
@@ -2078,6 +2079,26 @@ def _tier(r: dict) -> dict:
         "tier_why": str(r.get("tier_why") or "")[:160],
         "suggested": r.get("suggested") is True,
         "preview": dash.get("stage") == "preview",  # not finished yet: the list says Preview
+    }
+
+
+def _link(r: dict) -> dict:
+    """An add-on added from a git link (ORCH-4320): where from (host/path), its version (commit), what its author
+    says it uses, and whether the version before its last update is still here (Go back)."""
+    if r.get("source") != "git":
+        return {}
+    perms = r.get("permissions") if isinstance(r.get("permissions"), dict) else {}
+    return {
+        "link": {
+            "from": str(r.get("from") or "")[:200],
+            "commit": str(r.get("commit") or "")[:12],
+            "version": str(r.get("version") or "")[:20],
+            "permissions": {
+                k: [str(x)[:120] for x in perms.get(k, []) if isinstance(x, str)][:20]
+                for k in ("network", "reads", "programs", "secrets")
+            },
+            "can_go_back": r.get("can_go_back") is True,
+        }
     }
 
 
