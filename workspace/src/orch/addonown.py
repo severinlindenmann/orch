@@ -48,6 +48,18 @@ NOT_LIGHT_TRUE = {
 TRY_TIMEOUT = 30
 DIFF_MAX_LINES = 120
 TEXT_EXT = {".py", ".toml", ".md", ".txt", ".json"}
+# control characters (a terminal escape could redraw the card) and bidi overrides (text that reads in another
+# order than it runs) never reach the card: each shows as a visible mark
+_HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+
+
+def plain(text: str) -> str:
+    return _HIDDEN.sub(lambda m: f"<U+{ord(m.group()):04X}>", text)
+
+
+def _first(rel: str) -> tuple[int, str]:
+    """main.py and the manifest first in a change: the code that runs is never cut off by the diff's cap."""
+    return (0 if rel in (RUN_FILE, addons.MANIFEST) else 1, rel)
 
 
 def top(root: Path) -> Path:
@@ -155,7 +167,9 @@ def made_by(root: Path, name: str) -> dict:
     out["git"] = True
     parts = log.strip().split("\x1f")
     if len(parts) == 4:
-        out.update(by=parts[0][:80], commit=parts[1][:12], when=parts[2][:10], subject=parts[3][:120])
+        out.update(
+            by=plain(parts[0])[:80], commit=parts[1][:12], when=parts[2][:10], subject=plain(parts[3])[:120]
+        )
     st = _git(root, "status", "--porcelain", "--untracked-files=all", "--", rel)
     out["saved"] = bool(out["commit"]) and st is not None and not st.strip()
     return out
@@ -204,11 +218,12 @@ def changes(old: dict[str, bytes], new: dict[str, bytes], old_m: dict | None, ne
     permissions, whether the helper instructions changed."""
     added = sorted(set(new) - set(old))
     removed = sorted(set(old) - set(new))
-    changed = sorted(k for k in set(old) & set(new) if old[k] != new[k])
+    changed = sorted((k for k in set(old) & set(new) if old[k] != new[k]), key=_first)
     a, b = _text_files(old), _text_files(new)
     diff: list[str] = []
     for rel in [*changed, *added, *removed]:
-        diff += difflib.unified_diff(a.get(rel, []), b.get(rel, []), f"a/{rel}", f"b/{rel}", lineterm="", n=2)
+        lines = difflib.unified_diff(a.get(rel, []), b.get(rel, []), f"a/{rel}", f"b/{rel}", lineterm="", n=2)
+        diff += [plain(ln)[:300] for ln in lines]
     cut = len(diff) > DIFF_MAX_LINES
     perms_old = (old_m or {}).get("permissions") or {}
     perms_new = new_m.get("permissions") or {}
@@ -347,7 +362,7 @@ def card_text(c: dict) -> str:
     lines.append(
         "It runs code on this computer as you. orch runs exactly this version: a change needs a new yes."
     )
-    return "\n".join(lines)
+    return plain("\n".join(lines).replace("\t", "    "))
 
 
 # ---------------------------------------------------------------- turn on

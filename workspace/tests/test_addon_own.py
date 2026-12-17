@@ -334,3 +334,15 @@ def test_off_then_uninstall(ws, run):
     assert addonown.state(ws, "printer") == "new"
     code, _, err = run("printer", "status")
     assert code == 2 and "Settings, Add-ons, Made here" in err
+
+
+def test_the_card_shows_hidden_characters_and_puts_the_code_first(ws, run):
+    folder = _make(run, ws)
+    assert run("addon", "add", "printer", "--yes", "--expect", _hash(run))[0] == 0
+    (folder / "a-notes.md").write_text("x\n" * 400, encoding="utf-8")
+    p = folder / "main.py"
+    p.write_text(p.read_text(encoding="utf-8") + "# \x1b[2J\u202eevil\n", encoding="utf-8")
+    c = addonown.card(ws, "printer")
+    assert c["changes"]["diff"][0] == "--- a/main.py"
+    text = addonown.card_text(c)
+    assert "\x1b" not in text and "\u202e" not in text and "<U+001B>" in text and "<U+202E>" in text
