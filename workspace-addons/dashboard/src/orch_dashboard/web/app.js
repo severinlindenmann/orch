@@ -539,7 +539,7 @@ function pageRoute() {
   // the Inbox (ORCH-4002, pages/inbox.js): drops wait here until a person puts them on a ticket
   const inboxAt = /^#inbox(?:\/(put|bin))?$/.exec(hash);  // ORCH-4002: each view has its own address; the menu marks Inbox
   if (inboxAt && !snapshot && typeof inboxPage === 'function') return {kind:'inbox', hash:'#inbox', view:inboxAt[1] === 'put' ? 'mine' : inboxAt[1] || 'waiting'};
-  // Pulse (ORCH-4232, pages/pulse.js): every ticket's trace, live; there while the live-session add-on (Focus) is on
+  // Pulse (ORCH-4232, pages/pulse.js): every ticket's trace, live; there while the Live page is on
   if (hash === '#pulse' && !snapshot && typeof pulsePage === 'function' && liveAddonOn()) return {kind:'pulse', hash:'#pulse'};
   // Spaces (ORCH-4224, pages/spaces.js): the list, and one Space with its Work (#space/<id>) and Files tabs
   if (hash === '#spaces' && !snapshot && typeof spacesPage === 'function') return {kind:'spaces', hash:'#spaces'};
