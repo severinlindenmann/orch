@@ -905,6 +905,11 @@ def _ticket_parsers(sub, common):
         metavar="TEXT",
         help="write the ticket summary first (at most 200 characters), then move it: one command to finish",
     )
+    x.add_argument(
+        "--no-picture",
+        metavar="REASON",
+        help="visual work with no picture of the result possible: ci-only or not-visible-yet (shown in red)",
+    )
     x = t.add_parser("edit", parents=[common], help="change a ticket's title, owner, due day or note")
     x.add_argument("id")
     x.add_argument("--title")
@@ -1889,7 +1894,13 @@ def run(args: argparse.Namespace) -> None:
         hint = tickets.recheck_hint(root, args.id, args.status, who)
         granted = ownerpick.person_granted(root, who)  # ORCH-582: always used up; a draft's Done needs it
         t = tickets.set_status(
-            root, args.id, args.status, who, superseded_by=args.superseded_by, person=person and granted
+            root,
+            args.id,
+            args.status,
+            who,
+            superseded_by=args.superseded_by,
+            person=person and granted,
+            no_picture=args.no_picture,
         )
         closed = None
         if t["status"] == "review":  # ORCH-1741: merged with nothing open, or a security ok: no card

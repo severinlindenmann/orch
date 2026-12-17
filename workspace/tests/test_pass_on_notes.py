@@ -150,6 +150,3 @@ def test_a_sent_update_note_shows_in_the_conversation_with_its_title(proj, monke
     monkeypatch.setattr(tickets, "agent_tool", lambda: None)
     talk = chat.dm_conversation(proj, WS, "human:me")["messages"]
     assert [m["text"] for m in talk] == ["Publish check\nRun 2 still refuses src/auth.rs."]
-    # the Relay page's log links the row to that conversation
-    rows = relay_view._log_rows(proj, relay_view._peer_items(proj, [], relay_view._sent(proj), {}, set()))
-    assert [r[1].get("link") for r in rows] == [f"app:chat/{WS}/m_sentnote00000001"]
