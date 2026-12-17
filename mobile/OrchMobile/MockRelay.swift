@@ -823,6 +823,25 @@ actor MockRelay: RelayAPI {
             clientIds[r.clientId] = id
             return SendReceipt(id: id, clientId: r.clientId)
         }
+        if r.drop == true {   // Send to orch (ORCH-4004): the workspace keeps it in its Inbox and answers with one quiet ack
+            counter += 1
+            let id = String(format: "m_ph0nesend%06d", counter)
+            clientIds[r.clientId] = id
+            var body = TextBody(text: r.text ?? "", clientId: r.clientId, attachments: r.attachments ?? [])
+            body.isDrop = true
+            sentMessages.append(PhoneMessage(message: TextMessage(id: id, from: "ph_iphone0001", to: to, type: "text", createdAt: Self.now(), ticket: r.ticket, body: body),
+                                             workspaceName: names[to] ?? to, deliveredAt: nil, clientId: r.clientId))
+            guard autoDeliver else { return SendReceipt(id: id, clientId: r.clientId) }
+            deliver(id: id)
+            let n = max(1, (r.attachments?.count ?? 0) + ((r.text ?? "").isEmpty ? 0 : 1))
+            let words = r.ticket != nil ? "On PIL-12: \(n) item\(n == 1 ? "" : "s")" : "In the Inbox: \(n) item\(n == 1 ? "" : "s")"
+            generalReceipts.append(PhoneMessage(message: TextMessage(id: String(format: "m_dr0pack%010d", counter), from: to, to: "ph_iphone0001", type: "text",
+                                                                     createdAt: Self.now(), ticket: r.ticket,
+                                                                     body: TextBody(text: words, update: TextUpdate(kind: "ack"), general: r.ticket == nil ? true : nil),
+                                                                     replyTo: id),
+                                                workspaceName: names[to] ?? to))
+            return SendReceipt(id: id, clientId: r.clientId)
+        }
         sent.append((to, r.text ?? ""))
         counter += 1
         let id = String(format: "m_ph0nesend%06d", counter)

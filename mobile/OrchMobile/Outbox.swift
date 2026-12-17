@@ -298,11 +298,10 @@ final class Outbox {
         }
     }
 
-    /// App group container when the entitlement exists, else Application Support (the app group name is set in the entitlements by the release lane).
-    static func defaultDirectory(appGroup: String = "group.io.severin.orch") -> URL {
-        let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
-            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("outbox", isDirectory: true)
+    /// Application Support. The app has the app group since the share spike (ORCH-4003), but the outbox stays where
+    /// phones already keep it (an update must not lose waiting messages); the share extension writes its own folder.
+    static func defaultDirectory() -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("outbox", isDirectory: true)
     }
 
     private var indexURL: URL { directory.appendingPathComponent("outbox.json") }
