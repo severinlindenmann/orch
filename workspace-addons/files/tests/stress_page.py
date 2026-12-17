@@ -142,6 +142,10 @@ def run(root: Path, shots: Path | None) -> dict:
             until("/ of |found/.test(document.querySelector('#files-count').textContent)")
             out["type_search_tree_open_ms"] = round((time.perf_counter() - t) * 1000)
             if shots:
+                pg.set_viewport_size({"width": 1920, "height": 1080})
+                pg.goto(base + "?q=invoice")
+                pg.wait_for_timeout(1500)
+                pg.screenshot(path=str(shots / "search-1920.png"))
                 pg.set_viewport_size({"width": 390, "height": 844})
                 pg.goto(base + "?open=" + FLAT)
                 pg.wait_for_timeout(1500)
