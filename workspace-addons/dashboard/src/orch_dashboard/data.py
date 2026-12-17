@@ -136,10 +136,19 @@ def _own_files_mark(root: Path) -> tuple:
         for d in sorted(top.iterdir())[:50]:
             if not d.is_dir() or d.is_symlink():
                 continue
-            for f in sorted(d.rglob("*"))[:200]:
-                with contextlib.suppress(OSError):
-                    st = f.lstat()
-                    out.append((str(f.relative_to(top)), st.st_mtime_ns, st.st_size))
+            seen = 0
+            # stops after 200 files, never follows links
+            for parent, dirs, files in os.walk(d, followlinks=False):
+                dirs[:] = sorted(x for x in dirs if not os.path.islink(os.path.join(parent, x)))
+                for name in sorted(files):
+                    seen += 1
+                    with contextlib.suppress(OSError):
+                        st = os.lstat(os.path.join(parent, name))
+                        out.append(
+                            (os.path.relpath(os.path.join(parent, name), top), st.st_mtime_ns, st.st_size)
+                        )
+                if seen >= 200:
+                    break
     return tuple(out)
 
 
