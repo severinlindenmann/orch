@@ -241,3 +241,14 @@ shows the card with Open terminal only. Master: `.live-ok-t`, `.live-ok-cmd` (wi
   the Runs on row on the wall are gone; on a phone Start sits under the counts.
 - **Plain terminal** shows in both menus only where the owner turned on "Let me type into the plain terminal"
   (Settings > People); without it a plain terminal could only be watched. The mockup always shows it.
+
+## Run here in the chat (ORCH-4307, owner picked draft A on ORCH-4303, 16 Dec)
+
+run-here/run-here.html is the Live mockup state of a command in a helper's chat message: Run here (split button, its menu
+keeps Type into the side terminal) opens the run card's small terminal right under the command, with the plain line
+above it (orch did not check it, or a sudo command asks for the password), the command typed and waiting for Enter,
+Stop in the terminal's header, the password typed in the terminal line. When it ends the block folds to one line
+("Ran at 11:42 · exit 0", Show output); a failure adds one plain sentence and the helper is told. A command the helper
+offers only as a fallback ("If ...", "only if") gets "Only if needed" and an outlined button. States: `?state=typed|running|
+password|done|failed|stopped`. Drafts B and C were removed with the build; they live in the git history of the draft
+branch draft/chat-run-in-place. Master: `.live-here`, `.live-split` in widgets.css.
