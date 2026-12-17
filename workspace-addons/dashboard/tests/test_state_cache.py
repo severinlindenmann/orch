@@ -589,6 +589,21 @@ def test_a_copy_from_other_code_or_too_old_is_never_served(ws, monkeypatch):
     assert state_cache.read_saved(ws) is None
 
 
+def test_a_copy_kept_before_an_add_on_was_added_or_removed_is_never_served(ws):
+    """`orch addon remove` while the page was stopped: the last run's copy still lists the add-on's tab, and the
+    first page after the start showed it until the build was stored (e2e A8, nightly 17 Dec, ORCH-4369)."""
+    from orch import addons
+
+    state_cache.write_saved(ws, {"tickets": [], "rev": "old", "addons": [{"name": "automation"}]})
+    assert state_cache.read_saved(ws) is not None
+    act = addons.activation_path(ws)
+    act.parent.mkdir(parents=True, exist_ok=True)
+    act.write_text(json.dumps({"active": []}))
+    assert state_cache.read_saved(ws) is None
+    state_cache.write_saved(ws, {"tickets": [], "rev": "new", "addons": []})
+    assert state_cache.read_saved(ws)["state"]["rev"] == "new"
+
+
 def test_without_a_kept_copy_the_first_page_waits_for_the_warm_build(ws, monkeypatch):
     release, began = _held_build(monkeypatch, ws)
     cache = state_cache.StateCache(ws, "orch")
