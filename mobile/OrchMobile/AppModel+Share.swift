@@ -54,7 +54,8 @@ extension AppModel {
         ShareUploadPass.save(ShareUploadPass(relay: c.relay, phoneId: c.phoneId, token: c.token))   // the extension's upload pass
         store.setContext(shareContext(phone: c.phoneId))
         SharedDropSender.confirm(store) { self.dropAnswer(for: $0) }
-        guard !sendingDrops, !store.pending().isEmpty else { return }
+        guard !store.pending().isEmpty else { return }
+        guard !sendingDrops else { sendDropsAgain = true; return }
         sendingDrops = true
         defer { sendingDrops = false }
         #if canImport(UIKit)
@@ -71,8 +72,13 @@ extension AppModel {
         let upload: SharedDropSender.Upload? = nil
         #endif
         let ids = workspaces.isEmpty ? pairedWorkspaces.map(\.id) : workspaces.map(\.id)
-        let r = await SharedDropSender.send(store, as: c.phoneId, using: relayClient, workspaces: ids, upload: upload, key: PhoneKey.current())
-        if !r.sent.isEmpty { await reloadMessages() }   // the ack may already be there
+        var passes = 0
+        repeat {
+            sendDropsAgain = false
+            passes += 1
+            let r = await SharedDropSender.send(store, as: c.phoneId, using: relayClient, workspaces: ids, upload: upload, key: PhoneKey.current())
+            if !r.sent.isEmpty { await reloadMessages() }   // the ack may already be there
+        } while sendDropsAgain && passes < 3
         SharedDropSender.confirm(store) { self.dropAnswer(for: $0) }
     }
 }

@@ -191,6 +191,8 @@ final class AppModel {
     /// The in-process fake when `useMock` (tests flip its offline/delivery switches).
     let mock: MockRelay?
     @ObservationIgnored var sendingDrops = false
+    /// An upload answer came while a pass ran: one more pass after it (ORCH-4004).
+    @ObservationIgnored var sendDropsAgain = false
     private let session: URLSession
     let voiceMode: VoiceInput.Mode
 

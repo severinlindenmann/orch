@@ -65,31 +65,33 @@ final class BackgroundDropUploads: NSObject, URLSessionDataDelegate, @unchecked 
         guard let place = ShareSessions.parts(task.taskDescription) else { return }
         let a = ShareSessions.answer(status: status, body: body, failed: error != nil)
         Task { @MainActor in
-            Self.record(drop: place.drop, file: place.file, upload: a.upload, refused: a.refused)
-            finished?()
+            // only a stored answer asks for the next step; offline or busy waits for the next load or wake (no loop)
+            if Self.record(drop: place.drop, file: place.file, upload: a.upload, refused: a.refused) { finished?() }
         }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         let id = session.configuration.identifier ?? ""
-        Task { @MainActor in AppDelegate.finishDropEvents(id) }
+        Task { @MainActor in
+            await AppDelegate.model?.sendSharedDrops()   // the drop message goes before iOS suspends the app again
+            AppDelegate.finishDropEvents(id)
+        }
     }
 
     /// The answer of one upload into the drop's state (the app is the only writer of state.json; on the main actor).
+    /// Returns true when it stored something (a blob id, or one more bad try).
+    @discardableResult
     @MainActor static func record(drop id: String, file: String, upload: SharedUpload?, refused: Bool,
-                                  store: SharedDropStore? = SharedDropStore.shared()) {
+                                  store: SharedDropStore? = SharedDropStore.shared()) -> Bool {
         guard let store, let drop = store.pending().first(where: { $0.id == id }),
-              let f = drop.files.first(where: { $0.file == file }) else { return }
-        var state = store.state(id)
-        guard state.blobIds[file] == nil else { return }
+              let f = drop.files.first(where: { $0.file == file }), store.state(id).blobIds[file] == nil else { return false }
         if let upload, upload.sha256 == f.sha256, upload.size == f.size {
-            state.blobIds[file] = upload.blobId
-        } else if upload != nil || refused {
-            state.badTries += 1   // another SHA-256 than the file, or a clear refusal: ends as "Could not send" after a few
-        } else {
-            return   // offline or busy: the next start tries again
+            store.update(id) { $0.blobIds[file] = upload.blobId }
+            return true
         }
-        try? store.save(state, for: id)
+        guard upload != nil || refused else { return false }   // offline or busy: the next load or wake tries again
+        store.update(id) { $0.badTries += 1 }   // another SHA-256 than the file, or a clear refusal: "Could not send" after a few
+        return true
     }
 }
 #endif

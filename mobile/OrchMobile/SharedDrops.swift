@@ -168,6 +168,11 @@ struct SharedDropStore: Sendable {
         guard !files.isEmpty || text != nil else { throw Problem.empty }
         guard files.count <= maxFiles else { throw Problem.tooMany }
         let fm = FileManager.default
+        for f in files {   // every size before anything is moved: a refusal leaves the person's copies where they were
+            let size = (try? fm.attributesOfItem(atPath: f.url.path)[.size] as? Int) ?? 0
+            guard size > 0 else { throw Problem.notAFile(f.name) }
+            guard size <= maxFileBytes else { throw Problem.tooBig(f.name) }
+        }
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         let tmp = root.appendingPathComponent(".tmp-" + id, isDirectory: true)
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true,
@@ -219,6 +224,14 @@ struct SharedDropStore: Sendable {
         try JSONEncoder().encode(state).write(to: stateURL(id), options: .atomic)
     }
     func remove(_ id: String) { try? FileManager.default.removeItem(at: folder(id)) }
+    /// Read, change and write the state in one step (the app's writers never keep a stale copy across a wait).
+    @discardableResult
+    func update(_ id: String, _ change: (inout SharedDropState) -> Void) -> SharedDropState {
+        var s = state(id)
+        change(&s)
+        try? save(s, for: id)
+        return s
+    }
 
     /// An upload the share extension saw finish while it still ran (`.up-<file>.json`; the app's state stays app-only).
     func saveExtensionUpload(_ u: SharedUpload, drop id: String, file: String) {

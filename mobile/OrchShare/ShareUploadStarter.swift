@@ -15,7 +15,7 @@ final class ShareUploadStarter: NSObject, URLSessionDataDelegate, @unchecked Sen
     @discardableResult
     func start(_ drop: SharedDrop, pass: ShareUploadPass) -> Bool {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-        let s = URLSession(configuration: ShareSessions.configuration(ShareSessions.share), delegate: self, delegateQueue: nil)
+        let s = URLSession(configuration: ShareSessions.configuration(ShareSessions.share(drop.id)), delegate: self, delegateQueue: nil)
         lock.withLock { session = s }
         var started = false
         for f in drop.files {

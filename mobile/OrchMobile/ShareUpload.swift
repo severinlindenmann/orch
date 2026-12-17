@@ -73,8 +73,10 @@ struct ShareUploadPass: Codable, Sendable, Equatable {
 /// session name at a time); iOS wakes the app for either, and the app's delegate records the answers.
 enum ShareSessions {
     static let app = "io.severin.orch.drops"
+    /// One session per share (two shares at once never use one name in two processes): "<share>.<drop id>".
     static let share = "io.severin.orch.drops.share"
-    static func isOurs(_ identifier: String) -> Bool { identifier == app || identifier == share }
+    static func share(_ drop: String) -> String { share + "." + drop }
+    static func isOurs(_ identifier: String) -> Bool { identifier == app || identifier.hasPrefix(share + ".") }
 
     static func configuration(_ identifier: String) -> URLSessionConfiguration {
         let c = URLSessionConfiguration.background(withIdentifier: identifier)
@@ -100,6 +102,10 @@ enum ShareSessions {
         return p.count == 2 ? (p[0], p[1]) : nil
     }
 
+    /// A refusal of the file itself (bad, too big, not valid). A sign-in problem (401, 403), busy or a timeout waits instead:
+    /// it works again after the phone is paired again or the relay has room.
+    static func isContentRefusal(_ status: Int) -> Bool { [400, 413, 422].contains(status) }
+
     /// What one finished upload said: the relay's blob, or nil with `refused` for a clear 4xx (not busy, not timeout).
     static func answer(status: Int, body: Data, failed: Bool) -> (upload: SharedUpload?, refused: Bool) {
         guard !failed else { return (nil, false) }
@@ -108,7 +114,7 @@ enum ShareSessions {
             d.keyDecodingStrategy = .convertFromSnakeCase
             return (try? d.decode(SharedUpload.self, from: body), false)
         }
-        return (nil, (400..<500).contains(status) && status != 408 && status != 429)
+        return (nil, ShareSessions.isContentRefusal(status))
     }
 }
 

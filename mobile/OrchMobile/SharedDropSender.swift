@@ -33,34 +33,33 @@ enum SharedDropSender {
         store.forgetOld(now: now)
         for drop in store.pending() {
             guard drop.phone == phone else { store.remove(drop.id); continue }   // saved under another pairing
-            var state = store.state(drop.id)
-            guard state.messageId == nil, state.phase != .couldNotSend else { continue }
+            let first = store.state(drop.id)
+            guard first.messageId == nil, first.phase != .couldNotSend else { continue }
             var complete = true
-            for f in drop.files where state.blobIds[f.file] == nil {
+            for f in drop.files where store.state(drop.id).blobIds[f.file] == nil {
                 let url = store.folder(drop.id).appendingPathComponent(f.file)
                 if let up = store.extensionUpload(drop: drop.id, file: f.file), up.sha256 == f.sha256, up.size == f.size {
-                    state.blobIds[f.file] = up.blobId   // the share extension's upload finished while it ran
-                    try? store.save(state, for: drop.id)
+                    store.update(drop.id) { $0.blobIds[f.file] = up.blobId }   // the share extension's upload finished while it ran
                     continue
                 }
                 if store.leftToExtension(drop, now: now) { complete = false; continue }   // still going up from the extension
                 do {
                     guard let up = try await upload(drop, f, url) else { complete = false; continue }   // in the background
                     guard up.sha256 == f.sha256 else {   // the copy changed or broke on the way: count it, try again later
-                        state.badTries += 1; try? store.save(state, for: drop.id); complete = false; break
+                        store.update(drop.id) { $0.badTries += 1 }; complete = false; break
                     }
-                    state.blobIds[f.file] = up.blobId
-                    try? store.save(state, for: drop.id)
+                    store.update(drop.id) { $0.blobIds[f.file] = up.blobId }
                 } catch {
-                    if refused(error) { state.badTries += 1; try? store.save(state, for: drop.id) }
+                    if refused(error) { store.update(drop.id) { $0.badTries += 1 } }
                     complete = false
                     break   // the next start tries again; blobs already up are kept in the state
                 }
             }
             guard complete else { result.waiting.append(drop.id); continue }
-            if state.sentAt == nil { state.sentAt = ISO8601DateFormatter().string(from: now); try? store.save(state, for: drop.id) }
+            let stamp = ISO8601DateFormatter().string(from: now)
+            let state = store.update(drop.id) { if $0.sentAt == nil { $0.sentAt = stamp } }
             guard let to = target(drop, workspaces) else {   // the picked workspace is gone from this phone: never elsewhere
-                state.badTries = SharedDropState.maxBadTries; try? store.save(state, for: drop.id); continue
+                store.update(drop.id) { $0.badTries = SharedDropState.maxBadTries }; continue
             }
             guard var request = request(for: drop, state: state, to: to) else { result.waiting.append(drop.id); continue }
             var facts: [String: (size: Int64, sha256: String)] = [:]
@@ -68,13 +67,15 @@ enum SharedDropSender {
             request.envelope = MessageSigner.dropEnvelope(request, phoneId: phone, key: key, facts: facts)
             do {
                 let receipt = try await client.send(request)
-                state.messageId = receipt.id
-                try? store.save(state, for: drop.id)
+                store.update(drop.id) { $0.messageId = receipt.id }
                 result.sent.append(drop.id)
             } catch {
-                if case RelayError.api(404, _, _) = error { state.blobIds = [:] }   // the uploads are gone at the relay: again
-                if refused(error) { state.badTries += 1 }
-                try? store.save(state, for: drop.id)
+                let gone: Bool = { if case RelayError.api(404, _, _) = error { return true } else { return false } }()
+                let counted = refused(error)
+                store.update(drop.id) { s in
+                    if gone { s.blobIds = [:] }   // the uploads are gone at the relay: again
+                    if counted { s.badTries += 1 }
+                }
                 result.waiting.append(drop.id)
             }
         }
@@ -122,9 +123,9 @@ enum SharedDropSender {
         return r
     }
 
-    /// A clear refusal (4xx other than busy or timeout): counted, so a file the relay never takes ends as "Could not send".
+    /// A clear refusal of the content (400, 413, 422): counted, so a file the relay never takes ends as "Could not send".
     static func refused(_ error: Error) -> Bool {
-        if case RelayError.api(let s, _, _) = error { return (400..<500).contains(s) && s != 408 && s != 429 }
+        if case RelayError.api(let s, _, _) = error { return ShareSessions.isContentRefusal(s) }
         return false
     }
 
