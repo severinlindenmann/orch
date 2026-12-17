@@ -1149,7 +1149,7 @@
   "chat_notes": [],
   "checks_own_stop": false,
   "dashboard": {
-   "icon": "chart",
+   "icon": "monitor",
    "label": "Monitor",
    "order": 38,
    "subtitle": "This computer's processor, memory, disks and helper programs, and what the rules did."

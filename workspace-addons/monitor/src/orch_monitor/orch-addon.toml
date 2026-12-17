@@ -33,7 +33,7 @@ past = ["rules", "past"]
 [dashboard]
 label = "Monitor"
 subtitle = "This computer's processor, memory, disks and helper programs, and what the rules did."
-icon = "chart"
+icon = "monitor"
 order = 38
 
 # The Monitor page (page C, owner pick of 9 Dec; ORCH-3681): the dashboard's Monitor entry shows it, served by the
