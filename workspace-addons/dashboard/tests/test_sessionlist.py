@@ -117,3 +117,30 @@ def test_ORCH_3673_a_read_that_began_before_a_click_is_not_kept(monkeypatch, tmp
     sessionlist.listing(tmp_path, "orch", "t_abcdef")
     sessionlist.listing(tmp_path, "orch", "t_abcdef")
     assert len(calls) == 2
+
+
+def test_ORCH_4273_several_tickets_in_one_read_each_its_own_list(monkeypatch, tmp_path):
+    """The Tickets list's Start buttons ask once for all their tickets (GET /api/sessions/many): each id gets the
+    answer its own read gives, a malformed or repeated id is left out, and at most MANY_MAX are read."""
+    _ticket(tmp_path)
+    calls = _counting(monkeypatch, {"sessions": [GOOD]})
+    got = sessionlist.listings(tmp_path, "orch", ["t_abcdef", "t_other1", "t_abcdef", "../x", "t_X", "", 7])
+    assert list(got) == ["t_abcdef", "t_other1"] and len(calls) == 2
+    assert got["t_abcdef"] == sessionlist.listing(tmp_path, "orch", "t_abcdef") and len(calls) == 2  # kept
+    many = [f"t_row{i:04d}" for i in range(sessionlist.MANY_MAX + 5)]
+    assert len(sessionlist.listings(tmp_path, "orch", many)) == sessionlist.MANY_MAX
+    assert sessionlist.listings(tmp_path, "orch", []) == {}
+
+
+def test_ORCH_4273_one_ticket_that_cannot_be_listed_does_not_fail_the_others(monkeypatch, tmp_path):
+    real = sessionlist.listing
+
+    def flaky(root, orch_bin, tid):
+        if tid == "t_broken1":
+            raise OSError("gone")
+        return real(root, orch_bin, tid)
+
+    _counting(monkeypatch, {"sessions": [GOOD]})
+    monkeypatch.setattr(sessionlist, "listing", flaky)
+    got = sessionlist.listings(tmp_path, "orch", ["t_broken1", "t_abcdef"])
+    assert got["t_broken1"] == {"available": False, "sessions": []} and got["t_abcdef"]["available"] is True
