@@ -2473,6 +2473,9 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 .swipe-left.open{border-left-color:var(--warning)}
 .swipe-left svg{flex:none;margin-top:var(--space-0);color:var(--done)}
 .swipe-left.open svg{color:var(--warning)}
+/* ORCH-4328: visual work with no picture of the result: red, like an error banner */
+.swipe-left.bad{border-left-color:var(--danger)}
+.swipe-left.bad svg{color:var(--danger)}
 .swipe-left-text{min-width:0;display:grid;gap:var(--space-0);overflow-wrap:anywhere}
 .swipe-left-text strong{font-weight:600}
 /* a phone: the bar stays short so it never covers the card's own links (W-042): what is left on one line, smaller

@@ -26,14 +26,13 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from orch import config, ownerpick, runs, tickets
+from orch import config, ownerpick, pictures, runs, tickets
 from orch.errors import Refused
 
 BATCH = 5  # tickets per second-look helper
 PER_DAY = 20  # tickets that get a second look a day at most (4 helpers x BATCH, counted per ticket)
 STATE_MAX = 256 * 1024
 MINE_MAX = 50  # second-look tickets remembered as its own
-PICTURE = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 VERDICTS = ("accept", "back", "leave")
 QUEUED_LINE = "Waits for a second look by the Reviewer: "
 FULL_LINE = (
@@ -42,7 +41,9 @@ FULL_LINE = (
 )
 SELF_CLAUSE = ", so you look at it yourself"  # the small Reviewer's ending; wrong once a second look comes
 POINTS_LINE = "Second look, point by point: "
-NO_PICTURES = "a page, style or picture changed but no task has a picture of it (1280, 1920 and 390 px wide)"
+NO_PICTURES = (
+    "a page, style or picture changed but no task has a picture of the result (1280, 1920 and 390 px wide)"
+)
 DONE = ("done", "dropped")
 
 TITLE = "Reviewer second look"
@@ -74,16 +75,14 @@ def on(root: Path) -> bool:
 # ------------------------------------------------------------------ stage 1: a program sorts
 
 
-def _pictures(ticket: dict) -> bool:
-    for c in ticket.get("checklist") or []:
-        for e in c.get("evidence") or [] if isinstance(c, dict) else []:
-            if isinstance(e, dict) and e.get("type") == "file":
-                if str(e.get("ref") or "").lower().endswith(PICTURE):
-                    return True
-    return False
+def _pictures(ticket: dict, facts: list[dict], root: Path | None) -> dict:
+    """ORCH-4328: the one picture check (a before picture or the owner's own picture is no result)."""
+    return pictures.check(root or Path("."), ticket, facts)
 
 
-def triage(ticket: dict, facts: list[dict], res: dict, sent_back: int) -> dict | None:
+def triage(
+    ticket: dict, facts: list[dict], res: dict, sent_back: int, root: Path | None = None
+) -> dict | None:
     """What the second look does with a ticket the small Reviewer leaves (`res` = its leave verdict):
     None (stays with the owner), {"verdict": "back", why} or {"verdict": "queue", why}. Pure."""
     from orch import reviewer
@@ -104,10 +103,16 @@ def triage(ticket: dict, facts: list[dict], res: dict, sent_back: int) -> dict |
         kinds |= {reviewer.kind_of(str(x.get("path") or "")) for x in f.get("files") or []}
     if "security" in kinds:
         return None  # the security review is its own role
-    if "look" in kinds and not _pictures(ticket):
+    pics = _pictures(ticket, facts, root) if "look" in kinds else None
+    if pics is not None and not pics["results"] and not pics["no_picture"]:
         if sent_back:
             return None
-        return {"verdict": "back", "why": NO_PICTURES}
+        why = NO_PICTURES
+        if pics["owner"] or pics["before"]:
+            why += " (only a before picture or the person's own picture)"
+        if pics["left_over"]:
+            why += "; " + pictures.left_over_line(pics)
+        return {"verdict": "back", "why": why}
     return {"verdict": "queue", "why": str(res.get("why") or "").rstrip(".").removesuffix(SELF_CLAUSE)}
 
 
