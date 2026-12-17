@@ -557,6 +557,7 @@ final class AppModel {
     /// inside a background task so iOS lets the request finish. A permission (Allow) goes the same way: the phone asks
     /// no Face ID for any answer (owner pick ORCH-3696: one rule for every approve action).
     func sendChosenAnswersNow() {
+        sendChosenInboxNow()
         let moving = moves.filter { $0.value.phase == .chosen }.map(\.key)
         for id in moving { moveTimers[id]?.cancel(); moveTimers[id] = nil }
         if !moving.isEmpty {
@@ -603,6 +604,11 @@ final class AppModel {
     }
     private(set) var moves: [String: PendingMove] = [:]
     @ObservationIgnored private var moveTimers: [String: Task<Void, Never>] = [:]
+    /// The person's Inbox actions (ORCH-4005): shown at once with Undo, sent when the window ends (AppModel+Inbox).
+    var inboxPending: [InboxPending] = []
+    @ObservationIgnored var inboxTimers: [String: Task<Void, Never>] = [:]
+    /// workspace -> when this phone last asked it for a fresh Inbox view (`inbox.do = load`).
+    @ObservationIgnored var inboxLoadAsked: [String: Date] = [:]
 
     /// Tap on a place = the line says so at once and the undo window starts (the answers' Undo, ORCH-3434); the Move is
     /// sent when it ends, or at once when the app leaves the screen (`sendChosenAnswersNow`).

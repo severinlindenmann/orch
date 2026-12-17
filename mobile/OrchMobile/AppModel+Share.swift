@@ -53,6 +53,7 @@ extension AppModel {
         store.setPairedPhone(c.phoneId)
         ShareUploadPass.save(ShareUploadPass(relay: c.relay, phoneId: c.phoneId, token: c.token))   // the extension's upload pass
         store.setContext(shareContext(phone: c.phoneId))
+        keepInboxThumbs(store)   // ORCH-4005: the Inbox tab's previews of this phone's own pictures
         SharedDropSender.confirm(store) { self.dropAnswer(for: $0) }
         guard !store.pending().isEmpty else { return }
         guard !sendingDrops else { sendDropsAgain = true; return }
@@ -79,6 +80,7 @@ extension AppModel {
             let r = await SharedDropSender.send(store, as: c.phoneId, using: relayClient, workspaces: ids, upload: upload, key: PhoneKey.current())
             if !r.sent.isEmpty { await reloadMessages() }   // the ack may already be there
         } while sendDropsAgain && passes < 3
+        keepInboxThumbs(store)   // ORCH-4005: the Inbox tab's previews of this phone's own pictures
         SharedDropSender.confirm(store) { self.dropAnswer(for: $0) }
     }
 }
