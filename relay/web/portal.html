@@ -231,7 +231,7 @@ async function overview(v){
   tile('Phones and browsers',num(phoneList.length),'#phones',[num(pOn)+' online','#phones?f=online'],pNew?[num(pNew)+' not set up','#phones?f=waiting']:null),
   ppl?tile('People',num(ppl.counts.all),'#people',[num(ppl.counts.set_up)+' set up','#people?f=set_up']):null,
   tile('Messages waiting',num(waiting),waitWs.length?'#workspaces?f=waiting':'#workspaces',waitWs.length?'for '+num(waitWs.length)+(waitWs.length===1?' workspace':' workspaces'):'Nothing waits'));
- const busiest=panel('Busiest connections',...((top.items||[]).filter(x=>isKnown(x.from)&&isKnown(x.to)).map(x=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},name(x.from)+' → '+name(x.to)),el('p',{class:'meta muted'},num(x.messages)+(x.messages===1?' message':' messages')))))));busiest.firstChild.append(el('span',{class:'meta muted'},'this week'));
+ const busiest=panel('Busiest links',...((top.items||[]).filter(x=>isKnown(x.from)&&isKnown(x.to)).map(x=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},name(x.from)+' → '+name(x.to)),el('p',{class:'meta muted'},num(x.messages)+(x.messages===1?' message':' messages')))))));busiest.firstChild.append(el('span',{class:'meta muted'},'this week'));
  if(busiest.childElementCount<2)busiest.append(el('div',{class:'card-row'},el('p',{class:'meta muted'},'No messages this week.')));
  busiest.append(el('div',{class:'form-body'},link('Who can do what →','#rules')));
  const activity=panel('Recent activity',...(feed.length?feed.map(f=>feedRow(f.m,f.n)):[empty('Nothing yet','Messages between your workspaces show up here.')]),el('div',{class:'form-body'},link('All messages →','#messages')));
@@ -240,6 +240,8 @@ async function overview(v){
    :[panel('Your network',empty('No workspaces yet','Add one to connect it to this relay.',el('a',{class:'button primary',href:'#add'},'Add workspace'))),activity]);renderReviews();updateBanner();
 }
 // ---------- groups ----------
+// ORCH-3779 (owner pick 17 Dec): a shared tool kind keeps Connection (the dashboard's word); a permission between two
+// workspaces is a Link (Who can do what, Overview, Messages, a workspace's panel).
 const KIND_WORDS={skills:['skill','skills'],credentials:['secret','secrets'],mcp:['connection','connections']};
 const groupById=id=>groupList.find(g=>g.id===id);
 const gClass=g=>'g-'+(g?.colour||'none');
@@ -270,7 +272,7 @@ const inGroup=(gid,id)=>workspaces.some(w=>w.id===id&&w.group===gid);
 let rulesLoaded=false;
 const groupMsgLines=gid=>rulesLoaded?networkRules.filter(x=>ruleOn(x)&&x.from!==x.to&&inGroup(gid,x.from)&&inGroup(gid,x.to)).length:null;
 function groupTalk(g,stop){if(!g)return '–';if(g.talk)return 'All members';const n=groupMsgLines(g.id);if(n===null)return 'No';if(!n)return 'None';
- return el('a',{href:'#rules?group='+enc(g.id),onclick:stop?e=>e.stopPropagation():null},'Only '+plural(n,'connection','connections'))}
+ return el('a',{href:'#rules?group='+enc(g.id),onclick:stop?e=>e.stopPropagation():null},'Only '+plural(n,'link','links'))}
 async function groupsPage(v){
  rulesLoaded=false;try{const r=await api('/rules');if(v!==epoch)return;networkRules=r.rules||[];rulesLoaded=true}catch{}
  const loose=workspaces.filter(w=>!groupById(w.group)),host=el('div');
@@ -319,7 +321,7 @@ function groupSheet(g){
  const nameIn=input('rename','',{maxLength:40,'aria-label':'Group name'});let colour=null;
  const swatches=COLOURS.map(c=>{const b=el('button',{type:'button',class:'swatch g-'+c,'aria-label':c,onclick:()=>{colour=c;swatches.forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}});b.classList.remove('btn','sm');return b});
  const rename=el('div',{class:'rename-row',hidden:true},nameIn,el('div',{class:'swatches',role:'group','aria-label':'Colour'},swatches),button('Save',async()=>{const n=nameIn.value.trim();if(!n)throw Error('Give the group a name.');await save({name:n,colour});rename.hidden=true;toast('Saved');const h=d.querySelector('h2');if(h)h.textContent=cur().name},'primary'),button('Cancel',()=>{rename.hidden=true},'ghost'));
- function fill(){const x=cur();if(x){talk.checked=!!x.talk;const n=groupMsgLines(x.id);talkNote.replaceChildren(...(n?[x.talk?'Its own connections add tasks and Start work. ':'Off: only its own connections may message. ',el('a',{href:'#rules?group='+enc(x.id),onclick:e=>{e.preventDefault();location.hash=e.currentTarget.getAttribute('href');orch.close(d)}},'See '+plural(n,'connection','connections'))]:[]));talkNote.hidden=!n;for(const [k,c] of kinds)c.checked=!!x.defaults?.[k];now.textContent=Object.values(x.gives||{}).some(n=>Number(n)>0)?'Now: '+givesText(x.gives):'';nameIn.value=x.name;colour=x.colour;swatches.forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('g-'+x.colour))))}drawList();drawHits()}
+ function fill(){const x=cur();if(x){talk.checked=!!x.talk;const n=groupMsgLines(x.id);talkNote.replaceChildren(...(n?[x.talk?'Its own links add tasks and Start work. ':'Off: only its own links may message. ',el('a',{href:'#rules?group='+enc(x.id),onclick:e=>{e.preventDefault();location.hash=e.currentTarget.getAttribute('href');orch.close(d)}},'See '+plural(n,'link','links'))]:[]));talkNote.hidden=!n;for(const [k,c] of kinds)c.checked=!!x.defaults?.[k];now.textContent=Object.values(x.gives||{}).some(n=>Number(n)>0)?'Now: '+givesText(x.gives):'';nameIn.value=x.name;colour=x.colour;swatches.forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('g-'+x.colour))))}drawList();drawHits()}
  const del=async()=>{const n=members().length;if(!await confirmDialog('Delete the group '+cur().name+'?',n?'Its '+n+(n===1?' workspace stays':' workspaces stay')+' and keeps the tools it has. Only the group goes.':'It has no workspaces.','Delete group'))return;await api('/groups/'+enc(gid),'DELETE');await orch.close(d);toast('Group deleted');await route();focusMain()};
  d=sheet(g?g.name:'No group',
   g?el('label',{class:'talk-row'},talk,el('span',{},'Workspaces in this group may message each other',el('small',{},'Messages and files, both ways.'))):sub('These workspaces are in no group. Tick some and move them to a group.'),
@@ -350,17 +352,17 @@ async function rules(v){
     toastUndo(name(x.from)+' → '+name(x.to)+': '+RULE_WORD[k]+(on?' on.':' off.'),()=>queue(()=>setPair(x.from,x.to,prev)))}catch(e){c.checked=!on;showError(null,e)}finally{c.disabled=false}};
   return el('label',{class:'switch-label list-switch'},c)}
  const groupSel=el('select',{'aria-label':'Filter by group'},el('option',{value:''},'All groups'),groupList.map(g=>el('option',{value:g.id},g.name))),groupNote=el('p',{class:'meta muted'});
- const lv=listView({label:'Connections',search:'ruleSearch',find:'Find a workspace',filters:RULE_FILTERS,extras:[{param:'group',node:groupSel},{param:'ws',node:workspaceSelect()}],noun:['connection','connections'],
+ const lv=listView({label:'Links',search:'ruleSearch',find:'Find a workspace',filters:RULE_FILTERS,extras:[{param:'group',node:groupSel},{param:'ws',node:workspaceSelect()}],noun:['link','links'],
   cols:[['From','title-cell'],['To'],['Messages and files','cell-toggle'],['Give tasks','cell-toggle'],['Start work','cell-toggle']],id:x=>x.from+' '+x.to,open:id=>{const [a,b]=id.split(' ');edgeSheet(a,b)},
   load:s=>{if(!groupById(s.group))s.group='';drawGroupNote(s.group);const t=s.q.toLowerCase(),base=lines().filter(x=>(!s.group||inGroup(s.group,x.from)&&inGroup(s.group,x.to))&&(!s.ws||x.from===s.ws||x.to===s.ws)&&(!t||(name(x.from)+' '+name(x.to)).toLowerCase().includes(t))).sort((a,b)=>byName(nm(a.from),nm(b.from))||byName(nm(a.to),nm(b.to)));return localPage(base,RULE_FILTERS.map(([k])=>[k,FN[k]]),s)},
   cells:x=>[el('strong',{},name(x.from)),'→ '+name(x.to),ruleSwitch(x,'mf'),ruleSwitch(x,'delegate'),ruleSwitch(x,'start')],
-  none:()=>workspaces.length>1?empty('No connections yet','Two workspaces work together only when you allow it.',button('Add connection',()=>edgeSheet(),'primary')):empty('Add at least two workspaces','Permissions are set for each direction.',el('a',{class:'button primary',href:'#add'},'Add workspace'))});
+  none:()=>workspaces.length>1?empty('No links yet','Two workspaces work together only when you allow it.',button('Add link',()=>edgeSheet(),'primary')):empty('Add at least two workspaces','Permissions are set for each direction.',el('a',{class:'button primary',href:'#add'},'Add workspace'))});
  function drawGroupNote(gid){const g=groupById(gid);groupNote.hidden=!g;if(!g)return;
-  groupNote.replaceChildren(g.talk?g.name+' lets all its members message each other. These connections add tasks and Start work.':g.name+' does not let all its members message each other. Only these connections with Messages and files on may.',' ',el('a',{href:'#groups?open='+enc(g.id)},'Change it under Groups'))}
+  groupNote.replaceChildren(g.talk?g.name+' lets all its members message each other. These links add tasks and Start work.':g.name+' does not let all its members message each other. Only these links with Messages and files on may.',' ',el('a',{href:'#groups?open='+enc(g.id)},'Change it under Groups'))}
  await lv.draw();if(v!==epoch)return;
  const seen=new Set(),clean=allows.filter(a=>isKnown(a.from)&&isKnown(a.to)).filter(a=>{const k=[a.from,a.to,a.kind,a.key,a.mode].join('|');if(seen.has(k))return false;seen.add(k);return true});
  const kindText={start:'start work',delegate:'give a task',files:'send files'},n=lines().length;
- show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Who can do what'),el('p',{class:'meta muted'},plural(n,'connection','connections')+' between '+plural(workspaces.length,'workspace','workspaces'))),groupNote,lv.node,
+ show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Who can do what'),el('p',{class:'meta muted'},plural(n,'link','links')+' between '+plural(workspaces.length,'workspace','workspaces'))),groupNote,lv.node,
   panel('Permissions workspaces gave',...(clean.length?clean.map(a=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},name(a.to)+' lets '+name(a.from)+' '+(kindText[a.kind]||a.kind||'act')+(a.key?': '+a.key:''))),el('span',{class:'badge'},a.mode==='permanent'?'Always':'Once'))):[empty('None yet','When a workspace asks to start a task, the workspace receiving it can allow it. Nothing to do now.')])));
  pageParams(()=>lv.draw());
 }
@@ -416,7 +418,7 @@ function messages(v){
   note.replaceChildren('Showing '+shown+(shown===1?' message':' messages')+(next?' so far':''));
   // ORCH-3779: the two ticks above switch these; the note only counts what they hide (no second Show switch).
   if(hiddenProgress&&hideP.checked)note.append(' · '+hiddenProgress+' progress '+(hiddenProgress===1?'update':'updates')+' hidden');
-  if(hiddenPast&&!past.checked)note.append(' · '+hiddenPast+' from past connections hidden')}
+  if(hiddenPast&&!past.checked)note.append(' · '+hiddenPast+' from past links hidden')}
  async function load(reset){const rev=++revision;if(reset){next=null;seenPages=new Set();days=new Map();shown=hiddenPast=hiddenProgress=0;list.replaceChildren(skeleton());more.hidden=true;note.replaceChildren()}
   later.hidden=!day.value||day.value>=isoDay(new Date()); // ORCH-3779: on today there is no later day; a greyed button read as pressed
   try{let got=0,first=reset,guard=0;const range=dayRange(day.value);
@@ -425,7 +427,7 @@ function messages(v){
     hiddenProgress+=Number(r.hidden)||0;
     for(const m of (r.items||[])){if(!past.checked&&!(isKnown(m.from)&&isKnown(m.to))){hiddenPast++;continue}render(m);got++}
     next=r.next;if(next&&seenPages.has(next))throw Error('The relay repeated a page. Try again.');if(next)seenPages.add(next)}while(next&&got<40&&++guard<40);
-   if(!shown)list.append(empty(search.value.trim()?'Nothing found':day.value?'No messages on this day':'No messages',search.value.trim()?'No message matches “'+search.value.trim()+'”'+(day.value?' on this day':'')+'. Check the spelling or clear the search.':hiddenPast?'Everything here is from past connections.':hiddenProgress?'Only progress updates here. Untick Hide progress updates to see them.':'Nothing matches yet. Messages between your workspaces and phones show up here.',search.value.trim()||day.value?button('Clear search and day',()=>{search.value='';day.value='';apply()},'outline'):null));
+   if(!shown)list.append(empty(search.value.trim()?'Nothing found':day.value?'No messages on this day':'No messages',search.value.trim()?'No message matches “'+search.value.trim()+'”'+(day.value?' on this day':'')+'. Check the spelling or clear the search.':hiddenPast?'Everything here is from past links.':hiddenProgress?'Only progress updates here. Untick Hide progress updates to see them.':'Nothing matches yet. Messages between your workspaces and phones show up here.',search.value.trim()||day.value?button('Clear search and day',()=>{search.value='';day.value='';apply()},'outline'):null));
    summary();more.hidden=!next}catch(e){if(v!==epoch||rev!==revision)return;if(refreshDraft)throw e;if(reset)list.replaceChildren(empty('Messages could not be loaded',e.message,button('Try again',()=>load(true))));else showError(null,e)}}
  let openId='',typing;
  async function sync(p){
@@ -437,7 +439,7 @@ function messages(v){
  }
  ws.onchange=typeSel.onchange=past.onchange=hideP.onchange=day.onchange=apply;search.oninput=()=>{clearTimeout(typing);typing=setTimeout(apply,300)};search.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(typing);apply()}};
  fromParams(start);lastKey=filterKey(start);
- show(...head('Conversations','Messages','What your workspaces and phones are saying.'),el('div',{class:'filters'},field('Search',search),field('Workspace',ws),field('Kind',typeSel),field('Day',day),el('div',{class:'row day-step'},earlier,later)),el('div',{class:'row'},el('label',{class:'check'},hideP,'Hide progress updates'),el('label',{class:'check'},past,'Show past connections')),note,list,el('div',{class:'actions'},more),el('footer',{class:'portal-footer'},'Messages and files sent through the relay are stored encrypted; the relay admin can read them. Only share links are end-to-end encrypted.'));
+ show(...head('Conversations','Messages','What your workspaces and phones are saying.'),el('div',{class:'filters'},field('Search',search),field('Workspace',ws),field('Kind',typeSel),field('Day',day),el('div',{class:'row day-step'},earlier,later)),el('div',{class:'row'},el('label',{class:'check'},hideP,'Hide progress updates'),el('label',{class:'check'},past,'Show past links')),note,list,el('div',{class:'actions'},more),el('footer',{class:'portal-footer'},'Messages and files sent through the relay are stored encrypted; the relay admin can read them. Only share links are end-to-end encrypted.'));
  pageParams(sync);const first=load(true);sync(start);return first;
 }
 const SKILL_STATUS={draft:['Draft','attn'],deprecated:['Old','outline'],retired:['Retired','outline']},PLATFORM_NAMES={macos:'macOS',windows:'Windows',linux:'Linux'};
@@ -948,7 +950,7 @@ function permissionLabel(r){return [r.text||r.files?'Messages':'',r.delegate?'Ta
 function edgeSheet(from,to){
  const adding=!from;let a=from||'',b=to||'';const controls=el('div'),rows=[],hint=el('p',{class:'meta muted',role:'status'});
  const exists=()=>networkRules.some(r=>((r.from===a&&r.to===b)||(r.from===b&&r.to===a))&&permissionLabel(r));
- const title=()=>!a||!b||a===b?'Add connection':exists()?(adding?'Edit connection':name(a)+' → '+name(b)):'Add connection';
+ const title=()=>!a||!b||a===b?'Add link':exists()?(adding?'Edit link':name(a)+' → '+name(b)):'Add link';
  function draw(){rows.length=0;controls.replaceChildren();const ready=a&&b&&a!==b;bothBtn.hidden=!ready;saveBtn.disabled=!ready;hint.textContent=!a||!b?'Choose two workspaces. Nothing changes until you press Save.':a===b?'Choose two different workspaces.':'';hint.hidden=!hint.textContent;if(d){const h=d.querySelector('h2');h.textContent=title();d.setAttribute('aria-label',title())}if(!ready)return;
   for(const [src,dst]of [[a,b],[b,a]]){const old=networkRules.find(r=>r.from===src&&r.to===dst)||{},r={from:src,to:dst};const switches=[['mf','Send messages and files',!!(old.text||old.files)],['delegate','Give tasks',!!old.delegate],['start','Start work',!!old.start]].map(([k,label,checked])=>{const c=input(k,'',{type:'checkbox',class:'toggle',role:'switch',checked,'aria-label':name(src)+' to '+name(dst)+': '+label});r[k]=c;return el('label',{class:'switch-label'},c,label)});rows.push(r);controls.append(el('section',{class:'pair'},el('h3',{},name(src)+' → '+name(dst)),el('div',{class:'pair-switches'},switches)))}}
  const choose=(label,value,change)=>{const s=el('select',{onchange:()=>{change(s.value);draw()}},el('option',{value:'',disabled:true,selected:!value},'Choose a workspace'),workspaces.map(w=>el('option',{value:w.id,selected:w.id===value},w.name)));return field(label,s)};
@@ -1077,8 +1079,8 @@ function webAppRow(w){
 function workspaceSheet(w){let d;const gsel=groupOptions(el('select',{name:'group'}),w.group,false);if(!w.group)gsel.prepend(el('option',{value:'',selected:true},'No group'));const edit=form(async f=>{checkName(f);const data=wsData(f);if(gsel.value&&gsel.value!==w.group)data.group=gsel.value;await api('/workspaces/'+enc(w.id),'PATCH',data);if(data.group)await route();toast('Saved');await refreshRow(w.id,'Saved. The new details are in use.',false);await orch.close(d)},...wsFields(w),groupList.length?field('Group',gsel,'Moving keeps the tools it has and adds the new group’s tools.'):null,window.OrchLookAdmin?OrchLookAdmin.row(w,b=>api('/workspaces/'+enc(w.id),'PATCH',b)):null,el('div',{class:'actions'},button('Cancel',()=>orch.close(d),'ghost'),submit('Save changes')));
  const connections=el('div',{},networkRules.filter(r=>(r.from===w.id||r.to===w.id)&&permissionLabel(r)).map(r=>button(name(r.from)+' → '+name(r.to),async()=>{await orch.close(d);edgeSheet(r.from,r.to)},'ghost connection-row')));
  for(const p of phoneList.filter(p=>(p.workspaces||[]).includes(w.id)))connections.append(button(p.name+' → '+w.name,async()=>{await orch.close(d);phoneSheet(p)},'ghost connection-row'));
- if(!connections.childElementCount)connections.append(sub('No workspace connections'));
- d=sheet(w.name,status(w),versionLine(w),outdatedLine(w),idleLine(w,'Unlinked'),sub(Number(w.unread)?Number(w.unread)+(Number(w.unread)===1?' message waiting':' messages waiting'):'No messages waiting'),dashboardForm(w),webAppRow(w),el('h3',{},'Connections'),connections,edit,el('div',{class:'danger-zone'},button('Replace access key',async()=>{if(!await confirmDialog('Replace the access key?','The current key for '+w.name+' stops working and you must reconnect it.','Replace access key'))return;const r=await api('/workspaces/'+enc(w.id)+'/token','POST');await orch.close(d);promptResult(r,'New access key')}),button('Remove workspace',async()=>{let n;try{n=(await api('/workspaces/'+enc(w.id)+'/removal')||{}).removes||{}}catch(e){showError(null,e);return}if(!await confirmDialog('Remove “'+w.name+'”?',removeText(n),'Remove workspace'))return;await api('/workspaces/'+enc(w.id),'DELETE');await orch.close(d);toast(w.name+' removed');await route();focusMain()},'danger')));
+ if(!connections.childElementCount)connections.append(sub('No links'));
+ d=sheet(w.name,status(w),versionLine(w),outdatedLine(w),idleLine(w,'Unlinked'),sub(Number(w.unread)?Number(w.unread)+(Number(w.unread)===1?' message waiting':' messages waiting'):'No messages waiting'),dashboardForm(w),webAppRow(w),el('h3',{},'Links'),connections,edit,el('div',{class:'danger-zone'},button('Replace access key',async()=>{if(!await confirmDialog('Replace the access key?','The current key for '+w.name+' stops working and you must reconnect it.','Replace access key'))return;const r=await api('/workspaces/'+enc(w.id)+'/token','POST');await orch.close(d);promptResult(r,'New access key')}),button('Remove workspace',async()=>{let n;try{n=(await api('/workspaces/'+enc(w.id)+'/removal')||{}).removes||{}}catch(e){showError(null,e);return}if(!await confirmDialog('Remove “'+w.name+'”?',removeText(n),'Remove workspace'))return;await api('/workspaces/'+enc(w.id),'DELETE');await orch.close(d);toast(w.name+' removed');await route();focusMain()},'danger')));
  return d;
 }
 function networkStatus(w){return w.unlinked_at?'Unlinked':w.idle_warning?'Unlinked in '+daysWord(w.days_left)+' without contact':w.online?'Online':w.last_seen?'Last seen '+ago(w.last_seen):'Not connected yet'}
@@ -1155,7 +1157,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshVis
 setInterval(refreshVisible,60000);
 let lastRoute=null,loadingTimer;
 // The one main action of a page sits in the top bar (ORCH-3440): a link, or a panel that opens on the page.
-const TOP_ACTIONS={overview:['Add workspace','#add'],subscribers:['Add subscriber',()=>subscriberDialog()],people:['Add person',()=>addPersonSheet()],phones:['New phone code',()=>newPhoneSheet()],rules:['Add connection',()=>edgeSheet()],groups:['New group',()=>newGroupSheet()],partners:['Add partner',()=>addPartnerSheet()]};TOP_ACTIONS.workspaces=TOP_ACTIONS.overview; // ORCH-3501: Workspaces has Add workspace on top, like Overview
+const TOP_ACTIONS={overview:['Add workspace','#add'],subscribers:['Add subscriber',()=>subscriberDialog()],people:['Add person',()=>addPersonSheet()],phones:['New phone code',()=>newPhoneSheet()],rules:['Add link',()=>edgeSheet()],groups:['New group',()=>newGroupSheet()],partners:['Add partner',()=>addPartnerSheet()]};TOP_ACTIONS.workspaces=TOP_ACTIONS.overview; // ORCH-3501: Workspaces has Add workspace on top, like Overview
 // B2 (ORCH-3776): one filled button per screen. When the page itself shows a filled button (an empty state's own
 // Add workspace / Add person / Add partner, or a form's main button), the top bar's copy steps aside. It waits for the
 // page to load, so it does not flash on and off.

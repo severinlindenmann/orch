@@ -254,7 +254,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   assert.match(d.querySelector('a.stat-value[href="#people"]').closest('.stat-tile').textContent,/People2 · ?1 set up|People21 set up/);
   const needs=d.querySelector('#needs');assert.match(needs.textContent,/Needs you/);for(const r of needs.querySelectorAll('.needs-row'))assert.ok(r.querySelector('a.btn,button'),'every to-do has its button');
   assert.match(needs.textContent,/1 workspace has no dashboard address/);assert.ok(needs.querySelector('a[href="#workspaces?f=noaddr"]'));
-  assert.match(text(),/Busiest connections.*Marketing → Studio3 messages/);assert.equal(d.querySelector('.net-matrix'),null);
+  assert.match(text(),/Busiest links.*Marketing → Studio3 messages/);assert.equal(d.querySelector('.net-matrix'),null);
  });
  {// ORCH-3747: every number on the Overview opens the tab filter that shows the same count.
   const n=t=>Number(String(t).replace(/[^\d]/g,'')),tiles=[...d.querySelectorAll('#app .stat-tile')];
@@ -269,7 +269,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   await go('overview')}
  check('ORCH-3747 Online, Offline and Not connected yet hold every workspace once',()=>{const ws=w.portalDemo.workspaces,f=api.WS_STATE;for(const x of ws)assert.equal(['online','offline','never'].filter(k=>f[k](x)).length,1,x.name)});
  api.workspaceSheet(w.portalDemo.workspaces[1]);
- check('P-010 empty workspace connections explain the absence',()=>assert.match(d.querySelector('dialog[open]').textContent,/No workspace connections/));
+ check('P-010 empty workspace connections explain the absence',()=>assert.match(d.querySelector('dialog[open]').textContent,/No links/));
  const editForm=[...d.querySelectorAll('dialog[open] form')].find(f=>f.elements.name);editForm.elements.name.value='';editForm.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,10));
  check('P-003 submit error stays below the name field',()=>{const field=editForm.elements.name;assert.equal(field.getAttribute('aria-invalid'),'true');assert.match(field.closest('.field').textContent,/Enter a workspace name/);assert.equal(d.activeElement,field)});
  await go('phones');
@@ -354,7 +354,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  // ORCH-3440 Who can do what: one line per direction; a switch saves at once with Undo.
  w.portalDemo.rules=[{from:'ws_demo_a',to:'ws_demo_b',text:true,files:true,delegate:false,start:false}];await go('rules');
  check('ORCH-3440 who can do what: one table line per direction with its three switches and the filters',()=>{const row=d.querySelector('tr[data-list-row="ws_demo_a ws_demo_b"]');assert.ok(row);assert.match(row.textContent,/Marketing→ Studio/);
-  assert.deepEqual([...row.querySelectorAll('input.toggle')].map(c=>c.checked),[true,false,false]);assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Give tasks 0','Start work 0','One way only 1']);assert.equal(d.querySelector('#top-add').textContent,'Add connection')});
+  assert.deepEqual([...row.querySelectorAll('input.toggle')].map(c=>c.checked),[true,false,false]);assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Give tasks 0','Start work 0','One way only 1']);assert.equal(d.querySelector('#top-add').textContent,'Add link')});
+ check('ORCH-3779 a permission between two workspaces is a link; the tool kind keeps Connections',()=>{assert.match(d.querySelector('#app .page-heading').textContent,/1 link between/);assert.doesNotMatch(text(),/connection/i)});
  flip(d.querySelector('tr[data-list-row="ws_demo_a ws_demo_b"] input[name=delegate]'));await wait();
  check('ORCH-3440 a switch saves at once and offers Undo',()=>{assert.equal(w.portalDemo.rules[0].delegate,true);assert.equal(w.portalDemo.rules[0].text,true);assert.match(toastText(),/Marketing → Studio: Give tasks on\./);assert.ok([...d.querySelectorAll('.toast button')].some(b=>b.textContent==='Undo'))});
  flip(d.querySelector('tr[data-list-row="ws_demo_a ws_demo_b"] input[name=delegate]'));flip(d.querySelector('tr[data-list-row="ws_demo_a ws_demo_b"] input[name=start]'));await wait();await wait();
