@@ -108,11 +108,11 @@ function rulesPage() {
   if (!rlUi.data) return fragment(head, h('div', {'data-key':'rules-loading', 'aria-busy':'true'}, skeletonFor('section')));
   const d = rlUi.data, areas = rlArr(d.areas), rows = rlArr(d.changes);
   const today = now(), weekStart = parse(d.week_start);
-  const weekAreas = new Set(rows.filter(c => c.kind !== 'did' && parse(c.at) && weekStart && parse(c.at) >= weekStart).map(c => c.area));
+  const weekRows = rows.filter(c => c.kind !== 'did' && parse(c.at) && weekStart && parse(c.at) >= weekStart);
   const quiet = areas.filter(a => !a.last);
   const n = areas.length;
   const strip = h('div', {className:'banner slim info rlog-strip', 'data-key':'rules-strip'}, h('p', {className:'grow'},
-    h('strong', {}, n + (n === 1 ? ' area' : ' areas')), ' · ', h('strong', {}, weekAreas.size + ' changed this week'),
+    h('strong', {}, n + (n === 1 ? ' area' : ' areas')), ' · ', h('strong', {}, weekRows.length + (weekRows.length === 1 ? ' change' : ' changes') + ' this week'),
     quiet.length ? [' · ', h('a', {href:'#rules', 'data-rl-act':'nohist', 'data-key':'rules-to-nohist'}, h('strong', {}, quiet.length + (quiet.length === 1 ? ' area' : ' areas') + ' with no change recorded yet'))] : null));
   const seg = h('div', {className:'segmented', role:'group', 'aria-labelledby':'rlog-who-l', 'data-key':'rules-who'},
     [['all', 'Everyone'], ['people', 'People'], ['helpers', 'Helpers']].map(([v, w]) => h('button', {type:'button', className:'btn', 'data-rl-who':v, 'aria-pressed':String(rlUi.who === v)}, w)));
@@ -144,7 +144,8 @@ function rulesPage() {
     log = h('section', {className:'card rlog', 'aria-label':'Rule changes', 'data-key':'rules-log'},
       h('p', {className:'sr-only', role:'status', 'aria-live':'polite'}, shown.length + (shown.length === 1 ? ' line shown' : ' lines shown')), kids);
   }
-  const since = d.started ? 'Nothing changed since ' + date(d.started) : 'Nothing recorded yet';
+  // the day the log started; on that very day "since today" says nothing, so it says not yet
+  const since = d.started && date(d.started) !== date(new Date().toISOString()) ? 'Nothing changed since ' + date(d.started) : 'Nothing recorded yet';
   const nohist = quiet.length ? h('section', {className:'card', id:'rlog-nohist', 'aria-label':'No change recorded yet', 'data-key':'rules-nohist'},
     h('div', {className:'card-h'}, h('h2', {}, 'No change recorded yet'), h('span', {className:'meta'}, 'These areas have not changed since the list began.')),
     quiet.map(a => h('div', {className:'list-row rlog-nohist-row', 'data-key':'rules-nohist-' + a.id},

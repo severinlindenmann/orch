@@ -46,7 +46,7 @@ CORE_AREAS: dict[str, dict] = {
     },
     "review": {
         "label": "Review and away",
-        "who": "Only a person",
+        "who": "A person; a helper may only turn some of these off",
         "page": "#settings/rules",
         "page_label": "Change in Settings",
     },
@@ -191,6 +191,8 @@ def record(
     """Write one line. kind "change" (a person or a helper changed a rule) or "did" (a rule acted by itself;
     `by` is then `orch:<area>`). `home`: the rule is shared by every workspace here (contacts). Never raises."""
     try:
+        if not ticket and str(by).startswith("agent:"):
+            ticket = _run_ticket(root)  # a helper's change names the ticket it worked on
         r = row(area, what, by, before=before, after=after, kind=kind, ticket=ticket, root=root)
         if r["kind"] == "did":
             _append(actions_path(root), [r], rotate=True)
@@ -204,6 +206,22 @@ def record(
     except Exception as e:  # noqa: BLE001 - the change stays made; only its line is missing
         _say(f"the change was saved, but who made it could not be written down ({type(e).__name__}).")
         return False
+
+
+def _run_ticket(root: Path) -> str | None:
+    """The key (else the id) of the ticket a helper's run works on, from its environment."""
+    tid = os.environ.get("ORCH_TICKET")
+    if not tid:
+        return None
+    try:
+        from orch import ticketindex
+
+        for r in ticketindex.rows(root):
+            if r.get("id") == tid:
+                return str(r.get("key") or tid)
+    except Exception:  # noqa: BLE001 - the id is enough
+        pass
+    return tid
 
 
 def record_config(root: Path, key: str, before, after, by: str) -> bool:
@@ -402,7 +420,7 @@ def _core_now(root: Path, aid: str) -> str:
             "answers routine questions after 30 minutes" if wf.get("reviewer_answers") else None,
             "Away is " + ("on" if wf.get("away") else "off"),
         ]
-        return "; ".join(p for p in parts if p) + ". Words, money, going live, deleting and keys always wait for a person."
+        return "; ".join(p for p in parts if p) + ". New wording, money, going live, deleting data and keys always wait for a person."
     if aid == "contacts":
         return "Only contacts a person accepted can send work here."
     return ""
