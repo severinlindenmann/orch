@@ -38,6 +38,9 @@ struct WorkspaceView: View {
             }.listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
             Section {
                 if parts?.general ?? true { generalRow }
+                ForEach(SpaceQuestionRules.rows(model.questions, answers: model.answers, workspace: workspaceId)) {
+                    SpaceQuestionsRow(workspaceId: workspaceId, row: $0)
+                }
                 ForEach(topics) { topic in topicRow(topic) }
                 ForEach(WorkspaceChatsRules.questionsWithoutRow(model.questions, answers: model.answers, workspace: workspaceId,
                                                                 rows: Set((summary?.topics ?? []).compactMap { $0.id.ticket }))) { q in questionRow(q) }
@@ -176,9 +179,10 @@ enum WorkspaceChatsRules {
     }
 
     /// The Workspaces list has no "Needs your OK" section (draft A). A question on a ticket without a chat row here
-    /// (no ticket update reached the phone) gets a row of its own: the oldest open question per ticket.
+    /// (no ticket update reached the phone) gets a row of its own: the oldest open question per ticket. A question of a
+    /// Space is in its Space's one row instead (ORCH-4413, `SpaceQuestionRules`).
     static func questionsWithoutRow(_ questions: [Question], answers: [String: String], workspace: String, rows: Set<String>) -> [Question] {
-        ChatsRowRules.needsYou(questions.filter { $0.message.body.groupRef == nil }, answers: answers).filter { q in
+        ChatsRowRules.needsYou(questions.filter { $0.message.body.groupRef == nil && $0.message.body.space == nil }, answers: answers).filter { q in
             guard q.message.from == workspace, let ticket = q.message.ticket else { return false }
             return !rows.contains(ticket)
         }
