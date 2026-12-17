@@ -64,6 +64,12 @@ It comes first in the order; a start Usage picks it runs one step at a time on t
 reports counts against its limit (at the limit, new starts wait). The credit stays with the workspace when its
 folder is moved.
 
+**A key from the relay admin** (nothing to type here): the admin makes a shared credential named
+`anthropic-api-key` or `anthropic-api-key-<name>` (OpenAI: `openai-api-key...`) with the plain key as its value and
+gives it to this workspace. After the next relay refresh Usage lists it as "Claude API key from your admin", first in
+the order, and helpers start on it. It cannot be changed here; the person can still set its limit, turn it off or
+remove it. When the admin takes it back, helpers stop starting on it. Names with "admin" in them are never used.
+
 When the key's credit is used up, helpers fall back to a subscription. A person can stop that for this workspace;
 then starts wait until an API key has room again:
 
