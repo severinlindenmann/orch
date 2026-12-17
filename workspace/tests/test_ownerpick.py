@@ -79,7 +79,12 @@ def _finished(proj, run, new_ticket, title="Auto Reviewer page"):
         run("check", "add", tid, "Build the page", "--covers", "the page is built", "--by", "human:tester")[0]
         == 0
     )
-    assert run("check", "done", tid, "c1", "--pr", PR, "--by", "human:tester")[0] == 0
+    assert (
+        run("check", "done", tid, "c1", "--pr", PR, "--command", "uv run pytest -q", "--by", "human:tester")[
+            0
+        ]
+        == 0
+    )
     tickets.set_summary(proj, tid, "Finished.", "human:tester")
     return tid
 
@@ -236,9 +241,10 @@ def test_the_reviewer_leaves_a_ticket_with_a_draft_and_never_moves_it_to_done(pr
     (row,) = [a for a in res["actions"] if a["ticket"] == tid]
     # ORCH-3520: checked like other work; no picture of the built result after the pick: sent back once
     assert row["verdict"] == "back" and "no picture of the built result" in row["why"]
+    reviewer.add_round(proj, tid)  # ORCH-4329: the proof check sent it back once too (one shared counter)
     tickets.set_status(proj, tid, "review", "human:tester")
     (row,) = [a for a in reviewer.run(proj)["actions"] if a["ticket"] == tid]
-    assert row["verdict"] == "leave" and row["why"].startswith("sent back once already")
+    assert row["verdict"] == "leave" and row["why"].startswith("sent back twice already")
     t = tickets.load(proj, tid)
     assert t["status"] == "review"
     with pytest.raises(Refused, match="This ticket carries a draft"):
@@ -435,7 +441,7 @@ def test_an_agent_done_on_a_ticket_with_a_draft_goes_to_check_even_when_agents_m
     _picked(proj, tid, q["id"])
     t = tickets.set_status(proj, tid, "done", "agent:claude")
     assert t["status"] == "review"
-    assert tickets.DRAFT_TO_CHECK in t["history"][-1]["text"]
+    assert any(tickets.DRAFT_TO_CHECK in h["text"] for h in t["history"][-2:])
     plain = _finished(proj, run, new_ticket, "Fix the stale run record")
     assert tickets.set_status(proj, plain, "done", "agent:claude")["status"] == "done"  # no draft: as before
 

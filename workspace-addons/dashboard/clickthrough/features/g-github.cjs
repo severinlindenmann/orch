@@ -14,7 +14,7 @@ module.exports = {
   async run({ page, open, reload, act, must, text, orch, addonOn, workspace, standins, home, until, addonOff }) {
     const tid = JSON.parse(orch('ticket', 'new', 'Add the lunch poll to the team page', '--json')).id;
     orch('check', 'add', tid, 'Build the poll');
-    orch('check', 'done', tid, 'c1', '--summary', 'Poll built.', '--note', 'Pull request 7.', '--pr', PULL);
+    orch('check', 'done', tid, 'c1', '--summary', 'Poll built.', '--note', 'Pull request 7.', '--pr', PULL, '--command', 'npm test');
     orch('ref', 'add', tid, PULL);
     orch('ticket', 'summary', tid, 'The poll is built; its pull request passed every check.');
     orch('ticket', 'status', tid, 'done');
