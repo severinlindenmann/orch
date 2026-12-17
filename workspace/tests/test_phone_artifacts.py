@@ -773,3 +773,9 @@ def test_a_png_with_its_metadata_goes_byte_for_byte(proj, run, new_ticket, conn)
     assert run("ask", tid, "See artifacts/shot.png")[0] == 0
     (att,) = phone_view.view_for(proj, tid)["attachments"]
     assert conn.blobs[att["blob_id"]] == data, "every chunk kept"
+
+
+def test_the_chat_check_reads_picture_metadata_as_utf16_too():
+    """The chat file check (chat_groups.has_secret) reads a plain JPEG's segments as UTF-16 as well."""
+    assert phone_view._image_has_secret(jpeg(APP0, (0xE1, b"Exif\x00\x00" + TOKEN.encode("utf-16-le"))))
+    assert not phone_view._image_has_secret(jpeg(APP0, (0xE1, b"Exif\x00\x00GPS 47.05N 8.31E")))

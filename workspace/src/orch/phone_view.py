@@ -694,9 +694,10 @@ def _meta_readings(meta: list[bytes]) -> list[bytes]:
 
 
 def _image_has_secret(data: bytes) -> bool:
-    """The raw bytes of a picture, and for a PNG its unpacked metadata (text, XMP, Exif, colour profile),
-    through the one file scan (_has_secret)."""
-    return _has_secret(data) or any(_has_secret(t) for t in _meta_readings(_png_meta(data) or []))
+    """The raw bytes of a picture, and its metadata as the scan reads it (a PNG's text, XMP, Exif and colour
+    profile unpacked, a plain JPEG's segments also as UTF-16), through the one file scan (_has_secret)."""
+    meta = _png_meta(data) or _jpeg_walk(data) or []
+    return _has_secret(data) or any(_has_secret(t) for t in _meta_readings(meta))
 
 
 def _clean_full(t: str) -> str:

@@ -54,7 +54,7 @@ enum MediaPrep {
             meta[kCGImagePropertyExifDictionary] = exif
         }
         meta[kCGImageDestinationLossyCompressionQuality] = quality
-        CGImageDestinationAddImage(dest, cg, meta)
+        CGImageDestinationAddImage(dest, cg, meta as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { throw Problem.notAnImage }
         return out as Data
     }
@@ -77,7 +77,7 @@ enum MediaPrep {
     static func photoDraft(from data: Data, name: String = "photo.jpg", directory: URL = FileManager.default.temporaryDirectory) throws -> DraftFile {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(src) > 0 else { throw Problem.notAnImage }
         let kept = (CGImageSourceGetType(src) as String?).flatMap { keptKinds[$0] }.flatMap { data.count <= maxFileBytes ? $0 : nil }
-        let bytes = kept == nil ? try jpeg(from: data) : data
+        let bytes = try kept == nil ? jpeg(from: data) : data
         let kind = kept ?? (ext: "jpg", mime: "image/jpeg")
         guard bytes.count <= maxFileBytes else { throw Problem.tooBig(limitMB: maxFileBytes / 1_048_576) }
         let file = Outbox.safeFileName((name as NSString).deletingPathExtension) + "." + kind.ext
@@ -98,7 +98,7 @@ enum MediaPrep {
         meta[kCGImageDestinationLossyCompressionQuality] = quality
         let out = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(dest, cg, meta)
+        CGImageDestinationAddImage(dest, cg, meta as CFDictionary)
         return CGImageDestinationFinalize(dest) ? out as Data : nil
     }
 

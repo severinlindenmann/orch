@@ -350,3 +350,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   `reply_to` = that message (the relay id: the relay checks ids it stores), right after it in the same line. The relay
   takes it only for this phone's own new topic; the workspace puts it on that topic's ticket, waits while that has no
   ticket yet and makes it a ticket of its own on the last try. Voice still waits a few seconds for its words (owner A).
+- 2026-12-17 (ORCH-3998, owner 11 Dec on ORCH-3997): **file metadata is kept everywhere.** No part of orch removes
+  a file's metadata (place, time, camera, Exif, XMP, PNG text chunks, colour profile) on purpose. The phone sends a
+  picked photo as the file it is (a larger or odd kind becomes a JPEG with its metadata copied over), a video keeps
+  its place, and the phone view sends a ticket's files byte for byte. The password check reads the metadata
+  (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
+  This replaces "no location metadata" of the 2026-12-08 phone video line.
