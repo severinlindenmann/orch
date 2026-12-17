@@ -2019,7 +2019,7 @@ def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[i
             stdin=subprocess.DEVNULL,
         )
     except subprocess.TimeoutExpired:
-        return 504, "That took too long. Nothing was changed; try again.", None
+        return 504, "That took too long. Look at the add-on list before you try again.", None
     except OSError:
         raise Unavailable("orch could not be started. Try again.") from None
     try:

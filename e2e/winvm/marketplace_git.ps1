@@ -23,6 +23,9 @@ $env:ORCH_HOME = "$t\orch-tool"; $env:ORCH_HOME_STRICT = '1'; $env:ORCH_REPO = $
 $env:UV_TOOL_DIR = "$t\uvtools"; $env:UV_TOOL_BIN_DIR = "$t\bin"; $env:Path = "$t\bin;$env:Path"
 $env:PYTHONIOENCODING = 'utf-8'; $env:GIT_TERMINAL_PROMPT = '0'
 uv tool install --python cpython-3.13-windows-x86_64-none "$src\workspace" 2>&1 | Select-Object -Last 2
+# a dev install (as main.py and marketplace.ps1 write it): this test home may approve add-ons
+$py = "$t\uvtools\orch-workspace\Scripts\python.exe"
+& $py -c "import sys; from pathlib import Path; from orch import home as h; h.write_install_record(Path(sys.prefix), 'dev')"
 $fail = @()
 function G { & git -c user.name=t -c user.email=t@t -c core.autocrlf=false @args 2>&1 | Out-Null }
 function Outside($name, [scriptblock]$change) {
@@ -72,7 +75,7 @@ orch printer status 2>&1 | Out-Null
 if ($LASTEXITCODE -eq 0) { $fail += 'its command still answers after remove' }
 orch addon uninstall printer | Out-Null
 if ((Reg) | Where-Object name -eq 'printer') { $fail += 'still installed after uninstall' }
-if (Test-Path $e.env) { $fail += "its environment is still there: $($e.env)" }
+if ($e -and (Test-Path $e.env)) { $fail += "its environment is still there: $($e.env)" }
 $bad = @(
   @('broken manifest', { param($d) Edit "$d\$manifest" 'name = "printer"' 'name = "printer' }, 'cannot be read'),
   @('reserved name', { param($d) Edit "$d\$manifest" 'name = "printer"' 'name = "dashboard"' }, 'name of an add-on of orch'),

@@ -216,6 +216,28 @@ def test_lock_refuses(tmp_path, extra, words):
         addongit.read_lock(_lock_folder(tmp_path, "version = 1\n" + OWN + extra))
 
 
+def test_a_condition_of_a_dependency_keeps_its_parents(tmp_path):
+    """b is needed only where a is (Windows) and only with a's extra: b's condition says both."""
+    lock = (
+        "version = 1\n" + OWN + 'dependencies = [{ name = "a", marker = "sys_platform == \'win32\'" }]\n'
+        + _pkg("a", "1.0", 'dependencies = [{ name = "b", marker = "python_version >= \'3.12\'" }]\n')
+        + _pkg("b", "2.0")
+    )
+    got = {p["name"]: p["marker"] for p in addongit.read_lock(_lock_folder(tmp_path, lock))}
+    assert got["b"] == "((sys_platform == 'win32') and (python_version >= '3.12'))"
+
+
+@pytest.mark.parametrize(
+    "marker", ["x\\r--index-url https://evil/simple", "os_name == 'nt' #", "a\\u2028b", "a; b"]
+)
+def test_a_condition_with_odd_characters_is_refused(tmp_path, marker):
+    """Nothing in a condition may start a new line, an option or a comment of the requirements file."""
+    dep = f'dependencies = [{{ name = "a", marker = "{marker}" }}]\n'
+    lock = "version = 1\n" + OWN + dep + _pkg("a", "1.0")
+    with pytest.raises(Refused, match="unreadable condition"):
+        addongit.read_lock(_lock_folder(tmp_path, lock))
+
+
 def test_no_lock_is_refused(tmp_path):
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\n', encoding="utf-8")
     with pytest.raises(Refused, match="no uv.lock"):

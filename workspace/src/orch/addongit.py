@@ -26,6 +26,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tomllib
@@ -68,11 +69,17 @@ PERMISSION_WORDS = {
 NOT_CHECKED = "It runs code on this computer as you. orch did not check it."
 # the variables an outside add-on's process keeps (any case on Windows); everything else is dropped: API
 # keys, tokens, the dashboard login, ssh agents, a person's virtual environment or Python path
+# an environment marker of uv.lock (python_version >= '3.11', sys_platform == 'win32', extra == 'cli'): plain
+# characters only, so nothing in it can start a new line or option of the requirements file orch writes
+MARKER_RE = re.compile(r"[A-Za-z0-9 _.'\"()<>=!~,*+-]{1,300}")
+# 12: what a program needs to reach the network behind a company proxy (no secret of orch's)
 KEEP_ENV = frozenset(
     "PATH HOME USERPROFILE USER USERNAME LOGNAME SHELL TMPDIR TMP TEMP SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC "
     "PATHEXT APPDATA LOCALAPPDATA PROGRAMDATA PROGRAMFILES LANG LANGUAGE TERM TZ XDG_RUNTIME_DIR "
     "NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE ORCH_ADDON ORCH_ROOT ORCH_BIN ORCH_HOME ORCH_HOME_STRICT "
-    "ORCH_PREFERRED_PORT ORCH_TEST_GUARD".split()
+    "ORCH_PREFERRED_PORT ORCH_TEST_GUARD HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY http_proxy https_proxy "
+    "no_proxy all_proxy SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE XDG_CONFIG_HOME XDG_DATA_HOME "
+    "XDG_CACHE_HOME".split()
 )
 
 
@@ -148,14 +155,34 @@ def _fetch_dir() -> Path:
     return d
 
 
+def _rmtree(p: Path) -> None:
+    """Delete a folder orch made, also git's read-only pack files on Windows."""
+
+    def again(func, path, _exc):
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        except OSError:
+            pass
+
+    shutil.rmtree(p, onerror=again) if p.exists() else None
+
+
 @contextlib.contextmanager
-def fetched(link: str, ref: str | None):
-    """(folder, commit) of one fetched commit, checked file by file BEFORE it is written; deleted after."""
+def fetched(link: str, ref: str | None, pin: str | None = None):
+    """(folder, commit) of one fetched commit, checked file by file BEFORE it is written; deleted after.
+    `pin`: exactly that commit (the one a card showed): what the branch has now when it is still that commit,
+    else that commit by its id (a server that refuses a fetch by id: it changed since the card)."""
     work = _fetch_dir() / secrets.token_hex(8)
     try:
         rc, commit, err = safegit.addon_fetch(link, ref, work)
         if rc != 0:
             raise Refused(_fetch_words(rc, err, ref))
+        if pin and commit != pin:
+            _rmtree(work)
+            rc, commit, err = safegit.addon_fetch(link, pin, work)
+            if rc != 0 or commit != pin:
+                raise Refused("This add-on changed since you read its card. Read it again.")
         rc, raw, err = safegit.addon_tree(work, commit)
         if rc != 0:
             raise Refused("orch could not read that repository's file list. Nothing was changed.")
@@ -165,7 +192,7 @@ def fetched(link: str, ref: str | None):
             raise Refused("orch could not unpack that repository. Nothing was changed.")
         yield work, commit
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        _rmtree(work)
 
 
 def _fetch_words(rc: int, err: str, ref: str | None) -> str:
@@ -356,9 +383,9 @@ def read_lock(folder: Path) -> list[dict]:
             if n not in by_name:
                 raise Refused(f"The add-on's uv.lock needs {d['name']} but does not lock it.")
             m = d.get("marker")
-            if m is not None and (not isinstance(m, str) or len(m) > 300 or "\n" in m or ";" in m):
+            if m is not None and (not isinstance(m, str) or len(m) > 300 or not MARKER_RE.fullmatch(m)):
                 raise Refused(f"The add-on's uv.lock has an unreadable condition for {d['name']}.")
-            mk = f"({m})" if m and marker else (m or marker)
+            mk = f"({marker}) and ({m})" if m and marker else (m or marker)
             if n in want and (None in want[n] or mk in want[n]):
                 continue
             want.setdefault(n, set()).add(mk)
@@ -620,7 +647,7 @@ def build_env(
         shutil.rmtree(final, ignore_errors=True)
     tmp = top / f".tmp-{secrets.token_hex(6)}"
     try:
-        _uv(["venv", "--no-config", "--quiet", *addons._same_python(), str(tmp)], top)
+        _uv(["venv", "--no-config", "--quiet", "--relocatable", *addons._same_python(), str(tmp)], top)
         if packages:
             req = top / f".req-{secrets.token_hex(6)}.txt"
             req.write_text(requirements(packages), encoding="utf-8")
@@ -668,7 +695,8 @@ def env_in_place(name: str, env: str) -> bool:
         and ENV_DIR_RE.fullmatch(p.name) is not None
         and not p.is_symlink()
         and not want.is_symlink()
-        and os.path.realpath(p) == os.path.join(os.path.realpath(want), p.name)
+        and os.path.normcase(os.path.realpath(p))
+        == os.path.normcase(os.path.join(os.path.realpath(want), p.name))
     )
 
 
@@ -730,7 +758,7 @@ def _pinned(commit: str | None) -> str | None:
 def preview(link_spec: str, commit: str | None = None) -> dict:
     """The card for a link (at `commit` when given, else what its branch or tag has now). Installs nothing."""
     where = parse(link_spec)
-    with fetched(where["link"], _pinned(commit) or where["ref"]) as (repo, commit):
+    with fetched(where["link"], where["ref"], _pinned(commit)) as (repo, commit):
         folder = find_addon(repo, where["name"])
         m = check_folder(folder)
         packages = read_lock(folder)
@@ -767,7 +795,7 @@ def add(
     """Fetch, read, show the card and on yes install and turn the add-on on in this workspace. `commit`:
     exactly that version (the one a card showed); the link's branch or tag stays the one updates follow."""
     where = parse(link_spec)
-    with fetched(where["link"], _pinned(commit) or where["ref"]) as (repo, commit):
+    with fetched(where["link"], where["ref"], _pinned(commit)) as (repo, commit):
         folder = find_addon(repo, where["name"])
         m = check_folder(folder)
         packages = read_lock(folder)
@@ -782,9 +810,9 @@ def add(
             f"An add-on named {name} is already on this computer. "
             f"Remove it first: orch addon uninstall {name}"
         )
-    if old is not None and old["git"].get("label") != where["label"]:
+    if old is not None and old["git"].get("link") != where["link"]:
         raise Refused(
-            f"{name} is already added from {old['git'].get('label')}. "
+            f"{name} is already added from another link ({old['git'].get('link')}). "
             f"Remove it first: orch addon uninstall {name}"
         )
     if expect is not None and expect != snap["hash"]:

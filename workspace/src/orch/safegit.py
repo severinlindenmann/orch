@@ -1003,9 +1003,15 @@ _REMOTE_DROP = {"protocol.allow=never", "core.sshCommand=", "credential.helper="
 def _remote_args(true: str) -> list[str]:
     base = base_args(true, False, _no_hooks())
     out: list[str] = []
-    for i in range(0, len(base), 2):  # pairs of "-c", "key=value"
-        if base[i + 1] not in _REMOTE_DROP:
-            out += base[i : i + 2]
+    i = 0
+    while i < len(base):  # "-c key=value" pairs; anything else is kept as it is
+        if base[i] == "-c" and i + 1 < len(base):
+            if base[i + 1] not in _REMOTE_DROP:
+                out += base[i : i + 2]
+            i += 2
+        else:
+            out.append(base[i])
+            i += 1
     return [
         *out,
         "-c", "protocol.allow=never",
@@ -1023,6 +1029,24 @@ def _remote_args(true: str) -> list[str]:
     ]  # fmt: skip
 
 
+def _own_ssh_command(exe: str, cwd: Path, environ: dict) -> str:
+    """The person's own core.sshCommand (their key or agent wrapper), from their global git settings only."""
+    try:
+        r = subprocess.run(
+            [exe, "config", "--global", "--get", "core.sshCommand"],
+            cwd=cwd,
+            env=environ,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    v = r.stdout.strip() if r.returncode == 0 else ""
+    return v if v and "\n" not in v else ""
+
+
 def _remote(args: list[str], cwd: Path, timeout: float, max_bytes: int | None = None):
     """(rc, stdout bytes, stderr) of one fixed git call for an outside add-on, in a folder orch made."""
     true = trivial("true", cwd, None)
@@ -1038,9 +1062,13 @@ def _remote(args: list[str], cwd: Path, timeout: float, max_bytes: int | None = 
     environ = env(cwd, None, true)
     environ["GIT_LFS_SKIP_SMUDGE"] = "1"
     environ["GIT_ALLOW_PROTOCOL"] = "https:ssh:file"
+    # never the config of a repository around orch's own folder (its sshCommand or credential helper)
+    environ["GIT_CEILING_DIRECTORIES"] = str(Path(cwd).resolve().parent)
     if not sys.stdin or not sys.stdin.isatty():  # the dashboard's job: ssh must never wait for a person
-        environ["GIT_SSH_VARIANT"] = "ssh"
-        environ["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
+        mine = environ.get("GIT_SSH_COMMAND") or _own_ssh_command(exe, cwd, environ)
+        if not mine:
+            environ["GIT_SSH_VARIANT"] = "ssh"
+        environ["GIT_SSH_COMMAND"] = (mine or "ssh") + " -o BatchMode=yes"
     try:
         return _stream([exe, *_remote_args(true), *args], cwd, environ, timeout, None, max_bytes)
     except FileNotFoundError:
