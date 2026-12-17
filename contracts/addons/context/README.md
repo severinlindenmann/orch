@@ -118,7 +118,8 @@ Every new item starts with `choice: open` and gets one card, the known "Where do
 - A helper may **propose** a link (`proposed`), find and read items. A person turns a proposal into a link or removes
   it. Linking or unlinking a ticket later is a person's step too; it never touches `choice`.
 - An item never starts work, never wakes a helper and never answers anything by itself. A ticket that links an item
-  gets one history line ("Context item added: <title>"); its helper reads the item with `orch context show`.
+  gets one history line ("Context item added: <title>"); its helper reads the item with `orch context show`. A
+  ticket a person unlinks gets one line too ("Context item removed: <title>").
 - Deleting a ticket does not delete items; a ticket id that no longer exists is shown as "ticket removed" and kept.
 
 ### Secrets and limits
