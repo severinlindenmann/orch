@@ -720,10 +720,16 @@ def manifest_of(e: dict) -> dict | None:
     return m
 
 
-def preview(link_spec: str) -> dict:
-    """The card for a link, installing nothing."""
+def _pinned(commit: str | None) -> str | None:
+    if commit is not None and not SHA_RE.fullmatch(commit):
+        raise Refused("--commit is a full commit id.")
+    return commit
+
+
+def preview(link_spec: str, commit: str | None = None) -> dict:
+    """The card for a link (at `commit` when given, else what its branch or tag has now). Installs nothing."""
     where = parse(link_spec)
-    with fetched(where["link"], where["ref"]) as (repo, commit):
+    with fetched(where["link"], _pinned(commit) or where["ref"]) as (repo, commit):
         folder = find_addon(repo, where["name"])
         m = check_folder(folder)
         packages = read_lock(folder)
@@ -750,11 +756,17 @@ def _card_of_entry(e: dict) -> dict | None:
 
 
 def add(
-    root: Path, link_spec: str, yes: bool = False, expect: str | None = None, update: bool = False
+    root: Path,
+    link_spec: str,
+    yes: bool = False,
+    expect: str | None = None,
+    update: bool = False,
+    commit: str | None = None,
 ) -> dict:
-    """Fetch, read, show the card and on yes install and turn the add-on on in this workspace."""
+    """Fetch, read, show the card and on yes install and turn the add-on on in this workspace. `commit`:
+    exactly that version (the one a card showed); the link's branch or tag stays the one updates follow."""
     where = parse(link_spec)
-    with fetched(where["link"], where["ref"]) as (repo, commit):
+    with fetched(where["link"], _pinned(commit) or where["ref"]) as (repo, commit):
         folder = find_addon(repo, where["name"])
         m = check_folder(folder)
         packages = read_lock(folder)
@@ -918,7 +930,7 @@ def uninstall(root: Path, name: str) -> None:
     remove_files(name, e)
 
 
-def listed_source(root: Path, name: str) -> str | None:
+def listed_source(root: Path, name: str) -> tuple[str, str] | None:
     """A teammate's `.orch/addons.json` says this add-on comes from a link (and which commit): the spec to
     add exactly that, or None."""
     src = addons.listed(root).get(name, {}).get("source")
@@ -930,8 +942,9 @@ def listed_source(root: Path, name: str) -> str | None:
         return None
     if not SHA_RE.fullmatch(src["commit"]):
         return None
+    ref = src.get("ref") if isinstance(src.get("ref"), str) and REF_RE.fullmatch(src["ref"]) else None
     try:
         parse(src["git"])
     except Refused:
         return None
-    return spec(src["git"], name, src["commit"])
+    return spec(src["git"], name, ref), src["commit"]

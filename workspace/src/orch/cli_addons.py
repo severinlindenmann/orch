@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import sys
 from pathlib import Path
 
 from orch import addongit, addonjob, addons, history, nextstep
@@ -30,6 +32,7 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--yes", action="store_true", help="do not ask")
     x.add_argument("--preview", action="store_true", help="a git link: show its card, add nothing")
     x.add_argument("--expect", metavar="HASH", help=argparse.SUPPRESS)  # the card's content hash (dashboard)
+    x.add_argument("--commit", metavar="SHA", help=argparse.SUPPRESS)  # exactly the version the card showed
     x.add_argument("--job", action="store_true", help=argparse.SUPPRESS)  # progress for the dashboard
     x.add_argument("--project-only", action="store_true", help=argparse.SUPPRESS)
     x = a.add_parser("remove", parents=[common], help="turn an add-on off in this workspace")
@@ -83,13 +86,16 @@ def _card_lines(c: dict) -> str:
     return addongit.card_text(c, c.get("changes"))
 
 
-def _add_link(args, root: Path, spec: str, update: bool = False) -> None:
+def _add_link(args, root: Path, spec: str, update: bool = False, commit: str | None = None) -> None:
     """A git link (ORCH-4320): its card, then on yes its own environment, turned on here."""
+    commit = commit or getattr(args, "commit", None)
     if args.preview:
-        c = addongit.preview(spec)
+        c = addongit.preview(spec, commit)
         _out(args, c, _card_lines(c))
         return
-    c = addongit.add(root, spec, yes=args.yes, expect=args.expect, update=update)
+    # with --json stdout holds the one JSON answer only: the card and the steps' lines go to stderr
+    with contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
+        c = addongit.add(root, spec, yes=args.yes, expect=args.expect, update=update, commit=commit)
     word = "updated" if c.get("updated") else "added"
     _out(args, {"ok": True, **c}, f"{c['name']} is {word} and turned on in this workspace.")
 
@@ -113,16 +119,16 @@ def _add(args, root: Path) -> None:
             raise Refused("Add an add-on from a link without --job.")
         if args.yes and not args.expect and not args.preview:
             # a file of the workspace names this code: --yes alone is no yes to it; the card's hash is
-            c = addongit.preview(listed)
+            c = addongit.preview(*listed)
             err = Refused(
                 f"{_card_lines(c)}\n\nThis workspace lists it. To add it, read the card above, then run: "
                 f"orch addon add {names[0]} --yes --expect {c['hash']}"
             )
             err.confirm = True
             raise err
-        _add_link(args, root, listed)
+        _add_link(args, root, listed[0], commit=listed[1])
         return
-    if args.preview or args.expect:
+    if args.preview or args.expect or args.commit:
         raise Refused("--preview and --expect are for an add-on from a git link.")
     if args.job:
         addonjob.attach(root, names)
@@ -225,7 +231,8 @@ def dispatch(args, root: Path) -> bool:
     elif sub == "update":
         _add_link(args, root, addongit.update_spec(args.name), update=True)
     elif sub == "back":
-        c = addongit.back(root, args.name, yes=args.yes)
+        with contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
+            c = addongit.back(root, args.name, yes=args.yes)
         _out(args, {"ok": True, **c}, f"{c['name']} went back to {c['version']} ({c['short']}).")
     elif sub == "remove":
         if args.name not in addons.listed(root) and addons.installed_here(args.name):

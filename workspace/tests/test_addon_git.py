@@ -112,7 +112,8 @@ def test_parse_link(text, link, name, ref, label):
 
 @pytest.mark.parametrize(
     "text",
-    ["", "-oProxyCommand=x", "https://ghp_token@github.com/a/b", "https://user:pw@host/a", "http://github.com/a/b", "git://host/a", "https://host", "file://relative/x",
+    ["", "-oProxyCommand=x", "https://ghp_token@github.com/a/b", "https://user:pw@host/a",
+     "http://github.com/a/b", "git://host/a", "https://host", "file://relative/x",
      "https://h/a b", "https://h/a#Bad_Name", "https://h/a#ticket", "https://h/a@-x", "ext::sh -c x"],
 )  # fmt: skip
 def test_parse_refuses(text):
@@ -258,9 +259,9 @@ def test_add_update_back_remove(ws, repo, run):
     assert code == 2 and "--yes" in err + out and "not checked by orch" in err + out
     assert not addons.installed_here("printer")
 
-    code, out, err = run("addon", "add", repo.link, "--yes")
+    code, out, err = run("addon", "add", repo.link, "--yes", "--json")  # the page reads one JSON answer
     assert code == 0, err
-    assert "printer is added and turned on" in out
+    assert json.loads(out)["ok"] is True and "not checked by orch" in err
     e = next(e for e in addons.registry() if e["name"] == "printer")
     assert e["git"]["commit"] == card["commit"] and e["hash"] == card["hash"]
     env = Path(e["env"])
@@ -293,16 +294,17 @@ def test_add_update_back_remove(ws, repo, run):
     code, out, _ = run("addon", "update", "printer", "--preview")
     assert "printer.local (NEW)" in out
 
-    code, out, err = run("addon", "update", "printer", "--yes")
+    code, out, err = run("addon", "update", "printer", "--yes", "--json")
     assert code == 0, err
+    assert json.loads(out)["changes"]["new_permissions"] == {"network": ["printer.local"]}
     e2 = next(e for e in addons.registry() if e["name"] == "printer")
     assert e2["version"] == "0.2.0" and e2["previous"]["hash"] == e["hash"]
     assert Path(e["env"]).is_dir() and Path(e2["env"]).is_dir()  # the old one stays for Go back
     assert run("printer", "status", "--json")[0] == 0
 
-    code, out, err = run("addon", "back", "printer", "--yes")
+    code, out, err = run("addon", "back", "printer", "--yes", "--json")
     assert code == 0, err
-    assert "went back to 0.1.0" in out
+    assert json.loads(out)["version"] == "0.1.0"
     e3 = next(e for e in addons.registry() if e["name"] == "printer")
     assert e3["hash"] == e["hash"] and e3["previous"]["hash"] == e2["hash"]
     assert "printer" in addons.active(ws)
@@ -325,6 +327,21 @@ def test_changed_copy_turns_it_off(ws, repo, run):
     assert "printer" not in addons.active(ws)
     code, out, err = run("printer", "status")
     assert code == 2
+
+
+@needs_tools
+def test_a_pinned_commit_still_follows_the_branch(ws, repo, run):
+    """The page adds exactly the commit its card showed (--commit); updates still follow the link's branch."""
+    card = json.loads(run("addon", "add", repo.link, "--preview", "--json")[1])
+    pin = ("--commit", card["commit"], "--expect", card["hash"])
+    code, out, err = run("addon", "add", repo.link, *pin, "--yes")
+    assert code == 0, err
+    e = next(e for e in addons.registry() if e["name"] == "printer")
+    assert e["git"]["commit"] == card["commit"] and e["git"]["ref"] is None
+    repo.edit(MANIFEST, 'version = "0.1.0"', 'version = "0.2.0"')
+    repo.push("newer")
+    up = json.loads(run("addon", "update", "printer", "--preview", "--json")[1])
+    assert up["version"] == "0.2.0" and up["commit"] != card["commit"]
 
 
 @needs_tools

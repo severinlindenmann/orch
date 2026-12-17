@@ -2478,6 +2478,9 @@ def listing(root: Path, *, catalog: bool = False) -> list[dict]:
         for name, m in sorted(discover().items())
         if catalog or name not in CORE_ADDONS or name in act
     ]
+    for r in out:  # an add-on from a link keeps the version before its last update (ORCH-4320)
+        if r.get("source") == "git":
+            r["can_go_back"] = isinstance(reg.get(r["name"], {}).get("previous"), dict)
     for name, m in sorted(shipped_available(fetch=False).items()):
         out.append(_row(name, m, "built-in", False, False, False))
     return out

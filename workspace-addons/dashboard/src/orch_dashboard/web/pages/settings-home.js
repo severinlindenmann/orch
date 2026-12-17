@@ -32,6 +32,7 @@ const SH_TIERS = [
   ['built-in', 'Built in', 'Part of orch. They update with orch. You can turn one off, but not remove it.', 'Built in'],
   ['orch', 'From orch', 'Made by orch and shipped with it. Added with one click.', 'From orch'],
   ['folder', 'From a folder', 'Added from a folder on this computer. Not checked by orch.', 'From a folder, not checked by orch'],
+  ['link', 'From your sources', 'Added from a git link. Not checked by orch.', 'From a link, not checked by orch'],
 ];
 const SH_FILTERS = [['all', 'All'], ['on', 'On'], ['none', 'Not added']];
 const SH_FIND = 'For example: back up my tickets, answer from my phone';
@@ -42,7 +43,7 @@ function shFind(settings, spec) {
   const hit = a => a && (spec.startsWith('panel:') ? a.panel === spec.slice(6) : a.name === spec);
   return array(settings?.addons).find(hit) || array(settings?.available).find(hit) || null;
 }
-const shTier = a => a.tier === 'built-in' || a.tier === 'orch' ? a.tier : 'folder';
+const shTier = a => a.tier === 'built-in' || a.tier === 'orch' ? a.tier : a.link ? 'link' : 'folder';
 // Every add-on of the workspace with its state: on | off | none (not added: shipped, not here yet).
 function shAddons(settings) {
   const out = [], seen = new Set();
@@ -74,6 +75,7 @@ function shControl(r) {
 }
 // What an open row shows: where it comes from and why, its settings, Remove (never for a built-in one).
 function shRowBody(r) {
+  if (r.tier === 'link') return lkRowBody(r);
   const t = SH_TIERS.find(x => x[0] === r.tier);
   const lines = [h('strong', {}, t[3]), settingsText('p', {className:'meta'}, t[2]), r.why ? settingsText('p', {className:'meta', 'data-key':'settings-why-' + r.name}, 'Why: ' + r.why + '.') : null];
   const installed = r.state !== 'none';
@@ -83,12 +85,13 @@ function shRowBody(r) {
 }
 function shRow(r) {
   const open = shOpen === r.name;
-  const tags = [r.preview ? h('span', {className:'chip outline'}, 'Preview') : null, r.suggested && r.state === 'none' ? h('span', {className:'chip outline'}, 'Suggested') : null];
+  const tags = [r.preview ? h('span', {className:'chip outline'}, 'Preview') : null, r.suggested && r.state === 'none' ? h('span', {className:'chip outline'}, 'Suggested') : null,
+    lkUpdates[r.name] ? h('span', {className:'chip warning', 'data-key':'settings-update-tag-' + r.name}, 'Update') : null];
   const t = SH_TIERS.find(x => x[0] === r.tier);
   const head = h('button', {type:'button', className:'mkt-row-a', 'aria-expanded':open, 'aria-controls':open ? 'settings-row-body-' + r.name : null, 'data-action':'settings-addon-open', 'data-name':r.name, 'data-key':'settings-row-open-' + r.name},
     h('span', {className:'chev', 'aria-hidden':'true'}),
     h('span', {className:'grow'}, h('span', {className:'mkt-row-n'}, settingsText('strong', {}, r.label), tags),
-      settingsText('span', {className:'meta'}, r.line), settingsText('span', {className:'mkt-src', 'data-key':'settings-src-' + r.name}, t[3])));
+      settingsText('span', {className:'meta'}, r.line), settingsText('span', {className:'mkt-src', 'data-key':'settings-src-' + r.name}, r.tier === 'link' ? lkFrom(r.addon.link) : t[3])));
   return h('div', {className:'mkt-row' + (open ? ' is-open' : ''), 'data-key':'settings-row-' + r.name, 'data-find':shWords(r), hidden:!shHit(r, shQuery)},
     h('div', {className:'mkt-row-h'}, head, shControl(r)), open ? shRowBody(r) : null);
 }
@@ -122,7 +125,115 @@ function settingsHomePage(settings) {
     typeof addonJobBanner === 'function' ? addonJobBanner() : null,
     h('div', {className:'mkt-tools'}, h('label', {className:'mkt-find'}, h('span', {className:'sr-only'}, 'Find an add-on'), find), seg),
     settingsText('p', {className:'meta', role:'status', 'data-key':'settings-none', hidden:anyShown}, shQuery.trim() ? 'No add-on matches “' + shQuery.trim() + '”.' : 'No add-on here.'),
-    groups);
+    groups, lkGetMore());
+}
+
+// ---- Add-ons from a git link (ORCH-4320, the picked draft B): Get more > Add from a link > Read it > the card > Add.
+// Every step is one click and runs `orch addon ...` as the person; nothing is added until Add on the card.
+let lkOpen = false, lkText = '', lkBusy = '', lkCard = null, lkError = '';
+const lkUpdates = {};  // name -> the change card of a newer version (after Look for an update)
+const LK_PERMS = [['network', 'Internet addresses it talks to'], ['programs', 'Programs it runs'], ['reads', 'Folders it reads'], ['secrets', 'Keys it asks for']];
+const lkFrom = link => 'From ' + String(link?.from || 'a link') + ', not checked by orch';
+const lkNewIn = (card, kind) => array(card?.changes?.new_permissions?.[kind]);
+function lkTouch(perms, card) {
+  const rows = LK_PERMS.filter(([k]) => array(perms?.[k]).length).map(([k, label]) => h('li', {'data-key':'link-perm-' + k},
+    settingsText('strong', {}, label), h('div', {className:'actions mkt-acts'}, array(perms[k]).flatMap(x => [
+      settingsText('span', {className:'chip outline'}, String(x)),
+      lkNewIn(card, k).includes(x) ? h('span', {className:'chip warning', 'data-key':'link-new-' + k}, 'New') : null]))));
+  return h('div', {}, h('h4', {}, 'What it may touch'),
+    rows.length ? h('ul', {className:'consent-list'}, rows) : settingsText('p', {className:'meta'}, 'Nothing outside its own folder, says its author.'),
+    settingsText('p', {className:'meta'}, 'This is what its author says. An add-on is a program that runs as you on this computer. orch reads it before it runs and keeps this exact version, but it cannot fence it in.'));
+}
+function lkCardView(c, acts) {
+  const pk = array(c.packages);
+  return h('div', {className:'stack', 'data-key':'link-card-' + c.name},
+    h('div', {className:'banner attn', 'data-key':'link-not-checked'}, h('div', {className:'grow'},
+      settingsText('strong', {}, lkFrom(c)), settingsText('p', {}, 'Version ' + String(c.version || '') + ' (' + String(c.short || '') + '). orch read it without running it and keeps this exact version. Nobody at orch looked at it.'))),
+    h('div', {}, h('h4', {}, 'What it adds'), h('ul', {className:'consent-list'}, array(c.adds).map(a => h('li', {}, settingsText('strong', {}, a))),
+      h('li', {}, settingsText('strong', {}, 'A skill for helpers'), h('details', {'data-key':'link-helper-text'}, h('summary', {}, 'Read what helpers get'), settingsText('pre', {className:'meta'}, String(c.helper_text || '')))))),
+    lkTouch(c.permissions, c),
+    settingsText('p', {className:'meta', 'data-key':'link-packages'}, 'Packages: ' + (pk.length ? pk.map(p => p.name + ' ' + p.version).join(', ') : 'none')),
+    acts);
+}
+function lkGetMore() {
+  if (snapshot) return null;
+  const steps = [['Paste the link', !!lkCard || lkBusy === 'read'], ['orch reads it', !!lkCard], ['You decide', false]];
+  const now = lkCard ? 2 : lkBusy === 'read' ? 1 : 0;
+  const body = !lkOpen ? null : h('div', {className:'mkt-row-b', id:'link-add-body'},
+    h('ol', {className:'stepper', 'aria-label':'Steps'}, steps.map(([label, done], i) => h('li', {className:done ? 'done-s' : i === now ? 'now' : '', 'aria-current':i === now ? 'step' : null}, h('span', {className:'step-n'}, done ? '✓' : String(i + 1)), label))),
+    lkCard ? lkCardView(lkCard, h('div', {className:'actions mkt-acts'},
+      h('button', {type:'button', className:'btn primary sm', 'data-link-act':'add', 'data-key':'link-add', disabled:!!lkBusy}, lkBusy === 'add' ? 'Adding…' : 'Add'),
+      h('button', {type:'button', className:'btn ghost sm', 'data-link-act':'clear', 'data-key':'link-clear', disabled:!!lkBusy}, 'Not now')))
+      : h('div', {className:'field'}, h('label', {for:'link-input'}, 'Git link'),
+        h('input', {id:'link-input', type:'url', className:'input', 'data-key':'link-input', 'data-link-input':'', value:lkText, placeholder:'https://github.com/…', autocomplete:'off', spellcheck:'false', disabled:!!lkBusy}),
+        settingsText('p', {className:'meta'}, 'GitHub or your company’s git. orch fetches it with your own git sign-in, so private places work and orch never holds a password.'),
+        h('div', {className:'actions mkt-acts'}, h('button', {type:'button', className:'btn primary sm', 'data-link-act':'read', 'data-key':'link-read', disabled:!!lkBusy}, lkBusy === 'read' ? 'Reading…' : 'Read it'))),
+    lkError ? settingsText('p', {className:'meta warn', role:'alert', 'data-key':'link-error'}, lkError) : null);
+  const head = h('button', {type:'button', className:'mkt-row-a', 'aria-expanded':lkOpen, 'aria-controls':lkOpen ? 'link-add-body' : null, 'data-link-act':'open', 'data-key':'link-open'},
+    h('span', {className:'chev', 'aria-hidden':'true'}), h('span', {className:'grow'}, settingsText('strong', {}, 'Add from a link'), settingsText('span', {className:'meta'}, 'Paste a git link from GitHub or your company’s git.')));
+  return h('section', {className:'card mkt-group', 'data-key':'settings-get-more', 'aria-label':'Get more'},
+    h('header', {className:'card-h mkt-group-h'}, h('h3', {}, 'Get more'), settingsText('span', {className:'meta'}, 'From a place you trust.')),
+    h('div', {className:'mkt-row' + (lkOpen ? ' is-open' : '')}, h('div', {className:'mkt-row-h'}, head), body));
+}
+// An open row of an add-on from a link: where it comes from, what it may touch, Look for an update, Go back, Remove.
+function lkRowBody(r) {
+  const l = r.addon.link || {}, up = lkUpdates[r.name], busy = lkBusy.endsWith(':' + r.name);
+  const update = up ? h('div', {className:'banner attn', 'data-key':'link-update-' + r.name}, h('div', {className:'grow stack'},
+    settingsText('strong', {}, 'Update available: version ' + String(l.version || '') + ' → ' + String(up.version || '')),
+    h('ul', {className:'consent-list'}, array(up.changes?.lines).map(line => h('li', {}, h('div', {className:'actions mkt-acts'},
+      /^NEW permission/.test(line) ? h('span', {className:'chip warning'}, 'New') : null, settingsText('strong', {}, String(line).replace(/^NEW permission: /, 'It wants to: ')))))),
+    settingsText('p', {className:'meta'}, 'Nothing updates by itself. The version you have stays on this computer, so going back is one click.'),
+    h('div', {className:'actions mkt-acts'},
+      h('button', {type:'button', className:'btn primary sm', 'data-link-act':'update', 'data-name':r.name, 'data-key':'link-update-go-' + r.name, disabled:!!lkBusy}, lkBusy === 'update:' + r.name ? 'Updating…' : 'Update'),
+      h('button', {type:'button', className:'btn ghost sm', 'data-link-act':'later', 'data-name':r.name, 'data-key':'link-update-later-' + r.name, disabled:!!lkBusy}, 'Not now')))) : null;
+  const acts = [
+    !up ? h('button', {type:'button', className:'btn outline sm', 'data-link-act':'look', 'data-name':r.name, 'data-key':'link-look-' + r.name, disabled:!!lkBusy}, lkBusy === 'look:' + r.name ? 'Looking…' : 'Look for an update') : null,
+    l.can_go_back ? h('button', {type:'button', className:'btn outline sm', 'data-link-act':'back', 'data-name':r.name, 'data-key':'link-back-' + r.name, disabled:!!lkBusy}, lkBusy === 'back:' + r.name ? 'Going back…' : 'Go back') : null,
+    r.state !== 'none' ? h('a', {className:'btn outline sm', href:addonSettingsPlace(r.name), 'data-key':'settings-open-' + r.name}, 'Its settings') : null,
+    !snapshot ? h('button', {type:'button', className:'btn ghost sm', 'data-action':'addon-remove', 'data-name':r.name, 'data-key':'settings-remove-' + r.name, disabled:busy || settingsBusy.has('addon-' + r.name)}, 'Remove ' + r.label) : null].filter(Boolean);
+  return h('div', {className:'mkt-row-b', id:'settings-row-body-' + r.name},
+    settingsText('p', {className:'meta', 'data-key':'link-version-' + r.name}, 'Version ' + String(l.version || '') + ' (' + String(l.commit || '') + '). An add-on is a program that runs as you on this computer.'),
+    update, lkTouch(up ? up.permissions : l.permissions, up), h('div', {className:'actions mkt-acts'}, acts));
+}
+async function lkSend(args, key) {
+  lkBusy = key; lkError = ''; render();
+  const res = await act('addon.link', args);
+  lkBusy = '';
+  const out = res.ok ? res.state?.addon_link?.card : null;
+  if (!res.ok && (key === 'read' || key === 'add')) lkError = res.text || 'That did not work. Nothing was changed.';
+  else if (!res.ok) window.orch.toast(res.text || 'That did not work. Nothing was changed.', 'error');
+  return out || null;
+}
+async function lkClick(el) {
+  const what = el.dataset.linkAct, name = el.dataset.name;
+  if (lkBusy && what !== 'open') return;
+  if (what === 'open') { lkOpen = !lkOpen; render(); return; }
+  if (what === 'clear') { lkCard = null; lkError = ''; render(); return; }
+  if (what === 'later') { delete lkUpdates[name]; render(); return; }
+  if (what === 'read') {
+    lkText = String(document.querySelector('[data-link-input]')?.value || lkText).trim();
+    if (!lkText) { lkError = 'Paste a git link first.'; render(); return; }
+    lkCard = await lkSend({do:'read', link:lkText}, 'read');
+  } else if (what === 'add' && lkCard) {
+    const c = lkCard, done = await lkSend({do:'add', link:lkText, name:c.name, commit:c.commit, expect:c.hash}, 'add');
+    if (done) { lkCard = null; lkText = ''; lkOpen = false; shOpen = c.name; window.orch.toast(c.title + ' is added and on.', 'ok'); }
+  } else if (what === 'look') {
+    const c = await lkSend({do:'look', name}, 'look:' + name);
+    const have = shFind(state.settings, name)?.link?.commit;
+    if (c && c.short === have) window.orch.toast(name + ' is up to date.', 'ok');
+    else if (c) lkUpdates[name] = c;
+  } else if (what === 'update' && lkUpdates[name]) {
+    const done = await lkSend({do:'update', name, expect:lkUpdates[name].hash}, 'update:' + name);
+    if (done) { delete lkUpdates[name]; window.orch.toast(name + ' is updated.', 'ok'); }
+  } else if (what === 'back') {
+    const done = await lkSend({do:'back', name}, 'back:' + name);
+    if (done) window.orch.toast(name + ' went back to version ' + done.version + '.', 'ok');
+  }
+  render();
+}
+if (typeof document === 'object' && document?.addEventListener) {
+  document.addEventListener('click', e => { const el = e.target?.closest?.('[data-link-act]'); if (el && !el.disabled) { e.preventDefault(); lkClick(el); } });
+  document.addEventListener('input', e => { if (e.target?.matches?.('[data-link-input]')) lkText = String(e.target.value || ''); });
 }
 function settingsAddonOpen(name) { shOpen = shOpen === name ? null : name; render(); }
 if (typeof document === 'object' && document?.addEventListener) document.addEventListener('input', e => {

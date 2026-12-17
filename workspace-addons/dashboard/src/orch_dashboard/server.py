@@ -84,7 +84,15 @@ LEAN_OPS = ("chat.send_ws", "chat.sync_ws", "workspace.propose", "session.pin", 
 # Not chat.say: the Chats page shows the sent line from the ticket itself, so it keeps the quick re-read.
 MESSAGE_OPS = ("run.send", "run.continue")
 # ops that name a ticket but change more than it (settings, add-ons, the workspace): answered with a full build
-WIDE_OPS = ("addon.act", "addon.set", "addon.uninstall", "addon.start", "update.start", "dashboard.restart")
+WIDE_OPS = (
+    "addon.act",
+    "addon.set",
+    "addon.uninstall",
+    "addon.start",
+    "addon.link",
+    "update.start",
+    "dashboard.restart",
+)
 # Settings choices that change only what Settings (or the phone switch) shows: answered at once with the Settings
 # values read again, the full build follows in the background (ORCH-227: a choice took 4 to 12 s to show)
 SETTINGS_OPS = (
@@ -2905,6 +2913,8 @@ def act_reply(body: dict, extra) -> dict:
     renew = _renew_answer(extra) if str(body.get("op")).startswith("logins.") else None
     if renew is not None:  # the Renew window's answer (ORCH-46): a few plain facts, never a code or a key
         reply["renew_result"] = renew
+    if body.get("op") == "addon.link" and isinstance(extra, dict):  # the add-on card or its result (ORCH-4320)
+        reply["addon_link"] = extra
     if body.get("op") == "chat.send_ws" and isinstance(extra, dict):
         reply["chat_dm_result"] = extra
     if (
