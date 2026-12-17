@@ -45,6 +45,9 @@ def render_snapshot(root: Path, with_addons: bool = False, orch_bin: str | None 
     icon = base64.b64encode(web_file("favicon.svg")).decode()
     html = html.replace('href="favicon.svg"', f'href="data:image/svg+xml;base64,{icon}"')
     html = html.replace('<link rel="apple-touch-icon" href="apple-touch-icon.png">\n', "")
+    html = html.replace(
+        '<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">\n', ""
+    )  # a copy is no app to install
     html = re.sub(
         r'<link rel="stylesheet" href="([\w./-]+)">',
         lambda m: f"<style>{page_asset(m.group(1)).decode()}</style>",

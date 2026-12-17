@@ -243,25 +243,54 @@ function parkedRow(r) {
   if (back) back.onclick = () => bringBack(ticketOf(r.ticket));
   return listRow('parked-' + t.id, [window.DashHelpers.keyTag(t, h), h('a', {href:href(t.id)}, clean(t.title))], meta, back, {'data-counts':'0'});
 }
+// ORCH-4412 (owner's pick A on ORCH-4410): the questions, results and stopped work of a ticket in a Space wait in that
+// Space's own Review, never in the main one. A ticket's Space is its own `space` field (a sub-ticket carries its
+// parent's), counted only when this page knows that Space (state.spaces, open and finished ones); '' is the main Review.
+let needSpaceList = null, needSpaceIds = new Set();
+function needSpaces() {
+  const list = Array.isArray(state?.spaces) ? state.spaces : [];
+  if (needSpaceList !== list) { needSpaceList = list; needSpaceIds = new Set(list.filter(s => s && typeof s.id === 'string').map(s => s.id)); }
+  return list;
+}
+function ticketSpace(t) {
+  needSpaces();
+  return t && typeof t.space === 'string' && needSpaceIds.has(t.space) ? t.space : '';
+}
+const needSpaceOf = tid => tid ? ticketSpace(ticketOf(tid)) : '';
+// a needs-you item or a Review card: the core names its Space (ORCH-4412); an older core: its ticket says it
+function itemSpace(i) {
+  needSpaces();
+  if (i && typeof i.space === 'string' && needSpaceIds.has(i.space)) return i.space;
+  return needSpaceOf(i?.ticket || i?.ticketId);
+}
+// The Spaces that wait, with their number (needsToday of each), in the menu's order: [{space, n}]
+function spacesWaiting() {
+  return needSpaces().filter(sp => sp && typeof sp.id === 'string').map(sp => ({space:sp, n:needsToday(sp.id).count})).filter(x => x.n > 0);
+}
 // What needs the person today (Home, the Home badge and the Menu count all use this): the parts of the Home subtitle, summed.
-function needsToday() {
-  const hidden = needsList().filter(laterToday);
-  const live = needsList().filter(r => !laterToday(r));
+// scope (ORCH-4412): '' = everything outside Spaces (the main Review, its badge), a space id = only that Space's.
+function needsToday(scope = '') {
+  const mine = r => (r && r.ticket ? needSpaceOf(r.ticket) : '') === scope;
+  const rows = needsList().filter(mine);
+  const hidden = rows.filter(laterToday);
+  const live = rows.filter(r => !laterToday(r));
   const notices = live.filter(window.DashHelpers.isNotice);
   const needs = live.filter(r => !window.DashHelpers.isNotice(r) && !window.DashHelpers.isBringBack(r));
-  const failed = tickets().map(t => [t, window.DashHelpers.startFailure(t, state.runs?.[t.id], state.settings)]).filter(([t, sf]) => sf && !needs.some(n => n.ticket === t.id));
-  const groups = homeNeeds(needs), all = tickets();
+  const all = tickets().filter(t => ticketSpace(t) === scope);
+  const failed = all.map(t => [t, window.DashHelpers.startFailure(t, state.runs?.[t.id], state.settings)]).filter(([t, sf]) => sf && !needs.some(n => n.ticket === t.id));
+  const groups = homeNeeds(needs);
+  const nu = state.counts?.needs_you, scoped = Array.isArray(nu?.items) ? {...state.counts, needs_you:{...nu, items:nu.items.filter(i => itemSpace(i) === scope)}} : state.counts;
   // ORCH-1741: with the core's count, only the tickets whose Check card shows are results to check: one the merge queue
   // holds waits on nobody (one line, queueLine), one with another card (a question, a pull request to merge) is that card
-  const checks = Array.isArray(state.counts?.needs_you?.items) ? new Set(state.counts.needs_you.items.filter(i => i && !i.question && !i.stopped && !i.start).map(i => i.ticket)) : null;
+  const checks = Array.isArray(scoped?.needs_you?.items) ? new Set(scoped.needs_you.items.filter(i => i && !i.question && !i.stopped && !i.start).map(i => i.ticket)) : null;
   const review = all.filter(t => t.status === 'review' && (!checks || checks.has(t.id)));  // each result to check is one row and one count, like the Review page cards
-  const queued = array(state.counts?.needs_you?.queue);
+  const queued = scope ? [] : array(state.counts?.needs_you?.queue);
   const resting = parkedIds();
   const changes = all.filter(t => t.bring_back?.state === 'waiting' && !isParked(t, resting));
   const asked = groups.length + failed.length, results = review;
   const drafts = groups.filter(g => isFactoryDraftRow(g.row)).length;  // a ready Factory draft waits like a question (ORCH-479)
   // what helpers need: a login that runs out soon is a row of Home's list; the stopped ones are the banner
-  const logins = loginWarnings();
+  const logins = scope ? {soon:[], stopped:[]} : loginWarnings();
   // Work that stopped (stuck tickets, a pull request left open, an idle helper) is part of THE number, so Home, the
   // top bar, Menu, the live bar and the wall say the same (ORCH-705). A ticket the Reviewer was not sure about is that
   // row, not also a result to check.
@@ -271,7 +300,7 @@ function needsToday() {
     ...groups.filter(g => isFactoryDraftRow(g.row)).map(g => g.row.ticket)]);
   const hiddenResults = review.filter(t => unsure.has(t.id)).length;
   // ORCH-476: questions and results are the core's (state.counts); an older core without it: counted here as before
-  const core = window.DashHelpers.needsYouFrom(state.counts, hidden);
+  const core = window.DashHelpers.needsYouFrom(scoped, hidden);
   const questions = core ? core.questions : window.DashHelpers.needsYouCount(needs), resultCount = core ? core.results : review.length;
   // #2385: the core counts the work that stopped (and leaves out the result a "Reviewer not sure" row stands for); an
   // older core: the rows are added here
@@ -280,7 +309,7 @@ function needsToday() {
   // list as Needs you and an orange chip in the live bar, so it counts here too; a ticket already counted is not again
   // (never a finished ticket, nor one already in the needs list or the core's count: a Home row, or one snoozed for
   // later or just answered)
-  const counted = new Set([...needsList().map(r => r.ticket), ...review.map(t => t.id), ...(core ? core.items.map(i => i.ticket) : [])]);
+  const counted = new Set([...rows.map(r => r.ticket), ...review.map(t => t.id), ...(core ? core.items.map(i => i.ticket) : [])]);
   const screenRows = window.DashHelpers.helperRows(all, state.runs, state.counts).filter(r => r.state === 'you' && !r.finished && !counted.has(r.ticket.id) && !isParked(r.ticket, resting)), screen = screenRows.length;
   // the open questions the number counts, by ticket (the Review page lists those that have no card of their own)
   const askedItems = core ? core.items : needs.map(r => ({ticket:r.ticket, question:r.answer?.question || r.id}));
@@ -538,7 +567,14 @@ function needResultRow(item, fill) {
     : h('a', {className:'btn outline sm', href:snapshot ? href(t.id) : needAddress(id), 'data-key':'need-open-' + id}, snapshot ? 'Open' : 'Open to decide');
   return needItemRow(id, 'ok', 'check', need.length > 1 ? need : 'The result is ready to check.', t, side);
 }
-function needsCard(items, waiting, filled) {
+// ORCH-4412: one row per Space that waits ("World Trip 2027 · 3 waiting"), so a Space not opened for days is never
+// forgotten; it opens that Space's Review.
+function spaceWaitRow({space:sp, n}) {
+  return h('div', {className:'card-row', 'data-key':'needs-space-' + sp.id, 'data-counts':String(n)},
+    h('div', {className:'grow'}, h('h3', {}, sp.icon ? h('span', {'aria-hidden':'true'}, sp.icon + ' ') : null, clean(sp.name)), h('p', {className:'meta'}, n + ' waiting in this Space')),
+    h('a', {className:'btn outline sm', href:'#space/' + sp.id + '/review', 'data-key':'needs-space-open-' + sp.id}, 'Open'));
+}
+function needsCard(items, waiting, filled, spaces = []) {
   const rows = [];
   for (const i of items) {
     if (rows.length >= NEEDS_SHOWN) break;
@@ -552,9 +588,10 @@ function needsCard(items, waiting, filled) {
   const all = rest ? h('div', {className:'card-row', 'data-key':'needs-all', 'data-counts':String(rest)},
     h('span', {className:'meta grow'}, rows.length ? '' : waiting + (waiting === 1 ? ' thing waits' : ' things wait') + ' in Review'),
     h('a', {className:'btn ghost sm', href:'#review', 'data-key':'review-all'}, 'All ' + waiting + ' in Review →')) : null;
+  const inSpaces = spaces.map(spaceWaitRow), total = waiting + spaces.reduce((k, x) => k + x.n, 0);
   return h('section', {className:'card home-card', 'data-key':'needs-card'},
-    h('header', {className:'card-h'}, h('h2', {}, 'Needs you'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'needs-count'}, String(waiting))),
-    rows.length || all ? [rows, all] : h('div', {className:'card-row muted', 'data-key':'needs-none', 'data-counts':'0'}, 'Nothing needs you now.'));
+    h('header', {className:'card-h'}, h('h2', {}, 'Needs you'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'needs-count'}, String(total))),
+    rows.length || all || inSpaces.length ? [rows, all, inSpaces] : h('div', {className:'card-row muted', 'data-key':'needs-none', 'data-counts':'0'}, 'Nothing needs you now.'));
 }
 // Working now: the helpers at work, each "Step x of y · the task". No minutes or live lines (those move every few
 // seconds and stay in Live); Watch opens the helper in the Live layer without leaving Home.
@@ -600,7 +637,9 @@ function greeting() {
   return (hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + (who && who !== state.login && who.length <= 40 ? ', ' + who : '');
 }
 function home() {
-  const {notices, failed, groups, changes, logins, stuck, askedItems, queued, count:needCount} = needsToday(), all = tickets();
+  const {notices, failed, groups, changes, logins, stuck, askedItems, queued, count:mainCount} = needsToday(), all = tickets();
+  // ORCH-4412: Home says everything that waits, the Spaces' questions too (one row per Space); the Review badge only the main part
+  const spaces = snapshot ? [] : spacesWaiting(), needCount = mainCount + spaces.reduce((k, x) => k + x.n, 0);
   // a ticket waiting for review is the person's result, never an idle helper (ORCH-407)
   const helpers = window.DashHelpers.helperRows(all, state.runs, state.counts).filter(r => !(r.ticket.status === 'review' && ['idle', 'stuck'].includes(r.state)));
   const stopped = stuck.filter(g => g.row.kind !== 'reviewer:unsure');
@@ -612,7 +651,7 @@ function home() {
   const blocked = [...signIns.map(loginStoppedRow), stoppedServicesRow(), ...broken.map(g => mark(needActionsRow(g.row, 'need-' + g.row.id), 'addon')),
     ...failed.map(([t, sf]) => startFailedRow(t, sf)), ...stopped.map(g => stoppedRow(g.row))].filter(Boolean);
   // THE number (the Review badge) minus the blocked rows that are part of it: what Needs you holds
-  const waiting = Math.max(0, needCount - stopped.length - failed.length);
+  const waiting = Math.max(0, mainCount - stopped.length - failed.length);
   // what is neither blocked nor a card of Review, quiet at the foot: a login that runs out soon, an add-on's own
   // row, changes to put live, the notes, the merge queue and what is parked
   const other = groups.filter(g => !broken.includes(g) && !isHelperRow(g.row) && !isFactoryDraftRow(g.row) && (needActs(g.row).length || !g.row.ticket || !g.row.answer?.question));
@@ -647,7 +686,7 @@ function home() {
   const working = helpers.filter(r => ['working', 'starting'].includes(window.DashHelpers.helperShown(r).state) && !r.finished);
   // one filled button on the page: a blocked row's own filled one (Renew a sign-in) is the main thing while it shows
   return fragment(head, banner, blockedCard,
-    snapshot && !waiting ? null : needsCard(askedItems, waiting, !snapshot && !blocked.some(holdsFilled)),
+    snapshot && !waiting ? null : needsCard(askedItems, waiting, !snapshot && !blocked.some(holdsFilled), spaces),
     working.length ? workingCard(working) : null,
     typeof homeAddonCards === 'function' ? homeAddonCards() : null,   // ORCH-4320: add-on cards ([[home_card]])
     doneTodayRow(all),
