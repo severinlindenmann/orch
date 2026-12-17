@@ -1,4 +1,5 @@
-# 17 Dec Key mark on whole links (ORCH-3550)
+# 17 Dec Key mark on whole links, keep a typed key (ORCH-3550)
+- Send of a typed message that holds a password or token (not an answer, never a voice memo) opens **This message holds a key** first (picture A1): Name (suggested, editable), **Keep it as a key and send** (the chat shows `[key <name>]`, the value goes only to the workspace's keys; "Only this ticket's helper may use it" in a ticket chat) and **Remove it and send** (`[removed]`). Two different keys, or a key inside a web address: Remove only. An older workspace that cannot keep it out of its files: Remove only. Try it in "Checks on develop" with a text holding sk_live_ and 24 letters.
 - A message from your workspace that holds a link opening without sign-in (a shared file with its key, an app with its token; your own phones only, ORCH-3539) gets one chip under it: a key and "Opens without sign-in", the same chip row as ticket and pull request chips. Seen in "Checks on develop".
 
 # 9 Dec Sorted for you on the phone (ORCH-3430)

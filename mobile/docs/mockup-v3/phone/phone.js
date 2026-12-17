@@ -396,7 +396,7 @@ function scrChat(id, q) {
   const banner = w.offline ? `<div class="w-banner">${ic('offline')}<span><b>Computer not reachable</b> since ${w.offline}. Your messages wait here and send by themselves when it is back.</span></div>` : '';
   const rq = state.reply && state.reply.chat === id && state.reply.q;
   const replyBar = replyBarHTML(c);
-  const sheet = state.sheet === 'attach' ? `<div class="w-scrim" data-act="closesheet">${plusSheet(c)}</div>` : '';
+  const sheet = state.sheet === 'attach' ? `<div class="w-scrim" data-act="closesheet">${plusSheet(c)}</div>` : state.sheet === 'keyask' && state.keyask ? `<div class="w-scrim" data-act="closesheet">${keySheet(c)}</div>` : '';
   return `<div class="w-scr w-chat"><header class="w-cb">${backLink('#/ws/' + c.ws, others ? String(others) : '')}<a class="w-cbid" href="#/info/${c.id}" aria-label="Chat info">${chatAv(c, 'sm')}<span><b>${esc(c.title)}</b><small>${sub}</small></span></a></header>
   ${banner}<div class="w-body w-wall" id="thread">${c.msgs.map((m, i) => { const n = c.msgs[i + 1], p = c.msgs[i - 1]; return msgHTML(c, m, !n || n.from !== m.from || m.tick === 'fail' ? 'tail' : '', !p || p.from !== m.from); }).join('')}</div>
   ${replyBar}<footer class="w-cp ${state.kb ? 'w-onkb2' : ''}"><button class="w-cpb" data-act="attach" aria-label="Share or start something">${ic('plus')}</button><label class="w-cpf"><input id="msg" type="text" placeholder="${rq ? 'Type your answer' : 'Message'}" aria-label="Message" autocomplete="off"></label><button class="w-cpb w-cpsend" id="sendbtn" data-act="send" aria-label="Voice message">${ic('mic')}</button></footer>${state.kb ? keyboard() : ''}${sheet}${sheetWrap(c)}${state.menu != null ? ctxMenu(c) : ''}</div>`;
@@ -839,6 +839,13 @@ function ticketResult(w, key) {
   if (w.offline) return { ok: true, text: 'Waiting to send · the computer is not reachable' };
   return { ok: true, text: `${w.name} allowed it · ticket ${key} started` };
 }
+/* ORCH-3550: a typed password or token (the app's KeyHints.swift, a few of its shapes): the sheet asks before Send */
+const KEY_HINTS = [[/(?<![A-Za-z0-9])(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/, 'api-key'], [/(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/, 'github-token'], [/(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{16,}/, 'gitlab-token'], [/(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}/, 'aws-key']];
+function keyHint(t) { for (const [rx, name] of KEY_HINTS) { const m = t.match(rx); if (m) return { value: m[0], name: /shop/i.test(t) ? 'shop-' + name : name }; } return null; }
+function keySheet(c) {
+  const k = state.keyask, w = ws(c.ws), forTicket = c.key ? "Only this ticket's helper may use it." : 'A helper may use it when a ticket needs it.';
+  return `<div class="w-sheet" role="dialog" aria-label="This message holds a key"><h3>This message holds a key</h3><p>Keep it safe on ${esc(w.name)} as a key. ${forTicket} The chat shows only its name.</p><div class="w-card w-sheetlist"><label class="w-cell"><span class="w-stack"><small>Name</small><input id="keyname" value="${esc(k.name)}" aria-label="Key name" autocapitalize="off"></span></label><button class="w-cell" data-act="keykeep">${ic('key')}<span><b>Keep it as a key and send</b></span></button><button class="w-cell" data-act="keyremove">${ic('x')}<span>Remove it and send</span></button></div><button class="w-sheetcancel" data-act="closesheet">Cancel</button></div>`;
+}
 function plusSheet(c) {
   const w = ws(c.ws);
   return `<div class="w-sheet" role="dialog" aria-label="Share or start"><h3>Share in this chat</h3><div class="w-grid3"><button data-act="closesheet"><span class="w-hue-b">${ic('image')}</span>Photo</button><button data-act="closesheet"><span class="w-hue-c">${ic('camera')}</span>Camera</button><button data-act="closesheet"><span class="w-hue-e">${ic('file')}</span>File</button></div>
@@ -1157,6 +1164,8 @@ document.addEventListener('click', e => {
     case 'send': {
       const v = $('#msg').value.trim();
       if (!v) { toast('Tap or hold to record a voice message'); break; }
+      const hint = !(state.reply && state.reply.chat === c.id && state.reply.q) && keyHint(v);
+      if (hint) { state.keyask = { text: v, ...hint }; state.sheet = 'keyask'; render(true); $('#msg').value = v; break; }
       $('#msg').value = '';
       if (state.reply && state.reply.chat === c.id && state.reply.q) { state.ans[state.reply.q] = { text: v, time: now() }; state.reply = null; if (c.status === 'ask') c.status = 'work'; }
       else { const rp = state.reply && state.reply.chat === c.id ? c.msgs[state.reply.msg] : null; state.reply = null; sendMsg(c, v, rp ? { name: rp.from === 'me' ? 'You' : who(rp.from).name, text: plain(msgText(rp)).slice(0, 90) } : null); }
@@ -1164,6 +1173,13 @@ document.addEventListener('click', e => {
     }
     case 'retry': { const m = c.msgs.find(x => x.id === b.dataset.id); if (ws(c.ws).offline) { m.tick = 'wait'; toast('It sends when the computer is back'); } else { m.tick = 'sent'; delete m.why; deliver(c, m); } render(true); break; }
     case 'attach': state.sheet = 'attach'; render(true); break;
+    case 'keykeep': case 'keyremove': {
+      const k = state.keyask, name = (($('#keyname') || {}).value || k.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || k.name;
+      sendMsg(c, k.text.split(k.value).join(act === 'keykeep' ? `[key ${name}]` : '[removed]'));
+      state.keyask = null; state.sheet = null; state.kb = false; render(true); if ($('#msg')) $('#msg').value = '';
+      if (act === 'keykeep') toast(`Kept as key ${name} on ${ws(c.ws).name}`);
+      $('#thread').scrollTop = $('#thread').scrollHeight; break;
+    }
     case 'sharesheet': state.sheet = 'share'; render(true); break;
     case 'saved': state.sheet = null; render(true); toast('Saved to Files'); break;
     case 'safari': state.sheet = null; render(true); toast('Opens in Safari with your access key'); break;
