@@ -808,7 +808,7 @@ function subscriberSheet(s){let d;const activity=el('div'),warn=s.push&&s.push.s
    button('Remove',async()=>{if(!await confirmDialog('Remove '+s.name+'?','Its link stops working at once.','Remove'))return;await api(subscriberPath(s),'DELETE');subList=subList.filter(x=>x.id!==s.id);await close();subscribersPage();toast('Message feed removed')},'ghost danger')),activity);
  return d}
 async function subscribersPage(v=epoch){
- const lv=listView({label:'Message feeds',search:'subscriberSearch',find:'Find a message feed or workspace',filters:SUB_FILTERS.map(([k,l])=>[k,l]),more:12,noun:['message feed','message feeds'],
+ const lv=listView({label:'Message feeds',search:'subscriberSearch',find:'Find a feed or workspace',filters:SUB_FILTERS.map(([k,l])=>[k,l]),more:12,noun:['message feed','message feeds'],
   cols:[['Name','title-cell'],['Can see'],['Receives'],['Last used']],id:s=>s.id,
   load:(st,offset,limit)=>{const t=st.q.toLowerCase(),base=subList.filter(s=>!t||[s.name,...(s.workspaces||[]).map(name),...(s.groups||[]).map(id=>groupById(id)?.name||'')].some(x=>String(x).toLowerCase().includes(t))).sort(byName);return localPage(base,SUB_FILTERS.map(([k,,fn])=>[k,fn]),st,offset,limit)},
   cells:s=>[el('strong',{},s.name),scopeText(s),subscriberKindsText(s),s.push&&s.push.state!=='ok'?el('span',{class:'chip warning'},subscriberStatus(s)):subscriberStatus(s)],
