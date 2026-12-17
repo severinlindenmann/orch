@@ -363,7 +363,15 @@ struct TextBody: Codable, Sendable, Equatable {
     /// This phone's extra take of the new topic its reply_to started (`body.join`, ORCH-3546): shown in that topic.
     var join: Bool? = nil
     /// Workspace texts that only update a card and never show as a chat bubble.
-    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting || isLoad }
+    /// This phone's share into the workspace's Inbox (`body.drop`, ORCH-4004): never a bubble, never a new topic.
+    var isDrop: Bool = false
+    /// The workspace's Inbox for this phone's Inbox tab (`body.inbox_view`, ORCH-4005): never a bubble. nil when malformed.
+    var inboxView: InboxSnapshot? = nil
+    /// This phone's action in its Inbox tab (`body.inbox`, ORCH-4005): never a bubble.
+    var inbox: InboxAction? = nil
+    /// The text carried `inbox` or `inbox_view` at all (a malformed one is ignored, but still never a bubble).
+    var isInbox: Bool = false
+    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting || isLoad || isDrop || isInbox }
     /// Empty when the text only carries attachments, a voice memo, a location or feedback.
     var text: String = ""
     /// Work update about the message's ticket; nil on a plain text.
@@ -405,7 +413,7 @@ struct TextBody: Codable, Sendable, Equatable {
     }
     private enum CodingKeys: String, CodingKey {
         case text, update, clientId, general, speak, attachments, voice, location, feedback, ticketView, proposalResult, reviewResult, takenBack, toolAlert
-        case sorted, move, load, join
+        case sorted, move, load, join, drop, inbox, inboxView
         case group, groupEvent, by, via, phone, day, origin, echoOf, toPerson, task, sharedFiles
     }
     init(from d: Decoder) throws {
@@ -423,6 +431,10 @@ struct TextBody: Codable, Sendable, Equatable {
         sorted = try? c.decodeIfPresent(SortedLine.self, forKey: .sorted)
         move = try? c.decodeIfPresent(ItemMove.self, forKey: .move)
         isLoad = c.contains(.load)
+        isDrop = c.contains(.drop)
+        isInbox = c.contains(.inbox) || c.contains(.inboxView)
+        inboxView = try? c.decodeIfPresent(InboxSnapshot.self, forKey: .inboxView)
+        inbox = try? c.decodeIfPresent(InboxAction.self, forKey: .inbox)
         join = try? c.decodeIfPresent(Bool.self, forKey: .join)
         text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
         update = try? c.decodeIfPresent(TextUpdate.self, forKey: .update)
@@ -454,6 +466,8 @@ struct TextBody: Codable, Sendable, Equatable {
         try c.encodeIfPresent(toolAlert, forKey: .toolAlert)
         try c.encodeIfPresent(sorted, forKey: .sorted); try c.encodeIfPresent(move, forKey: .move)
         if isLoad { try c.encode(true, forKey: .load) }
+        if isDrop { try c.encode(true, forKey: .drop) }
+        try c.encodeIfPresent(inboxView, forKey: .inboxView); try c.encodeIfPresent(inbox, forKey: .inbox)
         try c.encodeIfPresent(join, forKey: .join)
         if !text.isEmpty { try c.encode(text, forKey: .text) }
         try c.encodeIfPresent(update, forKey: .update); try c.encodeIfPresent(clientId, forKey: .clientId)
@@ -1183,8 +1197,13 @@ struct SendRequest: Codable, Sendable, Equatable {
     var load: Bool? = nil
     /// An extra take of the new topic `replyTo` started, sent before its ack (ORCH-3546). Only with replyTo, no ticket, no general.
     var join: Bool? = nil
+    /// Send to orch (ORCH-4004): what the person shared from another app goes to the workspace's Inbox, never to a helper
+    /// until it is on a ticket. With text, files or voice and an optional picked ticket; nothing else.
+    var drop: Bool? = nil
+    /// The person's action in the phone's Inbox tab (ORCH-4005): general true, a client_id and nothing else.
+    var inbox: InboxAction? = nil
 
-    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove, badLoad, badJoin }
+    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove, badLoad, badJoin, badDrop, badInbox }
     static let maxBlobBytes = 25 * 1024 * 1024
     static func isClientId(_ s: String) -> Bool { s.range(of: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", options: .regularExpression) != nil }
 
@@ -1192,6 +1211,12 @@ struct SendRequest: Codable, Sendable, Equatable {
         guard Self.isClientId(clientId) else { throw Problem.badClientId }
         guard to.range(of: "^ws_[a-z0-9]{10}$", options: .regularExpression) != nil else { throw Problem.badTarget }
         if let l = location, !(-90...90).contains(l.lat) || !(-180...180).contains(l.lon) { throw Problem.badLocation }
+        if let a = inbox {   // the workspace checks every item and ticket again
+            guard a.isValid, general == true, ticket == nil, replyTo == nil, text == nil, attachments == nil, voice == nil,
+                  location == nil, feedback == nil, team == nil, humanReview == nil, move == nil, load == nil, join == nil,
+                  drop == nil else { throw Problem.badInbox }
+            return
+        }
         if let m = move {   // the relay checks the item's exact id
             guard general == true, ticket == nil, replyTo == nil, text == nil, attachments == nil, voice == nil, location == nil,
                   feedback == nil, team == nil, humanReview == nil, SortedRules.isMoveTarget(m.to),
@@ -1207,6 +1232,11 @@ struct SendRequest: Codable, Sendable, Equatable {
                   replyTo == nil, text == nil, attachments == nil, voice == nil, location == nil, feedback == nil, team == nil,
                   humanReview == nil, move == nil else { throw Problem.badLoad }
             return
+        }
+        if let d = drop {
+            guard d, general != true, replyTo == nil, move == nil, load == nil, join == nil, feedback == nil, team == nil,
+                  humanReview == nil, location == nil else { throw Problem.badDrop }
+            if let t = ticket, t.range(of: "^t_[a-z0-9]{6,16}$", options: .regularExpression) == nil { throw Problem.badDrop }
         }
         guard (text?.isEmpty == false) || !(attachments ?? []).isEmpty || voice != nil || location != nil || feedback != nil else { throw Problem.nothingToSend }
         if general == true, ticket != nil { throw Problem.generalWithTicket }
