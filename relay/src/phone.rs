@@ -1818,6 +1818,13 @@ pub async fn push_message(app: &AppState, q: &Value) {
         Some(k) => format!("{k} · {text}"),
         None => text,
     };
+    // ORCH-4413: "World Trip 2027 · DM1-12 · title": a question of a Space ticket starts with the Space's name
+    let text: String = match crate::rules::space_name(&q["body"]) {
+        Some(s) if q["type"] == "question" => {
+            format!("{} · {text}", crate::rules::push_space_name(s))
+        }
+        _ => text,
+    };
     // ORCH-3692: a link in a text to the person's own phone is whole (A1, with its view token or file key);
     // Apple and the lock screen get only the word "link"
     let text: String = push_words(&text).chars().take(120).collect();

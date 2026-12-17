@@ -34,6 +34,30 @@ pub fn ticket_key(v: &Value) -> Option<&str> {
     (code_ok && n_ok).then_some(k)
 }
 
+/// Longest Space name a push starts with (characters; the workspace's own limit, space.schema.json).
+pub const MAX_SPACE_NAME: usize = 80;
+
+/// ORCH-4413 (relay-api.md "Questions"): the name of the Space a question's ticket is in (`body.space.name`), when it
+/// is fit to start a push: 1 to 80 characters after trimming, one line, no control, zero-width or bidi format
+/// character. Anything else gives None and the push is as before (fail closed: never a part of a name).
+pub fn space_name(body: &Value) -> Option<&str> {
+    let name = body.get("space")?.get("name")?.as_str()?.trim();
+    let n = name.chars().count();
+    ((1..=MAX_SPACE_NAME).contains(&n) && !name.chars().any(bad_reason_char)).then_some(name)
+}
+
+/// Longest Space name at the start of a push (characters), so the question keeps most of the 120 the push shows.
+pub const PUSH_SPACE_NAME: usize = 40;
+
+/// The Space name as a push starts with it: a longer one is cut to 39 characters and "…".
+pub fn push_space_name(name: &str) -> String {
+    if name.chars().count() <= PUSH_SPACE_NAME {
+        return name.to_string();
+    }
+    let cut: String = name.chars().take(PUSH_SPACE_NAME - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
 /// A `key` that is not a valid display key is dropped (never stored, listed or pushed); the message itself is kept.
 pub fn clean_ticket_key(msg: &mut Value) {
     if msg["body"].get("proposal_result").is_some() {
