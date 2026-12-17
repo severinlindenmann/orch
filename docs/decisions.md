@@ -358,3 +358,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   again from the inbox file. A held message with a key is refused, never held. The phone keeps the value in memory
   only (never in its outbox file) and offers Keep only to a workspace whose ticket pages say `keeps_keys`; an older
   one gets Remove only. The relay holds the message like every other (the A1 risk the owner accepted).
+- 2026-12-17 (ORCH-3998, owner 11 Dec on ORCH-3997): **file metadata is kept everywhere.** No part of orch removes
+  a file's metadata (place, time, camera, Exif, XMP, PNG text chunks, colour profile) on purpose. The phone sends a
+  picked photo as the file it is (a larger or odd kind becomes a JPEG with its metadata copied over), a video keeps
+  its place, and the phone view sends a ticket's files byte for byte. The password check reads the metadata
+  (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
+  This replaces "no location metadata" of the 2026-12-08 phone video line.
