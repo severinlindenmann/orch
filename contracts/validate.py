@@ -2882,6 +2882,24 @@ def rp_fpr(k):
     return " ".join(s[i : i + 4] for i in range(0, 32, 4))
 
 
+_RP_INVISIBLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2800, 0x2800),
+                 (0x3164, 0x3164), (0x2065, 0x2065), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8),
+                 (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+
+
+def rp_plain_name(n):
+    """relay-partners.md 3 (ORCH-3668): NFC; no Cc, Cf, Co, Cs, Zl, Zp; no space but U+0020; none of the listed invisibles."""
+    if unicodedata.normalize("NFC", n) != n:
+        return False
+    for ch in n:
+        cat = unicodedata.category(ch)
+        if cat in ("Cc", "Cf", "Co", "Cs", "Zl", "Zp") or (cat == "Zs" and ch != " "):
+            return False
+        if any(lo <= ord(ch) <= hi for lo, hi in _RP_INVISIBLE):
+            return False
+    return True
+
+
 def rp_card(body, expect):
     """relay-partners.md 3.1: read a served card body; 'ok' or the refusal code."""
     from cryptography.exceptions import InvalidSignature
@@ -2912,7 +2930,7 @@ def rp_card(body, expect):
     if not isinstance(m["relay_id"], str) or not re.fullmatch(r"rl_[a-z0-9]{10}", m["relay_id"]):
         return "bad_field"
     n = m["name"]
-    if not isinstance(n, str) or not n or n != n.strip() or len(n) > 80 or any(unicodedata.category(c) == "Cc" for c in n):
+    if not isinstance(n, str) or not n or n != n.strip() or len(n) > 80 or not rp_plain_name(n):
         return "bad_field"
     o = m["origin"]
     if not isinstance(o, str) or not o.startswith("https://") or rp_origin(o) != o:
@@ -3474,7 +3492,7 @@ def build_phone_text(phone, req):
     body = {"client_id": req["client_id"]} if "client_id" in req else {}
     if req.get("general") is True:
         body["general"] = True
-    for k in ("text", "attachments", "voice", "location", "feedback", "load"):
+    for k in ("text", "attachments", "voice", "location", "feedback", "load", "join"):
         if k in req:
             body[k] = req[k]
     m["body"] = body

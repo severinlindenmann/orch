@@ -1,6 +1,6 @@
 // Tickets calendar (ORCH-1081, owner picked draft C): switch to Calendar, a ticket due today sits on today, a ticket past
 // due sits in the Late list, a ticket with no due date is counted below; Calendar and Week stay after a reload; Show
-// them in the list goes back to the list.
+// them in the list goes back to the list. ORCH-4346: a Waiting ticket with no due date sits on the day it waits until.
 const idOf = out => (/\[(t_[A-Za-z0-9]+)\]/.exec(out) || [])[1];
 const key = d => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 
@@ -12,9 +12,11 @@ module.exports = {
     const today = idOf(orch('ticket', 'new', 'Call the bakery about the cake', '--due', key(now)));
     const late = idOf(orch('ticket', 'new', 'Send the quote to the printer', '--due', key(past)));
     const none = idOf(orch('ticket', 'new', 'Tidy the stock room'));
-    must(today && late && none, 'the seed tickets were not made');
+    const waits = idOf(orch('ticket', 'new', 'Ask the landlord about the heating'));
+    must(today && late && none && waits, 'the seed tickets were not made');
+    orch('wait', waits, '--until', key(now) + 'T23:59');  // late tonight: on today, and still waiting
     await open('#tickets');
-    await until(s => [today, late, none].every(id => JSON.stringify(s.tickets || []).includes(id)), 'the new tickets');
+    await until(s => [today, late, none, waits].every(id => JSON.stringify(s.tickets || []).includes(id)), 'the new tickets');
 
     await page.getByRole('button', { name: 'Calendar', exact: true }).click();
     await page.waitForTimeout(300);
@@ -28,6 +30,8 @@ module.exports = {
     must((await lane.innerText()).includes('Send the quote to the printer'), 'the late ticket is not in the Late list');
     must(!(await todayCell.innerText()).includes('Send the quote to the printer'), 'the late ticket is on today');
     must(/tickets? (has|have) no due date/.test(await text()), 'the line about tickets with no due date is missing');
+    must((await todayCell.innerText()).includes('Ask the landlord about the heating'), 'the waiting ticket is not on the day it waits until');
+    must(!(await lane.innerText()).includes('Ask the landlord about the heating'), 'the waiting ticket is in the Late list');
 
     // Week, kept after a reload
     await page.getByRole('button', { name: 'Week', exact: true }).click();
@@ -36,6 +40,7 @@ module.exports = {
     await reload();
     must((await page.getByRole('button', { name: 'Week', exact: true }).getAttribute('aria-pressed')) === 'true', 'Week is gone after a reload');
     must((await text()).includes('Call the bakery about the cake'), 'the ticket due today is gone from the week after a reload');
+    must((await page.locator(`[data-key="cal-drow-${key(now)}"]`).innerText()).includes('Until 23:59'), 'the waiting ticket does not say until when it waits');
 
     // back to the list, so later click-throughs start from the list
     await page.getByRole('button', { name: 'Month', exact: true }).click();

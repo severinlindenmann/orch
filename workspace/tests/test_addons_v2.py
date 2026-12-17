@@ -141,7 +141,7 @@ def test_list_text_and_json_new_fields(proj, run, hello):  # noqa: F811
     install(run, hello)
     code, out, _ = run("addon", "list")
     line = next(x for x in out.splitlines() if "hello" in x)
-    assert line == "  hello       on    Says hello."
+    assert line == "  hello       on    From a folder  Says hello."  # ORCH-4319: where it comes from
     row = next(r for r in json.loads(run("addon", "list", "--json")[1]) if r["name"] == "hello")
     assert row["recommended"] is False and row["page"] is None and row["running"] is False
 

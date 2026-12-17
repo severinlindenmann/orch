@@ -1,23 +1,12 @@
 'use strict';
 // Settings layout M (ORCH-4149, the owner's pick on ORCH-4146 q2, words approved on q3; tabs like draft C and no
 // Can do now / Cannot do, owner on ORCH-4149 q4): every page of Settings is a tab on the left (SH_TABS). The first
-// tab, Add-ons, opens with
-//   1. four shortcuts for common jobs (draft B), each opening the place where it is set up,
-//   2. every add-on as a card, grouped by what a person wants (draft A),
-// and "What helpers may do" (#settings/rules) is draft C's table: one line per thing a helper may do, with only the
-// choices orch has today. Only settings that exist today: the new ones come with ORCH-4150.
-// Mockup: workspace-addons/dashboard/mockup/settings/settings.html (draft: mockup/settings/draft-4146/m-layout.html).
-// Looks: master widgets.css "Settings home" (gallery: Settings home).
+// tab, Add-ons, is the Marketplace (ORCH-4319, the owner's pick B on ORCH-3575): ONE list of every add-on, grouped by
+// where it comes from (Built in, From orch; orch's marketplace index gives each add-on's tier), a find box and
+// All / On / Not added. Every row says where it comes from in words (no colour), opens in place for why and Remove,
+// and ends in its switch, or Add when it is not here yet. "What helpers may do" (#settings/rules) is draft C's table.
+// Mockup: workspace-addons/dashboard/mockup/settings/settings.html. Looks: master widgets.css "Add-on list" (gallery: Settings home).
 
-// Draft A's groups: [group of the manifest's [about], name, line]. Each add-on says its own group and who turns it
-// on (manifest [about], ORCH-4149): the page never names an add-on. An add-on with no group joins Work on tickets.
-const SH_GROUPS = [
-  ['helper', 'Your helper', 'Who does the work and what it gets.'],
-  ['tickets', 'Work on tickets', 'What you and your helpers use every day.'],
-  ['share', 'Work with others and share', 'Phones, other workspaces, links, code.'],
-  ['safe', 'Keep safe', 'Copies, money, sign-in.'],
-  ['computer', 'This computer', 'What runs here and how much.'],
-];
 // The tabs of Settings, in order (draft C's left column): home is the Add-ons tab. The add-on with the phone panel
 // gets its own tab after People (settings.js adds it); Sign-in and Inbox are left out of a saved snapshot.
 const SH_TABS = ['home', 'rules', 'limits', 'safety', 'notify', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'];
@@ -34,47 +23,113 @@ const SH_PAGES = {
   problems:['Report a problem', 'A log that helps a helper find out what went wrong.'],
   general:['This workspace', 'Name, description, tags, icon and folder.'],
   about:['About & updates', 'Version, updates, tools.'],
-  addons:['Add-ons', 'Every add-on, its switch and Add add-ons.'],
+  addons:['Add-ons', 'Every add-on, where it comes from, and its switch.'],
   inbox:['Inbox', 'One switch and level per source.'],
 };
-const SH_EXPLAIN = 'Off: it is added but does nothing until you turn it on. Not added: it is not here yet; Add brings it. Remove takes an add-on away again; your tickets stay.';
-const SH_FILTERS = [['all', 'All add-ons'], ['on', 'On'], ['off', 'Off'], ['none', 'Not added']];
-let shFilter = 'all';
+// Where an add-on comes from: [tier, group name, group line, the words on each row]. 'folder': added from a folder
+// on this computer (not in orch's index).
+const SH_TIERS = [
+  ['built-in', 'Built in', 'Part of orch. They update with orch. You can turn one off, but not remove it.', 'Built in'],
+  ['orch', 'From orch', 'Made by orch and shipped with it. Added with one click.', 'From orch'],
+  ['folder', 'From a folder', 'Added from a folder on this computer. Not checked by orch.', 'From a folder, not checked by orch'],
+];
+const SH_FILTERS = [['all', 'All'], ['on', 'On'], ['none', 'Not added']];
+const SH_FIND = 'For example: back up my tickets, answer from my phone';
+let shFilter = 'all', shQuery = '', shOpen = null;
 
 // One add-on of the workspace or the catalogue, by its name or by its native card ('panel:phone'): installed first.
 function shFind(settings, spec) {
   const hit = a => a && (spec.startsWith('panel:') ? a.panel === spec.slice(6) : a.name === spec);
   return array(settings?.addons).find(hit) || array(settings?.available).find(hit) || null;
 }
+const shTier = a => a.tier === 'built-in' || a.tier === 'orch' ? a.tier : 'folder';
 // Every add-on of the workspace with its state: on | off | none (not added: shipped, not here yet).
 function shAddons(settings) {
   const out = [], seen = new Set();
+  const row = (a, state, label) => ({name:a.name, label, line:String(a.description || ''), state, tier:shTier(a), why:String(a.tier_why || ''),
+    suggested:a.suggested === true, preview:a.preview === true || a.dashboard?.stage === 'preview', removable:a.removable !== false && shTier(a) !== 'built-in', addon:a});
   for (const a of array(settings?.addons)) {
     if (!a || a.name === 'dashboard' || seen.has(a.name)) continue;
     seen.add(a.name);
-    out.push({name:a.name, label:rowLabel(a), line:String(a.description || ''), state:a.active ? 'on' : 'off', preview:a.dashboard?.stage === 'preview', about:a.about || {}});
+    out.push(row(a, a.active ? 'on' : 'off', rowLabel(a)));
   }
   for (const a of array(settings?.available)) {
     if (!a || a.name === 'dashboard' || seen.has(a.name)) continue;
     seen.add(a.name);
-    out.push({name:a.name, label:capitalise(String(a.label || a.name)), line:String(a.description || ''), state:'none', preview:false, about:a.about || {}});
+    out.push(row(a, 'none', capitalise(String(a.label || a.name))));
   }
-  return out;
+  return out.sort((x, y) => x.label.localeCompare(y.label));
 }
-// Where an add-on's card leads: its page in Settings; one that is not added opens Add add-ons with it ticked.
-const shAddonHref = r => r.state === 'none' ? null : addonSettingsPlace(r.name);
-function shPill(r) {
-  return r.state === 'on' ? h('span', {className:'chip success'}, 'On') : r.state === 'none' ? h('span', {className:'chip outline'}, 'Not added') : h('span', {className:'chip'}, 'Off');
+const shWords = r => [r.label, r.name, r.line, SH_TIERS.find(t => t[0] === r.tier)?.[3] || ''].join(' ').toLowerCase();
+const shHit = (r, q) => !String(q || '').trim() || String(q).trim().toLowerCase().split(/\s+/).every(w => shWords(r).includes(w));
+const SH_SHOW = {all:() => true, on:r => r.state === 'on', none:r => r.state === 'none'};
+// The control at the end of a row: Add when it is not here yet (the add list opens with it ticked: its consent, one
+// run), else its switch.
+function shControl(r) {
+  const busy = snapshot || !!window.addonJobLive?.();
+  if (r.state === 'none') return h('button', {type:'button', className:'btn outline sm', 'data-action':'addon-catalog', 'data-name':r.name, 'data-key':'settings-add-' + r.name, 'aria-label':'Add ' + r.label, disabled:busy}, 'Add');
+  const a = r.addon, on = r.state === 'on';
+  return h('span', {className:'mkt-sw'}, switchBusy(a), h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'),
+    h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':on, 'aria-label':r.label + ' on or off', 'data-key':'settings-switch-' + r.name, 'data-action':'settings-addon', 'data-name':r.name, disabled:busy || settingsBusy.has('addon-' + r.name)}, on ? 'On' : 'Off'));
 }
-function shCard(r) {
-  const body = [h('span', {className:'set-card-h'}, h('strong', {}, r.label), r.preview ? h('span', {className:'chip outline'}, 'Preview') : null, h('span', {className:'grow'}), shPill(r)),
-    settingsText('span', {className:'set-card-l'}, r.line),
-    r.about.turn_on === 'person' ? settingsText('span', {className:'meta set-card-f'}, 'Only you turn this on') : null];
-  const cls = 'card set-card' + (r.state === 'on' ? '' : ' is-off');
-  const href = shAddonHref(r);
-  return href ? h('a', {className:cls, href, 'data-key':'settings-card-' + r.name}, body)
-    : h('button', {type:'button', className:cls, 'data-action':'addon-catalog', 'data-name':r.name, 'data-key':'settings-card-' + r.name, disabled:snapshot || !!window.addonJobLive?.()}, body);
+// What an open row shows: where it comes from and why, its settings, Remove (never for a built-in one).
+function shRowBody(r) {
+  const t = SH_TIERS.find(x => x[0] === r.tier);
+  const lines = [h('strong', {}, t[3]), settingsText('p', {className:'meta'}, t[2]), r.why ? settingsText('p', {className:'meta', 'data-key':'settings-why-' + r.name}, 'Why: ' + r.why + '.') : null];
+  const installed = r.state !== 'none';
+  const acts = [installed ? h('a', {className:'btn outline sm', href:addonSettingsPlace(r.name), 'data-key':'settings-open-' + r.name}, 'Its settings') : null,
+    installed && r.removable && !snapshot ? h('button', {type:'button', className:'btn ghost sm', 'data-action':'addon-remove', 'data-name':r.name, 'data-key':'settings-remove-' + r.name, disabled:settingsBusy.has('addon-' + r.name)}, 'Remove ' + r.label) : null].filter(Boolean);
+  return h('div', {className:'mkt-row-b', id:'settings-row-body-' + r.name}, h('div', {className:'mkt-src-box'}, lines), acts.length ? h('div', {className:'actions mkt-acts'}, acts) : null);
 }
+function shRow(r) {
+  const open = shOpen === r.name;
+  const tags = [r.preview ? h('span', {className:'chip outline'}, 'Preview') : null, r.suggested && r.state === 'none' ? h('span', {className:'chip outline'}, 'Suggested') : null];
+  const t = SH_TIERS.find(x => x[0] === r.tier);
+  const head = h('button', {type:'button', className:'mkt-row-a', 'aria-expanded':open, 'aria-controls':open ? 'settings-row-body-' + r.name : null, 'data-action':'settings-addon-open', 'data-name':r.name, 'data-key':'settings-row-open-' + r.name},
+    h('span', {className:'chev', 'aria-hidden':'true'}),
+    h('span', {className:'grow'}, h('span', {className:'mkt-row-n'}, settingsText('strong', {}, r.label), tags),
+      settingsText('span', {className:'meta'}, r.line), settingsText('span', {className:'mkt-src', 'data-key':'settings-src-' + r.name}, t[3])));
+  return h('div', {className:'mkt-row' + (open ? ' is-open' : ''), 'data-key':'settings-row-' + r.name, 'data-find':shWords(r), hidden:!shHit(r, shQuery)},
+    h('div', {className:'mkt-row-h'}, head, shControl(r)), open ? shRowBody(r) : null);
+}
+// the find box hides rows in place (no redraw while typing); a group with nothing left hides, and the page says so
+function shFilterRows(root) {
+  const q = String(shQuery || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  for (const row of root.querySelectorAll('[data-find]')) row.hidden = !q.every(w => row.dataset.find.includes(w));
+  for (const g of root.querySelectorAll('[data-tier-group]')) g.hidden = !g.querySelector('[data-find]:not([hidden])');
+  const none = root.querySelector('[data-key="settings-none"]');
+  if (none) {
+    none.hidden = !!root.querySelector('[data-find]:not([hidden])');
+    none.textContent = shQuery.trim() ? 'No add-on matches “' + shQuery.trim() + '”.' : 'No add-on here.';
+  }
+}
+const settingsHomeLine = settings => { const list = shAddons(settings); return 'What ' + clean(state.workspace || 'this workspace') + ' can do: ' + list.length + ' add-ons, ' + list.filter(r => r.state === 'on').length + ' on.'; };
+function settingsHomePage(settings) {
+  const list = shAddons(settings);
+  if (!SH_SHOW[shFilter]) shFilter = 'all';
+  const shown = list.filter(SH_SHOW[shFilter]);
+  const groups = SH_TIERS.map(([id, name, line]) => {
+    const rows = shown.filter(r => r.tier === id);
+    if (!rows.length) return null;
+    return h('section', {className:'card mkt-group', 'data-key':'settings-tier-' + id, 'data-tier-group':id, 'aria-label':name, hidden:!rows.some(r => shHit(r, shQuery))},
+      h('header', {className:'card-h mkt-group-h'}, h('h3', {}, name), settingsText('span', {className:'meta'}, line)), rows.map(shRow));
+  });
+  const find = h('input', {type:'search', className:'input', 'data-key':'settings-find', 'data-settings-find':'', placeholder:SH_FIND, 'aria-label':'Find an add-on', autocomplete:'off', spellcheck:'false', value:shQuery});
+  const seg = h('div', {className:'segmented', role:'group', 'aria-label':'Show'}, SH_FILTERS.map(([k, label]) =>
+    h('button', {type:'button', className:'btn', 'aria-pressed':shFilter === k, 'data-action':'settings-filter', 'data-filter':k, 'data-key':'settings-filter-' + k}, label)));
+  const anyShown = shown.some(r => shHit(r, shQuery));
+  return h('div', {className:'stack set-home', 'data-key':'settings-home'},
+    typeof addonJobBanner === 'function' ? addonJobBanner() : null,
+    h('div', {className:'mkt-tools'}, h('label', {className:'mkt-find'}, h('span', {className:'sr-only'}, 'Find an add-on'), find), seg),
+    settingsText('p', {className:'meta', role:'status', 'data-key':'settings-none', hidden:anyShown}, shQuery.trim() ? 'No add-on matches “' + shQuery.trim() + '”.' : 'No add-on here.'),
+    groups);
+}
+function settingsAddonOpen(name) { shOpen = shOpen === name ? null : name; render(); }
+if (typeof document === 'object' && document?.addEventListener) document.addEventListener('input', e => {
+  if (!e.target?.matches?.('[data-settings-find]')) return;
+  shQuery = String(e.target.value || '');
+  shFilterRows(e.target.closest('[data-key="settings-home"]') || document);
+});
 const shPermission = settings => ['ask', 'auto', 'full'].includes(settings?.permissions) ? settings.permissions : 'auto';
 function shPageLine(id, settings) {
   if (id === 'rules') return PERMISSION_CHOICES.find(([v]) => v === shPermission(settings))?.[1] || '';
@@ -82,47 +137,6 @@ function shPageLine(id, settings) {
   if (id === 'people') return settings?.people_list?.state && settings.people_list.state !== 'off' ? SH_PAGES.people[1] : 'Only you work here';
   if (id === 'agent') { const chosen = array(settings?.agents).find(a => a.chosen); return chosen ? chosen.label : 'No helper chosen yet'; }
   return SH_PAGES[id][1];
-}
-// B's jobs as four shortcuts: each opens the place where it is set up; "On" once it is.
-function shJobs(settings, list) {
-  const phone = shFind(settings, 'panel:phone'), links = shFind(settings, 'panel:links'), sync = shFind(settings, SYNC);
-  const job = (id, title, line, r) => r ? {id, title, line, addon:r.name, done:!!r.active} : null;
-  const jobs = [
-    {id:'away', title:'Let helpers work while I’m away', line:'Finished work is checked and open questions get the suggested answer.', href:'#settings/rules', done:settings?.auto_reviewer_on === true && settings?.away_on === true},
-    job('phone', 'Get questions on my phone', 'Answer a helper from anywhere; results arrive as a message.', phone),
-    job('share', 'Share a result by link', 'Send someone a file, a report or a small app as a private link.', links),
-    job('backup', 'Back up my tickets', 'Keep a copy of tickets and their files. Never secrets.', sync),
-  ].filter(Boolean);
-  return h('section', {className:'set-jobs', 'aria-label':'Shortcuts', 'data-key':'settings-jobs'}, jobs.map(j => {
-    const r = j.addon ? list.find(x => x.name === j.addon) : null;
-    const body = [h('strong', {}, j.title), settingsText('span', {className:'meta'}, j.line),
-      h('span', {className:'set-job-s'}, j.done ? h('span', {className:'chip success'}, 'On') : h('span', {className:'set-job-go'}, 'Set this up →'))];
-    return r && r.state === 'none'
-      ? h('button', {type:'button', className:'card set-job', 'data-action':'addon-catalog', 'data-name':r.name, 'data-key':'settings-job-' + j.id, disabled:snapshot || !!window.addonJobLive?.()}, body)
-      : h('a', {className:'card set-job', href:j.href || addonSettingsPlace(j.addon), 'data-key':'settings-job-' + j.id}, body);
-  }));
-}
-const settingsHomeLine = settings => { const list = shAddons(settings); return 'What ' + clean(state.workspace || 'this workspace') + ' can do: ' + list.length + ' add-ons, ' + list.filter(r => r.state === 'on').length + ' on.'; };
-function settingsHomePage(settings) {
-  const list = shAddons(settings);
-  const F = {all:() => true, on:r => r.state === 'on', off:r => r.state === 'off', none:r => r.state === 'none'};
-  if (!F[shFilter]) shFilter = 'all';
-  const known = new Set(SH_GROUPS.map(g => g[0]).filter(Boolean));
-  const groupOf = r => known.has(r.about.group) ? r.about.group : 'tickets';
-  const groups = SH_GROUPS.map(([id, name, line]) => {
-    const cards = list.filter(r => groupOf(r) === id).filter(F[shFilter]);
-    if (!cards.length) return null;
-    return h('section', {className:'set-group', 'data-key':'settings-group-' + id}, h('div', {className:'set-group-h'}, h('h2', {}, name), settingsText('span', {className:'meta'}, line)),
-      h('div', {className:'set-cards'}, cards.map(shCard)));
-  });
-  const pills = SH_FILTERS.map(([k, label]) => h('button', {type:'button', className:'chip' + (shFilter === k ? ' active' : ''), 'aria-pressed':shFilter === k, 'data-action':'settings-filter', 'data-filter':k, 'data-key':'settings-filter-' + k},
-    label + ' ', h('span', {className:'set-n'}, String(list.filter(F[k]).length))));
-  return h('div', {className:'stack set-home', 'data-key':'settings-home'},
-    snapshot ? null : shJobs(settings, list),
-    h('div', {className:'set-tools'}, h('div', {className:'row', role:'group', 'aria-label':'Show'}, pills),
-      h('a', {className:'set-more', href:'#settings/addons', 'data-key':'settings-addon-switches'}, 'Every add-on and its switch ›')),
-    settingsText('p', {className:'meta set-explain'}, SH_EXPLAIN),
-    groups);
 }
 
 // ---- What helpers may do (draft C): one line per thing a helper may do, the choices orch has today.
@@ -271,4 +285,4 @@ function settingsRulesPage(settings) {
     typeof finishingReviewCard === 'function' ? finishingReviewCard(settings) : null];
 }
 
-if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_GROUPS, SH_PAGES, SH_TABS, shPageLine};
+if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_TIERS, SH_PAGES, SH_TABS, shPageLine, shHit, shTier};

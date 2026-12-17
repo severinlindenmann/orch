@@ -415,6 +415,10 @@ def test_a_bad_port_is_refused_and_not_saved(ws, capsys, bad):
 def test_the_kept_port_cannot_be_the_one_other_computers_use(ws, capsys, monkeypatch):
     from orch import config
 
+    from orch_dashboard import remote
+
+    # an old all-addresses setting on a computer with no private network address (CI): still its port
+    monkeypatch.setattr(remote, "_interface_addresses", list)
     config.set_key(ws, "dashboard", "listen", "0.0.0.0")
     config.set_key(ws, "dashboard", "listen_port", 8791)
     assert main(["--dir", str(ws), "start", "--port", "8791"]) == 2

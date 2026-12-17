@@ -136,8 +136,9 @@ test('the sidebar: Review has the needs badge, Settings is last in the foot', ()
   const foot = html.slice(html.indexOf('<div class="side-foot person-row">'));
   assert.ok(foot.indexOf('id="side-person"') < foot.indexOf('id="side-settings"'));
   assert.ok(html.indexOf('id="side-settings"') > html.indexOf('id="side-nav"') && html.indexOf('id="side-settings"') > html.indexOf('id="side-addons"'));
-  // ORCH-63: the needs-you number sits on the Review entry, right after Tickets; Home has no badge
-  assert.match(source, /navLink\('#home', 'Home', 'home'\), navLink\('#tickets', 'Tickets', 'tickets'\),\n\s*snapshot \? null : navLink\('#review', 'Review', 'review', needCount \? h\('span', \{className:'count'/);
+  // ORCH-63: the needs-you number sits on the Review entry, right after Tickets; Home has no badge.
+  // ORCH-4224: Spaces (with its open spaces under it) sits between Home and Tickets
+  assert.match(source, /navLink\('#home', 'Home', 'home'\), spacesNav\(here, navLink\), navLink\('#tickets', 'Tickets', 'tickets'\),\n\s*snapshot \? null : navLink\('#review', 'Review', 'review', needCount \? h\('span', \{className:'count'/);
   assert.doesNotMatch(source, /nav-helper/);
 });
 test('one needs-you count: every reader calls needsYouTotal', () => {

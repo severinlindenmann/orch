@@ -1,11 +1,12 @@
-// Settings layout M (ORCH-4149) with tabs like draft C (owner, q4): Settings opens on the Add-ons tab with the
-// shortcuts and the add-on cards, and no Can do now / Cannot do; the filter narrows the cards; a tab opens its page. What helpers may do: a line changed there is
+// Settings layout M (ORCH-4149) with tabs like draft C (owner, q4): Settings opens on the Add-ons tab, the one add-on
+// list of the Marketplace (ORCH-4319, draft B): a card per tier, the filter and the find box narrow it, a row opens in
+// place; no Can do now / Cannot do; a tab opens its page. What helpers may do: a line changed there is
 // saved (reloaded, then put back), a set of rules is only shown until Apply. Working copies and Report a problem
 // have their own pages.
 module.exports = {
-  name: 'Settings home: add-on cards, What helpers may do, own pages',
+  name: 'Settings home: the add-on list, What helpers may do, own pages',
   covers: ['page:settings/rules', 'page:settings/copies', 'page:settings/problems', 'auto_reviewer.set', 'reviewer_mode.set', 'away.set'],
-  async run({ page, open, reload, act, must, settle }) {
+  async run({ page, open, reload, act, must, settle, shot }) {
     const key = k => page.locator(`[data-key="${k}"]`);
     const pressed = async k => (await key(k).getAttribute('aria-pressed')) === 'true';
     // after a reload the page draws its last copy first, then the newer state: wait for the choice to show
@@ -22,16 +23,33 @@ module.exports = {
     await key('settings-home').waitFor();
     must(!(await key('settings-cando').count()), 'the home still shows Can do now / Cannot do');
     must((await key('settings-tab-home').getAttribute('aria-current')) === 'page', 'Settings does not open on the Add-ons tab');
-    must(await key('settings-jobs').isVisible(), 'the home has no shortcuts');
-    const cards = page.locator('.set-card');
-    const all = await cards.count();
-    must(all > 0, 'the home shows no add-on cards');
-    // Off shows only the add-ons that are off; All brings every card back
-    await key('settings-filter-off').click();
-    const offCards = await cards.count();
-    must(offCards < all, 'the Off filter did not narrow the cards');
+    // ORCH-4319 (Marketplace, draft B): one list, a card per tier, every row says where it comes from
+    must(await key('settings-tier-built-in').isVisible(), 'no Built in group');
+    const rows = page.locator('#settings-panel-home .mkt-row:visible');
+    const all = await rows.count();
+    must(all > 0, 'the list shows no add-on');
+    must((await page.locator('#settings-panel-home .mkt-src').count()) === all, 'a row does not say where it comes from');
+    await shot('list');
+    // On shows only the add-ons that are on; All brings every row back
+    await key('settings-filter-on').click();
+    must((await rows.count()) < all, 'the On filter did not narrow the list');
     await key('settings-filter-all').click();
-    must((await cards.count()) === all, 'All did not bring every card back');
+    must((await rows.count()) === all, 'All did not bring every row back');
+    // the find box hides rows while typing; nothing found says so
+    await key('settings-find').fill('lessons');
+    must((await rows.count()) >= 1 && (await rows.count()) < all, 'the find box did not narrow the list');
+    await key('settings-find').fill('zzz nothing like it');
+    must(await key('settings-none').isVisible(), 'no line says nothing matches');
+    await shot('none-found');
+    await key('settings-find').fill('');
+    must((await rows.count()) === all, 'clearing the find box did not bring every row back');
+    // a row opens in place: why and its settings; a built-in one offers no Remove
+    await key('settings-row-open-lessons').click();
+    await key('settings-why-lessons').waitFor();
+    must(!(await key('settings-remove-lessons').count()), 'a built-in add-on offers Remove');
+    await shot('row-open', key('settings-row-lessons'));
+    await key('settings-row-open-lessons').click();
+    must(!(await key('settings-why-lessons').count()), 'a second click did not close the row');
 
     // a tab opens its page and marks itself; the Add-ons tab leads back to the home
     await key('settings-tab-rules').click();
@@ -42,10 +60,9 @@ module.exports = {
     await key('settings-tab-home').click();
     await settle();
     await key('settings-home').waitFor();
-    // the list of every add-on with its switch belongs to the Add-ons tab
-    await key('settings-addon-switches').click();
-    await settle();
-    await key('settings-addon-list').waitFor();
+    // the old address of the add-on list shows the same list, under the Add-ons tab
+    await open('#settings/addons');
+    await key('settings-home').waitFor();
     must((await key('settings-tab-home').getAttribute('aria-current')) === 'page', 'the add-on list is not under the Add-ons tab');
 
     // What helpers may do: Accept finished work for you = Asks first turns the Reviewer on in propose mode

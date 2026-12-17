@@ -66,8 +66,12 @@ module.exports = {
     await page.waitForTimeout(1500);
     must(await lesson.count() === 0, 'the lesson is still there after Delete and a reload');
 
-    // Uninstall: turned off first, then refused here with plain words
+    // ORCH-4319: Lessons is built in, so its settings have no Remove; one from orch (Factory) has it
     await open('#settings/addons/lessons');
+    await page.locator('[data-key="settings-addon-detail"]').waitFor({ timeout: 20000 });
+    must(await page.locator('[data-key="addon-detail-remove"]').count() === 0, 'a built-in add-on (Lessons) offers Remove');
+    // Uninstall: refused here with plain words
+    await open('#settings/addons/factory');
     const un = page.locator('[data-key="addon-detail-remove"]');
     await un.waitFor({ timeout: 20000 });
     const hit = await act('addon.uninstall', async () => { await un.click(); await page.waitForTimeout(300); await clickConfirm(page); }, { refused: true });
@@ -76,7 +80,7 @@ module.exports = {
     // the toast with it on a slow machine, so the answer's words are what is checked
     orchAsPerson('stop');
     await addonOff('focus');   // off again for the next click-through
-    await addonOff('factory');
-    await until(s => !(s.addons || []).some(a => a.name === 'lessons'), 'lessons off again');
+    await addonOff('lessons');
+    await until(s => !(s.addons || []).some(a => a.name === 'factory'), 'factory off again');   // the uninstall turned it off
   },
 };

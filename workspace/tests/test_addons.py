@@ -276,6 +276,9 @@ def test_add_needs_consent_then_installs_and_activates(proj, run, hello, uv_call
     assert rows == [
         {
             "name": "hello",
+            "tier": None,  # from a folder: not in orch's marketplace index (ORCH-4319)
+            "tier_why": "",
+            "suggested": False,
             "version": "0.1.0",
             "description": "Says hello.",
             "source": "local",

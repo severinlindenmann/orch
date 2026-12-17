@@ -41,3 +41,4 @@ body:has(.shared-preview) main{padding-bottom:72px}
 
 /* the side menu sample (g-menu-list): two menus side by side, at their own height */
 #g-menu-list .sidebar{position:static;height:auto;width:240px;border:1px solid var(--border);border-radius:10px}
+.g-speed .speed-pop{position:static;max-width:400px}

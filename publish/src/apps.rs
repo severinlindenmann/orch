@@ -1240,6 +1240,22 @@ fn cookie_name(name: &str) -> String {
     format!("orch_app_{name}")
 }
 
+/// Every value of a cookie name, in the order the browser sent them (a longer-path cookie comes first, so a
+/// cookie another page of the same site tossed in can stand before the real one, ORCH-4214).
+fn cookie_values(req: &Request, cname: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for h in req.headers().get_all(header::COOKIE) {
+        for part in h.to_str().unwrap_or("").split(';') {
+            if let Some((k, v)) = part.trim().split_once('=') {
+                if k == cname {
+                    out.push(v.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
 fn cookie_value(req: &Request, cname: &str) -> Option<String> {
     for h in req.headers().get_all(header::COOKIE) {
         for part in h.to_str().unwrap_or("").split(';') {
@@ -1333,9 +1349,14 @@ fn sanitize_proxied(resp: &mut Response, app: &AppRow) {
     }
 }
 
-async fn handle(st: State, name: String, rest: String, req: Request) -> Response {
+async fn handle(st: State, name: String, rest: String, mut req: Request) -> Response {
     if let Some(r) = moved_to_own_host(&st, &name, &req) {
         return r;
+    }
+    if cross_origin_cookie_write(&st, &req) {
+        // no cookie reaches the app or orch's private-app check: the write goes on signed out (an app's own key
+        // in Authorization stays: its script sends it, the frame cannot know it)
+        req.headers_mut().remove(header::COOKIE);
     }
     let origin_null = req
         .headers()
@@ -1584,8 +1605,11 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
             )
                 .into_response();
         }
-        match cookie_value(&req, &cookie_name(&name)) {
-            Some(c) if ok(&c) => {
+        match cookie_values(&req, &cookie_name(&name))
+            .into_iter()
+            .find(|c| ok(c))
+        {
+            Some(_) => {
                 // navigation with the cookie: move to the capability path, where the sandboxed
                 // page's own CSS, JS, images and fetch() calls are authorized without a cookie
                 if req.method() == axum::http::Method::GET
@@ -1600,6 +1624,18 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
                         }
                     );
                     return (StatusCode::FOUND, [(header::LOCATION, loc)]).into_response();
+                }
+                // the cookie is SameSite=Lax, and a frame address on a sibling name (`publish-view.<domain>`)
+                // is the same site: a write with it comes only from this address itself (ORCH-4214)
+                let origin = crate::config::origin_of(listener_url(&st, &req));
+                if !same_origin_write(&req, &origin) {
+                    return crate::web::notice(
+                        403,
+                        "lock",
+                        "This app is private",
+                        "Open the app from its own link.",
+                        false,
+                    );
                 }
             }
             _ => return private_page(),
@@ -1702,6 +1738,20 @@ fn same_origin_write(req: &Request, origin: &str) -> bool {
     }
     h.get("sec-fetch-site")
         .is_none_or(|v| v.as_bytes() == b"same-origin" || v.as_bytes() == b"none")
+}
+
+/// With a preview frame address set (ORCH-4214): a write (anything but GET/HEAD/OPTIONS)
+/// with cookies that does not come from the address it arrived on (public or private-network; a private name on
+/// the frame's domain is the same site too). The frame runs shared HTML; on a sibling name of the
+/// public address it is the same site, so the browser sends an app's SameSite=Lax cookies (orch's or the app's
+/// own) along. Headers alone cannot tell the frame apart once it hides its origin (`Origin: null` after
+/// no-referrer or a redirect through another site, `Sec-Fetch-Site` then says cross-site), so such a write loses
+/// its cookies: it reaches a public app signed out, a private app answers 401. Not a refusal, so a cookie a page
+/// tossed onto the whole domain cannot block apps. WebSockets are never forwarded (see `proxy`).
+fn cross_origin_cookie_write(st: &State, req: &Request) -> bool {
+    st.cfg.frame_url.is_some()
+        && req.headers().contains_key(header::COOKIE)
+        && !same_origin_write(req, &crate::config::origin_of(listener_url(st, req)))
 }
 
 /// `%XX` decoded; None for a broken escape or bytes that are not UTF-8.
@@ -2330,12 +2380,9 @@ pub(crate) fn content_type(p: &FsPath) -> &'static str {
     }
 }
 
-/// The Range header of a request (passed on for files in S3).
+/// The Range header of a request (ORCH-4245: files on the disk and in S3 answer one byte range).
 fn range_of(req: &Request) -> Option<String> {
-    req.headers()
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string)
+    crate::ranges::range_header(req.headers())
 }
 
 /// A static app's file. `st` finds a big file the mover put in S3 (ORCH-4026): it streams from there, or
@@ -2402,19 +2449,10 @@ async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String
     let Ok(file) = tokio::fs::File::open(&p).await else {
         return text(404, "Not found.");
     };
-    let len = file.metadata().await.map(|m| m.len()).ok();
-    let mut r = (
-        [
-            (header::CONTENT_TYPE, content_type(&p)),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file)),
-    )
-        .into_response();
-    if let Some(n) = len {
-        r.headers_mut().insert(header::CONTENT_LENGTH, n.into());
-    }
-    r
+    let Ok(len) = file.metadata().await.map(|m| m.len()) else {
+        return text(404, "Not found.");
+    };
+    crate::ranges::file_response(file, len, range.as_deref(), content_type(&p)).await
 }
 
 #[cfg(test)]

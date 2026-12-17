@@ -345,3 +345,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   card ("Open to decide"); a result offers its card's own OK word (Close it) through the Review path and Comment. Only
   the first row's suggested answer is filled. Working now lists the helpers at work with their step (no minutes) and
   Watch opens the Live layer. One row says the tickets done today and the last one.
+- 2026-12-16 (ORCH-3546, C1 part left from ORCH-3540; owner pick A on voice): **extra takes of a new topic leave
+  before its ack.** The phone sends a take once the relay stored the first message, with `join: true` and
+  `reply_to` = that message (the relay id: the relay checks ids it stores), right after it in the same line. The relay
+  takes it only for this phone's own new topic; the workspace puts it on that topic's ticket, waits while that has no
+  ticket yet and makes it a ticket of its own on the last try. Voice still waits a few seconds for its words (owner A).

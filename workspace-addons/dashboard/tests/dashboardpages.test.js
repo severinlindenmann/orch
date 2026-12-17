@@ -511,6 +511,9 @@ test('phone and zoom layout: nothing pushes the page sideways or hides a menu it
   const phoneBlock = phone.slice(0, phone.indexOf('\n}'));
   // the ticket's action row may shrink and wrap on a narrow screen (it was flex:none, 490 px wide on a 390 px phone)
   assert.match(web('pages/ticket.css'), /@media\(max-width:1099px\)\{[^\n]*\.ticket-strip \.ticket-strip-actions\{flex:0 1 auto;min-width:0;justify-content:flex-start\}/);
+  // ORCH-4349: only icon menus in the role header are 32 px; the labelled Actions menu keeps its width (it lay over Stop this run)
+  assert.match(web('pages/ticket.css'), /\.ticket-strip-actions \.menu:not\(\.ticket-actions\)>summary\{width:32px/);
+  assert.doesNotMatch(web('pages/ticket.css'), /\.ticket-strip-actions \.menu>summary\{width:32px/);
   // the phone top bar wraps instead of overlapping; the phone chip stays in the menu; both helpers' buttons show as icons
   assert.match(phoneBlock, /\.topbar\{flex-wrap:wrap;/);
   assert.doesNotMatch(style, /#open-agent\{display:none\}/);
@@ -796,11 +799,62 @@ test('ORCH-1699: an empty workspace shows one first step on Home and Tickets, no
 test('ORCH-1699: Settings, Add-ons: a plain heading, and every switch says On or Off beside it', () => {
   const c = context([], {snapshot:false, addons:() => []});
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8'), c);
-  c.state.settings = {addons:[{name:'publish', label:'Shared', active:false}, {name:'relay', label:'Contacts', active:true}]};
-  const panel = nodes(c.settingsPage(), n => n.attrs?.id === 'settings-panel-addons')[0];
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-home.js'), 'utf8'), c);
+  c.state.settings = {addons:[{name:'publish', label:'Shared', active:false, tier:'built-in'}, {name:'relay', label:'Contacts', active:true, tier:'built-in'}]};
+  // ORCH-4319: the one add-on list is the Add-ons tab (draft B of ORCH-3575)
+  const panel = nodes(c.settingsPage(), n => n.attrs?.id === 'settings-panel-home')[0];
   assert.deepEqual(nodes(panel, n => n.tag === 'h2').map(n => n.children.join('')), [], 'layout M: the page heading says Add-ons, no second heading');
   assert.doesNotMatch(JSON.stringify(panel), /Installed add-ons/);
-  assert.deepEqual(nodes(panel, n => n.attrs?.className === 'switch-text').map(n => n.children.join('')), ['Off', 'On']);
+  // sorted by name in their group (ORCH-4319): Contacts (on), then Shared (off)
+  assert.deepEqual(nodes(panel, n => n.attrs?.className === 'switch-text').map(n => n.children.join('')), ['On', 'Off']);
+});
+
+test('ORCH-4319: the add-on list groups every add-on by where it comes from, with Add, a switch and Remove where allowed', () => {
+  const c = context([], {snapshot:false, addons:() => []});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8'), c);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-home.js'), 'utf8'), c);
+  c.state.settings = {
+    addons:[{name:'focus', label:'Live', active:true, tier:'built-in', tier_why:'The main loop', removable:false},
+      {name:'factory', label:'Factory', active:false, tier:'orch', tier_why:'Big runs from an idea', removable:true},
+      {name:'mine', label:'Mine', active:true, tier:null, removable:true}],
+    available:[{name:'sync', label:'Backup', tier:'orch', suggested:true}],
+  };
+  const page = () => nodes(c.settingsPage(), n => n.attrs?.id === 'settings-panel-home')[0];
+  const key = (root, k) => nodes(root, n => n.attrs?.['data-key'] === k)[0];
+  const text = n => JSON.stringify(n);
+  let p = page();
+  const groups = nodes(p, n => n.attrs?.['data-tier-group']).map(n => n.attrs['data-tier-group']);
+  assert.deepEqual(groups, ['built-in', 'orch', 'folder']);
+  assert.match(text(key(p, 'settings-tier-built-in')), /Live/);
+  assert.match(text(key(p, 'settings-tier-orch')), /Factory/);
+  assert.match(text(key(p, 'settings-tier-orch')), /Backup/);
+  // every row says where it comes from in words
+  assert.match(text(key(p, 'settings-src-focus')), /Built in/);
+  assert.match(text(key(p, 'settings-src-sync')), /From orch/);
+  assert.match(text(key(p, 'settings-src-mine')), /From a folder, not checked by orch/);
+  // not here yet: Add (the add list with it ticked); here: the switch; Suggested only while it is not added
+  assert.equal(key(p, 'settings-add-sync').attrs['data-action'], 'addon-catalog');
+  assert.equal(key(p, 'settings-switch-factory').attrs['data-action'], 'settings-addon');
+  assert.match(text(key(p, 'settings-row-sync')), /Suggested/);
+  // a row opens in place: why, its settings, and Remove; a built-in one has no Remove
+  vm.runInContext("render = () => {}; settingsAddonOpen('factory')", c);
+  p = page();
+  assert.match(text(key(p, 'settings-why-factory')), /Big runs from an idea/);
+  assert.equal(key(p, 'settings-remove-factory').attrs['data-action'], 'addon-remove');
+  vm.runInContext("settingsAddonOpen('focus')", c);
+  p = page();
+  assert.ok(key(p, 'settings-open-focus'), 'a built-in one links to its settings');
+  assert.equal(key(p, 'settings-remove-focus'), undefined, 'a built-in add-on is never removed');
+  // the filter: Not added shows only Backup
+  vm.runInContext("shFilter = 'none'", c);
+  p = page();
+  assert.deepEqual(nodes(p, n => n.attrs?.['data-find']).map(n => n.attrs['data-key']), ['settings-row-sync']);
+  vm.runInContext("shFilter = 'all'; shQuery = 'backup'", c);
+  p = page();
+  assert.deepEqual(nodes(p, n => n.attrs?.['data-find'] && !n.attrs.hidden).map(n => n.attrs['data-key']), ['settings-row-sync']);
+  vm.runInContext("shQuery = 'nothing like it'", c);
+  assert.equal(key(page(), 'settings-none').attrs.hidden, false);
+  vm.runInContext("shQuery = ''", c);
 });
 
 test('ORCH-158: the edit button has a name, and a long note opens whole', () => {

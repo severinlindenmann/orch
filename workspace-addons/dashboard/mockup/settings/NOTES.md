@@ -1,5 +1,18 @@
 # settings redesign notes
 
+## The Marketplace (ORCH-4319, the owner's pick B on ORCH-3575)
+
+- The Add-ons tab (`settings.html`) is ONE list of every add-on, a card per tier from orch's marketplace index
+  (`marketplace/orch-marketplace.toml`): Built in (part of orch, can be turned off, never removed) and From orch
+  (shipped with orch, added with one click). An add-on added from a folder gets a third card, From a folder.
+- Every row: name, one line, where it comes from in words (no colour stripes), then its switch, or Add when it is not
+  here yet (the add list opens with it ticked). A row opens in place: why it is in its tier, Its settings, and Remove
+  (never for a built-in one). Find box ("For example: back up my tickets, answer from my phone") and All / On / Not
+  added on top.
+- The four shortcuts, the five use groups and the separate "Every add-on and its switch" list are gone: that list's
+  address (`settings-addons.html`, `#settings/addons`) shows the same page now.
+- Add from a link and Make your own (the draft's Get more card) come with ORCH-4320 and ORCH-4321.
+
 ## Layout M (ORCH-4149, owner picked M on ORCH-4146; tabs like draft C, owner on ORCH-4149 q4)
 
 - Every page of Settings is a tab in a column on the left, as in draft C (a wrapping row of tabs below 760 px):

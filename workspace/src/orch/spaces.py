@@ -43,6 +43,7 @@ MAX_NOTES = 20_000
 MAX_TODO = 300
 MAX_TODOS = 1000
 MAX_TODO_FILES = 20
+MAX_TODO_NOTE = 2000
 MAX_LOG = 300
 MAX_ICON = 8  # one emoji (a flag or a family is several code points)
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -212,6 +213,11 @@ def problems(doc) -> list[str]:
             out.append(f"to-do {d['id']} has no stage")
         if not isinstance(d.get("done"), bool):
             out.append(f"to-do {d['id']} has no done")
+        note = d.get("note")
+        if note is not None and (not isinstance(note, str) or len(note) > MAX_TODO_NOTE):
+            out.append(f"to-do {d['id']} note is not text of at most {MAX_TODO_NOTE} characters")
+        if "proposed" in d and d["proposed"] is not True:
+            out.append(f"to-do {d['id']} proposed is not true")
         fl = d.get("files", [])
         if not isinstance(fl, list) or len(fl) > MAX_TODO_FILES or not all(file_ok(f) for f in fl):
             out.append(f"to-do {d['id']} files is not a list of plain file names")
@@ -234,9 +240,15 @@ def _read(root: Path, sid: str) -> dict:
         raise Refused(f"There is no space {sid}. See your spaces with: orch space list")
     notes: list[str] = []
     doc = statefile.read_json(p, None, notes=notes)
-    if doc is None or problems(doc):
+    if doc is None:  # not JSON, a link, too big, or kept busy by another program (Windows) past the wait
+        why = notes[0].partition(" could not be read (")[2].partition(")")[0] if notes else ""
         raise Refused(
-            f"The space file {p.name} is damaged ({'; '.join(problems(doc))[:200] or 'not JSON'}). "
+            f"The space file {p.name} could not be read ({why or 'not JSON'}): it is damaged or another "
+            "program holds it. Try again; if it stays, fix it by hand or move it away."
+        )
+    if problems(doc):
+        raise Refused(
+            f"The space file {p.name} is damaged ({'; '.join(problems(doc))[:200]}). "
             "Fix it by hand or move it away."
         )
     return doc
@@ -431,12 +443,24 @@ def _open(sp: dict) -> None:
 def finish(root: Path, ref, by: str) -> dict:
     """Refused while a helper works on a ticket of the space. Open tickets keep their space and stay on
     the ticket list; a finished space can be opened again."""
-    from orch import runs
+    from orch import (
+        runs,
+        spaces_work,  # spaces_work imports this module
+    )
 
     sp = resolve(root, ref)
     if sp.get("finished_at"):
         raise Refused(f"{sp['name']} is finished already.")
-    busy = [t for t in tickets_of(root, sp["id"]) if runs.running(root, t["id"])]
+
+    def sent_off(sid: str) -> list[dict]:
+        """Tickets a helper works on, the lead's holds left out (they are let go below, ORCH-4226)."""
+        return [
+            t
+            for t in tickets_of(root, sid)
+            if runs.running(root, t["id"]) and runs.lead_of(runs.read(root, t["id"])) != sid
+        ]
+
+    busy = sent_off(sp["id"])
     if busy:
         k = busy[0].get("key") or busy[0]["id"]
         raise Refused(
@@ -447,12 +471,15 @@ def finish(root: Path, ref, by: str) -> dict:
     def fn(s):
         if s.get("finished_at"):
             return False
-        late = [t for t in tickets_of(root, s["id"]) if runs.running(root, t["id"])]
+        late = sent_off(s["id"])
         if late:  # a helper started since the first look
             raise Refused(f"A helper works on {_key(late[0])} in this space. Let it finish first.")
         s["finished_at"] = tickets.now()
 
-    return update(root, sp["id"], fn, by, "Finished the space")
+    with spaces_work.send_lock(root, sp["id"]):  # no send or hold between the look and the finish
+        sp = update(root, sp["id"], fn, by, "Finished the space")
+    spaces_work.release(root, sp["id"], [], by)  # the lead lets go of its tickets once it is finished
+    return sp
 
 
 def reopen(root: Path, ref, by: str) -> dict:
@@ -855,17 +882,35 @@ def todo(
     stage: str | None = None,
     files: list[str] | None = None,
     item: str | None = None,
+    note: str | None = None,
+    drop: list[str] | None = None,
+    proposed: bool = False,
 ) -> tuple[dict, dict]:
-    """Add a to-do (text, stage, files), or with `item` change one: new text, stage or more files."""
+    """Add a to-do (text, stage, files, note), or with `item` change one: new text, stage, note, more files,
+    or files taken off (`drop`, their plain names; the file goes from the space's folder too).
+    proposed (ORCH-4225): a new to-do the lead suggests for the first plan; the person keeps or drops it
+    (keep / drop)."""
     sp = resolve(root, ref)
     _open(sp)
     clean = _text(text, "to-do", MAX_TODO) if text is not None else None
     if clean:
         _no_secret(root, {"to-do": clean})
+    note_c = (
+        _text(note, "note", MAX_TODO_NOTE, lines=True)
+        if isinstance(note, str) and note.strip()
+        else ("" if note is not None else None)
+    )
+    if note_c:
+        _no_secret(root, {"note": note_c})
+    drop = [str(x) for x in drop or []]
+    if drop and item is None:
+        raise Refused("Name the to-do whose file goes: --item d1")
     st = clean_stage(stage) if stage is not None else None
     srcs = [_check_file(root, f) for f in files or []]
     if item is None and clean is None:
         raise Refused('Write the to-do: orch space todo <space> "<text>"')
+    if proposed and item is not None:
+        raise Refused("Only a new to-do is proposed. Change this one without --propose.")
     if item is not None and not TODO_RE.match(str(item)):
         raise Refused(f"{item} is not a to-do (they are called d1, d2, ...).")
     if item is not None:
@@ -887,6 +932,10 @@ def todo(
                 "created_at": tickets.now(),
                 "files": names,
             }
+            if note_c:
+                d["note"] = note_c
+            if proposed:
+                d["proposed"] = True
             s["todos"].append(d)
             s["order"].append(d["id"])
         else:
@@ -897,7 +946,16 @@ def todo(
                 d["text"] = clean
             if st:
                 d["stage"] = st
-            d["files"] = list(d.get("files") or []) + names
+            if note_c is not None:
+                if note_c:
+                    d["note"] = note_c
+                else:
+                    d.pop("note", None)
+            have = list(d.get("files") or [])
+            missing = [x for x in drop if x not in have]
+            if missing:
+                raise Refused(f"The to-do {item} has no file called {missing[0]}.")
+            d["files"] = [x for x in have if x not in drop] + names
         out.update(d)
 
     try:
@@ -906,7 +964,7 @@ def todo(
             sp["id"],
             fn,
             by,
-            f"Added a to-do to {STAGE_WORDS[st or DEFAULT_STAGE]}"
+            f"{'Proposed' if proposed else 'Added'} a to-do to {STAGE_WORDS[st or DEFAULT_STAGE]}"
             if item is None
             else f"Changed the to-do {item}",
         )
@@ -914,6 +972,8 @@ def todo(
         for name in names:  # the to-do was not saved: its copied files go too
             _drop_file(root, sp["id"], name)
         raise
+    for name in drop:  # saved without them: the files themselves go now
+        _drop_file(root, sp["id"], name)
     return sp, out
 
 
@@ -945,6 +1005,59 @@ def done(root: Path, ref, item: str, by: str, *, undo: bool = False) -> tuple[di
     return sp, out
 
 
+def proposed_ids(sp: dict) -> list[str]:
+    """The to-dos of the first plan the person has not kept or dropped yet (ORCH-4225)."""
+    return [d["id"] for d in sp["todos"] if d.get("proposed") is True]
+
+
+def _pick_proposed(s: dict, items: list[str] | None) -> list[str]:
+    want = proposed_ids(s)
+    if not items:
+        if not want:
+            raise Refused(f"{s['name']} has no proposed to-dos.")
+        return want
+    for i in items:
+        if i not in want:
+            _todo(s, i)  # names a to-do that is not there
+            raise Refused(f"The to-do {i} is not proposed; it is in the plan already.")
+    return list(dict.fromkeys(items))
+
+
+def keep(root: Path, ref, items: list[str] | None, by: str) -> tuple[dict, list[str]]:
+    """Keep proposed to-dos (all of them when none are named): they become normal to-dos of the plan."""
+    sp = resolve(root, ref)
+    _open(sp)
+    ids = _pick_proposed(sp, items)
+
+    def fn(s):
+        ids[:] = _pick_proposed(s, ids)  # again under the lock
+        for d in s["todos"]:
+            if d["id"] in ids:
+                d.pop("proposed", None)
+
+    sp = update(root, sp["id"], fn, by, f"Kept the proposed {', '.join(ids)}")
+    return sp, ids
+
+
+def drop(root: Path, ref, items: list[str] | None, by: str) -> tuple[dict, list[str]]:
+    """Drop proposed to-dos (all of them when none are named): they are deleted with their files."""
+    sp = resolve(root, ref)
+    _open(sp)
+    ids = _pick_proposed(sp, items)
+    files: list[str] = []
+
+    def fn(s):
+        ids[:] = _pick_proposed(s, ids)  # again under the lock
+        files[:] = [f for d in s["todos"] if d["id"] in ids for f in d.get("files") or []]
+        s["todos"] = [d for d in s["todos"] if d["id"] not in ids]
+        _forget(s, ids)
+
+    sp = update(root, sp["id"], fn, by, f"Dropped the proposed {', '.join(ids)}")
+    for name in files:
+        _drop_file(root, sp["id"], name)
+    return sp, ids
+
+
 # ---- one view for show and the pages ----------------------------------------------------------------------
 
 
@@ -970,18 +1083,29 @@ def view(root: Path, sp: dict) -> dict:
         }
 
     rows = [row_t(t) for t in top] + [
-        {"kind": "todo", **{k: d[k] for k in ("id", "text", "stage", "done")}, "files": d.get("files") or []}
+        {
+            "kind": "todo",
+            **{k: d[k] for k in ("id", "text", "stage", "done")},
+            "files": d.get("files") or [],
+            "note": d.get("note") or "",
+            **({"done_at": d["done_at"]} if d.get("done_at") else {}),
+            "proposed": d.get("proposed") is True,
+        }
         for d in sp["todos"]
     ]
     rows.sort(key=lambda r: (rank.get(r["id"], len(rank)), r["id"]))
     closed = sum(1 for t in members if t.get("status") in tickets.CLOSED)
+    from orch import spacelead  # the lead lives on a hidden ticket of its own (ORCH-4225)
+
     return {
         **{k: v for k, v in sp.items() if k != "log"},
+        "lead": spacelead.state(root, sp),
         "rows": rows,
         "counts": {
             "tickets": len(members),
             "tickets_open": len(members) - closed,
             "todos": len(sp["todos"]),
             "todos_open": sum(1 for d in sp["todos"] if not d["done"]),
+            "proposed": len(proposed_ids(sp)),
         },
     }

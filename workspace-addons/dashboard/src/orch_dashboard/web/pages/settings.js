@@ -1058,32 +1058,14 @@ function settingsPage() {
   // Layout M (ORCH-4149) with tabs like draft C (owner, q4): every page of Settings is a tab on the left, a row of tabs
   // on a phone; Settings opens on the Add-ons tab (its home).
   const panel = (id, body) => h('section', {className:'set-sec', id:'settings-panel-' + id, 'data-key':'settings-panel-' + id, 'aria-label':SETTINGS_PAGE_NAMES[id] || 'Settings', hidden:settingsTab !== id}, body);
-  // One tidy aligned list: the same name as the sidebar, one plain line, the connection status, the switch.
-  const addonRow = addon => {
-    const d = addon.detail, connected = addon.active && d?.connected;
-    const status = !addon.active || !d ? null : connected ? h('span', {className:'on-dot ad-status'}, 'Connected') : h('span', {className:'off-dot ad-status'}, 'Not connected yet');
-    const about = connected && d.address ? settingsText('p', {className:'meta ad-about', 'data-key':'settings-addon-about-' + addon.name}, 'Connection address: ' + d.address) : null;
-    return h('div', {className:'card-row ad-row', 'data-key':'settings-addon-' + addon.name},
-      h('div', {className:'grow'}, addon.dashboard?.stage === 'preview' ? h('h3', {}, rowLabel(addon) + ' ', h('span', {className:'badge'}, 'Preview')) : settingsText('h3', {}, rowLabel(addon)), settingsText('p', {className:'meta'}, addon.description), status, about),
-      h('a', {className:'btn ghost sm', href:addonSettingsPlace(addon.name), 'data-key':'settings-addon-open-' + addon.name, 'aria-label':rowLabel(addon) + ' settings'}, 'Settings →'),
-      switchBusy(addon), h('span', {className:'switch-text', 'aria-hidden':'true'}, addon.active ? 'On' : 'Off'),
-      h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':!!addon.active, 'aria-label':rowLabel(addon) + ' on or off', 'data-key':'settings-switch-' + addon.name, 'data-action':'settings-addon', 'data-name':addon.name, disabled:snapshot || settingsBusy.has('addon-' + addon.name) || !!window.addonJobLive?.()}, addon.active ? 'On' : 'Off'));
-  };
-  const optional = array(settings.addons).filter(a => a.name !== 'dashboard');
-  const jobLive = !!window.addonJobLive?.();  // ORCH-1739: one add-on run at a time; the switches wait for it too
-  const addonsPanel = h('div', {className:'stack', 'data-key':'settings-addon-list'},
-    h('div', {className:'row between ad-head'}, settingsText('p', {className:'meta'}, 'Every add-on and its switch.'),
-      snapshot ? null : h('div', {className:'action-note'}, h('button', {type:'button', className:'btn primary sm', 'data-action':'addon-catalog', 'data-key':'settings-addon-catalog', disabled:jobLive}, 'Add add-ons'),
-        jobLive ? settingsText('p', {className:'meta', 'data-key':'settings-addon-busy'}, 'You can add more when this is done.') : null)),
-    typeof addonJobBanner === 'function' ? addonJobBanner() : null,
-    optional.length ? h('div', {className:'card'}, optional.map(addonRow))
-      : h('div', {className:'card pad empty-note', 'data-key':'settings-addons-empty'}, settingsText('h3', {}, 'No optional add-ons installed'), settingsText('p', {className:'meta'}, 'Add tools for schedules, shared links and more.')),
-    null);
   const detailAddon = settingsTab === 'addons' && settingsAddon ? array(settings.addons).find(a => a.name === settingsAddon && a.name !== 'dashboard') : null;
+  // ORCH-4319: the add-on list is the Add-ons tab itself (one list, draft B): #settings/addons without an add-on, or
+  // with one that is not here, shows it
+  if (settingsTab === 'addons' && !detailAddon) settingsTab = 'home';
   // W-059 (owner 28 Nov): an add-on's options are edited on that add-on's Settings page only (Backup, shared pages,
   // the phone); the Settings home shows their state on the add-on cards (layout M replaced "Everyday settings").
   const home = settingsTab === 'home', inDetail = settingsTab === 'addons' && !!detailAddon;
-  const pageName = home ? '' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[settingsTab] || '';
+  const pageName = home ? 'Add-ons' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[settingsTab] || '';
   // the tabs: the add-on list and an add-on's own page belong to the Add-ons tab
   const tabs = (typeof SH_TABS === 'object' ? SH_TABS : ['home', 'rules', 'limits', 'safety', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'])
     .filter(id => !(id === 'signin' && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function'))).flatMap(id => id === 'people' && phoneAddon ? [id, 'phone'] : [id]);
@@ -1121,7 +1103,7 @@ function settingsPage() {
       namedSection('prepare', 'New tickets', prepareCard(settings)),
       h('p', {className:'meta', 'data-key':'settings-agent-limits'}, 'How many helpers work at once: ', h('a', {href:'#settings/limits'}, 'Limits'))]),
     phoneAddon ? panel('phone', phonePanel(phoneAddon, settings)) : null,
-    panel('addons', detailAddon ? addonDetailPage(detailAddon) : addonsPanel),
+    panel('addons', detailAddon ? addonDetailPage(detailAddon) : []),
     panel('about', aboutPanel())))
   ));
 }
@@ -1232,7 +1214,24 @@ function aboutPanel() {
     snapshot || !meetingsOn() ? null : companionCard(),
     // About sits with the version (ORCH-89: it was under General)
     snapshot ? null : h('div', {className:'stack', 'data-key':'settings-about-orch'}, h('h2', {className:'set-sub'}, 'About'), h('div', {className:'card'},
-      h('div', {className:'card-row name-row'}, h('span', {className:'set-label'}, 'Style guide'), h('div', {className:'grow set-ctl'}, h('a', {className:'btn outline sm', href:'/styleguide', target:'_blank', rel:'noopener', 'data-key':'settings-style-guide'}, 'Open the style guide'))))));
+      h('div', {className:'card-row name-row'}, h('span', {className:'set-label'}, 'Style guide'), h('div', {className:'grow set-ctl'}, h('a', {className:'btn outline sm', href:'/styleguide', target:'_blank', rel:'noopener', 'data-key':'settings-style-guide'}, 'Open the style guide'))))),
+    debugCard());
+}
+// ---- Debug (ORCH-3592, owner picked draft A on ORCH-3572): the connection speed chip in the top bar. Kept for this
+// browser only (speed.js keeps it in localStorage), so a phone or a teammate does not see it. Off measures nothing.
+function debugCard() {
+  const speed = window.OrchSpeed;
+  if (!speed || snapshot) return null;
+  const on = speed.on();
+  // h(), not app.js's button(): the page tests load this file without app.js
+  const sw = h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':on, 'aria-label':'Show connection speed in the top bar', 'data-key':'settings-switch-speed'});
+  sw.onclick = () => { speed.set(!speed.on()); render(); };
+  return h('div', {className:'stack', 'data-key':'settings-debug'}, h('h2', {className:'set-sub'}, 'Debug'),
+    h('div', {className:'card'}, h('div', {className:'card-row'},
+      h('div', {className:'grow'}, settingsText('h3', {}, 'Show connection speed in the top bar'),
+        settingsText('p', {}, 'Shows the delay to this workspace and how much data goes back and forth. Helps when pages feel slow.'),
+        settingsText('p', {className:'meta'}, 'Only in this browser. Off: nothing is measured.')),
+      h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'), sw)));
 }
 // ---- Tools (ORCH-589): the helper tools and the other tools this workspace uses, newest version, what's new and
 // one Update button each. Data: GET /api/tool-updates (orch keeps the answers 6 hours; Check now asks again).

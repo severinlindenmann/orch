@@ -58,12 +58,15 @@ test('Lessons: no nav entry, row in Settings, list page, Edit dialog, Delete', {
     const page = await context.newPage();
     const errors = []; page.on('pageerror', e => errors.push(String(e)));
     await page.goto(BASE + '/#settings/addons');
-    await page.getByRole('link', {name: 'Lessons settings'}).waitFor();
+    // ORCH-4319: the add-on list (Marketplace) has one row per add-on; the row opens in place with Its settings
+    await page.locator('[data-key="settings-row-open-lessons"]').waitFor();
     // D2 A (ORCH-2283): Lessons waits under the menu's More (closed here), so it shows only once More is opened
     assert.equal(await page.locator('#side-nav a, #side-addons a').filter({hasText: 'Lessons'}).count(), 0, 'Lessons is not under the closed More');
     await page.screenshot({path: path.join(OUT, 'lessons-settings-addons.png')});
     // D6 (ORCH-2315): the add-on's settings hold no "Open" row; the page is reached from the menu's More (D2 A)
-    await page.getByRole('link', {name: 'Lessons settings'}).click();
+    await page.locator('[data-key="settings-row-open-lessons"]').click();
+    await page.locator('[data-key="settings-open-lessons"]').click();
+    await page.locator('[data-key="settings-addon-detail"]').waitFor();
     assert.equal(await page.getByRole('link', {name: /^Open Lessons/}).count(), 0, 'the add-on settings still have an Open row');
     await page.locator('[data-key="nav-more"]').click();
     await page.locator('#side-addons a').filter({hasText: 'Lessons'}).click();

@@ -785,6 +785,8 @@ def run(args) -> int:
         return _gateway_cmd(args, root, who)
     if cmd == "key":
         return _key_cmd(args, root, who)
+    if cmd == "only-keys":
+        return _only_keys_cmd(args, root, who)
     tz, at = when.zone(root), _now()
     end_words = getattr(args, "end", None) or getattr(args, "when", None)
     reset, wants_reset = None, when.is_reset(end_words)
@@ -908,7 +910,7 @@ def _whole_file_cmd(args, root: Path, who: str) -> int:
                 since=parse_resets_day(args.resets) if args.resets else None,
                 tool=args.tool,
                 first=args.first,
-                workspace=None if args.shared else store.workspace_id(root),
+                **({} if args.shared else store.owner(root)),
             )
             if args.left is not None:
                 store.set_left(a, rows, who, parse_money(args.left))
@@ -1002,6 +1004,25 @@ def _key_cmd(args, root: Path, who: str) -> int:
     _person_only(who)
     a, first = apikey.set_key(root, who, args.account, _read_key(args))
     return _key_done(args, root, a, first, "API key saved" if first else "API key replaced")
+
+
+def _only_keys_cmd(args, root: Path, who: str) -> int:
+    """`orch usage only-keys [on|off]` (ORCH-4314): helpers here never start on a subscription login; when no API
+    credit has room their starts wait. A person's choice; without on or off it only says how it is set."""
+    if args.state is not None:
+        _person_only(who)
+        from orch import config
+
+        config.set_key(root, "usage", "only_keys", True if args.state == "on" else None)
+    on = routing.only_keys(root)
+    keyed = [a for a in store.load(root)["accounts"] if a.get("keyname") or a.get("gateway")]
+    if on:
+        text = "Helpers here start only on this workspace's API keys, never on a subscription."
+        if not keyed:
+            text += ' No API key is set up here yet, so helpers wait: orch usage key "<account>"'
+    else:
+        text = "Helpers here start on an API key while it has room, else on a subscription."
+    return _emit(args, {"only_keys": on, "keys": len(keyed)}, text)
 
 
 def _token(args) -> str | None:
@@ -1446,6 +1467,14 @@ def main(argv=None) -> int:
         nargs="?",
         const="",
         help="- reads the key from stdin (leave it out to type it; never the key here)",
+    )
+    s.add_argument("--by", help=BY)
+    s = p(
+        "only-keys",
+        "Helpers here start only on this workspace's API keys, never on a subscription (on or off)",
+    )
+    s.add_argument(
+        "state", nargs="?", choices=("on", "off"), help="on or off (leave it out to see how it is set)"
     )
     s.add_argument("--by", help=BY)
     s = p("check", "Does each model gateway answer (one tiny message each)")

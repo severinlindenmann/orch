@@ -659,9 +659,49 @@
      "detail": "Move a row to another stage, before another row, or to another space."
     },
     {
+     "who": "you",
+     "text": "You start the space's lead helper",
+     "detail": "One lasting helper per space. Its chat stays when you stop it; the next start goes on in the same conversation.",
+     "branch": [
+      {
+       "if": "The space is new and empty",
+       "then": "The lead proposes a first plan: you keep or drop each to-do"
+      }
+     ]
+    },
+    {
+     "who": "you",
+     "text": "You send a helper off on a ticket or a to-do",
+     "detail": "A to-do becomes a ticket first. The helper works on that ticket alone; its steps, evidence and questions stay on the ticket.",
+     "branch": [
+      {
+       "if": "Too many helpers work already, or Usage or Monitor say wait",
+       "then": "orch says why and sends nobody",
+       "stop": true
+      }
+     ]
+    },
+    {
      "who": "helper",
-     "text": "Helpers work on its tickets as on any ticket",
-     "detail": "Steps, evidence and questions stay on each ticket."
+     "text": "The space's lead helper may hold several tickets at once",
+     "detail": "It takes each one the same way every helper takes a ticket, so no ticket ever has two helpers. It counts as one helper.",
+     "branch": [
+      {
+       "if": "The lead stops, is silent for 30 minutes, or a ticket is finished",
+       "then": "That ticket is free again"
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "Each question and each finished ticket is reported to the lead",
+     "detail": "A report card in the lead's chat. While the lead is stopped the reports wait for its next start; a report never starts it.",
+     "branch": [
+      {
+       "if": "The report is a question",
+       "then": "You answer it on the card: that answers the ticket's own question"
+      }
+     ]
     },
     {
      "who": "you",
@@ -688,7 +728,9 @@
    ],
    "good": [
     "A space never copies a ticket: each ticket only says which space it is in.",
-    "A finished space keeps its tickets and to-dos; open it again when the topic comes back."
+    "A finished space keeps its tickets and to-dos; open it again when the topic comes back.",
+    "The lead's chat lives on a hidden ticket of its own: it never shows on the ticket list, in counts, search, Needs you, the board, the calendar, Usage or on the phone.",
+    "Each ticket has at most one helper at a time: the lead and a helper you sent can never both work on it."
    ],
    "related": [
     "new-ticket",
@@ -705,12 +747,20 @@
       "put a ticket in it, with its sub-tickets"
      ],
      [
-      "orch space todo \"<space>\" \"<text>\" --stage now",
-      "a loose to-do"
+      "orch space lead start \"<space>\"",
+      "start (or stop) the space's lead helper"
      ],
      [
-      "orch space show \"<space>\"",
-      "its tickets and to-dos by stage"
+      "orch space keep \"<space>\"",
+      "keep the proposed first plan (drop: throw it away)"
+     ],
+     [
+      "orch space reports \"<space>\"",
+      "the reports from its tickets' helpers"
+     ],
+     [
+      "orch space send \"<space>\" <ticket|d1> --model sonnet",
+      "send a helper off on a ticket or a to-do"
      ]
     ],
     "files": [

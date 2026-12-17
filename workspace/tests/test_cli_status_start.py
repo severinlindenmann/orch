@@ -74,6 +74,34 @@ def test_print_launch_url_names_this_computer_as_other_computers_reach_it(tmp_pa
     assert "launch insights: http://127.0.0.1:8422/#launch=tok123" in out
 
 
+def test_behind_a_gateway_every_link_names_the_gateway(tmp_path):
+    """ORCH-4310 (MGMT-118): loopback behind a gateway on this computer; the link is the gateway's address."""
+    (tmp_path / ".orch").mkdir()
+    cfg = tmp_path / ".orch" / "config.toml"
+    cfg.write_text(
+        '[dashboard]\nlisten = "127.0.0.1"\nlisten_port = 8791\nlisten_name = "dev.example"\n'
+        'listen_url = "https://Dash.Example:443"\n'
+    )
+    assert pagelaunch.remote_base(tmp_path, "dashboard") == "https://dash.example"
+    for bad in (
+        "http://dash.example",
+        "https://dash.example/x",
+        "https://a@dash.example",
+        "dash.example",
+        "https://dash.example:0",
+        "https://dash.example:00443",
+        "https://dash.example:70000",
+    ):
+        cfg.write_text(f'[dashboard]\nlisten = "127.0.0.1"\nlisten_port = 8791\nlisten_url = "{bad}"\n')
+        assert pagelaunch.remote_base(tmp_path, "dashboard") is None, bad
+    assert pagelaunch.gateway_url("https://dash.example:8443/") == "https://dash.example:8443"
+    assert pagelaunch.gateway_url("HTTPS://DASH.Example.") == "https://dash.example"
+    cfg.write_text(  # a gateway goes with loopback only: no link to it while listening elsewhere
+        '[dashboard]\nlisten = "100.64.0.5"\nlisten_port = 8791\nlisten_url = "https://dash.example"\n'
+    )
+    assert pagelaunch.remote_base(tmp_path, "dashboard") is None
+
+
 def test_no_remote_link_for_a_bad_or_missing_setting(tmp_path):
     (tmp_path / ".orch").mkdir()
     cfg = tmp_path / ".orch" / "config.toml"

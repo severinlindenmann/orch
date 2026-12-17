@@ -88,6 +88,32 @@ def _shipped_names() -> tuple[str, ...]:
 
 
 SHIPPED_ADDONS = _shipped_names()
+
+
+def _marketplace() -> dict[str, dict]:
+    """orch's own marketplace index (ORCH-4319): {name: {tier, why, suggested?}} for every add-on orch
+    ships. Generated from marketplace/orch-marketplace.toml into marketplace.json (gen_shipped_addons.py)."""
+    try:
+        data = json.loads((Path(__file__).resolve().parent / "marketplace.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {n: e for n, e in data.items() if isinstance(e, dict)} if isinstance(data, dict) else {}
+
+
+MARKETPLACE = _marketplace()
+# How a tier reads in `orch addon list` and the dashboard. An add-on that is not in the index (from a
+# folder) has none.
+TIER_LABELS = {"built-in": "Built in", "orch": "From orch"}
+
+
+def tier_of(name: str) -> dict:
+    """{tier, why, suggested} of a shipped add-on from the index; {} for one orch does not ship."""
+    e = MARKETPLACE.get(name) or {}
+    if e.get("tier") not in TIER_LABELS:
+        return {}
+    return {"tier": e["tier"], "why": str(e.get("why") or ""), "suggested": e.get("suggested") is True}
+
+
 # Add-ons orch shipped once and took away (Sheets: owner, 14 Dec, ORCH-4130). A workspace that still lists
 # one loses it on update (_retire_removed): its skill and its block in the instruction files go and it leaves
 # the workspace's add-on list. The person's own files (the sheets/ folder) and the add-on's folder under
@@ -1199,6 +1225,8 @@ def _dashboard_addresses(workspaces: list[str]) -> list[list]:
             table = config.read(Path(ws)).get("dashboard")
             host = str(ipaddress.IPv4Address(str(table["listen"]).strip()))
             port = table["listen_port"]
+            if host == "0.0.0.0" and table.get("listen_all") is not True:
+                continue  # an older default, now the private network address only (ORCH-4310): never all
         except Exception:
             continue
         if isinstance(port, int) and not isinstance(port, bool) and 1024 <= port <= 65535:
@@ -2354,8 +2382,13 @@ def chat_notes() -> list[dict]:
 
 
 def _row(name: str, m: dict, source: str, installed: bool, active: bool, running: bool) -> dict:
+    # an add-on added from a folder keeps no tier, even when it has a shipped add-on's name
+    t = tier_of(name) if source == "built-in" else {}
     return {
         "name": name,
+        "tier": t.get("tier"),
+        "tier_why": t.get("why", ""),
+        "suggested": t.get("suggested", False),
         "version": m["version"],
         "description": m["description"],
         "source": "built-in" if source == "built-in" else "local",
