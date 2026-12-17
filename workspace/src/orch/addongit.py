@@ -713,6 +713,8 @@ def clean_env(env: dict[str, str]) -> dict[str, str]:
     """The environment an outside add-on runs with: only the variables in KEEP_ENV (and LC_*)."""
     keep = {k.upper() for k in KEEP_ENV}
     out = {k: v for k, v in env.items() if k.upper() in keep or k.upper().startswith("LC_")}
+    for k in [k for k in out if k.upper().endswith("_PROXY") and "@" in out[k]]:
+        del out[k]  # a proxy address with a user name and password stays with orch
     out["PYTHONIOENCODING"] = "utf-8"
     out["PYTHONDONTWRITEBYTECODE"] = "1"
     out["PYTHONNOUSERSITE"] = "1"

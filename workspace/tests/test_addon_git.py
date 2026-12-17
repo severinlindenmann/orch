@@ -256,10 +256,12 @@ def test_clean_env_keeps_no_keys():
         "PATH": "/bin", "HOME": "/h", "ANTHROPIC_API_KEY": "k", "GH_TOKEN": "t", "SSH_AUTH_SOCK": "/s",
         "ORCH_DASH_TOKEN": "x", "PYTHONPATH": "/evil", "VIRTUAL_ENV": "/v", "ORCH_ADDON": "printer",
         "ORCH_ROOT": "/w", "ORCH_BIN": "/o", "LC_ALL": "C", "Path": "/win",
+        "HTTPS_PROXY": "http://proxy.corp:3128", "http_proxy": "http://me:secret@proxy.corp:3128",
     }  # fmt: skip
     got = addongit.clean_env(env)
     assert set(got) == {
         "PATH", "HOME", "ORCH_ADDON", "ORCH_ROOT", "ORCH_BIN", "LC_ALL", "Path", "PYTHONIOENCODING",
+        "HTTPS_PROXY",
         "PYTHONDONTWRITEBYTECODE", "PYTHONNOUSERSITE",
     }  # fmt: skip
 
