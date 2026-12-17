@@ -1811,6 +1811,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if path == "/api/sessions/many":
+            # ORCH-4273: the Tickets list's Start buttons ask for their tickets' earlier sessions in one read: one
+            # read per row (about 26 on an open) queued behind the browser's six connections, and the list's reopen
+            # waited 0.4-1.5 s for them on GitHub's runners
+            ids = (parse_qs(query).get("ids") or [""])[0].split(",")
+            got = sessionlist.listings(self.root, self.orch_bin, ids)
+            return self._send(200, json.dumps({"lists": got}).encode(), "application/json")
         m = re.fullmatch(r"/api/sessions/(t_[a-z0-9]{6,16})", path)
         if m:  # the ticket's earlier sessions for a History tab (orch lists them); no conversation text here
             return self._send(
