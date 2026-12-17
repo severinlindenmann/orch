@@ -269,3 +269,59 @@ def test_a_lost_state_still_clears_the_last_unpin(ws, calls):
     net.write_json(publish._pins_path(ws), {"pins": []}, True)  # pinned once; the state file is gone
     relay_on(ws)
     assert phone_pins.sync(ws) is True and calls[-1][2] == {"items": []}
+
+
+TOK = "apv_" + "Ab12" * 6
+
+
+def save_token(root, name="board", tok=TOK):
+    net.write_json(net.secrets_dir(root) / "apps" / "view-tokens.json", {name: tok}, True)
+
+
+def test_app_pin_carries_its_saved_view_token(ws, calls):
+    """ORCH-4420: a pinned private app opens from the phone's Start tab, as own-phone links do (A1)."""
+    relay_on(ws)
+    save_token(ws)
+    led = net.read_json(publish._ledger_path(ws), {})
+    led["apps"][0].pop("reach")  # on the publish server's own address
+    net.write_json(publish._ledger_path(ws), led, True)
+    publish.pin(ws, "board")
+    assert calls[-1][2]["items"] == [{"kind": "app", "title": "board", "url": f"{PUB}/a/board/?token={TOK}"}]
+
+
+def test_private_network_app_pin_carries_its_token_on_its_own_address(ws, calls):
+    relay_on(ws)
+    save_token(ws)
+    led = net.read_json(publish._ledger_path(ws), {})
+    led["apps"][0]["url"] = "https://publish.internal.example/a/board"
+    net.write_json(publish._ledger_path(ws), led, True)
+    publish.pin(ws, "board")
+    assert calls[-1][2]["items"][0]["url"] == f"https://publish.internal.example/a/board/?token={TOK}"
+
+
+def test_only_the_saved_token_of_that_app_goes_out(ws, calls):
+    relay_on(ws)
+    save_token(ws, "other")  # a token of another app is never put on this one
+    led = net.read_json(publish._ledger_path(ws), {})
+    led["apps"][0]["url"] = f"{PUB}/a/board/?token=apv_fromtheaddress0000"
+    net.write_json(publish._ledger_path(ws), led, True)
+    publish.pin(ws, "board")
+    assert calls[-1][2]["items"][0]["url"] == f"{PUB}/a/board/"
+    led["apps"][0]["url"] = "https://elsewhere.example/a/board"  # not this workspace's publish server
+    led["apps"][0].pop("reach")  # (a private-network app's own address is, A1)
+    net.write_json(publish._ledger_path(ws), led, True)
+    save_token(ws)
+    phone_pins.push(ws)
+    assert calls[-1][2]["items"][0]["url"] == "https://elsewhere.example/a/board"
+
+
+def test_a_renewed_token_is_sent_again_on_sync(ws, calls):
+    relay_on(ws)
+    save_token(ws)
+    publish.pin(ws, "board")
+    n = len(calls)
+    assert phone_pins.sync(ws) is None, "nothing changed: nothing sent"
+    new = "apv_" + "Zz98" * 6
+    save_token(ws, tok=new)
+    phone_pins.sync(ws)
+    assert len(calls) == n + 1 and new in calls[-1][2]["items"][0]["url"]
