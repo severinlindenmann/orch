@@ -1,0 +1,112 @@
+'use strict';
+// ORCH-4412 (owner's pick A and draft D on ORCH-4410): a Space's questions wait in that Space's own Review. The main
+// Review, its badge and its cards leave them out and point to them in an "In Spaces" block; Home keeps one row per
+// waiting Space; the Space page has a Review tab with its number, the Work tab says "3 questions wait for you" and
+// "Asks you" on the rows; a link to a Space card on #review opens it in that Space's Review.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const WEB = path.join(__dirname, '../src/orch_dashboard/web');
+const read = f => fs.readFileSync(path.join(WEB, f), 'utf8');
+const helpers = require(path.join(WEB, 'helpers.js'));
+const kit = {}; vm.runInContext(fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/date.js'), 'utf8'), vm.createContext({window:kit}));
+const h = (tag, attrs = {}, ...children) => { const n = {tag, attrs, children:children.flat(Infinity).filter(x => x != null && x !== false), dataset:{}, classList:{add(){}, remove(){}}}; n.append = (...c) => n.children.push(...c); n.setAttribute = (k, v) => { n.attrs[k] = v; }; n.addEventListener = () => {}; return n; };
+const nodes = n => n && typeof n === 'object' ? [n, ...(n.children || []).flatMap(nodes)] : [];
+const text = n => !n ? '' : typeof n === 'string' ? n : (n.children || []).map(text).join('');
+const byKey = (root, k) => nodes(root).find(n => n.attrs?.['data-key'] === k);
+const D = 'a'.repeat(64);
+
+const TRIP = {id:'s_trip01', name:'World Trip 2027', icon:'🌏'};
+const OLD = {id:'s_old001', name:'Old move', icon:'', finished:true};
+const TICKETS = [
+  {id:'t_tax001', key:'PER-88', title:'Tax return', status:'waiting', questions:[{id:'q1', text:'Send it now?'}]},
+  {id:'t_fly001', key:'PER-166', title:'Book the flights', status:'waiting', space:TRIP.id, questions:[{id:'q1', text:'Flights to book now'}]},
+  {id:'t_hos001', key:'PER-201', title:'Hostel', status:'waiting', space:TRIP.id, parent:'t_fly001', questions:[{id:'q2', text:'3 nights or 4?'}]},
+  {id:'t_rep001', key:'PER-190', title:'Sort the trip tickets', status:'review', space:TRIP.id, questions:[]},
+  {id:'t_old001', key:'PER-12', title:'Boxes', status:'waiting', space:OLD.id, questions:[{id:'q1', text:'Keep the boxes?'}]},
+];
+const card = (tid, q, extra = {}) => ({id:q ? 'core:q:' + tid + ':' + q : 'core:review:' + tid, ticket:tid, key:q || 'review', kind:q ? 'choice' : 'check',
+  card:{kind:q ? 'choice' : 'check', title:tid}, digest:D, since:'2026-12-17T09:00:00Z', ...extra});
+const CARDS = [card('t_tax001', 'q1'), card('t_fly001', 'q1', {space:TRIP.id}), card('t_hos001', 'q2', {space:TRIP.id}), card('t_rep001', null, {space:TRIP.id}), card('t_old001', 'q1', {space:OLD.id})];
+const ITEMS = [{ticket:'t_tax001', question:'q1'}, {ticket:'t_fly001', question:'q1', space:TRIP.id}, {ticket:'t_hos001', question:'q2', space:TRIP.id},
+  {ticket:'t_rep001', question:null, space:TRIP.id}, {ticket:'t_old001', question:'q1', space:OLD.id}];
+const ROWS = TICKETS.filter(t => t.questions.length).map(t => ({id:'core:q:' + t.id + ':' + t.questions[0].id, source:'core', ticket:t.id, since:'2026-12-17T09:00:00Z', title:t.title, answer:{question:t.questions[0].id, digest:D, options:['A', 'B']}}));
+
+function ctx(over = {}) {
+  const state = {settings:{}, runs:{}, services:[], spaces:[TRIP, OLD], review:{cards:CARDS, answered:[{ticket:'t_tax001', id:'x1'}, {ticket:'t_fly001', id:'x2'}]},
+    counts:{needs_you:{count:5, items:ITEMS, outside:1, spaces:{[TRIP.id]:3, [OLD.id]:1}, stopped:0, queue:[]}}, ...over};
+  const c = {h, window:{DashHelpers:helpers, UI:kit.UI, orch:{toast(){}}}, document:{addEventListener(){}, getElementById:() => null}, addEventListener(){}, locks:new Set(), localStorage:{getItem:() => null, setItem(){}}, setTimeout, clearTimeout,
+    name:v => String(v || ''), capitalise:v => v, iconEl:n => n, card:(key, title, suffix, kids) => h('section', {'data-key':key}, title, suffix, kids), emptyRow:t => h('p', {}, t), button:(label, cls) => h('button', {className:'btn ' + cls}, label),
+    render(){}, time:v => v, parse:v => new Date(v), now:() => new Date('2026-12-17T12:00:00Z'), array:v => Array.isArray(v) ? v : [], clean:String, state, mounts:new Map(), snapshot:false,
+    fragment:(...k) => h('fragment', {}, k), heading:(t, s) => h('header', {'data-key':'heading'}, t, s), el:(tag, cls, t) => h(tag, {className:cls}, t),
+    tickets:() => TICKETS, ticketOf:id => TICKETS.find(t => t.id === id), href:id => '#ticket/' + id, needsList:() => ROWS, titleTag:() => null, shown:t => t,
+    act:async () => ({ok:true, status:200})};
+  vm.createContext(c);
+  for (const f of ['pages/review.js', 'pages/ticket.js', 'pages/home.js']) vm.runInContext(read(f), c);
+  vm.runInContext(read('pages/tickets.js').match(/function isStuck\(t\) \{[\s\S]*?\n\}/)[0], c);
+  return c;
+}
+
+test('the counts split: the main Review and its badge leave Space questions out; each Space has its own number', () => {
+  const c = ctx();
+  assert.equal(c.needsYouTotal(), 1, 'the badge: only the tax question');
+  assert.equal(c.needsToday(TRIP.id).count, 3, 'two questions and a result to check in the trip');
+  assert.equal(c.needsToday(OLD.id).count, 1, 'a finished Space keeps its question');
+  assert.equal(c.spacesWaiting().map(x => x.space.id + ':' + x.n).join(), TRIP.id + ':3,' + OLD.id + ':1');
+});
+
+test('a sub-ticket counts in its parent\'s Space; an older core without item spaces is sorted by the ticket', () => {
+  const c = ctx({counts:{needs_you:{count:5, items:ITEMS.map(({space, ...i}) => i), stopped:0, queue:[]}}});
+  assert.equal(c.needsYouTotal(), 1);
+  assert.equal(c.needsToday(TRIP.id).count, 3, 'PER-201 is a sub-ticket of PER-166, in the trip too');
+});
+
+test('the main Review shows only cards outside Spaces and an In Spaces block; the Space Review only its own', async () => {
+  const c = ctx();
+  c.reviewPage('');
+  assert.equal((await c.reviewApi().stack()).map(x => x.ticket).join(), 't_tax001');
+  assert.equal(c.reviewSubtitle(), '1 thing needs you.');
+  assert.equal((await c.reviewApi().answered()).map(x => x.id).join(), 'x1', 'Answered: this scope only');
+  const block = c.reviewInSpaces();
+  assert.equal(text(block.children[0]), 'In Spaces');
+  const row = byKey(block, 'review-in-space-' + TRIP.id);
+  assert.equal(row.attrs.href, '#space/' + TRIP.id + '/review');
+  assert.match(text(row), /World Trip 2027.*3 waiting/);
+  c.reviewPage(TRIP.id);
+  assert.equal((await c.reviewApi().stack()).map(x => x.ticket).sort().join(), 't_fly001,t_hos001,t_rep001');
+  assert.equal(c.reviewInSpaces(), null, 'no In Spaces block inside a Space');
+  assert.equal(c.reviewTicketHref('t_fly001'), '#space/' + TRIP.id + '/review?ticket=t_fly001', 'Open ticket keeps the Space Review');
+  const page = c.reviewPage(TRIP.id);
+  assert.equal(byKey(page, 'heading'), undefined, 'the Space head stands above it, no second heading');
+  assert.ok(byKey(page, 'review-host-' + TRIP.id), 'its own deck');
+});
+
+test('Home: the main questions as rows, one row per waiting Space that opens its Review', () => {
+  const c = ctx();
+  Object.assign(c, {heading:(t, s) => h('header', {}, t, s)});
+  const page = c.home();
+  assert.equal(text(byKey(page, 'needs-count')), '5', 'everything that waits, the Spaces too');
+  assert.ok(byKey(page, 'need-open-core:q:t_tax001:q1') || byKey(page, 'need-answer-core:q:t_tax001:q1'), 'the tax question is a row');
+  assert.equal(byKey(page, 'need-open-core:q:t_fly001:q1'), undefined, 'a trip question is not');
+  const row = byKey(page, 'needs-space-' + TRIP.id);
+  assert.match(text(row), /World Trip 2027.*3 waiting in this Space/);
+  assert.equal(byKey(page, 'needs-space-open-' + TRIP.id).attrs.href, '#space/' + TRIP.id + '/review');
+});
+
+test('the router: a #review link to a Space card opens it in that Space\'s Review; the Space has a Review tab', () => {
+  const src = read('app.js');
+  assert.match(src, /card=core%3A\(\?:q\|review\)%3A\(t_\[a-z0-9\]\{6,16\}\)/);
+  assert.match(src, /history\.replaceState\(null, '', '#space\/' \+ sid \+ '\/review' \+ full\.slice\(query\)\)/);
+  assert.match(src, /\(files\|review\)/);
+  assert.match(src, /r\.kind === 'space' && r\.tab === 'review'\)\) mountReview\(main\)/);
+  const sp = read('pages/spaces.js');
+  assert.match(sp, /'data-key':'space-tab-review'/);
+  assert.match(sp, /' questions wait for you'/);
+  assert.match(sp, /'Asks you'/);
+  assert.match(sp, /' questions still open'/);
+  assert.match(sp, /'Answer them'/);
+  assert.match(sp, /'Finish anyway'/);
+  assert.doesNotMatch(sp, /plan-needs/, 'the Work tab has no Needs you list any more');
+});

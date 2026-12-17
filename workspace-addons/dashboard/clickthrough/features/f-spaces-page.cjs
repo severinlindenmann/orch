@@ -15,7 +15,7 @@ module.exports = {
     await act('space.new', () => dlg.getByRole('button', { name: 'Make the space' }).click());
     await page.waitForFunction(() => /^#space\/s_[a-z0-9]+$/.test(location.hash));
     const where = await page.evaluate(() => location.hash);
-    await seen(['Forty children, two weeks in July', 'Nothing needs you here.']);
+    await seen(['Forty children, two weeks in July']);
 
     // two tasks from the add line (Enter adds)
     const add = page.getByPlaceholder(/Add a task and press Enter/);
