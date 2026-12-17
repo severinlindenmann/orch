@@ -61,8 +61,11 @@ function liveJobRows(jobs) {
   return (Array.isArray(jobs) ? jobs : []).filter(j => j && typeof j.id === 'string' && typeof j.command === 'string' && Number.isFinite(Date.parse(j.at || '')))
     .map(j => ({w:'j', at:j.at, text:j.command, job:{id:j.id, state:String(j.state || ''), exit:j.exit, lines:Array.isArray(j.lines) ? j.lines.map(String) : [], why:j.why ? String(j.why) : '', computer:j.computer ? String(j.computer) : '', cut:j.cut === true,
       // ORCH-3274: a Run once of a card, or a command a helper ran without asking; the allow offer of a Run once
-      kind:j.kind === 'once' || j.kind === 'allowed' ? j.kind : 'local', card:typeof j.card === 'string' ? j.card : '', allow:j.allow && typeof j.allow === 'object' ? j.allow : null,
-      allowedOn:Number.isFinite(Date.parse(j.allowed_on || '')) ? new Date(j.allowed_on).toLocaleDateString('en-GB', {day:'numeric', month:'short'}) : ''}}));
+      kind:j.kind === 'once' || j.kind === 'allowed' || j.kind === 'here' ? j.kind : 'local', card:typeof j.card === 'string' ? j.card : '', allow:j.allow && typeof j.allow === 'object' ? j.allow : null,
+      allowedOn:Number.isFinite(Date.parse(j.allowed_on || '')) ? new Date(j.allowed_on).toLocaleDateString('en-GB', {day:'numeric', month:'short'}) : '',
+      // ORCH-4307: a chat Run here: the terminal window it runs in, the folder, when it ended
+      terminal:typeof j.terminal === 'string' && /^t_[a-z0-9]{6,16}$/.test(j.terminal) ? j.terminal : '', folder:typeof j.folder === 'string' ? j.folder : '',
+      ended:Number.isFinite(Date.parse(j.ended || '')) ? j.ended : ''}}));
 }
 // The end line of a command: "exit 0 · on develop", "Running… · on develop", "Stopped".
 function liveJobState(job) {
@@ -90,7 +93,7 @@ if (typeof module === 'object' && module.exports) {
   // The ticket's commands, read again every second while one runs, else every few seconds.
   window.liveJobsLoad = function liveJobsLoad(id, now = false) {
     if (!/^t_[a-z0-9]{6,16}$/.test(String(id))) return;
-    const hit = liveJobs.get(id), running = (hit?.jobs || []).some(j => j.state === 'running');
+    const hit = liveJobs.get(id), running = (hit?.jobs || []).some(j => j.state === 'running' || j.state === 'waiting');
     if (hit && (hit.busy || (!now && Date.now() - hit.at < (running ? 1000 : 4000)))) return;
     liveJobs.set(id, {at:Date.now(), jobs:hit?.jobs || [], busy:true});
     fetch('/api/jobs/' + encodeURIComponent(id), {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
@@ -101,7 +104,7 @@ if (typeof module === 'object' && module.exports) {
       // while a command runs its lines come in every second, as long as its chat is on the page; otherwise every few
       // seconds, so a command a helper runs without asking (ORCH-3274) shows up too (one timer per ticket)
       clearTimeout(liveJobsNext.get(id));
-      const busy = jobs.some(j => j && j.state === 'running');
+      const busy = jobs.some(j => j && (j.state === 'running' || j.state === 'waiting'));
       if (boxes.length) liveJobsNext.set(id, setTimeout(() => window.liveJobsLoad(id, busy), busy ? 1000 : 4000));
     });
   };

@@ -197,7 +197,8 @@ def test_a_broken_key_file_hides_only_the_own_fingerprint(ws, run, monkeypatch):
     monkeypatch.setattr(msgtrust, "contacts", lambda root: [{"id": PEER}] + 1)  # a TypeError inside
     v = relay_view.view(ws)
     assert not any(x["type"] == "contacts" for x in v["blocks"]) and any(
-        x["type"] == "list" for x in v["blocks"]
+        x["type"] == "workspaces"
+        for x in v["blocks"]  # the rest of the page still shows (ORCH-4229 cards)
     )
 
 

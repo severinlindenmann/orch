@@ -30,6 +30,10 @@ struct Composer: View {
     /// Who can be tagged with @ here (ticket chats with more than one workspace, group chats). Empty = no picker.
     var mentionables: [Mentionable] = []
     @State private var tagged: [String] = []
+    /// ORCH-3550: the typed text holds a password or token; the sheet asks before anything is sent.
+    @State private var keyAsk: KeyAsk?
+    /// The key the person chose to keep, sent with the next message that still names it (`[key <name>]`); memory only.
+    @State private var keptKey: KeptKey?
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -50,6 +54,7 @@ struct Composer: View {
     @State private var starting = false
     @State private var recordingGeneration = UUID()
     @State private var holdTask: Task<Void, Never>?
+    @State private var pressedAt: Date?
     @State private var hintTask: Task<Void, Never>?
     @State private var hint = false
     @State private var player: AVAudioPlayer?
@@ -167,6 +172,20 @@ struct Composer: View {
                 MediaPicker { selection in Task { await sendMedia(selection) } }
                     .tint(Theme.brand)
             }
+            .sheet(item: $keyAsk) { ask in
+                KeyAskSheet(ask: ask, workspaceName: target.flatMap { model.workspace($0.workspace)?.name } ?? "your workspace",
+                            onKeep: { value, name in
+                                text = KeyHints.keeping(value, as: name, in: text)
+                                keptKey = KeptKey(name: name, value: value)
+                                keyAsk = nil
+                                Task { await sendText() }
+                            },
+                            onRemove: { values in
+                                text = KeyHints.removing(values, from: text)
+                                keyAsk = nil
+                                Task { await sendText() }
+                            })
+            }
     }
     private var composeRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
@@ -175,7 +194,9 @@ struct Composer: View {
                 .themeFont(17).lineLimit(1...5).padding(.horizontal, 12).padding(.vertical, 10)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.xl - 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.xl - 8, style: .continuous).stroke(Theme.borderStrong))
-                .focused($focused).disabled(target == nil || busy).accessibilityIdentifier(fieldId)
+                // ORCH-4236: never disabled while an answer sends (a disabled field drops focus and the keyboard closes and
+                // reopens); Send stays off until it is through.
+                .focused($focused).disabled(target == nil).accessibilityIdentifier(fieldId)
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Color.clear.frame(width: 44, height: 44) }
             else { control("arrow.up", "Send message", sendId, filled: true) { Task { await sendText() } }.disabled(busy || target == nil) }
         }
@@ -183,27 +204,26 @@ struct Composer: View {
     private var mic: some View {
         Image(systemName: "mic").themeFont(20).foregroundStyle(Theme.onBrand).frame(width: 44, height: 44)
             .background(Theme.brand, in: Circle()).contentShape(Circle()).opacity(target == nil ? 0.4 : 1)
+            // ORCH-4236 (owner q2, 15 Dec): recording starts on the touch, no wait. A short tap keeps it going hands-free
+            // (the recording row's Send, where the mic was, stops and sends it); a hold sends on release; slide left
+            // cancels, slide up locks.
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                 guard target != nil, !busy else { return }
                 if !holding {
-                    holding = true; cancelledHold = false
-                    holdTask = Task {
-                        try? await Task.sleep(for: .milliseconds(250))
-                        guard !Task.isCancelled, holding else { return }
-                        await startRecording(lock: false)
-                    }
+                    holding = true; cancelledHold = false; pressedAt = Date()
+                    holdTask = Task { await startRecording(lock: false) }
                 }
                 if value.translation.width < -90 && !cancelledHold { cancelledHold = true; holdTask?.cancel(); discard(); cancellation += 1 }
-                else if value.translation.height < -60, recording { locked = true }
-            }.onEnded { _ in
+                else if value.translation.height < -60, recording || starting { locked = true }
+            }.onEnded { value in
                 let wasRecording = recording
-                holding = false; holdTask?.cancel()
+                // A tap: keep recording hands-free. Set before `holding` drops, so a microphone still starting keeps going.
+                if holding, !locked, !cancelledHold, ComposerRules.isTap(seconds: Date().timeIntervalSince(pressedAt ?? Date()), moved: value.translation) {
+                    locked = true
+                }
+                holding = false; pressedAt = nil
                 if locked || cancelledHold { return }
                 if wasRecording { Task { await sendRecording() } }
-                else if !starting {
-                    hint = true; hintTask?.cancel()
-                    hintTask = Task { try? await Task.sleep(for: .seconds(1)); if !Task.isCancelled { hint = false } }
-                }
             })
             .accessibilityLabel("Record voice message").accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("composer-mic")
@@ -288,6 +308,10 @@ struct Composer: View {
         guard let target, !busy else { return }
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty else { return }
+        if let ask = ComposerRules.keyAsk(text, target: target, answering: reply?.answering != nil,
+                                          workspaceKeepsKeys: groupKey == nil && model.v2.keepsKeys?.contains(target.workspace) == true) {
+            focused = false; keyAsk = ask; return
+        }
         if ComposerRules.freesFieldOnSend(target: target, answering: reply?.answering != nil) { await sendFreely(target); return }
         model.haptic(reply?.answering != nil ? .light : .firm)
         busy = true; error = nil; micError = false
@@ -304,23 +328,31 @@ struct Composer: View {
                 if !Self.isOpen(q, in: model) || model.pendingAnswers[q.id] != nil || model.queuedAnswers[q.id] != nil {
                     endAnsweringClosed(sending: model.pendingAnswers[q.id] != nil || model.queuedAnswers[q.id] != nil); return
                 }
+                let typed = text
                 await model.answer(q, with: String(String.UnicodeScalarView(trimmedText.unicodeScalars.prefix(2000))))
                 if model.answers[q.id] == nil && model.queuedAnswers[q.id] == nil {
                     error = "Your answer was not sent. Try again."
                     return
                 }
-                if reply?.answering?.id == q.id { reply = nil; restoreDraft() }
+                if reply?.answering?.id == q.id {
+                    // The field stayed open while the answer went out: what was typed meanwhile stays, else the draft comes back.
+                    if !ComposerRules.keepsTypedAfterAnswer(sent: typed, now: text) { text = "" }
+                    else { savedDraft = nil; Self.drafts[draftKey(target)] = text }
+                    reply = nil; restoreDraft()
+                }
             } else {
                 let sent = text
                 let replyTo = reply?.messageId, quoted = reply
                 text = ""; Self.drafts[draftKey(target)] = nil; reply = nil
                 var draft = MessageDraft(text: sent, replyTo: replyTo)
+                draft.keptKey = takeKept(for: sent)
                 let wasTagged = tagged
                 draft.mentions = MentionRules.kept(tagged, in: sent, mentionables: mentionables)
                 tagged = []
                 do { try await dispatch(draft, to: target) }
                 catch {
                     if tagged.isEmpty { tagged = wasTagged }   // Send again keeps who was tagged
+                    if keptKey == nil { keptKey = draft.keptKey }
                     // Never overwrite what was typed meanwhile. The quote comes back too, so Send again is the same message.
                     if text.isEmpty { text = sent; Self.drafts[draftKey(target)] = sent; if reply == nil { reply = quoted } }
                     throw error
@@ -338,6 +370,7 @@ struct Composer: View {
         let replyTo = reply?.messageId, quoted = reply
         text = ""; Self.drafts[draftKey(target)] = nil; reply = nil
         var draft = MessageDraft(text: sent, replyTo: replyTo)
+        draft.keptKey = takeKept(for: sent)
         let wasTagged = tagged
         draft.mentions = MentionRules.kept(tagged, in: sent, mentionables: mentionables)
         tagged = []
@@ -345,9 +378,17 @@ struct Composer: View {
         do { try await dispatch(draft, to: target) }
         catch {
             if tagged.isEmpty { tagged = wasTagged }
+            if keptKey == nil { keptKey = draft.keptKey }
             if text.isEmpty { text = sent; Self.drafts[draftKey(target)] = sent; if reply == nil { reply = quoted } }
             self.error = error.localizedDescription
         }
+    }
+    /// ORCH-3550: the kept key goes with this text only while the text still names it; else it is forgotten.
+    private func takeKept(for sent: String) -> KeptKey? {
+        defer { keptKey = nil }
+        guard let k = keptKey, sent.contains("[key \(k.name)]"), groupKey == nil, let target,
+              model.v2.keepsKeys?.contains(target.workspace) == true else { return nil }
+        return k
     }
     /// A free-text answer goes only to a question that is still open: listed by the relay and not answered on this phone.
     static func isOpen(_ q: Question, in model: AppModel) -> Bool {
@@ -384,16 +425,18 @@ struct Composer: View {
     }
     private func startRecording(lock: Bool) async {
         guard reply?.answering == nil, target != nil, !recording, !starting, !busy else { return }
-        stopPlayback(); error = nil; micError = false; starting = true; locked = lock
+        // `|| locked`: a tap may end before this runs and has already asked to keep recording.
+        stopPlayback(); error = nil; micError = false; starting = true; locked = lock || locked
         model.haptic(.firm)
         let generation = UUID(); recordingGeneration = generation
         let r = model.makeVoiceRecorder(); recorder = r
         do {
             try await r.start()
-            if Task.isCancelled || recordingGeneration != generation || (!lock && !holding) { r.cancel(); if recordingGeneration == generation { recorder = nil } }
+            // `locked`, not `lock`: a hold that turned into a tap (or slid up) while the microphone started keeps recording.
+            if Task.isCancelled || recordingGeneration != generation || (!locked && !holding) { r.cancel(); if recordingGeneration == generation { recorder = nil } }
         } catch {
             self.error = r.error?.replacingOccurrences(of: "Settings to record.", with: "Settings to dictate.") ?? "Could not start the microphone."
-            micError = true; r.cancel(); recorder = nil
+            micError = true; r.cancel(); recorder = nil; locked = false   // the mic shows again for another try
         }
         starting = false
     }
@@ -460,6 +503,14 @@ struct Composer: View {
 
 /// What the composer does on Send (ORCH-3434).
 enum ComposerRules {
+    /// ORCH-3550: typed text (never an answer to a question) that holds a password or token opens the key sheet before
+    /// Send. Keep is offered only when the workspace can keep the value out of its files; until it says so, only Remove.
+    static func keyAsk(_ text: String, target: SendTarget, answering: Bool, workspaceKeepsKeys: Bool = false) -> KeyAsk? {
+        guard !answering else { return nil }
+        let found = KeyHints.find(text)
+        if found == .none { return nil }
+        return KeyAsk(found: found, canKeep: workspaceKeepsKeys, forTicket: target.ticket != nil)
+    }
     /// A new topic does not wait for the relay (ORCH-3540): saved on the phone is enough to open its placeholder and go on.
     static func handsOverAtOnce(_ target: SendTarget) -> Bool {
         if case .newTopic = target { return true }
@@ -467,6 +518,17 @@ enum ComposerRules {
     }
     /// A plain message in an open chat leaves the field free at once. An answer to a question waits for its outcome (it
     /// may close the question); a new topic opens its chat once it is saved on the phone (ORCH-3540).
+    /// ORCH-4236: a press of the mic shorter than this (and without a slide) is a tap: recording goes on hands-free.
+    static let tapSeconds = 0.35
+    static func isTap(seconds: Double, moved: CGSize) -> Bool {
+        seconds < tapSeconds && abs(moved.width) < 30 && abs(moved.height) < 30
+    }
+    /// ORCH-4236: the field stays open while an answer sends. Typed text that differs from what was sent was written
+    /// meanwhile and stays in the field; otherwise the field empties and the conversation draft comes back.
+    static func keepsTypedAfterAnswer(sent: String, now: String) -> Bool {
+        let fresh = now.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !fresh.isEmpty && fresh != sent.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     static func freesFieldOnSend(target: SendTarget, answering: Bool) -> Bool {
         if answering { return false }
         if case .newTopic = target { return false }

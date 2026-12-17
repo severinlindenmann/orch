@@ -321,7 +321,11 @@ def addon_checks(root: Path) -> list[dict]:
     rows = []
     for name in on:
         m = found.get(name)
-        err = "its package is not installed" if m is None else _import_fails(root, m["run"])
+        err = (
+            "its package is not installed"
+            if m is None
+            else _import_fails(root, m["run"], addons.python_of(m), addons.addon_env(m, dict(os.environ)))
+        )
         if err:
             rows.append(
                 _row(
@@ -426,12 +430,13 @@ def gateway_checks(root: Path) -> list[dict]:
     return rows
 
 
-def _import_fails(root: Path, module: str) -> str | None:
+def _import_fails(root: Path, module: str, python: str | None = None, env: dict | None = None) -> str | None:
     """Import the add-on's package the way orch starts it (own process, -P), or None when it loads."""
     try:
         r = subprocess.run(
-            [sys.executable, "-P", "-c", f"import {module}"],
+            [python or sys.executable, "-P", "-c", f"import {module}"],
             cwd=root,
+            env=env,  # an add-on from a link: only the cleaned environment (ORCH-4320)
             capture_output=True,
             text=True,
             timeout=60,

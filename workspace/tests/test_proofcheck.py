@@ -1,0 +1,188 @@
+"""ORCH-4329 stage 1: the proof check at the move to Review (a program), its points on the ticket and the
+card, and the one send-back counter it shares with the reviewers."""
+
+from __future__ import annotations
+
+import pytest
+from test_pictures import _art, menu
+
+from orch import proofcheck, review, reviewer, tickets
+
+AGENT = "agent:claude"
+PR = "https://github.com/acme/app/pull/4474"
+
+
+def _ticket(proj, run, new_ticket, title="Fix the counter", done_when=None):
+    tid = new_ticket(title)
+    assert run("check", "add", tid, "Do the work", "--by", "human:tester")[0] == 0
+    if done_when:
+        assert run("ticket", "tidy", tid, title, "--description", "d", "--done-when", done_when,
+                   "--by", "human:tester")[0] == 0  # fmt: skip
+    tickets.set_summary(proj, tid, "Done.", "human:tester")
+    return tid
+
+
+def _done(run, tid, *ev):
+    code, _out, err = run("check", "done", tid, "c1", *ev, "--by", "human:tester")
+    assert code == 0, err
+
+
+def _finish(proj, tid):
+    return tickets.set_status(proj, tid, "done", AGENT)
+
+
+def test_code_with_a_pull_request_and_no_test_run_is_sent_back_with_the_list(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket)
+    _done(run, tid, "--pr", PR)
+    with pytest.raises(tickets.Refused) as e:
+        _finish(proj, tid)
+    msg = str(e.value)
+    assert "evidence check (code work)" in msg and "send-back 1 of 2" in msg
+    assert "a check or test that ran: missing" in msg
+    assert reviewer.rounds(proj, tid) == 1
+    assert tickets.load(proj, tid)["status"] != "review"
+
+    _done(run, tid, "--command", "uv run pytest -q")
+    t = _finish(proj, tid)
+    assert t["status"] == "review"
+    pc = t["proof_check"]
+    assert (pc["kind"], pc["shown"], pc["total"]) == ("code", 2, 2)
+    assert any(h["text"].startswith("Evidence check (code work): 2 of 2 shown") for h in t["history"])
+
+
+def test_out_of_rounds_it_goes_to_review_marked_never_blocked(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket)
+    _done(run, tid, "--pr", PR)
+    for n in (1, 2):
+        with pytest.raises(tickets.Refused) as e:
+            _finish(proj, tid)
+        assert f"send-back {n} of 2" in str(e.value)
+    t = _finish(proj, tid)  # third try: the person's now
+    assert t["status"] == "review"
+    assert t["proof_check"]["rounds"] == 2
+    assert any("Sent back twice already: it is yours now" in h["text"] for h in t["history"])
+    card = review.check_card(t, proj)
+    assert {"text": "Evidence check: 1 missing", "tone": "bad"} in card["preview"]["chips"]
+    assert not any("Evidence check" in d for d in card["preview"].get("details") or [])  # once, in the strip
+    assert card["left"]["title"] == "Evidence check: 1 missing" and card["left"]["tone"] == "bad"
+    assert card["left"]["text"] == (
+        "A check or test that ran: missing (code work). Sent back twice already, so it is yours now."
+    )
+    assert card["suggest"] == "no" and "tested" not in card.get("why", "") and card["left"]["icon"] == "list"
+
+
+def test_the_reviewers_see_the_same_counter(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket)
+    reviewer.add_round(proj, tid)
+    assert reviewer.rounds(proj, tid) == 1
+    assert reviewer._back_or_leave("x", 1)["verdict"] == "back"  # one round left
+    reviewer.add_round(proj, tid)
+    assert reviewer._back_or_leave("x", reviewer.rounds(proj, tid)) == {
+        "verdict": "leave",
+        "why": "sent back twice already and still: x.",
+    }
+    # a pass that read the state before a round was counted never writes it away
+    st = reviewer._read_state(proj)
+    st[tid]["back"] = 0
+    reviewer._write_state(proj, st)
+    assert reviewer.rounds(proj, tid) == 2
+
+
+def test_a_done_when_part_with_no_task_is_a_missing_point(proj, run, new_ticket):
+    tid = _ticket(
+        proj, run, new_ticket, "Tidy the notes", done_when="Notes are tidy; the old ones are archived"
+    )
+    _done(run, tid, "--note", "tidied")
+    res = proofcheck.check(proj, tickets.load(proj, tid))
+    point = next(p for p in res["points"] if p["name"] == "every part of Done when has a task")
+    assert point["state"] == "missing" and "archived" in point["what"]
+    with pytest.raises(tickets.Refused):
+        _finish(proj, tid)
+
+
+def test_other_work_with_evidence_passes_and_gets_its_points(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket, "Water the plants")
+    _done(run, tid, "--note", "watered")
+    t = _finish(proj, tid)
+    assert t["status"] == "review"
+    assert t["proof_check"]["kind"] == "other"
+    assert proofcheck.chip(t["proof_check"]) is None  # nothing a program could check: no chip
+
+
+def test_kinds_of_work_and_their_must_proofs(proj, run, new_ticket):
+    cases = [
+        ("Slides for the Friday meeting", ("--note", "made"), "document", ["file", "preview"]),
+        ("Newsletter for December", ("--url", "https://example.com/draft"), "campaign", ["preview"]),
+        ("Research hosting prices", ("--note", "x" * 250), "research", []),
+        ("Move the backup server", ("--command", "systemctl status backup"), "ops", []),
+    ]
+    for title, ev, kind, missing in cases:
+        tid = _ticket(proj, run, new_ticket, title)
+        _done(run, tid, *ev)
+        res = proofcheck.check(proj, tickets.load(proj, tid))
+        assert res["kind"] == kind, title
+        names = {v: k for k, v in proofcheck.PROOFS.items()}
+        assert res["missing"] == [], title  # guessed from words: shown, never sent back
+        assert [names[n] for n in res["unsure"]] == missing, title
+        assert _finish(proj, tid)["status"] == "review", title
+
+
+def test_visual_work_needs_its_pictures_and_shows_them_as_a_point(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket, "Left menu: hint when More is cut off")
+    after = _art(proj, tid, "menu-after-1280x600.png", menu(300, 600, hint=True))
+    _done(run, tid, "--file", after, "--title", "After: hint", "--pr", PR, "--command", "node --test x")
+    t = _finish(proj, tid)
+    pc = t["proof_check"]
+    assert pc["kind"] == "screen" and (pc["shown"], pc["total"]) == (3, 3)
+    card = review.check_card(t, proj)
+    assert card["preview"]["chips"][-1] == {"text": "Evidence check: 3 of 3 shown", "tone": "ok"}
+    assert card["left"]["tone"] == "ok" and card["left"]["text"].endswith("Evidence check: 3 of 3 shown.")
+
+
+def test_no_picture_is_marked_and_burns_no_round(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket, "Left menu: hint when More is cut off")
+    before = _art(proj, tid, "menu-before-1280x600.png", menu(300, 600))
+    _done(run, tid, "--file", before, "--title", "Before: no hint", "--pr", PR, "--command", "node --test x")
+    t = tickets.set_status(proj, tid, "done", AGENT, no_picture="ci-only")
+    assert t["status"] == "review"
+    assert reviewer.rounds(proj, tid) == 0
+    point = next(p for p in t["proof_check"]["points"] if p["name"] == "pictures of the result")
+    assert point["state"] == "marked"
+    assert proofcheck.chip(t["proof_check"])["tone"] == "warn"
+
+
+def test_a_person_moving_it_is_never_checked(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket)
+    _done(run, tid, "--pr", PR)
+    t = tickets.set_status(proj, tid, "review", "human:tester")
+    assert t["status"] == "review" and "proof_check" not in t
+
+
+def test_work_orchs_own_programs_make_or_finish_is_not_checked(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket, "Security review: pull request #12")
+    _done(run, tid, "--pr", PR)
+    t = tickets.set_status(proj, tid, "done", "agent:release-keeper")
+    assert t["status"] in ("review", "done") and "proof_check" not in t
+
+
+def test_a_guessed_kind_shows_a_yellow_chip_and_a_pull_request_named_in_a_link_is_no_code(
+    proj, run, new_ticket
+):
+    tid = _ticket(proj, run, new_ticket, "Slides for the Friday meeting")
+    _done(run, tid, "--note", "made", "--url", PR)  # a source, not the work's own pull request
+    t = _finish(proj, tid)
+    assert t["proof_check"]["kind"] == "document"
+    assert proofcheck.chip(t["proof_check"]) == {
+        "text": "Evidence check: 1 missing",
+        "tone": "warn",
+    }  # the link counts as the result, no preview
+
+
+def test_a_ticket_the_relay_made_is_ordinary_work_and_checked(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket)
+    t = tickets.load(proj, tid)
+    t["history"][0]["by"] = "agent:relay"
+    tickets.save(proj, t)
+    _done(run, tid, "--pr", PR)
+    with pytest.raises(tickets.Refused):
+        _finish(proj, tid)

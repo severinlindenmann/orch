@@ -124,6 +124,7 @@ struct GroupRoomView: View {
         }.background(Theme.bg).foregroundStyle(Theme.text).navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
             .toolbar(.hidden, for: .navigationBar)
+            .edgeSwipeBack()   // ORCH-4236: a hidden bar must not cost the swipe from the edge
             .fullScreenCover(item: $viewer) { ArtifactViewer(item: $0) }
     }
 

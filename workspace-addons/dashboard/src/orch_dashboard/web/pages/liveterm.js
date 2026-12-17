@@ -107,6 +107,7 @@ if (typeof window === 'object') window.LiveTerm = {
   typing: id => !!liveTerms.get(id)?.ui.typing(),
   send: liveTermSend,
   mount: (host, id, label, plain) => liveTermMount(host, id, label, plain),
+
   // typing for this session as soon as its stream allows it: now, or after a new hello (the setting was just turned on)
   want(id) {
     const t = liveTerms.get(id);

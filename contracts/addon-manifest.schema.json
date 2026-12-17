@@ -66,6 +66,37 @@
         }
       }
     },
+    "home_card": {
+      "type": "array",
+      "maxItems": 3,
+      "description": "Optional (ORCH-4320): cards on Home, drawn from blocks only (stat, list, chart, chips). args is the command after `orch <name>` that prints an orch.addon-view/1 answer. The person can hide or move a card.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "args"],
+        "properties": {
+          "title": {"type": "string", "minLength": 1, "maxLength": 40},
+          "args": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30})$"}},
+          "size": {"enum": ["small", "wide"], "default": "small"},
+          "refresh": {"type": "integer", "minimum": 30, "maximum": 86400, "default": 300, "description": "Seconds between two reads while Home is open."}
+        }
+      }
+    },
+    "ticket_panel": {
+      "type": "array",
+      "maxItems": 2,
+      "description": "Optional (ORCH-4320): panels on the ticket page, drawn from blocks only (stat, list, chart, chips). args holds the slot \"{ticket}\" once (the ticket id). when: \"ext\" (only tickets with ext.<name>) or a list of ticket kinds (kind.name: bug, small_bug, feature, small_feature, draft, other).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "args"],
+        "properties": {
+          "title": {"type": "string", "minLength": 1, "maxLength": 40},
+          "args": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30}|\\{ticket\\})$"}},
+          "when": {"anyOf": [{"const": "ext"}, {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9 _-]{0,39}$"}}], "default": "ext"}
+        }
+      }
+    },
     "selfcheck": {
       "type": "array",
       "maxItems": 3,
@@ -190,7 +221,19 @@
         "live_session": { "type": "boolean", "description": "true: this page shows one ticket's live session. The dashboard's Watch live opens the page of the add-on that says so, never just the first add-on with a page." }
       },
       "description": "The add-on serves its own local page (needs background = true). The dashboard shows a button that opens it in a new tab."
-    }
+    },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "network": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "description": "Internet addresses it talks to." },
+        "reads": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "description": "Folders or files outside its own folder it reads." },
+        "programs": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "description": "Programs on the computer it runs." },
+        "secrets": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "description": "Keys or logins it uses." }
+      },
+      "description": "What the add-on says it may touch (ORCH-4320): shown on the card of an add-on from a link; a new entry is marked on its update card. Its author's words: orch cannot fence an add-on in."
+    },
+    "min_orch": { "type": "string", "pattern": "^[0-9]{1,3}\\.[0-9]{1,3}(\\.[0-9]{1,4})?$", "description": "The oldest orch it works with; an older orch refuses to add it (ORCH-4320)." }
   },
   "$defs": {
     "text": { "type": "string", "minLength": 1, "pattern": "^[^<>]*$", "description": "Plain text, no HTML." },

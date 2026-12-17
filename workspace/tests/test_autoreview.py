@@ -244,8 +244,9 @@ def test_screen_work_without_pictures_goes_back_once_then_stays(proj, run, new_t
     cid = t["checklist"][-1]["id"]
     assert run("check", "done", tid, cid, "--note", "done", "--by", ME)[0] == 0
     _review(proj, tid)
+    reviewer.add_round(proj, tid)  # ORCH-4329: the proof check sent it back once too (one shared counter)
     a = _tend(run)["actions"][0]
-    assert a["verdict"] == "leave" and a["why"].startswith("sent back once already")
+    assert a["verdict"] == "leave" and a["why"].startswith("sent back twice already")
 
 
 def test_screen_work_with_pictures_at_three_widths_is_accepted(proj, run, new_ticket, facts):
@@ -253,14 +254,46 @@ def test_screen_work_with_pictures_at_three_widths_is_accepted(proj, run, new_ti
     _on(run)
     tid = _ticket(proj, run, new_ticket, "Home page spacing", done_when="the home page breathes")
     ev = ["--pr", PR]
-    for w in ("1280", "1920", "390"):
-        (proj / f"home-{w}.png").write_bytes(PNG)
+    for w in (1280, 1920, 780):  # ORCH-4328: the width is read from the picture; 780 = 390 at 2x
+        (proj / f"home-{w}.png").write_bytes(_png(w))
         ev += ["--file", f"home-{w}.png"]
     _finish(proj, run, tid, "Fix the spacing", "the home page breathes", *ev)
     _review(proj, tid)
     a = _tend(run)["actions"][0]
     assert (a["verdict"], a["kind"]) == ("accept", "screen"), a
     assert "pictures at 1280, 1920 and 390 px wide: shown" in a["points"]
+
+
+def _png(w: int, h: int = 2) -> bytes:
+    import struct
+    import zlib
+
+    def chunk(t, body):
+        return struct.pack(">I", len(body)) + t + body + struct.pack(">I", zlib.crc32(t + body))
+
+    raw = (b"\0" + bytes([200]) * w) * h
+    head = struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+    )
+
+
+def test_a_picture_named_1280_that_is_not_1280_wide_does_not_count(proj, run, new_ticket, facts):
+    facts["facts"]["files"] = [{"path": "web/pages/home.css", "additions": 10, "deletions": 1}]
+    _on(run)
+    tid = _ticket(proj, run, new_ticket, "Home page spacing", done_when="the home page breathes")
+    ev = ["--pr", PR]
+    for w in ("1280", "1920", "390"):
+        (proj / f"home-{w}.png").write_bytes(_png(6000))  # a name alone never makes the width
+        ev += ["--file", f"home-{w}.png"]
+    _finish(proj, run, tid, "Fix the spacing", "the home page breathes", *ev)
+    _review(proj, tid)
+    a = _tend(run)["actions"][0]
+    assert a["verdict"] != "accept"
+    assert (
+        "pictures at 1280, 1920 and 390 px wide: missing (no picture is 1280, 1920, 390 px wide)"
+        in a["points"]
+    )
 
 
 def test_campaign_without_pull_request_is_accepted_when_its_text_is_there(proj, run, new_ticket, facts):

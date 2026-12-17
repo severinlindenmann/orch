@@ -550,6 +550,26 @@ def _when(event: dict) -> datetime:
     return _time(event["at"], "at")
 
 
+def events_since(root: Path, since: datetime) -> list[dict]:
+    """Every event of every run written since `since` (orch.feed, ORCH-4231), read on the checked path. Only
+    run files (or their pending writes) changed since then are opened: a plain look at their times picks them,
+    so a record of thousands of runs costs a few file looks. A run that cannot be read is left out here; `orch
+    record query` tells about it."""
+    base = record.record_dir(root)
+    edge = since.timestamp() - 60  # a line's time is set before its write lands
+    picked = []
+    for run in _known(root):
+        for path in (base / "runs" / f"{run}.jsonl", base / "pending" / run):
+            try:
+                if os.lstat(path).st_mtime >= edge:
+                    picked.append(run)
+                    break
+            except OSError:
+                continue
+    by_run, _ = _events(root, picked, None, tell=False)
+    return [e for events in by_run.values() for e in events]
+
+
 # --- tail ---
 def tail_lines(
     root: Path,

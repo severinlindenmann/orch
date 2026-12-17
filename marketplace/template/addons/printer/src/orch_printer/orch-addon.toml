@@ -1,0 +1,43 @@
+# Template add-on (orch.addon/1, contracts/addon-manifest.md). Copy marketplace/template into your own git
+# repo, rename printer, run `uv lock` in the add-on folder, push, then: orch addon add <your git link>
+schema = "orch.addon/1"
+orch_api = 1
+name = "printer"
+version = "0.1.0"
+description = "Shows the printer's state, its ink and the last documents printed."
+run = "orch_printer"
+skill = "skills/orch-printer"
+
+[about]
+group = "computer"
+can = "See the printer's state and the last printed documents"
+until = "Helpers cannot see the printer"
+
+[dashboard]
+label = "Printer"
+icon = "box"
+order = 80
+subtitle = "State, ink and the last documents printed."
+
+# What the add-on says it uses outside its own folder. orch shows it on the add card and marks a new one on
+# update; it is the author's word, not a sandbox.
+[permissions]
+programs = ["lpstat"]
+
+# Needs at least this orch (optional):
+# min_orch = "0.30"
+
+# A card on Home and a panel on the ticket page (optional). orch draws them from the blocks the command prints
+# (stat, list, chart, chips only); the person can hide or move the Home card.
+[[home_card]]
+title = "Printer"
+args = ["card", "--json"]
+size = "small"
+refresh = 120
+
+# "{ticket}" is the ticket's id. when: "ext" (tickets with ext.printer) or a list of ticket kinds
+# (bug, small_bug, feature, small_feature, draft, other).
+[[ticket_panel]]
+title = "Printing"
+args = ["panel", "{ticket}", "--json"]
+when = ["other"]

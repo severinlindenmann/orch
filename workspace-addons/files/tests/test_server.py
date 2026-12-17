@@ -80,7 +80,12 @@ def test_reads(srv):
     tree = json.loads(get(srv, "/api/tree")[2])
     assert any(f["path"] == "Finance" for f in tree["folders"])
     fin = json.loads(get(srv, "/api/folder?p=Finance")[2])
-    assert {f["name"] for f in fin["files"]} == {"summary.md", "budget-2027.xlsx"}
+    assert {f["name"] for f in fin["files"]} == {"summary.md", "budget-2027.xlsx"} and fin["total"] == 2
+    page = json.loads(get(srv, "/api/folder?p=Finance&offset=1&limit=1&sort=size&dir=desc")[2])
+    assert page["total"] == 2 and len(page["files"]) == 1 and page["offset"] == 1
+    assert get(srv, "/api/folder?p=Finance&offset=99999999999999999999999")[0] == 200
+    assert get(srv, "/api/folder?p=Finance&offset=%C2%B2")[0] == 200  # a digit that is not 0-9: the default
+    assert "rev" in st
     groups = json.loads(get(srv, "/api/tickets")[2])["groups"]
     assert [g["id"] for g in groups] == ["working", "review", "earlier"]
     tid = groups[0]["tickets"][0]["id"]

@@ -37,6 +37,9 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "addon uninstall": ("orch addon uninstall <name>",),
     "addon list": ("orch addon list",),
     "addon check": ("orch addon check <name>", "orch addon check ./my-addon"),
+    "addon outdated": ("orch addon outdated",),
+    "addon update": ("orch addon update <name> --preview", "orch addon update <name>"),
+    "addon back": ("orch addon back <name>",),
     "diag": ("orch diag inspect", f"orch diag report --ticket {K}"),
     "diag inspect": ("orch diag inspect", f"orch diag inspect --ticket {K}"),
     "diag query": ("orch diag query --since 2h", "orch diag query --lvl error --limit 20"),
@@ -318,6 +321,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "inbox restore": ("orch inbox restore m_ab12",),
     "inbox back": ("orch inbox back m_ab12",),
     "inbox sort": ("orch inbox sort workspace on --sure 80", "orch inbox sort workspace off"),
+    "activity": ("orch activity --since 2h", f"orch activity --ticket {K} --follow"),
     "space": (
         'orch space new "World Trip 2026" --goal "Route, visas and budget"',
         'orch space show "World Trip 2026"',

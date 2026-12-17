@@ -39,7 +39,7 @@ import unicodedata
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from orch import brake, config, ghmerge, history, mergequeue, ownerpick, runs, tickets
+from orch import brake, config, ghmerge, history, mergequeue, ownerpick, pictures, runs, tickets
 from orch.errors import Refused
 
 BY = tickets.REVIEWER
@@ -671,30 +671,13 @@ def pick_words(q: dict) -> str:
     return f"you answered {_one_line(q.get('answer'))[:40]}{day}"
 
 
-def pictures_after(ticket: dict, since: float) -> int:
-    """Pictures of the built result put on the ticket after the pick: picture evidence, or a later answered
-    card that showed pictures (the owner looked at the built result)."""
-    n = 0
-    for c in ticket.get("checklist") or []:
-        for e in (c.get("evidence") or []) if isinstance(c, dict) else []:
-            if (
-                isinstance(e, dict)
-                and e.get("type") == "file"
-                and IMAGE.search(str(e.get("ref") or ""))
-                and (_at(e.get("at")) or 0.0) >= since
-            ):
-                n += 1
-    for q in ticket.get("questions") or []:
-        card = q.get("card") if isinstance(q.get("card"), dict) else {}
-        if (_at(q.get("asked_at")) or 0.0) < since or card.get("kind") == "check":
-            continue  # a finished-work card shows the same evidence again
-        files = card.get("files")
-        if isinstance(files, list):
-            n += sum(1 for f in files if isinstance(f, dict) and f.get("type") == "img")
-        pv = card.get("preview")
-        if card.get("kind") == "draft" and isinstance(pv, dict) and pv.get("type") in ("img", "page"):
-            n += 1  # a draft card of the built result (pictures or a page of them)
-    return n
+def pictures_after(ticket: dict, since: float, root: Path | None = None) -> int:
+    """Pictures of the built result put on the ticket after the pick: on a task or on a later card the helper
+    asked (the owner looked at the built result). ORCH-4328: the one picture check decides what is a result,
+    so a before picture or the owner's own picture never counts."""
+    res = pictures.check(root or Path("."), ticket)
+    # the options of a choice card are what the owner picked from, never the built result
+    return sum(1 for p in res["results"] if p["from"] != "pick" and (_at(p.get("at")) or 0.0) >= since)
 
 
 def result_approved(ticket: dict, since: float) -> str:
@@ -791,8 +774,10 @@ def draft_check(
     if pick is None and not prs and not missing:  # nothing the Reviewer can check: the owner looks
         return {"verdict": "leave", "why": ownerpick.LEFT_WHY, **own}
     since = _at(pick.get("answered_at")) if pick else None
-    shown = pictures_after(ticket, since) if since else 0
-    if pick and not shown:
+    shown = pictures_after(ticket, since, root) if since else 0
+    # ORCH-3588: a pick between written plans whose build is in sub-tickets needs no pictures; only a pick
+    # of a card that showed pictures or pages does
+    if pick and not shown and pictures.shows_look(pick):
         missing.append(f"{pick_words(pick)}, but no picture of the built result came after that")
     said = follow_up_words(ticket, since or 0.0)
     later, unknown = follow_ups(root, ticket, said) if said else ([], [])
@@ -846,9 +831,45 @@ def _first_sentence(text) -> str:
 
 
 def _back_or_leave(why: str, sent_back: int) -> dict:
-    if sent_back:
-        return {"verdict": "leave", "why": f"sent back once already and still: {why}."}
+    if out_of_rounds(sent_back):
+        return {"verdict": "leave", "why": f"{sent_back_text(sent_back)} and still: {why}."}
     return {"verdict": "back", "why": why}
+
+
+# ORCH-4329: ONE send-back counter for the proof check at the move to Review, this Reviewer, its second look
+# and the Auto Reviewer: at most proofcheck.MAX_ROUNDS rounds in all, then the ticket is the person's.
+
+
+def out_of_rounds(sent_back: int) -> bool:
+    from orch import proofcheck
+
+    return int(sent_back or 0) >= proofcheck.MAX_ROUNDS
+
+
+def sent_back_text(sent_back: int) -> str:
+    n = int(sent_back or 0)
+    return (
+        "sent back once already"
+        if n == 1
+        else "sent back twice already"
+        if n == 2
+        else f"sent back {n} times already"
+    )
+
+
+def rounds(root: Path, tid: str) -> int:
+    """How often the ticket was sent back so far (every reviewer and the proof check together)."""
+    return int(_read_state(root).get(tid, {}).get("back") or 0)
+
+
+def add_round(root: Path, tid: str) -> int:
+    """One more send-back on the shared counter; returns the new count."""
+    st = _read_state(root)
+    mine = st.get(tid, {})
+    mine["back"] = int(mine.get("back") or 0) + 1
+    st[tid] = mine
+    _write_state(root, st)
+    return mine["back"]
 
 
 # ------------------------------------------------------------------ the pass
@@ -894,6 +915,11 @@ def _read_state(root: Path) -> dict:
 
 
 def _write_state(root: Path, state: dict) -> None:
+    disk = _read_state(root)  # ORCH-4329: a send-back counted meanwhile (the proof check) is never lost
+    for tid, mine in state.items():
+        was = int((disk.get(tid) or {}).get("back") or 0)
+        if was > int(mine.get("back") or 0):
+            mine["back"] = was
     with contextlib.suppress(OSError):
         runs.run_dir(root).mkdir(parents=True, exist_ok=True)
         runs._atomic(_state_path(root), json.dumps(state, indent=1) + "\n")
@@ -998,7 +1024,7 @@ def run(root: Path, dry_run: bool = False, facts_of=None) -> dict:
             and not res.get("owner")
             and not res.get("auto")
         ):  # second look (ORCH-175)
-            res = lookreview.triage(t, facts, res, back) or res
+            res = lookreview.triage(t, facts, res, back, root) or res
         row = {"ticket": tid, "key": t.get("key") or tid, **res, "done": False}
         if res["verdict"] == "wait" or dry_run:
             actions.append(row)
@@ -1205,7 +1231,9 @@ def _at(iso) -> float | None:
 
 _VERDICT_HEAD = re.compile(r"^The (?:Auto )?Reviewer found work missing(?: \([a-z]+ work\))?: ")
 _VERDICT_TAIL = "Finish it and send the ticket to Review again."  # the history line is cut at 200 characters
-_PICTURES = re.compile(r"pictures at 1280, 1920 and 390 px wide: \(no picture says ([\d, ]+) px\)")
+_PICTURES = re.compile(
+    r"pictures at 1280, 1920 and 390 px wide: \(no picture (?:says|is) ([\d, ]+) px(?: wide)?\)"
+)
 _ALL_SHOWN = re.compile(r"(\w+) work, all (\d+) points shown")
 _POINT_STATE = {
     "(not done)": "is not done",
