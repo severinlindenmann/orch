@@ -221,8 +221,8 @@ def test_orch_4412_a_pr_step_not_linked_to_the_done_when_part_is_sent_back_then_
 
 
 def test_a_wont_do_step_does_not_cover_a_done_when_part_at_the_move_to_review(proj, run, new_ticket):
-    """ORCH-4425: the gate and the Review card use one rule: a part whose only task is Won't do has no
-    evidence on the card, so the move to Review is sent back for it too."""
+    """ORCH-4425: the check at the move to Review and the Review card use one rule: a part whose only
+    task is Won't do has no evidence on the card, so the move to Review is sent back for it too."""
     tid = _ticket(
         proj, run, new_ticket, "Tidy the notes", done_when="Notes are tidy; the old ones are archived"
     )
