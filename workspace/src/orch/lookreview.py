@@ -105,7 +105,7 @@ def triage(
         return None  # the security review is its own role
     pics = _pictures(ticket, facts, root) if "look" in kinds else None
     if pics is not None and not pics["results"] and not pics["no_picture"]:
-        if sent_back:
+        if reviewer.out_of_rounds(sent_back):
             return None
         why = NO_PICTURES
         if pics["owner"] or pics["before"]:
@@ -305,8 +305,8 @@ def verdict(root: Path, tid: str, word: str, line: str, points: list[str] | None
         tickets.log(root, tid, POINTS_LINE + "; ".join(pts), tickets.REVIEWER)
     rst = reviewer._read_state(root)
     mine_r = rst.get(tid, {})
-    if word == "back" and int(mine_r.get("back") or 0):
-        word, why = "leave", f"sent back once already and still: {why}"
+    if word == "back" and reviewer.out_of_rounds(int(mine_r.get("back") or 0)):
+        word, why = "leave", f"{reviewer.sent_back_text(int(mine_r.get('back') or 0))} and still: {why}"
     if word == "accept" and (blocked := reviewer.kind_block(root, tickets.load(root, tid))):
         word, why = "leave", blocked  # ORCH-645: the kind changed while it waited, or the list did
     if word == "accept":

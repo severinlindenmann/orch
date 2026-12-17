@@ -1,8 +1,11 @@
 'use strict';
-// Spaces (#spaces, #space/<id>[/files], ORCH-4224; draft D2 that Severin picked on ORCH-4202): one place per bigger topic.
+// Spaces (#spaces, #space/<id>[/review|/files], ORCH-4224; draft D2 that Severin picked on ORCH-4202): one place per bigger topic.
 // The list: one card per space (goal, how far, who works, end), New space, the finished ones with Open again.
-// One Space: its head (goal, end, how far), a card per helper at work on its tickets, then Work and Files.
-//   Work: Needs you (the questions and results of its tickets, Home's own rows), then the plan: one add line (a pasted
+// One Space: its head (goal, end, how far), a card per helper at work on its tickets, then Work, Review and Files.
+//   Review (ORCH-4412, owner's pick A and draft D on ORCH-4410): the Review page for this Space's questions, results and
+//   stopped work (pages/review.js with the Space as its scope), under the head folded to one line; the tab says its
+//   number. These never show in the main Review. The Work head says "3 questions wait for you" with a link to it.
+//   Work: the plan: one add line (a pasted
 //   screenshot goes with the new to-do), rows by stage Now · Next · Later · Ideas with the same columns on every row
 //   (who, stage chip, …), drag to another place or stage, tick a to-do done, Done at the end. A row opens in place:
 //   its note and its files (paste, drop or pick). Files: every file of its to-dos and tickets, linked, and the notes.
@@ -80,10 +83,10 @@ function spHelpers(ids) {
   const mine = tickets().filter(t => ids.has(t.id));
   return window.DashHelpers.helperRows(mine, state.runs, state.counts).filter(r => !r.finished && ['working', 'starting', 'waiting', 'you', 'idle', 'stuck', 'limit'].includes(r.state));
 }
-// what needs the person from the space's tickets: the core's one Needs you list, filtered
-function spNeeds(ids) {
-  return spArr(state.counts?.needs_you?.items).filter(i => i && ids.has(i.ticket) && (i.question || (!i.start && (!i.stopped || i.stopped === 'reviewer:unsure'))));
-}
+// ORCH-4412: what this Space's Review holds (pages/home.js needsToday with the Space as scope), 0 with no such page
+const spWaiting = sid => typeof needsToday === 'function' ? needsToday(sid).count || 0 : 0;
+// the tickets whose open question waits there: their Work row says "Asks you"
+const spAsks = sid => new Set(typeof needsToday === 'function' ? spArr(needsToday(sid).askedItems).filter(i => i && i.question).map(i => i.ticket) : []);
 
 // ---- the Spaces list
 function spacesPage() {
@@ -97,7 +100,7 @@ function spacesPage() {
   const all = spArr(spUi.list.spaces), open = all.filter(s => !s.finished_at), done = all.filter(s => s.finished_at);
   const card = sp => {
     const ids = new Set(spArr(sp.tickets)), c = sp.counts || {}, total = (c.tickets || 0) + (c.todos || 0), open = (c.tickets_open || 0) + (c.todos_open || 0);
-    const needs = new Set(spNeeds(ids).map(i => i.ticket)).size, helpers = spHelpers(ids).length;
+    const needs = spWaiting(sp.id), helpers = spHelpers(ids).length;
     return h('a', {className:'card space-card', href:'#space/' + sp.id, 'data-key':'space-card-' + sp.id},
       spIcon(sp),
       h('span', {className:'space-card-main'},
@@ -164,15 +167,16 @@ function spacePage(r) {
   if (!d && spUi.failed.has(sid)) return h('section', {className:'card error-state', 'data-key':'space-failed'}, h('strong', {}, 'This space could not be read.'),
     h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'retry', 'data-space':sid}, 'Try again'));
   if (!d) return h('div', {'data-key':'space-loading', 'aria-busy':'true'}, typeof skeletonFor === 'function' ? skeletonFor('section') : null);
-  const ids = new Set(spArr(d.tickets).map(t => t.id)), tab = ['files', 'chat'].includes(r.tab) ? r.tab : 'work';
+  const ids = new Set(spArr(d.tickets).map(t => t.id)), tab = ['files', 'review', 'chat'].includes(r.tab) ? r.tab : 'work';
   const rows = spRows(d), openN = rows.filter(x => !x.done).length, doneN = rows.length - openN, files = spArr(d.files);
-  const helpers = spHelpers(ids), needs = spNeeds(ids);
+  const helpers = spHelpers(ids), waiting = spWaiting(sid);
   const finished = !!d.finished_at;
   const head = h('section', {className:'space-head', 'aria-label':'About this space', 'data-key':'space-head'},
     spIcon(d),
     h('div', {className:'space-head-main'},
       h('h1', {className:'space-goal'}, clean(d.goal || d.name), d.goal ? h('span', {className:'sr-only'}, ' · ' + clean(d.name)) : null),
-      h('p', {className:'meta'}, [finished ? 'Finished ' + date(d.finished_at) : spEnds(d), openN + ' open', helpers.length ? helpers.length + (helpers.length === 1 ? ' helper at work' : ' helpers at work') : 'No helper at work'].join(' · ')),
+      h('p', {className:'meta'}, waiting ? [h('a', {className:'space-wait', href:'#space/' + sid + '/review', 'data-key':'space-wait'}, spDot('warning'), waiting + (waiting === 1 ? ' question waits for you' : ' questions wait for you')), ' · '] : null,
+        [finished ? 'Finished ' + date(d.finished_at) : spEnds(d), openN + ' open', helpers.length ? helpers.length + (helpers.length === 1 ? ' helper at work' : ' helpers at work') : 'No helper at work'].join(' · ')),
       ids.size ? h('p', {className:'meta'}, 'Its tickets are hidden on the Tickets list · ', h('a', {href:'#tickets?spaces=1', 'data-key':'space-show-tickets'}, 'Show them')) : null),
     h('div', {className:'progress-labeled space-head-prog'}, h('span', {className:'progress'}, spVar(h('span'), '--value', Math.round(100 * doneN / Math.max(1, rows.length)) + '%')),
       h('span', {className:'progress-text'}, h('span', {'data-key':'space-progress'}, doneN + ' of ' + rows.length + ' done'))),
@@ -187,9 +191,17 @@ function spacePage(r) {
   const crew = helpers.length ? h('section', {className:'helper-cards', 'aria-label':'Who works here', 'data-key':'space-crew'}, helpers.map(spHelperCard)) : null;
   const tabs = h('div', {className:'tabs space-tabs', role:'tablist', 'aria-label':'This space', 'data-key':'space-tabs'},
     h('a', {role:'tab', href:'#space/' + sid, 'aria-selected':String(tab === 'work'), 'data-key':'space-tab-work'}, 'Work', h('sup', {}, String(openN))),
-    typeof spaceChatTab === 'function' ? h('a', {role:'tab', href:'#space/' + sid + '/chat', 'aria-selected':String(tab === 'chat'), 'data-key':'space-tab-chat'}, 'Chat') : null,
-    h('a', {role:'tab', href:'#space/' + sid + '/files', 'aria-selected':String(tab === 'files'), 'data-key':'space-tab-files'}, 'Files', h('sup', {}, String(files.length))));
-  const body = tab === 'files' ? spFilesTab(d) : tab === 'chat' && typeof spaceChatTab === 'function' ? spaceChatTab(d, finished) : spWorkTab(d, rows, needs, finished);
+    h('a', {role:'tab', href:'#space/' + sid + '/review', 'aria-selected':String(tab === 'review'), 'data-key':'space-tab-review'}, 'Review',
+      waiting ? h('span', {className:'count', title:window.DashHelpers.needsYou(waiting), 'data-key':'space-review-n'}, String(waiting)) : null),
+    h('a', {role:'tab', href:'#space/' + sid + '/files', 'aria-selected':String(tab === 'files'), 'data-key':'space-tab-files'}, 'Files', h('sup', {}, String(files.length))),
+    typeof spaceChatTab === 'function' ? h('a', {role:'tab', href:'#space/' + sid + '/chat', 'aria-selected':String(tab === 'chat'), 'data-key':'space-tab-chat'}, 'Chat') : null);
+  // draft D: on the Review tab the head folds to one line (icon and name, the tabs, how far), so the card gets the room
+  if (tab === 'review') return h('div', {className:'space-page stack', 'data-space-page':sid, 'data-key':'space-page-' + sid},
+    h('section', {className:'space-fold', 'aria-label':'About this space', 'data-key':'space-fold'},
+      h('a', {className:'space-fold-name', href:'#space/' + sid, 'data-key':'space-fold-name'}, spIcon(d, 'sm'), h('strong', {}, clean(d.name))),
+      tabs, h('span', {className:'meta space-fold-prog'}, doneN + ' of ' + rows.length + ' done')),
+    h('div', {role:'tabpanel', 'aria-label':'Review', 'data-key':'space-review'}, typeof reviewPage === 'function' ? reviewPage(sid) : null));
+  const body = tab === 'files' ? spFilesTab(d) : tab === 'chat' && typeof spaceChatTab === 'function' ? spaceChatTab(d, finished) : spWorkTab(d, rows, finished);
   return h('div', {className:'space-page stack', 'data-space-page':sid, 'data-key':'space-page-' + sid}, head, crew, tabs, body);
 }
 // a card per helper at work on one of the space's tickets: who, what it does, its steps, then Watch and what it needs
@@ -219,13 +231,15 @@ function spRows(d) {
   });
 }
 const SP_STATUS = {review:'In Review', waiting:'Waiting', active:'Working', ready:'Ready', open:'Backlog', blocked:'Blocked', done:'Done', dropped:"Won't do"};
-function spRowSub(x) {
+function spRowSub(x, asks) {
   const parts = [];
   const kind = x.kind === 'todo' ? ['check', 'To-do'] : x.kind === 'epic' ? ['cards', 'Epic'] : ['ticket', 'Ticket'];
   parts.push(h('span', {className:'task-kind', 'data-kind':x.kind}, iconEl(kind[0]), kind[1], x.key ? h('span', {className:'key'}, ' ' + x.key) : null));
   if (x.kind === 'epic') parts.push(spBar(x.subs.done, x.subs.total, x.subs.done + ' of ' + x.subs.total + ' tickets done'));
   else if (x.kind === 'ticket' && x.steps?.total) parts.push(x.steps.done + ' of ' + x.steps.total + ' steps');
-  if (x.kind !== 'todo' && x.status && !['active', 'ready', 'open'].includes(x.status)) parts.push(SP_STATUS[x.status] || x.status);
+  // ORCH-4412: a ticket whose question waits says "Asks you" (quiet amber), a link to this Space's Review
+  if (asks) parts.push(h('a', {className:'plan-ask', href:'#space/' + asks + '/review', 'data-key':'row-asks-' + x.id}, 'Asks you'));
+  else if (x.kind !== 'todo' && x.status && !['active', 'ready', 'open'].includes(x.status)) parts.push(SP_STATUS[x.status] || x.status);
   if (x.files) parts.push(h('span', {className:'clip-count', title:x.files + (x.files === 1 ? ' file' : ' files')}, iconEl('clip'), String(x.files)));
   if (x.note.trim()) parts.push('Note');
   return h('p', {className:'meta plan-row-sub'}, parts.flatMap((p, i) => i ? [h('span', {className:'dot-sep', 'aria-hidden':'true'}, '·'), p] : [p]));
@@ -251,7 +265,7 @@ function spRowMenu(sid, x) {
   return h('details', {className:'menu plan-row-menu', 'data-key':'row-menu-' + x.id}, h('summary', {className:'btn ghost sm icon', 'aria-label':'More for ' + x.title}, iconEl('more')),
     h('div', {className:'menu-pop menu-right', role:'menu'}, items));
 }
-function spRow(sid, x, finished) {
+function spRow(sid, x, finished, asks = new Set()) {
   const open = spUi.panel === sid + ':' + x.id;
   const slot = x.kind === 'todo' ? h('label', {className:'plan-row-tick'}, h('input', {type:'checkbox', checked:x.done ? '' : null, disabled:finished || null, 'data-sp-tick':x.id, 'data-space':sid, 'data-key':'tick-' + x.id, 'aria-label':(x.done ? 'Not done after all: ' : 'Mark done: ') + x.title}))
     : h('span', {className:'plan-row-glyph', 'data-kind':x.done ? 'done' : x.kind, title:x.done ? 'Done' : 'Finished on its own ticket'}, iconEl(x.done ? 'check' : x.kind === 'epic' ? 'cards' : 'ticket'));
@@ -259,7 +273,7 @@ function spRow(sid, x, finished) {
   const drag = !x.done && !finished;
   return h('li', {className:'plan-row' + (x.done ? ' is-done' : '') + (open ? ' is-open' : ''), 'data-key':'row-' + x.id, 'data-sp-row':x.id, 'data-stage':x.stage, draggable:drag ? 'true' : null},
     h('span', {className:'plan-row-grip', title:drag ? 'Drag to another place or stage' : null, 'aria-hidden':'true'}, drag ? iconEl('grip') : null), slot,
-    h('div', {className:'plan-row-main'}, title, spRowSub(x)),
+    h('div', {className:'plan-row-main'}, title, spRowSub(x, !x.done && asks.has(x.id) ? sid : '')),
     x.done ? h('span', {className:'plan-row-cells'}, h('span', {className:'meta'}, x.doneAt ? 'Done ' + age(x.doneAt) : 'Done')) : h('span', {className:'plan-row-cells'}, h('span', {className:'plan-row-who'}, spWho(x)), finished ? null : spStageChip(sid, x)),
     finished ? h('span') : spRowMenu(sid, x),
     open ? spPanel(sid, x) : null);
@@ -284,12 +298,10 @@ function spPanel(sid, x) {
     h('div', {className:'row task-panel-f'}, x.key ? h('a', {className:'btn outline sm', href:href(x.id)}, 'Open ' + x.key) : null, h('span', {className:'grow'}),
       h('button', {type:'button', className:'btn ghost sm', 'data-sp-act':'panel', 'data-space':sid, 'data-item':x.id}, 'Close')));
 }
-function spWorkTab(d, rows, needs, finished) {
+// ORCH-4412: the Needs you list left this tab for the Review tab (no double list); the head's line links there
+function spWorkTab(d, rows, finished) {
   const sid = d.id, open = rows.filter(x => !x.done), done = rows.filter(x => x.done).sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)));
-  const needRows = needs.map(i => i.question ? needQuestionRow(i) : needResultRow(i)).filter(Boolean);
-  const needsBox = needRows.length ? h('section', {className:'plan-group plan-needs', 'aria-label':'Needs you', 'data-key':'space-needs'},
-    h('header', {className:'plan-group-h'}, spDot('warning'), h('h2', {}, 'Needs you'), spCount(needRows.length)), needRows)
-    : h('p', {className:'meta space-calm', 'data-key':'space-needs'}, spDot('success'), 'Nothing needs you here.');
+  const asks = spAsks(sid);
   const files = spUi.addFiles;
   const add = finished ? null : h('form', {className:'plan-add', 'data-sp-add':sid, 'data-key':'space-add'},
     h('label', {className:'sr-only', for:'sp-add-in'}, 'Add a task'),
@@ -305,7 +317,7 @@ function spWorkTab(d, rows, needs, finished) {
     const mine = open.filter(x => x.stage === k);
     return h('section', {className:'plan-stage', 'data-sp-stage':k, 'data-space':sid, 'aria-label':w, 'data-key':'stage-group-' + k},
       h('h3', {className:'plan-stage-h'}, w, spCount(mine.length)),
-      mine.length ? h('ul', {className:'plan-list'}, mine.map(x => spRow(sid, x, finished))) : h('p', {className:'meta plan-stage-none'}, 'Nothing under ' + w + '.'));
+      mine.length ? h('ul', {className:'plan-list'}, mine.map(x => spRow(sid, x, finished, asks))) : h('p', {className:'meta plan-stage-none'}, 'Nothing under ' + w + '.'));
   });
   const shown = done.slice(0, 20);
   const doneBox = h('details', {className:'plan-done', open:spUi.doneOpen ? '' : null, 'data-sp-done':'1', 'data-key':'space-done'},
@@ -313,7 +325,7 @@ function spWorkTab(d, rows, needs, finished) {
     shown.length ? [h('ul', {className:'plan-list'}, shown.map(x => spRow(sid, x, finished))),
       done.length > shown.length ? h('p', {className:'meta plan-done-more'}, 'The newest ' + shown.length + ' of ' + done.length + '. ', h('a', {href:'#tickets?spaces=1'}, 'All on Tickets')) : null]
       : h('p', {className:'meta plan-done-more'}, 'Nothing done yet.'));
-  return h('div', {className:'stack', role:'tabpanel', 'data-key':'space-work'}, needsBox,
+  return h('div', {className:'stack', role:'tabpanel', 'data-key':'space-work'},
     h('section', {className:'plan-group', 'aria-label':'Plan', 'data-key':'space-plan'},
       h('header', {className:'plan-group-h'}, h('h2', {}, 'Plan'), h('span', {className:'meta'}, done.length + ' of ' + rows.length + ' done')),
       add,
@@ -427,7 +439,24 @@ function spEditDialog(sid) {
   d.append(form);
   window.orch.open(d);
 }
+// ORCH-4412: with questions still open the dialog first says so: "Answer them" opens the Space's Review, "Finish anyway"
+// finishes it (they keep waiting in the finished Space, and Home keeps its row). Nothing moves by itself.
 async function spFinish(sid) {
+  const sp = spUi.data.get(sid), open = spWaiting(sid);
+  if (open) {
+    const ask = dialog(open + (open === 1 ? ' question still open' : ' questions still open'), 'dialog sheet-phone');
+    const answer = h('a', {className:'btn primary', href:'#space/' + sid + '/review', 'data-key':'space-finish-answer'}, 'Answer them');
+    answer.addEventListener('click', () => window.orch.close(ask.d));
+    const anyway = h('button', {type:'button', className:'btn outline', 'data-key':'space-finish-anyway'}, 'Finish anyway');
+    anyway.addEventListener('click', async () => { await window.orch.close(ask.d); spFinishAsk(sid); });
+    ask.actions.prepend(answer, anyway);
+    ask.d.append(h('p', {}, 'They keep waiting in this Space after it is finished, and Home still shows them.'), ask.actions);
+    window.orch.open(ask.d);
+    return;
+  }
+  spFinishAsk(sid);
+}
+function spFinishAsk(sid) {
   const sp = spUi.data.get(sid);
   const {d, actions} = dialog('Finish ' + clean(sp?.name || 'this space') + '?', 'dialog sheet-phone');
   const go = h('button', {type:'button', className:'btn primary', 'data-key':'space-finish-go'}, 'Finish space');

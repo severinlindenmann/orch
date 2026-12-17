@@ -10,3 +10,12 @@ cards and a message the person sent, and its terminal (the click-through workspa
 screen, so the terminal pane says so). The pane split, picker and report card are kit widgets (gallery "Pane split").
 
 Not here yet (later Spaces tickets): the lead helper card and its first plan, "+ Helper", a space-level "Add a file".
+
+## Space Review (ORCH-4412, owner picked option A and draft D on ORCH-4410, 17 Dec 2026)
+- `space-review.html`: a Space's Review tab, the same review page (list and card) under the head folded to one line
+  (`.space-fold`); the tab carries the Space's number.
+- `space.html`: the Work tab without its Needs you list; the head says "3 questions wait for you" (link to the
+  Review tab), a waiting ticket's row says "Asks you".
+- `review-in-spaces.html`: the main Review with only the questions outside Spaces and the "In Spaces" block under
+  the Needs you list (a phone: right under the answers).
+- `space-review.js` and `space-review-data.js` draw the cards with the master's review deck; nothing is saved.

@@ -1,3 +1,4 @@
+import json
 import os
 import time
 
@@ -320,3 +321,81 @@ def test_a_folder_counts_only_its_own_case(built):
         con.close()
     assert [f["name"] for f in index.folder(built, "Finance")["folders"]] == []
     assert [f["name"] for f in index.folder(built, "finance")["folders"]] == ["q1"]
+
+
+def test_a_big_folder_comes_in_sorted_pages(ws):
+    # ORCH-4414: 20,000 files in one answer were 4.9 MB, over what the dashboard passes on
+    for i in range(25):
+        write(ws, f"Photos/img-{i:02d}.jpg", b"\xff\xd8\xff" + bytes(i), 1_790_000_000 + i)
+    write(ws, "Photos/Notes.txt", "x\n")  # written now: the newest
+    write(ws, "Photos/Sub/one.md", "x\n")
+    index.refresh(ws)
+    first = index.folder(ws, "Photos", limit=10)
+    assert first["total"] == 26 and len(first["files"]) == 10 and first["offset"] == 0
+    assert [f["name"] for f in first["files"]][:2] == ["img-00.jpg", "img-01.jpg"]
+    assert [f["path"] for f in first["folders"]] == ["Photos/Sub"]
+    rest = index.folder(ws, "Photos", offset=10, limit=100)
+    names = [f["name"] for f in first["files"] + rest["files"]]
+    assert rest["folders"] == [] and len(names) == 26 == len(set(names))
+    assert names[-1] == "Notes.txt"  # case does not split the order
+    big = index.folder(ws, "Photos", limit=3, sort="size", desc=True)
+    assert [f["name"] for f in big["files"]] == ["img-24.jpg", "img-23.jpg", "img-22.jpg"]
+    new = index.folder(ws, "Photos", limit=1, sort="changed", desc=True)
+    assert new["files"][0]["name"] == "Notes.txt"
+    assert len(index.folder(ws, "Photos", limit=10**6)["files"]) == 26  # capped, never refused
+    assert index.folder(ws, "Photos", sort="drop table")["total"] == 26  # an unknown sort is by name
+
+
+def test_rev_moves_only_when_the_list_changed(ws):
+    index.refresh(ws)
+    rev = index.status(ws)["rev"]
+    index.refresh(ws)
+    assert index.status(ws)["rev"] == rev  # a quiet re-check: the page does not redraw
+    write(ws, "new-note.md", "fresh\n")
+    index.refresh(ws)
+    assert index.status(ws)["rev"] > rev
+    rev = index.status(ws)["rev"]
+    (ws / "new-note.md").unlink()
+    index.refresh(ws)
+    assert index.status(ws)["rev"] > rev
+
+
+def test_a_changed_ticket_is_read_again_and_an_unchanged_one_is_not(ws, monkeypatch):
+    index.refresh(ws)
+    reads = []
+    real = index._ticket_of
+    monkeypatch.setattr(index, "_ticket_of", lambda *a: reads.append(a[1]) or real(*a))
+    index.refresh(ws)
+    assert reads == []
+    p = ws / ".orch" / "tickets" / "t_abc123.json"
+    t = json.loads(p.read_text())
+    t["title"] = "Check wholesale prices again"
+    p.write_text(json.dumps(t))
+    index.refresh(ws)
+    assert reads == ["t_abc123"]
+    hit = next(i for i in index.search(ws, "again")["items"] if i["ticket"] == "t_abc123")
+    assert hit
+
+
+def test_search_says_when_more_files_match_than_it_shows(ws):
+    for i in range(12):
+        write(ws, f"Many/apricot-{i}.md", "x\n")
+    index.refresh(ws)
+    assert index.search(ws, "apricot", limit=5)["more"] is True
+    assert index.search(ws, "apricot", limit=5, names_only=True)["more"] is True
+    got = index.search(ws, "apricot", limit=50)
+    assert got["more"] is False and len(got["items"]) == 12
+
+
+def test_a_ticket_file_that_cannot_be_read_now_is_read_again(ws, monkeypatch):
+    index.refresh(ws)
+    p = ws / ".orch" / "tickets" / "t_abc123.json"
+    whole = p.read_text()
+    p.write_text(whole[:20])  # half written
+    index._TICKET_CACHE.clear()
+    assert "t_abc123" not in index._tickets(ws)
+    st = p.stat()
+    p.write_text(whole[:20].ljust(len(whole[:20])))  # same size and time again, now readable below
+    p.write_text(whole)
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert "t_abc123" in index._tickets(ws)  # the failure was not kept
