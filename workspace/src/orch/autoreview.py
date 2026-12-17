@@ -38,14 +38,13 @@ import re
 import unicodedata
 from pathlib import Path
 
-from orch import config, ownerpick, runs, tickets
+from orch import config, ownerpick, pictures, runs, tickets
 from orch.errors import Refused
 
 BY = tickets.REVIEWER
 KINDS = ("screen", "campaign", "data", "code")
 PICTURE = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 DATA_EXT = (".csv", ".tsv", ".xlsx", ".xls", ".json", ".jsonl", ".parquet", ".sql", ".db", ".sqlite", ".ods")
-WIDTHS = ("1280", "1920", "390")
 POINTS_MAX = 20
 LINE_MAX = 1500
 
@@ -185,15 +184,10 @@ def _short(text, n: int = 60) -> str:
     return t if len(t) <= n else t[: n - 1].rstrip() + "…"
 
 
-def _pictures(ticket: dict) -> tuple[bool, list[str]]:
-    """(any picture, the widths 1280/1920/390 that no picture names)."""
-    pics = [
-        e
-        for e in _evidence(ticket)
-        if e.get("type") == "file" and str(e.get("ref") or "").lower().endswith(PICTURE)
-    ]
-    said = " ".join(" ".join(str(e.get(k) or "") for k in ("ref", "title", "summary")) for e in pics)
-    return bool(pics), [w for w in WIDTHS if not re.search(rf"(?<!\d){w}(?!\d)", said)]
+def _pictures(root: Path, ticket: dict, facts: list[dict | None]) -> dict:
+    """ORCH-4328: the one picture check: results only (never a before picture or the owner's own picture),
+    widths read from the pictures themselves."""
+    return pictures.check(root, ticket, [f for f in facts if isinstance(f, dict)])
 
 
 def _passed_check(ticket: dict) -> bool:
@@ -281,14 +275,19 @@ def decide(root: Path, ticket: dict, facts: list[dict | None], sent_back: int = 
     if kind == "code" and not prs:
         point("a pull request with the code", False, "(none linked)")
     elif kind == "screen":
-        any_pic, widths = _pictures(ticket)
-        if not any_pic:
-            point("pictures of the screen", False, "(none on the ticket)")
+        pics = _pictures(root, ticket, facts)
+        widths = [str(w) for w in pictures.WIDTHS if w not in pics["widths"]]
+        if pics["no_picture"]:
+            point("pictures of the screen", False, f"({pics['line']})")
+        elif not pics["results"]:
+            only = pics["owner"] or pics["before"]
+            what = "(only a before or the person's own picture)" if only else "(none on the ticket)"
+            point("pictures of the screen", False, what)
         else:
             point(
                 "pictures at 1280, 1920 and 390 px wide",
                 not widths,
-                f"(no picture says {', '.join(widths)} px)",
+                f"(no picture is {', '.join(widths)} px wide)",
             )
     elif kind == "campaign":
         material = [e for e in _evidence(ticket) if e.get("type") in ("file", "url")]

@@ -47,7 +47,7 @@ def on(proj, run):
     assert run("config", "set", "workflow.reviewer_look", "on", "--by", "human:tester")[0] == 0
 
 
-def _finished(proj, run, new_ticket, picture=True, title="Top bar on one row"):
+def _finished(proj, run, new_ticket, picture=True, title="Top bar on one row", name="bar-1280"):
     tid = new_ticket(title)
     assert run("ticket", "tidy", tid, title, "--description", "d", "--done-when", "the top bar fits one row",
                "--by", "human:tester")[0] == 0  # fmt: skip
@@ -55,7 +55,7 @@ def _finished(proj, run, new_ticket, picture=True, title="Top bar on one row"):
                "--by", "human:tester")[0] == 0  # fmt: skip
     ev = ["--pr", PR]
     if picture:
-        pic = proj / "files" / f"{tid}-bar-1280.png"
+        pic = proj / "files" / f"{tid}-{name}.png"
         pic.parent.mkdir(exist_ok=True)
         pic.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 32)
         ev += ["--file", str(pic.relative_to(proj))]
@@ -112,6 +112,14 @@ def test_a_look_change_without_pictures_goes_back_once(proj, run, new_ticket, fa
     assert tickets.load(proj, tid)["status"] == "review"
     assert _lines(proj, tid)[-1].startswith("Left for you by the Reviewer: ")
     assert lookreview.read_state(proj)["open"] is None
+
+
+def test_only_a_before_picture_goes_back_like_no_picture(proj, run, new_ticket, facts, on, starts):
+    """ORCH-4328 (the ORCH-3528 case): the before shot on a task is no picture of the result."""
+    tid = _finished(proj, run, new_ticket, name="bar-before-1280")
+    res = reviewer.run(proj)
+    assert [a["verdict"] for a in res["actions"]] == ["back"]
+    assert "(only a before picture or the person's own picture)" in _lines(proj, tid)[-1]
 
 
 @pytest.mark.parametrize("what", ["security", "question", "closed"])
