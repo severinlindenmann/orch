@@ -174,3 +174,16 @@ enum MessageSigner {
         return (Int64(data.count), SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
     }
 }
+
+/// The phone's own key, as other files name it.
+typealias PhoneKeyValue = Curve25519.Signing.PrivateKey
+
+extension MessageSigner {
+    /// Send to orch (ORCH-4004): the envelope of a drop message; each file's size and SHA-256 come from the drop's own
+    /// copy on the phone (blob id -> facts). nil without a key: the message then goes unsigned, as every send without one.
+    static func dropEnvelope(_ r: SendRequest, phoneId: String, key: PhoneKeyValue?,
+                             facts: [String: (size: Int64, sha256: String)]) -> SignedEnvelope? {
+        guard let key else { return nil }
+        return sign(r, phoneId: phoneId, key: key) { facts[$0] }
+    }
+}

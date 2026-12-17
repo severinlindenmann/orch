@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 // Send to orch (ORCH-4004): the share extension starts the upload of the shared originals in a background URLSession,
 // so they go up even when the person never opens orch (spike finding 3). iOS finishes the upload after the extension is
-// gone and wakes the app, which records the blob ids and sends the drop message (signed with the phone's key, which
+// gone and wakes the app, which records the blob ids and sends the drop message (with the phone's own key, which
 // the extension never sees). Built into the app and the share extension.
 
 /// What the extension needs to upload a file (`POST /v1/phone/blobs`) and nothing else: the relay address, this phone's

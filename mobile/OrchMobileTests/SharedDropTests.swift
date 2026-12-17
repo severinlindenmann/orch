@@ -325,16 +325,6 @@ final class SharedDropTests: XCTestCase {
         }
     }
 
-    func testTheSignedBodyCarriesDrop() throws {
-        var r = SendRequest(to: ws, clientId: UUID().uuidString.lowercased(), text: "x")
-        r.drop = true
-        let env = try XCTUnwrap(MessageSigner.sign(r, phoneId: "ph_1", key: Curve25519.Signing.PrivateKey()) { _ in nil })
-        let bytes = try XCTUnwrap(MessageSignature.b64urlDecodeStrict(env.signed))
-        let written = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any])
-        let body = try XCTUnwrap(written["body"] as? [String: Any])
-        XCTAssertEqual(body["drop"] as? Bool, true, "the relay copies drop into the body: what the phone wrote must say it too")
-    }
-
     func testADropTextIsNeverABubble() throws {
         let b = try JSONCoding.decoder.decode(TextBody.self, from: Data(#"{"text":"a note","drop":true}"#.utf8))
         XCTAssertTrue(b.isDrop)

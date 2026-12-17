@@ -23,11 +23,11 @@ enum SharedDropSender {
         { _, f, url in try await client.uploadBlob(file: url, contentType: mime(f.type)) }
     }
 
-    /// `workspaces`: the paired workspaces (a drop for one that is gone goes to the first). `key`: this phone's signing key
-    /// (nil = unsigned, as every send without a key).
+    /// `workspaces`: the paired workspaces (a drop for one that is gone goes to the first). `key`: this phone's own key
+    /// (nil = the message goes without an envelope, as every send without a key).
     @MainActor
     static func send(_ store: SharedDropStore, as phone: String, using client: any RelayAPI, workspaces: [String] = [],
-                     upload: Upload? = nil, key: Curve25519.Signing.PrivateKey? = nil, now: Date = Date()) async -> Result {
+                     upload: Upload? = nil, key: PhoneKeyValue? = nil, now: Date = Date()) async -> Result {
         let upload = upload ?? direct(client)
         var result = Result()
         store.forgetOld(now: now)
@@ -62,11 +62,9 @@ enum SharedDropSender {
             guard let to = target(drop, workspaces), var request = request(for: drop, state: state, to: to) else {
                 result.waiting.append(drop.id); continue
             }
-            if let key {
-                request.envelope = MessageSigner.sign(request, phoneId: phone, key: key) { blob in
-                    drop.files.first { state.blobIds[$0.file] == blob }.map { (size: Int64($0.size), sha256: $0.sha256) }
-                }
-            }
+            var facts: [String: (size: Int64, sha256: String)] = [:]
+            for f in drop.files { if let b = state.blobIds[f.file] { facts[b] = (Int64(f.size), f.sha256) } }
+            request.envelope = MessageSigner.dropEnvelope(request, phoneId: phone, key: key, facts: facts)
             do {
                 let receipt = try await client.send(request)
                 state.messageId = receipt.id
