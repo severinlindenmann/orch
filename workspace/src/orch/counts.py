@@ -19,6 +19,9 @@ nothing is stored.
   for that ticket's Check card, so the ticket is counted once.
   ORCH-2431: a parked ticket (parked.py: in Backlog, or waiting on a time, a ticket or something outside) is
   never counted; it is In progress or Not started until it comes back.
+  ORCH-4412: an item of a ticket in a Space carries that Space (`space`, read from the ticket, so a ticket
+  moved into or out of a Space moves its items at once). `count` stays every item; `outside` is the number
+  the main Review, its menu badge and Home's own rows show, `spaces` {space id: n} the number of each Space.
 - progress / step: every task counts, a won't-do task too (it is finished, never "skipped"); the step is the
   task being done, else the first open one, "Step n of total".
 - helper / working: the helper state of a LIVE run only (runwatch's one helper state); a ticket marked Working
@@ -86,6 +89,13 @@ def task_word(task: dict) -> str:
 
 def _counts(ticket: dict) -> bool:
     return isinstance(ticket.get("id"), str) and ticket.get("general") is not True
+
+
+def space_of(ticket) -> str | None:
+    """The Space a ticket is in (ORCH-4412: its questions belong there), None when it is in none. A sub-ticket
+    carries its parent's Space on itself (spaces.py), so the ticket alone says it."""
+    sid = ticket.get("space") if isinstance(ticket, dict) else None
+    return sid if isinstance(sid, str) and sid else None
 
 
 def quiet(root, tickets: list[dict]) -> dict:
@@ -157,6 +167,7 @@ def needs_you_items(
     for t in tickets:
         if not isinstance(t, dict) or not _counts(t) or t["id"] not in awake:
             continue  # ORCH-2431: a parked ticket asks nothing now; its questions come back with it
+        start = len(out)
         asked = 0
         if t.get("status") not in OPEN_DONE:
             for q in t.get("questions") or []:
@@ -172,6 +183,10 @@ def needs_you_items(
             out.append({"ticket": t["id"], "question": None})
         elif failed_start(t) and not asked:  # its question is the row then, as on Home
             out.append({"ticket": t["id"], "question": None, "start": True})
+        sid = space_of(t)
+        if sid:  # ORCH-4412: every item of a Space ticket belongs to that Space's Review
+            for i in out[start:]:
+                i["space"] = sid
     return out
 
 
@@ -182,19 +197,25 @@ def failed_start(ticket: dict) -> bool:
 
 
 def needs_you(tickets: list[dict], hidden: dict | None = None, stopped: list | None = None) -> dict:
-    """{count, questions, results, failed, stopped, tickets, items}: the one "N things need you" number, its
-    parts and the items it counts (a page that hides a row for a moment, an answer being sent, takes that
-    item off)."""
+    """{count, questions, results, failed, stopped, tickets, items, outside, spaces}: the one "N things need
+    you" number, its parts and the items it counts (a page that hides a row for a moment, an answer being
+    sent, takes that item off). outside: the items of tickets in no Space (the main Review's number); spaces:
+    {space id: n} for each Space with items (ORCH-4412)."""
     items = needs_you_items(tickets, hidden, stopped)
     questions = sum(1 for i in items if i["question"])
     failed = sum(1 for i in items if i.get("start"))
     halted = sum(1 for i in items if i.get("stopped"))
     seen: list[str] = []
+    per_space: dict[str, int] = {}
     for i in items:
         if i["ticket"] not in seen:
             seen.append(i["ticket"])
+        if i.get("space"):
+            per_space[i["space"]] = per_space.get(i["space"], 0) + 1
     return {
         "count": len(items),
+        "outside": len(items) - sum(per_space.values()),
+        "spaces": per_space,
         "questions": questions,
         "results": len(items) - questions - failed - halted,
         "failed": failed,

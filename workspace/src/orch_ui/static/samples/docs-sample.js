@@ -730,6 +730,11 @@ window.DOCS_SAMPLE = {
      ]
     },
     {
+     "who": "orch",
+     "text": "The space's questions wait in its own Review",
+     "detail": "The Review tab of the space, with its number. The main Review, its number and the ticket list leave them out; the main Review and Home show one line per space that waits."
+    },
+    {
      "who": "you",
      "text": "You finish the space when the topic is done",
      "decision": true,
@@ -738,6 +743,10 @@ window.DOCS_SAMPLE = {
        "if": "A helper still works on one of its tickets",
        "then": "orch refuses until it stopped",
        "stop": true
+      },
+      {
+       "if": "Questions of the space still wait",
+       "then": "orch says so first: answer them, or finish anyway and they keep waiting there"
       },
       {
        "if": "Nothing runs",
@@ -773,12 +782,12 @@ window.DOCS_SAMPLE = {
       "put a ticket in it, with its sub-tickets"
      ],
      [
-      "orch space lead start \"<space>\"",
-      "start (or stop) the space's lead helper; orch space reports: what it was told"
+      "orch review list --space \"<space>\"",
+      "what waits in the space's own Review"
      ],
      [
-      "orch space keep \"<space>\"",
-      "keep the proposed first plan (drop: throw it away)"
+      "orch space lead start \"<space>\"",
+      "start (or stop) the space's lead helper; orch space keep or drop: its proposed first plan"
      ],
      [
       "orch space hold \"<space>\" <ticket>",

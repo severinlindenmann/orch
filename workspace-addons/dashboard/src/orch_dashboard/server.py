@@ -539,6 +539,43 @@ def _services_stamp():
         return None
 
 
+# ORCH-4388: the web app description that lets a browser install the dashboard as its own app window
+APP_MANIFEST = "manifest.webmanifest"
+APP_TITLE_META = b'<meta name="apple-mobile-web-app-title" content="orch">'
+
+
+def app_name(root) -> str:
+    """The installed app's name (ORCH-4388, owner q1): this workspace's own name, or its folder's, so each
+    workspace's app in the Dock or on the home screen can be told apart. Empty when there is no name."""
+    folder = root.name if root is not None else ""
+    try:
+        from orch import config  # a stand-alone dashboard has no orch to ask: then the folder's name
+
+        name = config.workspace_name(root) or folder
+    except Exception:  # noqa: BLE001 - no orch or an unreadable config: the folder's name
+        name = folder
+    return "".join(c for c in str(name) if c.isprintable()).strip()[:40]
+
+
+def app_manifest(name: str) -> bytes:
+    """manifest.webmanifest with the workspace's name in it (served fresh: no ?v=, never kept)."""
+    m = json.loads(web_file(APP_MANIFEST))
+    if name:
+        m["name"], m["short_name"] = f"orch · {name}", name
+    return json.dumps(m, ensure_ascii=False).encode()
+
+
+def named_page(page: bytes, name: str) -> bytes:
+    """The dashboard page with the home-screen title set to the workspace's name."""
+    if not name:
+        return page
+    from html import escape
+
+    return page.replace(
+        APP_TITLE_META, b'<meta name="apple-mobile-web-app-title" content="%s">' % escape(name).encode()
+    )
+
+
 STATIC_EXT = (".css", ".js", ".svg", ".png", ".ico", ".woff", ".woff2")
 # /api/file with its version in the link (ORCH-524): fetched once, then served from the browser's cache
 FILE_KEPT = "private, max-age=31536000, immutable"
@@ -894,6 +931,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         # folder, its Windows rights, the session file read twice) cost 0.3-0.5 s per file on Windows: 5 s before
         # any content. They pass below anyway; the sign-in still guards the page itself and every data read.
         if not path.startswith(_PRIVATE_PREFIXES) and path.lower().endswith(STATIC_EXT):
+            return True
+        if (
+            path == "/" + APP_MANIFEST
+        ):  # ORCH-4388: a browser fetches it without the sign-in cookie; no data in it
             return True
         if self._signed_in() or getattr(self, "_frame", None) or self._frame_static(path):
             return True
@@ -2071,14 +2112,27 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "logo.svg",
             "favicon.svg",
             "apple-touch-icon.png",
+            "icon-192.png",
+            "icon-512.png",
+            "icon-maskable-512.png",
         ):
             if name == "index.html":  # the page itself is never kept: it is where the sign-in starts
                 if (
                     self._signin_only()
                 ):  # ORCH-3438: nothing of the dashboard before the sign-in, not even a frame
                     return self._send(200, versioned_page(web_file("signin.html")), TYPES[".html"])
-                return self._send(200, versioned_page(web_file(name)), TYPES[".html"])
+                return self._send(
+                    200, named_page(versioned_page(web_file(name)), app_name(self.root)), TYPES[".html"]
+                )
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
+        if (
+            name == APP_MANIFEST
+        ):  # ORCH-4388: install as an app (Dock, Start menu, home screen) in its own window
+            # The workspace's name only for a signed-in browser (the link sends the cookie: use-credentials); the
+            # sign-in page names no workspace, so a browser that is not signed in gets the plain orch one. Never kept:
+            # what it says depends on the sign-in.
+            name = "" if self._signin_only() else app_name(self.root)
+            return self._send(200, app_manifest(name), "application/manifest+json")
         # Browsers still ask for favicon.ico on some pages; a 404 there is a page error in the console.
         if name == "favicon.ico":
             return self._send_static(web_file("favicon.svg"), TYPES[".svg"])

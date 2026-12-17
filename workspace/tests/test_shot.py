@@ -274,7 +274,15 @@ def test_narrow_width_lays_out_that_wide(tmp_path, monkeypatch):
         "<!doctype html><body style='margin:0'><div id=b style='height:40px;background:#000'></div>"
         "<script>b.style.width=(innerWidth/2)+'px'</script>"
     )
-    png = cli_shot.shoot(str(f), [390], tmp_path, "w", 200, 5)[0].read_bytes()
+    try:
+        png = cli_shot.shoot(str(f), [390], tmp_path, "w", 200, 5)[0].read_bytes()
+    except Refused as e:
+        # A busy Windows runner can leave even the fresh browser stuck or end it mid-picture (ci on
+        # f7408984, ORCH-4427). That is the machine, not the 390 wide layout this test is about: one
+        # more run with a new browser.
+        if "did not answer in time" not in str(e) and "wide ()." not in str(e):
+            raise
+        png = cli_shot.shoot(str(f), [390], tmp_path, "w", 200, 5)[0].read_bytes()
     assert struct.unpack(">II", png[16:24]) == (390, 200)
     assert _bar_width(png) == 195
 
