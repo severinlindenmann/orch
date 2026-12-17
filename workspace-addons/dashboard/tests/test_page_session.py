@@ -600,6 +600,16 @@ ACT_ARGS = {
     "chat.make_ticket": {"id": "m_abcdefghijkl"},
     "chat.move": {"id": "m_abcdefghijkl", "to": "chat"},  # ORCH-3060: Move / Undo in Chat
     "inbox.put": {"items": ["m_0123456789abcdef"], "ticket": TID},  # ORCH-4001: the Inbox
+    # ORCH-4224: the Spaces list and a Space page
+    "space.new": {"name": "Summer camp 2027"},
+    "space.edit": {"space": "s_abc123", "goal": "Forty children"},
+    "space.todo": {"space": "s_abc123", "text": "Book the bus"},
+    "space.done": {"space": "s_abc123", "item": "d1"},
+    "space.move": {"space": "s_abc123", "item": "d1", "stage": "later"},
+    "space.remove": {"space": "s_abc123", "item": "d1"},
+    "space.notes": {"space": "s_abc123", "text": "Two need gluten-free food."},
+    "space.finish": {"space": "s_abc123"},
+    "space.reopen": {"space": "s_abc123"},
     "inbox.new": {"items": ["b_0123456789abcdef"]},
     "inbox.delete": {"items": ["m_0123456789abcdef"]},
     "inbox.restore": {"items": ["m_0123456789abcdef"]},

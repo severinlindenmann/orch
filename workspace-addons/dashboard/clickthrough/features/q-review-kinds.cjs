@@ -58,18 +58,22 @@ module.exports = {
     await act('review.answer', () => button(/^\s*Looks good/).click());
     must(answer(draft) !== '[null]', 'the draft has no answer after Looks good on the page');
 
-    // 3. the poster choice: B, then Pick one
+    // 3. the poster choice (ORCH-4241: every option is a picture, so a tap on B's picture opens it big): Pick B, Use B
     await show(choice);
     await host().locator('button').filter({ hasText: /^\s*B\s*Loud red/ }).first().click();
-    await act('review.answer', () => button(/^\s*(Pick one|Use B)/).click());
+    const big = host().locator('.swipe-chooser');
+    await big.waitFor();
+    must((await big.locator('.swipe-viewer-bar strong').innerText()).includes('B · Loud red'), 'the big view does not show B');
+    await big.getByRole('button', { name: 'Pick B', exact: true }).click();
+    await act('review.answer', () => big.locator('.swipe-chooser-use').click());
     must(/B/.test(answer(choice)), `the poster choice was answered ${answer(choice)}, not B`);
 
     // 4. Merge: the stand-in gh merged exactly the shown commit
     await show(merge);
-    must(/Exact version/.test(await host().innerText()), 'the merge card does not name the exact version it merges');
+    must(/Version [0-9a-f]{7}/.test(await host().innerText()), 'the merge card does not name the exact version it merges');
     const log = path.join(home, 'standin-merged');  // shared by every click-through of the run: only what this click adds counts
     const before = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').length : 0;
-    must(/See the changes/.test(await host().innerText()), 'the release card has no See the changes link (R3, ORCH-2316)');
+    must(await host().locator('.swipe-merge .swipe-filerow a').filter({ hasText: /^Open$/ }).count() === 1, 'the merge card has no Open row for its change (ORCH-4241)');
     await act('review.answer', () => button(/^\s*Put it live/).click());  // R3 (draft r3-b): the merge button says Put it live
     const added = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').slice(before) : '';
     must(added.includes('https://github.com/standin/lunch/pull/7') && added.includes('--match-head-commit ' + standins.head),

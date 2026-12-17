@@ -267,6 +267,30 @@
     })).filter((r) => r.dashboard || r.tiles.length);
   }
 
+  // Your workspaces (ORCH-4249, the relay page /login): every workspace the person has a right on (GET /app/places),
+  // in the relay's order. Each row: its state ('open' with a dashboard address and heard from lately, 'offline', or
+  // 'noaddress'), how many things need the person there (`needs`: a number for the workspaces the web app shows,
+  // else null = not known here), its pins as Start tiles, and a plain link to its dashboard on its own computer
+  // while it is online and sent its port. `needsOf(id)` gives the count or null.
+  function placeRows(places, needsOf) {
+    const rows = (Array.isArray(places) ? places : []).slice(0, 200).filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string').map((p) => {
+      const dash = dashboardUrl(p.dashboard_url), online = p.online === true;
+      const port = Number.isInteger(p.local_port) && p.local_port >= 1024 && p.local_port <= 65535 ? p.local_port : null;
+      const n = needsOf ? needsOf(p.id) : null;
+      return {
+        id: p.id, name: [...p.name.split(/[\r\n]+/).join(' ').trim()].slice(0, 80).join(''), icon: p.icon || null, color: p.color || null,
+        state: !dash ? 'noaddress' : online ? 'open' : 'offline', dashboard: dash, last_seen: p.last_seen || null,
+        needs: Number.isInteger(n) && n >= 0 ? n : null,
+        local: online && port ? 'http://127.0.0.1:' + port + '/' : null,
+        tiles: startRows([{ id: p.id, name: p.name, dashboard_url: null, pins: p.pins }]).flatMap((r) => r.tiles),
+      };
+    });
+    const busy = rows.filter((r) => r.needs > 0);
+    const total = busy.reduce((a, r) => a + r.needs, 0);
+    const summary = !total ? '' : total + (total === 1 ? ' thing needs' : ' things need') + ' you in ' + busy.length + (busy.length === 1 ? ' workspace.' : ' workspaces.');
+    return { rows, summary };
+  }
+
   // Comment pins (AnchorMaker): a spot on a picture as millionths from the top-left, clamped; a spot on a page as a
   // selector and/or quote with the scroll offset and the page's width. The feedback that is sent (message.schema.json
   // feedback): approve with no pins, or changes with at least one.
@@ -312,7 +336,7 @@
 
   const api = { ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
-    mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, imageAnchor, htmlAnchor, feedbackOf,
+    mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.OrchWebRules = api;

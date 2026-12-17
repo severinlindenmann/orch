@@ -39,8 +39,9 @@ pub fn workspace(c: &Connection, h: &HeaderMap) -> Res<String> {
     match hash {
         Some(hh) if ct_eq(&hh, &token_hash(tok)) => {
             c.execute(
-                "UPDATE workspaces SET last_seen=?2, idle_warned_at=NULL, orch_version=COALESCE(?3, orch_version) WHERE id=?1",
-                rusqlite::params![id, now(), client_version(h)],
+                "UPDATE workspaces SET last_seen=?2, idle_warned_at=NULL, orch_version=COALESCE(?3, orch_version),
+                 local_port=COALESCE(?4, local_port) WHERE id=?1",
+                rusqlite::params![id, now(), client_version(h), crate::places::local_port(h)],
             )?;
             Ok(id.to_string())
         }

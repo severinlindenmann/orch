@@ -469,3 +469,30 @@ def test_files_folder_made_by_another_writer_at_the_same_moment(proj, run, monke
     monkeypatch.undo()
     doc = space_file(proj, sp["id"])
     assert [d["files"] for d in doc["todos"]] == [["a.txt"]]
+
+
+def test_todo_note_and_taking_a_file_off(proj, run, space_ok):
+    """ORCH-4224: the Space page's task panel keeps a note on a to-do and takes one of its files off again."""
+    sp = new_space(run)
+    (proj / "wall.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 16)
+    (proj / "plan.txt").write_text("plan", encoding="utf-8")
+    ok(run, "space", "todo", sp["id"], "Camera on the wall", "--file", "wall.png", "--file", "plan.txt")
+    d = ok(
+        run, "space", "todo", sp["id"], "--item", "d1", "--note", "No power outlet outside.\nSee the picture."
+    )["todo"]
+    assert d["note"] == "No power outlet outside.\nSee the picture." and d["files"] == [
+        "wall.png",
+        "plan.txt",
+    ]
+    assert ok(run, "space", "show", sp["id"])["rows"][0]["note"].startswith("No power outlet")
+    space_ok(space_file(proj, sp["id"]))
+    files = proj / ".orch" / "spaces" / sp["id"] / "files"
+    d = ok(run, "space", "todo", sp["id"], "--item", "d1", "--remove-file", "wall.png")["todo"]
+    assert d["files"] == ["plan.txt"] and not (files / "wall.png").exists() and (files / "plan.txt").exists()
+    assert "no file called" in refused(
+        run, "space", "todo", sp["id"], "--item", "d1", "--remove-file", "x.png"
+    )
+    assert "Name the to-do" in refused(run, "space", "todo", sp["id"], "New", "--remove-file", "plan.txt")
+    d = ok(run, "space", "todo", sp["id"], "--item", "d1", "--note", "")["todo"]
+    assert "note" not in d
+    assert "<" in refused(run, "space", "todo", sp["id"], "--item", "d1", "--note", "<script>")

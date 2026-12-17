@@ -1597,3 +1597,375 @@ async fn read_aloud_counts_the_persons_month_and_limits_each_browser() {
     let v: Value = r.json().await.unwrap();
     assert_eq!(v["error"], "rate_limited", "{v}");
 }
+
+// ---------- one-click continue (ORCH-4249) ----------
+
+/// A web sign-in that also returns the continue cookie (`None` when the relay set none or cleared it).
+async fn sign_in_cont(t: &T, p: &Person) -> (String, Option<String>) {
+    let s = app_start(t).await;
+    let code = pages(t, &s, p).await;
+    let r = finish(t, &s, &code, &s.verifier, Some(&s.flow_cookie)).await;
+    assert_eq!(r.status(), 200);
+    let sess = pair(&cookie_of(&r, "__Host-orch_app").unwrap());
+    let cont = cookie_of(&r, "__Secure-orch_cont").unwrap();
+    if cont.contains("Max-Age=0") {
+        return (sess, None);
+    }
+    for part in [
+        "HttpOnly",
+        "Secure",
+        "SameSite=Lax",
+        "Path=/signin",
+        "Max-Age=604800",
+    ] {
+        assert!(cont.contains(part), "{cont}");
+    }
+    (sess, Some(pair(&cont)))
+}
+
+/// A workspace's sign-in flow that goes back to `back`: (flow path, verifier).
+async fn ws_flow(t: &T, w: &Ws, back: &str) -> (String, String) {
+    let verifier = orch_relay::util::rand_token("", 32);
+    let challenge = B64URL.encode(Sha256::digest(verifier.as_bytes()));
+    let (s, v) = t
+        .call(
+            w,
+            "POST",
+            "/v1/signin/flows",
+            Some(json!({"state": orch_relay::util::rand_token("", 16), "nonce": orch_relay::util::rand_token("", 16),
+                "code_challenge": challenge, "code_challenge_method": "S256", "return_to": back})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    (
+        v["url"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches(ORIGIN)
+            .to_string(),
+        verifier,
+    )
+}
+
+async fn flow_page(t: &T, path: &str, cookie: Option<&str>) -> String {
+    let mut r = http().get(format!("{}{path}", t.base));
+    if let Some(c) = cookie {
+        r = r.header("Cookie", c);
+    }
+    let r = r.send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    r.text().await.unwrap()
+}
+
+async fn press_continue(t: &T, path: &str, cookie: &str, origin: &str) -> reqwest::Response {
+    http()
+        .post(format!("{}{path}/continue", t.base))
+        .header("Origin", origin)
+        .header("Cookie", cookie)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn continue_as_opens_a_dashboard_with_one_click_only_on_its_own_address_and_ends_with_the_session(
+) {
+    let t = start().await;
+    let (a, b) = (t.add_ws("Studio").await, t.add_ws("Other").await);
+    let p = person(&t, "Anna", rights(&[(&a, "owner")])).await;
+    for (w, u) in [
+        (&a, "https://studio.example.com"),
+        (&b, "https://other.example.com"),
+    ] {
+        let (s, _) = t
+            .admin_json(
+                "PUT",
+                &format!("/admin/api/workspaces/{}/dashboard", w.id),
+                Some(json!({ "url": u })),
+            )
+            .await;
+        assert_eq!(s, 200);
+    }
+    const BACK: &str = "https://studio.example.com/signin/relay/back";
+    let (sess, cont) = sign_in_cont(&t, &p).await;
+    let cont = cont.expect("a typed code on an own computer gives the continue cookie");
+
+    // the dashboard's flow: the page offers Continue as Anna, with the workspace and its address
+    let (path, verifier) = ws_flow(&t, &a, BACK).await;
+    let page = flow_page(&t, &path, Some(&cont)).await;
+    assert!(
+        page.contains("Continue as Anna")
+            && page.contains("Studio")
+            && page.contains("studio.example.com"),
+        "{page}"
+    );
+    assert!(page.contains("Use another account"));
+    // without the cookie, with ?other=1, or with only the session cookie: the normal form
+    for (q, ck) in [
+        ("", None),
+        ("?other=1", Some(cont.as_str())),
+        ("", Some(sess.as_str())),
+    ] {
+        let page = flow_page(&t, &format!("{path}{q}"), ck).await;
+        assert!(
+            !page.contains("Continue as") && page.contains("Password"),
+            "{q}"
+        );
+    }
+    // the click from another site is refused; from the relay's own page it hands back a code
+    let r = press_continue(&t, &path, &cont, "https://evil.example").await;
+    assert_eq!(r.status(), 403);
+    let r = press_continue(&t, &path, &cont, ORIGIN).await;
+    assert_eq!(r.status(), 303);
+    let to = location(&r);
+    assert!(to.starts_with(&format!("{BACK}?code=sc_")), "{to}");
+    let (s, v) = t
+        .call(
+            &a,
+            "POST",
+            "/v1/signin/exchange",
+            Some(json!({"code": query(&to, "code").unwrap(), "code_verifier": verifier})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let ticket: Value = serde_json::from_str(v["ticket"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        (ticket["sub"].as_str(), ticket["amr"].clone()),
+        (Some(p.id.as_str()), json!(["web"]))
+    );
+    // the flow is spent: a second click does nothing
+    let r = press_continue(&t, &path, &cont, ORIGIN).await;
+    assert_ne!(r.status(), 303);
+
+    // a workspace without a right, or a flow back to 127.0.0.1: never offered, and the click is refused
+    let (path_b, _) = ws_flow(&t, &b, "https://other.example.com/signin/relay/back").await;
+    assert!(!flow_page(&t, &path_b, Some(&cont))
+        .await
+        .contains("Continue as"));
+    let (path_l, _) = ws_flow(&t, &a, "http://127.0.0.1:64381/signin/relay/back").await;
+    assert!(!flow_page(&t, &path_l, Some(&cont))
+        .await
+        .contains("Continue as"));
+    let r = press_continue(&t, &path_l, &cont, ORIGIN).await;
+    assert_eq!(r.status(), 303);
+    assert!(
+        location(&r).ends_with("?other=1"),
+        "back to the normal form"
+    );
+
+    // older than 7 days since the last code: no more; a fresh code (step-up) starts it again with a new cookie
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE web_sessions SET stepup_at=stepup_at-?1",
+            [orch_relay::webapp::CONTINUE_SECS + 1],
+        )
+        .unwrap();
+    let (path2, _) = ws_flow(&t, &a, BACK).await;
+    assert!(!flow_page(&t, &path2, Some(&cont))
+        .await
+        .contains("Continue as"));
+    let r = app_req(&t, reqwest::Method::POST, "/app/stepup", Some(&sess))
+        .json(&json!({"code": fresh_code(&t, &p)}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let cont2 = pair(&cookie_of(&r, "__Secure-orch_cont").unwrap());
+    assert!(
+        !flow_page(&t, &path2, Some(&cont))
+            .await
+            .contains("Continue as"),
+        "the old cookie is replaced"
+    );
+    assert!(flow_page(&t, &path2, Some(&cont2))
+        .await
+        .contains("Continue as Anna"));
+
+    // Sign out on every browser: this one and the others end, and continue with them
+    let (sess_b, cont_b) = sign_in_cont(&t, &p).await;
+    let cont_b = cont_b.unwrap();
+    // a code handed to a dashboard just before, not yet exchanged
+    let (path3, verifier3) = ws_flow(&t, &a, BACK).await;
+    let r = press_continue(&t, &path3, &cont2, ORIGIN).await;
+    assert_eq!(r.status(), 303);
+    let pending = query(&location(&r), "code").unwrap();
+    let r = app_req(&t, reqwest::Method::POST, "/app/signout-all", Some(&sess))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(cookie_of(&r, "__Secure-orch_cont")
+        .unwrap()
+        .contains("Max-Age=0"));
+    assert_eq!(phone_ws(&t, &sess).await.0, 401);
+    assert_eq!(phone_ws(&t, &sess_b).await.0, 401);
+    // and the person's generation went up: dashboards end their relay sign-in at their next check
+    let (_, v) = t
+        .call(
+            &a,
+            "POST",
+            "/v1/signin/check",
+            Some(json!({"people": [p.id]})),
+        )
+        .await;
+    assert_eq!(v["people"][&p.id]["gen"], 1);
+    let (s, _) = t
+        .call(
+            &a,
+            "POST",
+            "/v1/signin/exchange",
+            Some(json!({"code": pending, "code_verifier": verifier3})),
+        )
+        .await;
+    assert_eq!(
+        s, 400,
+        "a code from before Sign out on every browser no longer works"
+    );
+    for ck in [&cont2, &cont_b] {
+        assert!(!flow_page(&t, &path2, Some(ck))
+            .await
+            .contains("Continue as"));
+    }
+}
+
+#[tokio::test]
+async fn no_continue_on_a_shared_computer_nor_after_a_reset() {
+    let t = start().await;
+    let a = t.add_ws("Studio").await;
+    let p = person(&t, "Bo", rights(&[(&a, "owner")])).await;
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/workspaces/{}/dashboard", a.id),
+            Some(json!({"url": "https://studio.example.com"})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    const BACK: &str = "https://studio.example.com/signin/relay/back";
+    // own computer, then marked shared in Settings: the cookie is cleared and stops working
+    let (sess, cont) = sign_in_cont(&t, &p).await;
+    let cont = cont.unwrap();
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&sess))
+        .json(&json!({"on": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(cookie_of(&r, "__Secure-orch_cont")
+        .unwrap()
+        .contains("Max-Age=0"));
+    let (path, _) = ws_flow(&t, &a, BACK).await;
+    assert!(!flow_page(&t, &path, Some(&cont))
+        .await
+        .contains("Continue as"));
+    // a Reset ends it too
+    let (_, cont) = sign_in_cont(&t, &p).await;
+    let cont = cont.unwrap();
+    assert!(flow_page(&t, &path, Some(&cont))
+        .await
+        .contains("Continue as Bo"));
+    let (s, _) = t
+        .admin_json("POST", &format!("/admin/api/people/{}/reset", p.id), None)
+        .await;
+    assert_eq!(s, 200);
+    assert!(!flow_page(&t, &path, Some(&cont))
+        .await
+        .contains("Continue as"));
+}
+
+// ---------- Your workspaces (ORCH-4249) ----------
+
+#[tokio::test]
+async fn your_workspaces_lists_every_right_with_address_pins_and_local_port_and_login_leads_there()
+{
+    let t = start().await;
+    let (a, b, c) = (
+        t.add_ws("Alpha").await,
+        t.add_ws("Beta").await,
+        t.add_ws("Gamma").await,
+    );
+    let p = person(&t, "Anna", rights(&[(&a, "member"), (&b, "owner")])).await;
+    switch(&t, &a, true).await;
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/workspaces/{}/dashboard", b.id),
+            Some(json!({"url": "https://beta.example.com"})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let r = t
+        .http
+        .get(format!("{}/v1/whoami", t.base))
+        .header("X-Orch-Workspace", &b.id)
+        .header("Authorization", format!("Bearer {}", b.token))
+        .header("X-Orch-Local-Port", "64381")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let ck = sign_in(&t, &p).await;
+    let r = app_req(&t, reqwest::Method::GET, "/app/places", Some(&ck))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    let items = v["items"].as_array().unwrap();
+    let ids: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        ids,
+        vec![a.id.as_str(), b.id.as_str()],
+        "every right, not only the web app ones; not Gamma"
+    );
+    assert!(!v.to_string().contains(&c.id));
+    assert_eq!(items[0]["web_app"], true);
+    assert_eq!(items[1]["web_app"], false);
+    assert_eq!(items[1]["dashboard_url"], "https://beta.example.com");
+    assert_eq!(items[1]["local_port"], 64381);
+    assert_eq!(items[1]["pins"], json!([]));
+    assert_eq!(items[0]["local_port"], Value::Null);
+    // a workspace not heard from lately: offline, and its port is not shown
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE workspaces SET last_seen=last_seen-3600 WHERE id=?1",
+            [&b.id],
+        )
+        .unwrap();
+    let v: Value = app_req(&t, reqwest::Method::GET, "/app/places", Some(&ck))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(v["items"][1]["online"], false);
+    assert_eq!(v["items"][1]["local_port"], Value::Null);
+    // no session: no list; the admin listener never serves it
+    let r = app_req(&t, reqwest::Method::GET, "/app/places", None)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let r = http()
+        .get(format!("{}/app/places", t.admin))
+        .header("Cookie", &ck)
+        .send()
+        .await
+        .unwrap();
+    assert_ne!(r.status(), 200);
+    // /login leads to the web app
+    let r = http()
+        .get(format!("{}/login", t.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 303);
+    assert_eq!(r.headers()["location"], "/app#start");
+}
