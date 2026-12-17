@@ -33,6 +33,7 @@ const SH_TIERS = [
   ['orch', 'From orch', 'Made by orch and shipped with it. Added with one click.', 'From orch'],
   ['folder', 'From a folder', 'Added from a folder on this computer. Not checked by orch.', 'From a folder, not checked by orch'],
   ['link', 'From your sources', 'Added from a git link. Not checked by orch.', 'From a link, not checked by orch'],
+  ['own', 'Made here', 'Made in this workspace by a helper. Your team gets them with the workspace.', 'Made here, not checked by orch'],
 ];
 const SH_FILTERS = [['all', 'All'], ['on', 'On'], ['none', 'Not added']];
 const SH_FIND = 'For example: back up my tickets, answer from my phone';
@@ -43,7 +44,7 @@ function shFind(settings, spec) {
   const hit = a => a && (spec.startsWith('panel:') ? a.panel === spec.slice(6) : a.name === spec);
   return array(settings?.addons).find(hit) || array(settings?.available).find(hit) || null;
 }
-const shTier = a => a.tier === 'built-in' || a.tier === 'orch' ? a.tier : a.link ? 'link' : 'folder';
+const shTier = a => a.tier === 'built-in' || a.tier === 'orch' ? a.tier : a.link ? 'link' : a.own ? 'own' : 'folder';
 // Every add-on of the workspace with its state: on | off | none (not added: shipped, not here yet).
 function shAddons(settings) {
   const out = [], seen = new Set();
@@ -52,7 +53,9 @@ function shAddons(settings) {
   for (const a of array(settings?.addons)) {
     if (!a || a.name === 'dashboard' || seen.has(a.name)) continue;
     seen.add(a.name);
-    out.push(row(a, a.active ? 'on' : 'off', rowLabel(a)));
+    // made here (ORCH-4321): new = ready to turn on, changed = needs a new yes, broken = not valid
+    const own = a.own?.state;
+    out.push(row(a, a.active ? 'on' : own === 'changed' || own === 'broken' ? own : own ? 'new' : 'off', rowLabel(a)));
   }
   for (const a of array(settings?.available)) {
     if (!a || a.name === 'dashboard' || seen.has(a.name)) continue;
@@ -68,6 +71,7 @@ const SH_SHOW = {all:() => true, on:r => r.state === 'on', none:r => r.state ===
 // run), else its switch.
 function shControl(r) {
   const busy = snapshot || !!window.addonJobLive?.();
+  if (r.tier === 'own' && ['new', 'changed', 'broken'].includes(r.state)) return ownControl(r, busy);
   if (r.state === 'none') return h('button', {type:'button', className:'btn outline sm', 'data-action':'addon-catalog', 'data-name':r.name, 'data-key':'settings-add-' + r.name, 'aria-label':'Add ' + r.label, disabled:busy}, 'Add');
   const a = r.addon, on = r.state === 'on';
   return h('span', {className:'mkt-sw'}, switchBusy(a), h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'),
@@ -76,6 +80,7 @@ function shControl(r) {
 // What an open row shows: where it comes from and why, its settings, Remove (never for a built-in one).
 function shRowBody(r) {
   if (r.tier === 'link') return lkRowBody(r);
+  if (r.tier === 'own') return ownRowBody(r);
   const t = SH_TIERS.find(x => x[0] === r.tier);
   const lines = [h('strong', {}, t[3]), settingsText('p', {className:'meta'}, t[2]), r.why ? settingsText('p', {className:'meta', 'data-key':'settings-why-' + r.name}, 'Why: ' + r.why + '.') : null];
   const installed = r.state !== 'none';
@@ -86,7 +91,9 @@ function shRowBody(r) {
 function shRow(r) {
   const open = shOpen === r.name;
   const tags = [r.preview ? h('span', {className:'chip outline'}, 'Preview') : null, r.suggested && r.state === 'none' ? h('span', {className:'chip outline'}, 'Suggested') : null,
-    lkUpdates[r.name] ? h('span', {className:'chip warning', 'data-key':'settings-update-tag-' + r.name}, 'Update') : null];
+    lkUpdates[r.name] ? h('span', {className:'chip warning', 'data-key':'settings-update-tag-' + r.name}, 'Update') : null,
+    r.state === 'changed' ? h('span', {className:'chip warning', 'data-key':'own-changed-tag-' + r.name}, 'Changed') : null,
+    r.state === 'new' ? h('span', {className:'chip info', 'data-key':'own-ready-tag-' + r.name}, 'Ready to turn on') : null];
   const t = SH_TIERS.find(x => x[0] === r.tier);
   const head = h('button', {type:'button', className:'mkt-row-a', 'aria-expanded':open, 'aria-controls':open ? 'settings-row-body-' + r.name : null, 'data-action':'settings-addon-open', 'data-name':r.name, 'data-key':'settings-row-open-' + r.name},
     h('span', {className:'chev', 'aria-hidden':'true'}),
@@ -123,6 +130,7 @@ function settingsHomePage(settings) {
   const anyShown = shown.some(r => shHit(r, shQuery));
   return h('div', {className:'stack set-home', 'data-key':'settings-home'},
     typeof addonJobBanner === 'function' ? addonJobBanner() : null,
+    ownBanners(list),
     h('div', {className:'mkt-tools'}, h('label', {className:'mkt-find'}, h('span', {className:'sr-only'}, 'Find an add-on'), find), seg),
     settingsText('p', {className:'meta', role:'status', 'data-key':'settings-none', hidden:anyShown}, shQuery.trim() ? 'No add-on matches “' + shQuery.trim() + '”.' : 'No add-on here.'),
     groups, lkGetMore());
@@ -234,6 +242,85 @@ async function lkClick(el) {
 if (typeof document === 'object' && document?.addEventListener) {
   document.addEventListener('click', e => { const el = e.target?.closest?.('[data-link-act]'); if (el && !el.disabled) { e.preventDefault(); lkClick(el); } });
   document.addEventListener('input', e => { if (e.target?.matches?.('[data-link-input]')) lkText = String(e.target.value || ''); });
+}
+// ---- Add-ons made in this workspace (ORCH-4321, the picked draft B's "Made here"): a helper writes one in the
+// workspace folder; a person reads its card and turns it on with one click. A change to its files turns it off
+// here until someone says yes again; that card shows what changed and who changed it. Runs `orch addon ...` as
+// the person (op addon.link, do own_read / own_on).
+let ownBusy = '', ownError = {};
+const ownCards = {};  // name -> the card read for it (what changed, who made it)
+function ownMadeLine(m) {
+  if (!m?.git) return 'Made in this workspace.';
+  if (!m.commit) return 'Made in this workspace on this computer; not saved in git yet.';
+  const line = 'Last changed by ' + m.by + ' in commit ' + m.commit + (m.when ? ' (' + m.when + ')' : '') + ': ' + m.subject;
+  return m.saved ? line + '.' : line + '. Changed again on this computer since; not saved in git yet.';
+}
+function ownControl(r, busy) {
+  if (r.state === 'broken') return settingsText('span', {className:'meta warn', 'data-key':'own-broken-' + r.name}, 'Not valid');
+  const word = r.state === 'changed' ? 'Look at the change' : 'Turn on';
+  return h('button', {type:'button', className:'btn ' + (r.state === 'changed' ? 'outline' : 'primary') + ' sm', 'data-own-act':'open', 'data-name':r.name, 'data-key':'own-open-' + r.name, disabled:busy || !!ownBusy}, word);
+}
+function ownBanners(list) {
+  if (snapshot) return null;
+  return list.filter(r => r.tier === 'own' && ['new', 'changed'].includes(r.addon.own?.state) && !r.addon.active).map(r => h('div', {className:'banner ' + (r.state === 'new' ? 'info' : 'attn'), 'data-key':'own-banner-' + r.name},
+    h('div', {className:'grow'}, settingsText('strong', {}, r.label + (r.state === 'new' ? ' is ready to turn on.' : ' changed.')),
+      settingsText('span', {}, r.state === 'new' ? ' A helper made it here.' : ' It is off here until you look at the change and say yes again.')),
+    h('button', {type:'button', className:'btn outline sm', 'data-own-act':'open', 'data-name':r.name, 'data-key':'own-banner-open-' + r.name}, 'Look at it')));
+}
+function ownChanges(c) {
+  const ch = c?.changes;
+  if (!ch) return null;
+  const files = [...array(ch.changed).map(f => ['changed', f]), ...array(ch.added).map(f => ['new', f]), ...array(ch.removed).map(f => ['removed', f])];
+  return h('div', {className:'stack', 'data-key':'own-changes-' + c.name}, h('h4', {}, 'What changed'),
+    h('ul', {className:'consent-list'}, files.map(([w, f]) => h('li', {}, h('div', {className:'actions mkt-acts'}, settingsText('span', {className:'chip outline'}, w), settingsText('strong', {}, f)))),
+      ch.helper_text_changed ? h('li', {}, settingsText('strong', {}, 'The instructions for every helper changed')) : null),
+    array(ch.diff).length ? settingsText('pre', {className:'cmd-block-out', 'data-key':'own-diff-' + c.name}, array(ch.diff).join('\n') + (ch.diff_cut ? '\n(the change is longer: read it in the workspace folder)' : '')) : null);
+}
+function ownRowBody(r) {
+  const o = r.addon.own || {}, c = ownCards[r.name], busy = ownBusy.endsWith(':' + r.name);
+  const ask = r.state === 'new' || r.state === 'changed';
+  const adds = c ? array(c.adds) : [o.tab ? 'A page in the dashboard: ' + o.tab : null, ...array(o.home_card).map(t => 'A card on Home: ' + t), 'A command for you and helpers: orch ' + r.name].filter(Boolean);
+  const acts = ask ? [
+    h('button', {type:'button', className:'btn primary sm', 'data-own-act':'on', 'data-name':r.name, 'data-key':'own-on-' + r.name, disabled:!!ownBusy || !c}, busy ? 'Turning on…' : r.state === 'changed' ? 'Turn on again' : 'Turn on'),
+    h('button', {type:'button', className:'btn ghost sm', 'data-own-act':'later', 'data-name':r.name, 'data-key':'own-later-' + r.name, disabled:!!ownBusy}, 'Not now')]
+    : [r.state === 'on' ? h('a', {className:'btn outline sm', href:addonSettingsPlace(r.name), 'data-key':'settings-open-' + r.name}, 'Its settings') : null,
+      !snapshot ? h('button', {type:'button', className:'btn ghost sm', 'data-action':'addon-remove', 'data-name':r.name, 'data-key':'settings-remove-' + r.name, disabled:settingsBusy.has('addon-' + r.name)}, 'Remove ' + r.label) : null].filter(Boolean);
+  return h('div', {className:'mkt-row-b stack', id:'settings-row-body-' + r.name},
+    h('div', {className:'banner info', 'data-key':'own-made-' + r.name}, h('div', {className:'grow'}, settingsText('strong', {}, 'Made in this workspace'),
+      settingsText('p', {}, ownMadeLine(c?.made || o.made) + ' It lives in the workspace folder, so your team gets it too. Every computer gives its own yes.'))),
+    r.state === 'broken' ? settingsText('p', {className:'meta warn', role:'alert'}, 'It is not valid: ' + String(o.problem || '') + ' A helper can fix it.') : null,
+    ownChanges(c),
+    h('div', {}, h('h4', {}, 'What it adds'), h('ul', {className:'consent-list'}, adds.map(a => h('li', {}, settingsText('strong', {}, a))),
+      c ? h('li', {}, settingsText('strong', {}, 'A skill for helpers'), h('details', {'data-key':'own-helper-text-' + r.name}, h('summary', {}, 'Read what helpers get'), settingsText('pre', {className:'meta'}, String(c.helper_text || '')))) : null)),
+    lkTouch(c ? c.permissions : o.permissions, c),
+    ask && !c && !ownError[r.name] ? settingsText('p', {className:'meta'}, 'Reading it…') : null,
+    ownError[r.name] ? settingsText('p', {className:'meta warn', role:'alert', 'data-key':'own-error-' + r.name}, ownError[r.name]) : null,
+    h('div', {className:'actions mkt-acts'}, acts));
+}
+async function ownSend(args, key, name) {
+  ownBusy = key; delete ownError[name]; render();
+  const res = await act('addon.link', args);
+  ownBusy = '';
+  if (!res.ok) ownError[name] = res.text || 'That did not work. Nothing was changed.';
+  return res.ok ? res.state?.addon_link?.card || null : null;
+}
+async function ownClick(el) {
+  const what = el.dataset.ownAct, name = el.dataset.name;
+  if (ownBusy) return;
+  if (what === 'later') { shOpen = null; delete ownCards[name]; render(); return; }
+  if (what === 'open') {
+    shOpen = name; render();
+    document.querySelector('[data-key="settings-row-' + name + '"]')?.scrollIntoView?.({block:'start'});
+    const c = await ownSend({do:'own_read', name}, 'read:' + name, name);
+    if (c) ownCards[name] = c;
+  } else if (what === 'on' && ownCards[name]) {
+    const c = ownCards[name], done = await ownSend({do:'own_on', name, expect:c.hash}, 'on:' + name, name);
+    if (done) { delete ownCards[name]; window.orch.toast(c.title + ' is on. Its card is on Home.', 'ok'); }
+  }
+  render();
+}
+if (typeof document === 'object' && document?.addEventListener) {
+  document.addEventListener('click', e => { const el = e.target?.closest?.('[data-own-act]'); if (el && !el.disabled) { e.preventDefault(); ownClick(el); } });
 }
 function settingsAddonOpen(name) { shOpen = shOpen === name ? null : name; render(); }
 if (typeof document === 'object' && document?.addEventListener) document.addEventListener('input', e => {
