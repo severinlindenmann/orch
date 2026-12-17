@@ -1535,7 +1535,8 @@ def load_addons(root: Path, orch_bin: str | None, raw=None) -> list[dict]:
             for k in a.get("ticket_links") or []
             if isinstance(k, dict) and isinstance(k.get("kind"), str)
         ]
-        if d or tv or tf or acts or kinds:
+        cards, panels = _home_cards(a.get("home_card")), _ticket_panels(a.get("ticket_panel"))
+        if d or tv or tf or acts or kinds or cards or panels:
             out.append(
                 {
                     "name": a["name"],
@@ -1562,12 +1563,74 @@ def load_addons(root: Path, orch_bin: str | None, raw=None) -> list[dict]:
                     "ticket_fields": tf,
                     "acts": acts,
                     "link_kinds": kinds,
+                    "home_card": cards,  # ORCH-4320: new places, drawn from blocks (views.pull_place)
+                    "ticket_panel": panels,
                     # orch-shipped (an installed package) vs a local folder someone added: the page of the
                     # latter runs sandboxed, with no way to use the person's session (H1)
                     "shipped": a.get("source") == "built-in",
                 }
             )
     out.sort(key=lambda a: (a["dashboard"] or {}).get("order", 50))
+    return out
+
+
+_PLACE_ARG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30}")
+_WHEN = re.compile(r"[a-z0-9][a-z0-9 _-]{0,39}")
+
+
+def _place_args(v, slot: bool) -> list | None:
+    """The command after `orch <name>` of a Home card or a ticket panel (core checked it; checked again here)."""
+    if not (isinstance(v, list) and 1 <= len(v) <= 6 and all(isinstance(x, str) for x in v)):
+        return None
+    if slot and v.count("{ticket}") != 1:
+        return None
+    ok = all(_PLACE_ARG.fullmatch(x) or (slot and x == "{ticket}") for x in v)
+    return list(v) if ok else None
+
+
+def _place_title(v) -> str | None:
+    return v.strip()[:40] if isinstance(v, str) and v.strip() and not re.search(r"[<>\x00-\x1f]", v) else None
+
+
+def _home_cards(v) -> list:
+    """`home_card` of `orch addon list --json`: [{title, args, size, refresh}], at most 3 (ORCH-4320)."""
+    out = []
+    for c in v[:3] if isinstance(v, list) else []:
+        if not isinstance(c, dict):
+            continue
+        title, args, r = (
+            _place_title(c.get("title")),
+            _place_args(c.get("args"), False),
+            c.get("refresh", 300),
+        )
+        if title and args:
+            ok_r = isinstance(r, int) and not isinstance(r, bool) and 30 <= r <= 86400
+            out.append(
+                {
+                    "title": title,
+                    "args": args,
+                    "size": "wide" if c.get("size") == "wide" else "small",
+                    "refresh": r if ok_r else 300,
+                }
+            )
+    return out
+
+
+def _ticket_panels(v) -> list:
+    """`ticket_panel` of `orch addon list --json`: [{title, args, when}], at most 2 (ORCH-4320)."""
+    out = []
+    for p in v[:2] if isinstance(v, list) else []:
+        if not isinstance(p, dict):
+            continue
+        title, args, w = _place_title(p.get("title")), _place_args(p.get("args"), True), p.get("when", "ext")
+        if not (
+            isinstance(w, list)
+            and 1 <= len(w) <= 8
+            and all(isinstance(x, str) and _WHEN.fullmatch(x) for x in w)
+        ):
+            w = "ext"
+        if title and args:
+            out.append({"title": title, "args": args, "when": w})
     return out
 
 

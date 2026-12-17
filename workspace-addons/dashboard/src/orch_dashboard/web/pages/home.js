@@ -649,6 +649,7 @@ function home() {
   return fragment(head, banner, blockedCard,
     snapshot && !waiting ? null : needsCard(askedItems, waiting, !snapshot && !blocked.some(holdsFilled)),
     working.length ? workingCard(working) : null,
+    typeof homeAddonCards === 'function' ? homeAddonCards() : null,   // ORCH-4320: add-on cards ([[home_card]])
     doneTodayRow(all),
     alsoCard);
 }
