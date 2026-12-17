@@ -627,6 +627,8 @@ CHATS.push(
   ] }
 );
 
+/* ORCH-3550: a shared file's link with its key, or an app's link with its token, opens without sign-in (the app's MessageChips.hasWholeLink) */
+const wholeLink = u => /^https:\/\/[^\/\s]+\/f\/[^\/#\s]+#(?:.*&)?k=[^&\s]/.test(u) || /^https:\/\/[^\/\s]+\/a\/[^\/?\s]+\/[^\s]*[?&]token=[^&\s]/.test(u);
 function inline(t) {
   const rx = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)]+)\)|((?:~|\.)?\/[\w.\-]+(?:\/[\w.\-]+)*\/([\w.\-]+\.[A-Za-z]{1,5}))(?![\w\/])|\b((?:[\w\-]+\/)*([\w\-]+\.(?:py|rs|js|md|yml|css|swift)):\d+)|\b([A-Z]{2,6}-\d+)\b|#(\d{3,5})\b/g;
   let out = '', last = 0, m;
@@ -703,7 +705,8 @@ function mdBubble(c, m) {
     /* the helper wrote a summary: it shows; details and attachments sit behind and under it */
     const tag = TAGS[m.type] ? `<span class="w-qtag w-tag-${m.type}">${TAGS[m.type]}</span>` : '';
     const atts = m.att ? `<div class="w-atts">${m.att.map(id => { const it = IT[id]; return it.t === 'img' ? `<a class="w-attthumb" href="#/open/${id}" aria-label="Open picture ${esc(it.name)}"><span class="w-ph w-ph${it.ph}"></span></a>` : `<a class="w-attchip" href="#/open/${id}"><span class="w-docic">${it.badge || 'PDF'}</span><span class="w-doct"><b>${esc(it.name)}</b><small>${it.meta}</small></span></a>`; }).join('')}</div>` : '';
-    return `${tag}<div class="w-md"><p>${inline(m.summary)}</p></div>${atts}${m.text ? row('Details', inside(m)) : ''}`;
+    const keymark = (m.summary.match(/\]\(([^)]+)\)/g) || []).some(x => wholeLink(x.slice(2, -1))) ? `<div class="w-keymark"><span class="w-kchip" title="Only your own phones get the whole link">${ic('key')}Opens without sign-in</span></div>` : '';
+    return `${tag}<div class="w-md"><p>${inline(m.summary)}</p></div>${keymark}${atts}${m.text ? row('Details', inside(m)) : ''}`;
   }
   /* today's style, no summary: the app shows the first line and folds the rest; code and tables only in the reader */
   if (isDigest(m.text)) { const d = parseDigest(m.text); return `<div class="w-md"><p>${esc(d.head)}</p></div>${row('Details', inside(m))}`; }
@@ -788,6 +791,7 @@ CHATS.push(
     { k: 'day', text: 'Today' },
     { k: 'md', id: 'gh1', from: 'github', summary: 'Checks failed on develop: 2 of 14 are red.', text: ['### Red', '- `windows (winvm)`: one timing test', '- `dashboard click-through`: the Add-ons tab shows no rows', '### Green', '12 other checks passed.', 'Pull request #3524 was the last change before the run.'].join('\n'), time: '13:18' },
     { k: 'md', id: 'gh2', from: 'orch', summary: 'I am looking at the two red checks. Nothing needs you yet.', text: '', time: '13:21' },
+    { k: 'md', id: 'gh3', from: 'orch', summary: 'The check report is ready: [check-report](https://pub.example/f/AbCd#k=Kk0123abcd). The board app is live: [board](https://pub.example/a/board/?token=apv_example)', text: '', time: '13:22' },
     { k: 'working', text: 'Helper is working: reading the failed checks' }
   ] }
 );

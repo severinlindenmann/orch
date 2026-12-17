@@ -1,3 +1,6 @@
+# 17 Dec Key mark on whole links (ORCH-3550)
+- A message from your workspace that holds a link opening without sign-in (a shared file with its key, an app with its token; your own phones only, ORCH-3539) gets one chip under it: a key and "Opens without sign-in", the same chip row as ticket and pull request chips. Seen in "Checks on develop".
+
 # 9 Dec Sorted for you on the phone (ORCH-3430)
 - General chat: under each text you sent, one quiet line says where it went and why, the dashboard's words (ORCH-3060 draft A): "→ Added to <ticket title> · KEY · why", a "best guess" chip when the small model decided, and **Move**. Kept in Chat by you reads "→ Chat · kept in Chat by you". Nothing to say: no line.
 - **Move** opens a sheet from the bottom ("Move to"): orch's best tickets first ("Suggested"), search over the workspace's open topics, New ticket, and Keep in Chat when it is on a ticket. A pick shows at once ("Moved to <title>" with "Sending in N s · Undo", the answers' Undo of 8 Dec); it is sent when the window ends or when the app leaves the screen, then "Moved to <title>…" until the workspace's new line arrives. A refused Move says "Not moved" with "Try again".
