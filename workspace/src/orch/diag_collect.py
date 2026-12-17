@@ -341,6 +341,8 @@ def queues_data(root: Path, scope: dict, now: float) -> tuple[dict, list[str]]:
     msgs = []
     if box.is_dir() and not box.is_symlink():
         for p in box.glob("*.json"):
+            if p.name.startswith("."):  # .not-sent.json lists messages the relay refused for good: none waits
+                continue
             with contextlib.suppress(OSError):
                 msgs.append(max(0.0, now - p.stat().st_mtime))
     problem = None

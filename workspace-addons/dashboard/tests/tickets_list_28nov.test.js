@@ -212,7 +212,8 @@ test('O-14, improved 28 Nov: the last choice is kept for the person; an address 
   const plain = listCtx(FAMILY.filter(t => !t.parent));
   assert.equal(menuOf(plain), undefined, 'no Show menu where no ticket has sub-tickets or a Space');
 });
-// ORCH-4223 (Spaces 2): Space tickets are hidden on the List, the Board and the Calendar until ticked; a question always shows.
+// ORCH-4223 (Spaces 2): Space tickets are hidden on the List, the Board and the Calendar until ticked; ORCH-4412: one with
+// a question too (its question waits in its Space's Review).
 const SPACES = [{id:'s_fern01', name:'Fernscout Mini', icon:'🔭'}];
 const IN_SPACE = [
   ...BASIC,
@@ -221,19 +222,19 @@ const IN_SPACE = [
   {id:'f3', key:'FM-3', title:'Which payment provider?', status:'waiting', space:'s_fern01', questions:[{id:'q1', text:'Stripe or Twint?'}], created_at:at(3)},
   {id:'g1', key:'OLD-1', title:'From a finished Space', status:'open', space:'s_gone99', created_at:at(4)},
 ];
-test('ORCH-4223: Space tickets are hidden at first; one that needs you always shows, with a Space chip after its title', () => {
+test('ORCH-4223, ORCH-4412: Space tickets are hidden at first, one that needs you too; a Space chip after each title', () => {
   const c = listCtx(IN_SPACE);
   c.state = {...c.state, spaces:SPACES};
   assert.equal(vm.runInContext('ticketSpaces', c), false, 'hidden until the person ticks them');
   const ids = c.filteredTickets().map(t => t.id).sort();
-  assert.deepEqual(ids, ['d', 'f3', 'g1', 'o', 'q', 'r', 'w'], 'FM-1 and FM-2 hidden; the question FM-3 stays; a finished Space hides nothing');
+  assert.deepEqual(ids, ['d', 'g1', 'o', 'q', 'r', 'w'], 'FM-1, FM-2 and the question FM-3 hidden; a finished Space hides nothing');
   const menu = menuOf(c);
-  assert.equal(text(byKey(menu, 'show-menu-label')), '2 hidden');
+  assert.equal(text(byKey(menu, 'show-menu-label')), '3 hidden');
   assert.equal(byKey(menu, 'show-opt-spaces').attrs.checked, null, 'Space tickets unticked at first');
-  assert.equal(text(byKey(menu, 'show-spaces')), 'Space tickets (2)');
-  assert.match(text(menu), /A Space ticket that needs you always shows\./);
+  assert.equal(text(byKey(menu, 'show-spaces')), 'Space tickets (3)');
+  assert.match(text(menu), /Their questions wait in their Space\u2019s Review\./);
   assert.equal(byKey(menu, 'show-subs'), undefined, 'no Sub-tickets line without sub-tickets');
-  const table = c.ticketTable(c.filteredTickets());
+  const table = c.ticketTable([...c.filteredTickets(), c.ticketOf('f3')]);
   assert.equal(text(byKey(table, 'space-chip-f3')), '🔭Fernscout Mini Space', 'the chip: icon, name and a word for screen readers');
   assert.equal(byKey(table, 'space-chip-g1'), undefined, 'no chip for a finished Space');
   tick(menu, 'spaces', true);
@@ -247,12 +248,12 @@ test('ORCH-4223: the Board and the Calendar leave the same Space tickets out; th
   const c = listCtx(IN_SPACE);
   c.state = {...c.state, spaces:SPACES};
   const board = c.board(), cards = keys(board, 'card-').sort();
-  assert.ok(cards.includes('card-f3') && !cards.includes('card-f1') && !cards.includes('card-f2'), 'the Board hides FM-1 and FM-2, keeps the question');
-  assert.ok(byKey(board, 'space-chip-f3'), 'a Board card has the chip too');
+  assert.ok(!cards.includes('card-f3') && !cards.includes('card-f1') && !cards.includes('card-f2'), 'the Board hides FM-1, FM-2 and the question FM-3');
   assert.ok(!c.filteredTickets().some(t => t.id === 'f1'), 'the Calendar draws filteredTickets: FM-1 (due) is left out');
   assert.equal(vm.runInContext("spaceWord(ticketOf('f1'))", c), '🔭 Fernscout Mini', 'phone rows and calendar rows say the Space in their fact line');
   c.location.hash = '#tickets?spaces=1'; c.syncTicketAddress();
   assert.ok(keys(c.board(), 'card-').includes('card-f1'), 'ticked, the Board shows them');
+  assert.ok(byKey(c.board(), 'space-chip-f3'), 'a Board card has the chip too');
 });
 test('ORCH-4223: kept per person; the head counts what shows; nothing but Space tickets left says so with one click', () => {
   const store = new Map(), c = listCtx(IN_SPACE, {localStorage:{getItem:k => store.get(k) ?? null, setItem:(k, v) => store.set(k, v)}});

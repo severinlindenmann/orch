@@ -474,3 +474,62 @@ def test_snapshot_is_what_is_allowed(ws, repo):
     """The copy lives in the guarded home and only its allowed hash counts (addonsnap's rule)."""
     snap = addonsnap.snapshot(ws, repo.src / "addons" / "printer")
     assert not addonsnap.is_allowed(Path(snap["snapshot"]), snap["hash"])
+
+
+# ---- New places: [[home_card]] and [[ticket_panel]] (ORCH-4320, second part)
+
+
+def _places_manifest(tmp_path, extra: str):
+    src = (
+        Path(__file__).resolve().parents[2]
+        / "marketplace"
+        / "template"
+        / "addons"
+        / "printer"
+        / "src"
+        / "orch_printer"
+    )
+    d = tmp_path / "orch_printer"
+    shutil.copytree(src, d)
+    f = d / "orch-addon.toml"
+    text = f.read_text()
+    for table in ("[[home_card]]", "[[ticket_panel]]"):  # the template's own ones are replaced by the case
+        if table in text:
+            text = text[: text.index(table)]
+    f.write_text(text + "\n" + extra)
+    return addons.parse_manifest(f)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        '[[home_card]]\ntitle = "Printer"\n',  # no args
+        '[[home_card]]\ntitle = "Printer"\nargs = ["../x"]\n',
+        '[[home_card]]\ntitle = "<b>"\nargs = ["card"]\n',
+        '[[home_card]]\ntitle = "P"\nargs = ["card"]\nsize = "huge"\n',
+        '[[home_card]]\ntitle = "P"\nargs = ["card"]\nrefresh = 5\n',
+        '[[home_card]]\ntitle = "P"\nargs = ["card"]\nhtml = "x"\n',
+        "".join(f'[[home_card]]\ntitle = "P{i}"\nargs = ["card"]\n' for i in range(4)),
+        '[[ticket_panel]]\ntitle = "Jobs"\nargs = ["panel"]\n',  # no {ticket}
+        '[[ticket_panel]]\ntitle = "Jobs"\nargs = ["panel", "{ticket}", "{ticket}"]\n',
+        '[[ticket_panel]]\ntitle = "Jobs"\nargs = ["panel", "{ticket}"]\nwhen = "all"\n',
+        '[[ticket_panel]]\ntitle = "Jobs"\nargs = ["panel", "{ticket}"]\nwhen = ["Bad!"]\n',
+    ],
+)
+def test_bad_places_are_refused(tmp_path, extra):
+    with pytest.raises(Refused):
+        _places_manifest(tmp_path, extra)
+
+
+def test_places_get_their_defaults(tmp_path):
+    m = _places_manifest(
+        tmp_path,
+        '[[home_card]]\ntitle = "Printer"\nargs = ["card", "--json"]\n\n'
+        '[[ticket_panel]]\ntitle = "Print jobs"\nargs = ["panel", "{ticket}", "--json"]\n',
+    )
+    assert m["home_card"] == [
+        {"title": "Printer", "args": ["card", "--json"], "size": "small", "refresh": 300}
+    ]
+    assert m["ticket_panel"] == [
+        {"title": "Print jobs", "args": ["panel", "{ticket}", "--json"], "when": "ext"}
+    ]
