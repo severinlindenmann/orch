@@ -1968,6 +1968,93 @@ def addon_add(root: Path, orch_bin: str | None, args) -> tuple[int, str, dict | 
     return 202, "", page_job
 
 
+ADDON_LINK_DO = ("read", "add", "look", "update", "back")
+# An add-on from a link is a program that runs as the owner on this computer (ORCH-4320): only the owner's own
+# sign-in link at this computer may add, update or take it back; never another person's sign-in or a framed page.
+ADDON_LINK_OWNER_ONLY = (
+    "Only the owner of this computer can add an add-on from a link, here on its own dashboard."
+)
+ADDON_LINK_TIMEOUT = 600  # a fetch and a new Python environment with its packages
+SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:
+    """An add-on from a git link (ORCH-4320), the person's clicks: `read` the card of a link (nothing is added),
+    `add` exactly what the card showed (its commit, refused when the content differs), `look` for an update of
+    an added one (its change card), `update` to what that card showed, `back` to the version before. One run of
+    `orch addon ...`, waited for: it never reinstalls orch, so nothing restarts."""
+    if not isinstance(args, dict):
+        raise BadRequest("The arguments must be an object.")
+    _only(args, ("do", "link", "name", "commit", "expect"))
+    if not session:
+        raise NeedsPerson(SIGNIN)
+    if not orch_bin:
+        raise Unavailable("The orch command is not available here.")
+    do, name, link = args.get("do"), args.get("name"), args.get("link")
+    if do not in ADDON_LINK_DO:
+        raise BadRequest("That is not something orch can do with an add-on from a link.")
+    expect = args.get("expect")
+    if do in ("add", "update") and not (isinstance(expect, str) and SHA_RE.fullmatch(expect)):
+        raise BadRequest("Read the add-on's card first.")
+    if do in ("add", "look", "update", "back") and not (isinstance(name, str) and ADDON.fullmatch(name)):
+        raise BadRequest("Pick an add-on.")
+    try:
+        from orch import addongit
+    except ImportError:
+        raise Unavailable("Adding an add-on from a link needs a newer orch. Update orch first.") from None
+    if do in ("read", "add"):
+        if not isinstance(link, str) or not link.strip() or len(link) > 400:
+            raise BadRequest("Paste a git link.")
+        try:
+            where = addongit.parse(link.strip())
+        except addongit.Refused as e:
+            raise BadRequest(str(e).removeprefix("Refused: ")) from None
+        if do == "add":
+            commit = args.get("commit")
+            if not (isinstance(commit, str) and SHA_RE.fullmatch(commit)):
+                raise BadRequest("Read the add-on's card first.")
+            # exactly the version the card showed; the link's branch or tag stays the one updates follow
+            spec = addongit.spec(where["link"], name, where["ref"])
+            argv = ["addon", "add", spec, "--commit", commit, "--yes", "--expect", expect, "--json"]
+        else:
+            argv = ["addon", "add", link.strip(), "--preview", "--json"]
+    elif do == "look":
+        argv = ["addon", "update", name, "--preview", "--json"]
+    elif do == "update":
+        argv = ["addon", "update", name, "--yes", "--expect", expect, "--json"]
+    else:
+        argv = ["addon", "back", name, "--yes", "--json"]
+    try:
+        r = _run(
+            [*argv0(orch_bin), *argv],
+            cwd=root,
+            env=human_env(root, orch_bin),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=ADDON_LINK_TIMEOUT,
+            stdin=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired:
+        return 504, "That took too long. Look at the add-on list before you try again.", None
+    except OSError:
+        raise Unavailable("orch could not be started. Try again.") from None
+    try:
+        data = json.loads(r.stdout or "null")
+    except ValueError:
+        data = None
+    if r.returncode != 0 or not isinstance(data, dict) or "error" in data:
+        said = data.get("error") if isinstance(data, dict) else None
+        lines = [ln for ln in (r.stderr or "").splitlines() if ln.strip() and not ln.startswith("Next")]
+        text = str(said or (lines[0] if lines else "That did not work. Nothing was changed."))
+        return 409, text.removeprefix("Refused: ")[:600], None
+    if do != "read" and do != "look":
+        forget_static()
+        _audit(root, "addon.link", {"name": name or data.get("name", ""), "do": do})
+    return 200, "", {"do": do, "card": data}
+
+
 def addon_job(root: Path) -> dict | None:
     """GET /api/addon-job: the current add-on job of this machine (`addonjob.read`), None without one or without
     a core that knows jobs."""
@@ -2901,8 +2988,14 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)
     if op in OWNER_ONLY_OPS and REQUEST_PERSON.get():
         raise NeedsPerson(WEB_APP_OWNER_ONLY)
+    if op == "addon.link" and REQUEST_PERSON.get():
+        raise NeedsPerson(
+            ADDON_LINK_OWNER_ONLY
+        )  # outside code runs as the owner: never another person's click
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
+    if op == "addon.link":  # an add-on from a git link (ORCH-4320)
+        return addon_link(root, orch_bin, args, session)
     if op == "inbox.drop":
         return inbox_drop(root, orch_bin, args, session)
     if op == "space.todo" and isinstance(args, dict) and args.get("files"):

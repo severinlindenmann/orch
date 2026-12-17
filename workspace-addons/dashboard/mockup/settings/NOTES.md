@@ -9,6 +9,13 @@
   here yet (the add list opens with it ticked). A row opens in place: why it is in its tier, Its settings, and Remove
   (never for a built-in one). Find box ("For example: back up my tickets, answer from my phone") and All / On / Not
   added on top.
+- Add-ons from a git link (ORCH-4320, same pick B): a fourth card, From your sources ("Added from a git link. Not
+  checked by orch."); every row says "From <host/path>, not checked by orch". Its open row: the version, Look for an
+  update, Go back (after an update), Its settings, Remove. Look for an update shows the update card in place: "Update
+  available: version a → b", a new permission marked New (also in What it may touch), "Nothing updates by itself…",
+  Update / Not now. Under the lists, the Get more card: Add from a link opens the three steps (Paste the link, orch
+  reads it, You decide), the Git link field and Read it; then the card: not checked by orch (banner), What it adds,
+  What it may touch (the author's words), packages, Add / Not now. The mockup shows both open.
 - The four shortcuts, the five use groups and the separate "Every add-on and its switch" list are gone: that list's
   address (`settings-addons.html`, `#settings/addons`) shows the same page now.
 - Add from a link and Make your own (the draft's Get more card) come with ORCH-4320 and ORCH-4321.
