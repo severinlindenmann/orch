@@ -1,0 +1,1334 @@
+//! Relay partners, part 3: signed and sealed texts between partner relays (ORCH-3385, contracts/relay-partners.md
+//! section 9).
+//!
+//! `POST /fed/v1/deliver` takes up to 50 items from a partner. The call is signed (RFC 9421, `fedwire`), every item
+//! is sealed to our box key (HPKE). An item is stored for good (`fed_inbox`) in the same database step as its
+//! duplicate check (`fed_seen`), so `accepted` means stored and the same id again is `duplicate`. Answers are
+//! signed and bound to the call, so a proxy that ends TLS can neither read nor fake them.
+//!
+//! Sending: `queue_text` seals a text to the partner's box key and keeps it in `fed_outbox`; the pusher sends it,
+//! and tries again after 1 min, 5 min, 30 min, 2 h, then every 6 h, and gives up after 6 days.
+//!
+//! Nothing here names a link or hands a text to a workspace: ORCH-3386 checks the link and the workspace signature
+//! and reads `fed_inbox`. The audit log (`fed_log`) gets one line per item on both sides, never its content.
+use crate::crypto;
+use crate::error::*;
+use crate::fedwire as w;
+use crate::msgsig;
+use crate::partners::{self, Me, Row};
+use crate::state::AppState;
+use crate::util::*;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::Router;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+
+pub const DELIVER_PATH: &str = "/fed/v1/deliver";
+/// One call: at most 1 MiB and 50 items.
+pub const MAX_CALL: usize = 1024 * 1024;
+pub const MAX_ITEMS: usize = 50;
+/// One opened item at most 64 KiB (so its sealed form at most that + 16).
+pub const MAX_ITEM: usize = 64 * 1024;
+/// Calls a minute of one partner, and calls of one partner at the same time.
+pub const CALLS_PER_PARTNER_MINUTE: u32 = 120;
+pub const PARALLEL_PER_PARTNER: usize = 2;
+/// Stored, not yet read items: per partner and over all partners.
+pub const INBOX_ITEMS_PER_PARTNER: i64 = 10_000;
+pub const INBOX_BYTES_PER_PARTNER: i64 = 100 * 1024 * 1024;
+pub const INBOX_BYTES_ALL: i64 = 500 * 1024 * 1024;
+/// A call's time may be this far off our clock (seconds); a nonce is kept longer than any call can be valid.
+pub const CALL_SKEW_S: i64 = 300;
+pub const NONCE_KEEP_S: i64 = 900;
+/// An item older than 7 days is refused; seen ids are kept 14 days; the sender gives up after 6 days.
+pub const ITEM_MAX_AGE_MS: i64 = 7 * 86400 * 1000;
+pub const SEEN_KEEP_S: i64 = 14 * 86400;
+pub const GIVE_UP_S: i64 = 6 * 86400;
+/// Received items are kept 90 days.
+pub const INBOX_KEEP_S: i64 = 90 * 86400;
+/// Waits after a failed call, then the last one again until the sender gives up.
+pub const RETRY_S: [i64; 5] = [60, 300, 1800, 7200, 21600];
+const MAX_ANSWER: usize = 256 * 1024;
+/// The pusher looks for due items this often (seconds).
+pub const PUSH_EVERY: u64 = 30;
+
+// ------------------------------------------------------------------ database
+
+pub fn init(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS fed_nonces(key_hash TEXT NOT NULL, nonce TEXT NOT NULL, at INTEGER NOT NULL,
+            PRIMARY KEY(key_hash, nonce));
+         CREATE INDEX IF NOT EXISTS fed_nonces_at ON fed_nonces(at);
+         CREATE TABLE IF NOT EXISTS fed_seen(relay_id TEXT NOT NULL, item_id TEXT NOT NULL, ct_hash TEXT NOT NULL,
+            at INTEGER NOT NULL, PRIMARY KEY(relay_id, item_id));
+         CREATE INDEX IF NOT EXISTS fed_seen_at ON fed_seen(at);
+         CREATE TABLE IF NOT EXISTS fed_inbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL,
+            partner_id TEXT NOT NULL, relay_id TEXT NOT NULL, from_addr TEXT NOT NULL, to_addr TEXT NOT NULL,
+            type TEXT NOT NULL, created_ms INTEGER NOT NULL, received_at INTEGER NOT NULL, size INTEGER NOT NULL,
+            body BLOB NOT NULL, UNIQUE(relay_id, id));
+         CREATE INDEX IF NOT EXISTS fed_inbox_partner ON fed_inbox(partner_id);
+         CREATE TABLE IF NOT EXISTS fed_outbox(id TEXT PRIMARY KEY, partner_id TEXT NOT NULL,
+            from_addr TEXT NOT NULL, to_addr TEXT NOT NULL, type TEXT NOT NULL, item BLOB NOT NULL,
+            size INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL,
+            created_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'waiting', last_fail TEXT);
+         CREATE INDEX IF NOT EXISTS fed_outbox_due ON fed_outbox(state, next_at);",
+    )?;
+    // the audit line of an item names its addresses and size (the columns exist since ORCH-3384)
+    Ok(())
+}
+
+/// Drop what ran out (called from the partner sweep): old nonces, seen ids, received items; the outbox of removed
+/// partners; given-up items after 7 days.
+pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
+    let t = now();
+    c.execute("DELETE FROM fed_nonces WHERE at < ?1", [t - NONCE_KEEP_S])?;
+    c.execute("DELETE FROM fed_seen WHERE at < ?1", [t - SEEN_KEEP_S])?;
+    c.execute(
+        "DELETE FROM fed_inbox WHERE received_at < ?1",
+        [t - INBOX_KEEP_S],
+    )?;
+    let dropped: Vec<(String, String, String, String, String, i64)> = c
+        .prepare(
+            "SELECT o.id, o.partner_id, o.from_addr, o.to_addr, o.type, o.size FROM fed_outbox o
+             LEFT JOIN partners p ON p.id=o.partner_id WHERE o.state='waiting' AND (p.id IS NULL OR p.state='removed')",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, partner, from, to, typ, size) in dropped {
+        c.execute("DELETE FROM fed_outbox WHERE id=?1", [&id])?;
+        log_item(
+            c,
+            &partner,
+            "out",
+            &typ,
+            &from,
+            &to,
+            size,
+            "dropped",
+            "the partner was removed",
+        );
+    }
+    c.execute(
+        "DELETE FROM fed_outbox WHERE state='gave_up' AND created_at < ?1",
+        [t - GIVE_UP_S - 7 * 86400],
+    )?;
+    Ok(())
+}
+
+/// One audit line for an item: addresses, type, size and result, never its content.
+#[allow(clippy::too_many_arguments)]
+pub fn log_item(
+    c: &Connection,
+    partner: &str,
+    dir: &str,
+    typ: &str,
+    from: &str,
+    to: &str,
+    size: i64,
+    result: &str,
+    why: &str,
+) {
+    let _ = c.execute(
+        "INSERT INTO fed_log(at, partner, dir, from_addr, to_addr, type, size, result, why)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![
+            now(),
+            partner,
+            dir,
+            (!from.is_empty()).then_some(from),
+            (!to.is_empty()).then_some(to),
+            typ,
+            size,
+            result,
+            (!why.is_empty()).then_some(why)
+        ],
+    );
+}
+
+/// What waits for and from a partner (shown on its admin page).
+pub fn counts(c: &Connection, partner: &str) -> Value {
+    let n = |q: &str| -> i64 { c.query_row(q, [partner], |r| r.get(0)).unwrap_or(0) };
+    json!({
+        "outbox_waiting": n("SELECT COUNT(*) FROM fed_outbox WHERE partner_id=?1 AND state='waiting'"),
+        "outbox_gave_up": n("SELECT COUNT(*) FROM fed_outbox WHERE partner_id=?1 AND state='gave_up'"),
+        "inbox_items": n("SELECT COUNT(*) FROM fed_inbox WHERE partner_id=?1"),
+    })
+}
+
+// ------------------------------------------------------------------ addresses and items
+
+fn id_ok(s: &str, prefix: &str, n: usize) -> bool {
+    s.len() == prefix.len() + n
+        && s.starts_with(prefix)
+        && s[prefix.len()..]
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+/// `fx_` + 20 of `a-z0-9`.
+pub fn item_id_ok(s: &str) -> bool {
+    id_ok(s, "fx_", 20)
+}
+
+/// `ws_…@rl_…` with the given relay id.
+pub fn addr_ok(s: &str, relay: &str) -> bool {
+    match s.split_once('@') {
+        Some((ws, rl)) => id_ok(ws, "ws_", 10) && rl == relay,
+        None => false,
+    }
+}
+
+pub const ITEM_FIELDS: [&str; 8] = [
+    "v",
+    "type",
+    "id",
+    "from",
+    "to",
+    "created_ms",
+    "reply_to",
+    "envelope",
+];
+
+/// Read an opened item (section 9.2) for a call from `from_relay` to `to_relay` under the wire id `id`.
+/// Err = the per-item refusal code.
+pub fn read_item(
+    plain: &[u8],
+    id: &str,
+    from_relay: &str,
+    to_relay: &str,
+    now_ms: i64,
+) -> Result<Map<String, Value>, &'static str> {
+    if plain.len() > MAX_ITEM {
+        return Err("bad_item");
+    }
+    let m = msgsig::read_strict_json(plain).map_err(|_| "bad_item")?;
+    if m.len() != ITEM_FIELDS.len() || !ITEM_FIELDS.iter().all(|f| m.contains_key(*f)) {
+        return Err("bad_item");
+    }
+    let s = |k: &str| m[k].as_str().unwrap_or("");
+    if m["v"] != json!(1) || m["id"].as_str() != Some(id) {
+        return Err("bad_item");
+    }
+    let created = m["created_ms"]
+        .as_i64()
+        .filter(|t| *t >= 0)
+        .ok_or("bad_item")?;
+    if !m["envelope"].is_object() {
+        return Err("bad_item");
+    }
+    match &m["reply_to"] {
+        Value::Null => {}
+        Value::String(r) if item_id_ok(r) => {}
+        _ => return Err("bad_item"),
+    }
+    if !addr_ok(s("from"), from_relay) || !addr_ok(s("to"), to_relay) {
+        return Err("wrong_address");
+    }
+    if s("type") != "text" {
+        return Err("type_not_allowed");
+    }
+    if created < now_ms - ITEM_MAX_AGE_MS || created > now_ms + CALL_SKEW_S * 1000 {
+        return Err("too_old");
+    }
+    Ok(m)
+}
+
+// ------------------------------------------------------------------ receiving: POST /fed/v1/deliver
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(DELIVER_PATH, post(deliver))
+        .layer(DefaultBodyLimit::max(MAX_CALL))
+}
+
+fn plain(status: StatusCode, code: &'static str, m: &str) -> Response {
+    partners::refuse(status, code, m).into_response()
+}
+
+/// One header, exactly once; None when missing or sent more than once.
+fn one<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let mut it = h.get_all(name).iter();
+    let v = it.next()?;
+    if it.next().is_some() {
+        return None;
+    }
+    v.to_str().ok()
+}
+
+/// A signed answer (section 9.1): bound to the call by its `Signature` member value.
+fn signed(me: &Me, call_sig: &str, status: StatusCode, body: Value) -> Response {
+    let bytes = body.to_string().into_bytes();
+    let digest = w::content_digest(&bytes);
+    let p = w::params(
+        w::ANSWER_COMPONENTS,
+        now(),
+        &w::new_nonce(),
+        &msgsig::key_id(&me.sign_public),
+        w::TAG_ANSWER,
+    );
+    let sig = w::sign_base(
+        &me.sign,
+        &w::answer_base(status.as_u16(), &digest, call_sig, &p),
+    );
+    let mut r = (status, bytes).into_response();
+    let h = r.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    let mut put = |k: &'static str, v: String| {
+        if let Ok(v) = HeaderValue::from_str(&v) {
+            h.insert(k, v);
+        }
+    };
+    put("content-digest", digest);
+    put("signature-input", format!("fed={p}"));
+    put("signature", format!("fed={}", w::sig_value(&sig)));
+    r
+}
+
+fn err_body(code: &str, m: &str) -> Value {
+    json!({"error": code, "message": m})
+}
+
+/// Calls of one partner in flight (per relay, so two test relays in one process do not share it).
+fn in_flight() -> &'static std::sync::Mutex<std::collections::HashMap<(String, String), usize>> {
+    static M: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(String, String), usize>>,
+    > = std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+struct Flight((String, String));
+impl Drop for Flight {
+    fn drop(&mut self) {
+        let mut m = in_flight().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = m.get_mut(&self.0) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                m.remove(&self.0);
+            }
+        }
+    }
+}
+
+fn take_flight(relay: &str, partner: &str) -> Option<Flight> {
+    let k = (relay.to_string(), partner.to_string());
+    let mut m = in_flight().lock().unwrap_or_else(|e| e.into_inner());
+    let n = m.entry(k.clone()).or_insert(0);
+    if *n >= PARALLEL_PER_PARTNER {
+        return None;
+    }
+    *n += 1;
+    Some(Flight(k))
+}
+
+static PARTNER_CALLS: std::sync::OnceLock<partners::Minutes> = std::sync::OnceLock::new();
+
+/// Live partners whose signing key has this key id (several only by a collision: the signature decides).
+fn partners_by_keyid(app: &AppState, c: &Connection, keyid: &str) -> rusqlite::Result<Vec<Row>> {
+    let ids: Vec<(String, Vec<u8>)> = c
+        .prepare("SELECT id, sign_key FROM partners WHERE state!='removed'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut out = vec![];
+    for (id, key) in ids {
+        if msgsig::key_id(&key) == keyid {
+            if let Some(r) = partners::get_row(c, &app.key, &id)? {
+                out.push(r);
+            }
+        }
+    }
+    Ok(out)
+}
+
+async fn deliver(
+    State(app): State<AppState>,
+    uri: axum::http::Uri,
+    h: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let relay = app.cfg.public_url.clone();
+    // 1. the one way to call: no query, JSON, the body's digest (before anything of the body is read)
+    if uri.query().is_some() {
+        return plain(
+            StatusCode::BAD_REQUEST,
+            "bad_field",
+            "No query on this route.",
+        );
+    }
+    if one(&h, "content-type") != Some("application/json") {
+        return plain(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "bad_type",
+            "The body must be application/json.",
+        );
+    }
+    if one(&h, "content-digest") != Some(w::content_digest(&body).as_str()) {
+        return plain(
+            StatusCode::BAD_REQUEST,
+            "bad_digest",
+            "Content-Digest does not match the body.",
+        );
+    }
+    // 2. the signature headers of the one profile
+    let Some(sh) = one(&h, "signature-input")
+        .zip(one(&h, "signature"))
+        .and_then(|(i, s)| w::read_sig_headers(i, s, w::CALL_COMPONENTS, w::TAG_CALL))
+    else {
+        return plain(
+            StatusCode::UNAUTHORIZED,
+            "bad_signature",
+            "The call is not signed the one way.",
+        );
+    };
+    let digest = w::content_digest(&body);
+    let base = w::call_base(
+        "POST",
+        &w::authority_of(&relay),
+        DELIVER_PATH,
+        &digest,
+        &sh.params,
+    );
+    let unknown = || {
+        plain(
+            StatusCode::UNAUTHORIZED,
+            "unknown_key",
+            "The signature does not match a partner of this relay.",
+        )
+    };
+    // 3. a partner with that key, not blocked, readable card, the signature checks with the pinned key
+    let (row, me) = {
+        let c = app.db.lock().unwrap();
+        let rows = match partners_by_keyid(&app, &c, &sh.keyid) {
+            Ok(r) => r,
+            Err(e) => return internal(e).into_response(),
+        };
+        let mut hit = None;
+        for r in rows {
+            if r.card.is_none() {
+                partners::log_unsigned(&c, &r.id, "deliver", "their stored card cannot be read");
+                continue;
+            }
+            if partners::blocked_at(&c, &r.sign_key)
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                partners::log_unsigned(&c, &r.id, "deliver", "blocked key");
+                continue;
+            }
+            if w::verify_base(&r.sign_key, &base, &sh.sig) {
+                hit = Some(r);
+                break;
+            }
+            partners::log_unsigned(&c, &r.id, "deliver", "signature does not match their code");
+        }
+        let Some(row) = hit else { return unknown() };
+        // 4. the partner's call rate, before anything is written
+        if !partners::window(&PARTNER_CALLS, &relay, &row.id, 1, CALLS_PER_PARTNER_MINUTE) {
+            partners::log_unsigned(&c, &row.id, "deliver", "too many calls a minute");
+            return plain(
+                StatusCode::TOO_MANY_REQUESTS,
+                "busy",
+                "Too many calls from your relay this minute.",
+            );
+        }
+        // 5. its time
+        if (sh.created - now()).abs() > CALL_SKEW_S {
+            partners::log(&c, Some(&row.id), "in", "deliver", "refused", "clock");
+            return plain(
+                StatusCode::UNAUTHORIZED,
+                "clock",
+                &format!(
+                    "The clocks of the two relays differ by more than 5 minutes (our time: {} s).",
+                    now()
+                ),
+            );
+        }
+        // 6. a nonce once (kept in the database, so a restart does not open a replay)
+        let fresh = c
+            .execute(
+                "INSERT INTO fed_nonces(key_hash, nonce, at) VALUES(?1,?2,?3) ON CONFLICT DO NOTHING",
+                params![sha256_hex(&row.sign_key), sh.nonce, now()],
+            )
+            .unwrap_or(0)
+            == 1;
+        if !fresh {
+            partners::log(
+                &c,
+                Some(&row.id),
+                "in",
+                "deliver",
+                "refused",
+                "replayed call",
+            );
+            return plain(
+                StatusCode::UNAUTHORIZED,
+                "replay",
+                "This call was already received.",
+            );
+        }
+        let me = match partners::me(&app, &c) {
+            Ok(m) => m,
+            Err(e) => return e.into_response(),
+        };
+        (row, me)
+    };
+    // From here every answer is signed and bound to the call.
+    let answer = |status: StatusCode, code: &str, m: &str| {
+        signed(&me, &sh.sig_value, status, err_body(code, m))
+    };
+    // 7. the partner may send now
+    if row.state != "active" {
+        return answer(
+            StatusCode::FORBIDDEN,
+            "not_active",
+            "Both admins have not confirmed yet.",
+        );
+    }
+    if row.paused_us || row.paused_them {
+        let c = app.db.lock().unwrap();
+        partners::log(&c, Some(&row.id), "in", "deliver", "refused", "paused");
+        return answer(
+            StatusCode::FORBIDDEN,
+            "paused",
+            "The partnership is paused.",
+        );
+    }
+    let Some(_flight) = take_flight(&relay, &row.id) else {
+        return answer(
+            StatusCode::TOO_MANY_REQUESTS,
+            "busy",
+            "Too many calls from your relay at once.",
+        );
+    };
+    // 8. the body
+    let res = {
+        let c = app.db.lock().unwrap();
+        take_items(&app, &c, &me, &row, &body)
+    };
+    match res {
+        Ok(results) => {
+            let c = app.db.lock().unwrap();
+            let _ = c.execute(
+                "UPDATE partners SET last_ok_at=?2 WHERE id=?1",
+                params![row.id, now()],
+            );
+            drop(c);
+            answer_ok(&me, &sh.sig_value, results)
+        }
+        Err((status, code)) => {
+            let c = app.db.lock().unwrap();
+            partners::log(&c, Some(&row.id), "in", "deliver", "refused", code);
+            answer(status, code, "The call body does not follow the contract.")
+        }
+    }
+}
+
+fn answer_ok(me: &Me, call_sig: &str, results: Vec<Value>) -> Response {
+    signed(me, call_sig, StatusCode::OK, json!({"results": results}))
+}
+
+/// Read the call body and take each item. Err = a refusal of the whole call.
+fn take_items(
+    app: &AppState,
+    c: &Connection,
+    me: &Me,
+    row: &Row,
+    body: &[u8],
+) -> Result<Vec<Value>, (StatusCode, &'static str)> {
+    let bad = |code| (StatusCode::UNPROCESSABLE_ENTITY, code);
+    let m = msgsig::read_strict_json(body).map_err(|_| bad("bad_json"))?;
+    if m.len() != 4 || m.get("v") != Some(&json!(1)) {
+        return Err(bad("bad_field"));
+    }
+    let from = m
+        .get("from_relay")
+        .and_then(Value::as_str)
+        .ok_or(bad("bad_field"))?;
+    let to = m
+        .get("to_relay")
+        .and_then(Value::as_str)
+        .ok_or(bad("bad_field"))?;
+    if from != row.relay_id || to != me.relay_id {
+        return Err(bad("wrong_relay"));
+    }
+    let items = m
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or(bad("bad_field"))?;
+    if items.is_empty() {
+        return Err(bad("bad_field"));
+    }
+    if items.len() > MAX_ITEMS {
+        return Err(bad("too_many"));
+    }
+    let mut wire = vec![];
+    for it in items {
+        let o = it.as_object().ok_or(bad("bad_field"))?;
+        let s = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or("");
+        if o.len() != 3 || !item_id_ok(s("id")) {
+            return Err(bad("bad_field"));
+        }
+        let enc = msgsig::b64url_decode_strict(s("enc"))
+            .and_then(|e| <[u8; 32]>::try_from(e).ok())
+            .ok_or(bad("bad_field"))?;
+        let ct = msgsig::b64url_decode_strict(s("ct")).ok_or(bad("bad_field"))?;
+        if ct.len() > MAX_ITEM + 16 {
+            return Err(bad("bad_field"));
+        }
+        wire.push((s("id").to_string(), enc, ct));
+    }
+    let info = w::item_info(from, to, &crate::relaycard::box_key_id(&me.box_public));
+    let now_ms = partners::now_ms();
+    let mut out = Vec::with_capacity(wire.len());
+    for (id, enc, ct) in wire {
+        let r = take_one(
+            app,
+            c,
+            row,
+            &me.box_secret,
+            &info,
+            from,
+            to,
+            &id,
+            &enc,
+            &ct,
+            now_ms,
+        )
+        .unwrap_or_else(|e| {
+            tracing::error!("fed deliver: {e}");
+            Err("busy")
+        });
+        out.push(match r {
+            Ok(res) => json!({"id": id, "result": res}),
+            Err("busy") => json!({"id": id, "result": "busy"}),
+            Err(code) => json!({"id": id, "result": "refused", "error": code}),
+        });
+    }
+    Ok(out)
+}
+
+/// One item: Ok(accepted | duplicate) or Err(refusal code; `busy` = try again later).
+#[allow(clippy::too_many_arguments)]
+fn take_one(
+    app: &AppState,
+    c: &Connection,
+    row: &Row,
+    box_secret: &[u8; 32],
+    info: &[u8],
+    from: &str,
+    to: &str,
+    id: &str,
+    enc: &[u8; 32],
+    ct: &[u8],
+    now_ms: i64,
+) -> rusqlite::Result<Result<&'static str, &'static str>> {
+    let ct_hash = sha256_hex(ct);
+    let seen: Option<String> = c
+        .query_row(
+            "SELECT ct_hash FROM fed_seen WHERE relay_id=?1 AND item_id=?2",
+            params![row.relay_id, id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(h) = seen {
+        let why = if h == ct_hash {
+            ""
+        } else {
+            "the same id with other content"
+        };
+        log_item(
+            c,
+            &row.id,
+            "in",
+            "text",
+            "",
+            "",
+            ct.len() as i64,
+            "duplicate",
+            why,
+        );
+        return Ok(Ok("duplicate"));
+    }
+    let Some(plain) = w::open(box_secret, enc, info, &w::item_aad(from, to, id), ct) else {
+        log_item(
+            c,
+            &row.id,
+            "in",
+            "text",
+            "",
+            "",
+            ct.len() as i64,
+            "refused",
+            "bad_seal",
+        );
+        return Ok(Err("bad_seal"));
+    };
+    let item = match read_item(&plain, id, from, to, now_ms) {
+        Ok(m) => m,
+        Err(code) => {
+            log_item(
+                c,
+                &row.id,
+                "in",
+                "text",
+                "",
+                "",
+                plain.len() as i64,
+                "refused",
+                code,
+            );
+            return Ok(Err(code));
+        }
+    };
+    let s = |k: &str| item[k].as_str().unwrap_or("").to_string();
+    let size = plain.len() as i64;
+    let (n, bytes, all): (i64, i64, i64) = c.query_row(
+        "SELECT (SELECT COUNT(*) FROM fed_inbox WHERE partner_id=?1),
+                (SELECT COALESCE(SUM(size),0) FROM fed_inbox WHERE partner_id=?1),
+                (SELECT COALESCE(SUM(size),0) FROM fed_inbox)",
+        [&row.id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    if n >= INBOX_ITEMS_PER_PARTNER
+        || bytes + size > INBOX_BYTES_PER_PARTNER
+        || all + size > INBOX_BYTES_ALL
+    {
+        log_item(
+            c,
+            &row.id,
+            "in",
+            "text",
+            &s("from"),
+            &s("to"),
+            size,
+            "busy",
+            "inbox full",
+        );
+        return Ok(Err("busy"));
+    }
+    // the duplicate check and the store are one step: `accepted` means stored for good
+    let sealed = crypto::seal(
+        &app.key,
+        &format!("fed_inbox|{}|{id}", row.relay_id),
+        &plain,
+    );
+    c.execute_batch("SAVEPOINT fed_take")?;
+    let done = (|| -> rusqlite::Result<bool> {
+        let n = c.execute(
+            "INSERT INTO fed_seen(relay_id, item_id, ct_hash, at) VALUES(?1,?2,?3,?4) ON CONFLICT DO NOTHING",
+            params![row.relay_id, id, ct_hash, now()],
+        )?;
+        if n == 0 {
+            return Ok(false);
+        }
+        c.execute(
+            "INSERT INTO fed_inbox(id, partner_id, relay_id, from_addr, to_addr, type, created_ms, received_at, size, body)
+             VALUES(?1,?2,?3,?4,?5,'text',?6,?7,?8,?9)",
+            params![
+                id,
+                row.id,
+                row.relay_id,
+                s("from"),
+                s("to"),
+                item["created_ms"].as_i64().unwrap_or(0),
+                now(),
+                size,
+                sealed
+            ],
+        )?;
+        Ok(true)
+    })();
+    match done {
+        Ok(true) => c.execute_batch("RELEASE fed_take")?,
+        Ok(false) => {
+            c.execute_batch("ROLLBACK TO fed_take; RELEASE fed_take")?;
+            return Ok(Ok("duplicate"));
+        }
+        Err(e) => {
+            let _ = c.execute_batch("ROLLBACK TO fed_take; RELEASE fed_take");
+            return Err(e);
+        }
+    }
+    log_item(
+        c,
+        &row.id,
+        "in",
+        "text",
+        &s("from"),
+        &s("to"),
+        size,
+        "delivered",
+        "",
+    );
+    Ok(Ok("accepted"))
+}
+
+/// A received item, opened (for ORCH-3386 and the tests).
+pub fn inbox_item(
+    app: &AppState,
+    c: &Connection,
+    relay_id: &str,
+    id: &str,
+) -> rusqlite::Result<Option<Value>> {
+    let sealed: Option<Vec<u8>> = c
+        .query_row(
+            "SELECT body FROM fed_inbox WHERE relay_id=?1 AND id=?2",
+            params![relay_id, id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(sealed
+        .and_then(|b| crypto::open(&app.key, &format!("fed_inbox|{relay_id}|{id}"), &b))
+        .and_then(|p| serde_json::from_slice(&p).ok()))
+}
+
+// ------------------------------------------------------------------ sending
+
+fn new_item_id() -> String {
+    use rand::Rng;
+    const A: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut r = rand::thread_rng();
+    let s: String = (0..20)
+        .map(|_| A[r.gen_range(0..A.len())] as char)
+        .collect();
+    format!("fx_{s}")
+}
+
+fn outbox_aad(id: &str) -> String {
+    format!("fed_outbox|{id}")
+}
+
+/// Queue a text for a partner (ORCH-3386 calls this from a workspace's send): `from_ws` is ours, `to_ws` theirs,
+/// `envelope` the workspace's msgsig v1 envelope. Seals it to the partner's box key, stores it, wakes the pusher.
+/// Returns the item id.
+pub fn queue_text(
+    app: &AppState,
+    partner_id: &str,
+    from_ws: &str,
+    to_ws: &str,
+    envelope: Value,
+    reply_to: Option<&str>,
+) -> Res<String> {
+    let id = {
+        let c = app.db.lock().unwrap();
+        let me = partners::me(app, &c)?;
+        let row = partners::get_row(&c, &app.key, partner_id)?
+            .ok_or_else(|| not_found("No such partner."))?;
+        if row.state != "active" {
+            return Err(conflict("This partner is not connected."));
+        }
+        if row.paused_us || row.paused_them {
+            return Err(conflict("The partnership is paused."));
+        }
+        let card = row
+            .card
+            .as_ref()
+            .ok_or_else(|| conflict("Their stored card cannot be read."))?;
+        let from = format!("{from_ws}@{}", me.relay_id);
+        let to = format!("{to_ws}@{}", row.relay_id);
+        if !addr_ok(&from, &me.relay_id) || !addr_ok(&to, &row.relay_id) {
+            return Err(invalid("Not a workspace id."));
+        }
+        if !envelope.is_object() || reply_to.is_some_and(|r| !item_id_ok(r)) {
+            return Err(invalid("Not a text item."));
+        }
+        let id = new_item_id();
+        let item = json!({
+            "v": 1, "type": "text", "id": id, "from": from, "to": to, "created_ms": partners::now_ms(),
+            "reply_to": reply_to, "envelope": envelope,
+        });
+        let plain = partners::compact(&ITEM_FIELDS, &item);
+        if plain.len() > MAX_ITEM {
+            return Err(too_large("The text is too big for a partner (64 KB)."));
+        }
+        let info = w::item_info(
+            &me.relay_id,
+            &row.relay_id,
+            &crate::relaycard::box_key_id(&card.box_key),
+        );
+        let (enc, ct) = w::seal(
+            &card.box_key,
+            &info,
+            &w::item_aad(&me.relay_id, &row.relay_id, &id),
+            &plain,
+            None,
+        )
+        .ok_or_else(|| conflict("Their box key cannot be used."))?;
+        let wire = json!({"id": id, "enc": URL_SAFE_NO_PAD.encode(enc), "ct": URL_SAFE_NO_PAD.encode(&ct)});
+        let wire = wire.to_string();
+        c.execute(
+            "INSERT INTO fed_outbox(id, partner_id, from_addr, to_addr, type, item, size, next_at, created_at)
+             VALUES(?1,?2,?3,?4,'text',?5,?6,?7,?7)",
+            params![
+                id,
+                row.id,
+                from,
+                to,
+                crypto::seal(&app.key, &outbox_aad(&id), wire.as_bytes()),
+                wire.len() as i64,
+                now()
+            ],
+        )?;
+        id
+    };
+    wake(app, partner_id);
+    Ok(id)
+}
+
+/// Push a partner's due items now, in the background.
+pub fn wake(app: &AppState, partner_id: &str) {
+    let (app, id) = (app.clone(), partner_id.to_string());
+    tokio::spawn(async move { push_partner(&app, &id).await });
+}
+
+/// Admin "Try again now": every waiting item of the partner is due now (given-up ones too).
+pub fn retry_now(c: &Connection, partner_id: &str) -> rusqlite::Result<usize> {
+    let n = c.execute(
+        "UPDATE fed_outbox SET next_at=?2, state='waiting', created_at=CASE WHEN state='gave_up' THEN ?2 ELSE created_at END
+         WHERE partner_id=?1",
+        params![partner_id, now()],
+    )?;
+    partners::log(
+        c,
+        Some(partner_id),
+        "admin",
+        "retry",
+        "ok",
+        &format!("{n} items due now"),
+    );
+    Ok(n)
+}
+
+/// Push every partner that has due items (the pusher loop, and tests).
+pub async fn push_due(app: &AppState) {
+    let ids: Vec<String> = {
+        let c = app.db.lock().unwrap();
+        c.prepare(
+            "SELECT DISTINCT partner_id FROM fed_outbox WHERE state='waiting' AND next_at<=?1",
+        )
+        .and_then(|mut st| {
+            st.query_map([now()], |r| r.get(0))?
+                .collect::<Result<_, _>>()
+        })
+        .unwrap_or_default()
+    };
+    for id in ids {
+        push_partner(app, &id).await;
+    }
+}
+
+/// The pusher loop (started once from main).
+pub fn spawn(app: AppState) {
+    tokio::spawn(async move {
+        loop {
+            push_due(&app).await;
+            tokio::time::sleep(std::time::Duration::from_secs(PUSH_EVERY)).await;
+        }
+    });
+}
+
+/// Partners being pushed now (one push per partner at a time).
+fn pushing() -> &'static std::sync::Mutex<std::collections::HashSet<(String, String)>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<(String, String)>>> =
+        std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+struct Pushing((String, String));
+impl Drop for Pushing {
+    fn drop(&mut self) {
+        pushing()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+struct Batch {
+    body: Vec<u8>,
+    ids: Vec<String>,
+    meta: std::collections::HashMap<String, (String, String, i64)>,
+}
+
+/// What came back of one call.
+enum Outcome {
+    /// a signed 200: the per-item results
+    Results(Vec<Value>),
+    /// a signed refusal of the whole call that will not change by itself (bad body): code
+    Final(String),
+    /// anything else: try again later (why, Retry-After seconds)
+    Later(String, Option<i64>),
+}
+
+pub async fn push_partner(app: &AppState, partner_id: &str) {
+    let key = (app.cfg.public_url.clone(), partner_id.to_string());
+    if !pushing()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key.clone())
+    {
+        return;
+    }
+    let _guard = Pushing(key);
+    let mut one_by_one = false;
+    loop {
+        let Some((batch, me_relay, origin, keys)) = next_batch(app, partner_id, one_by_one) else {
+            return;
+        };
+        let out = call(app, &origin, &batch.body, &keys).await;
+        let c = app.db.lock().unwrap();
+        let _ = me_relay;
+        match out {
+            Outcome::Results(results) => {
+                let _ = c.execute(
+                    "UPDATE partners SET last_ok_at=?2, last_fail=NULL WHERE id=?1",
+                    params![partner_id, now()],
+                );
+                let mut answered = std::collections::HashSet::new();
+                for r in &results {
+                    let Some(id) = r["id"].as_str() else { continue };
+                    let Some((from, to, size)) = batch.meta.get(id) else {
+                        continue;
+                    };
+                    if !answered.insert(id.to_string()) {
+                        continue;
+                    }
+                    match r["result"].as_str().unwrap_or("") {
+                        "accepted" | "duplicate" => {
+                            let _ = c.execute("DELETE FROM fed_outbox WHERE id=?1", [id]);
+                            let res = if r["result"] == "accepted" {
+                                "delivered"
+                            } else {
+                                "duplicate"
+                            };
+                            log_item(&c, partner_id, "out", "text", from, to, *size, res, "");
+                        }
+                        "refused" => {
+                            let _ = c.execute("DELETE FROM fed_outbox WHERE id=?1", [id]);
+                            let code = partners::peer_code(r).to_string();
+                            log_item(
+                                &c, partner_id, "out", "text", from, to, *size, "refused", &code,
+                            );
+                        }
+                        _ => {
+                            answered.remove(id);
+                        }
+                    }
+                }
+                let left: Vec<&String> = batch
+                    .ids
+                    .iter()
+                    .filter(|i| !answered.contains(*i))
+                    .collect();
+                if !left.is_empty() {
+                    for id in left {
+                        reschedule(&c, partner_id, id, "their relay is busy", None);
+                    }
+                    return;
+                }
+            }
+            Outcome::Final(code) if batch.ids.len() > 1 => {
+                // one item may be the cause: send them one by one
+                drop(c);
+                let _ = code;
+                one_by_one = true;
+                continue;
+            }
+            Outcome::Final(code) => {
+                for id in &batch.ids {
+                    let (from, to, size) = batch.meta.get(id).cloned().unwrap_or_default();
+                    let _ = c.execute("DELETE FROM fed_outbox WHERE id=?1", [id]);
+                    log_item(
+                        &c, partner_id, "out", "text", &from, &to, size, "failed", &code,
+                    );
+                }
+            }
+            Outcome::Later(why, after) => {
+                let _ = c.execute(
+                    "UPDATE partners SET last_fail=?2 WHERE id=?1",
+                    params![partner_id, why],
+                );
+                partners::log(&c, Some(partner_id), "out", "deliver", "failed", &why);
+                for id in &batch.ids {
+                    reschedule(&c, partner_id, id, &why, after);
+                }
+                return;
+            }
+        }
+    }
+}
+
+/// The next due items of a partner as one call body, with what the call needs.
+#[allow(clippy::type_complexity)]
+fn next_batch(
+    app: &AppState,
+    partner_id: &str,
+    one_by_one: bool,
+) -> Option<(
+    Batch,
+    String,
+    String,
+    (ed25519_dalek::SigningKey, [u8; 32], [u8; 32]),
+)> {
+    let c = app.db.lock().unwrap();
+    let me = partners::me(app, &c).ok()?;
+    let row = partners::get_row(&c, &app.key, partner_id).ok()??;
+    if row.state != "active" || row.paused_us {
+        return None;
+    }
+    let origin = row.card.as_ref()?.origin.clone();
+    let rows: Vec<(String, Vec<u8>, String, String, i64)> = c
+        .prepare(
+            "SELECT id, item, from_addr, to_addr, size FROM fed_outbox WHERE partner_id=?1 AND state='waiting'
+             AND next_at<=?2 ORDER BY created_at, id LIMIT ?3",
+        )
+        .ok()?
+        .query_map(
+            params![partner_id, now(), if one_by_one { 1 } else { MAX_ITEMS as i64 }],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .ok()?
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let mut items = vec![];
+    let mut ids = vec![];
+    let mut meta = std::collections::HashMap::new();
+    let mut size = 200usize;
+    for (id, sealed, from, to, sz) in rows {
+        let Some(wire) = crypto::open(&app.key, &outbox_aad(&id), &sealed)
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        else {
+            let _ = c.execute("DELETE FROM fed_outbox WHERE id=?1", [&id]);
+            log_item(
+                &c,
+                partner_id,
+                "out",
+                "text",
+                &from,
+                &to,
+                sz,
+                "failed",
+                "the stored item cannot be read",
+            );
+            continue;
+        };
+        if !items.is_empty() && size + sz as usize + 1 > MAX_CALL {
+            break;
+        }
+        size += sz as usize + 1;
+        items.push(wire);
+        meta.insert(id.clone(), (from, to, sz));
+        ids.push(id);
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let body = json!({"v": 1, "from_relay": me.relay_id, "to_relay": row.relay_id, "items": items})
+        .to_string()
+        .into_bytes();
+    Some((
+        Batch { body, ids, meta },
+        me.relay_id.clone(),
+        origin,
+        (me.sign.clone(), me.sign_public, row.sign_key),
+    ))
+}
+
+/// Send one signed call and check the signed answer.
+async fn call(
+    _app: &AppState,
+    origin: &str,
+    body: &[u8],
+    keys: &(ed25519_dalek::SigningKey, [u8; 32], [u8; 32]),
+) -> Outcome {
+    let (sign, sign_public, theirs) = keys;
+    let u = match partners::reachable(&format!("{origin}{DELIVER_PATH}")) {
+        Ok(u) => u,
+        Err(e) => return Outcome::Later(format!("not sent ({e})"), None),
+    };
+    let client = match partners::client_for(&u).await {
+        Ok(c) => c,
+        Err(e) => return Outcome::Later(format!("not sent ({e})"), None),
+    };
+    let digest = w::content_digest(body);
+    let p = w::params(
+        w::CALL_COMPONENTS,
+        now(),
+        &w::new_nonce(),
+        &msgsig::key_id(sign_public),
+        w::TAG_CALL,
+    );
+    let sig = w::sign_base(
+        sign,
+        &w::call_base("POST", &w::authority_of(origin), DELIVER_PATH, &digest, &p),
+    );
+    let call_sig = w::sig_value(&sig);
+    let r = match client
+        .post(u)
+        .header("user-agent", "orch-relay")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("content-digest", &digest)
+        .header("signature-input", format!("fed={p}"))
+        .header("signature", format!("fed={call_sig}"))
+        .body(body.to_vec())
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            let why = if e.is_connect() {
+                partners::NO_CONNECT.to_string()
+            } else if e.is_timeout() {
+                "no answer within 10 s".to_string()
+            } else {
+                "the connection broke off".to_string()
+            };
+            return Outcome::Later(why, None);
+        }
+    };
+    let status = r.status().as_u16();
+    let hs = r.headers().clone();
+    let retry_after = hs
+        .get(header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<i64>().ok())
+        .map(|s| s.clamp(0, RETRY_S[RETRY_S.len() - 1]));
+    let answer = match partners::read_capped(r, MAX_ANSWER).await {
+        Ok(b) => b,
+        Err(e) => return Outcome::Later(e, retry_after),
+    };
+    let v: Value = serde_json::from_slice(&answer).unwrap_or(Value::Null);
+    let code = partners::peer_code(&v).to_string();
+    // Only a signed answer bound to this call counts; anything else is "no answer".
+    if !answer_ok_for(&hs, status, &answer, &call_sig, theirs) {
+        let why = match status {
+            404 => "their relay no longer has you as a partner (404)".to_string(),
+            _ => format!("their relay answered {status} {code} (not signed)"),
+        };
+        return Outcome::Later(why, retry_after);
+    }
+    match status {
+        200 => match v["results"].as_array() {
+            Some(a) => Outcome::Results(a.clone()),
+            None => Outcome::Later("their answer has no results".into(), None),
+        },
+        400 | 413 | 415 | 422 => Outcome::Final(code),
+        _ => Outcome::Later(
+            format!("their relay refused it ({status} {code})"),
+            retry_after,
+        ),
+    }
+}
+
+/// Is this answer signed by the partner's pinned key and bound to our call (section 9.1)?
+pub fn answer_ok_for(
+    h: &HeaderMap,
+    status: u16,
+    body: &[u8],
+    call_sig: &str,
+    theirs: &[u8; 32],
+) -> bool {
+    let digest = w::content_digest(body);
+    if one(h, "content-digest") != Some(digest.as_str()) {
+        return false;
+    }
+    let Some(sh) = one(h, "signature-input")
+        .zip(one(h, "signature"))
+        .and_then(|(i, s)| w::read_sig_headers(i, s, w::ANSWER_COMPONENTS, w::TAG_ANSWER))
+    else {
+        return false;
+    };
+    sh.keyid == msgsig::key_id(theirs)
+        && (sh.created - now()).abs() <= CALL_SKEW_S
+        && w::verify_base(
+            theirs,
+            &w::answer_base(status, &digest, call_sig, &sh.params),
+            &sh.sig,
+        )
+}
+
+/// Wait before the next try of an item, or give up after 6 days.
+fn reschedule(c: &Connection, partner_id: &str, id: &str, why: &str, after: Option<i64>) {
+    let Ok(Some((tries, created, from, to, size))) = c
+        .query_row(
+            "SELECT tries, created_at, from_addr, to_addr, size FROM fed_outbox WHERE id=?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            },
+        )
+        .optional()
+    else {
+        return;
+    };
+    let t = now();
+    if t - created >= GIVE_UP_S {
+        let _ = c.execute(
+            "UPDATE fed_outbox SET state='gave_up', last_fail=?2 WHERE id=?1",
+            params![id, why],
+        );
+        log_item(
+            c, partner_id, "out", "text", &from, &to, size, "gave_up", why,
+        );
+        return;
+    }
+    let base = RETRY_S[(tries as usize).min(RETRY_S.len() - 1)];
+    // up to a tenth more, so many relays that failed together do not all come back in the same second
+    let jitter = rand::Rng::gen_range(&mut rand::thread_rng(), 0..=base / 10);
+    let wait = (base + jitter).max(after.unwrap_or(0));
+    let _ = c.execute(
+        "UPDATE fed_outbox SET tries=tries+1, next_at=?2, last_fail=?3 WHERE id=?1",
+        params![id, t + wait, why],
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn item_reading() {
+        let a = "rl_aaaaaaaaaa";
+        let b = "rl_bbbbbbbbbb";
+        let id = "fx_aaaaaaaaaaaaaaaaaaaa";
+        let ok = json!({"v":1,"type":"text","id":id,"from":format!("ws_0123456789@{a}"),"to":format!("ws_9876543210@{b}"),
+            "created_ms": 1_000_000_000_000i64, "reply_to": null, "envelope": {"x": 1}});
+        let now = 1_000_000_000_000i64;
+        let bytes = partners::compact(&ITEM_FIELDS, &ok);
+        assert!(read_item(&bytes, id, a, b, now).is_ok());
+        assert_eq!(
+            read_item(&bytes, id, b, a, now).unwrap_err(),
+            "wrong_address"
+        );
+        assert_eq!(
+            read_item(&bytes, "fx_bbbbbbbbbbbbbbbbbbbb", a, b, now).unwrap_err(),
+            "bad_item"
+        );
+        assert_eq!(
+            read_item(&bytes, id, a, b, now + ITEM_MAX_AGE_MS + 1).unwrap_err(),
+            "too_old"
+        );
+        let mut task = ok.clone();
+        task["type"] = json!("delegate");
+        assert_eq!(
+            read_item(&partners::compact(&ITEM_FIELDS, &task), id, a, b, now).unwrap_err(),
+            "type_not_allowed"
+        );
+        let dup = br#"{"v":1,"v":1}"#;
+        assert_eq!(read_item(dup, id, a, b, now).unwrap_err(), "bad_item");
+    }
+}
