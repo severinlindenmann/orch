@@ -109,7 +109,10 @@ def test_a_secret_in_a_fact_is_refused(proj, run, new_ticket):
     assert tickets.load(proj, tid)["questions"] == []
 
 
-def test_the_switch_is_off_by_default_and_anyone_turns_it(proj, run):
+def test_the_switch_is_on_by_default_and_anyone_turns_it(proj, run):
+    """ORCH-2408 (owner 17 Dec): on by default; `off` still brings the old card back."""
+    assert config.decision_first_on(proj) is True
+    assert run("config", "set", "workflow.decision_first", "off", "--by", "agent:x")[0] == 0
     assert config.decision_first_on(proj) is False
     assert run("config", "set", "workflow.decision_first", "on", "--by", "agent:x")[0] == 0
     assert config.decision_first_on(proj) is True
