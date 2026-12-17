@@ -736,6 +736,17 @@ def test_profile_set_that_names_another_key_turns_helper_use_off_and_says_so(loc
     _refused(run, "/bin/sh", "-c", "echo hi")
 
 
+def test_profile_set_that_drops_a_ticket_limit_turns_helper_use_off(lock, run, ws, monkeypatch):
+    prof = keystore.read_profiles(ws)
+    prof["lock"] = {**prof["lock"], "tickets": [TICKET], "agents_may_env": True}
+    seed_profiles(ws, prof)
+    code, out, err = _as_person(
+        run, monkeypatch, ws, ("set", "lock"), "lock", "--env", "LOCK_TOKEN=other-token"
+    )  # no --ticket: the profile would reach every helper now
+    assert code == 0, out + err
+    assert keystore.read_profiles(ws)["lock"].get("agents_may_env") is not True and "off now" in out + err
+
+
 def test_profile_set_of_a_new_profile_leaves_helper_use_off(lock, run, ws, monkeypatch):
     code, out, err = _as_person(
         run, monkeypatch, ws, ("set", "fresh"), "fresh",
