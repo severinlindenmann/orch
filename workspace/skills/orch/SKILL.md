@@ -105,6 +105,8 @@ Limits of `orch check record`:
 
 Visual work (a page, a draft, slides, a poster) moves to Review only when a task carries a picture of the finished result; the person's own picture or a before picture never counts, and pictures left in the files folder on no task are named.
 A before picture goes on with `--role support` (a second `orch check done` on the same step); no picture possible: `orch ticket status <id> done --no-picture ci-only|not-visible-yet`.
+The move to Review runs an evidence check by the kind of work: a pull request needs a check that ran (`--command` or `orch check record`), every part of Done when needs a task; what is missing comes back at once as a list (at most two send-backs in all, shared with the reviewers). Its points show on the Review card.
+The evidence challenger (only when the person turned on `workflow.evidence_challenger`): a model that did not build the work checks each part of Done when against the artifacts and writes seen, not seen or contradicted on the ticket (watch mode: nothing is sent back). The person replays it with `orch review challenge <ticket> --dry-run`.
 
 A step that is not finished can hold a note (a hand-over, what is left): `orch check note <id> c1 "<note>"`. The step
 stays open.
