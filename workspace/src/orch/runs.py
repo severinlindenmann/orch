@@ -3469,18 +3469,22 @@ def _live_sessions(root: Path, tid: str, name: str) -> list[str]:
 
 
 def _count_live(root: Path, tid: str, run: str, name: str, credit: dict, meter, proc, stop) -> None:
-    """Every minute while the session runs: its new spend into the spend log; when the account has nothing
-    left (the add-ons with before_start refuse the credit, as at a start) the session is stopped with plain
-    words. Never raises: counting must not end the session."""
+    """Every minute while the session runs: its new spend into the spend log. The account is asked again
+    whenever new tokens came in (also of a model with no price: unknown dollars are not free) and at least
+    every livespend.CHECK_EVERY looks; when it has nothing left (the add-ons with before_start refuse the
+    credit, as at a start) the session is stopped with plain words. Never raises: counting must not end
+    the session."""
     from orch import livespend, startask
 
+    quiet = 0
     while not stop.wait(livespend.interval()):
-        try:
-            spent = meter.look(_live_sessions(root, tid, name))
-        except Exception:  # noqa: BLE001 - a look that failed is tried again next minute
+        before = sum(meter.totals()[1:])
+        with contextlib.suppress(Exception):  # a look that failed is tried again next minute
+            meter.look(_live_sessions(root, tid, name))
+        quiet += 1
+        if stop.is_set() or (sum(meter.totals()[1:]) == before and quiet < livespend.CHECK_EVERY):
             continue
-        if not spent or stop.is_set():
-            continue
+        quiet = 0
         try:
             startask.ask(root, tid, f"agent:{name}", "oneshot", name, True, credit=credit)
         except startask.Wait as w:

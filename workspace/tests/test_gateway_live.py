@@ -287,7 +287,13 @@ def test_an_account_with_nothing_left_stops_the_live_session_with_plain_words(pr
     monkeypatch.setenv("ORCH_LIVE_SPEND_SECONDS", "0.2")
 
     class FakeMeter:
+        n = 0
+
+        def totals(self):
+            return (0.5 * self.n, 1000 * self.n, 0)
+
         def look(self, sessions=()):
+            self.n += 1
             return 0.5
 
     class FakeProc:
@@ -357,3 +363,46 @@ def test_a_line_longer_than_one_look_reads_is_passed_over(meter_ws, monkeypatch)
         f.write(_msg("a", "claude-haiku-4-5", 1000, 0)[:63] + "\n")  # short lines from here on
     m.look()
     assert m.offsets[str(main)] == main.stat().st_size  # not stuck at the long line
+
+
+def test_unknown_price_tokens_and_quiet_minutes_still_ask_the_account(proj, monkeypatch):
+    """Tokens of a model with no price count as new work (unknown dollars are not free), and a session with
+    nothing new is asked again every CHECK_EVERY looks."""
+    import threading
+
+    tid = tickets.create(proj, "x", "human:t")["id"]
+    monkeypatch.setenv("ORCH_LIVE_SPEND_SECONDS", "0.2")
+    monkeypatch.setattr(livespend, "CHECK_EVERY", 3)
+    asked = []
+
+    class Meter:
+        n = 0
+
+        def totals(self):
+            return (0.0, 0, 5000 if self.n else 0)  # only unpriced tokens, after the first look
+
+        def look(self, sessions=()):
+            self.n += 1
+            return 0.0
+
+    def ask(*a, **k):
+        asked.append(1)
+        if len(asked) == 2:
+            raise startask.Wait("usage", "GW has nothing left.", None)
+
+    class Proc:
+        stopped = False
+
+        def terminate(self):
+            self.stopped = True
+
+    monkeypatch.setattr(startask, "ask", ask)
+    proc = Proc()
+    t = threading.Thread(
+        target=runs._count_live,
+        args=(proj, tid, "r1", "claude", {"account": "GW"}, Meter(), proc, threading.Event()),
+    )
+    t.start()
+    t.join(10)
+    # look 1: unpriced tokens came in -> asked; looks 2-3 quiet; look 4 (third quiet) -> asked, refused
+    assert len(asked) == 2 and proc.stopped

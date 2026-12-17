@@ -25,6 +25,7 @@ from pathlib import Path
 from orch import adapters, keystart, usage
 
 SECONDS = 60.0  # one look a minute
+CHECK_EVERY = 10  # the account is asked at least every this many looks, also when nothing new came in
 READ_MAX = 8 * 1024 * 1024  # most bytes read from one file in one look; the rest at the next look
 
 
