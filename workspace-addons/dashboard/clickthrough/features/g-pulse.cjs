@@ -8,21 +8,23 @@ const SEED = String.raw`
 import json, sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from orch import hider, tickets
+from orch import adapters, hider, tickets
 from orch.record import RecordWriter
 root = Path.cwd()
 ME = "human:you"
+H = next(iter(adapters._registry()))  # a helper tool orch knows (its name lives in the adapter list only)
+AGENT = "agent:" + H
 def at(m):
     return (datetime.now(UTC) - timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M:%SZ")
 work = tickets.create(root, "Newsletter logo", ME)
-tickets.set_status(root, work["id"], "active", "agent:claude")
+tickets.set_status(root, work["id"], "active", AGENT)
 w = RecordWriter(root, hider=hider.Hider({"demo-key": "PULSE-demo-key-0001"}))  # the record hides key values; a demo one
 n = 0
 def step(m, name, files=None):
     global n
     n += 1
     v = {"v": 1, "seq": n, "run": "r_pulse01", "session": "5a2f9c1e-77aa-4b2e-9d10-1c2b3a4d5e6f", "agent": "main", "parent": None,
-         "at": at(m), "ticket": work["id"], "harness": "claude", "coverage": "full", "id": "toolu_pulse%03d" % n, "via": "hook",
+         "at": at(m), "ticket": work["id"], "harness": H, "coverage": "full", "id": "toolu_pulse%03d" % n, "via": "hook",
          "kind": "step", "text": name, "used": {"kind": "tool", "name": name, "action": None, "source": "builtin", "version": None},
          "outcome": None, "detail": None}
     if files is not None:
@@ -32,11 +34,11 @@ for m, name, files in [(40, "Read", ["brief.md"]), (39, "Read", None), (38, "Edi
                        (12, "Edit", ["logo-dark.svg"]), (3, "Read", None), (2, "Bash", None), (1, "Edit", ["logo.svg"])]:
     step(m, name, files)
 rev = tickets.create(root, "Opening hours on the website", ME)
-tickets.set_status(root, rev["id"], "review", "agent:claude")
+tickets.set_status(root, rev["id"], "review", AGENT)
 ask = tickets.create(root, "Sign-in page", ME)
-tickets.ask(root, ask["id"], "Which login button should stay?", ["Google", "E-mail"], "Google", "agent:claude")
+tickets.ask(root, ask["id"], "Which login button should stay?", ["Google", "E-mail"], "Google", AGENT)
 quiet = tickets.create(root, "Price list for spring", ME)
-tickets.check_add(root, quiet["id"], "Collect the prices", "agent:claude")
+tickets.check_add(root, quiet["id"], "Collect the prices", AGENT)
 print(json.dumps({"work": work["id"], "rev": rev["id"], "ask": ask["id"], "quiet": quiet["id"], "key": work.get("key")}))
 `;
 module.exports = {
