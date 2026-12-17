@@ -43,6 +43,7 @@ MAX_NOTES = 20_000
 MAX_TODO = 300
 MAX_TODOS = 1000
 MAX_TODO_FILES = 20
+MAX_TODO_NOTE = 2000
 MAX_LOG = 300
 MAX_ICON = 8  # one emoji (a flag or a family is several code points)
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -212,6 +213,9 @@ def problems(doc) -> list[str]:
             out.append(f"to-do {d['id']} has no stage")
         if not isinstance(d.get("done"), bool):
             out.append(f"to-do {d['id']} has no done")
+        note = d.get("note")
+        if note is not None and (not isinstance(note, str) or len(note) > MAX_TODO_NOTE):
+            out.append(f"to-do {d['id']} note is not text of at most {MAX_TODO_NOTE} characters")
         if "proposed" in d and d["proposed"] is not True:
             out.append(f"to-do {d['id']} proposed is not true")
         fl = d.get("files", [])
@@ -236,9 +240,15 @@ def _read(root: Path, sid: str) -> dict:
         raise Refused(f"There is no space {sid}. See your spaces with: orch space list")
     notes: list[str] = []
     doc = statefile.read_json(p, None, notes=notes)
-    if doc is None or problems(doc):
+    if doc is None:  # not JSON, a link, too big, or kept busy by another program (Windows) past the wait
+        why = notes[0].partition(" could not be read (")[2].partition(")")[0] if notes else ""
         raise Refused(
-            f"The space file {p.name} is damaged ({'; '.join(problems(doc))[:200] or 'not JSON'}). "
+            f"The space file {p.name} could not be read ({why or 'not JSON'}): it is damaged or another "
+            "program holds it. Try again; if it stays, fix it by hand or move it away."
+        )
+    if problems(doc):
+        raise Refused(
+            f"The space file {p.name} is damaged ({'; '.join(problems(doc))[:200]}). "
             "Fix it by hand or move it away."
         )
     return doc
@@ -872,9 +882,12 @@ def todo(
     stage: str | None = None,
     files: list[str] | None = None,
     item: str | None = None,
+    note: str | None = None,
+    drop: list[str] | None = None,
     proposed: bool = False,
 ) -> tuple[dict, dict]:
-    """Add a to-do (text, stage, files), or with `item` change one: new text, stage or more files.
+    """Add a to-do (text, stage, files, note), or with `item` change one: new text, stage, note, more files,
+    or files taken off (`drop`, their plain names; the file goes from the space's folder too).
     proposed (ORCH-4225): a new to-do the lead suggests for the first plan; the person keeps or drops it
     (keep / drop)."""
     sp = resolve(root, ref)
@@ -882,6 +895,16 @@ def todo(
     clean = _text(text, "to-do", MAX_TODO) if text is not None else None
     if clean:
         _no_secret(root, {"to-do": clean})
+    note_c = (
+        _text(note, "note", MAX_TODO_NOTE, lines=True)
+        if isinstance(note, str) and note.strip()
+        else ("" if note is not None else None)
+    )
+    if note_c:
+        _no_secret(root, {"note": note_c})
+    drop = [str(x) for x in drop or []]
+    if drop and item is None:
+        raise Refused("Name the to-do whose file goes: --item d1")
     st = clean_stage(stage) if stage is not None else None
     srcs = [_check_file(root, f) for f in files or []]
     if item is None and clean is None:
@@ -909,6 +932,8 @@ def todo(
                 "created_at": tickets.now(),
                 "files": names,
             }
+            if note_c:
+                d["note"] = note_c
             if proposed:
                 d["proposed"] = True
             s["todos"].append(d)
@@ -921,7 +946,16 @@ def todo(
                 d["text"] = clean
             if st:
                 d["stage"] = st
-            d["files"] = list(d.get("files") or []) + names
+            if note_c is not None:
+                if note_c:
+                    d["note"] = note_c
+                else:
+                    d.pop("note", None)
+            have = list(d.get("files") or [])
+            missing = [x for x in drop if x not in have]
+            if missing:
+                raise Refused(f"The to-do {item} has no file called {missing[0]}.")
+            d["files"] = [x for x in have if x not in drop] + names
         out.update(d)
 
     try:
@@ -938,6 +972,8 @@ def todo(
         for name in names:  # the to-do was not saved: its copied files go too
             _drop_file(root, sp["id"], name)
         raise
+    for name in drop:  # saved without them: the files themselves go now
+        _drop_file(root, sp["id"], name)
     return sp, out
 
 
@@ -1051,6 +1087,8 @@ def view(root: Path, sp: dict) -> dict:
             "kind": "todo",
             **{k: d[k] for k in ("id", "text", "stage", "done")},
             "files": d.get("files") or [],
+            "note": d.get("note") or "",
+            **({"done_at": d["done_at"]} if d.get("done_at") else {}),
             "proposed": d.get("proposed") is True,
         }
         for d in sp["todos"]

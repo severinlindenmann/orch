@@ -7,6 +7,8 @@ Messages follow `message.schema.json` (`orch.msg/1`). The proposed v2 for every 
 **Phone auth:** `X-Orch-Phone: ph_…` + `Authorization: Bearer orn_<43 chars>`.
 Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1/phone/`.
 **Client version (optional):** `X-Orch-Version: 33` (workspaces send what `orch --version` names, e.g. `develop b2f532fb`; the phone app sends `iOS 1.4 (212)`). The relay keeps the last one per workspace and phone and shows it on the admin page (`orch_version` in `GET /admin/api/workspaces` and `/admin/api/phones`, `null` until one was sent). Printable text up to 60 characters; anything else is ignored and never fails the call.
+
+**Local dashboard port (optional, ORCH-4249):** `X-Orch-Local-Port: 64381` on any workspace call: the port of the dashboard on the workspace's own computer (1024–65535). The relay keeps the last one and shows it only to the person's own browser on the web app (`local_port` in `GET /app/places`, as a plain link to `127.0.0.1:<port>`), never to other workspaces. Anything else is ignored and never fails the call; a workspace without a running dashboard sends none (the last one stays until the next).
 **Subscriber auth:** the `sub_…` token in the path or as `Authorization: Bearer` (see Subscribers); it works only on `/v1/sub/`.
 
 ## Rules the relay checks on every message

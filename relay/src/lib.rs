@@ -19,6 +19,7 @@ pub mod phone;
 pub mod phonegate;
 pub mod phonekeys;
 pub mod pins;
+pub mod places;
 pub mod problems;
 pub mod push;
 pub mod relaycard;
@@ -87,6 +88,7 @@ pub fn spawn_purge(app: state::AppState) {
                 let _ = subs::purge(&c, at);
                 let _ = feed::purge(&c);
                 signin::purge(&c, at);
+                places::purge(&c, at);
             })
             .await;
             speech::purge(&app.cfg.data_dir, util::now(), store::RETENTION_SECS);

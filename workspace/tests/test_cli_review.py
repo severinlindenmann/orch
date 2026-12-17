@@ -837,6 +837,23 @@ def test_a_choice_can_show_how_it_is_today(tk, run):
     assert code == 2 and "--before FILE" in out + err
 
 
+def test_a_choice_can_carry_one_file_about_the_whole_question(tk, run):
+    """ORCH-4241: `--choose ... --file plan.md`: the plan sits once above the options, not inside option A."""
+    root, tid = tk
+    (root / "plan.md").write_text("# The plan\n\n- one\n", encoding="utf-8")
+    code, out, err = _add(
+        run, tid, "--choose", "Which?", "--file", "plan.md", "--option", "A=One", "--option", "B=Two",
+        "--then", "x",
+    )  # fmt: skip
+    assert code == 0, out + err
+    card = json.loads(out)["card"]
+    assert card["preview"]["file"]["type"] == "doc" and all(
+        "preview" not in o for o in card["preview"]["options"]
+    )
+    wire = review.wire_card(card, {f: i for i, f in enumerate(review.card_files_of(card))})
+    assert "file" not in wire["preview"]  # the phone shows the options only for now
+
+
 def test_the_phone_card_leaves_out_the_today_picture():
     ref = "reviewed/aaaaaaaaaaaa/"
     opts = [

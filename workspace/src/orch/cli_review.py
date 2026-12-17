@@ -492,7 +492,7 @@ def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str
         opts = [_option(root, o, tid) for o in args.option]
         if len(opts) < 2:
             raise Refused('A choice needs at least two --option "ID=Title[:file]".')
-        if args.after or args.file:
+        if args.after:
             raise Refused("A choice shows its options; add how it is today with --before FILE.")
         about = _describe(getattr(args, "describe", None) or [], [o["id"] for o in opts])
         for o in opts:
@@ -501,6 +501,10 @@ def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str
         card["preview"] = {"type": "options", "options": opts}
         if args.before:  # how it is today, beside the options (the person compares, then picks one)
             card["preview"]["before"] = _file_preview(root, args.before, "before", tid)
+        if (
+            args.file
+        ):  # ORCH-4241: a file about the whole question (a plan): once above the options, never in A
+            card["preview"]["file"] = _file_preview(root, args.file, "file", tid)
         options = [o["id"] for o in opts]
     elif args.option:
         raise Refused("A card takes --option only with --choose.")

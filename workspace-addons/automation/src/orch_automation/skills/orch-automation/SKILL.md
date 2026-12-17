@@ -10,7 +10,8 @@ metadata:
 A small process on this computer starts an agent run for a ticket when it is due. You only set the ticket. It calls
 `orch run start <id>`, which picks the agent (`orch config set workspace.agent <name>`), continues the earlier
 conversation when it can, and never runs two agents on one ticket. A run that stops within 10 seconds without doing
-anything gives the ticket a question (Try again / Leave it) instead of a retry.
+anything gives the ticket a question (Try again / Leave it) instead of a retry. A start held because new helpers wait (a busy computer,
+a usage limit) asks nothing: the ticket shows Waiting with the reason and the run starts by itself once the hold ends.
 
 ## When to use
 - "Do this tomorrow at 8", "check again on Friday": wake a ticket once, later.

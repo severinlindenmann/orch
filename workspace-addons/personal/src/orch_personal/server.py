@@ -72,6 +72,8 @@ OPS = (
     "folder",
     "rules",
     "use",
+    "to_inbox",
+    "to_inbox_undo",
     "way_on",
     "way_off",
     "way_check",
@@ -416,6 +418,10 @@ def _act(root: Path, op: str, args: dict):
             days[1] or None,
             args.get("preview") is True,
         )
+    if op == "to_inbox":  # ORCH-4006: Send to Inbox (a mail, read only)
+        return api.to_orch_inbox(root, who, _s(args, "id"))
+    if op == "to_inbox_undo":  # ORCH-4006: Undo of Send to Inbox
+        return api.undo_orch_inbox(root, who, _s(args, "id"))
     if op in ("inbox_source", "inbox_add_source", "inbox_throw_away"):
         part = args.get("part")
         if part not in INBOX:
