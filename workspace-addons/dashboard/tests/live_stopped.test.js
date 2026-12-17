@@ -74,6 +74,8 @@ test('ORCH-3410: a browser that may not run "!" lines is refused at the first Se
   assert.equal(S.liveBangRefused(as(undefined)), '', 'before the sign-in answer is here the server decides');
   assert.equal(S.liveBangRefused(undefined), '', 'no login script: the server decides');
   assert.equal(S.liveBangRefused(as(null)), '', 'a reading-only browser gets the server\'s sign-in line');
+  for (const kind of ['password', 'relay']) assert.equal(S.liveBangRefused({kind: () => kind, owner: () => true}), '', 'ORCH-4350: the owner\'s own ' + kind + ' sign-in');
+  assert.equal(S.liveBangRefused({kind: () => 'relay', owner: () => false}), S.LIVE_BANG_OWNER_ONLY, 'another person\'s relay sign-in');
   assert.equal(S.liveBangAsksFirst(as(null)), false, 'a reading-only browser gets the server\'s sign-in line at once');
   assert.equal(S.liveBangAsksFirst(as('link')), true);
   assert.equal(S.liveBangAsksFirst(as(undefined)), true, 'not known yet: the note, the server decides the second Send');
