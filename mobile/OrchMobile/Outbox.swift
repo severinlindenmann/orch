@@ -49,8 +49,34 @@ struct DraftFeedback: Sendable, Equatable {
     var pins: [DraftPin] = []
 }
 /// Everything one outgoing message can carry. At least one field must be set (SendRequest.validate()).
+/// ORCH-3550: a password or token the person chose to keep as a key for the workspace. The value never goes into
+/// the saved outbox (only its name does): it waits in `KeyCarry`, in memory, until the message is sent.
+struct KeptKey: Sendable, Equatable {
+    let name: String
+    let value: String
+}
+
+/// The values of kept keys waiting to be sent, by `client_id`, in memory only: a restart of the app forgets them, and
+/// the message then says "Not sent: type the key again" instead of going without its key.
+final class KeyCarry: @unchecked Sendable {
+    static let shared = KeyCarry()
+    private let lock = NSLock()
+    private var held: [String: KeptKey] = [:]
+    func put(_ clientId: String, _ key: KeptKey) { lock.lock(); held[clientId] = key; lock.unlock() }
+    func get(_ clientId: String) -> KeptKey? { lock.lock(); defer { lock.unlock() }; return held[clientId] }
+    func drop(_ clientId: String) { lock.lock(); held[clientId] = nil; lock.unlock() }
+    /// An envelope whose signed bytes carry a kept key is never kept on the phone (the value would be saved with it).
+    static func withoutKeptKey(_ env: SignedEnvelope?) -> SignedEnvelope? {
+        guard let env else { return nil }
+        guard let e = try? MessageSignature.readEnvelope(env.wire) else { return nil }   // unreadable: never kept
+        return Data(e.signed).range(of: Data("\"keep_key\"".utf8)) == nil ? env : nil
+    }
+}
+
 struct MessageDraft: Sendable, Equatable {
     var text: String? = nil
+    /// ORCH-3550: sent signed in `ext.keep_key`; the text already says `[key <name>]` where the value was.
+    var keptKey: KeptKey? = nil
     var files: [DraftFile] = []
     var voice: DraftVoice? = nil
     var location: LocationShare? = nil
@@ -113,6 +139,8 @@ struct OutboxItem: Codable, Sendable, Equatable, Identifiable {
     var replyTo: String? = nil
     var mentions: [String]? = nil
     var text: String? = nil
+    /// ORCH-3550: the name of a key kept with this message; its value waits in `KeyCarry` (never saved here).
+    var keyName: String? = nil
     var files: [PendingFile] = []
     var voice: PendingVoice? = nil
     var location: LocationShare? = nil
@@ -360,6 +388,7 @@ final class Outbox {
         item.humanReview = item.isNewTopic ? draft.humanReview : nil
         item.mentions = target.ticket != nil && item.text != nil && !draft.mentions.isEmpty ? Array(draft.mentions.prefix(7)) : nil
         item.location = draft.location
+        if let k = draft.keptKey { item.keyName = k.name }
         try fm.createDirectory(at: folder(clientId), withIntermediateDirectories: true, attributes: [.protectionKey: Self.protection])
         do {
             var n = 0
@@ -380,6 +409,7 @@ final class Outbox {
             }
             try Self.request(for: item, dummy: true).validate()
         } catch { removeFolder(clientId); throw error }
+        if let k = draft.keptKey { KeyCarry.shared.put(clientId, k) }   // memory only, before the item can be sent
         items.append(item); save()
         return item
     }
@@ -388,6 +418,7 @@ final class Outbox {
     private static func same(_ item: OutboxItem, _ draft: MessageDraft) -> Bool {
         let text = draft.text?.trimmingCharacters(in: .whitespacesAndNewlines)
         func size(_ url: URL) -> Int? { (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? nil }
+        guard item.keyName == nil, draft.keptKey == nil else { return false }   // a kept key is never matched: its value is not saved
         guard item.text == ((text?.isEmpty ?? true) ? nil : text), item.replyTo == draft.replyTo, item.location == draft.location,
               item.humanReview == (item.isNewTopic ? draft.humanReview : nil),
               item.files.map({ [$0.name, "\($0.size)"] }) == draft.files.map({ [$0.name, "\(size($0.url) ?? -1)"] }),
@@ -545,6 +576,7 @@ final class Outbox {
     /// exist, so they could never be sent (ORCH-3698).
     func discard(_ clientId: String) {
         let gone = Set([clientId] + items.filter { $0.joinAfter == clientId }.map(\.clientId))
+        for id in gone { KeyCarry.shared.drop(id) }
         items.removeAll { gone.contains($0.clientId) }
         for id in gone { removeFolder(id) }
         save()
@@ -806,8 +838,19 @@ final class Outbox {
         let facts = await Self.hashed(self.item(clientId: item.clientId).map(sendFiles) ?? [:])   // off the main thread (ORCH-4235)
         guard let fresh = self.item(clientId: item.clientId) else { throw RelayError.network("gone") }
         var req = try Self.request(for: fresh)
-        req.envelope = try signature(for: req, item: fresh, facts: facts)
+        var kept: KeptKey? = nil
+        if let name = fresh.keyName {   // ORCH-3550: never without its key (it would say [key name] for nothing)
+            guard let k = KeyCarry.shared.get(item.clientId), k.name == name else {
+                throw RelayError.api(status: 410, code: "key_not_kept", message: "Not sent: type the key again.")
+            }
+            kept = k
+        }
+        req.envelope = try signature(for: req, item: fresh, facts: facts, kept: kept)
+        if kept != nil && req.envelope == nil {   // unsigned, the workspace would never take the key
+            throw RelayError.api(status: 410, code: "key_not_signed", message: "Not sent: type the key again.")
+        }
         let r = try await client.send(req)
+        KeyCarry.shared.drop(item.clientId)
         mark(item.clientId) { $0.sentMessageId = r.id; $0.retryAfter = nil; $0.throttleCount = nil }
         joinStored(firstClientId: item.clientId, messageId: r.id)   // its extra takes may leave now (ORCH-3546)
         return .sent(clientId: item.clientId, messageId: r.id, duplicate: r.duplicate ?? false)
@@ -850,12 +893,12 @@ final class Outbox {
         return local
     }
 
-    private func signature(for r: SendRequest, item: OutboxItem, facts: [String: OutboxFileFacts]) throws -> SignedEnvelope? {
+    private func signature(for r: SendRequest, item: OutboxItem, facts: [String: OutboxFileFacts], kept: KeptKey? = nil) throws -> SignedEnvelope? {
         let sp = PerfSignpost.begin("Outbox.signature"); defer { PerfSignpost.end(sp) }
         guard let key = try PhoneKey.forSigning() else { return nil }
         let local = sendFiles(item)
         // a blob id names one uploaded file: its hash from before stays right; one added meanwhile is hashed here
-        let e = MessageSigner.sign(r, phoneId: phone, key: key) { b in Self.facts(b, facts, local) }
+        let e = MessageSigner.sign(r, phoneId: phone, key: key, keptKey: kept) { b in Self.facts(b, facts, local) }
         if e == nil { Self.log.info("sent unsigned: this message cannot be signed in v1") }
         return e
     }

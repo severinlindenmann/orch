@@ -632,6 +632,25 @@ struct TextMessage: Codable, Sendable, Equatable {
     /// The sender's signature (ORCH-1204), passed through by the relay unchanged; nil = unsigned.
     var envelope: SignedEnvelope? = nil
 }
+extension TextMessage {
+    // Keep this initializer in an extension to preserve the memberwise initializer.
+    /// ORCH-3550: the relay lists this phone's own texts with their envelope; one that carries a kept key (signed
+    /// `ext.keep_key`) loses it here, so the value never reaches the saved message list (LocalSnapshot).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        from = try c.decode(String.self, forKey: .from)
+        to = try c.decode(String.self, forKey: .to)
+        type = try c.decode(String.self, forKey: .type)
+        createdAt = try c.decode(String.self, forKey: .createdAt)
+        ticket = try c.decodeIfPresent(String.self, forKey: .ticket)
+        body = try c.decode(TextBody.self, forKey: .body)
+        key = try c.decodeIfPresent(String.self, forKey: .key)
+        replyTo = try c.decodeIfPresent(String.self, forKey: .replyTo)
+        envelope = KeyCarry.withoutKeptKey(try c.decodeIfPresent(SignedEnvelope.self, forKey: .envelope))
+    }
+}
+
 struct PhoneMessage: Codable, Sendable, Equatable, Identifiable {
     let message: TextMessage
     let workspaceName: String
@@ -786,6 +805,9 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
     var prepare: TicketPrepare? = nil
     /// What Prepare read (ORCH-740/742): the What I found row and sheet; full snapshots only.
     var found: TicketFound? = nil
+    /// ORCH-3550: the workspace keeps a key sent from this phone out of its files (`keeps_keys`); only then the phone
+    /// offers "Keep it as a key". Never encoded back: it only says what the workspace can.
+    var keepsKeys: Bool? = nil
     /// Files of the ticket that stay on the computer (ORCH-3541: a PDF, an Office file, one the secret check can't read);
     /// full snapshots only. Shown as On the computer only, never downloaded.
     var away: [AwayFile] = []
@@ -828,6 +850,7 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         due = try? c.decodeIfPresent(String.self, forKey: .due)
         prepare = try? c.decodeIfPresent(TicketPrepare.self, forKey: .prepare)
         found = try? c.decodeIfPresent(TicketFound.self, forKey: .found)
+        keepsKeys = try? c.decodeIfPresent(Bool.self, forKey: .keepsKeys)
         results = light == true ? [] : TicketResult.decodeList(c, forKey: .results)
         if light != true {   // one malformed row skips only itself
             away = ((try? c.decodeIfPresent([JSONValue].self, forKey: .away)) ?? []).prefix(50).compactMap { v in
@@ -837,7 +860,7 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
             filesTotal = (try? c.decodeIfPresent(Int.self, forKey: .filesTotal)).flatMap { $0 >= 0 ? $0 : nil }
         }
     }
-    enum CodingKeys: String, CodingKey { case title, status, agent, summary, checklist, done, total, wontDo, running, started, attachments, historyTail, refs, results, light, due, prepare, found, away, filesTotal }
+    enum CodingKeys: String, CodingKey { case title, status, agent, summary, checklist, done, total, wontDo, running, started, attachments, historyTail, refs, results, light, due, prepare, found, away, filesTotal, keepsKeys }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(title, forKey: .title)

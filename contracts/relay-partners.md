@@ -7,10 +7,10 @@ accepted by the owner on 7 Dec 2026; build plan ORCH-3383 to ORCH-3386). This co
 |---|---|---|
 | Relay keys, the relay card, the code | ORCH-3383 | 1-4 (this version) |
 | Invite, hello, accept, codes match, pause, remove, block | ORCH-3384 | 5-8 |
-| Calls between partners (RFC 9421), sealed items | ORCH-3385 | later |
+| Calls between partners (RFC 9421), sealed items, texts | ORCH-3385 | 9 |
 | Links between workspaces, the `fed` field | ORCH-3386 | later |
 
-Vectors: `vectors/relay-partners-v1.json`, written by `scripts/gen_relay_partners_vectors.py` (expected results by
+Vectors: `vectors/relay-partners-v1.json` (section 9: its `fed` part), written by `scripts/gen_relay_partners_vectors.py` (expected results by
 hand, not by any implementation). Replayed by the relay (`relay/tests/partners_vectors.rs`) and by
 `contracts/validate.py relay-partners`.
 
@@ -248,3 +248,133 @@ signature is checked (unreadable stored card, blocked key, bad signature) can co
 public relay id, so it writes at most one line a minute per partner; the next such line says how many were left out.
 A partner row's signing key is unique among partners that are not removed. `GET /admin/api/partners/log.csv`
 exports it; a cell starting with `= + - @`, tab or CR gets a leading `'`.
+
+## 9. Texts between partners: `/fed/v1/deliver` (ORCH-3385)
+
+A text goes from a workspace of ours to a workspace of the partner in one **item**. The call that carries it is
+**signed** by our relay (HTTP Message Signatures, RFC 9421, one fixed profile), the item is **sealed** to the
+partner's box key (HPKE, RFC 9180), and the answer is signed by the partner and bound to the call. TLS is never
+the trust: a proxy that ends TLS can neither read an item nor fake a call or an answer. Not in this part: files,
+questions, tasks, pull mode, receipts; which workspaces may talk (links) and the workspace signature inside the
+item are ORCH-3386, which also hands received texts to workspaces. Items arrive in **no particular order**
+(batches, retries); `reply_to` names the item answered.
+
+### 9.1 The signed call
+
+`POST /fed/v1/deliver` on the partner's public origin, behind the gate of 6.3 (closed routes answer `404`):
+
+```
+Content-Type: application/json
+Content-Digest: sha-256=:<base64 of SHA-256(body)>:
+Signature-Input: fed=("@method" "@authority" "@path" "@query" "content-digest");created=<unix seconds>;nonce="<base64url, 16 bytes>";keyid="<key id>";alg="ed25519";tag="orch-relay-call"
+Signature: fed=:<base64 of 64 bytes>:
+```
+
+- One label `fed`, these five components in this order, the parameters in this order, nothing else. `created`
+  is a whole number without leading zeros; `keyid` is the key id of the sender's signing key (section 2, 16
+  lowercase hex); `Signature` holds exactly one 64-byte value in standard base64 (one spelling). Each of the three
+  headers appears once.
+- The signature base (RFC 9421 2.5), lines joined by `\n`, no line break at the end:
+
+  ```
+  "@method": POST
+  "@authority": <the receiver's origin without the scheme>
+  "@path": /fed/v1/deliver
+  "@query": ?
+  "content-digest": sha-256=:…:
+  "@signature-params": ("@method" "@authority" "@path" "@query" "content-digest");created=…;nonce="…";keyid="…";alg="ed25519";tag="orch-relay-call"
+  ```
+
+  The receiver uses **its own** origin for `@authority` (never the Host header), so a call signed for one relay
+  never passes at another. Ed25519 signs the base bytes directly. The tag is the purpose (`relay-call`,
+  `relay-answer`); a base starts with `"@`, so it can never pass as a framed statement of section 6.
+- The receiver checks in this order and answers the first refusal:
+
+| Step | Refusal |
+|---|---|
+| a query on the path | `400 bad_field` |
+| `Content-Type` is exactly `application/json` | `415 bad_type` |
+| `Content-Digest` is there | `400 bad_digest` |
+| the two signature headers follow the profile | `401 bad_signature` |
+| a partner that is not removed has a signing key with that key id, the key is not blocked, its stored card reads, and the signature verifies with that **pinned** key (every partner with the key id is tried; the signature covers the `Content-Digest` header, so the body is not read yet) | `401 unknown_key` (one answer for all, as accept) |
+| `created` within 5 minutes of the receiver's clock | `401 clock` |
+| at most 120 calls a minute of this partner (before anything is written) | `429 busy` |
+| body at most 1 MiB (counted while reading) and it matches `Content-Digest` | `413 too_big`, `400 bad_digest` |
+| the nonce was not seen from this key in the last 15 minutes; it is stored in the database, so a restart opens no replay | `401 replay` |
+| at most 2 calls of this partner at once | `429 busy` |
+| the partner is `active` and neither side paused, read again in the same database step as the store | `403 not_active`, `403 paused` |
+| body: strict JSON, exactly `{"v":1,"from_relay","to_relay","items"}`; 1-50 items, each exactly `{"id","enc","ct"}` (`fx_` + 20 of `a-z0-9`, 32 bytes, at most 64 KiB + 16, base64url) | `422 bad_json`, `422 bad_field`, `422 too_many` |
+| `from_relay` is the partner's relay id, `to_relay` ours | `422 wrong_relay` |
+
+All items of one call are taken in **one database transaction**.
+
+### 9.2 Signed answers
+
+Every answer after the nonce step is signed by the receiver and carries `Content-Digest` (also for an empty body):
+
+```
+Signature-Input: fed=("@status" "content-digest" "signature";req;key="fed");created=…;nonce="…";keyid="…";alg="ed25519";tag="orch-relay-answer"
+```
+
+Base: `"@status": <code>`, `"content-digest": …`, `"signature";req;key="fed": <the call's Signature value :…:>`,
+then `"@signature-params"`. So an answer belongs to exactly one call. The sender checks the digest, the profile,
+that `keyid` is the partner's pinned key, the signature, and its time (5 minutes). Refusals before the nonce step
+are not signed (a stranger gets no signature from us). An answer that is not signed or does not check counts as
+**no answer**: the items stay and are sent again.
+
+### 9.3 The sealed item
+
+- HPKE base mode, DHKEM(X25519, HKDF-SHA256) `0x0020`, HKDF-SHA256 `0x0001`, AES-256-GCM `0x0002`, one message
+  per seal, to the box key of the partner's pinned card. An all-zero X25519 result is refused (RFC 9180 7.1.4).
+- `info` = `orch-fed-v1 item` 0x00 from_relay 0x00 to_relay 0x00 `<box key id of the receiver>`;
+  `aad` = `orch-fed-v1` 0x00 from_relay 0x00 to_relay 0x00 `<item id>`. An item cannot be moved to another
+  partner, another id or another box key.
+- The opened item is compact JSON read strictly (no duplicate keys), at most 64 KiB, exactly:
+  `{"v":1,"type":"text","id","from":"ws_…@rl_…","to":"ws_…@rl_…","created_ms","reply_to":null|"fx_…","envelope":{…}}`.
+  `envelope` is the sending workspace's own signed message (`msgsig.md`), kept unchanged; ORCH-3386 checks it.
+- Who sent an item is known per call (the relay signature); the workspace signature inside is what proves it
+  later. Neither relay admin is kept out: each reads its own side (owner's choice C2).
+
+### 9.4 The answer of a delivery
+
+`200 {"results":[{"id","result","error"?}]}`, one per item in the order sent:
+
+| `result` | Means | Sender |
+|---|---|---|
+| `accepted` | stored for good: the duplicate check (by relay id and item id) and the store are one database step | done, log `delivered` |
+| `duplicate` | this id was stored before (kept 14 days); nothing changed. Another ciphertext under a seen id is logged | done |
+| `busy` | the inbox is full (10 000 items or 100 MB for this partner, 500 MB for all) | send again later |
+| `refused` + `error` | `bad_seal` (does not open), `bad_item`, `wrong_address` (from is not the partner's relay or to not ours), `type_not_allowed` (only `text` here), `too_old` (more than 7 days old or 5 minutes ahead) | final, log `refused` |
+
+Received items are kept 90 days, sealed at rest with the master key (AAD `fed_inbox|<relay id>|<item id>`).
+
+### 9.5 Push and retries
+
+A text is sealed and stored in our outbox when it is queued (refused while the partner is not connected or
+paused). The pusher sends up to 50 items or 1 MiB per call, at once and then every 30 seconds for what is due,
+partners side by side, at most 40 calls per partner and round.
+
+| What came back | Then |
+|---|---|
+| signed `200` | each item by its result; an item missing from the results waits like `busy` |
+| signed `400`, `413`, `415`, `422` | several items: sent again one by one; a single item waits like below (a refusal of the whole call is never final: it can be a version or a bug on either side) |
+| anything else (no answer, not signed, `401`, `403`, `404`, `408`, `429`, `5xx`) | the items wait 1 min, 5 min, 30 min, 2 h, then every 6 h, each up to a tenth longer, at least `Retry-After` (at most 6 h) |
+| still not delivered 6 days after it was queued (also while paused) | `gave_up` (shown in the partner's counts, kept 7 more days) |
+
+Our own pause holds the outbox; texts for a partner that is removed or blocked are dropped (log `dropped`).
+**Try again now**: `POST /admin/api/partners/<id>/retry` (`orch-relay admin partners retry <id>`) makes every
+waiting text of that partner due now, and every given-up one younger than 7 days (older ones would be refused
+as `too_old`).
+
+### 9.6 What the admin sees and the log
+
+`GET /admin/api/partners/<id>` adds `items`: `outbox_waiting`, `outbox_gave_up`, `inbox_items`. The partner log
+(section 8) gets one line per item on each side: time, partner, direction, `text`, from, to, size, result
+(`delivered`, `duplicate`, `refused`, `busy`, `gave_up`, `dropped`) and why; a failed call one line `deliver`.
+Of the items of one call that are not delivered, the first 5 get a line each and the rest one line together, so a
+partner cannot push other lines out of the log. Never the content. The CSV columns are `time,partner,direction,what,from,to,size,result,why`.
+
+### 9.7 Storage
+
+`fed_nonces` (key hash, nonce; 15 minutes), `fed_seen` (relay id, item id, ciphertext hash; 14 days),
+`fed_inbox` (received items, sealed; 90 days), `fed_outbox` (sealed wire items with tries and next time).
