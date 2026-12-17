@@ -74,19 +74,36 @@ def listing(root: Path, orch_bin: str | None, tid: str) -> dict:
 
 TICKET = re.compile(r"t_[a-z0-9]{6,16}")
 MANY_MAX = 60  # ticket ids in one read: more than one Tickets list page shows Start buttons for
-MANY_WORKERS = 3  # unkept lists read side by side, as the single reads went through the three read workers
+MANY_WORKERS = 3  # unkept lists read side by side, as single reads went through the three read workers
+_POOL = None  # one pool for every read, so two pages (or a reopen) do not each run their own three
+_POOL_LOCK = threading.Lock()
+UNAVAILABLE = {"available": False, "sessions": []}
+
+
+def _pool():
+    global _POOL
+    with _POOL_LOCK:
+        if _POOL is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            _POOL = ThreadPoolExecutor(max_workers=MANY_WORKERS, thread_name_prefix="sessionlist")
+        return _POOL
+
+
+def _safe(root: Path, orch_bin: str | None, tid: str) -> dict:
+    try:
+        return listing(root, orch_bin, tid)
+    except Exception:  # noqa: BLE001 - one ticket that cannot be listed never fails the others
+        return dict(UNAVAILABLE)
 
 
 def listings(root: Path, orch_bin: str | None, ids) -> dict:
     """{ticket id: listing()} for several tickets in one read (ORCH-4273); a malformed id is left out, at most
-    MANY_MAX. Kept lists answer at once; the others are read side by side."""
+    MANY_MAX. Kept lists answer at once; the others are read side by side, MANY_WORKERS at a time for all reads."""
     want = list(dict.fromkeys(i for i in ids if isinstance(i, str) and TICKET.fullmatch(i)))[:MANY_MAX]
     if len(want) <= 1:
-        return {tid: listing(root, orch_bin, tid) for tid in want}
-    from concurrent.futures import ThreadPoolExecutor
-
-    with ThreadPoolExecutor(max_workers=min(MANY_WORKERS, len(want))) as pool:
-        return dict(zip(want, pool.map(lambda tid: listing(root, orch_bin, tid), want)))
+        return {tid: _safe(root, orch_bin, tid) for tid in want}
+    return dict(zip(want, _pool().map(lambda tid: _safe(root, orch_bin, tid), want)))
 
 
 def _listing(root: Path, orch_bin: str | None, tid: str) -> dict:

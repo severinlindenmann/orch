@@ -20,15 +20,17 @@ function startSessions(id, ran = true) {
   startAsk.add(id);
   return hit?.data || null;
 }
-// ORCH-4273: the buttons of one draw ask together, in reads of up to 50 tickets (GET /api/sessions/many): one read per
-// row (about 26 on a Tickets list open) queued behind the browser's six connections and held the list's reopen.
+// ORCH-4273: the buttons of one draw ask together, in reads of up to 10 tickets (GET /api/sessions/many): one read per
+// row (about 26 on a Tickets list open) queued behind the browser's six connections and held the list's reopen. Reads
+// of 10 keep a first open filling in row by row while the server reads lists it has not kept.
+const ASK_PER_READ = 10;
 const startAsk = new Set();
 const UNREAD = Object.freeze({available:false});
 function startAskAll() {
   const ids = [...startAsk];
   startAsk.clear();
-  for (let i = 0; i < ids.length; i += 50) {
-    const part = ids.slice(i, i + 50);
+  for (let i = 0; i < ids.length; i += ASK_PER_READ) {
+    const part = ids.slice(i, i + ASK_PER_READ);
     fetch('/api/sessions/many?ids=' + part.map(encodeURIComponent).join(',')).then(r => r.ok ? r.json() : {}).catch(() => ({})).then(got => {
       const lists = got && typeof got.lists === 'object' && got.lists ? got.lists : {};
       part.forEach(id => { startSess.set(id, {at:Date.now(), data:lists[id] || UNREAD}); startRefresh(id); });

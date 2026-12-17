@@ -48,15 +48,13 @@ test('a ticket whose helper runs now but has no session yet still asks', async (
 });
 
 // ORCH-4273: one read per row (about 26 on a Tickets list open) queued behind the browser's six connections and held
-// the list's warm reopen over its 1 s limit; the buttons of one draw now ask in one read of up to 50 tickets.
-test('the buttons of one draw ask together, 50 tickets a read', async () => {
+// the list's warm reopen over its 1 s limit; the buttons of one draw now ask in reads of up to 10 tickets.
+test('the buttons of one draw ask together, 10 tickets a read', async () => {
   const {facts, asked} = load();
-  const ids = Array.from({length:60}, (_, i) => 't_row' + String(i).padStart(3, '0'));
+  const ids = Array.from({length:26}, (_, i) => 't_row' + String(i).padStart(3, '0'));
   ids.forEach(id => facts({id, title:id, sessions:[{id:'s1'}]}));
   await tick();
-  assert.equal(asked.length, 2);
-  assert.equal(asked[0], '/api/sessions/many?ids=' + ids.slice(0, 50).join(','));
-  assert.equal(asked[1], '/api/sessions/many?ids=' + ids.slice(50).join(','));
+  assert.deepEqual(asked, [0, 10, 20].map(i => '/api/sessions/many?ids=' + ids.slice(i, i + 10).join(',')));
 });
 
 test('each ticket gets its own list, and one the answer leaves out counts as unread', async () => {
