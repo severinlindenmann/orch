@@ -2,6 +2,7 @@
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -36,11 +37,14 @@ def test_first_look_is_quiet_then_new_and_newer_skills_give_one_note(ws, capsys)
     r = rows[0]
     assert r["source"] == "skills" and r["kind"] == "skills:changed" and r["ticket"] is None and r["tone"] == "warn"
     assert r["title"] == "Shared skills: 1 new and 1 changed since you last looked"
-    assert r["text"].startswith("sales-offer (new), weekly-report (changed)")
+    assert r["text"] == (
+        "Your admin shared 2 new or changed skills since you last looked: Sales offer (new), "
+        "Weekly report (changed). See them on the Skills page."
+    )
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", r["since"])
     assert re.fullmatch(r"skills:changed:[0-9a-f]{12}", r["id"])
     assert r["actions"] == [
-        {"label": "OK", "verb": "seen", "target": "skills:changed", "review": {"done": "Marked as seen"}}
+        {"label": "Got it", "verb": "seen", "target": "skills:changed", "review": {"done": "Marked as seen"}}
     ]
     assert _needs(ws, capsys)[0]["id"] == r["id"]  # stable while nothing changes
 
@@ -55,7 +59,9 @@ def test_ok_clears_the_note_and_a_later_arrival_shows_it_again(ws, capsys, perso
     assert _needs(ws, capsys) == []
     _relay(ws, {"a-skill": 2, "b-skill": 1})
     rows = _needs(ws, capsys)
-    assert [r["text"] for r in rows] == ["b-skill (new). See them on the Skills page."]
+    assert [r["text"] for r in rows] == [
+        "Your admin shared 1 new or changed skill since you last looked: B skill (new). See them on the Skills page."
+    ]
     assert rows[0]["id"] != first
 
 
@@ -124,3 +130,12 @@ def test_a_damaged_seen_copy_shows_every_shared_skill_as_new(ws, capsys):
     (ws / changes.SEEN).write_text("not json")
     rows = _needs(ws, capsys)
     assert rows and rows[0]["title"] == "Shared skills: 2 new since you last looked"
+
+
+def test_the_note_names_skills_as_the_skills_page_does():
+    js = (Path(cli.__file__).parent / "web" / "skills.js").read_text(encoding="utf-8")
+    page = dict(re.findall(r"(\w+): '([^']+)'", re.search(r"const WORDS = \{(.*?)\};", js, re.DOTALL).group(1)))
+    assert page == changes.WORDS
+    assert changes.plain_name("crm-notes") == "CRM notes"
+    assert changes.plain_name("github_links") == "GitHub links"
+    assert changes.plain_name("sales-offer") == "Sales offer"

@@ -20,6 +20,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 from . import model, shared
@@ -137,6 +138,23 @@ def tags(root: Path) -> dict[str, str]:
     return {c["name"]: c["what"] for c in _diff(state["seen"], taken(root))}
 
 
+# The Skills page's plain name (web/skills.js `plain`, ORCH-1692), so the note and the page say the same name:
+# "crm-notes" -> "CRM notes". tests/test_changes.py keeps this list equal to the page's.
+WORDS = {
+    "github": "GitHub", "gitlab": "GitLab", "openai": "OpenAI", "api": "API", "ui": "UI", "ux": "UX", "cli": "CLI",
+    "mcp": "MCP", "ai": "AI", "pdf": "PDF", "url": "URL", "vps": "VPS", "ssh": "SSH", "css": "CSS", "html": "HTML",
+    "json": "JSON", "e2e": "E2E", "ios": "iOS", "macos": "macOS", "vm": "VM", "pr": "PR", "crm": "CRM", "sql": "SQL",
+    "orch": "orch",
+}  # fmt: skip
+
+
+def plain_name(name: str) -> str:
+    w = [WORDS.get(x.lower(), x) for x in re.sub(r"[-_]+", " ", name).split()]
+    if w and w[0].lower() not in WORDS:
+        w[0] = w[0][0].upper() + w[0][1:]
+    return " ".join(w)
+
+
 def words(found: list[dict]) -> tuple[str, str]:
     """(title, text) of the note in plain words."""
     new = sum(1 for c in found if c["what"] == "new")
@@ -147,15 +165,19 @@ def words(found: list[dict]) -> tuple[str, str]:
     if changed:
         parts.append(f"{changed} changed")
     title = "Shared skills: " + " and ".join(parts) + " since you last looked"
-    names = [f"{c['name']} ({'new' if c['what'] == 'new' else 'changed'})" for c in found[:SHOW]]
-    text = ", ".join(names)
+    names = [f"{plain_name(c['name'])} ({'new' if c['what'] == 'new' else 'changed'})" for c in found[:SHOW]]
+    listed = ", ".join(names)
     if len(found) > SHOW:
-        text += f" and {len(found) - SHOW} more"
-    return title, text + ". See them on the Skills page."
+        listed += f" and {len(found) - SHOW} more"
+    # Home shows only the text of a row with buttons, so the text says it all
+    n = len(found)
+    head = f"Your admin shared {n} new or changed skill{'s' if n != 1 else ''} since you last looked: "
+    return title, head + listed + ". See them on the Skills page."
 
 
 def needs_rows(root: Path, log=None) -> list[dict]:
-    """The Needs row (contracts/needs.schema.json): one quiet note with an OK button, or nothing."""
+    """The Needs row (contracts/needs.schema.json): one note with a Got it button, or nothing. Not "OK": Home folds
+    OK-only rows into its hidden "N notes, nothing to do" line, and this note is meant to be noticed."""
     found = look(root, log)
     if not found:
         return []
@@ -175,7 +197,7 @@ def needs_rows(root: Path, log=None) -> list[dict]:
             "cli": "orch skills seen",
             "actions": [
                 {
-                    "label": "OK",
+                    "label": "Got it",
                     "verb": "seen",
                     "target": TARGET,
                     "review": {"done": "Marked as seen"},
