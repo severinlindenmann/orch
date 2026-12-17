@@ -1354,6 +1354,37 @@ def _enter(ask) -> bool:
     return line is not None and line.strip() == ""
 
 
+def enter_prompt(head: str, command: str):
+    """The window's prompt (ORCH-3600, also the chat's Run here, ORCH-4307): the folder line and the command,
+    drawn again after every size change (the page sizes this window to its box, a phone too); waits for the
+    person's line at most CARDRUN_ENTER seconds. Returns the ask callable _enter wants."""
+
+    def ask():
+        import select
+
+        def show(*_):
+            clear = "\x1b[H\x1b[2J\x1b[3J"  # the screen and what scrolled off: one copy of the lines
+            sys.stdout.write(clear + head.replace("\n", "\r\n") + f"\r\n$ {command} ")
+            sys.stdout.flush()
+
+        prev = signal.signal(signal.SIGWINCH, show) if hasattr(signal, "SIGWINCH") else None
+        try:
+            show()
+            end = time.monotonic() + CARDRUN_ENTER
+            while True:  # select wakes on a size change too (EINTR); then it waits on
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise EOFError  # nobody pressed Enter: the window closes, nothing ran
+                with contextlib.suppress(InterruptedError):
+                    if select.select([sys.stdin], [], [], left)[0]:
+                        return sys.stdin.readline() or None
+        finally:
+            if prev is not None:
+                signal.signal(signal.SIGWINCH, prev)
+
+    return ask
+
+
 def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask=None, wait=None,
             timeout: float = CARDRUN_TIMEOUT, run_argv=None) -> int:  # fmt: skip
     """`orch review termrun` in the window the card's Run in terminal opened (ORCH-3600): check the click's
@@ -1410,31 +1441,7 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
     _set_row(root, tid, qid, {**base, "state": "waiting"}, by)
     head = f"orch: {spec['cwd']}\norch: press Enter to run it, or Ctrl+C to leave it.\n"
     if ask is None:
-
-        def ask():
-            import select
-
-            def show(
-                *_,
-            ):  # again after every size change: the page sizes this window to the card (a phone too)
-                clear = "\x1b[H\x1b[2J\x1b[3J"  # the screen and what scrolled off: one copy of the lines
-                sys.stdout.write(clear + head.replace("\n", "\r\n") + f"\r\n$ {spec['command']} ")
-                sys.stdout.flush()
-
-            prev = signal.signal(signal.SIGWINCH, show) if hasattr(signal, "SIGWINCH") else None
-            try:
-                show()
-                end = time.monotonic() + CARDRUN_ENTER
-                while True:  # select wakes on a size change too (EINTR); then it waits on
-                    left = end - time.monotonic()
-                    if left <= 0:
-                        raise EOFError  # nobody pressed Enter: the window closes, nothing ran
-                    with contextlib.suppress(InterruptedError):
-                        if select.select([sys.stdin], [], [], left)[0]:
-                            return sys.stdin.readline() or None
-            finally:
-                if prev is not None:
-                    signal.signal(signal.SIGWINCH, prev)
+        ask = enter_prompt(head, spec["command"])
     else:
         say(head)
     if not _enter(ask):
