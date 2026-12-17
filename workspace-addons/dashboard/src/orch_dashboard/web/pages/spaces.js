@@ -167,7 +167,7 @@ function spacePage(r) {
   if (!d && spUi.failed.has(sid)) return h('section', {className:'card error-state', 'data-key':'space-failed'}, h('strong', {}, 'This space could not be read.'),
     h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'retry', 'data-space':sid}, 'Try again'));
   if (!d) return h('div', {'data-key':'space-loading', 'aria-busy':'true'}, typeof skeletonFor === 'function' ? skeletonFor('section') : null);
-  const ids = new Set(spArr(d.tickets).map(t => t.id)), tab = ['files', 'review'].includes(r.tab) ? r.tab : 'work';
+  const ids = new Set(spArr(d.tickets).map(t => t.id)), tab = ['files', 'review', 'chat'].includes(r.tab) ? r.tab : 'work';
   const rows = spRows(d), openN = rows.filter(x => !x.done).length, doneN = rows.length - openN, files = spArr(d.files);
   const helpers = spHelpers(ids), waiting = spWaiting(sid);
   const finished = !!d.finished_at;
@@ -193,14 +193,15 @@ function spacePage(r) {
     h('a', {role:'tab', href:'#space/' + sid, 'aria-selected':String(tab === 'work'), 'data-key':'space-tab-work'}, 'Work', h('sup', {}, String(openN))),
     h('a', {role:'tab', href:'#space/' + sid + '/review', 'aria-selected':String(tab === 'review'), 'data-key':'space-tab-review'}, 'Review',
       waiting ? h('span', {className:'count', title:window.DashHelpers.needsYou(waiting), 'data-key':'space-review-n'}, String(waiting)) : null),
-    h('a', {role:'tab', href:'#space/' + sid + '/files', 'aria-selected':String(tab === 'files'), 'data-key':'space-tab-files'}, 'Files', h('sup', {}, String(files.length))));
+    h('a', {role:'tab', href:'#space/' + sid + '/files', 'aria-selected':String(tab === 'files'), 'data-key':'space-tab-files'}, 'Files', h('sup', {}, String(files.length))),
+    typeof spaceChatTab === 'function' ? h('a', {role:'tab', href:'#space/' + sid + '/chat', 'aria-selected':String(tab === 'chat'), 'data-key':'space-tab-chat'}, 'Chat') : null);
   // draft D: on the Review tab the head folds to one line (icon and name, the tabs, how far), so the card gets the room
   if (tab === 'review') return h('div', {className:'space-page stack', 'data-space-page':sid, 'data-key':'space-page-' + sid},
     h('section', {className:'space-fold', 'aria-label':'About this space', 'data-key':'space-fold'},
       h('a', {className:'space-fold-name', href:'#space/' + sid, 'data-key':'space-fold-name'}, spIcon(d, 'sm'), h('strong', {}, clean(d.name))),
       tabs, h('span', {className:'meta space-fold-prog'}, doneN + ' of ' + rows.length + ' done')),
     h('div', {role:'tabpanel', 'aria-label':'Review', 'data-key':'space-review'}, typeof reviewPage === 'function' ? reviewPage(sid) : null));
-  const body = tab === 'files' ? spFilesTab(d) : spWorkTab(d, rows, finished);
+  const body = tab === 'files' ? spFilesTab(d) : tab === 'chat' && typeof spaceChatTab === 'function' ? spaceChatTab(d, finished) : spWorkTab(d, rows, finished);
   return h('div', {className:'space-page stack', 'data-space-page':sid, 'data-key':'space-page-' + sid}, head, crew, tabs, body);
 }
 // a card per helper at work on one of the space's tickets: who, what it does, its steps, then Watch and what it needs
