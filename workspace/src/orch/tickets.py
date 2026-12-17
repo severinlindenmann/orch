@@ -2038,6 +2038,7 @@ def _check_proof(root: Path, ticket: dict, by: str) -> None:
     from orch import proofcheck, reviewer
 
     if proofcheck.by_program(ticket, by):
+        ticket.pop("proof_check", None)  # never an older check's points on the card
         return
     res = proofcheck.check(root, ticket)
     tid = ticket["id"]

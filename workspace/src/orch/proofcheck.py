@@ -80,10 +80,16 @@ PROGRAMS = (
 )
 
 
+MAKERS = ("agent:release-keeper", "agent:dev-expert")  # their own role tickets (security reviews, release walks)
+
+
 def by_program(ticket: dict, actor: str) -> bool:
-    hist = ticket.get("history") or []
-    made = str(hist[0].get("by") or "") if hist and isinstance(hist[0], dict) else ""
-    return any(x.split(" ", 1)[0] in PROGRAMS for x in (actor, made))
+    """Moved by one of orch's programs, or a role ticket the release keeper or the dev expert made (a helper
+    finishes those: a security review links a pull request it did not write). Tickets the relay or the
+    dispatcher made are ordinary work and are checked."""
+    hist = [h for h in ticket.get("history") or [] if isinstance(h, dict)]
+    made = str(min(hist, key=lambda h: str(h.get("at") or "")).get("by") or "") if hist else ""
+    return actor.split(" ", 1)[0] in PROGRAMS or made.split(" ", 1)[0] in MAKERS
 
 
 def _items(ticket: dict) -> list[dict]:
@@ -158,13 +164,23 @@ def _has(proof: str, ticket: dict, prs: list[str], pics: dict) -> str:
     return "missing"
 
 
+def _prs(root: Path, ticket: dict) -> list[str]:
+    """Pull requests the work made: linked to the ticket or put on a task with --pr. A pull request only named
+    in a link (--url, a source of research) does not make the ticket code work."""
+    from orch import ghmerge, refs
+
+    found = [str(refs.target(r) or "") for _, r in refs.all_refs(root, ticket)]
+    found += [str(e.get("ref") or "") for e in _evidence(ticket) if e.get("type") == "pr"]
+    return list(dict.fromkeys(m.group(0) for u in found if (m := ghmerge.PR_URL.search(u))))
+
+
 def check(root: Path, ticket: dict, pics: dict | None = None) -> dict:
     """Stage 1. {kind, label, points: [{name, state, must}], shown, total, missing: [names], marked: [names],
     line}. Pure reading: files only, no network, runs nothing."""
     from orch import reviewer, tickets
 
     pics = pics if pics is not None else pictures.check(root, ticket)
-    prs = reviewer.pr_urls(root, ticket)
+    prs = _prs(root, ticket)
     kind = kind_of_work(root, ticket, prs, pics)
     label, must, also = KINDS[kind]
     # a kind guessed from the ticket's words alone is not sure enough to send work back: its missing points
@@ -251,7 +267,7 @@ def record(ticket: dict, res: dict, at: str, rounds: int) -> dict:
         "label": res["label"],
         "shown": res["shown"],
         "total": res["total"],
-        "points": [{k: p[k] for k in ("name", "state", "must") if k in p} for p in res["points"]],
+        "points": [{k: p[k] for k in ("name", "state", "must", "sure") if k in p} for p in res["points"]],
         "rounds": rounds,
     }
 
@@ -263,11 +279,12 @@ def chip(stored: dict | None) -> dict | None:
     total, shown = stored["total"], int(stored.get("shown") or 0)
     pts = [p for p in stored.get("points") or [] if isinstance(p, dict) and p.get("must")]
     missing = sum(1 for p in pts if p.get("state") == "missing")
+    sure = sum(1 for p in pts if p.get("state") == "missing" and p.get("sure", True))
     marked = sum(1 for p in pts if p.get("state") == "marked")
     if not total:
         return None
-    if missing:
-        return {"text": f"Evidence check: {missing} missing", "tone": "bad"}
+    if missing:  # red only for what a program is sure of; a kind guessed from words is a yellow hint
+        return {"text": f"Evidence check: {missing} missing", "tone": "bad" if sure else "warn"}
     if marked:
         return {"text": f"Evidence check: {shown} of {total} shown", "tone": "warn"}
     return {"text": f"Evidence check: {shown} of {total} shown", "tone": "ok"}

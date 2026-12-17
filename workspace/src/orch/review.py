@@ -1567,11 +1567,11 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
             " or Close it if that part does not matter."
         )
     chips = _checks_chips(ticket)
-    proof = proofcheck.chip(ticket.get("proof_check"))  # ORCH-4329: the proof check's points
+    failed = any(c.get("tone") == "bad" for c in chips)
+    proof = proofcheck.chip(ticket.get("proof_check"))  # ORCH-4329: the evidence check's points
     if proof:
         chips.append(proof)
     paras += proofcheck.details(ticket.get("proof_check"))
-    failed = any(c.get("tone") == "bad" for c in chips)
     pics = pictures.check(root, ticket) if root is not None else None
     chips = _picture_chips(pics) + chips
     open_parts = [{"asked": text, "got": _clip(said, 300)} for st, text, said in rows if st == "Open"]

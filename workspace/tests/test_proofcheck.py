@@ -158,3 +158,21 @@ def test_work_orchs_own_programs_make_or_finish_is_not_checked(proj, run, new_ti
     _done(run, tid, "--pr", PR)
     t = tickets.set_status(proj, tid, "done", "agent:release-keeper")
     assert t["status"] in ("review", "done") and "proof_check" not in t
+
+
+def test_a_guessed_kind_shows_a_yellow_chip_and_a_pull_request_named_in_a_link_is_no_code(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket, "Slides for the Friday meeting")
+    _done(run, tid, "--note", "made", "--url", PR)  # a source, not the work's own pull request
+    t = _finish(proj, tid)
+    assert t["proof_check"]["kind"] == "document"
+    assert proofcheck.chip(t["proof_check"]) == {"text": "Evidence check: 1 missing", "tone": "warn"}  # the link counts as the result, no preview
+
+
+def test_a_ticket_the_relay_made_is_ordinary_work_and_checked(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket)
+    t = tickets.load(proj, tid)
+    t["history"][0]["by"] = "agent:relay"
+    tickets.save(proj, t)
+    _done(run, tid, "--pr", PR)
+    with pytest.raises(tickets.Refused):
+        _finish(proj, tid)
