@@ -838,6 +838,7 @@ final class AppModel {
             if lastUpdated == nil || Date().timeIntervalSince(lastUpdated ?? .distantPast) > 30 { lastUpdated = Date() }
             resolveJoinedTakes()
             await flushOutbox()
+            await sendSharedDrops()
             scheduleSnapshot()
         }
     }
@@ -1272,6 +1273,18 @@ final class AppModel {
         }
         await handle(events)
         if events.contains(where: { if case .sent = $0 { true } else { false } }) { await reloadMessages(); await refreshUpdates() }
+    }
+
+    /// Share spike (ORCH-4003): what the share extension saved in the app group goes up as blobs, also for a short
+    /// while after the person leaves the app. A mock phone (UI tests) has no app group drops.
+    func sendSharedDrops() async {
+        guard credentials != nil, mock == nil, let store = SharedDropStore.shared(), !store.pending().isEmpty else { return }
+        #if canImport(UIKit)
+        let holder = BackgroundTaskHolder()
+        holder.id = UIApplication.shared.beginBackgroundTask(withName: "orch-drops") { MainActor.assumeIsolated { holder.end() } }
+        defer { holder.end() }
+        #endif
+        _ = await SharedDropSender.send(store, using: client)
     }
 
     /// What the conversation builders read.

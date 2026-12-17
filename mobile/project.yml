@@ -37,10 +37,14 @@ targets:
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: orch shares your current location only when you tap Location in a chat.
     dependencies:
       - target: OrchNotify
+      - target: OrchShare
     entitlements:
       path: OrchMobile/OrchMobile.entitlements
       properties:
         aps-environment: development
+        # The folder the share extension saves into (share spike ORCH-4003).
+        com.apple.security.application-groups:
+          - group.io.severin.orch
         # The app's own group first (its token and key stay there); the shared one holds only what the
         # notification extension reads: accepted public keys and the phone id (ORCH-1296).
         keychain-access-groups:
@@ -84,6 +88,43 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+  OrchShare:
+    # Share spike (ORCH-4003): "Share to orch" from any app. It only copies the files and a small list into the app
+    # group; the app sends them. No network, no keys.
+    type: app-extension
+    platform: iOS
+    sources:
+      - OrchShare
+      - path: OrchMobile/SharedDrops.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.severin.orch.share
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: orch
+        APPLICATION_EXTENSION_API_ONLY: YES
+    entitlements:
+      path: OrchShare/OrchShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.io.severin.orch
+    info:
+      path: OrchShare/Info.plist
+      properties:
+        # the app's version and build: App Store Connect wants an extension's to match its app's
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsMovieWithMaxCount: 20
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+              NSExtensionActivationSupportsAttachmentsWithMaxCount: 20
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
   OrchMobileTests:
     type: bundle.unit-test
     platform: iOS
