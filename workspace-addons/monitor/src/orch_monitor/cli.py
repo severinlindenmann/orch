@@ -825,7 +825,12 @@ def view_doc(root: Path) -> dict:
                 {"key": "state", "label": "State", "type": "text"},
             ],
             "rows": [
-                {"cells": {"title": r["title"][:200], "state": {"on": "On", "trying": "Trying", "off": "Off"}.get(r["state"], "Off")}}
+                {
+                    "cells": {
+                        "title": r["title"][:200],
+                        "state": {"on": "On", "trying": "Trying", "off": "Off"}.get(r["state"], "Off"),
+                    }
+                }
                 for r in rd["rules"]
             ][:100],
         }
