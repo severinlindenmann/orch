@@ -346,6 +346,14 @@ def test_the_same_name_from_another_workspace_is_refused(ws, run, tmp_path, monk
         "addon", "add", "printer", "--yes", "--expect", addonown.card(other, "printer")["hash"]
     )
     assert code == 2 and "already on this computer (from another workspace)" in err, out + err
+    # the first workspace's add-on never runs here, even when this workspace lists the name as on
+    act = other / ".orch" / "addons.json"
+    data = json.loads(act.read_text(encoding="utf-8")) if act.exists() else {}
+    data.setdefault("addons", {})["printer"] = {"source": {"own": ".orch/own-addons/printer"}}
+    act.write_text(json.dumps(data), encoding="utf-8")
+    assert "printer" not in addons.active(other)
+    code, out, err = run("printer", "status")
+    assert code == 2, out + err
 
 
 def test_off_then_uninstall(ws, run):
