@@ -149,3 +149,9 @@ def test_a_line_that_looks_like_a_secret_is_held_back_not_the_whole_check(proj, 
     assert res["state"] == "checked" and res["held_back"] == 1
     sent = json.loads((tmp_path / "argv.json").read_text())[3]
     assert sent  # the prompt file was given; its text is gone with the temp folder, the count says what was held
+
+
+def test_a_private_key_in_the_work_sends_nothing():
+    pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nabcdefghijklmnop\n-----END PRIVATE KEY-----"
+    b = {"text": "Done when: x\n+" + pem + "\n"}
+    assert challenger.hold_back(b, None) == -1

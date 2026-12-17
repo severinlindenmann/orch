@@ -348,6 +348,7 @@ def line(res: dict) -> str:
 
 
 HELD = "[a line held back here: it looks like a secret]"
+FAIL_CLOSED = ("private-key", "stored-key")
 
 
 def hold_back(b: dict, root: Path) -> int:
@@ -358,6 +359,8 @@ def hold_back(b: dict, root: Path) -> int:
     hits = secretscan.find(b["text"], root, code=True)
     if not hits:
         return 0
+    if any(h.get("kind") in FAIL_CLOSED for h in hits):
+        return -1  # a private key spans lines, a stored key is real: nothing is sent at all
     lines = b["text"].split("\n")
     for n in {h["line"] for h in hits if isinstance(h.get("line"), int)}:
         if 1 <= n <= len(lines):
