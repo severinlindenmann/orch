@@ -290,23 +290,6 @@ def chip(stored: dict | None) -> dict | None:
     return {"text": f"Evidence check: {shown} of {total} shown", "tone": "ok"}
 
 
-def details(stored: dict | None) -> list[str]:
-    """The card's detail lines: one per point that is not shown, after a short head."""
-    if not isinstance(stored, dict) or not stored.get("total"):
-        return []
-    pts = [p for p in stored.get("points") or [] if isinstance(p, dict) and p.get("name") and p.get("state")]
-    bad = [p for p in pts if p.get("must") and p.get("state") in ("missing", "marked")]
-    if not bad:
-        return []
-    from orch import reviewer
-
-    text = "; ".join(point_text({"must": True, **p}) for p in bad[:5])
-    head = f"Evidence check ({stored.get('label') or 'other'} work)"
-    said = reviewer.sent_back_text(int(stored.get("rounds") or 0))
-    tail = f" {said[:1].upper()}{said[1:]}, so it is yours now." if stored.get("rounds") else ""
-    return [_short(f"{head}: {text}.{tail}", 600)]
-
-
 def strip_text(stored: dict | None) -> str:
     """The strip's line under its title ("Evidence check: 1 missing"): what is missing, without the title again."""
     if not isinstance(stored, dict):

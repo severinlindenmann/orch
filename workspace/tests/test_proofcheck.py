@@ -64,7 +64,7 @@ def test_out_of_rounds_it_goes_to_review_marked_never_blocked(proj, run, new_tic
     assert any("Sent back twice already: it is yours now" in h["text"] for h in t["history"])
     card = review.check_card(t, proj)
     assert {"text": "Evidence check: 1 missing", "tone": "bad"} in card["preview"]["chips"]
-    assert any("a check or test that ran: missing" in d for d in card["preview"]["details"])
+    assert not any("Evidence check" in d for d in card["preview"].get("details") or [])  # once, in the strip
     assert card["left"]["title"] == "Evidence check: 1 missing" and card["left"]["tone"] == "bad"
     assert card["left"]["text"] == (
         "A check or test that ran: missing (code work). Sent back twice already, so it is yours now."

@@ -1570,9 +1570,8 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     proof = proofcheck.chip(ticket.get("proof_check"))  # ORCH-4329: the evidence check's points
     # a missing piece of evidence the program is sure of: the card never says "done and tested"
     failed = any(c.get("tone") == "bad" for c in chips) or bool(proof and proof["tone"] == "bad")
-    if proof:
+    if proof:  # its words are in the strip above the buttons (_evidence_strip), never twice on the card
         chips.append(proof)
-    paras += proofcheck.details(ticket.get("proof_check"))
     pics = pictures.check(root, ticket) if root is not None else None
     chips = _picture_chips(pics) + chips
     open_parts = [{"asked": text, "got": _clip(said, 300)} for st, text, said in rows if st == "Open"]
