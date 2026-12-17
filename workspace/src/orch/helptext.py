@@ -318,6 +318,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "inbox restore": ("orch inbox restore m_ab12",),
     "inbox back": ("orch inbox back m_ab12",),
     "inbox sort": ("orch inbox sort workspace on --sure 80", "orch inbox sort workspace off"),
+    "activity": ("orch activity --since 2h", f"orch activity --ticket {K} --follow"),
     "space": (
         'orch space new "World Trip 2026" --goal "Route, visas and budget"',
         'orch space show "World Trip 2026"',

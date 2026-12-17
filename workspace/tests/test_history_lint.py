@@ -112,6 +112,14 @@ PERSON_OK = {
         "is_owner",
     ): "a sign-in session record's person (ORCH-3948, orch.signin), not a ticket",
     (
+        "workspace/src/orch/feed.py",
+        "_signin_events",
+    ): "a sign-in log entry's person (orch.signin log, ORCH-4231), not a ticket",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/server.py",
+        "_activity_viewer",
+    ): "a sign-in session record's person (ORCH-4231, orch.signin), not a ticket",
+    (
         "workspace/src/orch/signin_relay.py",
         "_recheck",
     ): "a relay sign-in session record's person (ORCH-3033, orch.signin_relay), not a ticket",

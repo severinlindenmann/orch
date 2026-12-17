@@ -534,6 +534,7 @@ ADVANCED_TOP = {
     "run",  # ORCH-1877: --help-all only
     "inbox",  # ORCH-4001: --help-all only (people use the Inbox page)
     "space",  # ORCH-4222: --help-all only (people will use the Spaces page)
+    "activity",  # ORCH-4231: --help-all only (people will use the Pulse page)
     "agents",
     "config",
 }
@@ -1391,6 +1392,7 @@ _PARSERS = (
     "cli_session",
     "cli_inbox",
     "cli_space",
+    "cli_activity",
 )
 _OWNER = {
     **dict.fromkeys(("init", "work-check", "tokens", "changes", "triage", "update"), "_leading_parsers"),
@@ -1427,6 +1429,7 @@ _OWNER = {
     "manager": "cli_manager",
     "session": "cli_session",
     "space": "cli_space",
+    "activity": "cli_activity",
 }
 _RUN_HERE = frozenset({"cli_clients", "cli_job", "cli_record", "cli_chat"})  # run() calls these by name
 
