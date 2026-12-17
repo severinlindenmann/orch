@@ -358,3 +358,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   again from the inbox file. A held message with a key is refused, never held. The phone keeps the value in memory
   only (never in its outbox file) and offers Keep only to a workspace whose ticket pages say `keeps_keys`; an older
   one gets Remove only. The relay holds the message like every other (the A1 risk the owner accepted).
+- 2026-12-17 (ORCH-2408, owner yes on q1): **the focused review is the default.** `workflow.decision_first` is on
+  by default: Review cards, the orch review page and the phone lead with "You decide", "If you wait" and "What
+  matters" (slices A-F, ORCH-2182..2187). `orch config set workflow.decision_first off` brings the old card back.
