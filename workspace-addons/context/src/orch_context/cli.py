@@ -76,22 +76,28 @@ def _key(root: Path, tid: str) -> str:
         return tid
 
 
-def _history(root: Path, tids: list[str], title: str, by: str) -> None:
-    """One line on each newly linked ticket; its helper reads the item with orch context show."""
+def _history(root: Path, tids: list[str], title: str, by: str, verb: str = "added") -> None:
+    """One line on each newly linked (or unlinked) ticket; its helper reads the item with orch context show."""
     from orch import tickets
 
     for tid in tids:
-        tickets.log(root, tid, f"Context item added: {title}", by)
+        tickets.log(root, tid, f"Context item {verb}: {title}", by)
 
 
-def _secrets(root: Path, *texts: str) -> None:
+def _secrets(root: Path, parts: list[tuple[str, str]]) -> None:
+    """Each part (its name, its text) is scanned on its own, so the refusal names the part and the line in it
+    (before, the header fields were joined in front of the text and a one-line text said "line 3")."""
     try:
         from orch import secretscan
     except ImportError:  # the core is always there (python -m under orch); never a silent pass
         raise Refused("Could not check the item for secrets. Update orch and try again.") from None
-    found = secretscan.find("\n".join(t for t in texts if t), root)
-    if found:
-        raise Refused(secretscan.refusal(found, root))
+    for name, text in parts:
+        if not text:
+            continue
+        found = secretscan.find(text, root)
+        if found:
+            msg = secretscan.refusal(found, root)
+            raise Refused(msg.replace("The text has", f"The {name} has", 1) if name != "text" else msg)
 
 
 def _read_text(args) -> str:
@@ -112,13 +118,13 @@ def _read_text(args) -> str:
         raise Refused("The text is not UTF-8. Add it as a file instead (--file).") from None
 
 
-def _file_texts(paths: list[Path]) -> list[str]:
+def _file_texts(paths: list[Path]) -> list[tuple[Path, str]]:
     """Files that are text are scanned for secrets too (contract, Secrets and limits)."""
     out = []
     for p in paths:
         try:
             if p.stat().st_size <= 2 * 1024 * 1024:
-                out.append(p.read_bytes().decode("utf-8"))
+                out.append((p, p.read_bytes().decode("utf-8")))
         except (OSError, UnicodeDecodeError):
             continue
     return out
@@ -172,7 +178,13 @@ def cmd_add(root: Path, args) -> int:
     files = store.check_files([Path(f) for f in args.file or []])
     if not text.strip() and not files:
         raise Refused('Give the item a text or a file: --text "<text>", --text-file <path> or --file <path>.')
-    _secrets(root, *[str(v) for v in header.values()], text, *_file_texts(files))
+    names = {"kind": "kind", "title": "title", "from": "sender", "sent_at": "date", "source": "source"}
+    _secrets(
+        root,
+        [(names.get(k, k.replace("_", " ")), str(v)) for k, v in header.items()]
+        + [("text", text)]
+        + [(f"file {p.name}", t) for p, t in _file_texts(files)],
+    )
     tids = _tickets(root, args.ticket) if args.ticket else []
     header.update({"added_at": store.now(), "added_by": by})
     person = by.startswith("human:")
@@ -275,7 +287,10 @@ def cmd_show(root: Path, args) -> int:
     for f in files:
         lines.append(f"File: {f['path']}")
     lines += [f"({DATA_NOTE})", "", it.text.rstrip(), ""]
-    lines.append(f"Next: propose a ticket: orch context propose {h['id']} <ticket>")
+    if links:  # a person linked it already: proposing a ticket is no next step
+        lines.append(f"Next: read the ticket it belongs to: orch ticket show {_key(root, links[0])}")
+    else:
+        lines.append(f"Next: propose a ticket: orch context propose {h['id']} <ticket>")
     print("\n".join(lines))
     return 0
 
@@ -309,7 +324,7 @@ def cmd_link(root: Path, args) -> int:
 
 
 def cmd_unlink(root: Path, args) -> int:
-    _person(_actor(args.by), "unlink", args.id)
+    by = _person(_actor(args.by), "unlink", args.id)
     tids = _tickets(root, args.tickets)
 
     def change(it):
@@ -323,6 +338,7 @@ def cmd_unlink(root: Path, args) -> int:
         change.gone = store.unlink(it, tids)
 
     it = store.update(root, args.id, change)
+    _history(root, change.gone, it.header["title"], by, verb="removed")
     nxt = (
         "Removed the link. The tickets keep their history."
         if change.gone
@@ -414,7 +430,7 @@ def run(args) -> int:
         return cmd_list(root, args)
     if cmd == "find":
         args.open = False
-        return cmd_list(root, args, words=args.words.split())
+        return cmd_list(root, args, words=" ".join(args.words).split())
     if cmd == "show":
         return cmd_show(root, args)
     if cmd == "link":
@@ -461,7 +477,7 @@ def main(argv=None) -> int:
     s.add_argument("--open", action="store_true", help="only items nobody decided on yet")
     s.add_argument("--ticket", help="only items linked or proposed to this ticket")
     s = p("find", help="items with every word in title, sender, source or text")
-    s.add_argument("words")
+    s.add_argument("words", nargs="+", help="one or more words, with or without quotes")
     s.add_argument("--ticket")
     s = p("show", help="one item with its text and files")
     s.add_argument("id")
