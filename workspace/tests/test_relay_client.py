@@ -452,6 +452,27 @@ def test_refresh_skips_a_shared_skill_removed_here(proj, run, rel, monkeypatch):
     assert (d / "SKILL.md").read_bytes() == b"new"
 
 
+def test_refresh_names_a_shared_key_a_shared_skill_needs_until_helpers_may_use_it(proj, run, rel, ghome):
+    """MGMT-137: a shared skill names its key in requires-logins; the refresh says the one click that turns it
+    on for helpers, and stops saying it once that click made the profile."""
+    from orch import cli_secret
+
+    connect(run, rel)
+    sk = skill_snapshot({"SKILL.md": b"---\nname: acme-sql\n---\n"})
+    sk["header"] = {"name": "acme-sql", "metadata": {"requires-logins": "acme-db, not-stored"}}
+    rel.snapshot.update(version=9, skills=[sk], credentials={"acme-db": "pg://db.example/x"})
+    code, out, err = run("relay", "refresh")
+    assert code == 0, err
+    assert (
+        "The shared skill acme-sql needs the key acme-db: turn acme-db on for helpers on the Skills page"
+        in out
+    )
+    assert "not-stored" not in out  # only keys that are here
+    cli_secret.let_helpers_use_key(proj, "acme-db", "human:anna", ["acme-sql"])
+    code, out, err = run("relay", "refresh")
+    assert code == 0 and "needs the key" not in out, err
+
+
 def test_refresh_skips_a_skill_for_another_platform_and_says_why(proj, run, rel, monkeypatch):
     from orch import relay
 
