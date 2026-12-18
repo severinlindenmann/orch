@@ -12,7 +12,7 @@ const SECRET=/((?:https?:\/\/)[^\s?]+\?(?:token|key|password)=)([^\s&\]\[]+)/;
 const OUT='It stays out of tickets, records and chats.';
 let name='shop-hook',start=false;
 if(new URLSearchParams(location.search).has('key'))text.value='Test the new order webhook of the shop.\nSend one test order to https://shop.example.com/hook?token=Qz7Xp2mK9-vL4zR8sT\nTell me if the order shows up in the list.';
-const offer=mk('div','stack-sm new-ticket-key-offer');offer.setAttribute('aria-live','polite');text.closest('label').after(offer);
+const offer=mk('div','stack-sm new-ticket-key-offer');offer.setAttribute('aria-live','polite');(text.closest('.voice-field')||text.closest('label')).after(offer);
 const hit=()=>SECRET.exec(text.value),line=()=>text.value.slice(0,hit().index).split('\n').length;
 const keep=()=>{text.value=text.value.replace(SECRET,(_,before)=>before+'[key '+name+']')};
 const pickIt=()=>{const m=hit();if(!m)return;const from=m.index+m[1].length;text.focus();text.setSelectionRange(from,from+m[2].length)};
