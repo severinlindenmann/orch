@@ -13,10 +13,10 @@ const slMinutes = v => v < 60 ? v + ' min' : v % 1440 === 0 ? (v / 1440) + (v ==
 const SL = {
   'workflow.prepare_daily_limit': {n:'Tickets prepared per day', say:'Stops “Prepare tickets when I save” after this many in one day.', o:[0, 5, 10, 20, 30, 50, 100], w:v => v === 0 ? 'Off' : String(v)},  // 0 = none prepared at all, not no limit
   // ORCH-4530 (owner pick A): one number for everything orch starts by itself, the budget start included
-  'workspace.auto_max': {n:'Helpers working at once', say:'orch starts no more by itself while this many work, yours counted too: repeats, waits that are over, the line and the budget start. Your own Start always goes.', o:[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]},
+  'workspace.auto_max': {n:'Helpers working at once', say:'orch starts no more helpers on its own while this many work, yours counted too. Your own Start always goes.', o:[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]},
   'workspace.background_max': {n:'Background tasks', say:'How many small background tasks run at once. They wait while this computer is busy.', o:[1, 2, 3, 4, 6, 8, 12, 16]},
   'workspace.live_idle_minutes': {n:'Close a quiet live session after', say:'Time without anything happening before a live session closes.', o:[10, 15, 30, 60, 120, 240, 480, 1440], w:slMinutes},
-  'workflow.dispatcher': {n:'Start waiting tickets by budget', say:'orch starts To do tickets by itself, up to the number above, and fewer while the week runs ahead of pace.', sw:['on', 'off']},
+  'workflow.dispatcher': {n:'Start waiting tickets by budget', say:'orch starts To do tickets on its own, up to the number above, and slower while the week’s budget goes too fast.', sw:['on', 'off']},
   'github.merge_per_hour': {n:'Merges', o:[5, 10, 20, 30, 60, 120]},
   'github.pr_per_hour': {n:'Pull requests', o:[5, 10, 20, 30, 60, 120]},
   'github.comment_per_hour': {n:'Comments', o:[5, 10, 20, 30, 60, 120]},

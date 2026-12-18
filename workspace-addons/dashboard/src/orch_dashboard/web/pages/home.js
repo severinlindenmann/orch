@@ -520,7 +520,7 @@ function lineBanner() {
   if (!array(line.waiting).some(id => known.has(id))) return null;
   return h('div', {className:'banner attn', role:'status', 'data-key':'start-line'},
     h('p', {className:'grow'}, h('strong', {}, lineWords(line))),
-    line.limit || /the most (?:it|orch) starts/i.test(clean(line.why)) ? h('a', {className:'btn outline sm', href:line.limit ? '#settings/helper' : '#settings/limits', 'data-key':'start-line-limit'}, 'Allow more helpers') : null);
+    line.limit || /the most (?:it|orch) starts/i.test(clean(line.why)) ? h('a', {className:'btn outline sm', href:'#settings/limits', 'data-key':'start-line-limit'}, 'Allow more helpers') : null);
 }
 // Home A (ORCH-3902, owner picked A on ORCH-3699, 11 Dec; replaces O-01 D's one Review line): a calm page. The heading
 // says the day and how many things need the person; Blocked now stays first while anything stops work; then Needs you
