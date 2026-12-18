@@ -2985,9 +2985,9 @@ def test_addon_made_here_reads_its_card_and_turns_on_exactly_that(ws, act_orch, 
 
     monkeypatch.setattr(actions, "_run", lambda argv, **kw: seen.append(argv) or Done())
     digest = "c" * 64
-    code, _, extra = actions.addon_link(ws, str(act_orch), {"do": "own_read", "name": "printer"}, True)
+    code, _, _ = actions.addon_link(ws, str(act_orch), {"do": "own_read", "name": "printer"}, True)
     assert code == 200 and seen[-1][-5:] == ["addon", "add", "printer", "--preview", "--json"]
-    code, _, extra = actions.addon_link(
+    code, _, _ = actions.addon_link(
         ws, str(act_orch), {"do": "own_on", "name": "printer", "expect": digest}, True
     )
     assert code == 200 and seen[-1][-7:] == ["addon", "add", "printer", "--yes", "--expect", digest, "--json"]
