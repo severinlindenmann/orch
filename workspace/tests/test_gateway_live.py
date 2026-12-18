@@ -353,14 +353,15 @@ def test_a_line_longer_than_one_look_reads_is_passed_over(meter_ws, monkeypatch)
     root, env, folder = meter_ws
     monkeypatch.setattr(livespend, "READ_MAX", 64)
     main = folder / f"{SID}.jsonl"
-    main.write_text('{"type": "user", "picture": "' + "A" * 300 + '"}\n')
+    # bytes, not text: on Windows text mode writes \r\n and the offsets would be off by one
+    main.write_bytes(b'{"type": "user", "picture": "' + b"A" * 300 + b'"}\n')
     m = livespend.Meter(root, "t_abc123", "r5", "claude", {"account": "GW"}, env, root, [])
     m.add_session(SID, at_start=True)
     m.offsets.clear()  # as if the file came after the start
     for _ in range(8):
         m.look()
-    with main.open("a") as f:
-        f.write(_msg("a", "claude-haiku-4-5", 1000, 0)[:63] + "\n")  # short lines from here on
+    with main.open("ab") as f:
+        f.write((_msg("a", "claude-haiku-4-5", 1000, 0)[:63] + "\n").encode())  # short lines from here on
     m.look()
     assert m.offsets[str(main)] == main.stat().st_size  # not stuck at the long line
 
