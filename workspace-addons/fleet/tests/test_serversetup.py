@@ -28,6 +28,7 @@ class FakeServer:
         self.ran: list[list[str]] = []
         self.clock = 0.0
         self.kiri = ""
+        self.kiri_on = False  # the package leaves Kiri's engine off
         self.caddy_installed = False
         (root / "etc").mkdir(parents=True, exist_ok=True)
         (root / "etc/os-release").write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
@@ -77,6 +78,13 @@ class FakeServer:
         elif argv[0] == "caddy" and argv[1] == "validate":
             rc = 0 if self.caddy_ok else 1
             out = "" if self.caddy_ok else "Error: adapting config: unknown directive"
+        elif argv[:3] == ["systemctl", "is-enabled", "kiri.service"]:
+            out = "enabled" if self.kiri_on else "disabled"
+        elif argv[:4] == ["systemctl", "enable", "--now", "kiri.service"]:
+            self.kiri_on = True  # the engine makes its socket
+            sock = self.root / serversetup.KIRI_SOCKET.lstrip("/")
+            sock.parent.mkdir(parents=True, exist_ok=True)
+            sock.touch()
         elif argv[:2] == ["systemctl", "is-active"]:
             out = "active"
         if check and rc:
@@ -147,6 +155,7 @@ def test_setup_then_second_run_changes_nothing(tmp_path, server, state_dir):
     assert [x["step"] for x in second if x["outcome"] == "changed"] == []
     assert not any(a[0] == "sh" or a[:2] == ["apt-get", "install"] for a in server.ran)
     assert not any(a[:2] == ["systemctl", "reload"] for a in server.ran)
+    assert not any(a[:2] == ["systemctl", "enable"] for a in server.ran)
 
 
 def test_keys_come_back_from_the_store_before_install(tmp_path, server, state_dir):
@@ -252,3 +261,23 @@ def test_a_failed_server_check_stops_setup(tmp_path, server, state_dir, monkeypa
     monkeypatch.setattr(checks, "run", lambda *a, **k: bad)
     with pytest.raises(Refused, match="A server check failed: isolation"):
         _setup(_ff(tmp_path), server, store.FileStore(tmp_path / "store"), state_dir)
+
+
+def test_kiri_engine_is_turned_on_after_install_and_when_off_again(tmp_path, server, state_dir):
+    """The Kiri package leaves its engine off (Debian 13 VM, Kiri 0.3.3): setup turns it on and waits for it."""
+    ff = _ff(tmp_path)
+    st = store.FileStore(tmp_path / "store")
+    by = {x["step"]: x for x in _setup(ff, server, st, state_dir)}
+    assert ["systemctl", "enable", "--now", "kiri.service"] in server.ran
+    assert "engine on" in by["kiri"]["line"]
+    server.kiri_on = False  # someone turned it off
+    (server.root / serversetup.KIRI_SOCKET.lstrip("/")).unlink()
+    by = {x["step"]: x for x in _setup(ff, server, st, state_dir)}
+    assert by["kiri"]["outcome"] == "changed" and "engine turned on" in by["kiri"]["line"]
+
+
+def test_kiri_engine_that_never_starts_is_refused(tmp_path, server):
+    paths = serversetup.Paths(server.root)
+    server.run = lambda argv, check=True, env=None: subprocess.CompletedProcess(argv, 0, "", "")
+    with pytest.raises(Refused, match="did not start within 60 s"):
+        serversetup.kiri_engine(server, paths)

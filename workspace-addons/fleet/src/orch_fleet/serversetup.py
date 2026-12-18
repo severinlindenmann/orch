@@ -155,14 +155,36 @@ def save_keys(ff: FleetFile, role: str, store, paths: Paths) -> int:
 # --- Kiri, relay, publish ---------------------------------------------------------------------------------------
 
 
-def kiri(ff: FleetFile, sysm, steps: Steps, cache: Path) -> str:
+KIRI_SOCKET = "/run/kiri/docker.sock"
+
+
+def kiri(ff: FleetFile, sysm, steps: Steps, cache: Path, paths: Paths | None = None) -> str:
+    paths = paths or Paths()
     rel = ff.data["releases"]["kiri"]
     have = sysm.run(["dpkg-query", "-W", "-f=${Version}", "kiri"], check=False).stdout.strip()
+    if have != rel["version"]:
+        deb, _ = pinned.kiri_package(rel, sysm, cache)
+        sysm.run(["apt-get", "install", "-y", "--no-install-recommends", str(deb)])
+    # The package leaves its engine off until Kiri is set up (seen on Debian 13, Kiri 0.3.3): turn it on
+    started = kiri_engine(sysm, paths)
     if have == rel["version"]:
-        return steps("kiri", "ok", f"Kiri {have}")
-    deb, _ = pinned.kiri_package(rel, sysm, cache)
-    sysm.run(["apt-get", "install", "-y", "--no-install-recommends", str(deb)])
-    return steps("kiri", "changed", f"Kiri {have or 'none'} -> {rel['version']}")
+        return steps("kiri", "changed" if started else "ok", f"Kiri {have}" + ("; engine turned on" if started else ""))
+    return steps("kiri", "changed", f"Kiri {have or 'none'} -> {rel['version']}, engine on")
+
+
+def kiri_engine(sysm, paths: Paths, wait: int = 60) -> bool:
+    """kiri.service on (also after a reboot) and its socket there; True when it had to be turned on."""
+    on = sysm.run(["systemctl", "is-enabled", "kiri.service"], check=False).stdout.strip() == "enabled"
+    up = sysm.run(["systemctl", "is-active", "kiri.service"], check=False).stdout.strip() == "active"
+    if on and up and paths(KIRI_SOCKET).exists():
+        return False
+    sysm.run(["systemctl", "enable", "--now", "kiri.service"])
+    deadline = sysm.now() + wait
+    while not paths(KIRI_SOCKET).exists():
+        if sysm.now() >= deadline:
+            raise Refused(f"Kiri's engine did not start within {wait} s. See: journalctl -u kiri")
+        sysm.sleep(1)
+    return True
 
 
 def install_role(ff: FleetFile, role: str, private_ip: str, source: Path, sysm, store, paths: Paths,
@@ -328,7 +350,7 @@ def setup(ff: FleetFile, sysm, store, paths: Paths | None = None, steps: Steps |
     steps("orch", pinned.orch_tool(commit, addons, sysm, tool_base), commit[:12])
     source = pinned.tool_dir(commit, addons, tool_base) / "src"
     if "publish" in roles:
-        kiri(ff, sysm, steps, cache)
+        kiri(ff, sysm, steps, cache, paths)
         if ff.server.get("apps") == "kiri":
             steps("probe image", checks.prepare(sysm), "for the isolation check")
     for role in roles:
