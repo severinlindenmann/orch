@@ -285,6 +285,22 @@ def _status(root: Path, tid: str) -> str | None:
         return None
 
 
+# waits that start the ticket by themselves once over (tend._wakes, the time wake); an outside wait has no
+# wake of its own, so a ticket waiting on one keeps its place in line
+LATER_WAITS = ("ticket", "time", "pr")
+
+
+def _waits_for_later(root: Path, tid: str) -> bool:
+    """ORCH-4530: the ticket is Waiting on another ticket, a time or a pull request: its own wake starts it
+    then (a wake that finds no free place clears the wait and queues it again). A place in line it got before
+    (a start that waited) must not start it early."""
+    with contextlib.suppress(Exception):
+        t = tickets.load(root, tid)
+        w = t.get("waiting_on") or {}
+        return t.get("status") == "waiting" and w.get("kind") in LATER_WAITS and not w.get("start")
+    return False
+
+
 def _finished(root: Path, tid: str) -> bool:
     """True when the ticket is in Review, Done or Dropped: its session no longer needs a slot."""
     with contextlib.suppress(Exception):
@@ -552,12 +568,37 @@ def _held(root: Path, by: str = "agent:tend") -> str | None:
 
 
 AUTO_PACE_SECONDS = 30  # between two helpers orch starts by itself: due work starts one after the other
+# ORCH-4530: a live session idle at its prompt this long (the pages say Blocked then, runwatch.STUCK_MINUTES)
+# no longer holds one of the places orch fills by itself: two such sessions kept the line still for an hour
+QUIET_FREE_SECONDS = 20 * 60
+
+
+def quiet_long(root: Path, rec: dict, now: float | None = None) -> bool:
+    """A live session idle at its prompt for QUIET_FREE_SECONDS or more, with nothing of its own still running
+    in the background and no person typing to it: it does no work, so it does not count against orch's own
+    limits for the starts it makes by itself (auto_max, the dispatcher). It still counts against the helper
+    limit a person set (workspace.live_max) and closes after workspace.live_idle_minutes as before."""
+    live = rec.get("live") or {}
+    if rec.get("mode") != "live" or live.get("state") != "idle":
+        return False
+    now = time.time() if now is None else now
+    try:
+        if now - runs._parse(live.get("since")) < QUIET_FREE_SECONDS:
+            return False
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return not _keeps_busy(root, rec)
 
 
 def auto_alive(root: Path) -> list[dict]:
     """The helpers at work that no person started (a repeat, a wait that was over, a role of orch's own, a
-    problem report): the ones `workspace.auto_max` counts."""
-    return [r for r in helpers_alive(root) if not str(r.get("by") or "").startswith("human:")]
+    problem report): the ones `workspace.auto_max` counts. A session long quiet at its prompt is not at work
+    (quiet_long, ORCH-4530)."""
+    return [
+        r
+        for r in helpers_alive(root)
+        if not str(r.get("by") or "").startswith("human:") and not quiet_long(root, r)
+    ]
 
 
 def auto_hold(root: Path, tid: str, by: str) -> str | None:
@@ -2883,6 +2924,8 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
             if closed is not None:
                 closed.append(tid)
             continue
+        if _waits_for_later(root, tid):
+            continue  # ORCH-4530: it starts when its wait is over, not when a place is free
         rank = _line_rank(root, tid, items)
         with contextlib.suppress(OSError):
             waiting.append(
