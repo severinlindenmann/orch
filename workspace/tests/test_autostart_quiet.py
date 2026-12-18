@@ -1,0 +1,105 @@
+"""ORCH-4530: the line and the starts orch makes by itself keep moving while helpers sit idle.
+
+Seen 18 Dec: two sessions orch had started sat idle at their prompts for most of an hour, so every
+start no person made waited ("2 helpers ... are working at once"), and the dispatcher, counting them
+too, started nothing. A session long quiet at its prompt no longer holds one of orch's own places
+(runs_live.quiet_long). And a ticket that got a place in line and then a start-after wait started when
+a place was free, before the other ticket was done: the line now leaves it to its own wake."""
+
+import json
+import os
+import time
+
+import pytest
+
+from orch import config, dispatcher, runs, runs_live, tickets
+
+AUTO = runs_live.AUTOMATION_BY
+
+
+def _ticket(run, title="Work"):
+    return json.loads(run("ticket", "new", title, "--json", "--by", "human:t")[1])["id"]
+
+
+def _live(proj, run, state, age_min, by=AUTO):
+    tid = _ticket(run)
+    rec = runs.claim(proj, tid, by, "claude", "live", pid=os.getpid())
+    rec["live"] = {"state": state, "since": runs._iso(time.time() - age_min * 60)}
+    runs._write(proj, rec)
+    return tid
+
+
+@pytest.fixture
+def calm(monkeypatch):
+    monkeypatch.setattr(runs_live.procs, "helpers_busy", lambda root: None)
+    monkeypatch.setattr(runs_live, "_keeps_busy", lambda root, rec: False)
+
+
+@pytest.mark.parametrize(
+    "state,age,holds",
+    [
+        ("idle", 45, False),  # quiet at its prompt for 45 minutes: no work, no place
+        ("idle", 5, True),  # just finished a turn: the person or orch may go on at once
+        ("working", 45, True),
+        ("attention", 45, True),  # a dialog on its screen waits mid-work
+    ],
+)
+def test_a_long_quiet_session_frees_an_automatic_place(proj, run, calm, state, age, holds):
+    _live(proj, run, state, age)
+    _live(proj, run, state, age)
+    new = _ticket(run)
+    why = runs_live.auto_hold(proj, new, AUTO)
+    assert (why is not None) is holds
+    assert (dispatcher.working(proj) == 2) is holds
+    assert len(runs_live.helpers_alive(proj)) == 2  # the helper limit a person set still counts every session
+
+
+def test_a_quiet_session_with_background_helpers_still_counts(proj, run, monkeypatch):
+    monkeypatch.setattr(runs_live.procs, "helpers_busy", lambda root: None)
+    monkeypatch.setattr(runs_live, "_keeps_busy", lambda root, rec: True)
+    _live(proj, run, "idle", 45)
+    _live(proj, run, "idle", 45)
+    assert runs_live.auto_hold(proj, _ticket(run), AUTO) is not None
+
+
+def test_a_person_set_limit_still_counts_quiet_sessions(proj, run, calm):
+    config.set_key(proj, "workspace", "live_max", 2)
+    _live(proj, run, "idle", 45)
+    _live(proj, run, "idle", 45)
+    assert runs_live._full(proj) == 2
+
+
+def _wait_on(proj, tid, other):
+    tickets.apply_op(
+        proj,
+        tid,
+        lambda t: t.update(status="waiting", waiting_on={"kind": "ticket", "ref": other, "on": "done"}),
+        by="human:t",
+    )
+
+
+def test_the_line_never_starts_a_ticket_before_the_ticket_it_waits_on(proj, run, calm, monkeypatch):
+    a, b = _ticket(run, "First"), _ticket(run, "After the first")
+    runs_live._queue_for_slot(proj, b, "human:t", "start please")
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [b]
+    _wait_on(proj, b, a)
+    started = []
+    monkeypatch.setattr(runs, "start", lambda root, tid, by, **kw: started.append(tid) or {"run": "r"})
+    assert runs_live.waiting_line(proj) == [] and runs_live.line_status(proj) is None
+    assert runs_live.start_waiting(proj) == [] and started == []
+    tickets.apply_op(proj, b, lambda t: t.update(status="ready", waiting_on=None), by="human:t")
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [b]  # the wait is over: its place is back
+
+
+def test_a_start_that_could_not_happen_keeps_its_place(proj, run):
+    b = _ticket(run)
+    runs_live._queue_for_slot(proj, b, "human:t", "start please")
+    tickets.apply_op(
+        proj,
+        b,
+        lambda t: t.update(
+            status="waiting", waiting_on={"kind": "external", "ref": "sign-in", "start": True}
+        ),
+        by="human:t",
+    )
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [b]
