@@ -640,6 +640,14 @@ def _nothing_replaced(ws):
     assert not (sec / "mcp.json").exists() and not (sec / "shared.json").exists()
 
 
+def test_a_refresh_makes_the_admin_servers_count_for_helper_runs(tws, monkeypatch):
+    from orch import mcplist
+
+    relay = _refresh_fixture(tws, monkeypatch)
+    relay.refresh(tws)
+    assert mcplist.handed(tws) == {"sql": {"command": "x", "args": []}}  # ORCH-4405: hash kept outside
+
+
 def test_a_planted_credentials_link_stops_the_whole_refresh(tws, monkeypatch, tmp_path):
     relay = _refresh_fixture(tws, monkeypatch)
     sec = tws / ".orch" / "secrets"
