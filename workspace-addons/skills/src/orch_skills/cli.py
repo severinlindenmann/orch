@@ -1,8 +1,9 @@
-"""orch skills list|on|off|remove|restore|check|delete|new|bin|history|act|run|start|stop|status (contract: contracts/addons/skills/README.md)."""
+"""orch skills list|on|off|remove|restore|check|delete|new|bin|history|needs|seen|act|run|start|stop|status (contract: contracts/addons/skills/README.md)."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -11,7 +12,7 @@ import time
 from pathlib import Path
 
 from . import bin as skill_bin
-from . import model
+from . import changes, model
 from .switches import Refused
 
 VERBS = ("on", "off")
@@ -26,6 +27,9 @@ HISTORY_WORD = {
     "edited": "edited",
     "delete": "moved to the bin",
     "new": "made as a draft",
+    "arrived": "arrived from your admin",
+    "updated": "updated by your admin",
+    "seen": "marked the new and changed shared skills as seen",
 }
 TARGET = re.compile(r"(skill|instructions|service|login):(orch|workspace|admin|mine):[A-Za-z0-9_.@-]{1,120}")
 HISTORY = Path(".orch") / "addons" / "skills" / "history.jsonl"
@@ -91,9 +95,66 @@ def _log(root: Path, who: str, what: str, item: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path = safe_path(root, HISTORY)
     row = {"at": model.now(), "who": who, "what": what, "item": item["id"], "name": item["name"]}
+    if "version" in item:
+        row["version"] = item["version"]
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(fd, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    _rule_log(root, who, what, item)
+
+
+RULE_WORD = {
+    "on": "turned on",
+    "off": "turned off",
+    "remove": "removed",
+    "restore": "put back",
+    "edited": "edited",
+    "delete": "moved to the bin",
+    "new": "made as a draft",
+}
+
+
+def _rule_what(what: str, name, kind) -> str:
+    word = {"skill": "Skill", "instructions": "Instructions", "service": "Service", "login": "Login"}.get(
+        str(kind), "Item"
+    )
+    return f"{word} \u201c{name}\u201d {RULE_WORD.get(what, what)}"
+
+
+def _rule_log(root: Path, who: str, what: str, item: dict) -> None:
+    """The one rules log (orch.rulelog, area skills): a short plain line next to the add-on's own history.
+    Never raises: the change is already made."""
+    try:
+        from orch import rulelog
+
+        rulelog.record(root, "skills", _rule_what(what, item.get("name"), item.get("kind")), who)
+    except Exception:  # noqa: BLE001, S110 - the change is already made; the log line is extra
+        pass
+
+
+def _arrival_logger(root: Path):
+    """A shared skill that arrived or got a newer version with a relay update, written once into the history."""
+
+    def log(name: str, what: str, version: int) -> None:
+        _log(root, "relay:admin", what, {"id": f"skill:admin:{name}", "name": name, "version": version})
+
+    return log
+
+
+def _seen(args, root: Path) -> int:
+    """OK on the note (or `orch skills seen`): the shared skills taken here now count as seen. Only a person: the
+    note is for them, a helper must not clear it."""
+    who = _actor(getattr(args, "by", None))
+    if _a_helper_runs_this() or not who.startswith("human:"):
+        raise Refused("Only a person marks new skills as seen: the note is for them.")
+    changes.look(root, _arrival_logger(root))
+    found = changes.mark_seen(root)
+    if found:
+        with contextlib.suppress(OSError, Refused):
+            _log(root, who, "seen", {"id": changes.TARGET, "name": "shared skills"})
+    n = len(found)
+    text = f"Marked {n} new or changed shared skill{'s' if n != 1 else ''} as seen." if n else "Nothing new to see."
+    return _emit(args, {"seen": [c["name"] for c in found]}, text)
 
 
 def _a_helper_runs_this() -> bool:
@@ -123,6 +184,36 @@ def _history(root: Path) -> list[dict]:
         if isinstance(row, dict):
             out.append(row)
     return out[::-1]
+
+
+def _past(root: Path) -> list[dict]:
+    """Older changes in the rules log's form (oldest first, at most 500)."""
+    out = []
+    for r in reversed(_history(root)):
+        at = str(r.get("at") or "")
+        if not at:
+            continue
+        out.append(
+            {
+                "at": at if at.endswith("Z") else at.replace("+00:00", "Z"),
+                "what": _rule_what(
+                    r.get("what"), r.get("name") or r.get("item"), str(r.get("item") or "").split(":", 1)[0]
+                ),
+                "by": str(r.get("who") or "agent:unknown"),
+            }
+        )
+    return out[-500:]
+
+
+def _now_line(root: Path) -> str:
+    data = model.build(root)
+    total = off = 0
+    for kind in KIND_WORD:
+        for it in data.get(kind, []):
+            total += 1
+            off += 0 if it.get("on") else 1
+    line = f"{total} skills and logins; "
+    return line + (f"{off} turned off." if off else "none turned off.")
 
 
 def _emit(args, data, text: str) -> int:
@@ -352,6 +443,12 @@ def run(args) -> int:
     if args.cmd == "list":
         data = model.build(root)
         return _emit(args, data, _list_text(data))
+    if args.cmd == "rules":
+        if args.what == "now":
+            print(json.dumps({"line": _now_line(root)}, ensure_ascii=False))
+        else:
+            print(json.dumps(_past(root), ensure_ascii=False))
+        return 0
     if args.cmd == "history":
         rows = _history(root)
         text = "\n".join(
@@ -361,6 +458,11 @@ def run(args) -> int:
             for r in rows
         )
         return _emit(args, {"history": rows}, text or "No changes yet.")
+    if args.cmd == "needs":
+        rows = changes.needs_rows(root, _arrival_logger(root))
+        return _emit(args, rows, "\n".join(f"{r['title']}: {r['text']}" for r in rows) or "Nothing new.")
+    if args.cmd == "seen":
+        return _seen(args, root)
     if args.cmd in ("on", "off"):
         return _turn(args, root, args.cmd == "on")
     if args.cmd == "bin":
@@ -392,6 +494,9 @@ def main(argv=None) -> int:
     p("list", help="everything helpers get here, with ids")
     p("history", help="who turned on, off, edited, removed, deleted, restored or made what")
     p("bin", help="deleted skills that can be restored")
+    p("needs", help=argparse.SUPPRESS)
+    s = p("seen", help="mark the new and changed shared skills as seen")
+    s.add_argument("--by")
     for name in VERBS:
         s = p(name, help=f"turn one item {name} in this workspace")
         s.add_argument("target")
@@ -421,6 +526,8 @@ def main(argv=None) -> int:
     s.add_argument("target")
     s.add_argument("--by")
     s.add_argument("--value", help=argparse.SUPPRESS)
+    s = p("rules", help=argparse.SUPPRESS)
+    s.add_argument("what", choices=("now", "past"))
     s = p("run", help=argparse.SUPPRESS)
     s.add_argument("--port", type=int, default=None, help=argparse.SUPPRESS)
     for name in ("start", "stop", "status"):
@@ -433,6 +540,11 @@ def main(argv=None) -> int:
         if args.cmd == "act":  # the page's clicks, run by the dashboard as the person
             if args.value is not None:
                 raise Refused(f"Skills' '{args.verb}' takes no value.")
+            if args.verb == "seen":  # OK on the note of new and changed shared skills
+                if args.target != changes.TARGET:
+                    raise Refused("That is not something Skills can change. Reload the page and try again.")
+                args.cmd = "seen"
+                return run(args)
             if args.verb not in VERBS + OTHER + BIN_VERBS:
                 raise Refused(f"Skills has no '{args.verb}' action.")
             t = args.target or ""

@@ -1814,6 +1814,17 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if (
+            path == "/api/rules"
+        ):  # ORCH-4334: the Rules page (every recorded rule change, the areas and their "now" line)
+            from .data import load_rule_changes
+
+            d = load_rule_changes(
+                self.root, self.orch_bin, (parse_qs(query).get("before") or [""])[0] or None
+            )
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
         if path == "/api/inbox":  # ORCH-4001: the Inbox grouped by drop (view waiting, put, bin or all)
             from .data import load_inbox
 
@@ -2089,7 +2100,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|spaces|spacechat|pulse|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2501,7 +2512,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/browse/open":
             code, text = browseview.open_own(self.root, body["address"])
         else:
-            code, text = browseview.sites_change(self.root, body)
+            code, text = browseview.sites_change(self.root, body, self.orch_bin)
         self._send(
             code,
             text.encode(),
@@ -3352,8 +3363,7 @@ def _renew_answer(extra) -> dict | None:
 
 class _Server(BurstAccept, ThreadingHTTPServer):
     def server_close(self):
-        other = getattr(self, "remote_server", None)
-        if other is not None:
+        for other in getattr(self, "remote_servers", ()):
             other.server_close()
         if hasattr(self, "revisions"):
             self.revisions.close()
@@ -3440,11 +3450,12 @@ def make_server(
     root: Path,
     port: int = DEFAULT_PORT,
     orch_bin: str | None = None,
-    remote: tuple[str, int] | None = None,
+    remote: tuple[str, int] | list[tuple[str, int]] | None = None,
 ) -> ThreadingHTTPServer:
     """`remote`: (address, port) to listen on for other computers as well (the [dashboard] setting, see
-    remote.py). It shares this server's sign-in; a port that cannot be had leaves the dashboard local only
-    (`remote_error` says why) instead of not starting at all."""
+    remote.py), or a list of them (an older all-addresses setting: the private network and 127.0.0.1). Each
+    shares this server's sign-in; a port that cannot be had leaves the dashboard without that socket
+    (`remote_error` says why) instead of not starting at all. `remote_server` is the first one."""
     # No ORCH_BIN from the environment (H1): the real server passes SELF (`sys.executable -I -m orch`); only a
     # test harness passes a fake path. None = standalone, reads files only.
     puller = ViewPuller(root, orch_bin)
@@ -3473,18 +3484,20 @@ def make_server(
     srv.act_ids = actids.ActIds()
     srv.root = root  # warm() reads every ticket for /api/tickets once the first state is built (ORCH-523)
     srv.puller = puller  # ... and pulls each add-on tab's view once (warm_views)
-    srv.remote_server, srv.remote_error = None, None
-    if remote is not None:
+    srv.remote_servers, srv.remote_error = [], None
+    for where in [remote] if isinstance(remote, tuple) else remote or []:
         try:
-            other = _RemoteServer(remote, handler)
+            other = _RemoteServer(where, handler)
         except OSError as e:
-            srv.remote_error = f"could not listen on {remote[0]} port {remote[1]} ({e.strerror or e})"
+            why = f"could not listen on {where[0]} port {where[1]} ({e.strerror or e})"
+            srv.remote_error = f"{srv.remote_error}; {why}" if srv.remote_error else why
         else:
             other.page_port = srv.page_port
             other.frame_passes = srv.frame_passes
             other.revisions, other.state_cache = srv.revisions, srv.state_cache
             other.act_ids = srv.act_ids
-            srv.remote_server = other
+            srv.remote_servers.append(other)
+    srv.remote_server = srv.remote_servers[0] if srv.remote_servers else None
     if orch_bin == actions.SELF:  # the real server: the automatic update looks once a minute (off by default)
         from . import update
 

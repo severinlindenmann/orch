@@ -1945,6 +1945,26 @@ def _question_task(root: Path, ticket: dict, q: dict) -> dict:
     return {"task": cid, "about": about} if about else {}
 
 
+SPACE_NAME_MAX = 80  # message.schema.json question.space.name maxLength: a longer name would be refused (422)
+
+
+def _question_space(root: Path, ticket: dict) -> dict:
+    """body.space (relay-api.md 'Questions', ORCH-4413): the Space the question's ticket is in, so the phone
+    shows the questions of one Space as one row and the push starts with the Space's name. The name is hidden
+    and cut like the title; a ticket in no Space, or a Space that cannot be read or shown, sends nothing."""
+    from orch import spaces
+
+    sid = ticket.get("space")
+    if not isinstance(sid, str) or not spaces.ID_RE.match(sid):
+        return {}
+    try:
+        name = spaces.load(root, sid).get("name")
+    except (Refused, OSError, ValueError):
+        return {}
+    line = _phone_line(root, name, SPACE_NAME_MAX) if isinstance(name, str) else None
+    return {"space": {"id": sid, "name": line}} if line else {}
+
+
 def _question_decision(root: Path, q: dict) -> dict:
     """body.decision_first, body.if_wait and body.facts (relay-api.md 'Questions', ORCH-2187).
     With [workflow] decision_first on, the phone draws the card as the dashboard does: "You decide" first,
@@ -1997,6 +2017,7 @@ def send_question(
             body[key] = val
     body.update(_question_task(root, ticket, q))
     body.update(_question_decision(root, q))
+    body.update(_question_space(root, ticket))
     msg = _message(root, "phones", "question", body, ticket["id"])
     rec = {
         "ticket": ticket["id"],
@@ -3999,6 +4020,10 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
         from orch import phone_view
 
         return phone_view.queue_load(root, str(msg.get("ticket") or ""), frm, mid), ""
+    if "inbox" in body:  # ORCH-4005: the person's action in the phone's Inbox tab, never a message in Chat
+        from orch import phone_inbox
+
+        return phone_inbox.act(root, msg, who), ""
     if body.get("drop") is True:  # ORCH-4001: a share into the Inbox: it waits there, no helper reads it
         return _phone_drop(root, msg, who, final)
     by = _by_relay(frm)
@@ -4101,6 +4126,10 @@ def _phone_drop(root: Path, msg: dict, who: str, final: bool) -> tuple[str, str]
     else:
         text = f"In the Inbox: {n} item{'s' if n != 1 else ''}"
     _ack_once(root, mid, frm, put.get("ticket") or "", not put.get("put"), text)
+    with contextlib.suppress(Refused, OSError, ValueError):
+        from orch import phone_inbox
+
+        phone_inbox.send(root, only={frm}, force=True)  # ORCH-4005: the phone's Inbox tab shows it at once
     return text, put.get("ticket") or ""
 
 
@@ -4590,6 +4619,10 @@ def sync_phone_views(root: Path) -> None:
         send_working(root)
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         send_sorted(root)  # ORCH-3430: where each phone text in Chat went
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+        from orch import phone_inbox
+
+        phone_inbox.send(root)  # ORCH-4005: the Inbox tab on each phone, when it changed
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         from orch import chatstate
 
@@ -6978,7 +7011,40 @@ def refresh(root: Path) -> str:
         msg += "\nSkipped: " + "; ".join(skipped)
     if gone_line:
         msg += "\n" + gone_line
+    keys_line = _keys_to_turn_on(root, snap, names)
+    if keys_line:
+        msg += "\n" + keys_line
     return msg
+
+
+def _keys_to_turn_on(root: Path, snap: dict, names: list[str]) -> str:
+    """MGMT-137: a shared skill names the keys it needs (`requires-logins` in its header); a stored key no
+    profile uses yet is turned on for helpers with one click on the Skills page, said here once per refresh.
+    Never raises (the refresh itself already worked)."""
+    try:
+        stored = {k["name"] for k in keystore.list_keys(root) if k.get("state") != keystore.NEEDS_REENTRY}
+        used = {
+            v
+            for p in keystore.read_profiles(root).values()
+            for sect in ("env", "files")
+            for v in p.get(sect, {}).values()
+        }
+        need: dict[str, list[str]] = {}
+        for sk in snap.get("skills", []):
+            if not isinstance(sk, dict) or sk.get("name") not in names:
+                continue
+            meta = (sk.get("header") or {}).get("metadata") if isinstance(sk.get("header"), dict) else None
+            raw = meta.get("requires-logins") if isinstance(meta, dict) else None
+            for key in [x.strip() for x in raw.split(",")] if isinstance(raw, str) else []:
+                if key in stored and key not in used:
+                    need.setdefault(key, []).append(sk["name"])
+        return "\n".join(
+            f"The shared skill {', '.join(sks)} needs the key {key}: turn {key} on for helpers "
+            "on the Skills page (Logins), one click."
+            for key, sks in sorted(need.items())
+        )
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def _drop_for_gone_phones(root: Path, snap: dict, before: dict) -> str:

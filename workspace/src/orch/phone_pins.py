@@ -6,8 +6,10 @@ workspace on their list, next to the dashboard address the relay admin set. Sent
 fails the pin or the connect, and does nothing while the relay is off.
 
 A shared file's pin carries its key (`#k=`), as the phone's link buttons already do (ORCH-2540), so it
-opens on the phone. An app's pin is its address without the view token: a private app asks for its link on
-the phone until whole links reach the own phones (ORCH-3539, A1)."""
+opens on the phone. An app's pin carries the view token this workspace saved for it (`?token=apv_…`,
+ORCH-4420), as links to the own phones do since A1 (ORCH-3539): the relay hands pins only to those phones
+and keeps them sealed at rest. A token found in the app's address itself is never sent, only the saved one,
+and only in a link to exactly that app on this workspace's publish server (phone_view._with_token)."""
 
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ from orch import net
 
 MAX = 50  # the relay keeps at most 50 (relay-api.md)
 TITLE_MAX = 80
+URL_MAX = 2048  # the relay's limit for a pin's url
 RETRY_S = 600  # after a failed send, `sync` waits this long before it tries again (one log line per try)
 
 
@@ -44,10 +47,28 @@ def _opens(url: str) -> bool:
     return u.scheme == "https" or (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1"))
 
 
-def _app_url(url: str) -> str:
-    """An app's address with no query and no fragment: no view token leaves on this path (A1 adds it)."""
+def _app_url(url: str, origins: list) -> str:
+    """An app's address with no query and no fragment, then with the saved view token of that app when this
+    workspace published it (ORCH-4420): a private app opens on the phone instead of asking for its link."""
     u = urllib.parse.urlsplit(url)
-    return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path or "/", "", ""))
+    bare = urllib.parse.urlunsplit((u.scheme, u.netloc, u.path or "/", "", ""))
+    from orch import phone_view
+
+    for origin, tokens in origins:
+        whole = phone_view._with_token(bare, origin, tokens)
+        if whole != bare:
+            return whole if len(whole) <= URL_MAX else bare  # one item too long: the relay refuses the list
+    return bare
+
+
+def _app_origins(root: Path) -> list:
+    """phone_view's [(origin, {app: token})]; none when the saved tokens cannot be read (the bare address)."""
+    try:
+        from orch import phone_view
+
+        return phone_view._app_origins(root)
+    except Exception:
+        return []
 
 
 def _title(text, fallback: str, root: Path) -> str:
@@ -80,6 +101,7 @@ def items(root: Path) -> list[dict]:
     keys = keys if isinstance(keys, dict) else {}
     names = names if isinstance(names, dict) else {}
     apps = {a["name"]: a for a in led["apps"]}
+    origins = _app_origins(root)
     out: list[dict] = []
     for p in publish.pins(root):
         if p["kind"] == "file":
@@ -96,7 +118,7 @@ def items(root: Path) -> list[dict]:
             url = a.get("stable_url") or a.get("url") or f"{base}/a/{p['id']}/"
             if not isinstance(url, str) or not _opens(url):
                 continue
-            url = _app_url(url)
+            url = _app_url(url, origins)
             out.append({"kind": "app", "title": _title(p["id"], "App", root), "url": url})
         if len(out) >= MAX:
             break
