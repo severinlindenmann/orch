@@ -27,6 +27,7 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 | text with `body.taken_back` | as text, plus the rules in "Question taken back" (a workspace tells the phones one of its questions was taken back; the relay checks `reply_to`, `to`, `ticket`, the fixed text and that no answer exists; never from a group, a phone or another workspace) |
 | text with `body.sorted` / `body.move` | as text, plus the rules in "Sorted for you on the phone" (`sorted`: a workspace tells the phone that wrote a General text where it went; the relay checks `to`, `reply_to` (a text of that phone to the sender) and the size. `move`: only a phone sends it, through `POST /v1/phone/send`, for one of its own General texts; a workspace message with it → `422 invalid`) |
 | text with `body.load` | only a phone sends it, through `POST /v1/phone/send`, with `ticket` and nothing else (rules in "Load on open"); a workspace message with it → `422 invalid` |
+| text with `body.drop` | only a phone sends it, through `POST /v1/phone/send`, with text, attachments or voice and optionally `ticket` (rules in "Share into the Inbox"); a workspace message with it → `422 invalid` |
 | question with `body.digest` / `card` / `card_files` | as question, plus the rules in "Review cards on the phone" (card size, file blobs uploaded by the sender, sizes and hashes, indexes) |
 | text (phone fields) | `body.client_id`, `attachments`, `voice`, `location` and `feedback` are set only by the relay on the texts it builds for `POST /v1/phone/send`; a workspace text with any of them → `422 invalid` |
 | text, question | to a workspace: pair rule `text` from → to. `to: "ph_…"`: that phone is paired (signed in) and the sender is on its list, else `403 not_allowed` naming the phone and why (`The phone "<name>" (ph_…) is not paired with <name>. In the relay admin, open Phones and tick <name> …`; signed out, removed or unknown: **Silent phones and workspaces**). A workspace unlinked for silence takes nothing: `403 not_allowed`. `to: "phones"` = every paired phone with the sender on its list (none = stored, reaches nobody). Only text and questions go to phones |
@@ -711,6 +712,15 @@ check cannot read it, `secret` (the name is kept so the person knows which file 
 downloads it; attachments download only when tapped (`GET /v1/phone/blobs/<id>`). Any other ticket (or a phone it does not
 list) gets no answer; the phone shows "Loading…" without a page and "Computer not reachable" after 30
 seconds, and asks again at most once a minute per ticket.
+
+*Share into the Inbox (ORCH-4004; message.schema.json body `drop`, local-files.md The Inbox).* The phone's "Send to orch"
+share sheet saves what the person shared from another app (pictures, voice memos, files, words) on the phone; the app
+uploads each file as it is (`POST /v1/phone/blobs`, metadata kept) and then sends `POST /v1/phone/send` with `{to,
+client_id, drop: true}` plus `text`, `attachments` (at most 10) and/or `voice`, and `ticket` when the person picked one.
+Never with general, reply_to, move, load, join, feedback, team, human_review or location (`422 invalid`). The relay copies
+`{drop}` into the body, signed by the phone like every send. The workspace keeps the words and files in its Inbox (a picked
+ticket gets them at once) and answers with an `ack` (`reply_to` = the share): "In the Inbox: N items" or "On KEY: N items";
+then the phone deletes its own copy.
 
 *Relay rules* (`422 invalid` unless noted; every entry of vectors/sorted-phone-v1.json `relay` is replayed against the
 relay): `sorted`: the schema shape; `to` a `ph_…`; `reply_to` a `text` that phone (`to`) sent to THIS sender (`404
