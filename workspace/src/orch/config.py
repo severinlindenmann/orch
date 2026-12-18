@@ -1020,12 +1020,13 @@ def set_release_merge(root: Path, value: bool, by: str | None = None) -> bool:
 
 
 def decision_first_on(root: Path | None) -> bool:
-    """[workflow] decision_first (default off, ORCH-2182, Focused review A): Review cards put "You decide",
-    "If you wait" and the "What matters" box first, and fold the card's links into one More menu. Only the
-    look of the card; nothing is answered or closed differently."""
+    """[workflow] decision_first (default ON since ORCH-2408, owner 17 Dec; ORCH-2182, Focused review A):
+    Review cards put "You decide", "If you wait" and the "What matters" box first, and fold the card's links
+    into one More menu. Only the look of the card; nothing is answered or closed differently. `off` brings
+    the old card back."""
     if root is None:
         return False
-    return file_switch(root, "workflow", "decision_first", False) is True
+    return file_switch(root, "workflow", "decision_first", True) is True
 
 
 def set_decision_first(root: Path, value: bool) -> bool:
