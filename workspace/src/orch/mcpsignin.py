@@ -180,6 +180,9 @@ def target(root: Path, name: str) -> dict:
         raise Refused(
             f"There is no MCP server named {name}. Add it first: orch mcp add {name} --url <address>"
         )
+    admin = [e for e in found if e["source"] == "admin"]
+    if admin:  # the admin's server owns the name: never a workspace entry of the same name
+        found = admin
     on = next((e for e in found if e["state"] == "on" and e["server"]), None)
     if on is None:
         e = found[0]
@@ -221,7 +224,7 @@ ENV_TOOL_PREFIX = (
 
 def require_person(root: Path, by: str | None = None) -> None:
     """A sign-in is a person's own action (the dashboard's grant or a terminal outside any helper run): a
-    helper never signs a server in or out."""
+    helper never does a sign-in or sign-out."""
     from orch import msgtrust
 
     try:
@@ -242,7 +245,7 @@ def check_token(value: str) -> str:
     if not v:
         raise Refused("No token was given. Paste it on the line orch asks for (it is not shown).")
     if len(v) > TOKEN_MAX or any(not 0x21 <= ord(c) <= 0x7E for c in v.replace(" ", "!")):
-        raise Refused("This does not look like a token: one line of letters, digits and signs.")
+        raise Refused("This does not look like a token: one line of letters, digits and marks.")
     if len(v) < 8:
         raise Refused("This token is too short to hide safely in records: at least 8 characters.")
     return v
@@ -493,7 +496,7 @@ def helper_env(root: Path, tid: str | None = None) -> dict[str, str]:
             if name not in got and state(root, name, sources.get(name, ""), server) == AGAIN:
                 notes.append(f"{name} needs a new sign-in: orch mcp signin {name}")
     except Exception as e:  # noqa: BLE001 - a start is never blocked by a sign-in
-        notes.append(f"MCP sign-ins were not handed over: {str(e)[:160]}")
+        notes.append(f"MCP sign-in tokens were not handed over: {str(e)[:160]}")
     if notes and tid:
         with contextlib.suppress(Exception):
             from orch import tickets

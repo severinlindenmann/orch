@@ -474,7 +474,7 @@ def finish(root: Path, name: str, address: str) -> dict:
     t = mcpsignin.target(root, name)
     if t["source"] != pend["source"] or t["where"] != pend["where"]:
         mcpsignin.pending_drop(root, name)
-        raise Refused(f"{name} changed while signing in. Start again.")
+        raise Refused(f"{name} changed during the sign-in. Start again.")
     client = pend["client"]
     tokens = _token_call(
         meta["token_endpoint"],

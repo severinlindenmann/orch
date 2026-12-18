@@ -209,7 +209,7 @@ def test_a_helper_cannot_sign_in_or_out(two, run, monkeypatch):
     assert mcpsignin.read(two, "docs")["access_token"] == TOKEN
 
 
-def test_sign_ins_are_hidden_from_output(two):
+def test_sign_in_tokens_are_hidden_from_output(two):
     mcpsignin.save_token(two, "docs", TOKEN)
     assert TOKEN in keystore.all_needles(two).values()
 
@@ -374,7 +374,7 @@ def test_a_server_that_moved_during_sign_in_is_refused(two, web):
     q = _q(mcpoauth.start(two, "docs", port=40123)["url"])
     _ws(two, {"docs": {"url": "https://other.example/mcp"}})
     mcplist.approve(two, "docs")
-    with pytest.raises(Exception, match="changed while signing in"):
+    with pytest.raises(Exception, match="changed during the sign-in"):
         mcpoauth.finish(two, "docs", f"http://127.0.0.1:40123/callback?code=c&state={q['state']}")
 
 

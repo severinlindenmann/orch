@@ -225,7 +225,7 @@ def _signin_cmd(args, root: Path) -> None:
         )
         return
     t = mcpsignin.target(root, name)
-    print(f"Signing in to {name} at {_where(t['server'])}", file=sys.stderr)
+    print(f"Sign in to {name} at {_where(t['server'])}", file=sys.stderr)
     got = mcpoauth.start(root, name, port=None, client_key=args.client, bind=True)
     sock = got.pop("sock")
     try:

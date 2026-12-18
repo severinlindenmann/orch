@@ -812,7 +812,7 @@ def all_needles(root: Path) -> dict[str, str | dict | list]:
     from orch import signkey  # this workspace's signing key: never shown, never sent (signkey.py)
 
     out.update(signkey.needles(root))
-    from orch import mcpsignin  # MCP sign-ins (ORCH-4406): tokens in the key store's mcp/ folder
+    from orch import mcpsignin  # MCP sign-in tokens (ORCH-4406): tokens in the key store's mcp/ folder
 
     out.update(mcpsignin.needles(root))
     return out
