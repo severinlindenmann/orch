@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -98,13 +99,31 @@ def _item(ff: FleetFile, role: str, name: str) -> str:
     return f"{ff.install}/{role}/{name}"
 
 
+MAX_KEY = 64 * 1024
+
+
+def _read_key(f: Path) -> str | None:
+    """A key file of the service folder (owned by the service user): never through a link, a plain file only."""
+    try:
+        fd = os.open(f, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise Refused(f"{f} is a link or cannot be opened. Nothing was read: check the file.") from None
+    with os.fdopen(fd, "rb") as h:
+        st = os.fstat(h.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_KEY:
+            raise Refused(f"{f} is not a plain key file. Nothing was read: check the file.")
+        return h.read(MAX_KEY).decode("utf-8")
+
+
 def restore_keys(ff: FleetFile, role: str, store, paths: Paths) -> int:
     """Keys the store has and the server lacks are written before install.sh runs, so it keeps them."""
     etc = paths(f"/etc/orch-{role}")
     n = 0
     for name in SECRETS[role]:
         f = etc / name
-        if f.exists():
+        if os.path.lexists(f):
             continue
         value = store.get(_item(ff, role, name))
         if value is None:
@@ -121,11 +140,11 @@ def save_keys(ff: FleetFile, role: str, store, paths: Paths) -> int:
     """The server's keys into the store (same value: nothing written; another value: refused, never replaced)."""
     n = 0
     for name in SECRETS[role]:
-        f = paths(f"/etc/orch-{role}") / name
-        if not f.is_file():
+        value = _read_key(paths(f"/etc/orch-{role}") / name)
+        if value is None:
             continue
         try:
-            if store.put(_item(ff, role, name), f.read_text(encoding="utf-8")) == "changed":
+            if store.put(_item(ff, role, name), value) == "changed":
                 n += 1
         except Refused:
             raise Refused(f"The store holds another {role} {name} than this server. Nothing was replaced: "
@@ -177,7 +196,7 @@ def install_role(ff: FleetFile, role: str, private_ip: str, source: Path, sysm, 
 # --- Caddy ------------------------------------------------------------------------------------------------------
 
 
-def caddy(ff: FleetFile, roles: list[str], sysm, paths: Paths, steps: Steps) -> str:
+def caddy(ff: FleetFile, roles: list[str], source: Path, sysm, paths: Paths, steps: Steps) -> str:
     """Our sites in /etc/caddy/orch, one import line in the Caddyfile; Caddy checks them first, and when it refuses
     them the earlier files are put back and nothing is reloaded."""
     if not sysm.which("caddy"):
@@ -188,10 +207,16 @@ def caddy(ff: FleetFile, roles: list[str], sysm, paths: Paths, steps: Steps) -> 
     sites = paths("/etc/caddy/orch")
     want: dict[Path, str] = {}
     for role in roles:
-        block = paths(f"/etc/orch-{role}/{role}.caddy")
-        if not block.is_file():
-            raise Refused(f"{block} is missing: the {role} install did not finish. Run again.")
-        want[sites / f"{role}.caddy"] = block.read_text(encoding="utf-8")
+        # from the pinned source, never from the service's own folder (its user could change that file)
+        template = source / role / "deploy" / f"{role}.caddy"
+        if not template.is_file():
+            raise Refused(
+                f"The pinned orch has no {role} Caddy block ({template}). Check releases.orch.commit."
+            )
+        text = template.read_text(encoding="utf-8")
+        want[sites / f"{role}.caddy"] = text.replace(
+            "__PUBLIC_ORIGIN__", f"https://{ff.server[role]['host']}"
+        )
     old_cf = caddyfile.read_text(encoding="utf-8") if caddyfile.exists() else None
     new_cf = old_cf or ""
     if CADDY_IMPORT not in new_cf.splitlines():
@@ -302,7 +327,7 @@ def setup(ff: FleetFile, sysm, store, paths: Paths | None = None, steps: Steps |
     for role in roles:
         install_role(ff, role, private_ip, source, sysm, store, paths, steps, cache)
     if roles:
-        caddy(ff, roles, sysm, paths, steps)
+        caddy(ff, roles, source, sysm, paths, steps)
         steps("self-update", pinned.update_policy(sysm), "only a new version in the fleet file upgrades")
     write_server_file(ff, private_ip, steps, state)
     if roles:

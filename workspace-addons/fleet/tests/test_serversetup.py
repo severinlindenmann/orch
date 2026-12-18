@@ -92,6 +92,7 @@ def server(tmp_path, monkeypatch, state_dir):
     for role in ("relay", "publish"):
         (src / role / "deploy").mkdir(parents=True)
         (src / role / "deploy" / "install.sh").write_text("# fake\n")
+        (src / role / "deploy" / f"{role}.caddy").write_text("__PUBLIC_ORIGIN__ {\n}\n")
     bins = tmp_path / "bins"
     bins.mkdir()
 
@@ -129,7 +130,9 @@ def test_setup_then_second_run_changes_nothing(tmp_path, server, state_dir):
     assert st.get("kunde-x/relay/master.key") == "new-relay-master.key"
     cf = (server.root / "etc/caddy/Caddyfile").read_text()
     assert serversetup.CADDY_IMPORT in cf
-    assert (server.root / "etc/caddy/orch/relay.caddy").read_text().startswith("relay.kunde-x.example")
+    assert (
+        (server.root / "etc/caddy/orch/relay.caddy").read_text().startswith("https://relay.kunde-x.example {")
+    )
     rec = json.loads((state_dir / "server.json").read_text())
     assert rec["hosts"] == {"relay": "relay.kunde-x.example", "publish": "publish.kunde-x.example"}
     assert rec["private_ip"] == "100.64.0.7" and rec["kiri"] == "0.3.0"
@@ -215,3 +218,24 @@ def test_relay_only_server_skips_kiri_and_publish(tmp_path, server, state_dir):
 
 def test_status_before_setup(state_dir):
     assert serversetup.status(state_dir) == {"set_up": False}
+
+
+def test_caddy_block_comes_from_the_pinned_source(tmp_path, server, state_dir):
+    """The service user owns /etc/orch-relay: a block it wrote there never reaches Caddy."""
+    ff = _ff(tmp_path)
+    st = store.FileStore(tmp_path / "store")
+    _setup(ff, server, st, state_dir)
+    (server.root / "etc/orch-relay/relay.caddy").write_text("evil.example {\n}\n")
+    _setup(ff, server, st, state_dir)
+    assert "evil" not in (server.root / "etc/caddy/orch/relay.caddy").read_text()
+
+
+def test_linked_key_file_is_refused(tmp_path, server, state_dir):
+    etc = server.root / "etc/orch-relay"
+    etc.mkdir(parents=True)
+    (tmp_path / "shadow").write_text("root secret")
+    (etc / "admin-token").symlink_to(tmp_path / "shadow")
+    st = store.FileStore(tmp_path / "store")
+    with pytest.raises(Refused, match="is a link"):
+        _setup(_ff(tmp_path), server, st, state_dir)
+    assert st.get("kunde-x/relay/admin-token") is None
