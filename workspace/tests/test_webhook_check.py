@@ -49,7 +49,7 @@ def test_family_messages_pass_the_program(text):
 
 
 @pytest.mark.parametrize(("text", "reason"), SUSPICIOUS)
-def test_strong_signs_are_found(text, reason):
+def test_strong_hints_are_found(text, reason):
     assert reason in wc.program_reasons(text)
 
 
@@ -261,7 +261,7 @@ def test_a_closed_ticket_drops_its_held_calls(proj, hook, model):
     assert wc.settle(proj) == [] and wc.held(proj) == []
 
 
-def test_the_cli_gate_reads_the_call_on_stdin(proj, run, rel, hook, model, monkeypatch):
+def test_the_cli_check_reads_the_call_on_stdin(proj, run, rel, hook, model, monkeypatch):
     import io
 
     connect(run, rel)
@@ -308,7 +308,7 @@ def test_a_card_that_cannot_be_made_holds_the_call_once(proj, hook, model, monke
     assert wc.check_call(proj, "m_boom01", "wh_family0000", hook, "sudo rm -rf /", "a:x") == g
 
 
-def test_a_helper_cannot_gate_or_release(proj, run, rel, hook, model, monkeypatch):
+def test_a_helper_cannot_check_or_release(proj, run, rel, hook, model, monkeypatch):
     connect(run, rel)
     monkeypatch.setenv("CLAUDECODE", "1")
     for argv in (

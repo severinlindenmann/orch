@@ -395,7 +395,7 @@ def test_checked_suspicious_call_is_held_and_wakes_nothing(ws):
     assert json.loads((ws / "seen.json").read_text()) == ["m_9"]  # taken from the inbox: core holds it now
 
 
-def test_gate_failure_leaves_the_call_for_the_next_pass(ws):
+def test_check_failure_leaves_the_call_for_the_next_pass(ws):
     _hook_call(ws)
     (ws / "check-fails").write_text("")
     assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
