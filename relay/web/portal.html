@@ -461,8 +461,8 @@ const TOOL_KIND_IDS=Object.keys(TOOL_KINDS);
 const plural=(n,one,many)=>n+' '+(n===1?one:many);
 function listAnd(names){return names.length<2?names.join(''):names.slice(0,-1).join(', ')+' and '+names[names.length-1]}
 async function config(v){
- let data,voice={set:false},memo={set:false,url:null};
- async function load(){const d=await api('/shared');let vo={set:false},mo={set:false,url:null};try{const vr=await api('/voice');vo=Object.assign({},vr.deepgram,{tts_enabled:vr.tts_enabled});if(vr.service)mo=vr.service}catch(e){}data=d;voice=vo;memo=mo}
+ let data,voice={set:false},memo={set:false,url:null},gws=[];
+ async function load(){const d=await api('/shared');let vo={set:false},mo={set:false,url:null},gw=[];try{const vr=await api('/voice');vo=Object.assign({},vr.deepgram,{tts_enabled:vr.tts_enabled});if(vr.service)mo=vr.service}catch(e){}try{gw=(await api('/gateways')).items||[]}catch(e){}data=d;voice=vo;memo=mo;gws=gw}
  await load();if(v!==epoch)return;
  const itemName=it=>typeof it==='string'?it:it.name;
  const itemsOf=kind=>(data[kind]||[]).filter(it=>!(kind==='credentials'&&itemName(it)===MEET));
@@ -586,6 +586,57 @@ async function config(v){
    settingRow('Meeting transcripts in',workspaces.length?el('div',{class:'tool-wsgrid'},blocks().map(b=>el('div',{class:'tool-wsgroup'},el('span',{class:'meta'},b.g?b.g.name:'No group'),el('div',{class:'tool-wsrow'},b.ws.map(w=>el('label',{class:'tool-switch'},sw(has('credentials',MEET,w),w.name,on=>meetGive(w,on),'svc:meet:'+w.id),w.name)))))):el('span',{class:'muted'},'No workspaces yet.')))}
  function serviceCard(which){const s=SERVICES[which],on=which==='aloud'?!!voice.set:!!memo.set;
   return el('section',{class:'card','aria-label':s.title},el('div',{class:'card-h'},uiIcon(s.icon),el('h2',{},s.title),el('span',{class:'badge'+(on?' success':' neutral')},on?el('span',{class:'dot live','aria-hidden':'true'}):null,on?'On':'Off'),el('span',{class:'grow'}),on?el('span',{class:'tools-say'},s.say):null),serviceBody(which))}
+ // ---------- model gateways (ORCH-4377) ----------
+ // A model gateway the helpers in the workspaces picked here run through. Each workspace gets a key of its own: the
+ // relay sends a workspace only its own key, and its Usage takes the gateway up by itself. Taking a key back removes
+ // the gateway there on its next refresh. This page shows the address and who has a key, never a key.
+ const GW_KINDS={anthropic:'Anthropic-style',databricks:'Databricks',foundry:'Microsoft Foundry',openai:'OpenAI-style'};
+ const GW_MODELS=[['opus','Opus'],['sonnet','Sonnet'],['haiku','Haiku']];
+ const gwFind=n=>gws.find(g=>g.name===n);
+ const gwHas=(g,w)=>(g.keys||[]).some(k=>k.ws===w.id);
+ const gwUsers=g=>workspaces.filter(w=>gwHas(g,w));
+ const gwHost=u=>{try{return new URL(u).host}catch{return u}};
+ const gwPlain=m=>String(m||'').replace(/`/g,'');
+ function gwDialog(old){let kind=old?.kind||'anthropic',d;
+  const seg=el('div',{class:'segmented',role:'group','aria-label':'Kind of gateway'}),say=el('p',{class:'meta muted'});
+  const fillSeg=()=>{seg.replaceChildren(...Object.keys(GW_KINDS).map(k=>el('button',{type:'button','aria-pressed':String(k===kind),onclick:()=>{kind=k;fillSeg()}},GW_KINDS[k])));
+   say.textContent=kind==='openai'?'Helpers pick the model themselves; model names are optional.':'Write the gateway’s own name for each model. At least one.'};
+  const f=form(async f=>{const n=old?old.name:f.elements.gwName.value.trim(),url=f.elements.gwUrl.value.trim(),models={};
+   if(!old){if(!n)throw new FieldError('Give the gateway a name.','gwName');if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,55}$/.test(n))throw new FieldError('Use letters, numbers, dots and dashes only.','gwName');if(gwFind(n))throw new FieldError('There is already a gateway called '+n+'. Open it to change it.','gwName')}
+   if(!/^https:\/\//i.test(url))throw new FieldError('Enter the address, starting with https://','gwUrl');
+   for(const [m] of GW_MODELS){const v=f.elements['gw_'+m].value.trim();if(v)models[m]=v}
+   if(kind!=='openai'&&!Object.keys(models).length)throw new FieldError('Name at least one model.','gw_sonnet');
+   try{await api('/gateways/'+enc(n),'PUT',{kind,url,models,headers:undefined})}catch(e){const m=gwPlain(e.message);throw new FieldError(m,/url/i.test(e.message)?'gwUrl':/model/i.test(e.message)?'gw_sonnet':null)}
+   await refresh();await orch.close(d);if(old)toast('Saved '+n);else{toast('Added '+n+'. Give each workspace its own key.');gwSheet(n)}},
+   seg,old?null:field('Name',input('gwName','',{placeholder:'eu-gateway',autocomplete:'off'}),'A short name. Workspaces see it in Usage.'),
+   field('Address',input('gwUrl',old?.url||'',{type:'url',placeholder:'https://gateway.example.com',autocomplete:'off'}),'The gateway’s address. https only.'),
+   el('fieldset',{class:'tool-fieldset'},el('legend',{},'Model names'),say,...GW_MODELS.map(([m,l])=>field(l,input('gw_'+m,old?.models?.[m]||'',{autocomplete:'off'})))));
+  fillSeg();d=dialogBox(old?'Change '+old.name:'Add a model gateway',f);f.append(el('div',{class:'actions'},cancel(d),submit(old?'Save gateway':'Add gateway')));(old?f.elements.gwUrl:f.elements.gwName).focus()}
+ function gwKeyDialog(g,w){const had=gwHas(g,w);let d;
+  const f=form(async f=>{const k=f.elements.gwKey.value.trim();if(!k)throw new FieldError('Paste the key.','gwKey');
+   await api('/gateways/'+enc(g.name)+'/keys/'+enc(w.id),'PUT',{token:k});await refresh();await orch.close(d);toast(had?'Replaced the key of '+w.name:w.name+' now runs helpers through '+g.name)},
+   secretField('Key for '+w.name,'gwKey','Make a key in the gateway for this workspace only. This page never shows it again.'));
+  d=dialogBox((had?'Replace the key of ':'Give a key to ')+w.name,f);f.append(el('div',{class:'actions'},cancel(d),submit(had?'Replace key':'Give key')));f.elements.gwKey.focus()}
+ async function gwTakeBack(g,w){if(!await confirmDialog('Take the key back from '+w.name+'?','Helpers there stop using '+g.name+' on their next refresh. To give it again you paste a key again.','Take key back','Keep it'))return;
+  try{await api('/gateways/'+enc(g.name)+'/keys/'+enc(w.id),'DELETE');await refresh();toast(w.name+' no longer uses '+g.name)}catch(e){showError(null,e)}}
+ async function gwRemove(g,after){const u=gwUsers(g);
+  if(!await confirmDialog('Remove '+g.name+'?',u.length?listAnd(u.map(w=>w.name))+(u.length===1?' stops':' stop')+' using it on the next refresh.':'No workspace has a key yet, so nothing changes for them.','Remove gateway','Keep it'))return;
+  try{await api('/gateways/'+enc(g.name),'DELETE');if(after)after();await refresh();toast('Removed '+g.name);focusMain()}catch(e){showError(null,e)}}
+ function gwModels(g){const l=GW_MODELS.filter(([m])=>g.models?.[m]).map(([m,lbl])=>lbl+': '+g.models[m]);return l.length?l.join(' · '):'The helper picks the model'}
+ function gwSheet(n){const body=el('div',{class:'stack'}),d=sheet(n,body);d.onclosed=()=>{sheetDraw=null;document.querySelector('[data-fk="'+CSS.escape('row:gw:'+n)+'"]')?.focus()};
+  sheetDraw=()=>{const g=gwFind(n);if(!g){orch.close(d);return}const fk=document.activeElement?.dataset?.fk;
+   body.replaceChildren(el('p',{class:'muted'},(GW_KINDS[g.kind]||g.kind)+' · '+g.url),el('p',{class:'meta'},gwModels(g)),
+    el('h3',{},'Who has a key'),el('p',{class:'meta muted'},'A workspace gets only its own key. This page never shows a key.'),
+    ...blocks().map(b=>el('section',{class:'card tool-who '+gClass(b.g)},el('div',{class:'card-h'},el('h2',{},b.g?b.g.name:'No group'),el('span',{class:'meta'},b.ws.filter(w=>gwHas(g,w)).length+' of '+b.ws.length)),
+     b.ws.map(w=>{const on=gwHas(g,w);return el('div',{class:'card-row'},el('span',{class:'grow tool-name'},el('span',{},w.name),el('span',{class:'meta'},on?'Has a key':'No key')),
+      el('button',{type:'button',class:'outline sm','data-fk':'gw:key:'+w.id,onclick:()=>gwKeyDialog(g,w)},on?'Replace key':'Give key'),on?el('button',{type:'button',class:'ghost sm','data-fk':'gw:back:'+w.id,onclick:()=>gwTakeBack(g,w)},'Take back'):null)}))),
+    el('div',{class:'actions tool-sheet-actions'},el('button',{type:'button',class:'outline','data-fk':'gw:change',onclick:()=>gwDialog(g)},'Change gateway'),el('button',{type:'button',class:'danger',onclick:()=>gwRemove(g,()=>orch.close(d))},'Remove gateway')));
+   if(fk)d.querySelector('[data-fk="'+CSS.escape(fk)+'"]')?.focus({preventScroll:true})};
+  sheetDraw()}
+ function gwCard(){return el('section',{class:'card','aria-label':'Model gateways'},el('div',{class:'card-h'},uiIcon('swap'),el('h2',{},'Gateways'),el('span',{class:'count'},String(gws.length)),el('span',{class:'tools-say'},'One key per workspace.'),el('span',{class:'grow'}),gws.length?el('button',{type:'button',class:'outline sm','data-fk':'gw:add',onclick:()=>gwDialog()},uiIcon('plus'),'Add gateway'):null),
+   gws.length?gws.map(g=>{const u=gwUsers(g);return el('button',{type:'button',class:'ghost tool-line','data-fk':'row:gw:'+g.name,'aria-label':g.name+', '+usedWords(u)+'. Change who has a key',onclick:()=>gwSheet(g.name)},
+     el('span',{class:'grow tool-name'},el('strong',{},g.name),el('span',{class:'meta'},(GW_KINDS[g.kind]||g.kind)+' · '+gwHost(g.url))),el('span',{class:'tool-used'},usedChips(u)),uiIcon('chevron-right'))})
+   :el('div',{class:'card-row'},el('span',{class:'grow muted'},'No gateways yet.'),el('button',{type:'button',class:'outline','data-fk':'gw:add',onclick:()=>gwDialog()},'Add gateway')))}
  // ---------- the page ----------
  function kindCard(kind){const k=TOOL_KINDS[kind],list=itemsOf(kind),gs=blocks().filter(b=>b.g).map(b=>b.g);
   return el('section',{class:'card','aria-label':k.title},el('div',{class:'card-h'},uiIcon(k.icon),el('h2',{},k.title),el('span',{class:'count'},String(list.length)),el('span',{class:'tools-say'},k.say)),
@@ -599,6 +650,7 @@ async function config(v){
   show(el('header',{class:'page-heading tools-head'},el('div',{},el('h1',{tabindex:'-1'},'Shared tools'),el('p',{class:'muted'},summaryLine())),none?null:addBtn()),
    el('section',{class:'stack','aria-labelledby':'tools-for'},el('div',{class:'tools-sec'},el('h2',{id:'tools-for'},'For your workspaces'),el('p',{class:'muted'},'Add a tool once, then pick who gets it.')),
     none?el('section',{class:'card'},empty('Nothing shared yet','Add a secret, connection or skill and choose who gets it.',addBtn())):TOOL_KIND_IDS.map(kindCard)),
+   el('section',{class:'stack','aria-labelledby':'tools-gateways'},el('div',{class:'tools-sec'},el('h2',{id:'tools-gateways'},'Model gateways'),el('p',{class:'muted'},'Helpers in the workspaces you pick run through a gateway, which bills you for them.')),gwCard()),
    el('section',{class:'stack','aria-labelledby':'tools-services'},el('div',{class:'tools-sec'},el('h2',{id:'tools-services'},'Transcription and reading aloud'),el('p',{class:'muted'},'For the phone app, and for orch Companion in the workspaces you pick.')),
     el('div',{class:'stack'},serviceCard('trans'),serviceCard('aloud'))));
   if(fk){window.scrollTo(0,y);app.querySelector('[data-fk="'+CSS.escape(fk)+'"]')?.focus({preventScroll:true})}}

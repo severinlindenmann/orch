@@ -436,6 +436,7 @@ def gather(root: Path) -> dict:
         warnings.append(str(e))
     if found is None and not warnings:
         warnings.append(NO_SWITCHER)
+    gateway.from_admin(root)  # ORCH-4377: a gateway the relay admin shares with this workspace, or took back
     at = _now()
     apikey.from_admin(root)  # ORCH-4315: a key the relay admin gives this workspace becomes a credit
     with store.change(root) as (accounts, rows):
