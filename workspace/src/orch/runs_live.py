@@ -766,8 +766,12 @@ def start_live(
     start: dict | None = None,
     start_opts: dict | None = None,
     retry_of: str | None = None,
+    credit: dict | None = None,
     subscription: dict | None = None,
 ) -> dict:
+    """credit: a model gateway the session runs through (keystart.live_refusal said it can, ORCH-4376): kept
+    on the run record (names and words only) before the pane starts; the pane's wrapper reads the key and
+    hands it to the tool's process alone, never to tmux."""
     cur = runs.read(root, tid)
     mine = cur is not None and runs.state(cur) == "alive"
     # the Manager and an urgent start (red develop, ORCH-699) never wait in line
@@ -822,6 +826,12 @@ def start_live(
         # It travels in a private file (never in argv, where `ps` shows it); the wrapper reads and removes it.
         env_file = runs.run_dir(root) / f"env-{run}.json"
         runs._atomic(env_file, json.dumps(runs._agent_environ(root)), 0o600)
+        if credit is not None:  # on the record before the wrapper reads it: names and words only
+            from orch import keystart
+
+            runs.set_process_fields(root, tid, run, credit=credit, spend_session=p["session"])
+            with contextlib.suppress(Exception):
+                tickets.log(root, tid, keystart.start_line(credit), by)
         cmd += ["--env-file", str(env_file), "--"] + p["argv"]
         r = tmux(
             root, "new-session", "-d", "-P", "-F", "#{pane_pid}", "-x", "200", "-y", "50",
