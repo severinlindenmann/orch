@@ -63,6 +63,9 @@ class FakeServer:
         return subprocess.CompletedProcess(argv, rc, out, "")
 
     def _as_user(self, u, cmd, cwd, stdin):
+        if cmd[:2] == ["sh", "-c"] and "head -c" in cmd[2]:  # read a file as the user
+            f = self.p(cmd[4])
+            return (f.read_text(), 0) if f.exists() else ("", 3)
         if cmd[:2] == ["mkdir", "-p"]:
             self.p(cmd[2]).mkdir(parents=True, exist_ok=True)
             return "", 0
@@ -156,8 +159,12 @@ def test_two_workspaces_then_nothing_to_change(srv, st, state_dir):
     assert failed == [] and [x["step"] for x in again if x["outcome"] == "changed"] == []
     assert not any(a[0] in ("useradd", "loginctl") for a in srv.ran)
     writes = [
-        a for a in srv.ran if a[0] == "runuser" and a[5:7] not in (["usage", "list"], ["usage", "only-keys"])
-    ]
+        a
+        for a in srv.ran
+        if a[0] == "runuser"
+        and a[5:7] not in (["usage", "list"], ["usage", "only-keys"])
+        and a[4:6] != ["sh", "-c"]
+    ]  # reads (sh -c ... head) change nothing
     assert all(a[5:7] in (["usage", "only-keys"],) for a in writes) or writes == []
 
 
@@ -258,3 +265,21 @@ def test_a_failed_list_never_reads_as_empty():
     me = apply.AsUser(Sys(), "kunde-a", "/home/kunde-a", Path("/opt/orch/bin/orch"))
     with pytest.raises(Refused, match="usage list failed for kunde-a: usage add-on not reachable"):
         me.orch_json("/home/kunde-a/workspace", "usage", "list")
+
+
+def test_user_files_are_read_as_the_user_never_by_root(srv, st, state_dir, monkeypatch):
+    opened = []
+    real = Path.read_text
+
+    def spy(self, *a, **k):
+        if "/home/" in str(self) and "/.orch/" in str(self):
+            opened.append(str(self))
+        return real(self, *a, **k)
+
+    _run(_ff(), srv, st, state_dir)  # make the workspaces first
+    monkeypatch.setattr(Path, "read_text", spy)
+    srv.ran.clear()
+    _run(_ff(), srv, st, state_dir)
+    reads = [a for a in srv.ran if a[0] == "runuser" and a[4:6] == ["sh", "-c"]]
+    assert any(a[-1].endswith("/.orch/addons.json") for a in reads)
+    assert [o for o in opened if "fake" not in o and not o.endswith("addons.json")] == []

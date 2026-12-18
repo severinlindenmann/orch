@@ -36,6 +36,17 @@ class AsUser:
         return self.sysm.run(["runuser", "-u", self.user, "--", *argv], cwd=Path(cwd or self.home),
                              env=self.env(), stdin=stdin, check=check)  # fmt: skip
 
+    def read(self, path: str) -> str | None:
+        """A file of the user's, read as the user (root never opens it: no link, pipe or huge file can steer or
+        stall root). None when it is missing; Refused when it cannot be read."""
+        r = self.run(["sh", "-c", 'test -e "$1" || exit 3; exec timeout 10 head -c 262144 -- "$1"', "sh", path],
+                     check=False)  # fmt: skip
+        if r.returncode == 3:
+            return None
+        if r.returncode != 0:
+            raise Refused(f"{path} cannot be read; fix or remove it, then run again.")
+        return r.stdout
+
     def orch_cmd(self, folder: str, *args: str, stdin: str | None = None, check: bool = True):
         return self.run([str(self.orch), *args], cwd=folder, stdin=stdin, check=check)
 
@@ -101,13 +112,12 @@ def workspace(w: dict, me: AsUser, paths, steps) -> str:
 
 def addons(w: dict, me: AsUser, paths, steps) -> str:
     """Adds the missing add-ons; never takes one away (that is for a later --prune)."""
-    listed_file = paths(f"{w['folder']}/.orch/addons.json")
-    unreadable = Refused(f"{listed_file} cannot be read; fix or remove it, then run again.")
-    if listed_file.is_symlink():  # a file of the user's: never followed through a link
-        raise unreadable
+    rel = f"{w['folder']}/.orch/addons.json"
+    unreadable = Refused(f"{rel} cannot be read; fix or remove it, then run again.")
+    text = me.read(rel)
     try:
-        data = json.loads(listed_file.read_text()) if listed_file.exists() else {}
-    except (OSError, ValueError):
+        data = json.loads(text) if text is not None else {}
+    except ValueError:
         raise unreadable from None
     listed = data.get("active", {}) if isinstance(data, dict) else None
     if not isinstance(listed, dict):  # a broken file stops only this workspace

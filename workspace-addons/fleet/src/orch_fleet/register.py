@@ -77,11 +77,11 @@ def groups(ff: FleetFile, relay: Admin, steps) -> dict[str, str]:
     return out
 
 
-def _connected_to(paths, w: dict, role: str) -> str | None:
-    f = paths(f"{w['folder']}/.orch/secrets/{role}.json")
+def _connected_to(me, w: dict, role: str) -> str | None:
     try:
-        return json.loads(f.read_text(encoding="utf-8")).get("workspace")
-    except (OSError, ValueError):
+        data = json.loads(me.read(f"{w['folder']}/.orch/secrets/{role}.json") or "{}")
+        return data.get("workspace") if isinstance(data, dict) else None
+    except (Refused, ValueError):
         return None
 
 
@@ -110,7 +110,7 @@ def relay_workspace(ff: FleetFile, w: dict, relay: Admin, gids: dict, me, paths,
         if gid and item.get("group") != gid:
             relay.call("PATCH", f"/workspaces/{wid}", {"group": gid})
             did.append("group changed")
-    if _connected_to(paths, w, "relay") != wid:
+    if _connected_to(me, w, "relay") != wid:
         if token is None:  # made earlier, never connected (a stopped run): a fresh token, the old one is void
             token = relay.call("POST", f"/workspaces/{wid}/token")["token"]
         me.orch_cmd(w["folder"], "relay", "connect", url, "--workspace", wid, stdin=token + "\n")
@@ -138,7 +138,7 @@ def publish_workspace(ff: FleetFile, w: dict, pub: Admin, me, paths, steps) -> s
         if {k: bool((item.get("rights") or {}).get(k)) for k in want} != want:
             pub.call("PATCH", f"/workspaces/{wid}", {"rights": want})  # the whole set: a missing right is off
             did.append("rights " + ", ".join(k for k, v in want.items() if v))
-    if _connected_to(paths, w, "publish") != wid:
+    if _connected_to(me, w, "publish") != wid:
         if token is None:
             token = pub.call("POST", f"/workspaces/{wid}/token")["token"]
         text = f"orch publish connect {url} --workspace {wid} --token {token}\n"  # on stdin only, never argv
@@ -154,10 +154,9 @@ def dashboard(ff: FleetFile, w: dict, me, sysm, paths, steps, private_ip: str) -
     if not port:
         return steps(step, "skipped", "no dashboard port in the file")
     did = []
-    cfg = paths(f"{w['folder']}/.orch/config.toml")
     try:
-        dash = tomllib.loads(cfg.read_text(encoding="utf-8")).get("dashboard", {}) if cfg.exists() else {}
-    except tomllib.TOMLDecodeError:
+        dash = tomllib.loads(me.read(f"{w['folder']}/.orch/config.toml") or "").get("dashboard", {})
+    except (Refused, tomllib.TOMLDecodeError):
         dash = {}
     if (dash.get("listen"), dash.get("listen_port"), dash.get("listen_name")) != (
         private_ip,
@@ -167,11 +166,11 @@ def dashboard(ff: FleetFile, w: dict, me, sysm, paths, steps, private_ip: str) -
         me.orch_cmd(w["folder"], "dashboard", "remote", "on", "--listen", private_ip, "--port", str(port),
                     "--name", w["name"])  # fmt: skip
         did.append(f"on {private_ip}:{port}")
-    unit = paths(f"/home/{w['user']}/.config/systemd/user/{DASH_UNIT}")
+    unit_path = f"/home/{w['user']}/.config/systemd/user/{DASH_UNIT}"
     text = (f"[Unit]\nDescription=orch dashboard of {w['name']} (orch fleet)\n\n[Service]\n"
             f"WorkingDirectory={w['folder']}\nExecStart={me.orch} dashboard serve\nRestart=on-failure\n\n"
             "[Install]\nWantedBy=default.target\n")  # fmt: skip
-    if not unit.exists() or unit.read_text(encoding="utf-8") != text:
+    if me.read(unit_path) != text:
         me.run(["mkdir", "-p", f"/home/{w['user']}/.config/systemd/user"])
         me.run(["tee", f"/home/{w['user']}/.config/systemd/user/{DASH_UNIT}"], stdin=text)
         me.run(["systemctl", "--user", "daemon-reload"])
