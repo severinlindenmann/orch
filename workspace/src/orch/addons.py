@@ -48,7 +48,7 @@ RESERVED = frozenset(
 )
 ICONS = frozenset(
     "clock calendar inbox list chart bell book globe link check star box chat folder user bolt "
-    "target hammer cloud share users spark".split()
+    "target hammer cloud share users spark monitor".split()
 )
 FORMATS = frozenset({"text", "time", "cron-human", "chips", "yes-no", "open-page"})
 GITIGNORE_RE = re.compile(r"(?!/)(?![A-Za-z]:)(?!.*\.\.)(?!.*\\)[A-Za-z0-9_./* -]{1,200}")
@@ -58,7 +58,7 @@ TOP_KEYS = frozenset(
     "ticket_view recommended gitignore runs_agents requires needs leave page "
     "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
-    "ticket_panel commands outside_workspace".split()
+    "ticket_panel commands outside_workspace rule_area".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -1238,7 +1238,9 @@ def _dashboard_addresses(workspaces: list[str]) -> list[list]:
             host = str(ipaddress.IPv4Address(str(table["listen"]).strip()))
             port = table["listen_port"]
             if host == "0.0.0.0" and table.get("listen_all") is not True:
-                continue  # an older default, now the private network address only (ORCH-4310): never all
+                # an older default, now the private network address and 127.0.0.1 (ORCH-4310, ORCH-4391):
+                # never all; 127.0.0.1 is where a gateway on this computer reaches it
+                host = "127.0.0.1"
         except Exception:
             continue
         if isinstance(port, int) and not isinstance(port, bool) and 1024 <= port <= 65535:
@@ -1671,6 +1673,30 @@ def outside_word_bad(words: list[str]) -> str | None:
     return next((w for w in words if w in ("start", "restart", "stop", "act")), None)
 
 
+def _check_rule_area(m: dict) -> None:
+    """[rule_area] (ORCH-4334): the add-on's place on the page of who changed what helpers may do.
+    id, label, who (who can change it), page (a dashboard link, '#...'), page_label, and the optional
+    commands after
+    `orch <name>`: now (prints {"line": "<the rule now>"}) and past (prints its older changes as JSON
+    rows)."""
+    a = m.get("rule_area")
+    if a is None:
+        return
+    keys = {"id", "label", "who", "page", "page_label", "now", "past"}
+    if not isinstance(a, dict) or set(a) - keys or not {"id", "label"} <= set(a):
+        raise _bad("[rule_area] has id, label, who, page, page_label, now and past (id and label needed)")
+    if not isinstance(a["id"], str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,31}", a["id"]):
+        raise _bad("rule_area id is a short lowercase name")
+    for key, n in (("label", 40), ("who", 90), ("page_label", 40)):
+        if key in a and not _text_ok(a[key], n):
+            raise _bad(f"rule_area {key} is at most {n} plain characters")
+    if "page" in a and not (isinstance(a["page"], str) and re.fullmatch(r"#[a-z0-9/_-]{1,80}", a["page"])):
+        raise _bad("rule_area page is a dashboard link such as #skills")
+    for key in ("now", "past"):
+        if key in a and not _args_ok(a[key]):
+            raise _bad(f'rule_area {key} is the command after orch <name>, e.g. ["rules", "now"]')
+
+
 def parse_manifest(file: Path, core: bool = False) -> dict:
     """Validate orch-addon.toml (addon-manifest.schema.json) and the paths it names. Never runs add-on code.
     Returns the manifest plus `dir` (its folder). Refused when anything is off."""
@@ -1753,6 +1779,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
             raise _bad("dashboard order is 0 to 99")
         d["order"] = order
     _check_about(m)
+    _check_rule_area(m)
     _check_permissions(m)
     _check_places(m)
     _check_machine_words(m)

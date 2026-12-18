@@ -573,6 +573,7 @@ HINTS = {
     "agents test": "choose it for this folder: orch config agent <name>",
     "config get": lambda d, a: None if a.key else "change one: orch config set <key> <value>",  # a bare value
     "config set": "keep working: orch ticket list",
+    "config changes": "change a rule on its own page or with its own command; keep working: orch ticket list",
     "config ask-when": "helpers read this list before they ask; keep working: orch ticket list",
     "config propose": "a person accepts or edits it in Settings; keep working: orch ticket list",
     "config agent": "start it on a ticket: orch run start <ticket>",
@@ -683,6 +684,7 @@ HINTS = {
     "review security": "orch github release --dry-run  (what the release still waits for)",
     "review accepted": "orch needs",
     "review undo": "orch review accepted  (what is still accepted for you today)",
+    "review challenge": "orch ticket show <ticket>  (the points are in its history)",
     "github expert": _expert,
     "github release": _release,
     "github unblock": "orch needs  (a workflow-file pull request asks the owner)",

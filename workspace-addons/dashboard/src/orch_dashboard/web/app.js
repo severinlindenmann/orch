@@ -550,7 +550,9 @@ function pageRoute() {
   // Spaces (ORCH-4224, pages/spaces.js): the list, and one Space with its Work (#space/<id>), Review and Files tabs.
   // ORCH-4412: its Review tab is the Review page for that Space's cards; its address keeps the card (card=) as #review does
   if (hash === '#spaces' && !snapshot && typeof spacesPage === 'function') return {kind:'spaces', hash:'#spaces'};
-  const spaceAt = /^#space\/(s_[a-z0-9]{6,16})(?:\/(files|review))?$/.exec(hash);
+  // Rules (ORCH-4334, pages/rules.js): one timeline of who changed what helpers may do
+  if (hash === '#rules' && !snapshot && typeof rulesPage === 'function') return {kind:'rules', hash:'#rules'};
+  const spaceAt = /^#space\/(s_[a-z0-9]{6,16})(?:\/(files|review|chat))?$/.exec(hash);  // Chat: ORCH-4227, pages/spacechat.js
   if (spaceAt && !snapshot && typeof spacePage === 'function') {
     const rest = spaceAt[2] === 'review' ? (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term)=/.test(p)).join('&') : '';
     return {kind:'space', id:spaceAt[1], tab:spaceAt[2] || 'work', hash:'#space/' + spaceAt[1] + (spaceAt[2] === 'review' ? '/review' + (rest ? '?' + rest : '') : '')};
@@ -668,9 +670,10 @@ function navAddons(pages, here, navLink) {
   // More it is the last row of the list. It shows while its page is open, More closed or not.
   // a read-only copy has no add-on list (no state.settings), so it has no All add-ons page either
   const all = snapshot || !window.DashAddons || (rest.length && !open && here !== '#addons') ? null : allAddonsRow(navLink);
+  const rulesRow = rulesNavRow(navLink);
   return h('div', {className:'nav-addons', 'data-key':'nav-addons'},
     h('div', {className:'nav-head'}, h('p', {className:'eyebrow'}, 'Add-ons')),
-    pinned.length ? h('nav', {'aria-label':'Add-ons', 'data-key':'nav-pinned'}, pinned.map(row), rest.length ? null : all) : null,
+    pinned.length || rulesRow ? h('nav', {'aria-label':'Add-ons', 'data-key':'nav-pinned'}, pinned.flatMap(a => a.name === 'skills' && rulesRow ? [row(a), rulesRow] : [row(a)]), rulesRow && !pinned.some(a => a.name === 'skills') ? rulesRow : null, rest.length ? null : all) : null,
     rest.length ? h('button', {type:'button', className:'nav-item nav-more', 'data-key':'nav-more', 'aria-expanded':String(open), 'aria-controls':open ? 'nav-rest' : null, 'aria-label':word}, navIcon(open ? 'less' : 'more'), h('span', {className:'nav-label'}, word)) : null,
     shownRest.length || (rest.length && all) ? h('nav', {id:'nav-rest', 'aria-label':'More add-ons', 'data-key':'nav-rest'}, shownRest.map(row), all) : null);
 }
@@ -684,7 +687,13 @@ function allAddonsRow(navLink) {
 function noAddonsNav(navLink) {
   if (snapshot || !window.DashAddons) return null;
   return h('div', {className:'nav-addons', 'data-key':'nav-addons'},
-    h('nav', {'aria-label':'Add-ons', 'data-key':'nav-pinned'}, h('div', {className:'nav-row', 'data-key':'nav-row-turn-on-addons'}, navLink('#addons', 'Turn on add-ons', 'addons'))));
+    h('nav', {'aria-label':'Add-ons', 'data-key':'nav-pinned'}, rulesNavRow(navLink), h('div', {className:'nav-row', 'data-key':'nav-row-turn-on-addons'}, navLink('#addons', 'Turn on add-ons', 'addons'))));
+}
+// Rules (ORCH-4334) in the menu right after Skills, a core page of its own: the word comes from RULES_PAGE_NAME
+// (pages/rules-name.js), the one place to rename it. Never in a shared copy.
+function rulesNavRow(navLink) {
+  if (snapshot || typeof RULES_PAGE_NAME !== 'string' || typeof rulesPage !== 'function') return null;
+  return h('div', {className:'nav-row', 'data-key':'nav-row-rules'}, navLink('#rules', RULES_PAGE_NAME, 'shield'));
 }
 // Spaces in the menu under Home (ORCH-4224, D2): Spaces, then each open space by its icon and name, the shown one marked.
 // Shown with a core that knows spaces (state.spaces), never in a shared copy.
@@ -711,7 +720,7 @@ function render(arrived = new Set()) {
   const scroll = [window.scrollX, window.scrollY];
   const active = document.activeElement;
   const activeKey = nodeKey(active);
-  const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'inbox' ? 'Inbox' : r.kind === 'pulse' ? PULSE_NAME : r.kind === 'spaces' || r.kind === 'space' ? 'Spaces' : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'addons' ? 'Add-ons' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
+  const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'inbox' ? 'Inbox' : r.kind === 'pulse' ? PULSE_NAME : r.kind === 'spaces' || r.kind === 'space' ? 'Spaces' : r.kind === 'rules' ? RULES_PAGE_NAME : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'addons' ? 'Add-ons' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
   // ORCH-2176 (messenger draft, option A): the top bar's Chat button is not on the Chat page, which is the chat already
   document.getElementById('open-agent').hidden = snapshot || r.kind === 'chat';
   document.getElementById('workspace-name').textContent = clean(state.settings?.ws_name || state.workspace || 'Workspace');
@@ -794,7 +803,7 @@ function render(arrived = new Set()) {
   const tileRects = r.kind === 'tickets' && !changed && typeof boardTileRects === 'function' ? boardTileRects(main) : null;
   // a page that cannot be drawn softly loads once the normal way (pages/soft.js)
   try {
-  const content = r.kind === 'settings' ? settingsPage() : r.kind === 'home' ? home() : r.kind === 'tickets' ? list() : r.kind === 'review' ? reviewPage() : r.kind === 'inbox' ? inboxPage(r.view) : r.kind === 'pulse' ? pulsePage() : r.kind === 'spaces' ? spacesPage() : r.kind === 'space' ? spacePage(r) : r.kind === 'docs' ? docsPage() : r.kind === 'chat' ? chatPage() : r.kind === 'new' ? newTicketPage() : r.kind === 'ticket' ? detail(ticketOf(r.id)) : r.kind === 'page' ? pageFrame(r) : r.kind === 'live' ? liveNextPage(r) : r.kind === 'browser' ? liveBrowsePage(r.id) : r.kind === 'notfound' ? notFoundPage() : r.kind === 'addons' ? window.DashAddons.page() : addonTab(r.id);
+  const content = r.kind === 'settings' ? settingsPage() : r.kind === 'home' ? home() : r.kind === 'tickets' ? list() : r.kind === 'review' ? reviewPage() : r.kind === 'inbox' ? inboxPage(r.view) : r.kind === 'pulse' ? pulsePage() : r.kind === 'spaces' ? spacesPage() : r.kind === 'rules' ? rulesPage() : r.kind === 'space' ? spacePage(r) : r.kind === 'docs' ? docsPage() : r.kind === 'chat' ? chatPage() : r.kind === 'new' ? newTicketPage() : r.kind === 'ticket' ? detail(ticketOf(r.id)) : r.kind === 'page' ? pageFrame(r) : r.kind === 'live' ? liveNextPage(r) : r.kind === 'browser' ? liveBrowsePage(r.id) : r.kind === 'notfound' ? notFoundPage() : r.kind === 'addons' ? window.DashAddons.page() : addonTab(r.id);
   window.FileViewer?.linkify?.(content);
   reconcile(main, content);
   } catch (err) {
@@ -810,6 +819,7 @@ function render(arrived = new Set()) {
   if (r.kind === 'review' || (r.kind === 'space' && r.tab === 'review')) mountReview(main);
   if (r.kind === 'docs') mountDocs(main, r);
   if (r.kind === 'chat' && typeof mountChatBoxes === 'function') mountChatBoxes(main);
+  if (r.kind === 'space' && typeof mountSpaceChat === 'function') mountSpaceChat(main);  // the Chat tab's panes (pages/spacechat.js, ORCH-4227)
   if (r.kind === 'ticket' && typeof mountTicketDrops === 'function') mountTicketDrops(main);  // the drop place (pages/ticket.js, ORCH-4281)  // the Chat message box (pages/chat.js)
   if (typeof mountLiveBrowse === 'function') mountLiveBrowse(main);
   if (r.kind === 'new') mountNewTicket(main);
@@ -1017,7 +1027,8 @@ async function act(op, args, opts = {}) {
       if (res.status !== 200) {
         const text = window.DashHelpers.answerText(res.status, await res.text()); queued = op === 'run.start' && /waits in line/i.test(text);
         const keepKey = res.headers?.get?.('X-Orch-Keep-Key') || '';  // ORCH-3022: the name Keep it as a key offers
-        return {ok:false, status:res.status, text, queued, ...heldOf(op, res), ...(keepKey ? {keepKey} : {})};
+        const keepPart = Number.parseInt(res.headers?.get?.('X-Orch-Keep-Part') ?? '', 10);  // ORCH-4312: which part of an epic
+        return {ok:false, status:res.status, text, queued, ...heldOf(op, res), ...(keepKey ? {keepKey} : {}), ...(keepKey && keepPart >= 0 ? {keepPart} : {})};
       }
       next = await actAnswer(await res.json());
     } catch (err) {

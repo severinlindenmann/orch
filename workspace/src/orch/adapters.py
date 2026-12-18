@@ -673,6 +673,9 @@ def hooks_doc(name: str, run_id: str, root: Path | None = None) -> dict | None:
             for event, cmd in hooks.items()
         }
     }
+    # the tool's own settings for a run (adapter `run_settings`): Claude's "tui": "default" keeps its
+    # fullscreen-renderer question off the screen of a helper nobody watches (ORCH-4416)
+    doc.update(load(name, root).get("run_settings") or {})
     for event, groups in ((reminder_doc(name, root) or {}).get("hooks") or {}).items():
         doc["hooks"].setdefault(event, [])
         doc["hooks"][event] += groups  # its own group: the run-event group's matcher does not apply
@@ -1074,6 +1077,9 @@ def folder_switches() -> dict[str, dict]:
 # start so the Usage add-on cannot move it to another tool.
 SECURITY_REVIEW_AGENT = "claude"
 SECURITY_REVIEW_MODEL = "opus"
+# The evidence challenger's two models (ORCH-4329), as the person's call gets them in {model}: the small one
+# for most work, the big one for visual, security, relay and publish work.
+EVIDENCE_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5")
 
 
 def security_review_agent(root: Path | None = None) -> str | None:

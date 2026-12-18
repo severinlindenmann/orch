@@ -231,6 +231,19 @@ def set_refuse_unsigned(root: Path, on: bool, by: str) -> dict:
     with _state(root) as st:
         st["signed_only"] = bool(on)
         st["signed_only_by"] = {"by": by, "at": _iso(_now_ms())}
+    try:
+        from orch import rulelog
+
+        rulelog.record(
+            root,
+            "contacts",
+            "Messages that cannot be checked " + ("refused" if on else "let in"),
+            by,
+            after="Refused" if on else "Let in",
+            home=True,
+        )
+    except Exception:  # noqa: BLE001 - the switch stays set
+        pass
     return {"refuse_unsigned": bool(on)}
 
 
@@ -1199,6 +1212,7 @@ def accept(
                 c["name"] = own
             else:
                 c.pop("name", None)
+    _record(root, peer, "allowed", by)
     notes = release(root, peer)
     return {"peer": peer, "fingerprint": fp, "state": "accepted", "released": notes}
 
@@ -1208,7 +1222,29 @@ def withdraw(root: Path, peer: str, by: str, via: str) -> dict:
     with _state(root) as st:
         c = _contact(st, peer)
         c["withdrawn"] = {"by": by, "via": via, "at": _iso(_now_ms())}
+    _record(root, peer, "removed", by)
     return {"peer": peer, "state": "withdrawn"}
+
+
+def _record(root: Path, peer: str, did: str, by: str) -> None:
+    """Who allowed or removed a contact (ORCH-4334): the rule changes log, here and in the orch home, since
+    contacts are shared by every workspace of this computer. Never fails the change."""
+    try:
+        from orch import relay, rulelog
+
+        kind = "Phone" if peer.startswith("ph_") else "Workspace"
+        name = relay.name_of(root, peer) or peer
+        rulelog.record(
+            root,
+            "contacts",
+            f"{kind} “{name}” {did}",
+            by,
+            before="Allowed" if did == "removed" else "Not allowed",
+            after="Allowed" if did == "allowed" else "Removed",
+            home=True,
+        )
+    except Exception:  # noqa: BLE001 - the contact change stays made
+        pass
 
 
 def _norm_fp(fp: str) -> str:

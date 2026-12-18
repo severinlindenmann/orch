@@ -22,6 +22,15 @@ can = "See what each account spent, and set its limits"
 until = "No limits on what helpers spend"
 turn_on = "person"
 
+[rule_area]
+id = "spending"
+label = "Spending limits"
+who = "Only a person (Usage switches accounts by itself within them)"
+page = "#addon/usage"
+page_label = "Change on Usage page"
+now = ["rules", "now"]
+past = ["rules", "past"]
+
 [dashboard]
 label = "Usage"
 icon = "bolt"

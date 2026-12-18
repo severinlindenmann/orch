@@ -1483,17 +1483,18 @@ def _proof_chips(c: dict) -> list[dict]:
     return out[:3]
 
 
-def check_parts(ticket: dict) -> list[dict]:
+def check_parts(ticket: dict, limit: int | None = 12) -> list[dict]:
     """ORCH-4241 (owner picked draft 3 of ORCH-4233): one row per Done-when part. asked = the part; got = what
     the tasks that cover it say; proof = chips; state ok (a covering task is done with proof), fail (its
     newest run failed) or missing (no task covers it, or it is not done yet: nothing is guessed as done). A
-    part that says what must not happen is never asked for (ORCH-3271). [] when there is no Done when."""
+    part that says what must not happen is never asked for (ORCH-3271). [] when there is no Done when. The
+    card shows the first `limit` parts; the check at the move to Review passes None and reads every part."""
     done_when = ticket.get("done_when")
     if not isinstance(done_when, str) or not done_when.strip():
         return []
     items = [c for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do")]
     out: list[dict] = []
-    for part in tickets.done_when_parts(done_when)[:12]:
+    for part in tickets.done_when_parts(done_when)[:limit]:
         if tickets._is_guard(part):
             continue
         by = [

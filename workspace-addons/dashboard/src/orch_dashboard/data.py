@@ -73,6 +73,7 @@ ICONS = (
     "share",
     "users",
     "spark",
+    "monitor",
 )
 FORMATS = ("text", "time", "cron-human", "chips", "yes-no", "open-page")
 
@@ -1182,7 +1183,70 @@ def load_space(root: Path, sid: str) -> dict | None:
                 "files": len(arts),
             }
         )
-    return {**view, "tickets": tickets_out, "files": files}
+    return {**view, "tickets": tickets_out, "files": files, "lead": _space_lead(root, sp)}
+
+
+SPACE_LEAD_LINES = (
+    200  # the newest lines of the lead's chat the Chat tab gets (talk adds its real conversation)
+)
+
+
+def _space_lead(root: Path, sp: dict) -> dict | None:
+    """ORCH-4227: the Chat tab's lead helper: its state (orch.spacelead.state), its report cards with the question
+    read from each ticket now, and its hidden ticket in the shape the Live chat reads (chat lines and report lines
+    only: the hidden ticket shows nowhere else). None with a core before the lead (ORCH-4225)."""
+    try:
+        from orch import history, runs, spacelead
+        from orch import tickets as core
+    except ImportError:
+        return None
+    try:
+        st = spacelead.state(root, sp)
+        cards = spacelead.reports(root, sp["id"])["cards"] if st.get("id") else []
+    except Exception:  # noqa: BLE001 - an unreadable lead: the tab offers to start it
+        return {
+            "state": {"id": None, "running": False, "agent": None, "model": None, "waiting": 0},
+            "cards": [],
+            "ticket": None,
+        }
+    ticket = None
+    if st.get("id"):
+        try:
+            t = core.load(root, st["id"])
+            keep = ("at", "by", "text", "chat_message", "summary", "report")
+            lines = [
+                {k: x[k] for k in keep if k in x}
+                for x in history.lines(root, t)
+                if isinstance(x, dict)
+                and (x.get("chat_message") is True or isinstance(x.get("report"), dict))
+            ]
+            ticket = {
+                "id": t["id"],
+                "key": "",
+                "title": t.get("title") or "",
+                "status": t.get("status"),
+                "space": sp["id"],
+                "lead": True,
+                "checklist": [],
+                "questions": [],
+                "refs": [],
+                "history": lines[-SPACE_LEAD_LINES:],
+            }
+            # the person's own messages to the lead, read or not: the chat shows them after a reload
+            ticket["run"] = {
+                "sent_input": [
+                    {
+                        "id": i.get("id"),
+                        "text": str(i.get("text") or "")[:2000],
+                        "at": i.get("at"),
+                        "by": i.get("by"),
+                    }
+                    for i in runs.human_sent(root, t["id"])
+                ][-20:]
+            }
+        except Exception:  # noqa: BLE001 - no chat lines yet
+            ticket = None
+    return {"state": st, "cards": cards, "ticket": ticket}
 
 
 def load_places(root: Path) -> dict | None:
@@ -1491,6 +1555,27 @@ def load_inbox(root: Path, orch_bin: str | None, view: str = "waiting") -> dict 
         return None
     d = run_orch(orch_bin, ["inbox", "list", *flag, "--json"], root)
     return d if isinstance(d, dict) else None
+
+
+RULES_PAGE_LIMIT = 200
+
+
+def load_rule_changes(root: Path, orch_bin: str | None, before: str | None = None) -> dict | None:
+    """ORCH-4334: the Rules page (`orch config changes --json --did`): who changed what helpers may do, newest first,
+    with what the rules did by themselves (the page filters those in the browser). `before` = the next page of older
+    rows. None with an older core or when the read failed. The read runs each area's "rule now" line, so it may take
+    a few seconds."""
+    args = ["config", "changes", "--json", "--did", "--limit", str(RULES_PAGE_LIMIT)]
+    if before:
+        if not re.fullmatch(r"[0-9TZ:+.\-]{10,40}", before):
+            return None
+        args += ["--before", before]
+    d = run_orch(orch_bin, args, root, timeout=20.0)
+    return (
+        d
+        if isinstance(d, dict) and isinstance(d.get("changes"), list) and isinstance(d.get("areas"), list)
+        else None
+    )
 
 
 def load_chat_day(root: Path, orch_bin: str | None, day: str) -> dict | None:
