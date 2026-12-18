@@ -1190,8 +1190,8 @@ def _pdf_locked(data: bytes) -> bool:
 def has_secret(data: bytes, mime: str, allow_unchecked: bool = False) -> bool:
     """A text file or PDF that holds a secret pattern. Images are not scanned. A PDF that is locked
     (/Encrypt) can't be read, which is not the same as holding a password: Unchecked."""
-    if mime.startswith("image/"):  # the raw bytes (metadata, trailing text) go through the same patterns
-        return phone_view._has_secret(data)
+    if mime.startswith("image/"):  # the raw bytes and the unpacked PNG metadata go through the same patterns
+        return phone_view._image_has_secret(data)
     if mime == "application/pdf" and not allow_unchecked and _pdf_locked(data):
         raise Unchecked(UNCHECKED)
     if mime == "application/pdf":

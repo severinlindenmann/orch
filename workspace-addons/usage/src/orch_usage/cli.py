@@ -1,5 +1,5 @@
 """orch usage list|needs|seen|history|limit|period|order|on|off|end|left|spent|for|model|together|add|remove|restore|ask|
-share|pick|switching|act|run|start|stop|status|before-start|gateway|check
+share|pick|switching|act|run|start|stop|status|before-start|gateway|gateway-policy|check
 (store: store.py; readers: readers/; early switching: switching.py; background process: service.py)."""
 
 from __future__ import annotations
@@ -800,6 +800,8 @@ def run(args) -> int:
         return _key_cmd(args, root, who)
     if cmd == "only-keys":
         return _only_keys_cmd(args, root, who)
+    if cmd == "gateway-policy":
+        return _gateway_policy_cmd(args, root, who)
     tz, at = when.zone(root), _now()
     end_words = getattr(args, "end", None) or getattr(args, "when", None)
     reset, wants_reset = None, when.is_reset(end_words)
@@ -1043,6 +1045,27 @@ def _only_keys_cmd(args, root: Path, who: str) -> int:
     return _emit(args, {"only_keys": on, "keys": len(keyed)}, text)
 
 
+POLICY_WORDS = {
+    "direct": "Helpers here never run through a model gateway.",
+    "gateway": "Helpers here run only through a model gateway; when it does not answer, the start waits.",
+    "fallback": "Helpers here run through a model gateway first; when it does not answer, they start on the "
+    "next account and the ticket says so.",
+    None: "Helpers here use the accounts in their order; when a gateway does not answer, the start waits.",
+}
+
+
+def _gateway_policy_cmd(args, root: Path, who: str) -> int:
+    """`orch usage gateway-policy [direct|gateway|fallback|off]` (ORCH-3949): how helper starts here use model
+    gateways. A person's choice; without one it only says how it is set. Never changes a run that is going."""
+    if args.state is not None:
+        _person_only(who)
+        from orch import config
+
+        config.set_key(root, "usage", "gateway_policy", None if args.state == "off" else args.state)
+    policy = routing.gateway_policy(root)
+    return _emit(args, {"gateway_policy": policy}, POLICY_WORDS[policy])
+
+
 def _token(args) -> str | None:
     """The gateway token (with --client-id: the service principal's client secret): from stdin with `--token -`,
     or typed (hidden) in a terminal. Never a word on the command line: it would stay in the shell's history and
@@ -1084,6 +1107,7 @@ def _gateway_cmd(args, root: Path, who: str) -> int:
         first=args.first,
         allowed=_allow(args.allow),
         client_id=args.client_id,
+        kind=args.kind,
     )
     r = gateway.check(root, a)
     result = {k: v for k, v in a.items() if k != "source"}
@@ -1107,7 +1131,7 @@ def _allow(words: list[str] | None) -> list[str] | None:
 def _gateway_models(args, root: Path) -> int:
     """`orch usage gateway <label> --models`: the names the gateway lists, the picked and allowed ones marked."""
     token = _token(args) if args.token is not None or args.url or args.client_id else None
-    r = gateway.listing(root, args.label, args.url, token, args.client_id)
+    r = gateway.listing(root, args.label, args.url, token, args.client_id, args.kind)
     by_name = {}
     for fam, name in r["picked"].items():
         by_name.setdefault(name, []).append(fam)
@@ -1457,9 +1481,23 @@ def main(argv=None) -> int:
     s.add_argument("--first", action="store_true", help="use it first")
     s.add_argument("--left", help="what is left on it now, as read at the provider, e.g. $74")
     s.add_argument("--by", help=BY)
-    s = p("gateway", "Add a model gateway (Databricks AI Gateway) helpers run through, or set it again")
+    s = p(
+        "gateway",
+        "Add a model gateway helpers run through (Databricks, Foundry, any address), or set it again",
+    )
     s.add_argument("label", help="what to call it on the page, e.g. 'Databricks EU'")
-    s.add_argument("--url", help="the Databricks workspace address, e.g. https://adb-123.azuredatabricks.net")
+    s.add_argument(
+        "--kind",
+        choices=gateway.KINDS,
+        help="databricks (default), anthropic (any Anthropic-style address), foundry (Microsoft Foundry), "
+        "openai (any OpenAI-style address); kept when it is set again",
+    )
+    s.add_argument(
+        "--url",
+        help="the address: a Databricks workspace (https://adb-123.azuredatabricks.net), "
+        "a gateway (https://gateway.example.com, OpenAI-style with /v1), "
+        "or Foundry (https://<resource>.services.ai.azure.com/anthropic)",
+    )
     s.add_argument(
         "--token", help="- to read the token from stdin (leave it out to type it; never the token here)"
     )
@@ -1497,6 +1535,17 @@ def main(argv=None) -> int:
     )
     s.add_argument(
         "state", nargs="?", choices=("on", "off"), help="on or off (leave it out to see how it is set)"
+    )
+    s.add_argument("--by", help=BY)
+    s = p(
+        "gateway-policy",
+        "How helpers here use model gateways: direct, gateway (only), fallback (gateway first) or off",
+    )
+    s.add_argument(
+        "state",
+        nargs="?",
+        choices=("direct", "gateway", "fallback", "off"),
+        help="leave it out to see how it is set",
     )
     s.add_argument("--by", help=BY)
     s = p("check", "Does each model gateway answer (one tiny message each)")

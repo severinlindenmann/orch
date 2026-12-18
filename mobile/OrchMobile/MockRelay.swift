@@ -702,6 +702,7 @@ actor MockRelay: RelayAPI {
     func messages(after: String?, limit: Int?) async throws -> ListResponse<PhoneMessage> {
         try await check()
         if empty { return ListResponse(items: [], next: nil) }
+        inboxNoteIfOn()
         // The real relay lists work updates (texts with `update`) in /messages too.
         let updateTexts = updateLog.map { u in
             PhoneMessage(message: TextMessage(id: u.id, from: u.workspace, to: "ph_iphone0001", type: "text", createdAt: u.at, ticket: u.ticket,
@@ -709,7 +710,7 @@ actor MockRelay: RelayAPI {
                                               key: u.key, replyTo: u.replyTo),
                          workspaceName: u.workspaceName)
         }
-        let all = (received + sentMessages + updateTexts + generalReceipts + Self.relayChanged.messages).filter { !removed.contains($0.workspaceId) }
+        let all = (received + sentMessages + updateTexts + generalReceipts + inboxNotes + Self.relayChanged.messages).filter { !removed.contains($0.workspaceId) }
             .sorted { ($0.message.createdAt, $0.id) > ($1.message.createdAt, $1.id) }
         var start = 0
         if let after {
@@ -817,10 +818,30 @@ actor MockRelay: RelayAPI {
         requests.append(r)
         let to = r.to
         if let mv = r.move { return mockMove(mv, r, to: to) }
+        if let a = r.inbox { return mockInbox(a, r, to: to) }
         if r.load == true {   // Load on open (ORCH-3541): the demo tickets already carry their full pages
             counter += 1
             let id = String(format: "m_ph0nesend%06d", counter)
             clientIds[r.clientId] = id
+            return SendReceipt(id: id, clientId: r.clientId)
+        }
+        if r.drop == true {   // Send to orch (ORCH-4004): the workspace keeps it in its Inbox and answers with one quiet ack
+            counter += 1
+            let id = String(format: "m_ph0nesend%06d", counter)
+            clientIds[r.clientId] = id
+            var body = TextBody(text: r.text ?? "", clientId: r.clientId, attachments: r.attachments ?? [])
+            body.isDrop = true
+            sentMessages.append(PhoneMessage(message: TextMessage(id: id, from: "ph_iphone0001", to: to, type: "text", createdAt: Self.now(), ticket: r.ticket, body: body),
+                                             workspaceName: names[to] ?? to, deliveredAt: nil, clientId: r.clientId))
+            guard autoDeliver else { return SendReceipt(id: id, clientId: r.clientId) }
+            deliver(id: id)
+            let n = max(1, (r.attachments?.count ?? 0) + ((r.text ?? "").isEmpty ? 0 : 1))
+            let words = r.ticket != nil ? "On PIL-12: \(n) item\(n == 1 ? "" : "s")" : "In the Inbox: \(n) item\(n == 1 ? "" : "s")"
+            generalReceipts.append(PhoneMessage(message: TextMessage(id: String(format: "m_dr0pack%010d", counter), from: to, to: "ph_iphone0001", type: "text",
+                                                                     createdAt: Self.now(), ticket: r.ticket,
+                                                                     body: TextBody(text: words, update: TextUpdate(kind: "ack"), general: r.ticket == nil ? true : nil),
+                                                                     replyTo: id),
+                                                workspaceName: names[to] ?? to))
             return SendReceipt(id: id, clientId: r.clientId)
         }
         sent.append((to, r.text ?? ""))
@@ -878,6 +899,94 @@ actor MockRelay: RelayAPI {
         }
         return SendReceipt(id: id, clientId: r.clientId)
     }
+    // MARK: Inbox (ORCH-4005): the workspace's Inbox as the phone's Inbox tab shows it
+
+    /// The demo Inbox shows from the start with `-startTab inbox` or `-demoInbox YES` (screenshots); any Inbox action or a
+    /// "+" drop starts it too.
+    private var inboxOn = UserDefaults.standard.string(forKey: "startTab") == "inbox" || UserDefaults.standard.bool(forKey: "demoInbox")
+    private var inboxRev = 0
+    private var inboxDone: [InboxSnapshot.Done] = []
+    private var inboxNotes: [PhoneMessage] = []
+    static let kitchen = InboxSnapshot.TicketRef(id: "t_kitch412", key: "PIL-412", title: "Kitchen offer Meier")
+    private var inboxGroups: [InboxSnapshot.Group] = {
+        let ago = { (m: Double) in ISO8601DateFormatter().string(from: Date().addingTimeInterval(-m * 60)) }
+        let meta = InboxSnapshot.Meta(taken: String(ago(3).prefix(19)), place: "47.3769, 8.5417", camera: "iPhone 17")
+        return [
+            .init(batch: "b_kitchen00000001", cameAt: ago(2), source: "phone", mine: true, fromName: "Severin",
+                  proposal: .init(ticket: MockRelay.kitchen, sure: 72, why: "Same place and time as the site visit on PIL-412. The voice note names Brunner and the offer."),
+                  items: [.init(id: "m_ib00000000000001", kind: "picture", name: "Kitchen, left wall.heic", meta: meta, where: "waiting"),
+                          .init(id: "m_ib00000000000002", kind: "picture", name: "Kitchen, counter.heic", meta: meta, where: "waiting"),
+                          .init(id: "m_ib00000000000003", kind: "picture", name: "Cupboard doors.heic", meta: meta, where: "waiting"),
+                          .init(id: "m_ib00000000000004", kind: "voice", words: "The counter is three metres twenty. On the left wall the outlet moves.", where: "waiting")]),
+            .init(batch: "b_mailinvoice0001", cameAt: ago(95), source: "mail", fromName: "offers@example.com",
+                  proposal: .init(why: "No open ticket is about this invoice."),
+                  items: [.init(id: "m_ib00000000000005", kind: "file", name: "Invoice 2026-118.pdf", words: "Invoice for the December delivery", where: "waiting")]),
+        ]
+    }()
+
+    private func inboxView() -> InboxSnapshot {
+        let waiting = inboxGroups.reduce(0) { $0 + $1.items.filter(\.waiting).count }
+        return InboxSnapshot(rev: inboxRev, at: Self.now(), waiting: waiting, byItselfToday: nil, done: inboxDone.isEmpty ? nil : Array(inboxDone.suffix(10)),
+                             groups: inboxGroups.sorted { (!$0.items.contains(where: \.waiting) ? 1 : 0, $1.cameAt) < (!$1.items.contains(where: \.waiting) ? 1 : 0, $0.cameAt) })
+    }
+
+    private func sendInboxNote(from ws: String = pilatus) {
+        inboxOn = true
+        inboxRev += 1; counter += 1
+        let v = inboxView()
+        var body = TextBody(text: v.waiting == 0 ? "Inbox: nothing waiting" : "Inbox: \(v.waiting) waiting", update: TextUpdate(kind: "note"), general: true)
+        body.inboxView = v; body.isInbox = true
+        inboxNotes = [PhoneMessage(message: TextMessage(id: String(format: "m_inb0xv1ew%06d", counter), from: ws, to: "ph_iphone0001", type: "text",
+                                                        createdAt: Self.now(), ticket: nil, body: body), workspaceName: names[ws] ?? ws)]
+    }
+
+    /// The demo Inbox note, once the demo Inbox is on (the first read sends it).
+    private func inboxNoteIfOn() { if inboxOn && inboxNotes.isEmpty { sendInboxNote() } }
+
+    /// "+" in the demo: the drop shows in the Inbox at once.
+    func dropIntoInbox(files: [String], text: String?, workspace: String) {
+        counter += 1
+        var items = files.enumerated().map { i, n in
+            InboxSnapshot.Item(id: String(format: "m_ib%02d%012d", i, counter), kind: n.lowercased().hasSuffix(".m4a") ? "voice" : "picture", name: n, where: "waiting")
+        }
+        if let t = text, !t.isEmpty { items.append(.init(id: String(format: "m_ibtx%012d", counter), kind: "text", words: t, where: "waiting")) }
+        guard !items.isEmpty else { return }
+        inboxGroups.insert(.init(batch: String(format: "b_mockdrop%06d", counter), cameAt: Self.now(), source: "phone", mine: true, items: items), at: 0)
+        sendInboxNote(from: workspace)
+    }
+
+    private func mockInbox(_ a: InboxAction, _ r: SendRequest, to: String) -> SendReceipt {
+        counter += 1
+        let id = String(format: "m_ph0nein6x%06d", counter)
+        clientIds[r.clientId] = id
+        var body = TextBody(clientId: r.clientId, general: true)
+        body.inbox = a; body.isInbox = true
+        sentMessages.append(PhoneMessage(message: TextMessage(id: id, from: "ph_iphone0001", to: to, type: "text", createdAt: Self.now(), ticket: nil, body: body),
+                                         workspaceName: names[to] ?? to, deliveredAt: Self.now(), clientId: r.clientId))
+        let ids = Set(a.items ?? [])
+        var done = InboxSnapshot.Done(clientId: r.clientId, ok: true)
+        func move(_ change: (inout InboxSnapshot.Item) -> Void) {
+            for g in inboxGroups.indices { for i in inboxGroups[g].items.indices where ids.contains(inboxGroups[g].items[i].id) { change(&inboxGroups[g].items[i]) } }
+        }
+        switch a.do {
+        case .put:
+            let t = a.ticket == Self.kitchen.id ? Self.kitchen : InboxSnapshot.TicketRef(id: a.ticket ?? "t_unknown", title: "A ticket")
+            move { $0.where = "ticket"; $0.ticket = t; $0.how = "person" }
+            done.ticket = t
+        case .new:
+            let t = InboxSnapshot.TicketRef(id: "t_mocknew01", key: "PIL-30", title: a.title ?? "Files from the Inbox")
+            move { $0.where = "ticket"; $0.ticket = t; $0.how = "person" }
+            done.ticket = t
+        case .back, .restore: move { $0.where = "waiting"; $0.ticket = nil }
+        case .delete: for g in inboxGroups.indices { inboxGroups[g].items.removeAll { ids.contains($0.id) } }
+        case .load: break
+        }
+        inboxGroups.removeAll { $0.items.isEmpty }
+        if a.do != .load { inboxDone.append(done) }
+        sendInboxNote(from: to)
+        return SendReceipt(id: id, clientId: r.clientId)
+    }
+
     static let mockQuarterly = SortedPlace(kind: "ticket", ticket: "t_7k3f9q", key: "PIL-12", title: "Quarterly numbers")
     static let mockWebsite = SortedPlace(kind: "ticket", ticket: "t_9m2x4b", key: "PIL-14", title: "Website launch")
     /// The workspace's quiet General note with its line about one of this phone's texts (relay-api.md "Sorted for you").

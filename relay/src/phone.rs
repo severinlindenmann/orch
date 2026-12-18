@@ -1096,7 +1096,7 @@ async fn send(
                 let own = first.is_some_and(|m| {
                     let body = store::open_payload(&app.key, &m).0;
                     body["general"] != true
-                        && ["move", "load", "join"]
+                        && ["move", "load", "join", "inbox"]
                             .iter()
                             .all(|k| body.get(*k).is_none())
                 });
@@ -1158,6 +1158,8 @@ async fn send(
             "move",
             "load",
             "join",
+            "drop",
+            "inbox",
         ] {
             if !v[k].is_null() {
                 b.insert(k.into(), v[k].clone());
@@ -1817,6 +1819,13 @@ pub async fn push_message(app: &AppState, q: &Value) {
     let text: String = match key {
         Some(k) => format!("{k} · {text}"),
         None => text,
+    };
+    // ORCH-4413: "World Trip 2027 · DM1-12 · title": a question of a Space ticket starts with the Space's name
+    let text: String = match crate::rules::space_name(&q["body"]) {
+        Some(s) if q["type"] == "question" => {
+            format!("{} · {text}", crate::rules::push_space_name(s))
+        }
+        _ => text,
     };
     // ORCH-3692: a link in a text to the person's own phone is whole (A1, with its view token or file key);
     // Apple and the lock screen get only the word "link"

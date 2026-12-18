@@ -164,6 +164,21 @@ final class SendSigningTests: XCTestCase {
         XCTAssertEqual(m["body"], .object(["client_id": .string(cid), "general": .bool(true), "text": .string("Hi")]), "and on a text to General")
     }
 
+    /// ORCH-3550: a key kept on the phone rides signed in `ext.keep_key`; the body (what the relay rebuilds) is unchanged.
+    func testAKeptKeyRidesSignedInExt() throws {
+        let k = Curve25519.Signing.PrivateKey()
+        let r = SendRequest(to: ws, clientId: cid, text: "shop: [key shop-api-key]", ticket: "t_abc123")
+        let e = try XCTUnwrap(MessageSigner.sign(r, phoneId: ph, key: k, keptKey: KeptKey(name: "shop-api-key", value: "value-of-the-key")) { _ in nil })
+        let m = try check(e, key: k)
+        XCTAssertEqual(m["body"], .object(["client_id": .string(cid), "text": .string("shop: [key shop-api-key]")]))
+        XCTAssertEqual(m["ext"], .object(["keep_key": .object(["name": .string("shop-api-key"), "value": .string("value-of-the-key")])]))
+        XCTAssertNil(try check(try XCTUnwrap(MessageSigner.sign(r, phoneId: ph, key: k) { _ in nil }), key: k)["ext"])
+        // the relay lists the phone's own text with its envelope: one with a kept key is never kept on the phone
+        XCTAssertNil(KeyCarry.withoutKeptKey(e))
+        let plain = try XCTUnwrap(MessageSigner.sign(r, phoneId: ph, key: k) { _ in nil })
+        XCTAssertEqual(KeyCarry.withoutKeptKey(plain), plain)
+    }
+
     func testFilesAreSignedBySizeAndHash() throws {
         let k = Curve25519.Signing.PrivateKey()
         var r = SendRequest(to: ws, clientId: cid, text: "Photo")
@@ -370,5 +385,16 @@ final class PhonePairingKeyTests: XCTestCase {
         XCTAssertNotNil(PhoneKey.fingerprint())
         await model.signOut()
         XCTAssertNil(PhoneKey.current())
+    }
+
+    /// Send to orch (ORCH-4004): the relay copies `drop` into the body, so the signed body carries it too.
+    func testTheSignedBodyCarriesDrop() throws {
+        var r = SendRequest(to: "ws_abcdefghij", clientId: UUID().uuidString.lowercased(), text: "x")
+        r.drop = true
+        let env = try XCTUnwrap(MessageSigner.sign(r, phoneId: "ph_abcdefghij", key: Curve25519.Signing.PrivateKey()) { _ in nil })
+        let bytes = try XCTUnwrap(MessageSignature.b64urlDecodeStrict(env.signed))
+        let written = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any])
+        let body = try XCTUnwrap(written["body"] as? [String: Any])
+        XCTAssertEqual(body["drop"] as? Bool, true, "the relay copies drop into the body: what the phone wrote must say it too")
     }
 }

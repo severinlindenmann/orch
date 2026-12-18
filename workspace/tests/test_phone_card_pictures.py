@@ -1,10 +1,11 @@
 """ORCH-3205: the pictures of a Review card reach the phone like the Review page shows them. A report had 15
 choice-card pictures held back by the phone secret check (only plain PNGs passed it): a JPEG now gets the
-photo check proof photos get, a PNG goes without its extra chunks, `orch ask` warns at once about a picture
-that still will not go, and the question keeps how many did not (the Review page says it)."""
+photo check proof photos get, a PNG keeps its metadata (ORCH-3998), `orch ask` warns at once about a
+picture that still will not go, and the question keeps how many did not (the Review page says it)."""
 
 import hashlib
 import json
+import zlib
 
 from test_phone_cards import _chunk, card_questions, conn, png  # noqa: F401 - conn is a fixture
 
@@ -63,34 +64,33 @@ def test_jpeg_option_pictures_reach_the_phone(proj, new_ticket, conn):  # noqa: 
     assert "phone_missing" not in stored(proj, tid, q["id"])
 
 
-def test_a_png_goes_without_its_extra_chunks(proj, new_ticket, conn):  # noqa: F811
+def test_a_png_goes_with_its_metadata(proj, new_ticket, conn):  # noqa: F811
+    """ORCH-3998: the colour profile and text chunks are read by the scan and sent, never dropped."""
     tid = new_ticket()
     plain = png(3)
     head, iend = plain[:-12], plain[-12:]
-    fancy = head + _chunk(b"iCCP", b"Display P3\x00\x00xyz") + _chunk(b"tEXt", b"Software\x00shot") + iend
-    fancy += b"PK\x03\x04 something behind the picture"
-    assert not phone_view._image_clean(fancy)
-    q = choice(proj, tid, {"a.png": fancy, "b.png": png(4)})
+    profile = b"Display P3\x00\x00" + zlib.compress(b"profile bytes")
+    fancy = head + _chunk(b"iCCP", profile) + _chunk(b"tEXt", b"Software\x00shot") + iend
+    assert phone_view._image_clean(fancy)
+    behind = fancy + b"PK\x03\x04 something behind the picture"
+    q = choice(proj, tid, {"a.png": fancy, "b.png": behind})
     assert phone_view.sync_cards(proj) == [f"{tid}:{q['id']}"]
     (m,) = card_questions(conn)
-    f0 = m["body"]["card_files"][0]
-    assert conn.blobs[f0["blob_id"]] == plain  # the sent copy: only the plain chunks, nothing behind IEND
-    assert f0["size"] == len(plain) and f0["sha256"] == hashlib.sha256(plain).hexdigest()
-    assert "phone_missing" not in stored(proj, tid, q["id"])
+    (f0,) = m["body"]["card_files"]
+    assert conn.blobs[f0["blob_id"]] == fancy  # the file as it is, every chunk kept
+    assert f0["size"] == len(fancy) and f0["sha256"] == hashlib.sha256(fancy).hexdigest()
+    assert stored(proj, tid, q["id"])["phone_missing"] == 1  # data behind IEND: held back, never cut off
 
 
-def test_plain_png_leaves_what_it_can_not_clean():
+def test_a_png_the_scan_can_not_read_whole_is_not_clean():
     plain = png(5)
-    assert phone_view._plain_png(plain) == plain
+    assert phone_view._image_clean(plain)
     odd = plain[:-12] + _chunk(b"ABCD", b"x") + plain[-12:]  # an unknown critical chunk
-    assert phone_view._plain_png(odd) == odd and not phone_view._image_clean(odd)
-    cut = plain[:-6]  # no whole IEND
-    assert phone_view._plain_png(cut) == cut
-    assert phone_view._plain_png(gif()) == gif()
-    animated = (
-        plain[:-12] + _chunk(b"acTL", bytes(8)) + plain[-12:]
-    )  # an animated PNG stays as it is (refused)
-    assert phone_view._plain_png(animated) == animated and not phone_view._image_clean(animated)
+    assert not phone_view._image_clean(odd)
+    assert not phone_view._image_clean(plain[:-6])  # no whole IEND
+    assert not phone_view._image_clean(gif())
+    animated = plain[:-12] + _chunk(b"acTL", bytes(8)) + plain[-12:]
+    assert not phone_view._image_clean(animated)
 
 
 def test_a_jpeg_with_an_archive_in_its_metadata_is_held_back():
@@ -102,7 +102,9 @@ def test_a_jpeg_with_an_archive_in_its_metadata_is_held_back():
 
 def test_a_picture_that_still_can_not_go_is_counted_and_said(proj, run, new_ticket, conn):  # noqa: F811
     tid = new_ticket()
-    q = choice(proj, tid, {"a.gif": gif(), "b.png": png(6), "c.jpg": jpeg(b"\xff\xfe\x00\x05hi!")})  # COM
+    q = choice(
+        proj, tid, {"a.gif": gif(), "b.png": png(6), "c.jpg": jpeg(b"\xff\xe1\x00\x10PK\x03\x04 zipped!!!")}
+    )
     t = tickets.load(proj, tid)
     problems = phone_view.card_phone_problems(proj, tid, q["card"], q["shown"])
     assert [p.split(" ", 1)[0] for p in problems] == ["a.gif", "c.jpg"]
