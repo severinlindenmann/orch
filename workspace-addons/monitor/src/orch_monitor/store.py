@@ -213,6 +213,9 @@ def audit(root: Path, entry: dict) -> None:
     # pending stops are saved (ORCH-3825)
     with contextlib.suppress(OSError), open(p, "a", encoding="utf-8") as f:
         f.write(line + "\n")
+    from . import rulelines
+
+    rulelines.record(root, entry)  # the one rules log (ORCH-4334); never raises
 
 
 def hide(value):
