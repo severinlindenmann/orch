@@ -1134,7 +1134,7 @@
   "chat_notes": [],
   "checks_own_stop": false,
   "dashboard": {
-   "icon": "chart",
+   "icon": "monitor",
    "label": "Monitor",
    "order": 38,
    "subtitle": "This computer's processor, memory, disks and helper programs, and what the rules did."
@@ -1833,6 +1833,11 @@
     "summary": "Put a Bin entry or a removed shared skill back, never over another skill",
     "who": "people",
     "writes": []
+   },
+   "seen": {
+    "summary": "Mark the new and changed shared skills as seen, so the note goes away",
+    "who": "people",
+    "writes": []
    }
   },
   "agents_block": "skills/orch-skills/AGENTS-block.md",
@@ -1968,7 +1973,7 @@
   "home_card": [],
   "leave": false,
   "name": "skills",
-  "needs": false,
+  "needs": true,
   "orch_api": 1,
   "page": {
    "label": "Open Skills",
