@@ -112,7 +112,9 @@ def test_only_the_admins_own_key_counts(admin, ws):
     # a workspace key of the same name shadows the admin's: not the admin's gateway any more
     keystore.add(ws, "gateway-mgmt", "json", json.dumps(shared(token="mine-0123456789abcdef")))
     assert not gateway.has_key(ws, a)
-    assert gateway.from_admin(ws)["removed"] == [LABEL]
+    assert gateway.from_admin(ws) == {"added": [], "removed": []}  # kept with its rules, just not usable
+    keystore.remove(ws, "gateway-mgmt")
+    assert gateway.has_key(ws, a)
 
 
 def test_keys_that_are_not_gateways_are_left_alone(admin, ws):

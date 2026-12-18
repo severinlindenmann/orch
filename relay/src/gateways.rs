@@ -244,6 +244,10 @@ pub fn put(c: &Connection, key: &Key, name: &str, spec: &Value) -> Res<bool> {
             .and_then(|b| serde_json::from_slice::<Map<String, Value>>(&b).ok())
         {
             for (k, v) in old {
+                // the Databricks header was added for that kind only: another kind drops it
+                if kind != "databricks" && k == DATABRICKS_HEADER.0 {
+                    continue;
+                }
                 headers.entry(k).or_insert(v);
             }
         }
@@ -424,6 +428,11 @@ mod tests {
             "https://gateway.example.com/?key=1",
             "https://gateway.example.com/#x",
             "https://intranet",
+            "https://[::ffff:127.0.0.1]",
+            "https://[::ffff:10.0.0.1]",
+            "https://0.0.0.0",
+            "https://[::]",
+            "https://2130706433",
             "",
         ] {
             assert!(check_url(bad).is_err(), "{bad}");

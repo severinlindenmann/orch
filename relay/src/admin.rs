@@ -1298,6 +1298,7 @@ async fn del_gateway(
     Path(name): Path<String>,
 ) -> Res<StatusCode> {
     guard(&app, &h)?;
+    gateway_name(&name)?;
     let c = app.db.lock().unwrap();
     let tx = c.unchecked_transaction()?;
     let Some(had) = crate::gateways::remove(&tx, &name)? else {
@@ -1328,6 +1329,7 @@ async fn put_gateway_key(
     body: Bytes,
 ) -> Res<Json<Value>> {
     guard(&app, &h)?;
+    gateway_name(&name)?;
     let token = crate::gateways::check_token(&parse_body(&body)?)?;
     let c = app.db.lock().unwrap();
     if !crate::gateways::exists(&c, &name)? {
@@ -1363,6 +1365,7 @@ async fn del_gateway_key(
     Path((name, ws)): Path<(String, String)>,
 ) -> Res<StatusCode> {
     guard(&app, &h)?;
+    gateway_name(&name)?;
     let c = app.db.lock().unwrap();
     let tx = c.unchecked_transaction()?;
     if !crate::gateways::remove_key(&tx, &name, &ws)? {

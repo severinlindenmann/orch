@@ -699,13 +699,18 @@ def from_admin(root: Path) -> dict:
     done: dict = {"added": [], "removed": []}
     try:
         offered = _admin_offered(root)
+        from orch import keystore
+
+        # an admin key that is still there but shadowed or unreadable keeps its account (and the person's rules):
+        # only a key the admin took back removes it
+        present = {r.get("name") for r in keystore.list_keys(root) if r.get("source") == "admin"}
     except Exception:  # noqa: BLE001 - no guarded home, a damaged key file, an older orch: nothing changes
         return done
     try:
         doc = store.load(root)["accounts"]
         have = {(a.get("gateway") or {}).get("keyname"): a for a in doc if a.get("gateway")}
         stale = [
-            a for a in doc if a.get("admin") and a.get("gateway") and a["gateway"]["keyname"] not in offered
+            a for a in doc if a.get("admin") and a.get("gateway") and a["gateway"]["keyname"] not in present
         ]
         drift = [
             a
@@ -720,7 +725,7 @@ def from_admin(root: Path) -> dict:
         with store.change(root) as (accounts, rows):
             for a in [a for a in accounts if a.get("admin") and a.get("gateway")]:
                 g = a["gateway"]
-                if g["keyname"] not in offered:  # taken back: the account goes (its spend history stays)
+                if g["keyname"] not in present:  # taken back: the account goes (its spend history stays)
                     accounts.remove(a)
                     rows.append(
                         store._line(
@@ -728,6 +733,8 @@ def from_admin(root: Path) -> dict:
                         )
                     )
                     done["removed"].append(a["label"])
+                    continue
+                if g["keyname"] not in offered:  # shadowed or unreadable: kept, has_key says it is not usable
                     continue
                 kind = offered[g["keyname"]]["kind"]
                 if kind != kind_of(a):  # the admin changed its kind: the helper tool follows
