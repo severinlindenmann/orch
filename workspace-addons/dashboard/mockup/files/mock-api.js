@@ -14,7 +14,8 @@
   const T = D.tickets, stars = new Set(files.filter(f => D.starred.includes(f.name)).map(f => pathOf(f)));
   function pathOf(f) { return f.ticket ? '.orch/tickets/' + tid(f.ticket) + '/artifacts/' + f.name : (f.folder ? f.folder + '/' : '') + f.name; }
   const row = f => ({path: pathOf(f), name: f.name, folder: f.ticket ? '.orch/tickets/' + tid(f.ticket) + '/artifacts' : f.folder, kind: kind(f) === 'file' ? 'file' : kind(f),
-    word: f.word || (/\.xlsx$/.test(f.name) ? 'Excel sheet' : WORD[kind(f)] || 'Other file'), size: f.size, changed: secs(f.changed), ticket: f.ticket ? tid(f.ticket) : null, title: f.title, private: false});
+    word: f.word || (/\.xlsx$/.test(f.name) ? 'Excel sheet' : WORD[kind(f)] || 'Other file'), size: f.size, changed: secs(f.changed), ticket: f.ticket ? tid(f.ticket) : null, title: f.title, private: false,
+    thumb: kind(f) === 'picture' ? f.src || f.thumb : undefined});  // the mockup's picture: the page shows it on its row and tile
   const rows = files.map(row), byPath = new Map(files.map(f => [pathOf(f), f]));
   const own = rows.filter(r => !r.ticket);
 
@@ -39,7 +40,7 @@
       if (!fs.length) return;
       const old = t.status === 'done' && (now - Date.parse(t.done + 'T12:00:00Z') / 1000) / 86400 > 30;
       const part = t.status === 'done' ? (old ? 'earlier' : 'done') : t.status;
-      parts[part].push({id: tid(t.key), key: t.key, title: t.title, status: t.status, files: fs, newest: fs[0].changed});
+      parts[part].push({id: tid(t.key), key: t.key, title: t.title, status: t.status, count: fs.length, newest: fs[0].changed});
     });
     const label = {working: 'Working', review: 'In review', done: 'Done', earlier: 'Earlier'};
     return {groups: Object.keys(parts).filter(k => parts[k].length).map(k => ({id: k, label: label[k], tickets: parts[k].sort((a, b) => b.newest - a.newest)}))};
@@ -76,6 +77,8 @@
     if (path === '/api/tree') return tree();
     if (path === '/api/folder') return folder(p.get('p') || '', p);
     if (path === '/api/tickets') return tickets();
+    // like the server: each ticket's files only when the gallery shows its part
+    if (path === '/api/ticket-files') return {files: Object.fromEntries((p.get('ids') || '').split(',').filter(Boolean).map(id => [id, rows.filter(r => r.ticket === id).sort((a, b) => b.changed - a.changed)]))};
     if (path === '/api/search') return search(p.get('q') || '', p.get('names') === '1');
     if (path === '/api/recent') return {files: rows.slice().sort((a, b) => b.changed - a.changed).slice(0, 30)};
     if (path === '/api/new') return {files: rows.filter(r => r.changed > secs(D.lastLooked)).sort((a, b) => b.changed - a.changed)};
