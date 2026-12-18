@@ -683,6 +683,9 @@ def hooks_doc(name: str, run_id: str, root: Path | None = None) -> dict | None:
             for event, cmd in hooks.items()
         }
     }
+    # the tool's own settings for a run (adapter `run_settings`): Claude's "tui": "default" keeps its
+    # fullscreen-renderer question off the screen of a helper nobody watches (ORCH-4416)
+    doc.update(load(name, root).get("run_settings") or {})
     for event, groups in ((reminder_doc(name, root) or {}).get("hooks") or {}).items():
         doc["hooks"].setdefault(event, [])
         doc["hooks"][event] += groups  # its own group: the run-event group's matcher does not apply
