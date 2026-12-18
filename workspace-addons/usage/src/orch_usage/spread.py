@@ -18,7 +18,8 @@ from . import store
 
 STARTS = "starts.json"
 SCHEMA = "orch.usage-starts/1"
-COUNTED = ("held", "started", "done", "routed")  # routed: ORCH-4397, see picker.COUNTED
+COUNTED = ("held", "started", "done")
+ROUTED = "routed"  # ORCH-4397: a helper start for Started today only, never counted (see picker.COUNTED)
 DAYS = 7
 TODAY_MAX = 30  # starts listed per account on the page; the count stays exact
 KIND_WORDS = {
@@ -47,7 +48,7 @@ def _starts(root: Path) -> list[dict]:
         return []
     if not isinstance(data, dict) or data.get("schema") != SCHEMA or not isinstance(data.get("starts"), dict):
         return []
-    return [e for e in data["starts"].values() if isinstance(e, dict) and e.get("state") in COUNTED]
+    return [e for e in data["starts"].values() if isinstance(e, dict) and e.get("state") in (*COUNTED, ROUTED)]
 
 
 def _money(e: dict) -> float:
@@ -110,18 +111,20 @@ def build(root: Path, accounts: list[dict], at: datetime | None = None) -> dict:
         p = per.setdefault(
             src, {"starts": [0] * DAYS, "dollars": [0.0] * DAYS, "kinds": {}, "label": e.get("label")}
         )
+        if e.get("state") == ROUTED:  # a helper start: listed today, never counted as a start or money
+            if i == DAYS - 1:
+                p.setdefault("today", []).append(_started(e))
+            continue
         p["starts"][i] += 1
         p["dollars"][i] = round(p["dollars"][i] + _money(e), 4)
         if i == DAYS - 1:
             kind = KIND_WORDS.get(str(e.get("kind")), "Helpers")
             p["kinds"][kind] = p["kinds"].get(kind, 0) + 1
-            if e.get("state") == "routed":  # a helper start (a credit skill's ask is no helper)
-                p.setdefault("today", []).append(_started(e))
     total = sum(p["starts"][-1] for p in per.values())
     # ORCH-943: every workspace on this computer counts toward the same limits; the split shows who used what today
     split: dict[str, dict] = {}
     for e in _starts(root):
-        if e.get("day") != days[-1]:
+        if e.get("day") != days[-1] or e.get("state") == ROUTED:
             continue
         w = split.setdefault(str(e.get("workspace") or "This workspace"), {"starts": 0, "dollars": 0.0})
         w["starts"] += 1

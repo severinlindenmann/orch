@@ -32,7 +32,7 @@ def test_a_start_on_the_first_account_says_first_in_order(cli, fake_switcher, ws
     assert e["label"] == "first" and e["model"] == "opus" and e["key"] == "DM1-48"
     assert e["why"] == "First in your order, and it had room." and "dollars" not in e
     row = _today(ws, "first")
-    assert row["starts"] == 1 and row["today"][0]["title"] == "Export CSV"
+    assert row["helpers"] == 1 and row["today"][0]["title"] == "Export CSV"
 
 
 def test_a_fable_start_past_the_main_stop_says_why_it_went_to_the_second(cli, fake_switcher, ws):
@@ -75,7 +75,7 @@ def test_routed_starts_never_expire_and_hold_no_money(ws):
     picker.routed(ws, {"ticket": "t_2"}, a, "code", None, "x", datetime(2026, 12, 19, 7, 0, tzinfo=UTC))
     states = {e["ticket"]: e["state"] for e in _routed(ws)}
     assert states == {"t_1": "routed", "t_2": "routed"}  # 25 hours later: still routed, not "failed"
-    assert picker.spread(ws, "2026-12-18") == {"a_1": {"label": "first", "starts": 1, "dollars": 0.0}}
+    assert picker.spread(ws, "2026-12-18") == {}  # never counted as a start (shares, limits, the day's split)
 
 
 def test_a_broken_starts_file_never_stops_a_start(cli, fake_switcher, ws):
@@ -95,7 +95,8 @@ def test_the_page_list_is_capped_but_the_count_is_exact(ws):
     row = spread.build(
         ws, [{"id": "a_1", "label": "first", "type": "subscription", "rule": store.empty_rule()}]
     )["sources"][0]
-    assert row["starts"] == spread.TODAY_MAX + 3 and len(row["today"]) == spread.TODAY_MAX
+    assert row["helpers"] == spread.TODAY_MAX + 3 and len(row["today"]) == spread.TODAY_MAX
+    assert row["starts"] == 0  # a routed helper start is no counted start
     assert row["today"][0]["at"] > row["today"][-1]["at"]
 
 
@@ -171,4 +172,4 @@ def test_a_credit_ask_is_no_helper_start_in_the_list(ws):
     row = spread.build(
         ws, [{"id": "a_1", "label": "first", "type": "subscription", "rule": store.empty_rule()}]
     )["sources"][0]
-    assert row["starts"] == 2 and row["helpers"] == 1 and row["today"][0]["ticket"] == "t_1"
+    assert row["starts"] == 1 and row["helpers"] == 1 and row["today"][0]["ticket"] == "t_1"

@@ -63,9 +63,10 @@ STARTED_HOURS = (
 KEEP_DAYS = 8
 MONEY_TYPES = ("api-key", "helper-tool")
 OPEN = ("held", "started")
-# ORCH-4397: "routed" is a helper start the core's before-start question sent to an account (routing.decide). It
-# holds no money and never expires as crashed; it only says which account the start ran on and why.
-COUNTED = ("held", "started", "done", "routed")
+# ORCH-4397: "routed" (not counted here) is a helper start the core's before-start question sent to an account
+# (routing.decide). It holds no money, never expires as crashed and never counts toward a share or a day's starts; it
+# only says which account the start ran on and why (spread.build lists it under Started today).
+COUNTED = ("held", "started", "done")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DAY_WORDS = dict(zip(DAYS, ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")))
 # Dollars held for one start until its real spend is known: medians per ticket from our own records (ORCH-656).

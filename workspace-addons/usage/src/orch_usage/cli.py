@@ -432,7 +432,7 @@ def gather(root: Path, recent: bool = False) -> dict:
     warnings: list[str] = []
     found = switching.last_found(root, _now()) if recent else None
     try:
-        found = found if found is not None else cswap.read()
+        found = found if found is not None else cswap.read(routing.READ_SECONDS if recent else cswap.TIMEOUT)
     except cswap.ReaderError as e:
         warnings.append(str(e))
     if found is None and not warnings:
