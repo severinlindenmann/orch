@@ -192,26 +192,31 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       if (phase) wrap.setAttribute('data-listening', ''); else wrap.removeAttribute('data-listening');
       if (phase === 'rec') strip.setAttribute('data-rec', ''); else strip.removeAttribute('data-rec');
       if (!phase) { strip.replaceChildren(); return; }
-      if (phase === 'busy') { strip.replaceChildren(wave(), h('span', {}, 'Writing down your words…')); return; }
+      const cancel = h('button', {type:'button', className:'btn sm ghost', 'data-key':'voice-field-cancel'}, 'Cancel');
+      cancel.onclick = () => stopAll();
+      // writing down can take a while: Cancel stays, and takes the focus Stop had
+      if (phase === 'busy') { strip.replaceChildren(wave(), h('span', {}, 'Writing down your words…'), h('span', {className:'grow'}), cancel); cancel.focus(); return; }
       const stop = h('button', {type:'button', className:'btn outline sm', 'data-key':'voice-field-stop', disabled:phase !== 'rec'});
       stop.innerHTML = icon('stop', 16);
       stop.append(h('span', {}, 'Stop'));
       stop.onclick = () => fieldAt?.rec?.stop();
-      const cancel = h('button', {type:'button', className:'btn sm ghost', 'data-key':'voice-field-cancel'}, 'Cancel');
-      cancel.onclick = () => stopAll();
       strip.replaceChildren(wave(), h('span', {}, phase === 'rec' ? 'Listening ' : 'Asking for the microphone… ',
-        phase === 'rec' ? h('span', {className:'live-voice-t'}, liveVoiceClock(secs)) : null), h('span', {className:'grow'}), stop, cancel);
+        phase === 'rec' ? h('span', {className:'live-voice-t', 'aria-hidden':'true'}, liveVoiceClock(secs)) : null), h('span', {className:'grow'}), stop, cancel);
     };
     const end = (note, err, focusMic) => {
       clearInterval(timer); timer = null; fieldAt = null; show('');
       say(note, err);
-      requestAnimationFrame(() => (focusMic || !note || err ? mic : input).focus({preventScroll:true}));
+      // back to the box or Speak, unless the person went on to something else meanwhile
+      const here = !document.activeElement || document.activeElement === document.body || wrap.contains(document.activeElement);
+      if (here) requestAnimationFrame(() => (focusMic || !note || err ? mic : input).focus({preventScroll:true}));
     };
     // cancel: the recording is dropped, or the words that are being written down are not used
     const stopAll = () => {
       if (!fieldAt) return;
       if (fieldAt.ctl) { fieldAt.ctl.abort(); end('', false, true); return; }
-      fieldAt.rec?.cancel();
+      const rec = fieldAt.rec;
+      end('', false, true);  // at once, also while the browser still asks: the recorder's late calls are ignored
+      rec?.cancel();
     };
     const words = async file => {
       const ctl = new AbortController(), mine = fieldAt;
@@ -231,7 +236,7 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       input.value = liveVoiceJoin(input.value, text, input.maxLength);
       input.dispatchEvent(new Event('input', {bubbles:true}));  // the form keeps it as typing (validity, height, draft)
       end(done, false);
-      requestAnimationFrame(() => input.setSelectionRange(input.value.length, input.value.length));
+      if (document.activeElement === input || wrap.contains(document.activeElement) || document.activeElement === document.body) requestAnimationFrame(() => input.setSelectionRange(input.value.length, input.value.length));
     };
     mic.onclick = () => {
       if (fieldAt) return;
@@ -250,7 +255,7 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       fieldAt = {rec};
       show('ask');
       timer = setInterval(() => {
-        if (!wrap.isConnected) { stopAll(); return; }  // the page or window closed: release the microphone
+        if (!wrap.isConnected || !wrap.getClientRects().length) { stopAll(); return; }  // the page or window closed: release the microphone
         const t = strip.querySelector('.live-voice-t');
         if (t && fieldAt?.rec) t.textContent = liveVoiceClock(fieldAt.rec.secs());
       }, 500);
@@ -268,6 +273,7 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
     if (!b || b.disabled) return;
     const id = b.dataset.session, what = b.dataset.liveVoice;
     if (what === 'start' && liveVoiceAt && liveVoiceAt.id !== id) window.orch?.toast?.(LIVE_VOICE_ELSEWHERE, 'ok');
+    else if (what === 'start' && fieldAt) window.orch?.toast?.('Another box is listening. Stop or cancel it there, then press Speak here.', 'ok');
     else if (what === 'start') liveVoiceStart(id);
     else if (what === 'stop' && live(id) === 'rec') liveVoiceRec?.stop();
     else if (what === 'cancel' && liveVoiceAt?.id === id) liveVoiceCancel();
