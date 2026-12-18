@@ -7011,7 +7011,40 @@ def refresh(root: Path) -> str:
         msg += "\nSkipped: " + "; ".join(skipped)
     if gone_line:
         msg += "\n" + gone_line
+    keys_line = _keys_to_turn_on(root, snap, names)
+    if keys_line:
+        msg += "\n" + keys_line
     return msg
+
+
+def _keys_to_turn_on(root: Path, snap: dict, names: list[str]) -> str:
+    """MGMT-137: a shared skill names the keys it needs (`requires-logins` in its header); a stored key no
+    profile uses yet is turned on for helpers with one click on the Skills page, said here once per refresh.
+    Never raises (the refresh itself already worked)."""
+    try:
+        stored = {k["name"] for k in keystore.list_keys(root) if k.get("state") != keystore.NEEDS_REENTRY}
+        used = {
+            v
+            for p in keystore.read_profiles(root).values()
+            for sect in ("env", "files")
+            for v in p.get(sect, {}).values()
+        }
+        need: dict[str, list[str]] = {}
+        for sk in snap.get("skills", []):
+            if not isinstance(sk, dict) or sk.get("name") not in names:
+                continue
+            meta = (sk.get("header") or {}).get("metadata") if isinstance(sk.get("header"), dict) else None
+            raw = meta.get("requires-logins") if isinstance(meta, dict) else None
+            for key in [x.strip() for x in raw.split(",")] if isinstance(raw, str) else []:
+                if key in stored and key not in used:
+                    need.setdefault(key, []).append(sk["name"])
+        return "\n".join(
+            f"The shared skill {', '.join(sks)} needs the key {key}: turn {key} on for helpers "
+            "on the Skills page (Logins), one click."
+            for key, sks in sorted(need.items())
+        )
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def _drop_for_gone_phones(root: Path, snap: dict, before: dict) -> str:

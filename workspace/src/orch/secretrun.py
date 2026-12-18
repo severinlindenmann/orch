@@ -751,8 +751,9 @@ def sweep_tmp(root):
 
 
 AGENT_COMMAND = (
-    "Refused: agents may only run this profile's own command. "
-    "Ask the person to allow any command, or use orch secret exec {p}."
+    "Refused: helpers may only run this profile's own command. "
+    "Ask the person to turn {p} on for helpers on the Skills page (Logins), "
+    "or in a terminal: orch secret profile agents-enable {p}. Or use orch secret exec {p}."
 )
 OTHER_TICKET = (
     "Refused: the key profile {p} is kept for other tickets, so this ticket's helper cannot use it. "
@@ -808,8 +809,30 @@ def _verified(root, name):
 def _profile(root, name):
     profile = _verified(root, name)
     if profile is None:
-        raise Refused(f"Refused: there is no profile named {name}.")
+        raise Refused(f"Refused: there is no profile named {name}.{_key_hint(root, name)}")
     return profile
+
+
+def _key_hint(root, name) -> str:
+    """A key of that name is stored but no profile lets helpers use it (MGMT-137): say the one switch."""
+    try:
+        if not any(
+            k["name"] == name and k["state"] != keystore.NEEDS_REENTRY for k in keystore.list_keys(root)
+        ):
+            return ""
+        using = sorted(
+            p
+            for p, v in keystore.read_profiles(root).items()
+            if name in {*v.get("env", {}).values(), *v.get("files", {}).values()}
+        )
+    except (Refused, OSError, ValueError):
+        return ""
+    if using:
+        return f" The key {name} is in the profile {using[0]}: use that name."
+    return (
+        f" The key {name} is stored here: ask the person to turn it on for helpers"
+        " on the Skills page (Logins)."
+    )
 
 
 def _value(root, name, recorder):
@@ -1089,7 +1112,8 @@ def list_answer(root) -> dict:
             for p, v in profiles.items()
             if row["name"] in {*v.get("env", {}).values(), *v.get("files", {}).values()}
         )
-        state = "managed" if row["source"] == "admin" else "ok" if members else "unused"
+        # an admin key reads like any other (MGMT-137): "managed" read as blocked; `source` says who keeps it
+        state = "ok" if members else "unused"
         if row["state"] == "needs-reentry":
             state = "needs-reentry"
         items.append(
