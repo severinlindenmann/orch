@@ -67,3 +67,16 @@ test('no copies in a folder without saved earlier versions: the home does not cl
   assert.equal(H.shPageLine('copies', {copies_possible:false}), 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.');
   assert.equal(H.shPageLine('copies', {copies_possible:true}), 'Several helpers at once, each in its own copy of your folder.');
 });
+
+test('an add-on made here sits in Made here: ready to turn on, changed, or on (ORCH-4321)', () => {
+  assert.ok(H.SH_TIERS.some(t => t[0] === 'own' && t[1] === 'Made here'));
+  const own = (name, state, active) => ({name, description:'x', active, own:{state, made:{git:true, by:'Ben', commit:'abc123', when:'2026-12-17', subject:'Tweak', saved:true}}});
+  ctx.rowLabel = a => a.name; ctx.capitalise = s => s;
+  const rows = H.shAddons({addons:[own('ink', 'new', false), own('kvm', 'changed', false), own('desk', 'on', true), own('gone', 'off', false)]});
+  const by = Object.fromEntries(rows.map(r => [r.name, r]));
+  assert.equal(by.ink.tier, 'own'); assert.equal(by.ink.state, 'new');
+  assert.equal(by.kvm.state, 'changed'); assert.equal(by.desk.state, 'on');
+  assert.equal(by.gone.state, 'new', 'turned off here: Turn on again shows its card');
+  assert.match(H.ownMadeLine(own('x', 'on', true).own.made), /Last changed by Ben in commit abc123/);
+  assert.match(H.ownMadeLine({git:true, commit:''}), /not saved in git yet/);
+});

@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from orch import addongit, addonjob, addons, history, nextstep
+from orch import addongit, addonjob, addonown, addons, history, nextstep
 from orch.errors import Refused
 
 
@@ -51,6 +51,15 @@ def add_parsers(sub, common) -> None:
     x = a.add_parser("back", parents=[common], help="go back to the version before the last update")
     x.add_argument("name")
     x.add_argument("--yes", action="store_true", help="do not ask")
+    x = a.add_parser("new", parents=[common], help="make an add-on in this workspace from the template")
+    x.add_argument("name")
+    x.add_argument("--from-skill", metavar="SKILL", help="the skill in .agents/skills it is made from")
+    x.add_argument("--title", help="its name on screen (at most 24 characters)")
+    x = a.add_parser(
+        "try", parents=[common], help="run a command of an add-on made here once, before it is turned on"
+    )
+    x.add_argument("name")
+    x.add_argument("args", nargs=argparse.REMAINDER, metavar="ARGS")
     x = a.add_parser("check", parents=[common], help="check an add-on against the add-on contract")
     x.add_argument(
         "name", metavar="NAME|./FOLDER", help="an installed or shipped add-on, or an add-on folder"
@@ -100,8 +109,36 @@ def _add_link(args, root: Path, spec: str, update: bool = False, commit: str | N
     _out(args, {"ok": True, **c}, f"{c['name']} is {word} and turned on in this workspace.")
 
 
+def _own_name(root: Path, name: str) -> str | None:
+    """The add-on made in this workspace that `name` means (its name, or its folder), else None."""
+    if addons._is_path(name):
+        p = Path(name).expanduser()
+        p = (root / p if not p.is_absolute() else p).resolve()
+        top = addonown.top(root).resolve()
+        return p.name if p.parent == top and addonown.is_own(root, p.name) else None
+    # a folder made here always means that add-on: a name taken on this computer is refused with its reason
+    return name if addonown.is_own(root, name) else None
+
+
+def _add_own(args, root: Path, name: str) -> None:
+    """An add-on made in this workspace (ORCH-4321): its card, then a person's yes turns it on here."""
+    if args.preview:
+        c = addonown.card(root, name)
+        _out(args, c, addonown.card_text(c))
+        return
+    if args.job or args.commit:
+        raise Refused("Turn on an add-on made here without --job or --commit.")
+    with contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
+        c = addonown.turn_on(root, name, yes=args.yes, expect=args.expect)
+    _out(args, {"ok": True, **c}, f"{c['title']} is turned on in this workspace.")
+
+
 def _add(args, root: Path) -> None:
     names = list(dict.fromkeys(args.names))
+    own = _own_name(root, names[0]) if len(names) == 1 and not args.project_only else None
+    if own is not None:
+        _add_own(args, root, own)
+        return
     if len(names) == 1 and addongit.is_link(names[0]):
         if args.job or args.project_only:
             raise Refused("Add an add-on from a link without --job.")
@@ -176,6 +213,19 @@ def _open_sessions(root: Path) -> list[tuple[str, str]]:
     return out
 
 
+def _own_word(r: dict) -> str:
+    st = (r.get("own") or {}).get("state")
+    return {
+        "new": "Made here, ready to turn on",
+        "changed": "Made here, changed: needs your yes",
+        "broken": "Made here, not valid",
+    }.get(st, "Made here")
+
+
+def _on_word(r: dict) -> str:
+    return "on" if r["active"] else "off"
+
+
 def dispatch(args, root: Path) -> bool:
     if args.cmd != "addon":
         return False
@@ -192,17 +242,19 @@ def dispatch(args, root: Path) -> bool:
                 *addons.TIER_LABELS.values(),
                 "From a folder",
                 *(f"From {r.get('from', '')}" for r in rows if r.get("source") == "git"),
+                *(_own_word(r) for r in rows if r.get("source") == "own"),
             )
         )
 
         def where(r) -> str:
             if r.get("source") == "git":
                 return f"From {r.get('from', 'a link')}"
+            if r.get("source") == "own":
+                return _own_word(r)
             return addons.TIER_LABELS.get(r.get("tier"), "From a folder")
 
         text = "\n".join(
-            f"  {r['name']:<{w}}{'on' if r['active'] else 'off':<6}{where(r):<{tw}}{r['description']}"
-            for r in have
+            f"  {r['name']:<{w}}{_on_word(r):<6}{where(r):<{tw}}{r['description']}" for r in have
         )
         text = text or "No add-ons are installed. Turn one on with: orch addon add <name>"
         if avail:
@@ -219,6 +271,25 @@ def dispatch(args, root: Path) -> bool:
         _out(args, res, addoncheck.text(res))
     elif sub == "add":
         _add(args, root)
+    elif sub == "new":
+        base = addonown.scaffold(root, args.name, args.from_skill, args.title)
+        rel = base.relative_to(root).as_posix()
+        _out(
+            args,
+            {"ok": True, "name": args.name, "folder": rel},
+            f"{args.name} is ready to fill in: {rel} (orch-addon.toml, main.py, skill/).\n"
+            f"Try a command: orch addon try {args.name} status --json",
+        )
+    elif sub == "try":
+        res = addonown.try_run(root, args.name, list(args.args))
+        bad = res.get("problem") or res.get("view_ok") is False
+        if bad:
+            args._exit = 1
+        text = (res.get("stdout") or "").rstrip()
+        if res.get("stderr"):
+            text += ("\n" if text else "") + res["stderr"].rstrip()
+        text += "\n" + (f"Problem: {res['problem']}" if bad else "It answered as it should.")
+        _out(args, res, text.strip())
     elif sub == "outdated":
         rows = addongit.outdated(root)
         text = "\n".join(
