@@ -232,8 +232,22 @@ pub fn key_ws(c: &Connection, name: &str) -> rusqlite::Result<Vec<String>> {
 }
 
 pub fn put(c: &Connection, key: &Key, name: &str, spec: &Value) -> Res<bool> {
-    let (kind, url, models, headers) = check_spec(spec)?;
+    let (kind, url, models, mut headers) = check_spec(spec)?;
     let new = !exists(c, name)?;
+    // no `headers` field (the admin page has none): a change keeps the headers set before
+    if !new && spec.get("headers").is_none() {
+        let blob: Vec<u8> =
+            c.query_row("SELECT headers FROM gateways WHERE name=?1", [name], |r| {
+                r.get(0)
+            })?;
+        if let Some(old) = crypto::open(key, &head_aad(name), &blob)
+            .and_then(|b| serde_json::from_slice::<Map<String, Value>>(&b).ok())
+        {
+            for (k, v) in old {
+                headers.entry(k).or_insert(v);
+            }
+        }
+    }
     let head = crypto::seal(
         key,
         &head_aad(name),

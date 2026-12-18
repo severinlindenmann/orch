@@ -68,6 +68,22 @@ async fn each_workspace_gets_only_its_own_key_and_revoke_removes_it() {
     let (_, snap) = t.call(&c, "GET", "/v1/refresh", None).await;
     assert_eq!(snap["credentials"], json!({}));
 
+    // a change without `headers` (the admin page) keeps them
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            "/admin/api/gateways/mgmt",
+            Some(json!({"kind": "anthropic", "url": "https://ai.example.com",
+                "models": {"opus": "claude-opus", "sonnet": "claude-sonnet"}})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let (_, snap) = t.call(&a, "GET", "/v1/refresh", None).await;
+    assert_eq!(
+        snap["credentials"]["gateway-mgmt"]["headers"],
+        json!({"x-team": "orch-dev"})
+    );
+
     // the admin list: address, kind, header names and who has a key; never a key or a header value
     let (s, list) = t.admin_json("GET", "/admin/api/gateways", None).await;
     assert_eq!(s, 200);
