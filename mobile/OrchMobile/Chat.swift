@@ -13,6 +13,7 @@ enum ChatRoute: Hashable {
     case newChat
     case newTopic(String)
     case info(workspace: String, ticket: String?)
+    case space(workspace: String, id: String)   // ORCH-4413: the open questions of one Space
 }
 
 struct QueuedText: Codable, Equatable, Identifiable, Sendable {
