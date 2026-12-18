@@ -329,3 +329,14 @@ def tool_python(bin_dir: Path) -> str:
     first = shim.read_text(errors="replace").splitlines()[0]
     check(first.startswith("#!"), f"orch shim has no shebang: {first[:80]!r}")
     return first[2:].strip().split()[0]
+
+
+def add_phone(admin, name: str, ws_ids, kind: str | None = None):
+    """ORCH-4504: a phone always belongs to a person and reaches what the person may. Add a person with a right on
+    `ws_ids` (phone and web on, the default), then the phone for that person. Returns the add-phone response."""
+    p = admin.call("POST", "/admin/api/people", {"name": f"{name} person", "workspaces": {w: "owner" for w in ws_ids}})
+    check(p.status == 201, f"the admin adds the person of {name}: {p}")
+    body = {"name": name, "person": p.json()["id"]}
+    if kind:
+        body["kind"] = kind
+    return admin.call("POST", "/admin/api/phones", body)

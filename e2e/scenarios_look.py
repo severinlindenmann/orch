@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from lib import check, http, scenario
+from lib import add_phone, check, http, scenario
 from scenarios_pub import share, link_parts
 
 
@@ -35,7 +35,7 @@ def look3(e):
     bad = http("PATCH", e.rel.url + "/v1/me", ws_hdr(wid, tok), {"icon": "unicorn"})
     check(bad.status == 422, f"unknown icon {bad.status}")
     # phone list
-    pr = e.rel.admin.call("POST", "/admin/api/phones", {"name": "Look phone", "workspaces": [wid]})
+    pr = add_phone(e.rel.admin, "Look phone", [wid])
     check(pr.status == 201, f"phone: {pr}")
     code = pr.json()["link"].split("code=")[1]
     pair = http("POST", e.rel.url + "/v1/phone/pair", None, {"code": code, "name": "Look phone"})

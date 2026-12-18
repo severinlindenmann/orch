@@ -6,9 +6,7 @@ use common::*;
 use serde_json::{json, Value};
 
 async fn add_device(t: &T, ws: &Ws, body: Value) -> (u16, Value) {
-    let mut b = body;
-    b["workspaces"] = json!([ws.id]);
-    t.admin_json("POST", "/admin/api/phones", Some(b)).await
+    t.phone_code(&[&ws.id], body).await
 }
 
 fn code_of(link: &str) -> String {
