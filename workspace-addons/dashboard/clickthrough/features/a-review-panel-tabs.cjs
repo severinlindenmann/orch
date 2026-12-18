@@ -53,5 +53,6 @@ module.exports = {
     await reload();
     await page.locator('.review-ticket .review-ticket-h h2').waitFor();
     must((await page.locator('.review-ticket-tabs').count()) === 0, 'the tabs show while the switch is off');
+    orchAsPerson('config', 'set', 'workflow.decision_first', 'on');  // the default again (ORCH-2408)
   },
 };

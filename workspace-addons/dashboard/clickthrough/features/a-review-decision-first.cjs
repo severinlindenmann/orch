@@ -1,6 +1,7 @@
 // ORCH-2182 (Focused review A): with workflow.decision_first on, a Review card leads with "You decide:", "If you wait:"
 // and one "What matters" box (orch ask --if-wait / --fact), the answers stay in the bar and the card's links sit in one
-// More menu. Off (the default), the same card looks as before. The switch is turned back off at the end.
+// More menu. On by default since ORCH-2408 (owner 17 Dec); off, the same card looks as before. The switch is turned
+// off first and back on (the default) at the end.
 module.exports = {
   name: 'Review: the decision-first card behind its switch',
   covers: ['page:review'],
@@ -22,7 +23,9 @@ module.exports = {
       }
     };
 
+    orchAsPerson('config', 'set', 'workflow.decision_first', 'off');
     await open('#review?card=' + encodeURIComponent(id));
+    await reload();  // the page read the switch (on by default) before
     await shown();
     must((await card().locator('.swipe-decide, .swipe-fact, .swipe-more').count()) === 0, 'the decision-first parts show while the switch is off');
     await shot('before');
@@ -47,5 +50,6 @@ module.exports = {
     await shown();
     await page.waitForFunction(() => !document.querySelector('.swipe-card:not(.under):not(.under2) .swipe-decide'), null, { timeout: 15000 })
       .catch(() => must(false, 'the card did not go back to how it was'));
+    orchAsPerson('config', 'set', 'workflow.decision_first', 'on');  // the default again (ORCH-2408)
   },
 };
