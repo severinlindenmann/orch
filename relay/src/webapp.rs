@@ -234,6 +234,12 @@ fn reach_raw(c: &Connection, pid: &str) -> rusqlite::Result<Option<Vec<String>>>
             if old_links_ended(c) {
                 return Ok(Some(vec![]));
             }
+            // ORCH-4504: an old link tied to a person also stops when the person's switch is off
+            if let Some(p) = person.as_deref() {
+                if !devices_on(c, p)? {
+                    return Ok(Some(vec![]));
+                }
+            }
             let mut out = vec![];
             for w in store::parse_ws_list(grant.as_deref().unwrap_or("[]")) {
                 let right = match person.as_deref() {

@@ -384,3 +384,29 @@ async fn a_drop_stays_when_the_rights_change() {
         "the drops stay, the new right comes"
     );
 }
+
+#[tokio::test]
+async fn an_old_browser_link_of_the_person_follows_the_switch() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let p = t.pair_phone(&[&a]).await;
+    let person = t.person_of(&p.0);
+    t.as_old_browser(&p.0);
+    {
+        let db = t.app.db.lock().unwrap();
+        orch_relay::webapp::sync(&db, &t.app.key).unwrap();
+    }
+    assert_eq!(reach(&t, &p).await, ids(&[&a]));
+    let (s, _) = t
+        .admin_json(
+            "PATCH",
+            &format!("/admin/api/people/{person}"),
+            Some(json!({"devices": false})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    assert!(
+        reach(&t, &p).await.is_empty(),
+        "the old link reaches nothing while the switch is off"
+    );
+}
