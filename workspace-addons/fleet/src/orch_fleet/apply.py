@@ -65,6 +65,16 @@ class AsUser:
         return out
 
 
+def shared_orch(ff: FleetFile, sysm, steps, tool_base: Path = pinned.TOOL_BASE) -> str:
+    """The server's one orch with every add-on the file's workspaces list, before any workspace step: a
+    workspace user can only turn on an add-on that is already in it (found on a Debian 13 harness VM, ORCH-4482:
+    a file with a new add-on, run with apply alone). Unchanged commit and add-ons: nothing is done."""
+    from .serversetup import tool_addons
+
+    commit = ff.data["releases"]["orch"]["commit"]
+    return steps("orch", pinned.orch_tool(commit, tool_addons(ff), sysm, tool_base), commit[:12])
+
+
 def _home(user: str) -> str:
     return f"/home/{user}"
 

@@ -87,6 +87,7 @@ def _apply_run(args) -> int:
 
         sysm = serversetup.RealSystem()
         private_ip = firewall.if_addr(sysm, ff.server["private_if"])
+        apply.shared_orch(ff, sysm, steps)
         st = store.open_store(ff.data.get("store"))
         failed = apply.workspaces(ff, sysm, st, serversetup.Paths(), steps, private_ip=private_ip)
         if not failed:

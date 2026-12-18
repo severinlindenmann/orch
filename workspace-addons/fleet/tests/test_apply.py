@@ -283,3 +283,20 @@ def test_user_files_are_read_as_the_user_never_by_root(srv, st, state_dir, monke
     reads = [a for a in srv.ran if a[0] == pinned.RUNUSER and a[4:6] == ["sh", "-c"]]
     assert any(a[-1].endswith("/.orch/addons.json") for a in reads)
     assert [o for o in opened if "fake" not in o and not o.endswith("addons.json")] == []
+
+
+def test_apply_brings_the_shared_orch_to_the_files_addons(monkeypatch):
+    """apply alone, with a file that lists a new add-on: the shared orch gets it before any workspace step
+    (a workspace user cannot install into it; Debian 13 harness VM, ORCH-4482)."""
+    ff = _ff()
+    got, lines = [], []
+    monkeypatch.setattr(
+        pinned, "orch_tool", lambda commit, addons, sysm, base: got.append((commit, addons)) or "ok"
+    )
+    apply.shared_orch(
+        ff, object(), lambda step, outcome, line="": lines.append((step, outcome, line)) or outcome
+    )
+    commit = ff.data["releases"]["orch"]["commit"]
+    assert got == [(commit, serversetup.tool_addons(ff))]
+    assert {"fleet", "usage", "dashboard"} <= set(got[0][1])
+    assert lines == [("orch", "ok", commit[:12])]
