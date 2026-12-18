@@ -157,8 +157,17 @@ def test_store_program_needs_full_path(sample_text):
 
 def test_a_first_sign_in_needs_the_firewall(sample_text, tmp_path):
     text = sample_text.replace("firewall: { enabled: true,", "firewall: { enabled: false,")
+    text = text.replace("apps: kiri", "apps: none")  # apps need the firewall too (own test)
     assert "enabled: false" in text and "bootstrap:" in text
     f = tmp_path / "fleet.yaml"
     f.write_text(text)
     with pytest.raises(Refused, match="first sign-in needs the firewall on"):
         load(f, lambda t: None)
+
+
+def test_apps_need_the_firewall(sample_text, tmp_path):
+    """The firewall keeps apps apart: with it off, setup's isolation check could only fail at the end."""
+    text = sample_text.replace("firewall: { enabled: true,", "firewall: { enabled: false,")
+    assert "apps: kiri" in text
+    assert "apps: kiri needs the firewall on" in refused(text)
+    assert "needs the firewall on (it keeps apps" not in refused(text.replace("apps: kiri", "apps: none"))

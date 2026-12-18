@@ -241,6 +241,11 @@ def _check(data: Any, lines: dict) -> dict:
             c.integer(fw["private_udp_port"], (*sp, "firewall", "private_udp_port"), 1, 65535)
         if "rollback_after" in fw:
             c.integer(fw["rollback_after"], (*sp, "firewall", "rollback_after"), 60, 3600)
+        if s.get("apps") == "kiri" and fw.get("enabled") is False:
+            # the firewall's rules are what keep apps from SSH, the admin ports and the private network: setup's
+            # isolation check fails at the very end without them (seen on a harness VM)
+            c.fail((*sp, "firewall", "enabled"), "apps: kiri needs the firewall on (it keeps apps away from the "
+                   "admin ports and the private network): turn it on or set apps: none.")  # fmt: skip
 
     rel = c.mapping(
         data["releases"], ("releases",), {"orch": 1, "relay": 1, "publish": 1, "kiri": 1}, ("orch",)
