@@ -1350,7 +1350,7 @@ async fn put_gateway_key(
             if new { "given" } else { "replaced" }
         ),
     );
-    store::bump_and_hint(&tx, &app.key, &[ws.clone()])?;
+    store::bump_and_hint(&tx, &app.key, std::slice::from_ref(&ws))?;
     tx.commit()?;
     let out = crate::gateways::list(&c, &app.key)?;
     drop(c);
