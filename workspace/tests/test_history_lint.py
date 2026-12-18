@@ -240,7 +240,7 @@ SHOWN = {
     (
         "workspace-addons/dashboard/src/orch_dashboard/data.py",
         "space_links",
-    ): "history.shown_ticket(root, t) for each member when root is given (load_space passes it); evidence via evidence_author (ORCH-4511)",
+    ): "history.shown_ticket(root, t) per member when root is given; evidence via evidence_author",
 }
 SHOWN_CALLS = ("shown_ticket", "shown_json", "shown_item")
 # The sync add-on is the merge authority: it reads and writes stored bytes by design (its readers of person
