@@ -1,7 +1,8 @@
-"""orch fleet apply <fleet.yaml> --plan (contract: contracts/addons/fleet/README.md).
+"""orch fleet: apply, server setup|check|confirm|status (contract: contracts/addons/fleet/README.md).
 
-This version shows the plan: what a run would add, change or keep, from the saved state. Applying it on a server
-comes with the next parts of the fleet add-on; until then a run without --plan is refused and changes nothing.
+apply --plan shows what a run would add, change or keep, from the saved state. apply (as root) makes the
+workspaces of the file on this server: users, folders, orch, add-ons, model key and budget; relay, publish and
+dashboards come with part 2.
 """
 
 from __future__ import annotations
@@ -54,9 +55,37 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def _apply_run(args) -> int:
+    import os
+
+    from . import apply, serversetup
+
+    if os.geteuid() != 0:  # before anything is read
+        raise Refused("orch fleet apply changes users and workspaces: run it as root (sudo), or add --plan.")
+    ff = load(Path(args.file), _secret_check)
+    if "workspaces" not in ff.server["roles"]:
+        print("This server holds no workspaces (roles in the file).")
+        return 0
+    with runstate.lock():
+        journal = runstate.Journal()
+        steps = serversetup.Steps(journal, out=None if args.json else print)
+        failed = apply.workspaces(ff, serversetup.RealSystem(), store.open_store(ff.data.get("store")),
+                                  serversetup.Paths(), steps)  # fmt: skip
+        journal.finish(f"Fix it, then run again: orch fleet apply {args.file}" if failed else "")
+    changed = [x for x in steps.lines if x["outcome"] == "changed"]
+    if args.json:
+        print(json.dumps({"ok": not failed, "failed": failed, "changed": len(changed), "steps": steps.lines},
+                         indent=1))  # fmt: skip
+    elif failed:
+        print(f"Not finished: {', '.join(failed)}. The other workspaces are done.")
+    else:
+        print("Nothing to change." if not changed else f"Done: {len(changed)} step(s) changed.")
+    return 1 if failed else 0
+
+
 def _apply(args) -> int:
-    if not args.plan:  # before anything is read: this version changes nothing on a server
-        raise Refused("This version of the fleet add-on shows the plan only. Run it again with --plan.")
+    if not args.plan:
+        return _apply_run(args)
     ff = load(Path(args.file), _secret_check)
     changes = planmod.plan(ff, runstate.read_state())
     warn = store.open_store(ff.data.get("store")).warn

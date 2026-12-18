@@ -51,11 +51,14 @@ DEB_ARCH = {"x86_64": "amd64", "aarch64": "arm64"}
 class System:
     """The real server. Tests give a fake with the same methods."""
 
-    def run(self, argv: list[str], *, cwd: Path | None = None, env: dict | None = None, check: bool = True):
-        r = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=1800, check=False)
+    def run(self, argv: list[str], *, cwd: Path | None = None, env: dict | None = None, check: bool = True,
+            stdin: str | None = None):  # fmt: skip
+        r = subprocess.run(argv, cwd=cwd, env=env, input=stdin, capture_output=True, text=True, timeout=1800,
+                           check=False)  # fmt: skip
         if check and r.returncode != 0:
-            raise Refused(f"{argv[0]} {argv[1] if len(argv) > 1 else ''} failed (exit {r.returncode}). "
-                          "See the server log, then run again.")  # fmt: skip
+            last = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or [""]
+            shown = " ".join(a for a in argv[:6] if not a.startswith("-"))[:120]
+            raise Refused(f"{shown} failed (exit {r.returncode}): {last[0][:300]}")
         return r
 
     def fetch(self, url: str, dest: Path, max_bytes: int = MAX_DOWNLOAD) -> None:

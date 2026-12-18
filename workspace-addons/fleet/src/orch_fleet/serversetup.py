@@ -358,6 +358,11 @@ class RealSystem(pinned.System):
     def sleep(self, s: float) -> None:
         time.sleep(s)
 
+    def uid_of(self, name: str) -> int:
+        import pwd
+
+        return pwd.getpwnam(name).pw_uid
+
     def user_exists(self, name: str) -> bool:
         import pwd
 

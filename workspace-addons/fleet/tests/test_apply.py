@@ -1,0 +1,187 @@
+"""orch fleet apply part 1 with a fake server: two workspaces made, a second run changes nothing, one budget change
+is one change, a failing workspace does not stop the other."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from orch_fleet import apply, fleetfile, serversetup, store
+from orch_fleet.fleetfile import Refused
+
+SAMPLE = Path(fleetfile.__file__).parent / "samples" / "fleet.yaml"
+
+
+def _ff(text=None):
+    return fleetfile.parse(text or SAMPLE.read_text(), SAMPLE, lambda t: None)
+
+
+class FakeServer:
+    def __init__(self, root: Path):
+        self.root = root
+        self.users: set[str] = set()
+        self.ran: list[list[str]] = []
+        self.stdin: list[str | None] = []
+        self.accounts: dict[str, list[dict]] = {}  # user -> usage accounts
+        self.only_keys: dict[str, bool] = {}
+        self.fail_init_for: str | None = None
+
+    def p(self, path: str) -> Path:
+        return self.root / path.lstrip("/")
+
+    def user_exists(self, u):
+        return u in self.users
+
+    def uid_of(self, u):
+        return 1000 + sorted(self.users).index(u)
+
+    def run(self, argv, check=True, env=None, cwd=None, stdin=None):
+        self.ran.append(list(argv))
+        self.stdin.append(stdin)
+        out, rc = "", 0
+        if argv[0] == "useradd":
+            u = argv[-1]
+            self.users.add(u)
+            home = self.p(f"/home/{u}")
+            home.mkdir(parents=True)
+            home.chmod(0o755)
+        elif argv[:2] == ["loginctl", "enable-linger"]:
+            f = self.p(f"/var/lib/systemd/linger/{argv[2]}")
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.touch()
+        elif argv[0] == "runuser":
+            u, cmd = argv[2], argv[4:]
+            assert env["HOME"] == f"/home/{u}" and "SUDO_USER" not in env
+            out, rc = self._as_user(u, cmd, str(cwd), stdin)
+        if check and rc:
+            raise Refused(f"{' '.join(argv[4:7])} failed (exit {rc})")
+        return subprocess.CompletedProcess(argv, rc, out, "")
+
+    def _as_user(self, u, cmd, cwd, stdin):
+        if cmd[:2] == ["mkdir", "-p"]:
+            self.p(cmd[2]).mkdir(parents=True, exist_ok=True)
+            return "", 0
+        args = cmd[1:]
+        if args[0] == "init":
+            if u == self.fail_init_for:
+                return "", 1
+            (self.p(cwd) / ".orch").mkdir()
+            (self.p(cwd) / ".orch/addons.json").write_text(json.dumps({"active": {}}))
+            return "", 0
+        if args[:2] == ["addon", "add"]:
+            f = self.p(cwd) / ".orch/addons.json"
+            d = json.loads(f.read_text())
+            d["active"][args[2]] = {}
+            f.write_text(json.dumps(d))
+            return "", 0
+        acc = self.accounts.setdefault(u, [])
+        if args[:2] == ["usage", "list"]:
+            return json.dumps({"accounts": acc}), 0
+        if args[:2] == ["usage", "only-keys"]:
+            if len(args) > 2 and args[2] == "on":
+                self.only_keys[u] = True
+            return json.dumps({"only_keys": self.only_keys.get(u, False)}), 0
+        if args[:2] == ["usage", "add"]:
+            limits = []
+            if "--limit" in args:
+                limits = [{"value": int(args[args.index("--limit") + 1][1:]), "unit": "$",
+                           "period": args[args.index("--period") + 1]}]  # fmt: skip
+            acc.append(
+                {"id": f"a{len(acc)}", "label": args[2], "rule": {"limits": limits}, "key": stdin.strip()}
+            )
+            return "", 0
+        a = next(x for x in acc if x["id"] == args[2])
+        if args[:2] == ["usage", "key"]:
+            a["key"] = stdin.strip()
+        elif args[:2] == ["usage", "limit"]:
+            a["rule"]["limits"][0]["value"] = int(args[3][1:])
+        elif args[:2] == ["usage", "period"]:
+            a["rule"]["limits"][0]["period"] = args[3]
+        return "", 0
+
+
+@pytest.fixture
+def srv(tmp_path):
+    return FakeServer(tmp_path / "root")
+
+
+@pytest.fixture
+def st(tmp_path):
+    s = store.FileStore(tmp_path / "store")
+    s.put("claude-api-kunde-a", "sk-test-a")
+    s.put("claude-api-kunde-b", "sk-test-b")
+    return s
+
+
+def _run(ff, srv, st, state_dir):
+    steps = serversetup.Steps(None, out=None)
+    failed = apply.workspaces(
+        ff, srv, st, serversetup.Paths(srv.root), steps, state_dir, Path("/opt/orch/bin/orch")
+    )
+    return failed, steps.lines
+
+
+def test_two_workspaces_then_nothing_to_change(srv, st, state_dir):
+    failed, lines = _run(_ff(), srv, st, state_dir)
+    assert failed == []
+    assert srv.users == {"kunde-a", "kunde-b"}
+    assert (srv.p("/home/kunde-a").stat().st_mode & 0o777) == 0o700
+    assert srv.p("/var/lib/systemd/linger/kunde-b").exists()
+    acc = srv.accounts["kunde-a"][0]
+    assert acc["label"] == "fleet:kunde-x" and acc["key"] == "sk-test-a"
+    assert acc["rule"]["limits"] == [{"value": 100, "unit": "$", "period": "month"}]
+    assert srv.only_keys == {"kunde-a": True, "kunde-b": True}
+    added = json.loads((srv.p("/home/kunde-b/workspace") / ".orch/addons.json").read_text())["active"]
+    assert set(added) == {"dashboard", "usage"}
+    assert not any("sk-test" in " ".join(a) for a in srv.ran)  # the key only ever on stdin
+    assert "sk-test" not in json.dumps(lines) and "sk-test" not in (state_dir / "state.json").read_text()
+
+    srv.ran.clear()
+    failed, again = _run(_ff(), srv, st, state_dir)
+    assert failed == [] and [x["step"] for x in again if x["outcome"] == "changed"] == []
+    assert not any(a[0] in ("useradd", "loginctl") for a in srv.ran)
+    writes = [
+        a for a in srv.ran if a[0] == "runuser" and a[5:7] not in (["usage", "list"], ["usage", "only-keys"])
+    ]
+    assert all(a[5:7] in (["usage", "only-keys"],) for a in writes) or writes == []
+
+
+def test_one_changed_budget_is_exactly_one_change(srv, st, state_dir):
+    _run(_ff(), srv, st, state_dir)
+    _, lines = _run(
+        _ff(SAMPLE.read_text().replace("budget: { usd: 50 }", "budget: { usd: 75 }")), srv, st, state_dir
+    )
+    changed = [x for x in lines if x["outcome"] == "changed"]
+    assert [x["step"] for x in changed] == ["kunde-b: model"] and "$75 a month" in changed[0]["line"]
+    assert srv.accounts["kunde-b"][0]["rule"]["limits"][0]["value"] == 75
+
+
+def test_a_new_key_in_the_store_is_given_to_the_workspace(srv, st, state_dir):
+    _run(_ff(), srv, st, state_dir)
+    st.put("claude-api-kunde-a", "sk-test-a2", rotate=True)
+    _, lines = _run(_ff(), srv, st, state_dir)
+    assert [x["line"] for x in lines if x["outcome"] == "changed"] == ["new API key"]
+    assert srv.accounts["kunde-a"][0]["key"] == "sk-test-a2"
+
+
+def test_a_failing_workspace_does_not_stop_the_other(srv, st, state_dir):
+    srv.fail_init_for = "kunde-a"
+    failed, lines = _run(_ff(), srv, st, state_dir)
+    assert failed == ["kunde-a"]
+    assert any(x["step"] == "kunde-a" and x["outcome"] == "failed" for x in lines)
+    assert srv.accounts["kunde-b"][0]["label"] == "fleet:kunde-x"
+
+
+def test_missing_key_in_the_store_fails_that_workspace(srv, tmp_path, state_dir):
+    s = store.FileStore(tmp_path / "store2")
+    s.put("claude-api-kunde-b", "sk-test-b")
+    failed, lines = _run(_ff(), srv, s, state_dir)
+    assert failed == ["kunde-a"]
+    assert "has no claude-api-kunde-a" in next(x["line"] for x in lines if x["outcome"] == "failed")
+
+
+def test_another_install_on_this_server_is_refused(srv, st, state_dir):
+    _run(_ff(), srv, st, state_dir)
+    with pytest.raises(Refused, match="belongs to install 'kunde-x'"):
+        _run(_ff(SAMPLE.read_text().replace("install: kunde-x", "install: kunde-y")), srv, st, state_dir)
