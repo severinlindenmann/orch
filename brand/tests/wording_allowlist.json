@@ -162,8 +162,7 @@
   "agent": 1
  },
  "workspace/src/orch/secretrun.py": {
-  "agent": 3,
-  "agents": 1
+  "agent": 3
  },
  "workspace/src/orch/sharedfolder.py": {
   "agent": 1
