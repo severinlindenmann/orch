@@ -87,10 +87,36 @@ def post_v2(root: Path, msg: dict):
     return _call(root, "POST", "/v1/messages", msgtrust.seal_v2(root, msg), 60)
 
 
+def local_port(root: Path) -> int | None:
+    """The port of the page `orch start` opens for this workspace (its first running add-on, by name, with a
+    link to 127.0.0.1), or None. Sent as X-Orch-Local-Port so the person's own browser on the relay web app
+    can offer an "On <computer>" link (ORCH-4249, contracts/relay-api.md). Never fails a call."""
+    try:
+        from orch import services
+
+        mine = sorted(
+            (e for e in services.running() if e.get("workspace") == str(root)),
+            key=lambda e: str(e.get("addon")),
+        )
+        for e in mine:
+            port = services._url_port(services.local_url(e.get("url")))
+            if port:
+                return port if 1024 <= port <= 65535 else None
+    except Exception:  # noqa: BLE001 - best effort: the call goes on without a port
+        return None
+    return None
+
+
+def _headers(root: Path, cfg: dict) -> dict:
+    port = local_port(root)
+    hdrs = net.auth_headers(cfg)
+    return {**hdrs, "X-Orch-Local-Port": str(port)} if port else hdrs
+
+
 def _call(root: Path, method: str, path: str, body, timeout: float):
     cfg = _cfg(root)
     try:
-        return net.call_json(method, cfg["url"] + path, net.auth_headers(cfg), body, timeout)
+        return net.call_json(method, cfg["url"] + path, _headers(root, cfg), body, timeout)
     except Refused as e:
         if getattr(e, "status", 0) is None and not getattr(e, "blocked", False):  # no answer at all
             err = Refused("The relay can't be reached right now. Check your internet and try again.")
@@ -3276,7 +3302,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     wait = max(0, min(30, wait))
     messages, cut = _inbox_pages(root, wait)
     later = _unsettled_device_writes(root, messages) if cut else set()
-    from orch import msgtrust
+    from orch import keepkey, msgtrust
 
     d = root / ".orch" / "inbox"
     ok = []
@@ -3297,6 +3323,19 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
             v = msgtrust.check_incoming(root, m, hold_unlisted=True)
         except Refused as e:  # the trust list cannot be read: leave it on the relay for the next pull
             log_send_failure(root, "check of a received message", e)
+            continue
+        if v.kind == "held" and msgtrust.holds_kept_key(m):
+            # ORCH-3550: a key kept on a phone is never held (held messages are saved whole): refused, the
+            # phone says Not sent and the person types it again once this phone is trusted
+            acked.append(m["id"])
+            diag.log(
+                "relay.key_refused",
+                "warn",
+                root=root,
+                id=str(m["id"]),
+                sender=str(m.get("from")),
+                code="not_trusted_yet",
+            )
             continue
         if v.kind == "held":
             due = v.code == "not_accepted" and _settle_due(root, v.peer)  # before this one is kept
@@ -3328,6 +3367,16 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         m = v.message
         if not msgtrust.inbox_slot_free(d / f"{m['id']}.json", m):
             continue  # another sender's message already has this id
+        # ORCH-3550: a key kept on the person's own phone goes to the workspace keys; its value is never saved
+        try:
+            m = keepkey.from_phone(root, m, verified=v.kind in ("ok", "duplicate"))
+        except Exception as e:  # noqa: BLE001 - never stops the pull; the value is still never saved
+            m = (
+                {**msgtrust.without_kept_key(m)[0], "key_refused": "not_stored"}
+                if msgtrust.holds_kept_key(m)
+                else m
+            )
+            log_send_failure(root, "keeping a key from the phone", e)
         try:
             net.write_json(d / f"{m['id']}.json", m)
         except OSError as e:  # ORCH-3981: a Windows lock; not acked, the relay delivers it again next pull

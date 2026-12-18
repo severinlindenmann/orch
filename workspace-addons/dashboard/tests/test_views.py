@@ -236,8 +236,13 @@ open({str(pidfile)!r}, "w").write(str(c.pid))
 time.sleep(60)
 """,
     )
-    r = ViewPuller(ws, str(fake_orch), timeout=0.5).pull("scheduler")
-    assert r["state"] == "error" and "too long" in r["message"]
+    # On a busy Mac the fake command can be stopped before it started its child and wrote the pid (the queue's
+    # local check, group 5249, ORCH-1124): then there is no child to look for, so try again with more time.
+    for timeout in (0.5, 2.0, 8.0):
+        r = ViewPuller(ws, str(fake_orch), timeout=timeout).pull("scheduler")
+        assert r["state"] == "error" and "too long" in r["message"]
+        if pidfile.is_file() and pidfile.read_text().strip():
+            break
     pid = int(pidfile.read_text())
     for _ in range(20):
         if not alive(pid):

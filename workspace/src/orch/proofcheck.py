@@ -63,7 +63,7 @@ DOCUMENT_WORDS = re.compile(
 RESEARCH_WORDS = re.compile(
     r"\b(research|investigate|investigation|compare|comparison|study|survey|find out|look into)\b", re.I
 )
-OPS_WORDS = re.compile(r"\b(servers?|deploy\w*|dns|firewall|backups?|vps|certificates?)\b", re.I)
+OPS_WORDS = re.compile(r"\b(servers?|deploy\w*|dns|firewall|backups?|vps|tls|ssl)\b", re.I)
 SPEED_WORDS = re.compile(r"\b(speed|faster|slow|latency|performance)\b", re.I)
 DOC_EXT = (".pdf", ".pptx", ".key", ".docx", ".odt", ".odp", ".md", ".html", ".htm")
 LINK = re.compile(r"https?://\S+")
@@ -87,11 +87,13 @@ MAKERS = (
 )  # their own role tickets (security reviews, release walks)
 
 
-def by_program(ticket: dict, actor: str) -> bool:
+def by_program(root: Path, ticket: dict, actor: str) -> bool:
     """Moved by one of orch's programs, or a role ticket the release keeper or the dev expert made (a helper
     finishes those: a security review links a pull request it did not write). Tickets the relay or the
     dispatcher made are ordinary work and are checked."""
-    hist = [h for h in ticket.get("history") or [] if isinstance(h, dict)]
+    from orch import history
+
+    hist = [h for h in history.lines(root, ticket) if isinstance(h, dict)]
     made = str(min(hist, key=lambda h: str(h.get("at") or "")).get("by") or "") if hist else ""
     return actor.split(" ", 1)[0] in PROGRAMS or made.split(" ", 1)[0] in MAKERS
 

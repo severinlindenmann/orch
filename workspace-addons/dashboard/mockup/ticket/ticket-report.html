@@ -24,7 +24,7 @@
 
 <!-- Overlay: report sheet -->
 <div id="ov" hidden style="position:fixed;inset:0;background:rgb(20 24 35 / .48);display:flex;align-items:center;justify-content:center;padding:16px;z-index:50">
-<div class="dlg m" role="dialog" aria-labelledby="dt" style="display:block;width:520px;max-width:100%">
+<div class="dlg m" role="dialog" aria-labelledby="dt" style="display:flex;flex-direction:column;width:520px;max-width:100%;max-height:100%">
 
  <!-- 2: form -->
  <div class="dlg-h dstate st-form"><h2 id="dt">Report a problem</h2><button class="btn ghost sm" aria-label="Close">✕</button></div>
@@ -64,24 +64,30 @@
 
  <!-- 4: done -->
  <div class="dlg-h dstate st-done"><h2>Report ready</h2><button class="btn ghost sm" aria-label="Close">✕</button></div>
- <div class="dstate st-done stack-sm">
+ <div class="dstate st-done stack-sm" style="flex:1 1 auto;min-height:0;overflow:hidden auto"><!-- like dialog-fit: title and buttons stay in view -->
   <!-- a feature wish: saved (and maybe sent), no checks, no hand-off to a helper -->
   <div class="stack-sm" id="doneWish" hidden><p role="status" style="margin:0"><span class="dot-ok"></span> Your feature wish is saved in this workspace as <strong>r-1116-1905-DT41</strong>.</p>
    <p role="status" style="margin:0"><span class="dot-ok"></span> Sent to the admin of <strong>relay.example.com</strong>.</p>
    <p class="meta" style="margin:0"><a href="#">Open folder</a></p></div>
   <div class="stack-sm" id="doneProblem">
-  <ul style="margin:0;padding-left:0;list-style:none" class="stack-sm">
-   <li class="row" style="gap:8px;align-items:flex-start"><span class="chip warning" style="flex:none"><span class="dot-warn"></span> Problem</span><span>The helper stopped at 09:58 (exit code 1). The ticket still says Working.</span></li>
-   <li class="row" style="gap:8px;align-items:flex-start"><span class="chip warning" style="flex:none"><span class="dot-warn"></span> Problem</span><span>The ticket is still claimed by that stopped helper.</span></li>
-   <li class="row" style="gap:8px;align-items:flex-start"><span class="chip" style="flex:none"><span class="dot-ok"></span> OK</span><span>Disk space, dashboard, phone link.</span></li>
-   <li class="row" style="gap:8px;align-items:flex-start"><span class="chip" style="flex:none">Couldn't check</span><span>Shared links (publish not reachable).</span></li>
-  </ul>
+  <!-- ORCH-4020 (owner picked draft C): your report first, then the workspace's health check apart, sorted by what to do -->
+  <p role="status" style="margin:0"><span class="dot-ok"></span> Saved in this workspace as <strong>r-1212-0823-ws</strong>. <a href="#">Open folder</a></p>
   <!-- only when "Send this report" was ticked; the second sentence only when an added picture was not ticked as checked -->
   <p role="status" style="margin:0"><span class="dot-ok"></span> Sent to the admin of <strong>relay.example.com</strong>. Without the added picture: it stayed on this computer.</p>
-  <p style="margin:8px 0 0"><strong>Give it to a helper</strong></p>
-  <p class="muted" style="margin:0">Paste this into a helper chat:</p>
-  <div class="row" style="gap:8px"><input class="input" readonly value="Investigate orch report r-1114-1014-DT41" style="flex:1"><button class="btn outline" onclick="show('copied')">Copy</button></div>
-  <p class="meta" style="margin:0"><a href="#">Open folder</a></p>
+  <p class="report-sub" style="margin-bottom:0"><strong>Give it to a helper</strong> <span class="muted">Paste this into a helper chat:</span></p>
+  <div class="row" style="gap:8px"><input class="input" readonly value="Investigate orch report r-1212-0823-ws" style="flex:1"><button class="btn outline" onclick="show('copied')">Copy</button></div>
+  <section class="report-health stack-sm" aria-label="Health check of this workspace">
+   <div><p><strong>Health check of this workspace</strong></p><p class="meta">Not about your report. Checked just now.</p></div>
+   <p class="eyebrow report-group">Needs you <span class="chip warning">2</span></p>
+   <div class="banner attn"><div class="grow"><strong>A helper stopped with its ticket Working and nothing asked.</strong><p>Open the ticket and start the helper again, or set its status.</p></div><a class="btn outline sm" href="ticket-idle.html">Open ticket</a></div>
+   <div class="banner attn"><div class="grow"><strong>Messages to other workspaces and phones are not going out.</strong><p>Look at the messages that wait to go out.</p></div><a class="btn outline sm" href="../relay/relay.html">Open Contacts</a></div>
+   <p class="eyebrow report-group">Nothing to do</p>
+   <ul class="report-checks stack-sm">
+    <li class="report-check muted"><span class="dot-off report-dot"></span><span>The relay turned down some messages. Harmless: the relay works.</span></li>
+    <li class="report-check muted"><span class="dot-off report-dot"></span><span>Couldn&rsquo;t check: Shared links.</span></li>
+    <li class="report-check muted"><span class="dot-ok report-dot"></span><span>OK: Clock, Locks, Disk space, Helper heartbeat, Ticket changes, Permissions.</span></li>
+   </ul>
+  </section>
   </div>
  </div>
  <div class="dlg-f dstate st-done"><button class="btn outline" data-hp>Close</button><button class="btn primary" data-hp>Ask a helper to investigate</button><button class="btn primary" data-hw hidden>Close</button></div>

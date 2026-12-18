@@ -63,6 +63,10 @@ def test_http_state_and_static(server):
         "/favicon.svg",
         "/favicon.ico",
         "/apple-touch-icon.png",
+        "/icon-192.png",
+        "/icon-512.png",
+        "/icon-maskable-512.png",
+        "/manifest.webmanifest",
     ):
         assert get(server + p)[0] == 200, p
     assert get(server + "/../../etc/passwd")[0] == 404
@@ -1451,6 +1455,15 @@ def test_session_list_route_answers_for_a_ticket_id_only(art):
     assert _get(art, "/api/sessions/t_other000x", {"Sec-Fetch-Site": "cross-site"})[0] == 403
 
 
+def test_ORCH_4273_session_lists_of_several_tickets_in_one_read(art):
+    """The Tickets list's Start buttons read their tickets' earlier sessions here at once (the fake lists none)."""
+    code, body, _ = _get(art, "/api/sessions/many?ids=t_other000x,t_second00x,..%2fx,t_x")
+    none = {"available": False, "sessions": []}
+    assert code == 200 and json.loads(body) == {"lists": {"t_other000x": none, "t_second00x": none}}
+    assert json.loads(_get(art, "/api/sessions/many")[1]) == {"lists": {}}
+    assert _get(art, "/api/sessions/many?ids=t_other000x", {"Sec-Fetch-Site": "cross-site"})[0] == 403
+
+
 def test_talk_route_answers_for_a_ticket_id_only(art):
     """ORCH-2204: the pane's Chat reads the helper's real conversation here; none on file says unavailable."""
     code, body, _ = _get(art, "/api/talk/t_other000x")
@@ -1536,3 +1549,71 @@ def test_a_public_app_on_its_own_host_copies_that_host(monkeypatch, tmp_path):
     assert out["keyed"]["copy"] is True and out["keyed"]["link"] == f"https://keyed.example.org/?token={tok}"
     for name in ("pathy", "plain-http", "no-token", "inside", "other-host"):
         assert out[name]["copy"] is False and out[name]["link"] is None, name
+
+
+def test_installs_as_an_app(server):
+    """ORCH-4388: the page names a web app description, so a browser can put the dashboard in the Dock, the Start
+    menu or on the home screen as its own window with the orch icon."""
+    import http.client
+
+    page = get(server + "/")[1].decode()
+    assert '<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">' in page
+    assert 'name="apple-mobile-web-app-capable" content="yes"' in page
+    port = int(server.rsplit(":", 1)[1])
+    c = http.client.HTTPConnection("127.0.0.1", port)
+    c.request("GET", "/manifest.webmanifest")
+    r = c.getresponse()
+    m = json.loads(r.read())
+    assert r.status == 200 and r.getheader("Content-Type") == "application/manifest+json"
+    assert m["display"] == "standalone" and m["start_url"] == "/" and m["scope"] == "/"
+    sizes = {(i["sizes"], i["purpose"]) for i in m["icons"]}
+    assert {("192x192", "any"), ("512x512", "any"), ("512x512", "maskable")} <= sizes
+    for i in m["icons"]:
+        assert get(server + "/" + i["src"])[0] == 200, i["src"]
+
+
+def test_each_workspace_app_has_its_own_name(ws, server):
+    """ORCH-4388 (owner q1): the installed app carries the workspace's name, so several workspaces in the Dock or
+    on the home screen can be told apart; the home-screen title of the page says the same. Never kept by the
+    browser: a renamed workspace shows on the next install."""
+    import http.client
+
+    port = int(server.rsplit(":", 1)[1])
+    c = http.client.HTTPConnection("127.0.0.1", port)
+    c.request("GET", "/manifest.webmanifest")
+    r = c.getresponse()
+    m = json.loads(r.read())
+    assert m["name"] == f"orch · {ws.name}" and m["short_name"] == ws.name
+    assert r.getheader("Cache-Control") == "no-store"
+    page = get(server + "/")[1].decode()
+    assert f'name="apple-mobile-web-app-title" content="{ws.name}"' in page
+
+
+def test_app_name_is_the_workspace_name_and_safe(tmp_path):
+    """The [workspace] name wins over the folder; a name that is no text is never put in the page as markup."""
+    from orch_dashboard.server import app_manifest, app_name, named_page
+
+    assert app_name(tmp_path) == tmp_path.name
+    m = json.loads(app_manifest("Marketing"))
+    assert m["name"] == "orch · Marketing" and m["short_name"] == "Marketing" and m["display"] == "standalone"
+    assert json.loads(app_manifest(""))["name"] == "orch"
+    page = named_page(b'<meta name="apple-mobile-web-app-title" content="orch">', '<b>"x"')
+    assert page == b'<meta name="apple-mobile-web-app-title" content="&lt;b&gt;&quot;x&quot;">'
+
+
+def test_app_name_without_orch_is_the_folder(tmp_path, monkeypatch):
+    """A stand-alone dashboard (dashboard service) has no orch module: the app is named after the folder and the
+    page still loads (CI light, ORCH-4388)."""
+    import builtins
+
+    from orch_dashboard.server import app_name
+
+    real = builtins.__import__
+
+    def no_orch(name, *a, **k):
+        if name == "orch" or name.startswith("orch."):
+            raise ModuleNotFoundError("No module named 'orch'")
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", no_orch)
+    assert app_name(tmp_path) == tmp_path.name

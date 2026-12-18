@@ -115,6 +115,12 @@ computer"), never as Not valid: the sender signed it, this side is old. Any othe
 or a signed `from` that is not the owner of the key that verified, stays a plain `bad_field` (Not valid). Examples: `good_ext`, `good_ext_shadowing_keys`, `field_ext_not_object`,
 `field_unknown_top_field`, `field_newer_version` in the vectors (`newer` marks the ones a workspace counts this way).
 
+Known `ext` keys: `keep_key` (ORCH-3550), on a `text` from a phone only: `{"name": "<a-z0-9->", "value": "<8..4096
+chars>"}`, the person's Keep it as a key; the text says `[key <name>]` where the value was. A workspace takes it only
+from a phone paired with it, stores the value as a key and saves the message without the value and without its
+signed bytes (keeping their SHA-256); from any other sender it is refused and dropped. A phone sends it only to a
+workspace whose ticket pages say `keeps_keys` (message.schema.json `ticket_view`).
+
 **Who checks what, in this order** (the code returned is the one the vectors expect):
 
 | Step | Relay (first gate) | Receiver: workspace or phone (the decisive gate) |
