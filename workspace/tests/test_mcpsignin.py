@@ -3,6 +3,7 @@ helper tool as env (never in a file)."""
 
 import io
 import json
+import sys
 import threading
 import time
 import tomllib
@@ -72,7 +73,7 @@ def test_a_pasted_token_is_kept_outside_the_folder_and_bound(two):
     assert rec["where"] == "https://docs.example/mcp" and rec["source"] == "workspace"
     assert rec["access_token"] == TOKEN and rec["prefix"] == "Bearer "
     path = keystore._existing_dir(two) / "mcp" / "docs.json"
-    assert path.stat().st_mode & 0o077 == 0
+    assert sys.platform == "win32" or path.stat().st_mode & 0o077 == 0  # Windows has no mode bits
     _no_token_in_folder(two, TOKEN)
     assert mcpsignin.state(two, "docs", "workspace", {"url": "https://docs.example/mcp"}) == "signed-in"
 

@@ -1,6 +1,7 @@
 """ORCH-4405: one MCP server list per workspace (workspace file + admin-shared), handed to every helper."""
 
 import json
+import sys
 import tomllib
 
 import pytest
@@ -203,7 +204,7 @@ def test_claude_gets_a_per_run_file_and_only_the_orch_list(proj):
             "docs": {"type": "sse", "url": "https://d.example/sse"},
         }
     }
-    assert f.stat().st_mode & 0o077 == 0
+    assert sys.platform == "win32" or f.stat().st_mode & 0o077 == 0  # Windows has no mode bits
     runs._drop_run_files(proj, "r_1")
     assert not f.exists()
 
