@@ -158,6 +158,18 @@ def if_addr(sysm, iface: str) -> str | None:
     return next((w.split("/")[0] for w in out.split() if "/" in w and w[0].isdigit()), None)
 
 
+def kiri_gateway(sysm) -> str | None:
+    """The gateway of Kiri's default network (where its image mirror listens). Kiri 0.3 makes the kiri0 bridge only
+    when a first container uses it, so on a fresh server the address comes from Kiri itself (ORCH-4481)."""
+    gw = if_addr(sysm, "kiri0")
+    if gw:
+        return gw
+    out = sysm.run(["kiri", "network", "inspect", "-f", "{{(index .IPAM.Config 0).Gateway}}", "bridge"],
+                   check=False)  # fmt: skip
+    gw = out.stdout.strip() if out.returncode == 0 else ""
+    return gw if gw.count(".") == 3 and all(p.isdigit() for p in gw.split(".")) else None
+
+
 def udp_port(ff: FleetFile, sysm) -> int:
     if settings(ff)["private_udp_port"]:
         return int(settings(ff)["private_udp_port"])
@@ -326,7 +338,7 @@ def apply(ff: FleetFile, sysm, paths, steps, private_ip: str | None, d: Path | N
     d = runstate.ensure_dir(d)
     if not sysm.which("ufw"):
         sysm.run(["apt-get", "install", "-y", "ufw"])
-    kiri_gw = if_addr(sysm, "kiri0") if ff.server.get("apps") == "kiri" and "publish" in _roles(ff) else None
+    kiri_gw = kiri_gateway(sysm) if ff.server.get("apps") == "kiri" and "publish" in _roles(ff) else None
     want = rules(ff, public_if(sysm), kiri_gw, udp_port(ff, sysm))
     safe_to_apply(ff, sysm, private_ip)
     uids = service_uids(ff) if uids is None else uids

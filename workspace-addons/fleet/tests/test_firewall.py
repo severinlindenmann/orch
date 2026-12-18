@@ -2,6 +2,7 @@
 
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -285,3 +286,25 @@ def test_a_new_rule_lands_in_its_place_not_at_the_end(fw, state_dir):
         "proto",
         "tcp",
     ] not in fw.ran
+
+
+def test_kiri_gateway_from_kiri_when_kiri0_is_not_made_yet(tmp_path):
+    # Kiri 0.3.3 on a fresh harness VM (ORCH-4481): no kiri0 bridge until a container uses the default network
+    sysm = FakeUfw(tmp_path)
+    assert firewall.kiri_gateway(sysm) == "10.213.0.1"  # kiri0 has an address: that one
+
+    class NoBridgeYet(FakeUfw):
+        answer = SimpleNamespace(returncode=0, stdout="172.17.0.1\n", stderr="")
+
+        def run(self, argv, check=True, env=None):
+            if argv[:2] == ["ip", "-4"]:
+                return SimpleNamespace(returncode=1, stdout="", stderr="Device does not exist")
+            if argv[:3] == ["kiri", "network", "inspect"]:
+                return self.answer
+            return super().run(argv, check=check, env=env)
+
+    (tmp_path / "b").mkdir()
+    fresh = NoBridgeYet(tmp_path / "b")
+    assert firewall.kiri_gateway(fresh) == "172.17.0.1"
+    fresh.answer = SimpleNamespace(returncode=1, stdout="", stderr="no such network")
+    assert firewall.kiri_gateway(fresh) is None  # rules() then refuses with its plain message
