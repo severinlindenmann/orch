@@ -39,14 +39,19 @@ module.exports = {
     must((await perm()) === was, 'the permission choice did not go back');
     await open('#settings/limits');
 
-    // helpers at once (on Limits since ORCH-4150): 3, reload, back to No limit
+    // helpers at once (on Limits since ORCH-4150): shown only while a hard limit is set (ORCH-4530), so it can be
+    // taken off; set one at the terminal, change it on the page, then back to No limit and the card goes
     const sel = k('settings-live-max');
+    must(!(await sel.count()), 'Helpers at once shows although no hard limit is set');
+    orchAsPerson('config', 'set', 'workspace.live_max', '4');
+    await reload();
+    must((await sel.inputValue()) === '4', 'Helpers at once does not show the limit set at the terminal');
     await act('live.set', () => sel.selectOption('3'));
     await reload();
     must((await sel.inputValue()) === '3', 'Helpers at once did not stay at 3 after a reload');
     await act('live.set', () => sel.selectOption('none'));
     await reload();
-    must((await sel.inputValue()) === 'none', 'Helpers at once did not go back to No limit');
+    must(!(await sel.count()), 'Helpers at once did not go back to No limit');
     await open('#settings/helper');
 
     // Prepare tickets when I save (ORCH-741): on by default; off, reload, back on
