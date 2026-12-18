@@ -501,7 +501,7 @@
     if (a.state === 'full') text = a.full_until ? 'Full until ' + stamp(a.full_until) : 'Full';
     if (a.gateway) {
       const g = a.gateway, c = g.check;
-      if (!g.here) [text, cls] = ['Not set up here', 'pill attn'];
+      if (!g.here) [text, cls] = g.admin ? ['Taken back', 'pill attn'] : ['Not set up here', 'pill attn'];
       else if (c && !c.ok) [text, cls] = ['Does not answer', 'pill needs'];
       else if (a.on && c && c.ok) [text, cls] = ['Works', 'pill'];
     } else if (a.type === 'api-key') {
@@ -545,12 +545,13 @@
         : h('p', {className: 'meta', text: useText(a)}));
     } else if (g) {
       kids.push(h('span', {className: 'meta', text: (a.provider_label ? a.provider_label + ' ' : '') + 'AI Gateway'}));
-      const check = !g.here ? 'Set up in another workspace on this computer.' : g.check ? (g.check.ok ? 'Checked ' : 'Does not work, checked ') + stamp(g.check.at) : 'Not checked yet.';
+      if (g.admin) kids.push(h('span', {className: 'meta', text: 'Shared by your admin: the address and key are theirs.'}));  // ORCH-4377
+      const check = !g.here ? (g.admin ? 'Your admin took it back.' : 'Set up in another workspace on this computer.') : g.check ? (g.check.ok ? 'Checked ' : 'Does not work, checked ') + stamp(g.check.at) : 'Not checked yet.';
       kids.push(h('span', {className: 'meta', text: check}));
       if (g.here) { const ml = modelsLine(g); if (ml) kids.push(ml); }
       kids.push(h('span', {className: 'meta'}, 'Today ', h('strong', {className: 'usage-money', text: usd(c.spent_today || 0)}), ' · this month ', h('strong', {className: 'usage-money', text: usd(c.spent_month || 0)})));
       const close = () => { host.className = ''; host.replaceChildren(); };
-      if (!g.here) kids.push(h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn outline sm', onclick: () => openForm(host, gatewayForm(model, a, close))}, 'Set up here')));
+      if (!g.here && !g.admin) kids.push(h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn outline sm', onclick: () => openForm(host, gatewayForm(model, a, close))}, 'Set up here')));
     } else if (a.type === 'api-key') {
       kids.push(c.left != null ? h('span', {}, h('strong', {text: 'Left ' + usd(c.left)}))
         : h('span', {className: 'meta', text: a.key && a.key.set ? 'On its own API key' : 'Left: not set yet'}));
@@ -963,8 +964,8 @@
     const own = [];
     if (a.gateway) {
       if (a.gateway.here) own.push(h('button', {type: 'button', className: 'btn outline sm', onclick: e => act('check', a.id, e.currentTarget)}, 'Check'));
-      if (a.gateway.here && (a.gateway.listed || []).length) own.push(h('button', {type: 'button', className: 'btn ghost sm', onclick: () => formIn(modelsForm(model, a, formOut))}, 'Models'));
-      own.push(h('button', {type: 'button', className: 'btn ghost sm', onclick: () => formIn(gatewayForm(model, a, formOut))}, a.gateway.here ? 'New token' : 'Set up here'));
+      if (a.gateway.here && !a.gateway.admin && (a.gateway.listed || []).length) own.push(h('button', {type: 'button', className: 'btn ghost sm', onclick: () => formIn(modelsForm(model, a, formOut))}, 'Models'));
+      if (!a.gateway.admin) own.push(h('button', {type: 'button', className: 'btn ghost sm', onclick: () => formIn(gatewayForm(model, a, formOut))}, a.gateway.here ? 'New token' : 'Set up here'));
     }
     if (a.key && a.key.can) {
       const ks = a.key;
