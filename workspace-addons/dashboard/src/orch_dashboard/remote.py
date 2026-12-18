@@ -11,7 +11,8 @@ The setting is the [dashboard] table of .orch/config.toml:
 
 No `listen` = off. Never all addresses by default (ORCH-4310, MGMT-118): `remote on` takes the private network
 address of this computer (100.64.0.0/10), or 127.0.0.1 behind a gateway (`--url`); 0.0.0.0 only when typed. A
-0.0.0.0 saved by an older orch (its default) without `listen_all` is read as the private network address. The loopback server stays as it was (its own port, the local links); the second socket shares
+0.0.0.0 saved by an older orch (its default) without `listen_all` is read as the private network address
+and 127.0.0.1 on the same port (ORCH-4391: a gateway on this computer reached it there). The loopback server stays as it was (its own port, the local links); the second socket shares
 its sign-in. On that socket nothing counts as "this computer": every page and action needs the person's session,
 which only a sign-in link gives (Settings > Sign-in > Create sign-in link, a person only, single use). No pairing here.
 """
@@ -27,6 +28,7 @@ from pathlib import Path
 
 TABLE = "dashboard"
 ALL = "0.0.0.0"
+LOOPBACK = "127.0.0.1"
 PRIVATE_NET = ipaddress.IPv4Network("100.64.0.0/10")  # the private network's addresses
 
 
@@ -177,12 +179,44 @@ def settings(root: Path) -> dict | None:
         raise Invalid("Listening on this computer only needs the gateway's address: set listen_url.")
     if url is not None and not listen.startswith("127."):
         raise Invalid("A gateway's address (listen_url) goes with listen = 127.0.0.1 only.")
-    if listen == ALL and table.get("listen_all") is not True:
-        # an older orch saved all addresses as its default (MGMT-118): only the private network now
-        listen = private_address(name)
+    older = listen == ALL and table.get("listen_all") is not True
+    if older:
+        # an older orch saved all addresses as its default (MGMT-118): the private network address now, and
+        # 127.0.0.1 on the same port, which all addresses covered too (a gateway on this computer, ORCH-4391)
+        try:
+            listen = private_address(name)
+        except Invalid:
+            listen = LOOPBACK  # no private network address: a gateway on this computer still reaches it
     if name is None and listen != ALL and not listen.startswith("127."):
         name = listen
-    return {"listen": listen, "port": port, "name": name, "url": url}
+    out = {"listen": listen, "port": port, "name": name, "url": url}
+    if older:
+        out["older_setting"] = True
+        out["also"] = [] if listen == LOOPBACK else [LOOPBACK]
+    return out
+
+
+def addresses(s: dict) -> list[tuple[str, int]]:
+    """Every (address, port) the dashboard listens on for other computers with these settings."""
+    return [(a, s["port"]) for a in (s["listen"], *s.get("also", []))]
+
+
+def older_note(s: dict) -> str:
+    """What an older all-addresses setting means now and how to set it yourself; empty for a current one."""
+    if not s.get("older_setting"):
+        return ""
+    where = " and ".join(a for a, _ in addresses(s))
+    gateway = f"orch dashboard remote on --port {s['port']} --url https://<gateway address>"
+    keep = (
+        f"behind a gateway on this computer: {gateway}"
+        if s["listen"] == LOOPBACK
+        else f"orch dashboard remote on --port {s['port']} (private network), or behind a gateway on this"
+        f" computer: {gateway}"
+    )
+    return (
+        f"An older setting (listen = 0.0.0.0) now listens on {where} only, never the home or public network."
+        f" To set it yourself: {keep}. All addresses only when typed: --listen 0.0.0.0."
+    )
 
 
 def url(s: dict) -> str | None:

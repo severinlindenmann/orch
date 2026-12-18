@@ -257,17 +257,61 @@ def test_no_single_private_address_is_refused_never_all_addresses(ws, private_ne
     assert remote.settings(ws) is None
 
 
-def test_an_old_all_addresses_default_now_means_the_private_network(ws, private_net):
-    """A 0.0.0.0 that an older orch saved as its default (no listen_all) is read as the private address; with
-    none, the dashboard stays local and says why. Typed explicitly (listen_all), all addresses stay."""
+def test_an_old_all_addresses_default_now_means_the_private_network_and_loopback(ws, private_net, capsys):
+    """A 0.0.0.0 that an older orch saved as its default (no listen_all) is read as the private address and
+    127.0.0.1 on the same port (ORCH-4391: a gateway on this computer proxied to 127.0.0.1:<port>); with no
+    private address, 127.0.0.1 alone. Never the home network. Typed explicitly (listen_all), all addresses stay."""
     cfg = ws / ".orch" / "config.toml"
     cfg.write_text('[dashboard]\nlisten = "0.0.0.0"\nlisten_port = 8791\n')
-    assert cli._listen(ws) == ((PRIVATE, 8791), None)
+    assert cli._listen(ws) == ([(PRIVATE, 8791), ("127.0.0.1", 8791)], None)
+    assert cli.main(["--dir", str(ws), "remote", "status"]) == 0
+    said = capsys.readouterr().out
+    assert f"now listens on {PRIVATE} and 127.0.0.1 only" in said
+    assert "orch dashboard remote on --port 8791 --url https://<gateway address>" in said
+    assert cli.main(["--dir", str(ws), "remote", "status", "--json"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["older_setting"] is True and got["also"] == ["127.0.0.1"]
     private_net["ifaces"] = ["192.168.1.20"]
-    listen, why = cli._listen(ws)
-    assert listen is None and "No private network address" in why
+    assert cli._listen(ws) == (("127.0.0.1", 8791), None)
+    note = remote.older_note(remote.settings(ws))
+    assert "listens on 127.0.0.1 only" in note and "(private network)" not in note
     cfg.write_text('[dashboard]\nlisten = "0.0.0.0"\nlisten_port = 8791\nlisten_all = true\n')
     assert cli._listen(ws) == (("0.0.0.0", 8791), None)
+    assert remote.older_note(remote.settings(ws)) == ""
+
+
+def test_an_old_all_addresses_setting_answers_a_gateway_on_loopback_after_the_update(ws):
+    """ORCH-4391 (MGMT-156): both sockets of an older setting answer, and 127.0.0.1 trusts nothing either."""
+    srv = make_server(ws, 0, orch_bin=pagesession.SELF, remote=[("127.0.0.1", 0), ("127.0.0.1", 0)])
+    try:
+        assert srv.remote_error is None and len(srv.remote_servers) == 2
+        assert srv.remote_server is srv.remote_servers[0]
+        for s in (srv, *srv.remote_servers):
+            threading.Thread(target=s.serve_forever, daemon=True).start()
+        for other in srv.remote_servers:
+            rport = other.server_address[1]
+            st, _, _ = req(rport, "GET", "/api/state", outside(rport))
+            assert st == 401
+            cookie, secret = sign_in(ws, rport)
+            st, _, _ = req(rport, "GET", "/api/state", outside(rport, cookie, secret))
+            assert st == 200
+    finally:
+        for other in srv.remote_servers:
+            other.shutdown()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_one_busy_socket_of_an_older_setting_keeps_the_other(ws):
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen(1)
+        busy = held.getsockname()[1]
+        srv = make_server(ws, 0, orch_bin=pagesession.SELF, remote=[("127.0.0.1", busy), ("127.0.0.1", 0)])
+        try:
+            assert len(srv.remote_servers) == 1 and f"port {busy}" in srv.remote_error
+        finally:
+            srv.server_close()
 
 
 GATEWAY = "https://dash.example.org"

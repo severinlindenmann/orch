@@ -36,7 +36,10 @@ lists the signed-in devices (device, way in, last use, until when) with Sign out
 other computers itself (off by default). It listens on this computer's private network address only, never on all
 addresses by default; `--listen <address>` picks another, `--listen 0.0.0.0` (all, also the local network) only when
 typed. Behind a gateway on the same computer: `orch dashboard remote on --port 8791 --listen 127.0.0.1 --url
-https://<gateway address>`; every printed and sent link then names the gateway. Restart it
+https://<gateway address>`; every printed and sent link then names the gateway. A `listen = "0.0.0.0"` that an older
+orch saved as its default (no `listen_all`) now listens on the private network address and on 127.0.0.1 at the same
+port, never the local network; the start and `orch dashboard remote status` say so and name the command that sets it
+yourself. Restart it
 (`orch stop`, `orch start`). `orch login --status` then names `http://<name>:8791` (or the gateway). Before the sign-in, another
 computer gets only the empty page: no tickets, no actions, whatever address it uses. `orch dashboard remote off` turns
 it off again.
