@@ -134,7 +134,7 @@ await step('settings and sign-out', async () => {
   await pp.locator('#b-thread [data-signout]').tap();
   await pp.locator('#signout [data-signout-yes]').tap();
   await pp.getByRole('heading', { name: 'You are signed out' }).waitFor();
-  check((await browserOf(lena)) === undefined, 'signed out: the relay has no browser of hers left');
+  check((await browserOf(lena, { timeout: 0 })) === undefined, 'signed out: the relay has no browser of hers left');
 });
 await phone.close();
 

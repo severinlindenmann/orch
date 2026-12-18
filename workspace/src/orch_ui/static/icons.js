@@ -64,6 +64,7 @@
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4"/>',  // the Tickets calendar (ORCH-1081)
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>',
+    pulse: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',  // the Pulse page (ORCH-4232)
     space: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>',
     hammer: '<path d="m14 7 3-3 3 3-3 3M14 7l-9 9a1.5 1.5 0 0 0 0 2l1 1a1.5 1.5 0 0 0 2 0l9-9M11 10l3 3"/>',
     cloud: '<path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5z"/>',

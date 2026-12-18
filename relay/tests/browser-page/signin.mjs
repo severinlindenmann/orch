@@ -66,7 +66,16 @@ export async function webSignIn(page, p, { shared = false, land = true } = {}) {
 }
 
 /// The web device the person signed in with last (its id, from the admin's People page).
-export async function browserOf(p) {
-  const r = await admin('GET', '/admin/api/people/' + p.id);
-  return (r.j.browsers || [])[0];
+/// The page makes the device a moment after it lands on /app (its own token exchange), so a sign-in with
+/// land:false can ask before it exists: wait for it (ORCH-4433, release 92 run 50102205084).
+/// timeout 0 looks once and may give undefined (the checks that a sign-out left no browser).
+export async function browserOf(p, { timeout = 15000 } = {}) {
+  const until = Date.now() + timeout;
+  for (;;) {
+    const r = await admin('GET', '/admin/api/people/' + p.id);
+    const b = (r.j.browsers || [])[0];
+    if (b || timeout === 0) return b;
+    if (Date.now() > until) throw new Error('no signed-in browser for ' + p.name + ' after ' + timeout + ' ms');
+    await new Promise((res) => setTimeout(res, 200));
+  }
 }
