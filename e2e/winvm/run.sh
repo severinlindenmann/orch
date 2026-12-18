@@ -97,6 +97,9 @@ git -C "$REPO" archive --format=zip -o "$OUT/src.zip" "$COMMIT"
 # The golden image reads the VM's hardware clock (UTC) as local time (W. Europe) and its time service is stopped,
 # so a clone runs 1 h behind and https to PyPI fails ("not valid yet") when its key changed in that hour
 # (ORCH-4198). Set the clone's clock from this Mac's before anything downloads.
+# With the right clock every clone downloads and installs Windows updates during the tests (3x slower, ORCH-4421):
+# turn Windows Update off first. Best effort: a refused step only makes the run slower.
+winvm run "$NAME" "$HERE/no-updates.ps1" || echo "no-updates.ps1 failed: Windows Update may run during the tests"
 winvm ssh "$NAME" "Set-Date -Date ([DateTime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc).AddSeconds($(date -u +%s)).ToLocalTime()) | Out-Null"
 winvm ssh "$NAME" 'New-Item -ItemType Directory -Force C:\ci | Out-Null'
 winvm push "$NAME" "$OUT/src.zip" C:/ci/src.zip

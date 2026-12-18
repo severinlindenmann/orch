@@ -58,7 +58,7 @@ struct NewTopicScreen: View {
         .sheet(isPresented: $picking) { ShellWorkspacePicker(selectedId: selected?.id) { id in choose(id) } }
         .sheet(isPresented: $morePicking) { WorkspaceGridPicker(selectedId: selected?.id) { id in choose(id) } }
         // Photo and Camera open the system picker straight away (no choices sheet in between); the picture is sent as it is.
-        .photosPicker(isPresented: $photosOpen, selection: $photoItems, maxSelectionCount: 10, matching: .images)
+        .photosPicker(isPresented: $photosOpen, selection: $photoItems, maxSelectionCount: 10, matching: .images, preferredItemEncoding: .current)
         .task(id: photoItems) { await sendPhotos() }
         .fullScreenCover(isPresented: $cameraOpen) {
             MediaCamera { result in

@@ -302,5 +302,9 @@
  "workspace-addons/dashboard/mockup/focus/run-here/run-here.css": {
   "hex": 0,
   "style": 0
+ },
+ "workspace-addons/dashboard/mockup/pulse/pulse.html": {
+  "hex": 8,
+  "style": 0
  }
 }

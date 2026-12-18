@@ -63,11 +63,11 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
   await shot('groups');
 
   // Who can do what: allow A -> B, save
-  // (P-012: the page lists only pairs with a rule; a new pair goes through Add connection, which starts empty, P-017)
+  // (P-012: the page lists only pairs with a rule; a new pair goes through Add link, which starts empty, P-017)
   await p.goto(admin + '/admin#rules');
-  // The top bar's Add connection link is always there; the empty-state button shows only while no connection exists,
+  // The top bar's Add link button is always there (ORCH-3779 renamed Add connection); the empty-state one shows only while no link exists,
   // and in the full run earlier scenarios have left connections on the relay (ORCH-3514)
-  await mainAction('Add connection').click();
+  await mainAction('Add link').click();
   const sheet = p.locator('dialog.sheet');
   await sheet.getByLabel('From', { exact: true }).selectOption({ label: A });
   await sheet.getByLabel('To', { exact: true }).selectOption({ label: B });
@@ -100,7 +100,7 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
 
   // the same pages at phone width: no sideways scrolling
   await p.setViewportSize({ width: 390, height: 844 });
-  const crumbs = { overview: 'Overview', groups: 'Groups', rules: 'Who can do what', messages: 'Messages', phones: 'Phones and browsers', problems: 'Report a problem' };
+  const crumbs = { overview: 'Overview', groups: 'Groups', rules: 'Who can do what', messages: 'Messages', phones: 'Phones and browsers', problems: 'Problem reports' }; // ORCH-3779 renamed Report a problem
   for (const [r, crumb] of Object.entries(crumbs)) {
     await p.goto(admin + '/admin#' + r);
     // measure the page itself, not the one before it: its own crumb, then its own heading
