@@ -20,7 +20,7 @@ import json
 import re
 from pathlib import Path
 
-from . import store
+from . import console_limit, store
 
 PREFIX = "usage-key-"
 WHO = "A person sets an API key (it goes into the key store). Ask them to run this."
@@ -152,13 +152,23 @@ def add(
     period: str = "month",
     since: str | None = None,
     tool: str | None = None,
+    notes: list[str] | None = None,
 ) -> dict:
-    """A new API credit of this workspace with its key; it comes first in the order."""
+    """A new API credit of this workspace with its key; it comes first in the order. An Anthropic credit added
+    with no limit takes its Console workspace's monthly limit when an Admin API key is saved (ORCH-4316); the
+    line for the person goes into `notes`."""
     value = _value(key)
     provider = (provider or "").strip().lower()
     helper = tool or tool_for(root, provider)
     if not helper:
         raise store.Refused(f"No helper tool here can start on a {store.provider_words(provider)} key.")
+    console = None
+    if limit is None and period == "month" and provider == "anthropic":  # a Console limit is monthly
+        console = console_limit.read(root, value)  # outside the lock: it may wait on the network
+        if console.limit is not None and console.limit <= store.LEFT_MAX:
+            limit = console.limit
+        elif console.limit is not None:
+            console = console_limit.Result(None, "odd-limit")
     with store.change(root) as (accounts, rows):
         a = store.add_account(
             accounts,
@@ -177,6 +187,17 @@ def add(
         )
         _attach(root, a, helper)
         _save_key(root, a["keyname"], value)
+        if console is not None and console.reason != "no-admin-key":
+            what = (
+                "monthly limit from the Anthropic Console"
+                if console.limit
+                else "no limit from the Anthropic Console"
+            )
+            rows.append(store._line(who, what, a, None, console.limit if console.limit else console.reason))
+    if console is not None and notes is not None:
+        line = console_limit.note(console, a["label"])
+        if line:
+            notes.append(line)
     return a
 
 
@@ -359,6 +380,7 @@ def save(root: Path, who: str, target: str, rev: str, text: str) -> dict:
             raise store.Refused("Write the limit as a number, like 150, or leave it empty.") from None
         if not 0 < limit <= store.LEFT_MAX:
             raise store.Refused("Write the limit as a number above 0, or leave it empty.")
+    notes: list[str] = []
     a = add(
         root,
         who,
@@ -366,5 +388,9 @@ def save(root: Path, who: str, target: str, rev: str, text: str) -> dict:
         provider=str(form.get("provider") or ""),
         key=key,
         limit=limit,
+        notes=notes,
     )
-    return {"saved": True, "revision": revision(root), "changed": True, "added": True, "account": a["label"]}
+    out = {"saved": True, "revision": revision(root), "changed": True, "added": True, "account": a["label"]}
+    if notes:
+        out["note"] = notes[0]
+    return out
