@@ -2644,6 +2644,28 @@ def _outside(name: str) -> bool:
     return any(e["name"] == name and e.get("env") is not None for e in registry(ships_check=False))
 
 
+def outside_manifests() -> dict[str, dict]:
+    """For commands outside a workspace: the installed add-ons (discover) plus every shipped add-on that is in
+    orch's own environment without being added through orch. A fleet server's shared orch gets its add-ons
+    from its lock file as root, never through `orch addon add` (found on a Debian 13 test VM, ORCH-4477).
+    Only their outside_workspace words run, and as root only from root-owned files (_machine_ok)."""
+    found = dict(discover())
+    eps = _entry_points()
+    eps = list(eps.items()) if isinstance(eps, dict) else list(eps)
+    names = [n for n, _ in eps]
+    for name, module in eps:
+        if name in found or name not in SHIPPED_ADDONS or names.count(name) > 1:
+            continue
+        f = _manifest_file(module)
+        try:
+            m = parse_manifest(f) if f is not None else None
+        except Refused:
+            m = None
+        if m and m["name"] == name and m["run"] == module and m.get("outside_workspace"):
+            found[name] = m
+    return found
+
+
 def word_owner(word: str, found: dict[str, dict] | None = None) -> str | None:
     """The shipped add-on that brings the extra top-level word (`commands`), when exactly one does; two that
     claim it are refused with both names (no silent pick)."""
@@ -2695,7 +2717,7 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     from orch import service_guard
 
     if name not in active(root) and not in_workspace(root):
-        m = discover().get(name)
+        m = outside_manifests().get(name)
         if m and argv[:1] and argv[0] in m.get("outside_workspace", ()):
             return _dispatch_outside(name, m, argv)
     service_guard.command(root, name, argv[0] if argv else None)

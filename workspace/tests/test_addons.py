@@ -1952,3 +1952,23 @@ def test_no_core_command_is_a_shipped_addon_word():
         m = tomllib.loads(toml.read_text(encoding="utf-8"))
         for w in m.get("commands", []):
             assert w not in core and w not in addons.RESERVED, (toml, w)
+
+
+def test_shared_server_orch_without_registry_runs_outside_words(no_ws, outside, run):
+    """A fleet server's shared orch has its add-ons from the lock file, never `orch addon add`: outside a
+    workspace their outside words still run (found on a Debian 13 test VM, ORCH-4477)."""
+    outside()
+    addons._save_registry([])  # not added through orch
+    code, out, err = run("server", "status")
+    assert code == 0, err
+    assert json.loads(out)["argv"] == ["server", "status"]
+    code, out, err = run("hello", "apply", "f.yaml")
+    assert code == 0, err
+    code, _, err = run("hello", "greet")  # not an outside word
+    assert code == 2
+
+
+def test_unshipped_addon_without_registry_is_not_found_outside(no_ws, outside):
+    outside(shipped=False)
+    addons._save_registry([])
+    assert "hello" not in addons.outside_manifests()
