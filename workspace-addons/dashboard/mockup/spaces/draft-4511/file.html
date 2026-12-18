@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" data-density="desktop"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>A file · orch (ORCH-4511 draft)</title>
+<link rel="stylesheet" href="../../../../../workspace/src/orch_ui/static/tokens.css">
+<link rel="stylesheet" href="../../../../../workspace/src/orch_ui/static/components.css">
+<link rel="stylesheet" href="../../../../../workspace/src/orch_ui/static/widgets.css">
+<link rel="stylesheet" href="draft.css">
+</head>
+<body class="d4511 d4511-file">
+<main class="page" aria-label="File">
+<h1 id="name"></h1>
+<p class="meta" id="facts"></p>
+<div class="card pad" id="body"></div>
+<p class="meta">Mockup: here the file itself opens (a picture, a document, a page).</p>
+</main>
+<script src="data.js"></script>
+<script src="../../../../../workspace/src/orch_ui/static/icons.js"></script>
+<script src="shared.js"></script>
+<script>
+(function () {
+  var name = new URLSearchParams(location.search).get('f') || '';
+  var f = D4511.files.filter(function (x) { return x.name === name; })[0];
+  document.getElementById('name').textContent = f ? f.name : 'No such file';
+  if (!f) return;
+  document.title = f.name + ' · orch (ORCH-4511 draft)';
+  document.getElementById('facts').textContent = D4.sizeText(f.bytes) + ' · ' + (f.t.key ? f.t.key + ' ' : '') + f.t.title;
+  document.getElementById('body').append(f.src ? D4.h('img', { class: 'd4-file-pic', src: f.src, alt: f.name }) : D4.h('p', { class: 'meta', text: 'What is written in ' + f.name + ' shows here.' }));
+})();
+</script>
+</body></html>

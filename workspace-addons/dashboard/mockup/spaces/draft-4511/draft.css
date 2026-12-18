@@ -1,0 +1,126 @@
+/* ORCH-4511 drafts (Space Links tab; search and order on Files and Links). The only sheet of this draft folder:
+   tokens only, every rule under the drafts' body class. `body.d4511` = all three drafts, `body.d4511-a|b|c` = one.
+   When the owner picks, the chosen looks move into widgets.css with a gallery entry and this folder is deleted. */
+
+/* ---------- all three: the row of search and order above the list, the "Sorted by" line ---------- */
+body.d4511 .d4-tools{margin:0}
+body.d4511 .d4-left{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3);min-width:0}
+body.d4511 .d4-find{display:flex;align-items:center;gap:var(--s2);margin-left:auto;min-width:0}
+body.d4511 #d4-sort{display:none}
+body.d4511 #d4-count{white-space:nowrap;font-variant-numeric:tabular-nums}
+body.d4511 #d4-list:empty{display:none}
+body.d4511 .d4-sorted{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:0}
+body.d4511 .d4-sorted[hidden]{display:none}
+
+/* ---------- all three: the cells ---------- */
+body.d4511 .d4-ticket{display:block;line-height:var(--s5)}
+body.d4511 .d4-ticket .key{font-size:var(--fs-meta)}
+body.d4511 .d4-ticket a{color:var(--text);text-decoration:none}
+body.d4511 .d4-ticket a:hover{text-decoration:underline}
+body.d4511 .d4-ticket .task-kind{vertical-align:-2px}
+body.d4511 .d4-places{display:grid;min-width:0}
+body.d4511 .d4-from{display:flex;gap:var(--s1);min-width:0;line-height:var(--s4)}
+body.d4511 .d4-also{flex:none;white-space:nowrap}
+body.d4511 .d4-from a{color:inherit}
+body.d4511 .d4-from a:hover{color:var(--text)}
+body.d4511 .d4-main{display:grid;min-width:0}
+body.d4511 .d4-main-top{display:flex;align-items:center;gap:var(--s2);min-width:0}
+body.d4511 .d4-main-top .badge{flex:none}
+body.d4511 .d4-link-title{color:var(--text);line-height:var(--s5);text-decoration:none}
+body.d4511 .d4-link-title:hover{text-decoration:underline}
+body.d4511 .d4-addr{display:block;line-height:var(--s4)}
+body.d4511 .d4-when,body.d4511 .d4-size{white-space:nowrap;font-variant-numeric:tabular-nums}
+body.d4511 .d4-fname{display:flex;text-decoration:none}
+body.d4511 .d4-fname-a{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+body.d4511 .d4-fname-b{flex:none;white-space:pre}
+body.d4511 .d4-fname:hover span{text-decoration:underline}
+body.d4511 .d4-pic{width:var(--s6);height:var(--s5)}
+body.d4511 .d4-act{color:var(--text-muted)}
+body.d4511 .d4-file-pic{display:block;width:100%;max-width:calc(var(--s9)*10);border-radius:var(--r1)}
+
+/* The copy button shows when the row is pointed at or holds the focus; a phone always shows it. */
+@media(hover:hover) and (min-width:641px){
+  body.d4511 .d4-copy{opacity:0}
+  body.d4511 :is(.d4-row,tr):hover .d4-copy,body.d4511 :is(.d4-row,tr):focus-within .d4-copy{opacity:1}
+}
+
+/* ---------- all three: Space notes as one folded line (B and C) ---------- */
+body.d4511 .d4-notes-fold>summary{list-style:none;cursor:pointer;border-bottom:0}
+body.d4511 .d4-notes-fold>summary::-webkit-details-marker{display:none}
+body.d4511 .d4-notes-fold>summary h2{flex:none;white-space:nowrap}
+body.d4511 .d4-notes-fold>summary .meta{flex:1;min-width:0}
+body.d4511 .d4-notes-fold>summary .chev{margin-left:auto}
+body.d4511 .d4-notes-fold[open]>summary{border-bottom:1px solid var(--border)}
+body.d4511 .d4-notes-fold[open]>summary .meta{visibility:hidden}
+body.d4511 .d4-notes-reads{margin:0;padding:0 var(--s4) var(--s4)}
+
+/* ---------- B and C: rows and their column head on one grid (the columns come from --d4-cols) ---------- */
+body.d4511 .d4-grid{display:grid;grid-template-columns:var(--d4-cols);column-gap:var(--s4);align-items:center;padding-inline:var(--s4) var(--s2)}
+body.d4511 .d4-facts{display:contents}
+body.d4511 .d4-head{border-top:0}
+body.d4511 .d4-head>:last-child{display:inline-flex}
+body.d4511 .d4-row{min-height:var(--s7)}
+body.d4511 .d4-row:hover{background:var(--surface-2)}
+body.d4511 .d4-row>:first-child{justify-self:center}
+body.d4511 .plan-group>[role=list]:last-child>.d4-row:last-child{border-radius:0 0 var(--radius-card) var(--radius-card)}
+
+/* ---------- A, "Table" ---------- */
+body.d4511-a .d4-table{table-layout:fixed;min-width:0}
+body.d4511-a .d4-table th button{display:inline-flex;align-items:center;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+body.d4511-a .d4-table th:is([aria-sort=ascending],[aria-sort=descending]){color:var(--text)}
+body.d4511-a .d4-table td{padding-block:var(--s2)}
+body.d4511-a .d4-table .d4-c-ticket{width:40%}
+body.d4511-a .d4-table .d4-c-size{width:calc(var(--s9) + var(--s5))}
+body.d4511-a .d4-table .d4-c-added{width:calc(var(--s9)*2 - var(--s4))}
+body.d4511-a .d4-table .d4-c-act{width:calc(var(--s8) + var(--s2));padding-left:0;text-align:right}
+body.d4511-a .d4-name{display:flex;align-items:center;gap:var(--s3);min-width:0}
+body.d4511-a .d4-name>:first-child{flex:none;width:var(--s6);text-align:center}
+
+/* ---------- B, "By kind" ---------- */
+body.d4511-b .d4-grid{--d4-cols:var(--s6) minmax(0,1.2fr) calc(var(--s9)*2 - var(--s4)) minmax(0,1fr) calc(var(--s9) + var(--s2)) calc(var(--s9) + var(--s5)) var(--s7)}
+body.d4511-b[data-tab=links] .d4-grid{--d4-cols:var(--s6) minmax(0,1.2fr) calc(var(--s9)*2 - var(--s4)) minmax(0,1fr) calc(var(--s9) + var(--s5)) var(--s7)}
+body.d4511-b .d4-kinds{min-width:0;max-width:100%}
+body.d4511-b .d4-kinds .segmented{flex-wrap:nowrap}
+body.d4511-b .d4-kinds .btn{flex:none;white-space:nowrap}
+
+/* ---------- C, "Timeline" ---------- */
+body.d4511-c .d4-grid{--d4-cols:var(--s6) minmax(0,1.2fr) minmax(0,1fr) calc(var(--s9) + var(--s2)) calc(var(--s9) + var(--s5)) var(--s7)}
+body.d4511-c[data-tab=links] .d4-grid{--d4-cols:var(--s6) minmax(0,1.2fr) minmax(0,1fr) calc(var(--s9) + var(--s5)) var(--s7)}
+body.d4511-c .d4-tl .rlog-day{padding-top:var(--s5);border-bottom:1px solid var(--border);color:var(--text)}
+body.d4511-c .d4-tl .d4-head+.rlog-day{padding-top:var(--s4)}
+body.d4511-c[data-tab=links] .d4-link-title{font-weight:600}
+
+/* ---------- a phone: no wide table, rows stack, the order is a small menu beside the search ---------- */
+@media(max-width:640px){
+  body.d4511 .d4-find{flex:1 1 100%}
+  body.d4511 .d4-find #d4-q{flex:1 1 0;width:auto;min-width:0}
+  body.d4511 .d4-find #d4-sort{display:block;flex:0 0 auto;width:auto;max-width:55%}
+  body.d4511 .d4-head{display:none}
+  body.d4511 .d4-grid{grid-template-columns:var(--s6) minmax(0,1fr) auto;column-gap:var(--s3);row-gap:0;padding-block:var(--s2);padding-inline:var(--s3) var(--s1)}
+  body.d4511 .d4-row>:first-child{grid-row:1;align-self:center}
+  body.d4511 .d4-row>.d4-act{grid-column:3;grid-row:1 / span 2;align-self:start;min-width:var(--touch);min-height:var(--touch)}
+  body.d4511 .d4-row>.d4-main,body.d4511 .d4-row>.space-file-name{grid-column:2}
+  body.d4511 .d4-facts{display:flex;flex-wrap:wrap;align-items:center;column-gap:var(--s3);grid-column:2;grid-row:2;min-width:0;line-height:var(--s5)}
+  body.d4511 .d4-facts>.d4-places{order:-1;flex:1 1 100%;min-width:0}
+  body.d4511 .d4-from{flex-wrap:wrap}
+  body.d4511 .d4-from .truncate{white-space:normal}
+
+  /* B: the kind buttons scroll sideways; the fading right edge says there is more */
+  body.d4511-b .d4-left{flex:1 1 100%}
+  body.d4511-b .d4-kinds{flex:1 1 100%;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(to right,var(--text) calc(100% - var(--s8)),transparent);mask-image:linear-gradient(to right,var(--text) calc(100% - var(--s8)),transparent)}
+  body.d4511-b .d4-kinds::-webkit-scrollbar{display:none}
+  body.d4511-b .d4-kinds .segmented{width:max-content;max-width:none;margin-right:var(--s8)}
+
+  body.d4511-a .d4-table,body.d4511-a .d4-table tbody{display:block}
+  body.d4511-a .d4-table thead{display:none}
+  body.d4511-a .d4-table tr{display:flex;flex-wrap:wrap;align-items:center;column-gap:var(--s3);padding:var(--s2) var(--s1) var(--s2) var(--s3);border-bottom:1px solid var(--border)}
+  body.d4511-a .d4-table tbody tr:last-child{border-bottom:0}
+  body.d4511-a .d4-table td{display:block;width:auto;height:auto;min-width:0;padding:0;border:0;line-height:var(--s5)}
+  body.d4511-a .d4-table td.d4-c-name{order:1;flex:1 1 0}
+  body.d4511-a .d4-table td.d4-c-act{order:2;flex:none}
+  body.d4511-a .d4-table td.d4-c-act .d4-act{min-width:var(--touch);min-height:var(--touch)}
+  body.d4511-a .d4-table td.d4-c-ticket{order:3;flex:1 1 100%;padding-left:calc(var(--s6) + var(--s3));padding-right:var(--s3)}
+  body.d4511-a .d4-table td.d4-c-size{order:4;flex:none;padding-left:calc(var(--s6) + var(--s3))}
+  body.d4511-a .d4-table td.d4-c-added{order:5;flex:none}
+  body.d4511-a .d4-table[data-tab=links] td.d4-c-added{padding-left:calc(var(--s6) + var(--s3))}
+}
