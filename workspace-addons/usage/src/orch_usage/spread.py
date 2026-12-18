@@ -18,8 +18,9 @@ from . import store
 
 STARTS = "starts.json"
 SCHEMA = "orch.usage-starts/1"
-COUNTED = ("held", "started", "done")
+COUNTED = ("held", "started", "done", "routed")  # routed: ORCH-4397, see picker.COUNTED
 DAYS = 7
+TODAY_MAX = 30  # starts listed per account on the page; the count stays exact
 KIND_WORDS = {
     "lead": "Lead",
     "code": "Code",
@@ -114,6 +115,7 @@ def build(root: Path, accounts: list[dict], at: datetime | None = None) -> dict:
         if i == DAYS - 1:
             kind = KIND_WORDS.get(str(e.get("kind")), "Helpers")
             p["kinds"][kind] = p["kinds"].get(kind, 0) + 1
+            p.setdefault("today", []).append(_started(e))
     total = sum(p["starts"][-1] for p in per.values())
     # ORCH-943: every workspace on this computer counts toward the same limits; the split shows who used what today
     split: dict[str, dict] = {}
@@ -167,4 +169,17 @@ def _row(sid: str, label: str, kind: str, p: dict | None, total: int, skip: str 
         "week_starts": sum(starts),
         "week_dollars": round(sum(dollars), 2) if paid else None,
         "skipped": skip,
+        # ORCH-4397: the helpers started on it today, newest first, with why they went here
+        "today": sorted((p or {}).get("today", []), key=lambda x: x["at"], reverse=True)[:TODAY_MAX],
+    }
+
+
+def _started(e: dict) -> dict:
+    """One helper start of today for the page: time, ticket key and title, model and why. Labels and words only."""
+    return {
+        "at": str(e.get("at") or ""),
+        "key": e.get("key") if isinstance(e.get("key"), str) else None,
+        "title": str(e.get("title") or "")[:80] or None,
+        "model": e.get("model") if isinstance(e.get("model"), str) else None,
+        "why": str(e.get("why") or "")[:200],
     }

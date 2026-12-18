@@ -48,7 +48,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import apikey, computer, gateway, left, store, switching, when
+from . import apikey, computer, gateway, left, picker, store, switching, when
 from .readers import cswap
 
 REVIEW_ROLES = ("reviewer", "checker", "challenger", "critic", "review", "challenge")
@@ -396,11 +396,22 @@ def decide(
         if a["type"] == "subscription":
             ok, why, wake, c = subs.check(a, _model(a, req) or _family(req.get("model")))
             if ok:
-                return _go(root, kind, a, req, at, sub=c, found=subs.found, switch=switch, clock=clock)
+                return _go(
+                    root,
+                    kind,
+                    a,
+                    req,
+                    at,
+                    sub=c,
+                    found=subs.found,
+                    switch=switch,
+                    clock=clock,
+                    skipped=reasons,
+                )
         else:
             ok, why, wake = _credit_room(a, at, accounts, doc["together"], root)
-            if ok:
-                return _go(root, kind, a, req, at)  # its helper tool runs on this credit, not a subscription
+            if ok:  # its helper tool runs on this credit, not a subscription
+                return _go(root, kind, a, req, at, skipped=reasons)
         if why:
             reasons.append(why)
         if wake:
@@ -444,6 +455,7 @@ def _go(
     found=None,
     switch=switching._switch,
     clock: _Clock | None = None,
+    skipped: list[str] | None = None,
 ) -> dict:
     _room_again(root, kind, at)
     out: dict = {"go": True, "account": a["label"][:64]}
@@ -469,7 +481,31 @@ def _go(
         switching.note_served(
             root, a["id"], store.KIND_WORDS[kind], at
         )  # ORCH-3841: the loop keeps it a while
+    # ORCH-4397: which account this start ran on and why, for the Usage page's Started today
+    ran, why = a, why_words(skipped)
+    if sub is not None and not sub.use.active and not str(out.get("say", "")).startswith("Switched"):
+        ran, why = (
+            _in_use(root, found) or a,
+            out.get("say") or why,
+        )  # no switch: it runs on the account in use
+    picker.routed(root, req, ran, kind, model or _family(req.get("model")), why, at)
     return out
+
+
+def _in_use(root: Path, found) -> dict | None:
+    """The subscription account the computer is signed in to now (the switcher's active row), if Usage knows it."""
+    key = next((x.key for x in found or [] if x.active), None)
+    if key is None:
+        return None
+    return next((x for x in store.load(root)["accounts"] if (x.get("source") or {}).get("key") == key), None)
+
+
+def why_words(skipped: list[str] | None) -> str:
+    """Why a start went to its account: the first account in the order passed over (with its reason), else that
+    it is the first in the order with room."""
+    if skipped:
+        return f"{skipped[0]}" + (f" (and {len(skipped) - 1} more)" if len(skipped) > 1 else "")
+    return "first in your order with room"
 
 
 def _switch_for(

@@ -63,7 +63,9 @@ STARTED_HOURS = (
 KEEP_DAYS = 8
 MONEY_TYPES = ("api-key", "helper-tool")
 OPEN = ("held", "started")
-COUNTED = ("held", "started", "done")
+# ORCH-4397: "routed" is a helper start the core's before-start question sent to an account (routing.decide). It
+# holds no money and never expires as crashed; it only says which account the start ran on and why.
+COUNTED = ("held", "started", "done", "routed")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DAY_WORDS = dict(zip(DAYS, ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")))
 # Dollars held for one start until its real spend is known: medians per ticket from our own records (ORCH-656).
@@ -494,6 +496,38 @@ def failed(root: Path, start: str) -> bool:
 def finished(root: Path, start: str, spent: float | None = None, at: datetime | None = None) -> bool:
     """The helper ended: its real spend replaces the hold (unknown spend keeps the hold as the number)."""
     return _set(root, start, "done", spent, at)
+
+
+def routed(
+    root: Path, req: dict, a: dict, kind: str, model: str | None, why: str, at: datetime | None = None
+) -> None:
+    """ORCH-4397: write down that the before-start answer sent this helper start to account `a`, and why, so the
+    Usage page can show which account each helper started on today. Never raises: a start never waits on this."""
+    at = at or datetime.now(UTC)
+    ticket = req.get("ticket") if isinstance(req.get("ticket"), str) else None
+    try:
+        with store._lock(root):
+            starts = _load(root)
+            _tidy(starts, at)
+            starts[f"route:{ticket or '-'}:{_iso(at)}"] = {
+                "state": "routed",
+                "at": _iso(at),
+                "day": _day(at),
+                "ticket": ticket,
+                "key": str(req.get("key") or "")[:20] or None,
+                "title": str(req.get("title") or "")[:80] or None,
+                "kind": kind,
+                "source": a["id"],
+                "label": a["label"],
+                "type": a["type"],
+                "tool": a.get("tool") or req.get("agent"),
+                "model": model,
+                "why": why[:200],
+                "workspace": computer.label(root),
+            }
+            _save(root, starts)
+    except (store.Refused, OSError):
+        return
 
 
 def spread(root: Path, day: str) -> dict[str, dict]:

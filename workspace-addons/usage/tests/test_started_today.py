@@ -1,0 +1,97 @@
+"""ORCH-4397: the Usage page shows which account each helper started on today and why.
+
+Every before-start answer that names an account writes one "routed" start into starts.json (no money held, never
+expires as crashed); the Today section lists them per account, newest first.
+"""
+
+import json
+from datetime import UTC, datetime
+
+from test_model_stops import _two_accounts
+from test_routing import _switch_to, req
+
+from orch_usage import picker, routing, spread, store
+
+
+def _routed(ws):
+    data = json.loads((store.ensure(ws) / picker.STARTS).read_text())
+    return [e for e in data["starts"].values() if e["state"] == "routed"]
+
+
+def _today(ws, label):
+    accounts = store.load(ws)["accounts"]
+    rows = spread.build(ws, accounts)["sources"]
+    return next(r for r in rows if r["label"] == label)
+
+
+def test_a_start_on_the_first_account_says_first_in_order(cli, fake_switcher, ws):
+    _two_accounts(cli, fake_switcher)
+    routing.decide(ws, {**req(model="opus"), "key": "DM1-48", "title": "Export CSV"}, switch=lambda s: False)
+    (e,) = _routed(ws)
+    assert e["label"] == "first" and e["model"] == "opus" and e["key"] == "DM1-48"
+    assert e["why"] == "first in your order with room" and "dollars" not in e
+    row = _today(ws, "first")
+    assert row["starts"] == 1 and row["today"][0]["title"] == "Export CSV"
+
+
+def test_a_fable_start_past_the_main_stop_says_why_it_went_to_the_second(cli, fake_switcher, ws):
+    _two_accounts(cli, fake_switcher)
+    calls = []
+    routing.decide(ws, {**req(model="fable"), "key": "DM1-47"}, switch=_switch_to(fake_switcher, calls))
+    (e,) = _routed(ws)
+    assert e["label"] == "second" and e["model"] == "fable"
+    assert e["why"] == "first: Fable 50% of 48%"
+    assert _today(ws, "second")["today"][0]["why"] == "first: Fable 50% of 48%"
+    assert _today(ws, "first")["today"] == []
+
+
+def test_a_failed_switch_records_the_account_in_use(cli, fake_switcher, ws):
+    _two_accounts(cli, fake_switcher)
+    routing.decide(ws, req(model="fable"), switch=lambda slot: False)
+    (e,) = _routed(ws)
+    assert e["label"] == "first" and e["why"].startswith("Could not switch to second")
+
+
+def test_a_held_start_writes_nothing(cli, fake_switcher, ws):
+    _two_accounts(cli, fake_switcher, first_fable=60.0, second_fable=55.0)
+    assert routing.decide(ws, req(model="fable"))["go"] is False
+    assert not (store.ensure(ws) / picker.STARTS).exists() or _routed(ws) == []
+
+
+def test_routed_starts_never_expire_and_hold_no_money(ws):
+    a = {"id": "a_1", "label": "first", "type": "subscription"}
+    morning = datetime(2026, 12, 18, 6, 0, tzinfo=UTC)
+    picker.routed(
+        ws,
+        {"ticket": "t_1", "key": "DM1-1"},
+        a,
+        "helpers",
+        "sonnet",
+        "first in your order with room",
+        morning,
+    )
+    picker.routed(ws, {"ticket": "t_2"}, a, "code", None, "x", datetime(2026, 12, 19, 7, 0, tzinfo=UTC))
+    states = {e["ticket"]: e["state"] for e in _routed(ws)}
+    assert states == {"t_1": "routed", "t_2": "routed"}  # 25 hours later: still routed, not "failed"
+    assert picker.spread(ws, "2026-12-18") == {"a_1": {"label": "first", "starts": 1, "dollars": 0.0}}
+
+
+def test_a_broken_starts_file_never_stops_a_start(cli, fake_switcher, ws):
+    _two_accounts(cli, fake_switcher)
+    (store.ensure(ws) / picker.STARTS).write_text("not json")
+    assert routing.decide(ws, req(model="opus"), switch=lambda s: False)["go"] is True
+    assert (store.ensure(ws) / picker.STARTS).read_text() == "not json"  # never overwritten (money on file)
+
+
+def test_the_page_list_is_capped_but_the_count_is_exact(ws):
+    a = {"id": "a_1", "label": "first", "type": "subscription"}
+    at = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    for i in range(spread.TODAY_MAX + 3):
+        picker.routed(
+            ws, {"ticket": f"t_{i}"}, a, "helpers", None, "w", at.replace(minute=i % 60, second=i // 60)
+        )
+    row = spread.build(
+        ws, [{"id": "a_1", "label": "first", "type": "subscription", "rule": store.empty_rule()}]
+    )["sources"][0]
+    assert row["starts"] == spread.TODAY_MAX + 3 and len(row["today"]) == spread.TODAY_MAX
+    assert row["today"][0]["at"] > row["today"][-1]["at"]
