@@ -306,6 +306,31 @@ def test_binary_key_goes_into_the_store_as_hex_and_comes_back_as_the_same_bytes(
     assert (rebuilt.root / "etc/orch-publish/app-env.key").read_bytes() == raw
 
 
+def test_every_key_of_relay_and_publish_comes_back_byte_for_byte(tmp_path, server, state_dir):
+    """Setup with roles relay and publish: every key file, text or raw bytes, goes into the store and comes back."""
+    ff = _ff(tmp_path, roles=["relay", "publish"])
+    st = store.FileStore(tmp_path / "store")
+    keys = {
+        ("relay", "master.key"): bytes(range(256))[::-1][:48],  # raw bytes, starts with 0xff
+        ("relay", "admin-token"): b"relay-token\n",
+        ("publish", "admin-token"): b"publish-token",
+        ("publish", "app-env.key"): bytes(range(0xBB, 0xBB + 32)),  # the Debian 13 VM's first byte
+    }
+    for (role, name), raw in keys.items():
+        etc = server.root / f"etc/orch-{role}"
+        etc.mkdir(parents=True, exist_ok=True)
+        (etc / name).write_bytes(raw)
+    _setup(ff, server, st, state_dir)
+
+    rebuilt = FakeServer(tmp_path / "root2")
+    paths = serversetup.Paths(rebuilt.root)
+    for role in ("relay", "publish"):
+        assert serversetup.restore_keys(ff, role, st, paths) == len(serversetup.SECRETS[role])
+    for (role, name), raw in keys.items():
+        assert (rebuilt.root / f"etc/orch-{role}" / name).read_bytes() == raw, (role, name)
+    assert {k for k in keys} == {(r, n) for r, names in serversetup.SECRETS.items() for n in names}
+
+
 def test_key_text_round_trip():
     for raw in (b"plain-token\n", b"\xbb\x00\xff" * 11, b"hex:looks-like-ours"):
         assert serversetup.key_bytes(serversetup.key_text(raw)) == raw
