@@ -1,13 +1,17 @@
-"""`orch mcp list | add | remove | ok`: the workspace's one MCP server list, handed to every helper tool
-(mcplist.py, ORCH-4405). Servers the relay admin shared are listed too; only the admin changes those."""
+"""`orch mcp list | add | remove | ok | signin | signout`: the workspace's one MCP server list, handed to
+every helper tool (mcplist.py, ORCH-4405), and one sign-in per server kept by orch (mcpsignin.py, mcpoauth.py,
+ORCH-4406). Servers the relay admin shared are listed too; only the admin changes those."""
 
 from __future__ import annotations
 
+import getpass
 import json
 import shlex
+import sys
+import time
 from pathlib import Path
 
-from orch import mcplist
+from orch import mcplist, term
 from orch.errors import Refused
 
 STATE_WORDS = {
@@ -40,6 +44,24 @@ def add_parsers(sub, common) -> None:
     o.add_argument(
         "--seen", help="the short version orch mcp list showed: refused when the server changed since"
     )
+    i = s.add_parser(
+        "signin",
+        parents=[common],
+        help="sign in to a server once for every helper tool; the sign-in stays outside the folder",
+    )
+    i.add_argument("name")
+    i.add_argument("--token", action="store_true", help="paste a token or API key (read hidden, from stdin)")
+    i.add_argument(
+        "--header", help="with --token: the header the server reads the key from (default: Bearer)"
+    )
+    i.add_argument("--env", help="with --token, for a program server: the variable it reads its key from")
+    i.add_argument("--client", help="an orch key holding the sign-in client this server's provider gave you")
+    how = i.add_mutually_exclusive_group()
+    how.add_argument("--start", action="store_true", help="only print the sign-in address (another device)")
+    how.add_argument("--finish", action="store_true", help="paste the address the browser landed on (stdin)")
+    i.add_argument("--no-browser", action="store_true", help="print the address instead of opening a browser")
+    o2 = s.add_parser("signout", parents=[common], help="forget the sign-in of a server")
+    o2.add_argument("name")
 
 
 def _actor(args) -> str | None:
@@ -63,8 +85,26 @@ def _where(server: dict | None) -> str:
     return mcplist.CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", shlex.join(str(p) for p in parts if p))
 
 
+SIGNIN_WORDS = {
+    "signed-in": "signed in",
+    "again": "sign in again",
+    "other-address": "signed in for another address; sign in again",
+}
+
+
+def _signin(root: Path, e: dict) -> str | None:
+    from orch import mcpsignin
+
+    try:
+        return mcpsignin.state(root, e["name"], e["source"], e["server"])
+    except Exception:  # noqa: BLE001 - the list never fails on a sign-in record
+        return None
+
+
 def _line(e: dict, raw: dict | None) -> str:
     head = f"{e['name']}  ({'admin' if e['source'] == 'admin' else 'workspace'}): {STATE_WORDS[e['state']]}"
+    if e.get("signin"):
+        head += f", {SIGNIN_WORDS[e['signin']]}"
     tail = f" - {e['why']}" if e["why"] else ""
     where = _where(e["server"] or raw)
     ver = f"  [version {mcplist.short(e['version'])}]" if e["state"] == "needs-ok" else ""
@@ -75,7 +115,10 @@ def dispatch(args, root: Path) -> bool:
     if args.cmd != "mcp":
         return False
     if args.sub == "list":
-        items = [{k: v for k, v in e.items() if k != "server" or v} for e in mcplist.entries(root)]
+        found = mcplist.entries(root)
+        for e in found:
+            e["signin"] = _signin(root, e)
+        items = [{k: v for k, v in e.items() if k != "server" or v} for e in found]
         mode = mcplist.tool_mcp(root)
         tail = (
             "Helpers get only these servers (the tools' own servers are off in helper runs)."
@@ -83,10 +126,7 @@ def dispatch(args, root: Path) -> bool:
             else "Helpers get these servers and the tools' own servers too (workspace.tool_mcp on)."
         )
         raw = mcplist.workspace_servers(root)
-        text = "\n".join(
-            _line(e, raw.get(e["name"]) if e["source"] == "workspace" else None)
-            for e in mcplist.entries(root)
-        )
+        text = "\n".join(_line(e, raw.get(e["name"]) if e["source"] == "workspace" else None) for e in found)
         text = text or "No MCP servers in this workspace yet."
         if any(e["state"] == "needs-ok" for e in items):
             text += "\nA person gives a new server its OK with: orch mcp ok <name> --seen <version>"
@@ -112,9 +152,99 @@ def dispatch(args, root: Path) -> bool:
             raise Refused(f"There is no workspace server named {args.name}.")
         _out(args, {"name": args.name, "removed": True}, f"Removed {args.name}. Helpers no longer get it.")
         return True
+    if args.sub == "signin":
+        _signin_cmd(args, root)
+        return True
+    if args.sub == "signout":
+        from orch import mcpsignin
+
+        mcpsignin.require_person(root, _actor(args))
+        gone = mcpsignin.forget(root, mcplist.check_name(args.name))
+        text = (
+            f"Signed out of {args.name}. Helpers no longer get its sign-in."
+            if gone
+            else f"{args.name} was not signed in."
+        )
+        _out(args, {"name": args.name, "signed_out": gone}, text)
+        return True
     if args.sub == "ok":
         got = mcplist.approve(root, args.name, _actor(args), seen=args.seen)
         text = f"OK given for {got['name']}: {_where(got['server'])}\nHelpers get it from their next start."
         _out(args, {"name": got["name"], "version": got["version"]}, text)
         return True
     return False
+
+
+# ------------------------------------------------------------------------------------------ sign in
+
+WAIT_SECONDS = 300
+
+
+def _read_hidden(prompt: str) -> str:
+    """A secret from the person: hidden at a terminal, else one line of stdin. Never from the command line."""
+    if term.is_terminal(sys.stdin):
+        return getpass.getpass(prompt)
+    return sys.stdin.readline()
+
+
+def _signin_cmd(args, root: Path) -> None:
+    from orch import mcpoauth, mcpsignin
+
+    name = mcplist.check_name(args.name)
+    mcpsignin.require_person(root, _actor(args))
+    if args.token:
+        if args.start or args.finish or args.client:
+            raise Refused(
+                "A pasted token needs no sign-in in the browser: leave out --start, --finish, --client."
+            )
+        got = mcpsignin.save_token(
+            root,
+            name,
+            _read_hidden(f"Token or API key for {name} (not shown): "),
+            header=args.header,
+            env=args.env,
+        )
+        how = f"as {got['env']}" if got.get("env") else f"in the {got['header']} header"
+        _out(args, got, f"Signed in to {name} {how}. Every helper tool uses it from its next start.")
+        return
+    if args.header or args.env:
+        raise Refused("--header and --env go with --token.")
+    if args.finish:
+        got = mcpoauth.finish(root, name, _read_hidden("The address the browser shows after Allow: "))
+        _out(args, got, f"Signed in to {name}. Every helper tool uses it from its next start.")
+        return
+    if args.start:
+        got = mcpoauth.start(root, name, port=None, client_key=args.client)
+        got.pop("sock", None)
+        _out(
+            args,
+            got,
+            f"Open this address in a browser and allow orch:\n  {got['url']}\n"
+            f"The browser then shows an address that does not load. Copy it and paste it here:\n"
+            f"  orch mcp signin {name} --finish",
+        )
+        return
+    t = mcpsignin.target(root, name)
+    print(f"Sign in to {name} at {_where(t['server'])}", file=sys.stderr)
+    got = mcpoauth.start(root, name, port=None, client_key=args.client, bind=True)
+    sock = got.pop("sock")
+    try:
+        print(f"Sign in to {name} in your browser:\n  {got['url']}", file=sys.stderr)
+        if not args.no_browser:
+            import webbrowser
+
+            webbrowser.open(got["url"])
+        print(
+            f"Waiting up to {WAIT_SECONDS // 60} minutes. Browser on another device? Run instead: "
+            f"orch mcp signin {name} --start",
+            file=sys.stderr,
+        )
+        pend = mcpsignin.pending_read(root, name) or {}
+        address = mcpoauth.wait_callback(sock, time.time() + WAIT_SECONDS, str(pend.get("state") or ""))
+    finally:
+        sock.close()
+    if address is None:
+        mcpsignin.pending_drop(root, name)
+        raise Refused(f"No answer from the browser in time. Try again: orch mcp signin {name}")
+    done = mcpoauth.finish(root, name, address)
+    _out(args, done, f"Signed in to {name}. Every helper tool uses it from its next start.")
