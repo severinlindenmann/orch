@@ -21,6 +21,7 @@ a helper.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import re
 import unicodedata
@@ -332,19 +333,22 @@ def _calls(root: Path) -> dict:
 
 def _calls_edit(root: Path, fn) -> None:
     with _locked(root):
-        p = _p(root, CALLS)
-        data = net.read_json_for_write(p, {})
-        data = data if isinstance(data, dict) else {}
-        fn(data)
-        done = [
-            k
-            for k, v in data.items()
-            if not isinstance(v, dict) or v.get("state") not in ("held", "released")
-        ]
-        drop = set(done[: max(0, len(data) - KEEP)])
-        data = {k: v for k, v in data.items() if k not in drop}
-        p.parent.mkdir(parents=True, exist_ok=True)
-        net.write_json(p, data, private=True)
+        _write_calls(root, fn)
+
+
+def _write_calls(root: Path, fn) -> None:
+    """Change the call records; the caller holds the lock."""
+    p = _p(root, CALLS)
+    data = net.read_json_for_write(p, {})
+    data = data if isinstance(data, dict) else {}
+    fn(data)
+    done = [
+        k for k, v in data.items() if not isinstance(v, dict) or v.get("state") not in ("held", "released")
+    ]
+    drop = set(done[: max(0, len(data) - KEEP)])
+    data = {k: v for k, v in data.items() if k not in drop}
+    p.parent.mkdir(parents=True, exist_ok=True)
+    net.write_json(p, data, private=True)
 
 
 def defang(text: str) -> str:
@@ -377,63 +381,78 @@ def _open_cards(t: dict) -> int:
     )
 
 
+def _digest(raw: str) -> str:
+    return hashlib.sha256(str(raw).encode("utf-8", "replace")).hexdigest()
+
+
 def gate(root: Path, mid: str, wid: str, tid: str, raw: str, by: str) -> dict:
     """Before a webhook call wakes its ticket. {"checked": False} for a webhook without the check; else
     {"checked": True, "verdict": "safe", "line": ...} (wake it, with the line in the note) or
     {"checked": True, "verdict": "suspicious", "reasons": [...], "held": <question id or None>}. The same
-    message gives the same answer again (a pass that crashed after the check asks once more)."""
+    message gives the same answer again (a pass that crashed after the check asks once more); a stored
+    "safe" counts only for the same text, webhook and ticket. The card is made under the lock, once."""
     if not is_checked(root, wid):
         return {"checked": False}
+    digest = _digest(raw)
     rec = _calls(root).get(mid)
-    if isinstance(rec, dict):
+    if isinstance(rec, dict) and (
+        rec.get("state") != "safe"
+        or (rec.get("hash"), rec.get("webhook"), rec.get("ticket")) == (digest, wid, tid)
+    ):
         return _outcome(rec)
-    v = rate(root, raw)
+    v = rate(root, raw)  # outside the lock: the model may take a while
+    base = {"ticket": tid, "webhook": wid, "at": _now(), "by": v["by"], "hash": digest}
     if v["verdict"] == "safe":
-        rec = {"state": "safe", "ticket": tid, "webhook": wid, "at": _now(), "by": v["by"]}
+        rec = {**base, "state": "safe"}
         _calls_edit(root, lambda d: d.__setitem__(mid, rec))
         return _outcome(rec)
-    shown = shown_text(raw)
-    rec = {"ticket": tid, "webhook": wid, "at": _now(), "by": v["by"], "reasons": v["reasons"]}
+    with _locked(root):
+        now = _calls(root).get(mid)
+        if isinstance(now, dict) and now.get("state") != "safe":
+            return _outcome(now)  # another pass held it meanwhile
+        rec = {**base, "reasons": v["reasons"]}
+        try:
+            rec.update(_hold(root, wid, tid, raw, v["reasons"], by))
+        except Exception as e:  # noqa: BLE001 - never wake it, never ask again and again: held as failed
+            rec.update(state="failed", why=clean_untrusted(f"{type(e).__name__}: {e}", 200))
+        _write_calls(root, lambda d: d.__setitem__(mid, rec))
+    return _outcome(rec)
+
+
+def _hold(root: Path, wid: str, tid: str, raw: str, reasons: list[str], by: str) -> dict:
+    """The card for a held call (or a dropped one past OPEN_MAX). The ticket keeps waiting on its webhook:
+    asking would make it wait on the card instead, and a later call would then wake nothing."""
     t = tickets.load(root, tid)
     if _open_cards(t) >= OPEN_MAX:
-        rec["state"] = "dropped"
         tickets.apply_op(
             root,
             tid,
-            lambda tk: tickets.add_history(
-                tk,
-                by,
-                f"A call to webhook {wid} was dropped unread: {OPEN_MAX} held calls already wait for you.",
-                "relay",
+            _history_op(
+                by, f"A call to webhook {wid} was dropped unread: {OPEN_MAX} held calls already wait for you."
             ),
             by=tickets.SYSTEM,
         )
-    else:
-        cut = len(clean_untrusted(str(raw), SHOWN_MAX + 1)) > SHOWN_MAX
-        show = not tickets._asks_for_secret(shown)
-        try:
-            _, q = tickets.ask(
-                root,
-                tid,
-                _card_text(wid, shown, cut, v["reasons"], show),
-                [RELEASE, DROP],
-                None,
-                by,
-                kind=KIND,
-            )
-        except Refused:  # the text tripped the question's secret check: the card says so instead
-            _, q = tickets.ask(
-                root,
-                tid,
-                _card_text(wid, shown, cut, v["reasons"], False),
-                [RELEASE, DROP],
-                DROP,
-                by,
-                kind=KIND,
-            )
-        rec.update(state="held", question=q["id"], text=shown)
-    _calls_edit(root, lambda d: d.__setitem__(mid, rec))
-    return _outcome(rec)
+        return {"state": "dropped"}
+    wait = t.get("waiting_on") if isinstance(t.get("waiting_on"), dict) else None
+    shown = shown_text(raw)
+    cut = len(clean_untrusted(str(raw), SHOWN_MAX + 1)) > SHOWN_MAX
+    show = not tickets._asks_for_secret(shown)
+    try:
+        _, q = tickets.ask(
+            root, tid, _card_text(wid, shown, cut, reasons, show), [RELEASE, DROP], None, by, kind=KIND
+        )
+    except Refused:  # the text tripped the question's secret check: the card says so instead
+        _, q = tickets.ask(
+            root, tid, _card_text(wid, shown, cut, reasons, False), [RELEASE, DROP], DROP, by, kind=KIND
+        )
+    if wait and wait.get("kind") == "external":
+
+        def back(tk):
+            if tk.get("status") == "waiting":
+                tk["waiting_on"] = wait
+
+        tickets.apply_op(root, tid, back, by=tickets.SYSTEM)
+    return {"state": "held", "question": q["id"], "text": shown}
 
 
 def _outcome(rec: dict) -> dict:

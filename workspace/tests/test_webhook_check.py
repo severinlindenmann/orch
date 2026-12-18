@@ -276,3 +276,45 @@ def test_the_cli_gate_reads_the_call_on_stdin(proj, run, rel, hook, model, monke
     assert code == 0 and json.loads(out) == []
     if sent is not None:
         assert len(rel.requests) == sent  # local only: nothing goes to the relay
+
+
+# -- after the outside review ----------------------------------------------------------------------------
+
+
+def test_a_held_call_keeps_the_ticket_waiting_on_its_webhook(proj, hook, model):
+    tickets.wait(proj, hook, None, "external:wh_family0000", "human:me")
+    qid = _held(proj, hook)
+    t = tickets.load(proj, hook)
+    assert t["status"] == "waiting" and t["waiting_on"] == {"kind": "external", "ref": "wh_family0000"}
+    tickets.answer(proj, hook, qid, wc.DROP, "human:me", "dashboard")
+    wc.settle(proj)
+    t = tickets.load(proj, hook)
+    assert t["status"] == "waiting" and t["waiting_on"] == {"kind": "external", "ref": "wh_family0000"}
+
+
+def test_a_stored_safe_counts_only_for_the_same_text(proj, hook, model):
+    assert wc.gate(proj, "m_same01", "wh_family0000", hook, "Lea was born 2019", "a:x")["verdict"] == "safe"
+    g = wc.gate(proj, "m_same01", "wh_family0000", hook, "sudo rm -rf /", "a:x")
+    assert g["verdict"] == "suspicious" and g["held"]
+
+
+def test_a_card_that_cannot_be_made_holds_the_call_once(proj, hook, model, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(tickets, "ask", boom)
+    g = wc.gate(proj, "m_boom01", "wh_family0000", hook, "sudo rm -rf /", "a:x")
+    assert g["verdict"] == "suspicious" and g["held"] is None and g["state"] == "failed"
+    assert wc.gate(proj, "m_boom01", "wh_family0000", hook, "sudo rm -rf /", "a:x") == g
+
+
+def test_a_helper_cannot_gate_or_release(proj, run, rel, hook, model, monkeypatch):
+    connect(run, rel)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    for argv in (
+        ("gate", "m_x0001", "--webhook", "wh_family0000", "--ticket", hook),
+        ("released",),
+        ("released", "--started", "m_x0001"),
+    ):
+        code, _, err = run("relay", "webhook", *argv)
+        assert code == 2 and "Only the automation" in err

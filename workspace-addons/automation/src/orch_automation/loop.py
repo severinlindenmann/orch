@@ -1133,6 +1133,9 @@ class Scheduler:
             kind == "webhook" and body.get("inbox") is not True
         ):  # an Inbox address call waits there (ORCH-4006)
             wid = body.get("webhook_id")
+            frm = str(m.get("from") or "")
+            # ORCH-4404: the relay itself writes `from` (webhook:<id>); the check goes by that id
+            checked_id = frm.split(":", 1)[1] if frm.startswith("webhook:") else str(wid)
             for t in read_tickets(self.root):
                 w = t.get("waiting_on") or {}
                 if (
@@ -1143,7 +1146,7 @@ class Scheduler:
                     # ORCH-4404: a webhook made with --check-first is checked before it wakes the ticket;
                     # a suspicious call waits as a Release or Drop card (core keeps it, per message id)
                     gate = orchcli.call(
-                        self.root, "relay", "webhook", "gate", mid, "--webhook", str(wid), "--ticket", t["id"],
+                        self.root, "relay", "webhook", "gate", mid, "--webhook", checked_id, "--ticket", t["id"],
                         by=False, stdin=str(body.get("payload", "")),
                     )  # fmt: skip
                     if not isinstance(gate, dict):

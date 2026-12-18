@@ -1398,7 +1398,12 @@ def _run_relay(args, root: Path, out) -> None:
                 )
             r = relay.webhook_new(root, mode, t, inbox=bool(getattr(args, "inbox", False)))
             if first:
-                webhookcheck.mark(root, r["id"], t)
+                try:
+                    webhookcheck.mark(root, r["id"], t)
+                except Exception:  # never leave an address that wakes the ticket unchecked
+                    with contextlib.suppress(Refused, OSError, ValueError):
+                        relay.webhook_delete(root, r["id"])
+                    raise
                 r["check_first"] = True
             how = (
                 "\nSend one file per call as the body (name=<file name>, text=<words> in the address). "
@@ -1428,6 +1433,12 @@ def _run_relay(args, root: Path, out) -> None:
                 for w in r
             ]
             out(args, r, "\n".join(lines) or "No webhooks.")
+        elif args.wsub in ("gate", "released") and (
+            tickets._helper_tool() or (getattr(args, "by", None) or "").startswith("agent:")
+        ):
+            raise Refused(
+                "Only the automation checks webhook calls and starts released ones; a helper does not."
+            )
         elif args.wsub == "gate":
             raw = sys.stdin.read() if not sys.stdin.isatty() else ""
             who = tickets.current_actor(getattr(args, "by", None))

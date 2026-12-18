@@ -444,3 +444,22 @@ def test_released_call_waits_while_a_helper_runs(ws):
     )
     assert Scheduler(ws).tick(T(8)) == []
     assert len(json.loads((ws / "released.json").read_text())) == 1
+
+
+def test_the_check_goes_by_the_relay_set_sender_id(ws):
+    """The relay writes `from` itself (webhook:<id>): the check goes by that id."""
+    add_ticket(ws, "t_hook0012", status="waiting", waiting_on={"kind": "external", "ref": "wh_realaddr00"})
+    relay_on(
+        ws,
+        [
+            {
+                "id": "m_12",
+                "type": "webhook",
+                "from": "webhook:wh_realaddr00",
+                "body": {"webhook_id": "wh_realaddr00", "payload": "x"},
+            }
+        ],
+    )
+    Scheduler(ws).tick(T(8))
+    gate = next(a for a in names(ws) if a[:3] == ["relay", "webhook", "gate"])
+    assert gate[gate.index("--webhook") + 1] == "wh_realaddr00"
