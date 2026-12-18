@@ -38,10 +38,12 @@ module.exports = {
         }
         await card().waitFor();
       };
+      const openerOf = () => card().locator('a.btn[target="_blank"], .swipe-more a.menu-item[target="_blank"]').first();
       const check = async (when) => {
-        // the card's Open button (a link card says "See the changes"): the one button that opens a new tab
-        const opener = card().locator('a.btn[target="_blank"]').first();
-        await opener.waitFor({ timeout: 15000 });
+        // the card's Open button (a link card says "See the changes"): the one button that opens a new tab; the
+        // focused review (on by default since ORCH-2408) keeps it in the card's More menu
+        const opener = openerOf();
+        await opener.waitFor({ state: 'attached', timeout: 15000 });
         const href = await opener.getAttribute('href');
         must(href === link, `${when}: Open goes to ${href}, not the whole shared link`);
         must((await card().innerText()).includes(link), `${when}: the Link line does not show the whole link to copy`);
@@ -51,7 +53,8 @@ module.exports = {
       await shown();
       await check('first load');
       // pressing Open opens a new tab at the whole link, the # part included
-      const [tab] = await Promise.all([page.context().waitForEvent('page'), card().locator('a.btn[target="_blank"]').first().click()]);
+      if (await card().locator('.swipe-more > summary').count()) await card().locator('.swipe-more > summary').click();
+      const [tab] = await Promise.all([page.context().waitForEvent('page'), openerOf().click()]);
       await tab.waitForLoadState('domcontentloaded').catch(() => {});
       must(tab.url() === link, 'Open opened ' + tab.url() + ', not the whole shared link');
       await tab.close();

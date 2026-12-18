@@ -67,5 +67,6 @@ module.exports = {
     await reload();
     await page.waitForFunction(() => !document.querySelector('.swipe-ideas'), null, { timeout: 15000 })
       .catch(() => must(false, 'the ideas rows stayed after the switch went off'));
+    orchAsPerson('config', 'set', 'workflow.decision_first', 'on');  // the default again (ORCH-2408)
   },
 };
