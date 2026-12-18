@@ -316,7 +316,8 @@ def test_the_windows_waits_never_count_on_the_clock():
 # 15 % free memory and stops them at 5 %. A full host is "host full, try later", never a red develop.
 FAKE_WINVM_GUARD = r"""#!/usr/bin/env bash
 # Fake winvm: GUARD_REFUSE starts are refused by the guard; GUARD_TESTS says what the guard does during the tests
-# (stop: the clone is stopped; pause: it is paused for two waits, then runs on).
+# (stop: the clone is stopped; pause: it is paused for two waits, then runs on; slow: the tests run on and on, their
+# log growing; stuck: they run on with a log that stands still).
 echo "$*" >> "$HOME/calls"
 bump() { n=$(cat "$HOME/$1" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$HOME/$1"; echo $n; }
 state=running
@@ -334,6 +335,8 @@ case $1 in
         case "${GUARD_TESTS:-}" in
           stop) echo stopped > "$HOME/state"; echo "ssh: connect to host: Connection refused" >&2; exit 255 ;;
           pause) if [ $n -le 2 ]; then echo paused > "$HOME/state"; exit 255; fi; echo running > "$HOME/state" ;;
+          slow) printf '%*s\n' "$n" '' | tr ' ' .; echo "winvm: job j42 still running after 540s"; exit 124 ;;
+          stuck) sleep 1; echo "....... [ 91%]"; echo "winvm: job j42 still running after 540s"; exit 124 ;;
         esac
         echo "42 passed"; exit 0 ;;
   *) exit 0 ;;
@@ -389,11 +392,35 @@ def test_a_paused_clone_is_waited_for_and_not_counted_as_a_drop(tmp_path):
     assert "connection drops" not in (out / "tests.log").read_text()
 
 
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_tests_still_moving_at_the_time_limit_are_host_busy_not_a_failure(tmp_path):
+    # ORCH-4532: faf5d2f7 went red twice at 77-91 % after 3 h on a busy host (the clone at background priority).
+    r, out = _guard_run(tmp_path, GUARD_TESTS="slow", WINVM_TEST_MAX="0")
+    assert r.returncode == 78, r.stdout + r.stderr
+    assert "host full, try later: the tests were still running" in (out / "host-full.txt").read_text()
+    assert "smoke.ps1" not in (tmp_path / "calls").read_text()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_stuck_tests_are_stopped_before_the_smoke_and_count_as_failed(tmp_path):
+    # ORCH-4532: the smoke ran beside the still-running tests and found orch in use.
+    r, out = _guard_run(tmp_path, GUARD_TESTS="stuck", WINVM_TEST_MAX="3")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert not (out / "host-full.txt").exists()
+    calls = (tmp_path / "calls").read_text().splitlines()
+    stop = next(i for i, c in enumerate(calls) if c.startswith("ssh o1127") and "Stop-Process" in c)
+    smoke = next(i for i, c in enumerate(calls) if "smoke.ps1" in c)
+    assert stop < smoke
+    assert "tests rc=124" in r.stdout
+
+
 def test_host_full_is_pending_try_later_never_a_failure_or_a_rerun(monkeypatch, tmp_path):
     d = _dispatch()
     assert d.outcome_of(76, "develop push", 3)[0] == d.HOST_FULL
     assert "host full, try later" in d.outcome_of(76, "develop push", 3)[1]
     assert d.outcome_of(77, "develop push", 3)[0] == d.HOST_STOPPED
+    assert d.outcome_of(78, "develop push", 3)[0] == d.HOST_SLOW
+    assert "host busy, try later" in d.outcome_of(78, "develop push", 3)[1]
     assert d.outcome_of(1, "develop push", 3)[0] == "failure" and d.outcome_of(0, "nightly", 3)[0] == "success"
 
     monkeypatch.setenv("WINVM_OUT", str(tmp_path))
@@ -442,7 +469,7 @@ def test_a_commit_whose_clone_stops_again_and_again_counts_as_failed(monkeypatch
     monkeypatch.setattr(d, "attempt", lambda *a: d.outcome_of(rcs.pop(0), a[1], 0))
     state = lambda: json.loads((tmp_path / "dispatch-state.json").read_text())
 
-    for rc in (77, 76, 76, 77):
+    for rc in (77, 76, 76, 78):  # a slow run (78) counts like a stop
         rcs[:] = [rc]
         assert d.main() == 0
     head[0] = "def456"  # another commit in between, stopped too
