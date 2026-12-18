@@ -414,6 +414,47 @@ def account_off_env(adapter: dict, root: Path | None) -> dict:
     return {str(k): str(v) for k, v in (spec.get("off_env") or {}).items()}
 
 
+def handover_reach(names: list[str], root: Path | None = None) -> dict[str, str]:
+    """{tool label: how it gets the workspace's servers} for the tools named, from adapter data only (no tool
+    is started): "yes", "version" (only a version with the start option it needs), "no-signin" (it gets them,
+    but not a server's sign-in yet) or "no" (orch cannot hand them to it)."""
+    from orch import adapters
+
+    out: dict[str, str] = {}
+    for n in names:
+        try:
+            a = adapters.load(n, root)
+        except Exception:  # noqa: BLE001 - an unknown tool is left out
+            continue
+        spec = a.get("mcp_handover")
+        label = a.get("label") or n
+        if not isinstance(spec, dict):
+            out[label] = "no"
+        elif spec.get("if_help_has"):
+            out[label] = "version"
+        elif spec.get("format") == "local-json/1":
+            out[label] = "no-signin"
+        else:
+            out[label] = "yes"
+    return out
+
+
+def account_tools(names: list[str], root: Path | None = None) -> list[dict]:
+    """[{tool, label}] for the tools named that have account-wide connectors (adapter `account_connectors`)."""
+    from orch import adapters
+
+    out = []
+    for n in names:
+        try:
+            a = adapters.load(n, root)
+        except Exception:  # noqa: BLE001
+            continue
+        spec = a.get("account_connectors")
+        if isinstance(spec, dict) and spec.get("label"):
+            out.append({"tool": a.get("label") or n, "label": str(spec["label"])[:64]})
+    return out
+
+
 # --------------------------------------------------------------------------------- the handover
 
 

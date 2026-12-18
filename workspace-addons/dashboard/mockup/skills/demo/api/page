@@ -514,14 +514,11 @@
     "Codex": "on"
    },
    "problems": [],
-   "actions": [
-    "check"
-   ],
-   "signin_state": "connected",
-   "signin": "Signed in and working (checked 2026-11-19 09:12)",
+   "actions": [],
+   "signin": "No sign-in kept by orch",
    "can_delete": false,
-   "check_hint": "Also finds the services in your Claude account. This may take a moment",
-   "looks": []
+   "looks": [],
+   "reach": "Claude, Codex, Copilot (if its version can)"
   },
   {
    "id": "service:mine:context7",
@@ -564,22 +561,20 @@
     "Codex": "on"
    },
    "problems": [
-    "Its login is not stored here"
+    "Sign in again: the last sign-in ran out"
    ],
-   "actions": [
-    "check"
-   ],
-   "signin": "Its login is stored here",
-   "signin_state": "connected",
+   "actions": [],
+   "signin": "Sign in again: the last sign-in ran out",
+   "signin_state": "needs-sign-in",
    "can_delete": false,
-   "check_hint": "Also finds the services in your Claude account. This may take a moment",
    "looks": [
     {
-     "say": "Its login is not stored here.",
-     "fix": "Store its login with orch on this computer (or ask whoever looks after it), or turn it off here if you do not use it.",
-     "detail": "Its login is not stored here"
+     "say": "Its sign-in needs renewing.",
+     "fix": "In your terminal: orch mcp signin crm.",
+     "detail": "Sign in again: the last sign-in ran out"
     }
-   ]
+   ],
+   "reach": "Claude, Codex, Copilot (if its version can)"
   },
   {
    "kind": "service",
@@ -622,14 +617,30 @@
    "looks": []
   },
   {
+   "id": "service:account:account-connectors",
    "kind": "service",
-   "on": true,
+   "name": "Claude account connectors",
+   "server": "account-connectors",
+   "where": "account",
+   "from": "In your Claude account",
+   "on": false,
+   "switch": "setting",
+   "can_off": true,
+   "description": "Off for helpers here (claude.ai connectors). Turn on only if this workspace needs them",
+   "tools": {},
+   "problems": [],
+   "looks": [],
+   "scope": "This switch counts for this workspace only; your other workspaces keep their own",
+   "actions": [],
+   "can_delete": false
+  },
+  {
+   "kind": "service",
+   "on": false,
    "switch": null,
    "can_off": false,
    "tools": {},
-   "problems": [
-    "Needs a sign-in. Open Claude Code, type /mcp and sign in to Gmail again"
-   ],
+   "problems": [],
    "actions": [
     "check"
    ],
@@ -644,13 +655,8 @@
    "description": "In your Claude account",
    "signin_state": "needs-sign-in",
    "signin": "Needs a sign-in. Open Claude Code, type /mcp and sign in to Gmail again (checked 2026-11-19 09:12)",
-   "looks": [
-    {
-     "say": "It needs a sign-in before helpers can use it.",
-     "fix": "Open Claude Code, type /mcp and sign in to Gmail again",
-     "detail": "Needs a sign-in. Open Claude Code, type /mcp and sign in to Gmail again"
-    }
-   ]
+   "looks": [],
+   "note": "Off for helpers here, like all account connectors"
   }
  ],
  "logins": [

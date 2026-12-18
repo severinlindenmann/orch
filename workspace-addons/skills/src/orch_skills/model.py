@@ -519,10 +519,12 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
     seen = signin.read(root)
     check = signin.checker(tl)
     asker = check[1] if check else None
+    orch_list, reach = _orch_list(root, list(tl))
     items = []
     for c in conns:
         if c.get("shadowed"):
             continue
+        listed = orch_list.get((c["name"], c.get("source")))
         states, hand, limits = {}, [], []
         manage_in = managed.get(c["name"]) if c.get("source") == "harness" else None
         for n, t in tl.items():
@@ -557,7 +559,9 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
             "problems": ["Its login is not stored here"] if c.get("state") == "missing-key" and on else [],
             "looks": [_login_look()] if c.get("state") == "missing-key" and on else [],
         }
-        if c.get("profile"):
+        if listed is not None:
+            _orch_signin(root, it, listed, reach, on)
+        elif c.get("profile"):
             it["signin"] = (
                 "Its login is not stored here" if c.get("state") == "missing-key" else "Its login is stored here"
             )
@@ -571,10 +575,10 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
                 it["looks"].append(look)
         else:
             it["signin"] = "Not checked yet. The sign-in itself happens in your helper tool, not in orch"
-        it["actions"] = ["check"] if check else []
+        it["actions"] = ["check"] if check and listed is None else []
         if manage_in:
             it["manage_in"] = manage_in
-        if check:
+        if check and listed is None:
             it["check_hint"] = check_hint(asker)
         if limits:
             t = limits[0]
@@ -586,16 +590,119 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
         if hand:
             it["locked"] = _by_hand(hand[0])
         items.append(it)
-    return items + _account_services(seen, asker, {i["server"] for i in items})
+    acc = _account_switch(root, list(tl))
+    return items + acc + _account_services(seen, asker, {i["server"] for i in items}, bool(acc) and not acc[0]["on"])
+
+
+# ---- orch's own server list (ORCH-4405/4406/4407): one sign-in per server, handed to every tool -------------
+
+ACCOUNT_OFF = "Off for helpers here, like all account connectors"
+REACH_WORDS = {
+    "version": "if its version can",
+    "no-signin": "without its sign-in for now",
+    "no": "not supported yet",
+}
+
+
+def _orch_list(root: Path, tools: list[str]) -> tuple[dict, dict]:
+    """({(name, source): entry} of the workspace's and the admin's servers, {tool label: reach})."""
+    try:
+        from orch import mcplist
+
+        return {(e["name"], e["source"]): e for e in mcplist.entries(root)}, mcplist.handover_reach(tools, root)
+    except Exception:  # noqa: BLE001 - no list: the rows show what the files say
+        return {}, {}
+
+
+def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
+    """One sign-in state per server (kept by orch, not per tool) and the tools that get it."""
+    name = e["name"]
+    try:
+        from orch import mcpsignin
+
+        st = mcpsignin.state(root, name, e["source"], e.get("server"))
+    except Exception:  # noqa: BLE001
+        st = None
+    if st == "signed-in":
+        it["signin"], it["signin_state"] = "Signed in once with orch, for every helper tool", "connected"
+    elif st in ("again", "other-address"):
+        it["signin"] = (
+            "Sign in again: the address changed since the last sign-in"
+            if st == "other-address"
+            else "Sign in again: the last sign-in ran out"
+        )
+        it["signin_state"] = "needs-sign-in"
+        if on:
+            look = _look(it["signin"], "Its sign-in needs renewing.", f"In your terminal: orch mcp signin {name}.")
+            it["problems"].append(look["detail"])
+            it["looks"].append(look)
+    else:
+        it["signin"] = (
+            f"No sign-in kept by orch. If it needs one, sign in once: orch mcp signin {name}"
+            if (e.get("server") or {}).get("url")
+            else "No sign-in kept by orch"
+        )
+    if e.get("state") == "needs-ok":
+        look = _look(
+            "Waits for a person's OK", "Helpers get it after a person's OK.", f"In your terminal: orch mcp ok {name}."
+        )
+        it["problems"].append(look["detail"])
+        it["looks"].append(look)
+    elif e.get("state") in ("waits", "bad-name"):
+        look = _look(e.get("why") or "Not handed over", "Helpers do not get it yet.", "Fix it in .orch/mcp.json.")
+        it["problems"].append(look["detail"])
+        it["looks"].append(look)
+    got = [t for t, r in reach.items() if r == "yes"]
+    partly = [f"{t} ({REACH_WORDS[r]})" for t, r in reach.items() if r in ("version", "no-signin")]
+    if got or partly:
+        it["reach"] = ", ".join(got + partly)
+    missing = [t for t, r in reach.items() if r == "no"]
+    if missing:
+        it["reach_not"] = ", ".join(missing) + ": " + REACH_WORDS["no"]
+
+
+def _account_switch(root: Path, tools: list[str]) -> list[dict]:
+    """One row per tool with account-wide connectors: the workspace switch (off by default, ORCH-4407)."""
+    try:
+        from orch import mcplist
+
+        found, on = mcplist.account_tools(tools, root), mcplist.account_connectors(root) == "on"
+    except Exception:  # noqa: BLE001
+        return []
+    if not found:
+        return []
+    a = found[0]  # one switch: the setting counts for every tool that has such connectors
+    return [
+        {
+            "id": item_id("service", "account", ACCOUNT_SWITCH),
+            "kind": "service",
+            "name": f"{a['tool']} account connectors",
+            "server": ACCOUNT_SWITCH,
+            "where": "account",
+            "from": f"In your {a['tool']} account",
+            "on": on,
+            "switch": "setting",
+            "description": (
+                f"Helpers here get the connectors of your {a['tool']} account ({a['label']})"
+                if on
+                else f"Off for helpers here ({a['label']}). Turn on only if this workspace needs them"
+            ),
+            "tools": {},
+            "problems": [],
+            "looks": [],
+            "scope": PER_WORKSPACE,
+        }
+    ]
 
 
 def check_hint(tool: dict) -> str:
     return f"Also finds the services in your {tool['label']} account. This may take a moment"
 
 
-def _account_services(seen: dict, asker: dict | None, taken: set[str]) -> list[dict]:
+def _account_services(seen: dict, asker: dict | None, taken: set[str], off: bool = False) -> list[dict]:
     """Services of the person's account that no file has, as the last Check sign-in found them (ORCH-1819):
-    read only from the cache, so a page load starts nothing."""
+    read only from the cache, so a page load starts nothing. off: the workspace keeps account connectors out of
+    helper runs (ORCH-4407), so none of them reaches a helper here."""
     label = (asker or {}).get("label") or seen.get("by")
     if not label:
         return []
@@ -616,12 +723,15 @@ def _account_services(seen: dict, asker: dict | None, taken: set[str]) -> list[d
             "manage_in": label,
             "description": f"In your {label} account",
             "tools": {},
-            "problems": ["Needs a sign-in. " + signin.how(asker, name)] if st == "needs-sign-in" else [],
-            "looks": [_signin_look(asker, name)] if st == "needs-sign-in" else [],
+            "problems": ["Needs a sign-in. " + signin.how(asker, name)] if st == "needs-sign-in" and not off else [],
+            "looks": [_signin_look(asker, name)] if st == "needs-sign-in" and not off else [],
             "signin": signin.text(st, seen["checked_at"], asker, name),
             "signin_state": st,
             "actions": ["check"] if asker else [],
         }
+        if off:
+            it["on"] = False
+            it["note"] = ACCOUNT_OFF
         if asker:
             it["check_hint"] = check_hint(asker)
         items.append(it)
@@ -629,6 +739,7 @@ def _account_services(seen: dict, asker: dict | None, taken: set[str]) -> list[d
 
 
 PER_WORKSPACE = "This switch counts for this workspace only; your other workspaces keep their own"
+ACCOUNT_SWITCH = "account-connectors"
 
 
 def _profiles(root: Path) -> dict:
@@ -799,6 +910,11 @@ def turn(root: Path, target: str, on: bool, account_home: Path | None = None, wh
             if _fmt(t) == "json" and t["label"] in it["tools"] and isinstance(t["switches"].get("skill"), dict):
                 changed = jsonswitch.set_entry(root, n, t, "skill", it["name"], on) or changed
         _relink(root)
+    elif it["kind"] == "service" and it["switch"] == "setting":
+        from orch import mcplist
+
+        changed = (mcplist.account_connectors(root) == "on") != on
+        mcplist.set_account_connectors(root, "on" if on else "off")
     elif it["kind"] == "service":
         changed = _turn_service(root, tl, it, on)
     elif it["kind"] == "login":
