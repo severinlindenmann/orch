@@ -260,6 +260,9 @@ def _check(data: Any, lines: dict) -> dict:
             )
     if s.get("apps") == "kiri" and "kiri" not in rel:
         c.fail(("releases",), "apps: kiri needs releases.kiri with version and sha256.")
+    elif "publish" in roles and "kiri" not in rel:  # setup installs Kiri for every publish server
+        c.fail(("releases",), "the server has the role publish, which runs on Kiri, so releases needs "
+                              "releases.kiri with version and sha256.")  # fmt: skip
     for k in ("relay", "publish", "kiri"):
         if k in rel:
             _release(c, rel[k], ("releases", k))

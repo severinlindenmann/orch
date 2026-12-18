@@ -107,6 +107,15 @@ def test_role_needs_release(sample_text):
     assert "releases.kiri" in refused(sample_text[:start] + "\n" + sample_text[end:])
 
 
+def test_publish_needs_kiri_even_without_apps(sample_text):
+    """Setup installs Kiri for every publish server (found on a harness VM: apps none and no releases.kiri passed
+    the file check, then setup stopped with KeyError: 'kiri')."""
+    start = sample_text.index("  kiri:\n")
+    end = sample_text.index("store:")
+    text = (sample_text[:start] + "\n" + sample_text[end:]).replace("    apps: kiri\n", "    apps: none\n")
+    assert "role publish" in refused(text) and "releases.kiri" in refused(text)
+
+
 def test_secret_check_runs_first(sample_text):
     seen = []
 
