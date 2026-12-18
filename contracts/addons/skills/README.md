@@ -16,7 +16,9 @@ workspace's copy of a shared skill (the admin keeps it). Nothing else is moved, 
 | `orch skills new <name>` `[--by X] [--json]` | Make `.agents/skills/<name>/SKILL.md` with the standard header, status draft, owner = the person; only a person |
 | `orch skills remove <id>` `[--by X] [--json]` | A skill your admin shares: out of this workspace (relay updates skip it); only a person |
 | `orch skills check <id> [--json]` | Ask the helper tool once (its `connection_check` list command, as the core's health check does) which connected services are signed in; kept in `.orch/addons/skills/signin.json` |
-| `orch skills history [--json]` | Who turned on, off, edited, removed, deleted, restored or made what (newest first, last 200) |
+| `orch skills history [--json]` | Who turned on, off, edited, removed, deleted, restored or made what, and which shared skills arrived or were updated by the admin (newest first, last 200) |
+| `orch skills needs --json` | The Needs row (contracts/needs.schema.json) when shared skills are new or changed since the last OK: one quiet note (`warn`, id `skills:changed:<hash of the changes>`, button OK = act `seen`). The first look writes `.orch/addons/skills/seen.json` (orch.skills-seen/1) quietly; only skills taken here count (not removed here, not refused on this computer); removals are not shown (ORCH-4114) |
+| `orch skills seen [--by human:X] [--json]` | A person marks the new and changed shared skills as seen (act `seen`, target `skills:changed`); a helper is refused |
 | `orch skills act on|off|remove|restore|check|delete|new --by X --json -- <target>` | The page's clicks, run by the dashboard as the person (`[acts.*]`, who = people). Targets: an item id; `bin:<workspace|mine>:<entry>` or a removed shared skill's id for restore; `skill:workspace:<name>` for new |
 | `orch skills start|stop|status|run` | The background process that serves the page (`[page]`, port 8436 or any free one) |
 

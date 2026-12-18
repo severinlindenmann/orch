@@ -149,6 +149,12 @@
     document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=window.icon(el.dataset.icon,16));
     document.querySelectorAll('[data-open]').forEach(button=>button.addEventListener('click',()=>api.open(button.dataset.open)));
     document.querySelectorAll('[data-close]').forEach(button=>button.addEventListener('click',()=>api.close(button.closest('dialog'))));
-    document.querySelectorAll('[role=switch]').forEach(button=>button.addEventListener('click',()=>button.setAttribute('aria-checked',button.getAttribute('aria-checked')!=='true')));
+    // A plain switch (a mockup) flips on click. One the page already flips itself (a dashboard switch whose own click
+    // handler redraws it) is left alone: it flips only when nothing changed it during this click (ORCH-4465).
+    document.querySelectorAll('[role=switch]').forEach(button=>{
+      let was=null;
+      button.addEventListener('click',()=>{was=button.getAttribute('aria-checked');},true);
+      button.addEventListener('click',()=>{if(button.getAttribute('aria-checked')===was)button.setAttribute('aria-checked',was!=='true');});
+    });
   });
 })();
