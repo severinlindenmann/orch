@@ -86,6 +86,10 @@ for a in d.get("accounts", []):
 say "packages, the private address, the store"
 export DEBIAN_FRONTEND=noninteractive
 apt-get -q update >/dev/null && apt-get -q install -y git curl python3-yaml >/dev/null
+# the helper tool for every user, as the server's admin installs it (fleet itself does not, yet): without one
+# no workspace can take an Anthropic key ("No helper tool here can start on a Anthropic key")
+apt-get -q install -y nodejs npm >/dev/null && npm install -g -q @anthropic-ai/claude-code >/dev/null 2>&1
+R "setup: helper tool $(command -v claude || echo none) $(claude --version 2>/dev/null | head -1)"
 ip link add wt0 type dummy && ip addr add 100.90.0.10/24 dev wt0 && ip link set wt0 up
 install -d -m 0700 /root/store /etc/orch-fleet
 cat > /usr/local/bin/orch-store-test <<'EOF'
