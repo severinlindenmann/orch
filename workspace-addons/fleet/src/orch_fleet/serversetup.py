@@ -4,7 +4,7 @@ Steps, each check, change, check again, in this order: checks before setup, the 
 are used), Kiri (publish never runs without it), relay and publish with the existing install scripts (keys come
 back from the store first; new keys go into it), Caddy sites through one import line (checked, put back when
 Caddy refuses them), the self-update timers off, the server file, health. A second run with the same file
-changes nothing. The firewall is its own step (ORCH-4480).
+changes nothing. The firewall step and its SSH safety net are in firewall.py.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import pinned, runstate
+from . import firewall, pinned, runstate
 from .fleetfile import FleetFile, Refused
 
 SUPPORTED = {("ubuntu", "24.04"), ("debian", "12"), ("debian", "13")}
@@ -329,6 +329,7 @@ def setup(ff: FleetFile, sysm, store, paths: Paths | None = None, steps: Steps |
     if roles:
         caddy(ff, roles, source, sysm, paths, steps)
         steps("self-update", pinned.update_policy(sysm), "only a new version in the fleet file upgrades")
+    firewall.apply(ff, sysm, paths, steps, private_ip, state)
     write_server_file(ff, private_ip, steps, state)
     if roles:
         health(ff, roles, sysm, steps)
@@ -344,6 +345,11 @@ class RealSystem(pinned.System):
 
     def sleep(self, s: float) -> None:
         time.sleep(s)
+
+    def tcp_open(self, host: str, port: int) -> bool:
+        from .firewall import tcp_open
+
+        return tcp_open(host, port)
 
     def which(self, name: str) -> bool:
         import shutil

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from orch_fleet import fleetfile, pinned, serversetup, store
+from orch_fleet import firewall, fleetfile, pinned, serversetup, store
 from orch_fleet.fleetfile import Refused
 
 SAMPLE = Path(fleetfile.__file__).parent / "samples" / "fleet.yaml"
@@ -111,6 +111,7 @@ def server(tmp_path, monkeypatch, state_dir):
     monkeypatch.setattr(pinned, "update_policy", lambda s: "ok")
     monkeypatch.setattr(pinned, "caddy_source", lambda *a, **k: "changed")
     monkeypatch.setattr(pinned, "upgrade_needs_backup", lambda *a: None)
+    monkeypatch.setattr(firewall, "apply", lambda ff, sysm, paths, steps, ip, d: steps("firewall", "ok"))
     return sysm
 
 

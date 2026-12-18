@@ -44,6 +44,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     su.add_argument("file", help="the fleet file (fleet.yaml)")
     su.add_argument("--json", action="store_true", help="machine-readable output")
+    ssub.add_parser("confirm", help="keep the last firewall change (stops the timer that would put it back)")
     st = ssub.add_parser("status", help="what this server was set up with")
     st.add_argument("--json", action="store_true", help="machine-readable output")
     return p
@@ -69,6 +70,12 @@ def _apply(args) -> int:
 def _server(args) -> int:
     from . import serversetup
 
+    if args.server_cmd == "confirm":
+        from . import firewall
+
+        done = firewall.confirm(serversetup.RealSystem(), serversetup.Paths())
+        print("The firewall change stays." if done == "changed" else "Nothing waits for a confirm.")
+        return 0
     if args.server_cmd == "status":
         info = serversetup.status()
         if args.json:
