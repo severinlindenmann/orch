@@ -85,7 +85,7 @@ for a in d.get("accounts", []):
 
 say "packages, the private address, the store"
 export DEBIAN_FRONTEND=noninteractive
-apt-get -q update >/dev/null && apt-get -q install -y git curl python3-yaml ca-certificates >/dev/null
+apt-get -q update >/dev/null && apt-get -q install -y git curl python3-yaml >/dev/null
 ip link add wt0 type dummy && ip addr add 100.90.0.10/24 dev wt0 && ip link set wt0 up
 install -d -m 0700 /root/store /etc/orch-fleet
 cat > /usr/local/bin/orch-store-test <<'EOF'
