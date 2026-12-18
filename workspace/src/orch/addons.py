@@ -58,7 +58,7 @@ TOP_KEYS = frozenset(
     "ticket_view recommended gitignore runs_agents requires needs leave page "
     "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
-    "ticket_panel".split()
+    "ticket_panel commands outside_workspace".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -1642,6 +1642,30 @@ def _check_about(m: dict) -> None:
         raise _bad("about turn_on is helpers or person")
 
 
+def _check_machine_words(m: dict) -> None:
+    """`commands` (ORCH-4479): at most 2 more top-level words the add-on brings (`orch server ...` runs
+    `<run> server ...`), never a core word or its own name; only an add-on shipped with orch gets one
+    (checked at routing). `outside_workspace`: its first words that also run where no workspace is."""
+    words = m.get("commands", [])
+    if not isinstance(words, list) or len(words) > 2 or not all(isinstance(w, str) and NAME_RE.match(w)
+                                                                for w in words):  # fmt: skip
+        raise _bad("commands lists at most 2 command words (lowercase letters, digits, dashes)")
+    for w in words:
+        if w in RESERVED or w == m["name"]:
+            raise _bad(f"commands cannot take '{w}': it is a core command or the add-on's own name")
+    outside = m.get("outside_workspace", [])
+    if not isinstance(outside, list) or len(outside) > 8 or not all(isinstance(w, str) and NAME_RE.match(w)
+                                                                   for w in outside):  # fmt: skip
+        raise _bad("outside_workspace lists at most 8 of the add-on's first command words")
+    bad = outside_word_bad(outside)
+    if bad:
+        raise _bad(f"outside_workspace cannot take '{bad}': it starts or acts in a workspace")
+
+
+def outside_word_bad(words: list[str]) -> str | None:
+    return next((w for w in words if w in ("start", "restart", "stop", "act")), None)
+
+
 def parse_manifest(file: Path, core: bool = False) -> dict:
     """Validate orch-addon.toml (addon-manifest.schema.json) and the paths it names. Never runs add-on code.
     Returns the manifest plus `dir` (its folder). Refused when anything is off."""
@@ -1726,6 +1750,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
     _check_about(m)
     _check_permissions(m)
     _check_places(m)
+    _check_machine_words(m)
     if "min_orch" in m and not (isinstance(m["min_orch"], str) and MIN_ORCH_RE.fullmatch(m["min_orch"])):
         raise _bad('min_orch is a version such as "0.30"')
     _check_selfcheck(m)
@@ -2619,10 +2644,60 @@ def _outside(name: str) -> bool:
     return any(e["name"] == name and e.get("env") is not None for e in registry(ships_check=False))
 
 
+def word_owner(word: str, found: dict[str, dict] | None = None) -> str | None:
+    """The shipped add-on that brings the extra top-level word (`commands`), when exactly one does; two that
+    claim it are refused with both names (no silent pick)."""
+    found = discover() if found is None else found
+    owners = sorted(n for n, m in found.items() if word in m.get("commands", ()) and n in SHIPPED_ADDONS)
+    if len(owners) > 1:
+        raise Refused(f"'orch {word}' is brought by more than one add-on ({', '.join(owners)}). "
+                      f"Use the add-on's own name: orch {owners[0]} {word} ...")  # fmt: skip
+    return owners[0] if owners else None
+
+
+def in_workspace(root: Path | None) -> bool:
+    """A workspace for the add-on switch: the folder has .orch/ (an .agents/ folder alone, as in a home
+    folder of an agent tool, is no workspace)."""
+    return root is not None and (Path(root) / ".orch").is_dir()
+
+
+def _machine_ok(m: dict) -> None:
+    """Run as root outside a workspace: only from root-owned files no one else can change."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    for p in (Path(m["dir"]), Path(python_of(m)).resolve()):
+        for q in (p, *p.parents):
+            try:
+                st = q.stat()
+            except OSError:
+                break
+            if st.st_uid != 0 or st.st_mode & 0o022:
+                raise Refused(f"orch runs {m['name']} as root only from root-owned files no one else can "
+                              f"change: {q} is not. Install orch as root (fleet: /opt/orch).")  # fmt: skip
+            if q == q.parent:
+                break
+
+
+def _dispatch_outside(name: str, m: dict, argv: list[str]) -> int:
+    """An `outside_workspace` command where the folder is no workspace: from /, without ORCH_ROOT; as root
+    isolated from the environment's Python settings (-I)."""
+    _machine_ok(m)
+    env = {k: v for k, v in os.environ.items() if k != "ORCH_ROOT"}  # as root, -I ignores PYTHON* settings
+    env.update({"ORCH_ADDON": name, "ORCH_BIN": orch_bin(), "PYTHONIOENCODING": "utf-8"})
+    root_user = hasattr(os, "geteuid") and os.geteuid() == 0
+    cmd = [python_of(m), "-I" if root_user else "-P", "-m", m["run"], *argv]
+    return subprocess.run(cmd, cwd="/", env=addon_env(m, env)).returncode
+
+
 def dispatch(root: Path, name: str, argv: list[str]) -> int:
-    """`orch <name> <args>`: refused unless active here, then `python -m <run> <args>` in a subprocess."""
+    """`orch <name> <args>`: refused unless active here, then `python -m <run> <args>` in a subprocess. An
+    add-on's `outside_workspace` words also run where the folder is no workspace (ORCH-4479)."""
     from orch import service_guard
 
+    if name not in active(root) and not in_workspace(root):
+        m = discover().get(name)
+        if m and argv[:1] and argv[0] in m.get("outside_workspace", ()):
+            return _dispatch_outside(name, m, argv)
     service_guard.command(root, name, argv[0] if argv else None)
     if name not in active(root):
         raise Refused(not_on_message(root, name))
