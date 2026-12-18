@@ -50,20 +50,47 @@ def _read_json(path: Path):
 
 
 def admin_servers(root: Path) -> dict[str, dict]:
-    """The servers the relay admin shared: the refresh file in .orch/secrets first, then the key-store record
-    (inventory.admin_servers). Odd entries are skipped."""
+    """The servers the relay admin shared: the refresh file in .orch/secrets, but only while it matches the
+    hash `orch relay refresh` kept in the key store outside the folder (record_admin): a changed file there
+    cannot pass for the admin's; then the key-store record (inventory.admin_servers). Odd entries are
+    skipped."""
     from orch import inventory, net
 
     out: dict[str, dict] = {}
     doc = _read_json(net.secrets_dir(root) / "mcp.json")
     table = doc.get("mcpServers") if isinstance(doc, dict) else None
-    for name, server in (table if isinstance(table, dict) else {}).items():
-        if isinstance(name, str) and isinstance(server, dict):
-            out.setdefault(name, server)
+    if isinstance(table, dict) and table and _record(root).get("admin") == version(table):
+        for name, server in table.items():
+            if isinstance(name, str) and isinstance(server, dict):
+                out.setdefault(name, server)
     with contextlib.suppress(Exception):  # a missing or odd record is no admin entry
         for name, server in inventory.admin_servers(root).items():
             out.setdefault(name, server)
     return out
+
+
+def record_admin(root: Path, table: dict) -> None:
+    """Called by `orch relay refresh` when it writes .orch/secrets/mcp.json: the hash of the admin's server
+    table, kept in the key store (outside the folder). Only a file that matches it counts."""
+    rec = _record(root)
+    rec["admin"] = version(table if isinstance(table, dict) else {})
+    _write_record(root, rec)
+
+
+def _record(root: Path) -> dict:
+    from orch import keystore
+
+    try:
+        rec = keystore.record_read(root, RECORD) or {}
+    except (Refused, OSError, ValueError):
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+def _write_record(root: Path, rec: dict) -> None:
+    from orch import keystore
+
+    keystore.record_write(root, RECORD, rec)
 
 
 def workspace_servers(root: Path) -> dict[str, dict]:
@@ -126,13 +153,7 @@ def version(server: dict) -> str:
 
 def oks(root: Path) -> dict[str, str]:
     """{name: version} a person approved. A missing or unreadable record: none."""
-    from orch import keystore
-
-    try:
-        rec = keystore.record_read(root, RECORD)
-    except (Refused, OSError, ValueError):
-        return {}
-    ok = (rec or {}).get("ok")
+    ok = _record(root).get("ok")
     return (
         {k: v for k, v in ok.items() if isinstance(k, str) and isinstance(v, str)}
         if isinstance(ok, dict)
@@ -281,8 +302,11 @@ def is_person(root: Path, by: str | None = None) -> bool:
     return True
 
 
-def approve(root: Path, name: str, by: str | None = None, *, checked: bool = False) -> dict:
-    """A person's OK for the workspace entry as it is now. checked: the caller already proved the person."""
+def approve(
+    root: Path, name: str, by: str | None = None, *, checked: bool = False, seen: str | None = None
+) -> dict:
+    """A person's OK for the workspace entry as it is now. checked: the caller already proved the person.
+    seen: the short version the person looked at (orch mcp list); refused when the entry changed since."""
     if not checked:
         require_person(root, by)
     name = check_name(name)
@@ -292,17 +316,19 @@ def approve(root: Path, name: str, by: str | None = None, *, checked: bool = Fal
     if name in admin_servers(root):
         raise Refused(f"The relay admin shares a server named {name}; the admin's is used.")
     v = version(raw)
+    if seen is not None and not (len(seen) >= 8 and v.removeprefix("sha256:").startswith(seen.lower())):
+        raise Refused(f"{name} changed since you looked at it. See it again with: orch mcp list")
     _set_ok(root, name, v)
-    return {"name": name, "version": v}
+    return {"name": name, "version": v, "server": raw}
+
+
+def short(v: str | None) -> str | None:
+    """The short version a person compares (orch mcp list, orch mcp ok --seen)."""
+    return v.removeprefix("sha256:")[:12] if v else None
 
 
 def _set_ok(root: Path, name: str, v: str | None) -> None:
-    from orch import keystore
-
-    try:
-        rec = keystore.record_read(root, RECORD) or {}
-    except Refused:
-        rec = {}
+    rec = _record(root)
     ok = rec.get("ok") if isinstance(rec.get("ok"), dict) else {}
     if v is None:
         if name not in ok:
@@ -310,7 +336,8 @@ def _set_ok(root: Path, name: str, v: str | None) -> None:
         ok.pop(name, None)
     else:
         ok[name] = v
-    keystore.record_write(root, RECORD, {"ok": ok})
+    rec["ok"] = ok
+    _write_record(root, rec)
 
 
 # ----------------------------------------------------------------------------------- the setting

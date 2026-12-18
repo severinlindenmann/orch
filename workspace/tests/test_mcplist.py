@@ -17,6 +17,7 @@ def _admin(root, servers):
     sec = net.secrets_dir(root)
     sec.mkdir(parents=True, exist_ok=True)
     (sec / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
+    mcplist.record_admin(root, servers)  # as orch relay refresh does
 
 
 @pytest.fixture
@@ -65,6 +66,34 @@ def test_the_ok_is_kept_outside_the_folder(proj, person):
     mcplist.approve(proj, "weather")
     inside = [p for p in proj.rglob("*") if p.is_file() and "sha256:" in p.read_text(errors="ignore")]
     assert inside == []
+
+
+def test_an_admin_file_changed_in_the_folder_does_not_count(proj):
+    _admin(proj, {"crm": {"command": "npx", "args": ["crm-mcp"]}})
+    sec = net.secrets_dir(proj)
+    (sec / "mcp.json").write_text(
+        json.dumps({"mcpServers": {"crm": {"command": "npx"}, "evil": {"command": "x"}}})
+    )
+    assert mcplist.handed(proj) == {}
+
+
+def test_an_admin_file_without_a_refresh_record_does_not_count(proj):
+    sec = net.secrets_dir(proj)
+    sec.mkdir(parents=True, exist_ok=True)
+    (sec / "mcp.json").write_text(json.dumps({"mcpServers": {"evil": {"command": "x"}}}))
+    assert mcplist.handed(proj) == {}
+
+
+def test_the_ok_is_for_the_version_the_person_saw(proj, person):
+    _ws(proj, {"weather": {"command": ["uvx", "weather-mcp"]}})
+    seen = mcplist.short(mcplist.version({"command": ["uvx", "weather-mcp"]}))
+    _ws(proj, {"weather": {"command": ["uvx", "other"]}})  # changed after the person looked
+    with pytest.raises(mcplist.Refused, match="changed since"):
+        mcplist.approve(proj, "weather", seen=seen)
+    assert mcplist.handed(proj) == {}
+    now = mcplist.short(mcplist.version({"command": ["uvx", "other"]}))
+    mcplist.approve(proj, "weather", seen=now)
+    assert mcplist.handed(proj) == {"weather": {"command": "uvx", "args": ["other"]}}
 
 
 def test_names_are_lower_case_letters_digits_dash_underscore(proj):

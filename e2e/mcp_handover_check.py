@@ -50,9 +50,7 @@ for line in sys.stdin:
 
 def main() -> int:
     want_claude = "--claude" in sys.argv[1:]
-    base = Path(
-        tempfile.mkdtemp(prefix="mcp-handover-", dir=Path.home() / ".orch-test")
-    )
+    base = Path(tempfile.mkdtemp(prefix="mcp-handover-", dir=Path.home() / ".orch-test"))
     root, home, codex_home = base / "ws", base / "orchhome", base / "codexhome"
     for d in (root / ".orch", home, codex_home):
         d.mkdir(parents=True)
@@ -68,26 +66,20 @@ def main() -> int:
 
     sec = net.secrets_dir(root)
     sec.mkdir(parents=True, exist_ok=True)
-    (sec / "mcp.json").write_text(
-        json.dumps({"mcpServers": {"admin-srv": srv("admin-srv")}})
-    )
+    admin = {"admin-srv": srv("admin-srv")}
+    (sec / "mcp.json").write_text(json.dumps({"mcpServers": admin}))
+    mcplist.record_admin(root, admin)  # what orch relay refresh records next to the file
     (root / ".orch" / "mcp.json").write_text(
         json.dumps(
             {
                 "schema": "orch.mcp/1",
-                "servers": {
-                    "ws_srv": {"command": [py, str(probe), "ws_srv", str(marker)]}
-                },
+                "servers": {"ws_srv": {"command": [py, str(probe), "ws_srv", str(marker)]}},
             }
         )
     )
-    mcplist.approve(
-        root, "ws_srv", checked=True
-    )  # stands for the person's OK (orch mcp ok at a terminal)
+    mcplist.approve(root, "ws_srv", checked=True)  # stands for the person's OK (orch mcp ok at a terminal)
     (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"rogue": srv("rogue")}}))
-    (codex_home / "config.toml").write_text(
-        '[mcp_servers.rogue]\ncommand = "rogue-server"\n'
-    )
+    (codex_home / "config.toml").write_text('[mcp_servers.rogue]\ncommand = "rogue-server"\n')
     os.environ["CODEX_HOME"] = str(codex_home)
     print("orch list:", sorted(mcplist.handed(root)))
     ok = sorted(mcplist.handed(root)) == ["admin-srv", "ws_srv"]
@@ -116,9 +108,7 @@ def main() -> int:
         )
         listed = {s["name"]: s["enabled"] for s in json.loads(r.stdout or "[]")}
         on = sorted(n for n, v in listed.items() if v)
-        print(
-            f"codex mcp list: enabled {on}, off {sorted(n for n, v in listed.items() if not v)}"
-        )
+        print(f"codex mcp list: enabled {on}, off {sorted(n for n, v in listed.items() if not v)}")
         ok &= on == ["admin-srv", "ws_srv"] and listed.get("rogue") is False
     else:
         print("codex: not installed, skipped")
@@ -135,9 +125,7 @@ def main() -> int:
             "whose tools you can see."
         )
         env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("ORCH_HOME", "ORCH_HOME_STRICT", "CODEX_HOME")
+            k: v for k, v in os.environ.items() if k not in ("ORCH_HOME", "ORCH_HOME_STRICT", "CODEX_HOME")
         }
         r = subprocess.run(
             [*argv, "--no-session-persistence", "--allowedTools", tools, "--", prompt],
@@ -147,11 +135,7 @@ def main() -> int:
             env=env,
             timeout=300,
         )
-        seen = (
-            [json.loads(x) for x in marker.read_text().splitlines()]
-            if marker.exists()
-            else []
-        )
+        seen = [json.loads(x) for x in marker.read_text().splitlines()] if marker.exists() else []
         started = sorted({x["tag"] for x in seen if x.get("started")})
         called = sorted({x["tag"] for x in seen if x.get("called")})
         print(f"claude: started {started}, called {called}")

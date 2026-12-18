@@ -36,6 +36,9 @@ def add_parsers(sub, common) -> None:
     r.add_argument("name")
     o = s.add_parser("ok", parents=[common], help="a person's OK for a new or changed workspace server")
     o.add_argument("name")
+    o.add_argument(
+        "--seen", help="the short version orch mcp list showed: refused when the server changed since"
+    )
 
 
 def _actor(args) -> str | None:
@@ -49,12 +52,21 @@ def _out(args, data, text: str) -> None:
         print(text)
 
 
-def _line(e: dict) -> str:
-    what = e["server"] or {}
-    where = what.get("url") or " ".join([what.get("command", ""), *what.get("args", [])]).strip()
+def _where(server: dict | None) -> str:
+    s = server or {}
+    if s.get("url"):
+        return s["url"]
+    cmd = s.get("command")
+    parts = cmd if isinstance(cmd, list) else [cmd or "", *(s.get("args") or [])]
+    return " ".join(str(p) for p in parts).strip()
+
+
+def _line(e: dict, raw: dict | None) -> str:
     head = f"{e['name']}  ({'admin' if e['source'] == 'admin' else 'workspace'}): {STATE_WORDS[e['state']]}"
     tail = f" - {e['why']}" if e["why"] else ""
-    return f"{head}{tail}" + (f"\n    {where}" if where else "")
+    where = _where(e["server"] or raw)
+    ver = f"  [version {mcplist.short(e['version'])}]" if e["state"] == "needs-ok" else ""
+    return f"{head}{tail}" + (f"\n    {where}{ver}" if where else "")
 
 
 def dispatch(args, root: Path) -> bool:
@@ -68,9 +80,14 @@ def dispatch(args, root: Path) -> bool:
             if mode == "off"
             else "Helpers get these servers and the tools' own servers too (workspace.tool_mcp on)."
         )
-        text = "\n".join(_line(e) for e in mcplist.entries(root)) or "No MCP servers in this workspace yet."
+        raw = mcplist.workspace_servers(root)
+        text = "\n".join(
+            _line(e, raw.get(e["name"]) if e["source"] == "workspace" else None)
+            for e in mcplist.entries(root)
+        )
+        text = text or "No MCP servers in this workspace yet."
         if any(e["state"] == "needs-ok" for e in items):
-            text += "\nA person gives a new server its OK with: orch mcp ok <name>"
+            text += "\nA person gives a new server its OK with: orch mcp ok <name> --seen <version>"
         _out(args, {"servers": items, "tool_mcp": mode}, f"{text}\n{tail}")
         return True
     if args.sub == "add":
@@ -94,7 +111,8 @@ def dispatch(args, root: Path) -> bool:
         _out(args, {"name": args.name, "removed": True}, f"Removed {args.name}. Helpers no longer get it.")
         return True
     if args.sub == "ok":
-        got = mcplist.approve(root, args.name, _actor(args))
-        _out(args, got, f"OK given: helpers get {got['name']} from their next start.")
+        got = mcplist.approve(root, args.name, _actor(args), seen=args.seen)
+        text = f"OK given for {got['name']}: {_where(got['server'])}\nHelpers get it from their next start."
+        _out(args, {"name": got["name"], "version": got["version"]}, text)
         return True
     return False
