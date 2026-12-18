@@ -2006,7 +2006,8 @@ def _usage_stops(root: Path, orch_bin: str | None, rows) -> dict | None:
     """ORCH-4397: Settings > Your helper, Subscriptions: where each subscription stops taking new helpers, per window
     and per model (`orch usage stops`), only while the Usage add-on is on; None when it is off or cannot say."""
     on = any(
-        isinstance(r, dict) and r.get("name") == "usage" and r.get("active") is True for r in _addon_rows(rows)
+        isinstance(r, dict) and r.get("name") == "usage" and r.get("active") is True
+        for r in _addon_rows(rows)
     )
     d = run_orch(orch_bin, ["usage", "stops", "--json"], root, timeout=10.0) if on else None
     return d if isinstance(d, dict) and isinstance(d.get("accounts"), list) else None
