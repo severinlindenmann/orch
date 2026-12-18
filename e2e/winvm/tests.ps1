@@ -24,6 +24,9 @@ $t = [Diagnostics.Stopwatch]::StartNew()
 if ((Invoke-Native uv sync --python $Python) -ne 0) { throw "uv sync failed" }
 "STEP sync $([int]$t.Elapsed.TotalSeconds)s" | Write-Host
 $t.Restart()
-$rc = Invoke-Native uv run pytest -q -n $Workers --part $Part --budget 180 --timeout-method thread --junitxml C:\ci\junit.xml
+# Time budget per test: 300 s here, not the 180 s of GitHub's Windows runners (workspace.yml), which keep judging
+# speed. A clone shares the Mac host with other VMs at background priority: the same suite took 55 min to 2 h 15 min
+# on 17 Dec, and a host stall put two unrelated tests on 217 s at once (develop ae176720, ORCH-4463).
+$rc = Invoke-Native uv run pytest -q -n $Workers --part $Part --budget 300 --timeout-method thread --junitxml C:\ci\junit.xml
 "STEP pytest $([int]$t.Elapsed.TotalSeconds)s rc=$rc" | Write-Host
 exit $rc
