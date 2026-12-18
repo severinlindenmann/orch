@@ -208,6 +208,38 @@ def _bars(row: dict) -> list[dict]:
     return bars
 
 
+def others_view(rows: list[dict], root: Path) -> dict:
+    """The shown-only subscriptions (others.py) as page tiles, and the ones a person can still turn on."""
+    from . import others
+
+    tiles = []
+    for o in rows:
+        bars = []
+        for name, u in (o.get("use") or {}).items():
+            bars.append(
+                {
+                    "period": name,
+                    "label": WINDOW_WORDS.get(name, PERIOD_WORDS.get(name, name)),
+                    "unit": "%",
+                    "used": u.get("pct"),
+                    "resets_at": u.get("resets_at"),
+                }
+            )
+        tiles.append(
+            {
+                "id": o["id"],
+                "label": o["label"],
+                "status": o["status"],
+                "note": o.get("note"),
+                "fetched_at": o.get("fetched_at"),
+                "bars": bars,
+            }
+        )
+    on = others.shown(root)
+    can = [{"id": n, "label": r["label"]} for n, r in others.READERS.items() if not on[n]]
+    return {"tiles": tiles, "can_show": can}
+
+
 def _full_until(row: dict) -> str | None:
     """When the 5-hour window of an account that has used all of it opens again (None when it is not full)."""
     u = row.get("use", {}).get("5h") or {}
@@ -476,5 +508,7 @@ def build(data: dict, root: Path) -> dict:
         "runs_out": _runs_out(root, fc),
         "history": history_rows(root),
         "share": share.view(root, data["accounts"]),
+        # ORCH-4398: Codex and GitHub Copilot shown only (never a start's account), and the ones that can be turned on
+        "others": others_view(data.get("others") or [], root),
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)
     }

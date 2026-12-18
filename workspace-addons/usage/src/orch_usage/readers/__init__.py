@@ -30,6 +30,7 @@ class SubscriptionUse:
     fetched_at: str | None = None
     status: str = "ok"
     disabled: bool = False  # turned off in the switcher itself: never a target
+    note: str | None = None  # plain words when status is not "ok" (ORCH-4398: Codex, Copilot)
 
 
 @dataclass
