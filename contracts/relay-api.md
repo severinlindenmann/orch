@@ -531,6 +531,13 @@ preview) and, for permission questions (options `Once` / `Always` / `No`), optio
 most 120 characters) and `task` (its id); the phone shows "About: <task>" on the card and groups its Review cards by
 ticket (the ticket whose oldest card waited longest first), then task, then oldest first, as the dashboard does. An
 older phone ignores both.
+A question of a ticket in a Space (ORCH-4413, Space Review 2) carries `space: {"id": "s_…", "name": "<the Space's
+name>"}` (the name one line, at most 80 characters, hidden and cut like the title). The phone shows the open questions
+of one Space as ONE row on the workspace screen ("World Trip 2027", "3 waiting") that opens the Space's questions, each
+opening its card in its ticket chat; the relay starts the push of such a question with the name ("World Trip 2027 ·
+WEB-12 · <the question>"). A name the relay finds not clean (empty, over 80 characters, a control character) is left
+out of the push. Absent when the ticket is in no Space; an older phone ignores it. ORCH-4228 (Spaces on the phone)
+replaces the row later.
 With `[workflow] decision_first` on in the sending workspace (ORCH-2187, Focused review F) a question to the phones
 also carries `decision_first: true` and, when the helper gave them (`orch ask --if-wait --fact`), `if_wait` (one line,
 at most 200 characters) and `facts` (1 to 4 lines of at most 200 characters). The phone then draws the card as the
