@@ -479,9 +479,12 @@ async function oneFilledPerPage(browser, stage) {
   await openT(p2, 'Spring newsletter');
   await p2.locator('.msg-row .thread-line-text', { hasText: 'I read your notes' }).waitFor();
   await p2.screenshot({ path: OUT + '/thread-390.png' });
-  // Cut by the admin: the next request shows the signed-out page.
+  // Cut by the admin: the next start shows the signed-out page. The page leaves the app first: an open page's own
+  // poll or live stream can see the cut before a reload, end the session itself and the reload then starts as a
+  // plain sign-in (the red ci run 50262228430).
+  await page.goto('about:blank');
   must((await admin('POST', '/admin/api/browsers/' + d.j.phone_id + '/signout')).s === 204, 'admin signed the browser out');
-  await page.reload();
+  await page.goto(PUB + '/app');
   await page.getByRole('heading', { name: 'This browser was signed out' }).waitFor();
   must(true, 'cut browser shows signed out');
   await page.screenshot({ path: OUT + '/cut-1280.png' });

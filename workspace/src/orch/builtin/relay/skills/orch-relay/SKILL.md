@@ -232,6 +232,9 @@ when the ticket for that report is done. To only open it and leave it for others
     orch relay refresh   # installs what the admin assigned and rewrites workspaces.json and this skill
 
 Credentials go into orch's own key store outside this folder, never into the workspace. An inbox hint alone installs nothing.
+A shared key no profile uses yet: the person turns it on for helpers with one click on the Skills page (Logins); then
+`orch secret env <profile> -- <command>` (`orch secret list` names the profile; the key is in the variable of its
+name in capitals). Never set up a profile yourself. A shared skill names the keys it needs in `metadata.requires-logins`.
 
 **Describe this workspace (once, after connecting)**
 

@@ -160,10 +160,10 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   **off for every new profile and for every profile without a matching record** (deny by default). While it is off, an
   **agent** caller (an agent tool in the environment, or `--by agent:...`) of `env`, `file` or `exec` is refused unless its whole
   command equals the profile's `run` exactly: same argv, the program an **absolute path**, no extra arguments (for `exec`:
-  the profile's `run` plus the arguments the agent gave; vectors `agent_env`). One gate, applied before any key is read. Otherwise: `Refused: agents may only run this profile's own command. Ask the person to allow any command, or use orch secret exec <profile>.`
+  the profile's `run` plus the arguments the agent gave; vectors `agent_env`). One gate, applied before any key is read. Otherwise: `Refused: helpers may only run this profile's own command. Ask the person to turn <profile> on for helpers on the Skills page (Logins), or in a terminal: orch secret profile agents-enable <profile>. Or use orch secret exec <profile>.` (it names the switch that allows it, never `--any-command`, which only widens the profile's own command)
   (`data.refused` = `agent_command`). An agent calling `exec` may not add arguments unless `agents_may_env` is on; a person or script caller is not restricted (exec with extra arguments stays allowed). The switch counts
   only with a settings record (secret.agents_may_env.<profile>, like `allow_get`), set by a person with a `secret.profile`
-  proof, target `<profile>:agents_may_env`; `profile set` and `profile remove` turn it off. Turning a switch **off**
+  proof, target `<profile>:agents_may_env`; `profile remove` turns it off; `profile set` keeps it on while the profile reaches no more than before (MGMT-137: every key it names was named before, the same command or none, no new `real_home`, `any_command` or `extra`); a set that widens it turns it off and says so in its answer. `profile set` turns `allow_get` off. Turning a switch **off**
   (`profile get-disable`, `profile agents-disable`) needs no proof: anyone may lower it, and the record then says `reset`.
   Removing a profile has its own target `<profile>:remove` (a proof for `profile set` does not remove it). An agent that hides its
   identity looks like a script (Level 1: not a sandbox).
@@ -189,7 +189,20 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   around it stays), and keeps the value as above, rolled back on failure (the ticket then says it was saved without
   the key). The value is never in the ticket, its history, the answer or a record. `[key <name>]` is a placeholder
   for the scanner like `[hidden]`: a profile name only, followed by a space or the line end; anything glued to it is
-  scanned as a value. Not covered (later): a long text kept as note.md, ticket edit, an epic's parts.
+  scanned as a value.
+- **Keep it as a key on ticket edit, long texts and epic parts (ORCH-4312).** `orch ticket edit` refused for a secret
+  answers the same `secret_in_ticket` JSON with `keep_name`; `orch ticket edit ... --keep-key <name>` (a person only)
+  cuts the value out of the texts being changed (title, note, done-when), saves them with `[key <name>]` and keeps the
+  value for that ticket, as above. A new ticket's long text comes as `long_text` in the `--texts-stdin` JSON (new only,
+  at most 500000 characters; stdin up to 3 MB for a new ticket, 1 MB for an edit): it is scanned with the other texts
+  (the refusal says "in its pasted text on line N", as the page's chip calls it), `--keep-key` cuts it too, and the core itself keeps it as `note.md`
+  (a request file) after the ticket is made (`long_text_file` in the answer, or `long_text_failed`). Before, the
+  dashboard attached it after the ticket was made, with no secret check. An epic's parts: the dashboard checks every
+  part with the core's scanner before the epic is made (a refused part answers 422 "Part N: ..." with the offered name
+  and `keep_part`, nothing is made); each part may say `keep_key`, kept for that part's ticket; names stay distinct
+  across the epic and its parts. The epic's own text may keep a key next to its parts. Not covered: `orch ticket
+  attach` by a helper or the command line (no scan yet), long texts from the phone or the relay, the Spaces page's
+  note box.
 - **Ticket texts on stdin (ORCH-3417).** `orch ticket new --texts-stdin` reads `{"title", "note"?, "done_when"?}` as
   JSON from stdin (at most 1 MB) with the same checks as the arguments; the dashboard sends every new ticket's texts
   this way (New ticket, a paste, each part of an epic), so a refused password never shows in the list of running
