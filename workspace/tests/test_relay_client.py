@@ -452,6 +452,27 @@ def test_refresh_skips_a_shared_skill_removed_here(proj, run, rel, monkeypatch):
     assert (d / "SKILL.md").read_bytes() == b"new"
 
 
+def test_refresh_names_a_shared_key_a_shared_skill_needs_until_helpers_may_use_it(proj, run, rel, ghome):
+    """MGMT-137: a shared skill names its key in requires-logins; the refresh says the one click that turns it
+    on for helpers, and stops saying it once that click made the profile."""
+    from orch import cli_secret
+
+    connect(run, rel)
+    sk = skill_snapshot({"SKILL.md": b"---\nname: acme-sql\n---\n"})
+    sk["header"] = {"name": "acme-sql", "metadata": {"requires-logins": "acme-db, not-stored"}}
+    rel.snapshot.update(version=9, skills=[sk], credentials={"acme-db": "pg://db.example/x"})
+    code, out, err = run("relay", "refresh")
+    assert code == 0, err
+    assert (
+        "The shared skill acme-sql needs the key acme-db: turn acme-db on for helpers on the Skills page"
+        in out
+    )
+    assert "not-stored" not in out  # only keys that are here
+    cli_secret.let_helpers_use_key(proj, "acme-db", "human:anna", ["acme-sql"])
+    code, out, err = run("relay", "refresh")
+    assert code == 0 and "needs the key" not in out, err
+
+
 def test_refresh_skips_a_skill_for_another_platform_and_says_why(proj, run, rel, monkeypatch):
     from orch import relay
 
@@ -3518,6 +3539,40 @@ def test_a_question_on_a_task_tells_the_phone_which_task_it_is_about(proj, monke
     relay.send_question(proj, t, t["questions"][1])
     assert sent[0]["task"] == "c1" and sent[0]["about"] == "Write the blog post"
     assert "task" not in sent[1] and "about" not in sent[1]
+
+
+def test_a_question_of_a_space_ticket_names_its_space_for_the_phone(proj, monkeypatch):
+    """ORCH-4413: body.space {id, name} so the phone shows a Space's questions as one row and the push starts
+    with the Space's name; the name is cleaned like the title. A ticket in no Space sends nothing new
+    (RULE A), and so does one whose Space file cannot be read."""
+    from conftest import CONTRACTS, ensure_keys
+
+    from orch import addons, relay, spaces, tickets
+
+    addons.workspace_id(proj, create=True)
+    ensure_keys(proj)
+    sent = []
+    monkeypatch.setattr(
+        relay, "_message", lambda root, to, type_, body, tid, **kw: sent.append(body) or {"id": "m_q1"}
+    )
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: None)
+    sp = spaces.create(proj, "World   Trip 2027", "human:tester")
+    inside = tickets.create(proj, "Book flights", "human:tester")["id"]
+    outside = tickets.create(proj, "Tax return", "human:tester")["id"]
+    spaces.add(proj, sp["id"], [inside], "human:tester")
+    for tid in (inside, outside):
+        tickets.ask(proj, tid, "Which day?", ["Monday", "Friday"], "Monday", "agent:claude")
+        t = tickets.load(proj, tid)
+        relay.send_question(proj, t, t["questions"][0])
+    assert sent[0]["space"] == {"id": sp["id"], "name": "World Trip 2027"}
+    assert "space" not in sent[1]
+    spaces.path(proj, sp["id"]).write_text("not json", encoding="utf-8")
+    t = tickets.load(proj, inside)
+    relay.send_question(proj, t, t["questions"][0])
+    assert "space" not in sent[2]  # a damaged Space file: the question still goes, without its Space
+    schema = json.loads((CONTRACTS / "message.schema.json").read_text(encoding="utf-8"))
+    name = schema["$defs"]["question"]["properties"]["space"]["properties"]["name"]
+    assert relay.SPACE_NAME_MAX == name["maxLength"] >= spaces.MAX_NAME  # never a 422 for a long name
 
 
 def test_a_question_tells_the_phone_the_decision_first_lines_only_with_the_switch_on(proj, monkeypatch):

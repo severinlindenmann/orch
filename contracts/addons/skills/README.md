@@ -16,7 +16,9 @@ workspace's copy of a shared skill (the admin keeps it). Nothing else is moved, 
 | `orch skills new <name>` `[--by X] [--json]` | Make `.agents/skills/<name>/SKILL.md` with the standard header, status draft, owner = the person; only a person |
 | `orch skills remove <id>` `[--by X] [--json]` | A skill your admin shares: out of this workspace (relay updates skip it); only a person |
 | `orch skills check <id> [--json]` | Ask the helper tool once (its `connection_check` list command, as the core's health check does) which connected services are signed in; kept in `.orch/addons/skills/signin.json` |
-| `orch skills history [--json]` | Who turned on, off, edited, removed, deleted, restored or made what (newest first, last 200) |
+| `orch skills history [--json]` | Who turned on, off, edited, removed, deleted, restored or made what, and which shared skills arrived or were updated by the admin (newest first, last 200) |
+| `orch skills needs --json` | The Needs row (contracts/needs.schema.json) when shared skills are new or changed since the last OK: one quiet note (`warn`, id `skills:changed:<hash of the changes>`, button OK = act `seen`). The first look writes `.orch/addons/skills/seen.json` (orch.skills-seen/1) quietly; only skills taken here count (not removed here, not refused on this computer); removals are not shown (ORCH-4114) |
+| `orch skills seen [--by human:X] [--json]` | A person marks the new and changed shared skills as seen (act `seen`, target `skills:changed`); a helper is refused |
 | `orch skills act on|off|remove|restore|check|delete|new --by X --json -- <target>` | The page's clicks, run by the dashboard as the person (`[acts.*]`, who = people). Targets: an item id; `bin:<workspace|mine>:<entry>` or a removed shared skill's id for restore; `skill:workspace:<name>` for new |
 | `orch skills start|stop|status|run` | The background process that serves the page (`[page]`, port 8436 or any free one) |
 
@@ -49,7 +51,14 @@ the sign-in check is the existing `connection_check`. A new tool with such switc
 | connected services | `.claude/settings.local.json` `permissions.deny: ["mcp__<server>__*"]`; for a service Codex has, also a marked block `[mcp_servers."<name>"] enabled = false` in the folder's `.codex/config.toml` (only when Codex trusts the folder; otherwise `tool_limit` says so) |
 | logins (key profiles) | `orch secret profile agents-disable <profile>`: helpers may use it only through its own command, or not at all when it has none. Kept in this workspace's key folder: **per workspace** |
 | your rules for every project (`~/.claude/CLAUDE.md`) | `.claude/settings.local.json` `claudeMdExcludes: ["<full path>"]` |
-| the main `orch` skill, the workspace's instruction files, orch's blocks, keys no profile uses | cannot be turned off here (`locked`) |
+| the main `orch` skill, the workspace's instruction files, orch's blocks | cannot be turned off here (`locked`) |
+
+A key no profile uses (the admin's from the relay, or this workspace's) is a login row with `switch: "key"`, off
+(MGMT-137). **On** (a person's click only) makes its profile in one step: named after the key (lower case, other
+characters as dashes), the key in the variable of its name in capitals (`orch secret env <profile>`; a key file
+as a file path, `orch secret file <profile>`), helper use on, `skills` = the skills whose `requires-logins` name it
+(`needed_by` on the row). The row then becomes that profile's row. A key whose name gives no profile name, or
+whose profile name is taken, stays `locked`.
 
 ## What Codex supports (Codex 0.170, checked 19 Nov 2026)
 Services: a per-folder switch in `.codex/config.toml`, honoured only in folders Codex trusts. Skills: none per folder
@@ -77,7 +86,8 @@ written by hand later is never taken for orch's.
 
 ## Needs a look
 Retired but on; description shorter than 20 characters; a program in `requires` not found; a login in
-`requires-logins` not in the key store; `review-by` passed; a service whose login is not stored; a service Claude
+`requires-logins` not in the key store, or stored but no profile lets helpers use it yet (one click on its login
+row); `review-by` passed; a service whose login is not stored; a service Claude
 reported as needing a sign-in.
 
 ## Delete, Bin and Restore (ORCH-841)

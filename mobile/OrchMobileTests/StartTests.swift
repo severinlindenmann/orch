@@ -67,6 +67,9 @@ final class StartTests: XCTestCase {
         XCTAssertEqual(StartRules.tile(cut, index: 0, workspace: "ws_a")?.open, .browser(URL(string: cut.url)!))
         XCTAssertEqual(StartRules.tile(WorkspacePin(kind: "app", title: " Two\nlines ", url: "https://pub.example/a/b/"),
                                        index: 1, workspace: "ws_a")?.title, "Two lines")
+        // ORCH-4420: an app pin with its view token opens in the in-app browser with the token kept whole
+        let app = WorkspacePin(kind: "app", title: "Board", url: "https://pub.example/a/board/?token=apv_Ab12Ab12Ab12Ab12Ab12Ab12")
+        XCTAssertEqual(StartRules.tile(app, index: 2, workspace: "ws_a")?.open, .browser(URL(string: app.url)!))
         for bad in [WorkspacePin(kind: "link", title: "x", url: "https://pub.example/"),
                     WorkspacePin(kind: "app", title: "x", url: "javascript:alert(1)"),
                     WorkspacePin(kind: "app", title: "x", url: "https://u:p@pub.example/a/b/"),

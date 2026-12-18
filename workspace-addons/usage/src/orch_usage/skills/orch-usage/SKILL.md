@@ -62,7 +62,15 @@ them to run it (they paste the key when asked), or to use the Usage page (API cr
 
 It comes first in the order; a start Usage picks it runs one step at a time on that key, and the spend the helper
 reports counts against its limit (at the limit, new starts wait). The credit stays with the workspace when its
-folder is moved.
+folder is moved. An Anthropic credit added without a limit takes the monthly limit of its key's workspace in the
+Anthropic Console, when an Anthropic Admin API key is saved in the key store as `anthropic-admin` (two read-only
+calls; when they cannot read it, the credit has no limit and one line says why).
+
+**A key from the relay admin** (nothing to type here): the admin makes a shared credential named
+`anthropic-api-key` or `anthropic-api-key-<name>` (OpenAI: `openai-api-key...`) with the plain key as its value and
+gives it to this workspace. After the next relay refresh Usage lists it as "Anthropic API key from your admin", first in
+the order, and helpers start on it. It cannot be changed here; the person can still set its limit, turn it off or
+remove it. When the admin takes it back, helpers stop starting on it. Names with "admin" in them are never used.
 
 When the key's credit is used up, helpers fall back to a subscription. A person can stop that for this workspace;
 then starts wait until an API key has room again:
@@ -171,6 +179,18 @@ Usage looks every 30 seconds while it runs (`orch start`). It keeps the first ac
 limits and would not reach one within 10 minutes at the current pace, and moves on before the limit. Every switch, a
 switch it would make while switching is off, and a warning when every account is at or near its limit land in the
 history. Switching is off until the person turns it on. Without the account switcher Usage shows and warns only.
+
+**Each helper on its own account** (`[usage] route`, ORCH-4396)
+
+    orch usage route                               # how helpers get a subscription with room now
+    orch usage route start                         # only when the person asked: each helper alone on one
+    orch usage route switch                        # only when the person asked: switch the computer's login
+
+`start`: when the account in use has no room, the start answer names the next subscriptions with room and orch runs
+only that helper on the first one that opens (the account switcher's per-start run); the computer's login stays, so
+running sessions keep their account, and Usage never switches (not before a start, not in its loop). Each run keeps
+its account for all its steps. `switch`: the login is switched as described above. A workspace that used Usage before
+keeps `switch`; a new one gets `start`, used only while the account switcher can run one helper alone.
 
 The warnings "every account is at or near its limit" and "could not switch to an account" reach the person once each
 as a row in `orch usage needs` (Home shows it). The same warning shows again only after it was gone for 10 minutes

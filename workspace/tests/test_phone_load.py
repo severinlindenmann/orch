@@ -133,7 +133,7 @@ def proof(proj, run, tid, step, name, data: bytes, role: str):
 def test_load_sends_the_files_meant_for_the_phone_and_lists_the_rest(proj, run, new_ticket, conn):
     tid = new_ticket("Quarterly numbers")
     artifact(proj, tid, "chart.png", CHART)
-    artifact(proj, tid, "shot.png", png_with_text())  # sent as a copy without the text chunk
+    artifact(proj, tid, "shot.png", png_with_text())  # sent as it is, with its text chunk
     artifact(proj, tid, "page.html", b"<html><body>Report</body></html>")
     artifact(proj, tid, "offer.pdf", b"%PDF-1.7\n1 0 obj\n")  # named, but a PDF stays on the computer
     artifact(proj, tid, "customers.csv", b"name,phone\nAnna Muster,079 000 00 00\n")  # not named: stays
@@ -157,18 +157,17 @@ def test_load_sends_the_files_meant_for_the_phone_and_lists_the_rest(proj, run, 
     sent = list(conn.blobs.values())
     assert not [b for b in sent if b"Anna Muster" in b or b"internal notes" in b], "never uploaded"
     shot = next(a for a in tv["attachments"] if a["name"] == "shot.png")
-    assert b"tEXt" not in conn.blobs[shot["blob_id"]], "the phone gets the PNG without its extra chunks"
+    assert conn.blobs[shot["blob_id"]] == png_with_text(), "the phone gets the PNG with its metadata"
     # never a chat line, never an ack, no ticket made
     assert not [m for m in conn.sent if m.get("reply_to") == M_LOAD]
     assert len(tickets.list_all(proj)) == 1
     assert "load" not in json.dumps(tickets.load(proj, tid).get("history", []))
 
 
-def test_a_photo_goes_without_its_location(proj, run, new_ticket, conn):
+def test_a_photo_goes_with_its_location(proj, run, new_ticket, conn):
+    """Owner 11 Dec (ORCH-3998): metadata is kept; the phone gets the photo byte for byte, with its place."""
     data = jpeg_with_exif()
-    plain = phone_view._plain_jpeg(data)
-    assert b"GPSLatitude" not in plain and phone_view._jpeg_walk(plain) is not None
-    assert phone_view._plain_jpeg(b"\xff\xd8not a picture") == b"\xff\xd8not a picture"
+    assert phone_view._jpeg_walk(data) is not None
     tid = new_ticket("Site visit")
     artifact(proj, tid, "site.jpg", data)
     run("ticket", "summary", tid, "Photo in site.jpg")
@@ -176,7 +175,7 @@ def test_a_photo_goes_without_its_location(proj, run, new_ticket, conn):
     assert run("relay", "inbox")[0] == 0
     tv = [v for v in views_for(conn, tid) if not v.get("light")][-1]
     (photo,) = [a for a in tv["attachments"] if a.get("name") == "site.jpg"]
-    assert conn.blobs[photo["blob_id"]] == plain
+    assert conn.blobs[photo["blob_id"]] == data and b"GPSLatitude 47.0502" in data
 
 
 def test_proof_and_artifacts_share_one_budget(proj, run, new_ticket, conn, monkeypatch):
