@@ -1183,7 +1183,17 @@ def load_space(root: Path, sid: str) -> dict | None:
                 "files": len(arts),
             }
         )
-    return {**view, "tickets": tickets_out, "files": files}
+    places = None
+    try:  # ORCH-4502: the space's own helper limit and the places taken (the Run now box's forecast)
+        from orch import config, spaces_work
+
+        places = {
+            "max": config.space_max_helpers(root),
+            "held": spaces_work.helpers(root, sid)["count"],
+        }
+    except Exception:  # noqa: BLE001 - an older core: the page counts as before
+        places = None
+    return {**view, "tickets": tickets_out, "files": files, "places": places}
 
 
 def load_places(root: Path) -> dict | None:

@@ -343,7 +343,8 @@ const spRunWaitingMany = sid => spArr(spUi.data.get(sid)?.rows).filter(x => x.in
 // what each row of the box does at Start: after another one, right away while a place is free, or waits for a free helper
 function spRunPlan(sid, st) {
   const d = spUi.data.get(sid), ids = new Set(spArr(d?.tickets).map(t => t.id));
-  let free = Math.max(0, SP_RUN_PLACES - spHelpers(ids).length);
+  const pl = d?.places;  // the space's own limit and the places taken, from the server (lead counted once)
+  let free = Math.max(0, pl ? pl.max - pl.held : SP_RUN_PLACES - spHelpers(ids).length);
   const names = new Set(st.items.map(i => i.item));
   return st.items.map(i => i.after && names.has(i.after) ? {...i, say:'after'} : free > 0 ? (free--, {...i, say:'now'}) : {...i, say:'free'});
 }
@@ -406,7 +407,7 @@ function spRunBox(sid, rows, finished) {
         go(false)) : null),
     plan.length ? h('ul', {className:'plan-list run-now-list', 'data-key':'run-now-list'}, plan.map(row)) : null,
     waits.length ? [h('p', {className:'run-now-wait-h'}, 'Waiting'), h('ul', {className:'plan-list run-now-list', 'data-key':'run-now-waiting'}, waits.map(waitRow))] : null,
-    plan.length && counts.later && !plan.some(i => i.say === 'after') ? h('p', {className:'meta run-now-note'}, 'Only ' + Math.max(0, counts.now) + ' can start at once: this space runs ' + SP_RUN_PLACES + ' helpers at the same time. The others start when one is free.') : null);
+    plan.length && counts.later && !plan.some(i => i.say === 'after') ? h('p', {className:'meta run-now-note'}, 'Only ' + Math.max(0, counts.now) + ' can start at once: this space runs ' + (spUi.data.get(sid)?.places?.max || SP_RUN_PLACES) + ' helpers at the same time. The others start when one is free.') : null);
   const bar = plan.length ? h('div', {className:'bulk-bar run-now-bar', role:'region', 'aria-label':'Run now', 'data-key':'run-now-bar'},
     h('span', {className:'bulk-count', role:'status'}, plan.length + ' in Run now'), go(true)) : null;
   return {box, bar};
