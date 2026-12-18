@@ -628,6 +628,7 @@ def test_allow_goes_in_only_where_the_adapter_can_retry(proj):
 
 def test_hooks_doc_comes_from_data(proj, collect_claude):
     d = adapters.hooks_doc("claude", "r_8k2m", proj)
+    assert d["tui"] == "default"  # ORCH-4416: no fullscreen-renderer question at a helper's start
     cmds = {k: v[0]["hooks"][0]["command"] for k, v in d["hooks"].items()}
     assert cmds["Stop"] == "orch run event --run r_8k2m --kind idle"
     # ORCH-689: a turn ended by an error (usage limit, login changed) fires StopFailure, not Stop: idle too

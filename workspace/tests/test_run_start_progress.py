@@ -36,6 +36,9 @@ NOTES_SCREEN = """ Security notes:
  2. Due to prompt injection risks, only use it with code you trust
     Learn more: https://code.claude.com/docs/en/security
  Press Enter to continue…"""
+RENDERER_SCREEN = """ Try the new fullscreen renderer?
+ ❯ 1. Yes, try it
+   2. Not now"""
 FOLDER_TRUST_SCREEN = """ Accessing workspace:
  {folder}
  Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open \
@@ -255,7 +258,11 @@ def _trust(folder):
 
 @pytest.mark.parametrize(
     ("screen", "keys", "what"),
-    [(THEME_SCREEN, ["Enter"], "theme"), (NOTES_SCREEN, ["Enter"], "notes")],
+    [
+        (THEME_SCREEN, ["Enter"], "theme"),
+        (NOTES_SCREEN, ["Enter"], "notes"),
+        (RENDERER_SCREEN, ["Down", "Enter"], "renderer"),
+    ],
 )
 def test_a_harmless_first_run_screen_is_passed_once(proj, run, monkeypatch, screen, keys, what):
     tid, sent = _screens(proj, run, monkeypatch, [screen])
