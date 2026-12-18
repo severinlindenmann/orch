@@ -2953,8 +2953,8 @@ def _agent_environ(root: Path) -> dict:
 
 
 def _mcp_env(root: Path, tid: str) -> dict:
-    """ORCH-4406: the MCP sign-in tokens of the servers this start hands over, as env (refreshed first; never in a
-    file). Never blocks a start."""
+    """ORCH-4406: the MCP sign-in tokens of the servers this start hands over, as env (refreshed
+    first; never in a file). Never blocks a start."""
     try:
         from orch import mcpsignin
 
