@@ -2217,6 +2217,11 @@
     "who": "people",
     "writes": []
    },
+   "show": {
+    "summary": "Show a Codex or GitHub Copilot subscription's use on the page, or stop",
+    "who": "people",
+    "writes": []
+   },
    "switcher": {
     "summary": "Follow the workspace that switches the accounts, or switch from here",
     "who": "people",
@@ -2257,7 +2262,8 @@
   "docs_pages": [
    {
     "good": [
-     "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper."
+     "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+     "Codex and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
     ],
     "icon": "bolt",
     "id": "usage",
@@ -2311,6 +2317,10 @@
       [
        "orch usage limit <account> <number>",
        "only when you ask"
+      ],
+      [
+       "orch usage show codex on",
+       "show Codex or Copilot use, read only"
       ]
      ],
      "live": [

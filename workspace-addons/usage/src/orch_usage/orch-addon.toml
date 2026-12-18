@@ -98,7 +98,7 @@ summary = "Switch accounts by itself, or only show and warn"
 who = "people"
 
 [acts.show]
-summary = "Show a Codex or GitHub Copilot subscription's use on the page (read only), or stop"
+summary = "Show a Codex or GitHub Copilot subscription's use on the page, or stop"
 who = "people"
 
 [acts.switcher]
