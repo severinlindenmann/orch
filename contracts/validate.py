@@ -6,7 +6,7 @@ chat-groups.schema.json and the host rules in cg_rules), and the transcription A
 against transcription-api.schema.json, the relay's reading of each answer, the result-key HKDF). Every examples/<kind>/ folder needs at least one valid-* and one invalid-* file.
 
 Run: uv run --python ">=3.11" --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py [<kind> ...]
-With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone) only those draft-02 checks run.
+With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone, inbox-phone) only those draft-02 checks run.
 """
 import base64
 import hashlib
@@ -1831,6 +1831,25 @@ def kind_sorted_phone():
         _expect(f"sorted-phone workspace {c['name']}", _msgs(vm, m), [])
 
 
+def kind_inbox_phone():
+    """The Inbox on the phone (ORCH-4005, vectors/inbox-phone-v1.json): every valid / invalid message, every message a
+    relay case sends and every phone send request (phone-api.schema.json) against the schemas."""
+    vm, vp = _w("message"), _w("phone-api", "send_request")
+    vec = _vec("inbox-phone-v1.json")
+    for c in vec["valid"]:
+        _expect(f"inbox-phone valid {c['name']}", _msgs(vm, c["message"]), [])
+    for c in vec["invalid"]:
+        _expect(f"inbox-phone invalid {c['name']} is refused", bool(_msgs(vm, c["message"])), True)
+    for c in vec["relay"]:
+        if "message" in c:
+            ok = not _msgs(vm, c["message"])
+            want = c.get("error") != "invalid" or c.get("beyond_schema", False)  # beyond: the relay's size cap
+            _expect(f"inbox-phone relay {c['name']} schema", ok, want)
+        else:
+            ok = not _msgs(vp, c["request"])
+            _expect(f"inbox-phone relay {c['name']} request", ok, c.get("error") != "invalid")
+
+
 # --- message standard (message-standard.md, message-v2.schema.json, vectors/message-standard-v1.json; §12 below) -----
 # These functions are the contract's model of each rule (what must come out), not the relay's code: the relay and the
 # workspace keep the records durable and atomic (§6.4); the model says which answer each case must get.
@@ -3033,6 +3052,12 @@ def kind_relay_partners():
     if k:
         _expect("relay-partners conn_id", base64.urlsafe_b64encode(hashlib.sha256(_rp_b64(k["hello_bytes"])).digest())
                 .rstrip(b"=").decode(), k["conn_id"])
+    # ORCH-3385: a second, independent reading of section 9 (its own file: it names the protocol's header words)
+    import validate_relay_fed
+
+    f = vec.get("fed")
+    if f:
+        validate_relay_fed.check(f, _expect, _rp_b64, _rp_json)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -3213,6 +3238,7 @@ KINDS = {
     "diag": kind_diag,
     "tool-alert": kind_tool_alert,
     "sorted-phone": kind_sorted_phone,
+    "inbox-phone": kind_inbox_phone,
     "phone-discard": kind_phone_discard,
     "message-standard": kind_message_standard,
     "relay-partners": kind_relay_partners,

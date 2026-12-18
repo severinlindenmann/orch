@@ -81,14 +81,26 @@ def spec(name: str, root: Path | None = None) -> dict | None:
     return {"fd_env": fd_env, "env": env, "set": dict(sets), "drop": list(drop), "spend": s.get("spend")}
 
 
-def gateway_spec(name: str, root: Path | None = None) -> dict | None:
-    """The adapter's `gateway` block (gateway.py), checked; None when the tool cannot use a gateway."""
+def gateway_spec(name: str, root: Path | None = None, kind: str = "anthropic") -> dict | None:
+    """The adapter's `gateway` block for the kind's style (gateway.py), checked; None when the tool cannot use
+    such a gateway."""
     from orch import gateway
 
     try:
-        return gateway.spec(adapters.load(name, root))
+        return gateway.spec(adapters.load(name, root), gateway.STYLE.get(kind, "anthropic"))
     except Refused:
         return None
+
+
+def _gateway_kind(root: Path, key: str) -> str:
+    """The kind of a gateway key (gateway.py KINDS); anthropic when it cannot be read (the start says
+    why later)."""
+    from orch import gateway
+
+    try:
+        return gateway.read(root, key)["kind"]
+    except (Refused, OSError):
+        return "anthropic"
 
 
 def check(root: Path, name: str, credit: dict, picked: bool = False) -> dict:
@@ -116,8 +128,8 @@ def check(root: Path, name: str, credit: dict, picked: bool = False) -> dict:
     with contextlib.suppress(Refused):
         label = adapters.load(name, root)["label"]
     if rows[key].get("type") == "json":  # a gateway key: address, token and model names (gateway.py)
-        if gateway_spec(name, root) is None:
-            raise Refused(f"{label} cannot run through a model gateway here.")
+        if gateway_spec(name, root, _gateway_kind(root, key)) is None:
+            raise Refused(f"{label} cannot run through this kind of model gateway here.")
         return {"account": account, "key": key, "why": why, "via": "gateway"}
     s = spec(name, root)
     if s is None or (s["fd_env"] and os.name == "nt"):
@@ -254,11 +266,12 @@ def _gateway_handoff(
     the gateway's own setup for this tool does it); the wrapper's own environment never holds them."""
     from orch import gateway
 
-    s = gateway_spec(name, root)
+    cfg = gateway.read(root, credit["key"])
+    s = gateway_spec(name, root, cfg["kind"])
     if s is None:
-        raise Refused("This helper cannot run through a model gateway here.")
+        raise Refused("This helper cannot run through this kind of model gateway here.")
     _record_use(root, run, tid, credit["key"], program, "env")
-    cfg = gateway.signed_in(gateway.read(root, credit["key"]))  # a service principal: a fresh token per turn
+    cfg = gateway.signed_in(cfg)  # a service principal: a fresh token per turn
     h = Handoff(gateway.helper_env(s, cfg, env))
     h.secret = cfg["token"]
     return h
@@ -321,7 +334,12 @@ def turn_spend(name: str, out: str, root: Path | None = None, credit: dict | Non
     if credit and credit.get("via") == "gateway":
         from orch import gateway
 
-        return gateway.turn_spend(out)
+        got = gateway.turn_spend(out)
+        if got["usd"] is not None or got["tokens"] is not None or root is None:
+            return got
+        if gateway.STYLE.get(_gateway_kind(root, credit.get("key") or "")) != "openai":
+            return got
+        # an OpenAI-style tool has no result lines: what its own output says, as on its API key
     s = spec(name, root) or {}
     how = s.get("spend")
     if how == "result-cost":  # the turn's last result line says what this process cost

@@ -1945,6 +1945,26 @@ def _question_task(root: Path, ticket: dict, q: dict) -> dict:
     return {"task": cid, "about": about} if about else {}
 
 
+SPACE_NAME_MAX = 80  # message.schema.json question.space.name maxLength: a longer name would be refused (422)
+
+
+def _question_space(root: Path, ticket: dict) -> dict:
+    """body.space (relay-api.md 'Questions', ORCH-4413): the Space the question's ticket is in, so the phone
+    shows the questions of one Space as one row and the push starts with the Space's name. The name is hidden
+    and cut like the title; a ticket in no Space, or a Space that cannot be read or shown, sends nothing."""
+    from orch import spaces
+
+    sid = ticket.get("space")
+    if not isinstance(sid, str) or not spaces.ID_RE.match(sid):
+        return {}
+    try:
+        name = spaces.load(root, sid).get("name")
+    except (Refused, OSError, ValueError):
+        return {}
+    line = _phone_line(root, name, SPACE_NAME_MAX) if isinstance(name, str) else None
+    return {"space": {"id": sid, "name": line}} if line else {}
+
+
 def _question_decision(root: Path, q: dict) -> dict:
     """body.decision_first, body.if_wait and body.facts (relay-api.md 'Questions', ORCH-2187).
     With [workflow] decision_first on, the phone draws the card as the dashboard does: "You decide" first,
@@ -1997,6 +2017,7 @@ def send_question(
             body[key] = val
     body.update(_question_task(root, ticket, q))
     body.update(_question_decision(root, q))
+    body.update(_question_space(root, ticket))
     msg = _message(root, "phones", "question", body, ticket["id"])
     rec = {
         "ticket": ticket["id"],
@@ -3302,7 +3323,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     wait = max(0, min(30, wait))
     messages, cut = _inbox_pages(root, wait)
     later = _unsettled_device_writes(root, messages) if cut else set()
-    from orch import msgtrust
+    from orch import keepkey, msgtrust
 
     d = root / ".orch" / "inbox"
     ok = []
@@ -3323,6 +3344,19 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
             v = msgtrust.check_incoming(root, m, hold_unlisted=True)
         except Refused as e:  # the trust list cannot be read: leave it on the relay for the next pull
             log_send_failure(root, "check of a received message", e)
+            continue
+        if v.kind == "held" and msgtrust.holds_kept_key(m):
+            # ORCH-3550: a key kept on a phone is never held (held messages are saved whole): refused, the
+            # phone says Not sent and the person types it again once this phone is trusted
+            acked.append(m["id"])
+            diag.log(
+                "relay.key_refused",
+                "warn",
+                root=root,
+                id=str(m["id"]),
+                sender=str(m.get("from")),
+                code="not_trusted_yet",
+            )
             continue
         if v.kind == "held":
             due = v.code == "not_accepted" and _settle_due(root, v.peer)  # before this one is kept
@@ -3354,6 +3388,16 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         m = v.message
         if not msgtrust.inbox_slot_free(d / f"{m['id']}.json", m):
             continue  # another sender's message already has this id
+        # ORCH-3550: a key kept on the person's own phone goes to the workspace keys; its value is never saved
+        try:
+            m = keepkey.from_phone(root, m, verified=v.kind in ("ok", "duplicate"))
+        except Exception as e:  # noqa: BLE001 - never stops the pull; the value is still never saved
+            m = (
+                {**msgtrust.without_kept_key(m)[0], "key_refused": "not_stored"}
+                if msgtrust.holds_kept_key(m)
+                else m
+            )
+            log_send_failure(root, "keeping a key from the phone", e)
         try:
             net.write_json(d / f"{m['id']}.json", m)
         except OSError as e:  # ORCH-3981: a Windows lock; not acked, the relay delivers it again next pull
@@ -3976,6 +4020,10 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
         from orch import phone_view
 
         return phone_view.queue_load(root, str(msg.get("ticket") or ""), frm, mid), ""
+    if "inbox" in body:  # ORCH-4005: the person's action in the phone's Inbox tab, never a message in Chat
+        from orch import phone_inbox
+
+        return phone_inbox.act(root, msg, who), ""
     if body.get("drop") is True:  # ORCH-4001: a share into the Inbox: it waits there, no helper reads it
         return _phone_drop(root, msg, who, final)
     by = _by_relay(frm)
@@ -4078,6 +4126,10 @@ def _phone_drop(root: Path, msg: dict, who: str, final: bool) -> tuple[str, str]
     else:
         text = f"In the Inbox: {n} item{'s' if n != 1 else ''}"
     _ack_once(root, mid, frm, put.get("ticket") or "", not put.get("put"), text)
+    with contextlib.suppress(Refused, OSError, ValueError):
+        from orch import phone_inbox
+
+        phone_inbox.send(root, only={frm}, force=True)  # ORCH-4005: the phone's Inbox tab shows it at once
     return text, put.get("ticket") or ""
 
 
@@ -4567,6 +4619,10 @@ def sync_phone_views(root: Path) -> None:
         send_working(root)
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         send_sorted(root)  # ORCH-3430: where each phone text in Chat went
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+        from orch import phone_inbox
+
+        phone_inbox.send(root)  # ORCH-4005: the Inbox tab on each phone, when it changed
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         from orch import chatstate
 

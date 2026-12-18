@@ -19,6 +19,8 @@ enum MessageSigner {
         var questionId: String? = nil
         var questionSha256: String? = nil
         var files: [File] = []
+        /// What a newer orch adds, signed (contracts/msgsig.md `ext`); ORCH-3550 `keep_key`.
+        var ext: [String: Any]? = nil
     }
 
     struct File: Equatable {
@@ -49,6 +51,7 @@ enum MessageSigner {
         if !d.files.isEmpty {
             m["files"] = d.files.map { ["blob_id": $0.blobId, "size": $0.size, "sha256": $0.sha256] as [String: Any] }
         }
+        if let ext = d.ext, !ext.isEmpty { m["ext"] = ext }
         return m
     }
 
@@ -95,14 +98,16 @@ enum MessageSigner {
     }
 
     /// Body keys the relay copies from a send request into the message it stores (relay `phone.rs` send).
-    static let sendBodyKeys = ["client_id", "general", "text", "attachments", "voice", "location", "feedback", "team", "move", "load", "join", "drop"]
+    static let sendBodyKeys = ["client_id", "general", "text", "attachments", "voice", "location", "feedback", "team", "move", "load", "join", "drop", "inbox"]
 
     /// Sign a send request: the signed body is built from the request exactly as the relay builds its body, so the
     /// workspace gets the person's own words. `fileFacts` gives size and SHA-256 of each named blob (from the
     /// phone's local copy). A location, a recording length and a pin's spot are signed too: the request writes
     /// them as whole numbers (`WireNumber`; contracts/msgsig.md, Numbers with a fraction). Returns nil only when
     /// a file has no local copy; the request then goes unsigned and a "signed only" receiver refuses it.
-    static func sign(_ r: SendRequest, phoneId: String, key: Curve25519.Signing.PrivateKey,
+    /// ORCH-3550: `keptKey` rides signed in `ext.keep_key` ({name, value}); the relay stores the envelope as it is and only
+    /// the workspace reads it.
+    static func sign(_ r: SendRequest, phoneId: String, key: Curve25519.Signing.PrivateKey, keptKey: KeptKey? = nil,
                      fileFacts: (String) -> (size: Int64, sha256: String)?) -> SignedEnvelope? {
         var plain = r
         plain.envelope = nil
@@ -121,7 +126,8 @@ enum MessageSigner {
             guard let f = fileFacts(b) else { return nil }
             files.append(File(blobId: b, size: f.size, sha256: f.sha256))
         }
-        let d = Draft(from: phoneId, to: r.to, body: body, ticket: r.ticket, replyTo: r.replyTo, files: files)
+        var d = Draft(from: phoneId, to: r.to, body: body, ticket: r.ticket, replyTo: r.replyTo, files: files)
+        if let k = keptKey { d.ext = ["keep_key": ["name": k.name, "value": k.value]] }
         guard let e = try? envelope(d, key: key) else { return nil }
         return SignedEnvelope(sigV: 1, keyId: e["key_id"] as! String, signed: e["signed"] as! String, sig: e["sig"] as! String)
     }

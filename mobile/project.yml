@@ -21,6 +21,8 @@ targets:
       - path: OrchMobile
         excludes:
           - PrivacyInfo.xcprivacy
+      # the Inbox tab's "+" Voice note records like the share sheet (ORCH-4005)
+      - path: OrchShare/ShareVoice.swift
       - path: OrchMobile/PrivacyInfo.xcprivacy
         buildPhase: resources
     settings:

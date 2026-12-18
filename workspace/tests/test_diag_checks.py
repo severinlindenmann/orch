@@ -198,6 +198,19 @@ def test_relay_unreachable(proj, monkeypatch):
     assert c["verdict"] == "problem" and "oldest for 60 min" in c["evidence"][0]
 
 
+def test_relay_unreachable_skips_the_not_sent_list(proj, monkeypatch):
+    """ORCH-4020: .not-sent.json in the outbox lists messages the relay refused for good; it is no message
+    waiting, so the check must not say the relay is not taking messages because of it."""
+    monkeypatch.setattr(diag_collect, "addon_on", lambda root, name: name == "relay")
+    box = proj / ".orch" / "outbox"
+    box.mkdir()
+    gone = box / ".not-sent.json"
+    gone.write_text(json.dumps({"m_1": "No such chat."}))
+    os.utime(gone, (time.time() - 86400, time.time() - 86400))
+    c = one(proj, "relay_unreachable")
+    assert c["verdict"] == "ok" and c["fact"] == "0 message(s) in the outbox, none stuck"
+
+
 def test_relay_unhandled(proj, monkeypatch):
     """ORCH-2157: a text from another workspace saved over an hour ago that nothing handled is a problem;
     a phone's, a group copy, a fresh one and a handled one are not."""

@@ -165,6 +165,9 @@
     onclick: e => { e.stopPropagation(); open(it, true); }});
   const stateCell = it => (needs(it) ? h('div', {className: 'row'}, badge(it), fixButton(it)) : null);
   const from = it => it.from || WHERE[it.where] || '';
+  // ORCH-4114: a shared skill that arrived or got a newer version since the person's last OK on the Home note
+  const freshTag = it => (it.fresh ? [' ', h('span', {className: 'badge info', title: it.fresh === 'new' ? 'Your admin added it since you last looked' : 'Your admin changed it since you last looked',
+    text: it.fresh === 'new' ? 'New' : 'Changed'})] : null);
   function control(it) {
     if (needs(it)) return null;  // ORCH-1692: a skill that needs a look never shows a green switch; Turn off is in its panel
     if (it.manage_in) return h('span', {className: 'chip outline', title: 'Turn it on or off in ' + it.manage_in, text: 'Manage in ' + it.manage_in});
@@ -267,11 +270,11 @@
         cols ? h('th', {scope: 'col', text: 'From'}) : null, state ? h('th', {scope: 'col', text: 'State'}) : null)),
       h('tbody', {}, list.map(it => h('tr', {tabindex: '0', 'aria-label': plain(it.name), onclick: () => open(it), onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(it); }},
         h('td', {}, controls.get(it)),
-        narrow ? h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}),
+        narrow ? h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}), freshTag(it),
           from(it) ? h('div', {className: 'meta', 'data-from': '', text: from(it)}) : null,
           h('div', {className: 'meta', title: line(it), text: twoLines(line(it))}),
           it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null)
-          : h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}), h('div', {className: 'meta truncate', text: line(it)}),
+          : h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}), freshTag(it), h('div', {className: 'meta truncate', text: line(it)}),
             it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null),  // wraps: its hint is never cut  // in the name cell: From is hidden on a phone
         cols ? h('td', {className: 'nowrap', 'aria-hidden': narrow ? 'true' : null, text: from(it)}) : null,
         state ? h('td', {className: narrow ? 'nowrap' : null}, stateCell(it)) : null)))));
