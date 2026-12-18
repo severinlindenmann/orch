@@ -67,12 +67,7 @@ facts() {  # facts <label> <n...>: what is on the machine for each workspace, re
   for n in "$@"; do
     u=ws-$n
     R "$label: $u uid $(id -u $u 2>/dev/null || echo none), home $(stat -c '%a %U' /home/$u 2>/dev/null), linger $(loginctl show-user $u -p Linger --value 2>/dev/null)"
-    R "$label: $u workspace $(stat -c '%U' /home/$u/workspace/.orch 2>/dev/null || echo missing); add-ons on: $(runuser -u $u -- env -i HOME=/home/$u PATH=/usr/bin:/bin sh -c "cd /home/$u/workspace && $ORCHBIN addon list --json" 2>/dev/null | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-items = d.get("addons", d) if isinstance(d, dict) else d
-names = list(items) if isinstance(items, dict) else [a.get("name") for a in items if a.get("enabled", a.get("on")) is not False]
-print(" ".join(sorted(map(str, names))))' 2>&1 | tail -1)"
+    R "$label: $u workspace $(stat -c '%U' /home/$u/workspace/.orch 2>/dev/null || echo missing); add-ons on: $(runuser -u $u -- cat /home/$u/workspace/.orch/addons.json 2>/dev/null | python3 -c 'import json,sys; print(" ".join(sorted(json.load(sys.stdin).get("active", {}))))' 2>&1 | tail -1)"
     R "$label: $u usage $(runuser -u $u -- env -i HOME=/home/$u PATH=/usr/bin:/bin sh -c "cd /home/$u/workspace && $ORCHBIN usage list --json" 2>/dev/null | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
