@@ -179,6 +179,7 @@ def save_keys(ff: FleetFile, role: str, store, paths: Paths) -> int:
 
 
 KIRI_SOCKET = "/run/kiri/docker.sock"
+KIRI_ROUTER_PORTS = (8490, 8491)  # Kiri's own web routers (http, https), on loopback; 80 and 443 are Caddy's
 
 
 def kiri(ff: FleetFile, sysm, steps: Steps, cache: Path, paths: Paths | None = None) -> str:
@@ -190,9 +191,29 @@ def kiri(ff: FleetFile, sysm, steps: Steps, cache: Path, paths: Paths | None = N
         sysm.run(["apt-get", "install", "-y", "--no-install-recommends", str(deb)])
     # The package leaves its engine off until Kiri is set up (seen on Debian 13, Kiri 0.3.3): turn it on
     started = kiri_engine(sysm, paths)
+    moved = kiri_routers(sysm)
+    extra = "; its web routers moved off ports 80 and 443 (Caddy's)" if moved else ""
     if have == rel["version"]:
-        return steps("kiri", "changed" if started else "ok", f"Kiri {have}" + ("; engine turned on" if started else ""))
-    return steps("kiri", "changed", f"Kiri {have or 'none'} -> {rel['version']}, engine on")
+        return steps("kiri", "changed" if started or moved else "ok",
+                     f"Kiri {have}" + ("; engine turned on" if started else "") + extra)  # fmt: skip
+    return steps("kiri", "changed", f"Kiri {have or 'none'} -> {rel['version']}, engine on" + extra)
+
+
+def kiri_routers(sysm) -> bool:
+    """Kiri's engine starts web routers for container names on 127.0.0.1:80 and :443 (Kiri 0.3.3); there they
+    keep Caddy off its ports (found on a Debian 13 VM: Caddy did not start). They have no off switch, so they
+    move to loopback ports of their own. True when they had to move."""
+    r = sysm.run(["kiri", "domains", "--json"], check=False)
+    try:
+        now = json.loads(r.stdout or "")
+        ports = (int(now["http"]["port"]), int(now["https"]["port"]))
+    except (ValueError, KeyError, TypeError):
+        raise Refused("Could not read which ports Kiri's web routers use (kiri domains). See: journalctl -u kiri") from None  # fmt: skip
+    if ports == KIRI_ROUTER_PORTS:
+        return False
+    http, https = KIRI_ROUTER_PORTS
+    sysm.run(["kiri", "domains", "set", "--http", str(http), "--https", str(https)])
+    return True
 
 
 def kiri_engine(sysm, paths: Paths, wait: int = 60) -> bool:
