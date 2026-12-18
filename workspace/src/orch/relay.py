@@ -1945,6 +1945,26 @@ def _question_task(root: Path, ticket: dict, q: dict) -> dict:
     return {"task": cid, "about": about} if about else {}
 
 
+SPACE_NAME_MAX = 80  # message.schema.json question.space.name maxLength: a longer name would be refused (422)
+
+
+def _question_space(root: Path, ticket: dict) -> dict:
+    """body.space (relay-api.md 'Questions', ORCH-4413): the Space the question's ticket is in, so the phone
+    shows the questions of one Space as one row and the push starts with the Space's name. The name is hidden
+    and cut like the title; a ticket in no Space, or a Space that cannot be read or shown, sends nothing."""
+    from orch import spaces
+
+    sid = ticket.get("space")
+    if not isinstance(sid, str) or not spaces.ID_RE.match(sid):
+        return {}
+    try:
+        name = spaces.load(root, sid).get("name")
+    except (Refused, OSError, ValueError):
+        return {}
+    line = _phone_line(root, name, SPACE_NAME_MAX) if isinstance(name, str) else None
+    return {"space": {"id": sid, "name": line}} if line else {}
+
+
 def _question_decision(root: Path, q: dict) -> dict:
     """body.decision_first, body.if_wait and body.facts (relay-api.md 'Questions', ORCH-2187).
     With [workflow] decision_first on, the phone draws the card as the dashboard does: "You decide" first,
@@ -1997,6 +2017,7 @@ def send_question(
             body[key] = val
     body.update(_question_task(root, ticket, q))
     body.update(_question_decision(root, q))
+    body.update(_question_space(root, ticket))
     msg = _message(root, "phones", "question", body, ticket["id"])
     rec = {
         "ticket": ticket["id"],

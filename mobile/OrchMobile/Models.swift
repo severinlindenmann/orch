@@ -129,6 +129,15 @@ struct QuestionBody: Codable, Sendable, Equatable {
     var decisionFirst: Bool? = nil
     var ifWait: String? = nil
     var facts: [String]? = nil
+    /// ORCH-4413 (relay-api.md "Questions"): the Space the question's ticket is in. The workspace screen shows the open
+    /// questions of one Space as one row (`SpaceQuestionRules`). Until ORCH-4228 (Spaces on the phone) replaces it.
+    var space: SpaceRef? = nil
+}
+
+/// A Space as a question names it: its id and its name (hidden and cut by the workspace like the title).
+struct SpaceRef: Codable, Sendable, Equatable, Hashable {
+    let id: String
+    let name: String
 }
 
 extension QuestionBody {
@@ -158,6 +167,8 @@ extension QuestionBody {
         decisionFirst = try? c.decodeIfPresent(Bool.self, forKey: .decisionFirst)
         ifWait = try? c.decodeIfPresent(String.self, forKey: .ifWait)
         facts = try? c.decodeIfPresent([String].self, forKey: .facts)
+        // Forgiving too: a Space this phone cannot read leaves the question in its own row, never a lost one.
+        space = (try? c.decodeIfPresent(SpaceRef.self, forKey: .space)).flatMap(SpaceQuestionRules.usable)
     }
 }
 
