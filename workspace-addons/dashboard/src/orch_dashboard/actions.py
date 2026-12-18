@@ -350,9 +350,13 @@ def _ticket_new(a):
             "human_review",
             "keep_key",
             "start_when",
+            "space",
         ),
     )
     flags = [f"--parent={_tid(a['parent'])}"] if a.get("parent") else []
+    # ORCH-4500: the New ticket page's Space: a space, or "auto" (the one it clearly fits); none = no field
+    if a.get("space"):
+        flags.append("--space=auto" if a["space"] == "auto" else f"--space={_sid(a['space'])}")
     # ORCH-4061: Start after a ticket; the core checks the ticket and the event
     if a.get("start_when") is not None:
         flags += _start_when_flags(a["start_when"])

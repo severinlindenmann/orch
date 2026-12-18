@@ -2986,3 +2986,19 @@ def test_only_the_owner_adds_an_add_on_from_a_link(ws, act_orch, monkeypatch):
                 actions.run_op(ws, str(act_orch), "addon.link", args, session=True)
     finally:
         actions.REQUEST_PERSON.reset(tok)
+
+
+# ORCH-4500: the New ticket page's Space: a space id, "auto" (the one it clearly fits), or nothing
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [("auto", "--space=auto"), ("s_abc123", "--space=s_abc123"), ("", None), (None, None)],
+)
+def test_ticket_new_space(value, want):
+    _, flags, _ = actions._ticket_new({"title": "Fix the form", "space": value})
+    assert [f for f in flags if f.startswith("--space")] == ([want] if want else [])
+
+
+@pytest.mark.parametrize("value", ["Website", "s_", "auto ", 3, ["s_abc123"]])
+def test_ticket_new_space_refuses_others(value):
+    with pytest.raises(actions.BadRequest):
+        actions._ticket_new({"title": "Fix the form", "space": value})
