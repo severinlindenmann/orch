@@ -253,3 +253,20 @@ def test_a_workspace_thread_carries_the_line_for_their_text_and_never_for_ours(p
     inbox_chat.move(proj, theirs, "chat", by=YOU)
     assert chat.dm_conversation(proj, PEER)["messages"][0]["sorted"]["where"]["kind"] == "chat"
     assert chat.dm_read(proj, PEER)["messages"] == stored  # a pure read: the stored thread is as it was
+
+
+def test_a_long_workspace_thread_works_out_the_linked_tickets_once(proj, monkeypatch):
+    """ORCH-4455: Chat gave up on a workspace thread of 96 sorted texts: each text read every ticket again to
+    find the tickets that workspace is linked to. One read per sender and pass now."""
+    from orch import inbox_suggest
+
+    tid = _ticket(proj, "Quartalsbericht Q4")
+    calls = []
+    real = inbox_suggest._linked_ids
+    monkeypatch.setattr(inbox_suggest, "_linked_ids", lambda root, frm: calls.append(frm) or real(root, frm))
+    mids = [f"m_wslong0000000{n:03d}" for n in range(6)]
+    for mid in mids:
+        _item(proj, mid, "Kurze Frage zum Quartalsbericht Q4", frm=PEER, reason="named", ticket=tid)
+    out = inbox_chat.attach(proj, [{"id": mid, "by": PEER, "text": "Kurze Frage"} for mid in mids])
+    assert all(m["sorted"]["where"]["id"] == tid for m in out)
+    assert calls == [PEER]

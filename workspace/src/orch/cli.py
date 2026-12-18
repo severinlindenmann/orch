@@ -714,16 +714,21 @@ def build_parser(
 
 
 TEXTS_STDIN_MAX = 1024 * 1024  # UTF-8 bytes of the JSON on stdin; the ticket's own limits apply after it
+LONG_STDIN_MAX = (
+    3 * 1024 * 1024
+)  # a new ticket's texts with a long text (ORCH-4312): 500000 characters at most
 
 
 def _ticket_texts_stdin(edit: bool = False) -> dict:
-    """{"title", "note"?, "done_when"?} for `orch ticket new --texts-stdin` (ORCH-3417). Refused unless stdin
-    holds a JSON object with a text title and only these texts. A refusal never repeats what was read.
-    `edit` (`orch ticket edit --texts-stdin`): every text is optional, at least one is there, and an empty
-    note or done-when stays (it clears the field)."""
-    raw = b"" if term.is_terminal(sys.stdin) else sys.stdin.buffer.read(TEXTS_STDIN_MAX + 1)
+    """{"title", "note"?, "done_when"?, "long_text"?} for `orch ticket new --texts-stdin` (ORCH-3417).
+    Refused unless stdin holds a JSON object with a text title and only these texts. `long_text` (ORCH-4312,
+    new only): a text kept as note.md on the ticket, checked for secrets with the others. A refusal never
+    repeats what was read. `edit` (`orch ticket edit --texts-stdin`): every text is optional, at least one is
+    there, and an empty note or done-when stays (it clears the field)."""
+    limit = TEXTS_STDIN_MAX if edit else LONG_STDIN_MAX
+    raw = b"" if term.is_terminal(sys.stdin) else sys.stdin.buffer.read(limit + 1)
     shape = '{"title": "...", "note": "...", "done_when": "..."}'
-    if len(raw) > TEXTS_STDIN_MAX:
+    if len(raw) > limit:
         raise Refused("The texts on stdin are too long.")
     try:
         data = json.loads(raw.decode("utf-8")) if raw.strip() else None
@@ -734,9 +739,11 @@ def _ticket_texts_stdin(edit: bool = False) -> dict:
             raise Refused(f"--texts-stdin reads JSON with the texts to change from stdin: {shape}")
     elif not isinstance(data, dict) or not isinstance(data.get("title"), str):
         raise Refused(f"--texts-stdin reads JSON with a title from stdin: {shape}")
-    extra = set(data) - {"title", "note", "done_when"}
+    extra = set(data) - {"title", "note", "done_when", *(() if edit else ("long_text",))}
     if extra or any(not isinstance(v, str) for v in data.values()):
         raise Refused(f"--texts-stdin takes only texts for title, note and done_when: {shape}")
+    if len(data.get("long_text") or "") > tickets.LONG_TEXT_MAX:
+        raise Refused(f"A long text is at most {tickets.LONG_TEXT_MAX} characters. Nothing was saved.")
     if edit:
         return dict(data)
     return {k: v for k, v in data.items() if k == "title" or v}
@@ -822,7 +829,8 @@ def _ticket_parsers(sub, common):
         "--texts-stdin",
         action="store_true",
         help='read the title, note and done-when as JSON from stdin ({"title": ..., "note": ..., '
-        '"done_when": ...}), so they never show in the list of running programs',
+        '"done_when": ..., "long_text": ...}), so they never show in the list of running programs; a '
+        "long_text is kept as note.md on the ticket",
     )
     x.add_argument(
         "--keep-key",
@@ -928,6 +936,11 @@ def _ticket_parsers(sub, common):
         action="store_true",
         help='read the new title, note or done-when as JSON from stdin ({"note": ...}; an empty text clears '
         "it), so they never show in the list of running programs",
+    )
+    x.add_argument(
+        "--keep-key",
+        metavar="NAME",
+        help="a person: keep the password or token in the new text as the key NAME for this ticket",
     )
     x.add_argument(
         "--parent", metavar="ID", help="put it under this ticket, e.g. an epic (empty takes it out)"
@@ -1736,12 +1749,14 @@ def run(args: argparse.Namespace) -> None:
         if args.human_review == "no":
             _person_only_review_off(args)
         title = args.title
+        long_text = None  # ORCH-4312: a long text from stdin, kept as note.md
         fields = {k: getattr(args, k) for k in ("owner", "due", "note", "done_when") if getattr(args, k)}
         if args.texts_stdin:  # ORCH-3417: a refused password in a text never shows in the process list
             if title is not None or args.note or args.done_when:
                 raise Refused("With --texts-stdin the title, note and done-when come only on stdin.")
             texts = _ticket_texts_stdin()
             title = texts.pop("title")
+            long_text = texts.pop("long_text", None)
             fields.update(texts)
         elif title is None:  # the same usage error as before the title became optional
             sys.stderr.write(_EXAMPLES["orch ticket new"] + "\n")
@@ -1778,9 +1793,15 @@ def run(args: argparse.Namespace) -> None:
 
             renew.not_helper(by())  # a person's action, like orch secret add
             texts = {"title": title, **{k: fields[k] for k in ("note", "done_when") if k in fields}}
+            if long_text:
+                texts[tickets.LONG_TEXT_FIELD] = long_text
             texts, kept = keepkey.take(root, args.keep_key, texts)
             title = texts.pop("title")
+            long_text = texts.pop(tickets.LONG_TEXT_FIELD, None)
             fields.update(texts)
+        elif long_text:  # ORCH-4312: the long text is checked with the other texts, before anything is made
+            short = {k: fields[k] for k in ("note", "done_when") if k in fields}
+            tickets.no_secret(root, {"title": title, **short, tickets.LONG_TEXT_FIELD: long_text}, "ticket")
         t = tickets.create(
             root,
             title,
@@ -1800,6 +1821,14 @@ def run(args: argparse.Namespace) -> None:
             keepkey.store(root, args.keep_key, kept, t, by())
             kept = None  # the value is in the key store now; nothing here holds it any more
             t = {**t, "kept_key": args.keep_key}
+        if long_text:  # ORCH-4312: kept as note.md (a request file); a refused file leaves the ticket, named
+            try:
+                note_file = tickets.attach(
+                    root, t["id"], tickets.PASTED_NAME, long_text.encode("utf-8"), by(), request=True
+                )
+                t = {**t, "long_text_file": note_file["name"]}
+            except Refused:
+                t = {**t, "long_text_failed": tickets.PASTED_NAME}
         watch_line = ""
         if start_when and start_when.get("workspace"):  # the ticket is kept: now the watch goes
             from orch import watch
@@ -1945,6 +1974,19 @@ def run(args: argparse.Namespace) -> None:
             texts = _ticket_texts_stdin(edit=True)
             args.title = texts.pop("title", None)
             fields.update(texts)
+        kept = None
+        if args.keep_key is not None:  # ORCH-4312: keep the new text's password or token as a key for it
+            from orch import keepkey, renew
+
+            renew.not_helper(by())  # a person's action, like orch secret add
+            texts = {
+                **({"title": args.title} if args.title is not None else {}),
+                **{k: fields[k] for k in ("note", "done_when") if isinstance(fields.get(k), str)},
+            }
+            texts, kept = keepkey.take(root, args.keep_key, texts)
+            if args.title is not None:
+                args.title = texts.pop("title")
+            fields.update(texts)
         if (
             args.title is None
             and not fields
@@ -1982,7 +2024,14 @@ def run(args: argparse.Namespace) -> None:
                 args.if_revision = t.get("revision")  # our own write: the other changes follow it
         if args.title is not None or fields:
             t = tickets.edit(root, args.id, args.title, by(), fields, args.if_revision)
-        _out(args, t, f"Saved (revision {t['revision']}).")
+        if kept is not None:
+            keepkey.store(root, args.keep_key, kept, t, by())
+            kept = None  # the value is in the key store now; nothing here holds it any more
+            t = {**tickets.load(root, t["id"]), "kept_key": args.keep_key}
+        kept_line = (
+            f" Kept the key {args.keep_key}; the text says [key {args.keep_key}]." if args.keep_key else ""
+        )
+        _out(args, t, f"Saved (revision {t['revision']}).{kept_line}")
     elif cmd == "ticket" and sub == "order":
         changed = tickets.set_lane_order(root, args.lane, args.ids, by())
         _out(

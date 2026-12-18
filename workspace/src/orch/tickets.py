@@ -1754,7 +1754,8 @@ def proof_state(ticket: dict, root: Path | None = None, cache: bool = False) -> 
     changed (done, needs `root`): the newest recorded run has a files_sig and files_sig(root) is different now
     (a stored flag is never trusted). The current signature is computed at most once per call, only when a
     recorded signature exists; `cache` reuses it for a few seconds (polled pages).
-    uncovered: the parts of done_when that no task `covers` (a part is covered when a task's covers text
+    uncovered: the parts of done_when that no task `covers` (Won't do tasks cover nothing, as on the Review
+    card; a part is covered when a task's covers text
     and the part contain one another, ignoring case and punctuation, or when one task's own text holds
     70% of the part's words); one hint when done_when cannot be
     split and nothing is linked. level: ok | note | warn | fail, so views never parse `line`."""
@@ -1787,7 +1788,11 @@ def proof_state(ticket: dict, root: Path | None = None, cache: bool = False) -> 
         else:
             per[c["id"]] = "note" if evs else "missing"
     done_when = ticket.get("done_when")
-    covers = [_norm_words(c["covers"]) for c in items if isinstance(c.get("covers"), str)]
+    # a Won't do task covers nothing: the Review card (review.check_parts) shows its part as missing, so the
+    # check at the move to Review must not count it either (ORCH-4425)
+    covers = [
+        _norm_words(c["covers"]) for c in items if isinstance(c.get("covers"), str) and not c.get("wont_do")
+    ]
     # a finished task with evidence that the helper linked to a part proves it, in any words
     for c in items:
         if c.get("done") and c.get("evidence") and isinstance(c.get("proves"), list):
@@ -2678,12 +2683,19 @@ def set_status(
             _note_agent_finish(ticket, actor)
         if target in ("review", "done") and old not in ("review", "done"):
             moved["finished"] = True
+            if actor.startswith("agent:") and isinstance(ticket.get("proof_check"), dict):
+                moved["challenge"] = True  # ORCH-4329: checked by the program, so the challenger looks too
         note_results(root, ticket, _result_by(by))
 
     moved: dict = {}
     t = apply_op(root, tid, op, by=by)[0]  # apply_op takes the copy away of a done/closed ticket
     if moved:
         space_report(root, t, "finished")
+    if moved.get("challenge"):
+        from orch import challenger
+
+        with contextlib.suppress(Exception):  # its own process; a start problem never holds the move
+            challenger.start(root, t["id"])
     return t
 
 
@@ -6944,6 +6956,9 @@ ATTACH_ORIGINALS = {
 ATTACH_MAX = 25 * 1024 * 1024  # one attached file: the one limit (dashboard and Focus use it too)
 LONG_TEXT = 1500  # a text longer than this is kept as a file (note.md); the Note stays short
 PASTED_NAME = "note.md"
+LONG_TEXT_MAX = 500_000  # characters of a long text a new ticket keeps as note.md (ORCH-4312)
+# its name in a refusal, as the page's chip says: "in its pasted text on line 34"
+LONG_TEXT_FIELD = "pasted text"
 
 
 def attach_name(hint, originals: bool = False) -> str:

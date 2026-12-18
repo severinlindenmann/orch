@@ -85,13 +85,20 @@ def _run(folder: Path, data: Path):
 
 
 def _node_has_sqlite() -> bool:
-    """Whether the node on PATH can load node:sqlite as the sqlite template's store does (no extra flag)."""
-    r = subprocess.run(
-        ["node", "--input-type=module", "-e", "import 'node:sqlite'"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        timeout=30,
-    )
+    """Whether the node on PATH can load node:sqlite as the sqlite template's store does (no extra flag).
+
+    A node that does not even start in time on a busy runner counts as no (the red Windows part of ci run
+    50262228430: 30 s were not enough there); the store itself is tested wherever node starts.
+    """
+    try:
+        r = subprocess.run(
+            ["node", "--input-type=module", "-e", "import 'node:sqlite'"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=90,
+        )
+    except subprocess.TimeoutExpired:
+        return False
     return r.returncode == 0
 
 
@@ -102,7 +109,7 @@ def test_server_answers(tmp_path, stack, store):
     if stack == "node" and not shutil.which("node"):
         pytest.skip("node not on PATH")
     if stack == "node" and store == "sqlite" and not _node_has_sqlite():
-        pytest.skip("this node has no node:sqlite (it came in Node 22.5; CI's light job runs Node 20)")
+        pytest.skip("this node has no node:sqlite (Node 22.5+) or did not start in time")
     folder, data = tmp_path / "app-x", tmp_path / "data"
     data.mkdir()
     templates.create(stack, store, folder)

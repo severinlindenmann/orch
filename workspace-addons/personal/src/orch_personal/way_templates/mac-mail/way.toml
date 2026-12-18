@@ -3,6 +3,8 @@
 name = "Mail app"
 part = "mail"
 selfcheck = ["python3", "-B", "mail.py"]
+# How often Personal looks at this way in, in minutes (5 or more; 5 when missing). A way in that costs a call each
+# time (an agent, a web service) can be looked at less often, for example: refresh_minutes = 15
 
 [actions]
 accounts = ["python3", "-B", "mail.py"]

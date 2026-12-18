@@ -386,6 +386,8 @@ OWN_RULE = {
     "callers only); a marker per ticket stops a second one, and it starts the run through runs.start",
     ("localrun.py", "_spawn_watcher"): 'one watcher per "!" command a signed-in person sends, at most '
     "JOBS_AT_ONCE per ticket; the watcher runs the shell line and never starts orch",
+    ("challenger.py", "start"): "one evidence check per move to Review, only when the person turned it on; a "
+    "lock per ticket allows one call per LOCK_S, and the call writes its points and never starts orch",
 }
 
 

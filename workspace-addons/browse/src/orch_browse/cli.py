@@ -239,7 +239,9 @@ def _browser(root: Path, tid: str, cmd: str, rest: list[str]) -> tuple[int, str]
     return (0 if r.get("ok") else 2), r.get("out", "")
 
 
-def _sites(root: Path, tid: str | None, rest: list[str], as_json: bool) -> tuple[int, str]:
+def _sites(
+    root: Path, tid: str | None, rest: list[str], as_json: bool, by: str | None = None
+) -> tuple[int, str]:
     """The ticket's own list, or with tid None the workspace's permanent one (O-21). `list` for a ticket shows
     what may open: both lists, each site with where it comes from."""
     action = rest[0] if rest else "list"
@@ -268,7 +270,10 @@ def _sites(root: Path, tid: str | None, rest: list[str], as_json: bool) -> tuple
             "Only a person changes the site list. Ask them with orch ask, naming the site and why, e.g. "
             f"orch browse sites {where} {rest[1]}"
         )
-    read = netcheck.norm_many(rest[1:])
+    entries = rest[1:]
+    if entries == ["-"]:  # the dashboard sends a long list on stdin, never in the argument line
+        entries = sys.stdin.read(2_000_000).split()
+    read = netcheck.norm_many(entries)
     if read["refused"]:
         bad = read["refused"][0]
         more = f" (and {len(read['refused']) - 1} more)" if len(read["refused"]) > 1 else ""
@@ -288,10 +293,60 @@ def _sites(root: Path, tid: str | None, rest: list[str], as_json: bool) -> tuple
             paths.save_sites(root, tid, new) if tid else paths.save_workspace_sites(root, new)
     except (ValueError, TimeoutError) as e:
         return 2, f"Not {'added' if action == 'add' else 'removed'}: {e}."
+    _rule_log(root, tid, action, names, current, new, by)
     verb = "Added" if action == "add" else "Removed"
     shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
     scope = "" if tid else " for every ticket"
     return 0, f"{verb}{scope}: {shown}. The browser uses the list from its next request."
+
+
+def _rule_log(
+    root: Path, tid, action: str, names: list[str], before: list[str], after: list[str], by
+) -> None:
+    """The one rules log (orch.rulelog, area "web", ORCH-4334): one line per change that really changed a list.
+    Never raises: the list is already saved."""
+    try:
+        done = sorted(set(after) - set(before)) if action == "add" else sorted(set(before) - set(after))
+        if not done:
+            return
+        from orch import rulelog, tickets
+
+        shown = ", ".join(done[:3]) + (f" and {len(done) - 3} more" if len(done) > 3 else "")
+        noun = "site" if len(done) == 1 else "sites"
+        where = f"on ticket {tid}" if tid else "for every ticket"
+        what = f"{len(done)} {noun} {'allowed' if action == 'add' else 'taken off the list'} {where}: {shown}"
+        rulelog.record(
+            root,
+            "web",
+            what,
+            tickets.current_actor(by),
+            before=f"{len(before)} sites",
+            after=f"{len(after)} sites",
+            ticket=tid,
+        )
+    except Exception:  # noqa: BLE001, S110 - the list is already saved; the log line is extra
+        pass
+
+
+def _rules_read(which: str) -> int:
+    """`orch browse rules now|past` (ORCH-4334): the one sentence for the rules page. This add-on keeps no history
+    of its own (changes are written to the rules log as they happen), so `past` is empty."""
+    if which == "past":
+        print("[]")
+        return 0
+    try:
+        sites = paths.load_workspace_sites(_root())
+    except (ValueError, OSError, Refused):
+        sites = None
+    if sites is None:
+        line = "No web page opens until a person fixes the damaged site list."
+    elif not sites:
+        line = "Helpers may not open any web page: the list is empty."
+    else:
+        n = len(sites)
+        line = f"Helpers may open {n} site{'s' if n != 1 else ''} on the list, and nothing else."
+    print(json.dumps({"line": line}, ensure_ascii=False))
+    return 0
 
 
 def _person_refusal() -> str | None:
@@ -350,10 +405,15 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(USAGE)
         return 0
+    if (
+        len(argv) == 2 and argv[0] == "rules" and argv[1] in ("now", "past")
+    ):  # the rules page's reads (hidden)
+        return _rules_read(argv[1])
     p = argparse.ArgumentParser(prog="orch browse", add_help=False)
     p.add_argument("--ticket")
     p.add_argument("--json", action="store_true")
     p.add_argument("--workspace", action="store_true")
+    p.add_argument("--by")
     known, rest = p.parse_known_args(argv)
     cmd, rest = rest[0] if rest else "", rest[1:]
     try:
@@ -364,12 +424,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             root = _root()
             if cmd == "sites" and known.workspace:  # the workspace's permanent list: no ticket
-                code, out = _sites(root, None, rest, known.json)
+                code, out = _sites(root, None, rest, known.json, known.by)
             elif cmd == "sites":
                 ref = known.ticket
                 if not ref and len(rest) > 1 and TICKET_RE.match(rest[1]):
                     ref, rest = rest[1], [rest[0], *rest[2:]]
-                code, out = _sites(root, _ticket(root, ref), rest, known.json)
+                code, out = _sites(root, _ticket(root, ref), rest, known.json, known.by)
             elif cmd in BROWSER_CMDS:
                 code, out = _browser(root, _ticket(root, known.ticket), cmd, rest)
             else:
