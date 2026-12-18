@@ -103,7 +103,7 @@ def set_name_ok(var: str) -> bool:
 
 # allowlist: the other files of the key folder have other owners; checks = login checks (health.py),
 # watch = the scheduled health checks and clean-up (doctorpass.py)
-RECORDS = frozenset({"relay", "dev", "checks", "watch"})
+RECORDS = frozenset({"relay", "dev", "checks", "watch", "mcp"})  # mcp: a person's OKs (mcplist.py)
 
 TOO_SHORT = "This key is too short to hide safely in records: at least 8 characters."
 BAD_NAME = "A key name uses letters, digits, dot, dash and underscore, and starts with a letter or digit."

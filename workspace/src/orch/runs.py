@@ -1022,7 +1022,7 @@ def _release_locked(root: Path, tid: str, rec: dict) -> None:
 
 
 def _drop_run_files(root: Path, run: str) -> None:
-    for leftover in (f"env-{run}.json", f"prompt-{run}.txt", f"hooks-{run}.json"):
+    for leftover in (f"env-{run}.json", f"prompt-{run}.txt", f"hooks-{run}.json", f"mcp-{run}.json"):
         (run_dir(root) / leftover).unlink(missing_ok=True)  # files made for this run only
 
 
@@ -2295,6 +2295,11 @@ def plan(
         if argv is None:
             raise Refused(f"'{name}' cannot run in {mode} mode here.")
     argv = store_access(argv, name, root, workdir_for(root, read(root, tid), tid), tid)
+    # ORCH-4405: the workspace's MCP server list (workspace + admin) goes to whichever tool runs
+    from orch import mcplist
+
+    claim = read(root, tid) or {}
+    argv, mcp_note = mcplist.hand_over(root, name, argv, claim.get("run") or tid, folder=folder)
     binary = (a.get("detect") or {}).get("binary")
     if (
         argv and binary and argv[0] == binary and not shutil.which(binary)
@@ -2319,7 +2324,8 @@ def plan(
         "prompt": v["prompt"],
         "item_ids": [i["id"] for i in items],
         "fresh_why": cold_note,
-        "note": " ".join(n for n in (cold_note, perm_note) if n) or None,
+        "note": " ".join(n for n in (cold_note, perm_note, mcp_note) if n) or None,
+        "mcp_note": mcp_note,
         "permission_note": perm_note,
         "permissions": perm or config.permissions(root),
     }
