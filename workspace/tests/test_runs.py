@@ -192,9 +192,10 @@ def test_two_concurrent_takeovers_of_a_stale_claim_have_one_winner(proj, new_tic
         ps = [ctx.Process(target=_taker, args=(proj, tid, w, barrier, q)) for w in ("x", "y")]
         for p in ps:
             p.start()
-        res = dict(q.get(timeout=30) for _ in ps)
+        # two fresh Pythons that import orch: a loaded Windows test computer took over 30 s (ORCH-4550)
+        res = dict(q.get(timeout=180) for _ in ps)
         for p in ps:
-            p.join(30)
+            p.join(60)
         assert sorted(res.values()) == ["busy", "won"], res
         assert runs.read(proj, tid)["by"] in ("x", "y")
 
