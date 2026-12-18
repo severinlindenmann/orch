@@ -26,3 +26,18 @@ This version shows the plan only. Setting up the server and the workspaces comes
 - A workspace's Linux user, folder and code cannot change once it exists: add a new workspace instead.
 - One server per file; one installation per server.
 - Never try it out on a production server: use a throwaway server.
+
+## Firewall and getting back in
+
+`orch fleet server setup` turns the firewall on (unless `firewall: { enabled: false }`). Before it changes anything it
+saves the old firewall and sets a timer (10 minutes by default, `firewall.rollback_after`) that puts the old one back,
+also after a reboot. When the private network still works afterwards (a peer answered in the last 3 minutes and SSH
+answers on the private address) the change stays by itself. Otherwise reconnect over the private network and run
+`orch fleet server confirm` before the time it printed.
+
+It refuses to start when SSH would be cut: the private network has no address yet, or SSH does not listen there,
+and the file does not keep public SSH (`firewall.keep_public_ssh: true`).
+
+Locked out anyway: wait for the timer (the old firewall comes back), or open the server's console at the provider
+(the web console of the cloud panel, no network needed), log in as root and run `ufw disable`. Then fix the cause
+and run the setup again.
