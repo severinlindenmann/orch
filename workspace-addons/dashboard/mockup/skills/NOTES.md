@@ -36,3 +36,11 @@
   words, no program names) and has one action, Show how to fix, which opens the panel on how to fix it (fitted to who
   can change the file: Edit, the file itself, an orch update, the admin). orch's own words sit under Details lower in
   the panel. The Preview tag is the grey page tag every other page has. Demo rows carry `looks` like the real model.
+
+- ORCH-4407 (MCP servers per workspace, ORCH-4403): the servers of this workspace and the ones the admin shares show
+  orch's one sign-in state per server ("Signed in once with orch, for every helper tool", "Sign in again: …", "No
+  sign-in kept by orch") and a second quiet line "Helpers get it in Claude, Codex, …" (panel: Helpers get it in / Not
+  in); they have no Check sign-in (that is for the tool's own servers). A new row "Claude account connectors" (In your
+  Claude account) carries the workspace switch, off by default: while it is off the account's own services found by
+  Check sign-in show as off ("Off for helpers here, like all account connectors"). The tab's intro line says add once (orch mcp add) and sign
+  in once (orch mcp signin). Demo: playwright (no sign-in needed), CRM (sign in again), the switch off, Gmail off.

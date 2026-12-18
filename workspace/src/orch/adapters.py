@@ -71,6 +71,12 @@ _warned: set[str] = set()
 # hooks and MCP folders and its instruction files. Bringing back work that touches one needs a person's
 # review (worktrees._control_paths); the tool names live here, not in the copies code.
 AGENT_CONTROL_NAMES = frozenset({".claude", ".codex", "claude.md", "claude.local.md"})
+# environment names that steer a helper tool or a provider's client: an MCP server's key never travels
+# under one (mcpsignin.check_env, ORCH-4406)
+TOOL_ENV_PREFIXES = (
+    "ANTHROPIC", "OPENAI", "CLAUDE", "CODEX", "COPILOT", "AZURE_OPENAI", "AWS_", "GOOGLE_APPLICATION", "GH_",
+    "GITHUB_TOKEN", "GEMINI", "MCP_",
+)  # fmt: skip
 # The guide files agents read in a project, in the order a profile proposal reads them (profile_propose.py).
 GUIDE_FILES = ("AGENTS.md", "CLAUDE.md")
 
@@ -616,8 +622,12 @@ def live_collector(name: str, root: Path | None = None):
 def run_env(name: str, root: Path | None = None) -> dict:
     """Plain settings for every helper process of this tool (its adapter's `run_env`). Claude: no "This
     session belongs to another account" question when Usage moved the subscription under a running or resumed
-    session, which would stop it with nobody at the screen (ORCH-3267)."""
-    return dict(load(name, root).get("run_env") or {})
+    session, which would stop it with nobody at the screen (ORCH-3267). Plus the adapter's
+    `account_connectors.off_env` while the workspace keeps account connectors off (ORCH-4407)."""
+    from orch import mcplist  # ORCH-4407: account-wide connectors stay out unless the workspace wants them
+
+    a = load(name, root)
+    return {**(a.get("run_env") or {}), **mcplist.account_off_env(a, root)}
 
 
 def permission_env(name: str, root: Path | None = None, mode: str | None = None) -> dict:

@@ -515,6 +515,34 @@ def test_other_tools_get_no_claude_settings(proj, run, monkeypatch):
     assert seen and all(ACCOUNT_SWITCH not in e for e in seen)
 
 
+CONNECTORS = "ENABLE_CLAUDEAI_MCP_SERVERS"
+
+
+@pytest.mark.parametrize("setting", [None, "on"])
+def test_a_claude_run_gets_no_account_connectors_unless_turned_on(proj, run, monkeypatch, setting):
+    """ORCH-4407: claude.ai connectors are off in a workspace helper run; the workspace can turn them on."""
+    from orch import config
+
+    monkeypatch.setenv(CONNECTORS, "true")  # orch's own environment never decides it
+    if setting:
+        config.set_key(proj, "workspace", "account_connectors", setting)
+    tid = _ticket_with_check(proj, run)
+    rec = runs.claim(proj, tid, "x", "claude")
+    seen: list[dict] = []
+    monkeypatch.setattr(runs, "_on_term", lambda *a: None)
+    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
+    assert runs.wrap(proj, rec["run"], tid, "claude", ["claude"]) == 0
+    assert seen and all(e.get(CONNECTORS) == ("true" if setting else "false") for e in seen)
+
+
+def test_a_live_claude_session_gets_no_account_connectors(proj, run, monkeypatch):
+    monkeypatch.delenv(CONNECTORS, raising=False)
+    tid = _ticket_with_check(proj, run)
+    rec = runs.claim(proj, tid, "human:t", "claude", "live", pid=os.getpid())
+    code = f"import os, sys; sys.exit(0 if os.environ.get({CONNECTORS!r}) == 'false' else 5)"
+    assert runs.wrap_live(proj, rec["run"], tid, "claude", [sys.executable, "-c", code], None) == 0
+
+
 REMOVAL_SWITCH = "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS"
 
 
