@@ -44,6 +44,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     su.add_argument("file", help="the fleet file (fleet.yaml)")
     su.add_argument("--json", action="store_true", help="machine-readable output")
+    ck = ssub.add_parser("check", help="check that apps, the admin ports and users are kept apart")
+    ck.add_argument("kind", nargs="?", default="all", choices=["all", "isolation", "admin", "users"])
+    ck.add_argument("--file", required=True, help="the fleet file this server was set up from")
+    ck.add_argument("--json", action="store_true", help="machine-readable output")
     ssub.add_parser("confirm", help="keep the last firewall change (stops the timer that would put it back)")
     st = ssub.add_parser("status", help="what this server was set up with")
     st.add_argument("--json", action="store_true", help="machine-readable output")
@@ -70,6 +74,20 @@ def _apply(args) -> int:
 def _server(args) -> int:
     from . import serversetup
 
+    if args.server_cmd == "check":
+        from . import checks, firewall
+
+        ff = load(Path(args.file), _secret_check)
+        sysm = serversetup.RealSystem()
+        kinds = list(checks.KINDS) if args.kind == "all" else [args.kind]
+        found = checks.run(ff, sysm, firewall.if_addr(sysm, ff.server["private_if"]), kinds)
+        ok = all(x["ok"] for x in found)
+        if args.json:
+            print(json.dumps({"ok": ok, "checks": found}, indent=1))
+        else:
+            for x in found:
+                print(f"{'ok  ' if x['ok'] else 'FAIL'} {x['check']}: {x['line']}")
+        return 0 if ok else 1
     if args.server_cmd == "confirm":
         from . import firewall
 

@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import firewall, pinned, runstate
+from . import checks, firewall, pinned, runstate
 from .fleetfile import FleetFile, Refused
 
 SUPPORTED = {("ubuntu", "24.04"), ("debian", "12"), ("debian", "13")}
@@ -324,6 +324,8 @@ def setup(ff: FleetFile, sysm, store, paths: Paths | None = None, steps: Steps |
     source = pinned.tool_dir(commit, addons, tool_base) / "src"
     if "publish" in roles:
         kiri(ff, sysm, steps, cache)
+        if ff.server.get("apps") == "kiri":
+            steps("probe image", checks.prepare(sysm), "for the isolation check")
     for role in roles:
         install_role(ff, role, private_ip, source, sysm, store, paths, steps, cache)
     if roles:
@@ -333,6 +335,16 @@ def setup(ff: FleetFile, sysm, store, paths: Paths | None = None, steps: Steps |
     write_server_file(ff, private_ip, steps, state)
     if roles:
         health(ff, roles, sysm, steps)
+        found = checks.run(ff, sysm, private_ip, ["isolation", "admin", "users"], state)
+        bad = [x for x in found if not x["ok"]]
+        if bad:
+            steps("server checks", "failed", "; ".join(f"{x['check']}: {x['line']}" for x in bad))
+            raise Refused("A server check failed: " + bad[0]["check"] + " (" + bad[0]["line"] + "). Fix it, then "
+                          "run again; orch fleet server check all shows every check.")  # fmt: skip
+        steps("server checks", "ok", f"{len(found)} checks passed")
+        tool = pinned.TOOL_BASE / "current" / "venv" / "bin" / "python"
+        steps("check schedule", checks.schedule(ff, sysm, paths, str(tool), str(ff.path.resolve())),
+              "before publish starts and every day")  # fmt: skip
     return steps.lines
 
 
@@ -345,6 +357,15 @@ class RealSystem(pinned.System):
 
     def sleep(self, s: float) -> None:
         time.sleep(s)
+
+    def user_exists(self, name: str) -> bool:
+        import pwd
+
+        try:
+            pwd.getpwnam(name)
+            return True
+        except KeyError:
+            return False
 
     def which(self, name: str) -> bool:
         import shutil

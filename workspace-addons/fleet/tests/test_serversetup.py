@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from orch_fleet import firewall, fleetfile, pinned, serversetup, store
+from orch_fleet import checks, firewall, fleetfile, pinned, serversetup, store
 from orch_fleet.fleetfile import Refused
 
 SAMPLE = Path(fleetfile.__file__).parent / "samples" / "fleet.yaml"
@@ -111,6 +111,9 @@ def server(tmp_path, monkeypatch, state_dir):
     monkeypatch.setattr(pinned, "update_policy", lambda s: "ok")
     monkeypatch.setattr(pinned, "caddy_source", lambda *a, **k: "changed")
     monkeypatch.setattr(pinned, "upgrade_needs_backup", lambda *a: None)
+    monkeypatch.setattr(checks, "prepare", lambda s: "ok")
+    monkeypatch.setattr(checks, "run", lambda *a, **k: [{"check": "x", "ok": True, "line": ""}])
+    monkeypatch.setattr(checks, "schedule", lambda *a, **k: "ok")
     monkeypatch.setattr(firewall, "apply", lambda ff, sysm, paths, steps, ip, d: steps("firewall", "ok"))
     return sysm
 
@@ -240,3 +243,12 @@ def test_linked_key_file_is_refused(tmp_path, server, state_dir):
     with pytest.raises(Refused, match="is a link"):
         _setup(_ff(tmp_path), server, st, state_dir)
     assert st.get("kunde-x/relay/admin-token") is None
+
+
+def test_a_failed_server_check_stops_setup(tmp_path, server, state_dir, monkeypatch):
+    bad = [
+        {"check": "isolation: apps reach nothing private", "ok": False, "line": "reachable from an app: x:22"}
+    ]
+    monkeypatch.setattr(checks, "run", lambda *a, **k: bad)
+    with pytest.raises(Refused, match="A server check failed: isolation"):
+        _setup(_ff(tmp_path), server, store.FileStore(tmp_path / "store"), state_dir)
