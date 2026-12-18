@@ -1,4 +1,5 @@
-// ORCH-4500 drafts A, B, C: a space on a new ticket, and the line after Save. Mockup only: nothing is saved.
+// ORCH-4500 drafts A, B, C (round 1) and D, E, F, G (round 2: C's list in four other places, C's ticket page).
+// A space on a new ticket, and the line after Save. Mockup only: nothing is saved.
 // Screen 1 (x-new.html) keeps the chosen space and hands it to screen 2 (x-ticket.html?space=auto|none|<space>).
 (() => {
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -27,7 +28,14 @@ if (screen === 'new') {
     });
     const now = $('[data-space-now]');
     if (now) now.textContent = $('[data-space="' + value + '"]').dataset.label;
+    // round 2: the button shows the chosen space's own picture (D shows none until a space is chosen)
+    const ico = $('[data-space-ico]');
+    if (ico) { ico.dataset.plain ??= ico.innerHTML; const sp = SPACES[value]; if (sp) ico.textContent = sp.icon; else ico.innerHTML = ico.dataset.plain; ico.hidden = !ico.firstChild; }
   };
+  // round 2: the list closes on a click elsewhere and on Escape
+  const lists = $$('details.d4500-menu');
+  document.addEventListener('click', e => lists.forEach(m => { if (m.open && !m.contains(e.target)) m.open = false; }));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') lists.forEach(m => { if (m.open) { m.open = false; $('summary', m).focus(); } }); });
   $('[data-space-select]')?.addEventListener('change', e => choose(e.target.value));
   $$('[data-space]').forEach(b => b.addEventListener('click', () => {
     choose(b.dataset.space);
@@ -45,6 +53,7 @@ if (screen !== 'ticket') return;
 
 // ---------- screen 2: the ticket after Save ----------
 const asked = new URLSearchParams(location.search).get('space') || 'auto';
+const look = 'defg'.includes(draft) ? 'c' : draft;  // round 2 keeps C's ticket page
 const SPACE_PAGE = '../../spaces/space.html';
 const X = '<svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
 let state;
@@ -77,7 +86,7 @@ function render() {
 
   // A: a slim bar on top of the ticket page
   const top = $('[data-line-top]'); top.replaceChildren();
-  if (draft === 'a' && state.line) {
+  if (look === 'a' && state.line) {
     const bar = mk('div', 'banner slim ' + (state.line === 'added' ? 'info' : '')); bar.setAttribute('role', 'status');
     if (state.line === 'added') bar.append(mk('span', '', sp.icon), addedText(), button('sm', 'Undo', undo));
     else bar.append(mk('span', 'grow', 'Taken out of the space.'));
@@ -86,7 +95,7 @@ function render() {
     top.append(bar);
   }
   // B: the kit's toast with Undo; this one stays until it is closed (the kit's own goes after 5 s)
-  if (draft === 'b') {
+  if (look === 'b') {
     $('#ui-toasts')?.replaceChildren();
     if (state.line === 'added') { const box = UI.toast('Added to the space ' + sp.name + '.', () => setTimeout(undo)); box.remove = () => {}; }
     else if (state.line === 'out') UI.toast('Taken out of the space.');
@@ -94,7 +103,7 @@ function render() {
   }
   // C: the line sits in the head of the ticket, where the space is named
   const head = $('[data-head-space]'); head.replaceChildren(); head.hidden = true;
-  if (draft === 'c' && (sp || state.line)) {
+  if (look === 'c' && (sp || state.line)) {
     head.hidden = false; head.setAttribute('role', 'status');
     if (state.line === 'added') head.append(mk('span', '', sp.icon), addedText(), button('outline sm', 'Undo', undo));
     else if (state.line === 'out') head.append(mk('span', '', 'Taken out of the space.'));
