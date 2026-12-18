@@ -16,11 +16,12 @@
   const BW = 220;  // time line: width of a ticket whose length nobody knows yet
   let PX = 2;      // time line: px per minute, set from the room the chart has
   const phone = () => matchMedia('(max-width: 720px)').matches;
+  const S2 = draft === 'B2';  // B2 = draft B made simpler (owner picked B, asked for less)
 
   let M = JSON.parse(JSON.stringify({ s: D.settings, running: D.running, line: D.line, after: D.after, timed: D.timed, skipped: D.skipped }));
   if (state === 'empty') { M.running = []; M.line = []; M.after = []; M.timed = []; M.skipped = []; M.s.auto = false; }
   let LINKS = [];
-  const ui = { story: false };
+  const ui = { story: false, wont: false };
 
   /* ---------- the rules, as the brief gives them ---------- */
   const limit = () => (M.s.limit > 10 ? Infinity : M.s.limit);
@@ -89,6 +90,7 @@
   /* ---------- the sentence on top ---------- */
   function headline() {
     if (isEmpty()) return '';
+    if (S2) return headline2();
     const P = plan(), r = M.running.length, n = M.line.length;
     const next = Object.keys(P).filter(k => P[k].at != null).sort((a, b) => P[a].at - P[b].at)[0];
     let s = `<strong>${plural(r, 'helper works', 'helpers work')}</strong>, ${plural(n, 'ticket waits', 'tickets wait')} in line.`;
@@ -114,6 +116,7 @@
     auto: { label: 'Auto start To do tickets', short: 'Auto start' },
     prepare: { label: 'Get new tickets ready when saved', short: 'Get new tickets ready when saved', note: `A helper prepares it first, up to ${D.prepareLimit} a day` }
   };
+  if (S2) { SW.auto.label = 'Start tickets by themselves'; SW.prepare.label = 'Prepare new tickets right away'; SET.target.label = 'Helpers at once'; SET.limit.label = 'Never more than'; }
   const sw = id => `<input type="checkbox" class="switch" role="switch" id="q47-${id}" data-set="${id}" data-fid="set:${id}" aria-label="${SW[id].label}">`;
   const stepper = id => `<span class="q47-step" role="group" aria-label="${SET[id].label}"><button type="button" class="btn outline icon sm" data-step="${id}" data-d="-1" data-fid="step:${id}:-1" aria-label="${SET[id].less}">${ic('minus')}</button><output class="q47-step-v" data-step-v="${id}" aria-live="off"></output><button type="button" class="btn outline icon sm" data-step="${id}" data-d="1" data-fid="step:${id}:1" aria-label="${SET[id].more}">${ic('plus')}</button></span>`;
   const budget = () => `<div class="progress-labeled q47-budget"><div class="progress" role="progressbar" aria-label="This week’s budget" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${D.budget.used}" aria-valuetext="${D.budget.used} % of this week used"><span style="width:${D.budget.used}%"></span></div><div class="progress-text"><span>${D.budget.used} % of this week used</span><span>resets ${D.budget.reset}</span></div></div>`;
@@ -141,7 +144,8 @@
     document.querySelectorAll('[data-line="auto"]').forEach(n => { n.textContent = autoLine(); });
     /* the number on the tab is the number of tickets in line, the same number the sentence on top says */
     const sup = document.getElementById('q47-count');
-    if (sup) { sup.textContent = M.line.length || ''; sup.hidden = !M.line.length; sup.setAttribute('aria-label', `${M.line.length} in line`); }
+    const inLine = S2 ? nextList(plan()).length : M.line.length;
+    if (sup) { sup.textContent = inLine || ''; sup.hidden = !inLine; sup.setAttribute('aria-label', `${inLine} next in line`); }
   }
 
   /* ---------- one ticket as a row (B, the phone list of A, and the lists under A and C) ---------- */
@@ -292,6 +296,70 @@
       + card('skip', 'Not started by itself', M.skipped.length, M.skipped.map(s => row(s.key)).join(''));
   }
 
+  /* ---------- B2: draft B made simpler. One sentence, two settings, four short lists, no ticket numbers,
+     one ⋯ menu per row. Everything else is in More settings or in the ticket's side sheet. ---------- */
+  const waiting = () => M.line.length + M.after.length + M.timed.length + M.skipped.length;
+  const stuck = () => M.running.filter(r => r.signal === 'quiet');
+  const asking = () => M.skipped.filter(x => x.why === 'answer');
+  function nextList(P) {
+    const known = Object.keys(P).filter(k => P[k].at != null).sort((a, b) => P[a].at - P[b].at);
+    return known.concat(M.line.filter(x => P[x.key].at == null).map(x => x.key), M.after.filter(a => P[a.key].at == null).map(a => a.key), M.timed.map(t => t.key));
+  }
+  const plain = k => `<button type="button" class="q47-ref" data-open="${k}" data-fid="ref:${k}">${esc(name(k))}</button>`;
+  function headline2() {
+    const P = plan(), next = nextList(P).find(k => P[k] && P[k].at != null);
+    return `<strong>${plural(M.running.length, 'helper is', 'helpers are')} working, ${plural(nextList(P).length, 'ticket is', 'tickets are')} in line.</strong>${next ? ` Next to start: ${plain(next)}, in about ${dur(P[next].at)}.` : ''}`;
+  }
+  function settingsB2() {
+    const item = (label, ctl) => `<div class="q47-set-item"><span class="q47-set-l">${label}</span>${ctl}</div>`;
+    const row = (label, ctl) => `<div class="q47-set-row"><div class="q47-set-t"><strong>${label}</strong></div>${ctl}</div>`;
+    return `<div class="q47-setbar-row">${item(SW.auto.label, sw('auto'))}${item(SET.target.label, stepper('target'))}<span class="grow"></span><details class="menu menu-layer q47-gear"><summary class="btn ghost sm" data-fid="gear">More settings</summary><div class="menu-pop menu-pop-wide q47-pop" role="dialog" aria-label="More settings"><div class="q47-set-stack">${row(SET.limit.label, stepper('limit'))}${row(SET.share.label, stepper('share'))}${row(SW.prepare.label, sw('prepare'))}<div class="q47-set-foot"><p class="meta muted">${D.budget.used} % of this week used · resets ${D.budget.reset}</p><div class="progress q47-budget" role="progressbar" aria-label="This week’s budget" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${D.budget.used}"><span style="width:${D.budget.used}%"></span></div>${howBtn}</div></div></div></details></div>`;
+  }
+  const runSays2 = r => (r.left != null ? `about ${dur(r.left)} left` : r.signal === 'quiet' ? r.says.replace(/^Quiet/, 'no progress') : 'just started');
+  function nextSays2(k, P) {
+    const f = find(k);
+    if (f.kind === 'line') return P[k].at != null ? `starts in about ${dur(P[k].at)}` : '';
+    if (f.kind === 'after') return `after “${name(f.x.on)}”${P[k].at != null ? ` (about ${dur(P[k].at)})` : ''}`;
+    return f.x.repeat ? f.x.repeat.replace(/^E/, 'e').replace(/ (\d\d:\d\d)$/, ' at $1') : f.x.at.replace(/^Today /, 'today at ');
+  }
+  function menu2(k) {
+    const f = find(k), mi = (act, label, arg) => `<button type="button" class="menu-item" data-act="${act}" data-key="${k}"${arg != null ? ` data-arg="${arg}"` : ''}>${label}</button>`;
+    let h = mi(f.kind === 'after' ? 'nowait' : 'start', 'Start now');
+    if (f.kind === 'line') {
+      const i = M.line.indexOf(f.x);
+      if (i > 0) h += mi('top', 'Move to top') + mi('move', 'Move up', -1);
+      if (i < M.line.length - 1) h += mi('move', 'Move down', 1);
+      h += `<p class="eyebrow q47-sep">Priority</p>${['high', 'normal', 'low'].map(p => radio('prio', p, k, p[0].toUpperCase() + p.slice(1), f.x.prio === p)).join('')}`;
+    }
+    if (f.kind !== 'timed') h += `<button type="button" class="menu-item q47-sep" data-wait="${k}">Change what it waits for</button>`;
+    h += mi('off', 'Don’t start by itself');
+    return `<details class="menu menu-layer q47-s-more"><summary class="btn ghost icon sm" data-fid="menu:${k}" aria-label="More for ${esc(name(k))}">${ic('more')}</summary><div class="menu-pop" role="menu">${h}</div></details>`;
+  }
+  const srow = (k, o) => `<div class="list-row q47-s-row" data-rowopen="${k}" role="listitem">${o.n ? `<span class="q47-n" aria-hidden="true">${o.n}</span>` : ''}<div class="q47-s-main"><button type="button" class="q47-tk" data-open="${k}" data-fid="open:${k}"><span class="q47-tt">${esc(name(k))}</span></button><span class="q47-s-sub"><span class="q47-s-st${o.warn ? ' is-warn' : ''}">${esc(o.st || '')}</span>${o.then ? `<span class="q47-s-then">then: ${esc(o.then)}</span>` : ''}</span></div>${o.end || ''}</div>`;
+  function scard(id, title, n, rows, warn) {
+    return `<section class="card q47-card" aria-labelledby="q47-h-${id}"><div class="card-h">${warn ? '<span class="sdot" style="--c:var(--warning)" aria-hidden="true"></span>' : ''}<h2 id="q47-h-${id}">${title}</h2><span class="count-n">${n}</span></div><div role="list">${rows || '<p class="list-row muted">None</p>'}</div></section>`;
+  }
+  function viewB2() {
+    const P = plan(), need = asking().map(x => srow(x.key, { st: 'orch has a question', end: `<a class="btn primary sm q47-s-answer" href="${QUESTION}" aria-label="Answer: ${esc(name(x.key))}">Answer</a>` }))
+      .concat(stuck().map(r => srow(r.key, { st: runSays2(r), end: `<a class="btn outline sm" href="${TICKET}" aria-label="Open ${esc(name(r.key))}">Open</a>` })));
+    const next = nextList(P), wont = M.skipped.filter(x => x.why !== 'answer');
+    const WONT = { hold: ['paused by you', 'back', 'Resume'], stopped: ['stopped by you', 'back', 'Resume'], backlog: ['in Backlog', 'todo', 'Move to To do'] };
+    return (need.length ? scard('need', 'Needs you', need.length, need.join(''), true) : '')
+      + scard('run', 'Working now', M.running.length, M.running.map(r => srow(r.key, { st: runSays2(r), warn: r.signal === 'quiet', then: kids(r.key).map(a => name(a.key)).join(', ') })).join(''))
+      + scard('next', 'Next in line', next.length, next.map((k, i) => srow(k, { n: i + 1, st: nextSays2(k, P), end: menu2(k) })).join(''))
+      + (wont.length ? `<details class="card q47-s-wont" data-wont${ui.wont ? ' open' : ''}><summary data-fid="wont">Won’t start by itself (${wont.length})<span class="chev" aria-hidden="true"></span></summary><div role="list">${wont.map(x => srow(x.key, { st: WONT[x.why][0], end: btn(WONT[x.why][1], x.key, WONT[x.why][2], 'outline', `${WONT[x.why][2]}: ${name(x.key)}`) })).join('')}</div></details>` : '');
+  }
+  /* Change what it waits for: nothing (it waits in line), or one ticket, and whether that one must be in Review or Done */
+  function openWait(k) {
+    const f = find(k); if (!f) return;
+    const a = f.kind === 'after' ? f.x : null, no = new Set([k].concat(below(k)));
+    const can = M.running.map(r => r.key).concat(M.line.map(x => x.key)).filter(x => !no.has(x));
+    const box = document.createElement('div'); box.className = 'q47-sheet';
+    box.innerHTML = `<p class="muted">“${esc(name(k))}” starts by itself after the ticket you pick here.</p><div class="q47-wait" role="group" aria-label="Start after">${a ? radio('unlink', '', k, 'Nothing: it waits in line', false) : radio('noop', '', k, 'Nothing: it waits in line', true)}${can.map(c => radio('wait', c, k, `<span class="q47-tt">${esc(name(c))}</span>`, !!a && a.on === c)).join('')}</div>`
+      + (a ? `<p><strong>Start when that ticket</strong></p><div class="segmented" role="group" aria-label="Start when that ticket">${['review', 'done'].map(w => `<button type="button" class="btn" aria-pressed="${a.when === w}" data-act="rewhen" data-arg="${w}" data-key="${k}">${EV[w]}</button>`).join('')}</div>` : '');
+    UI.sheet('Change what it waits for', box);
+  }
+
   /* ---------- arrows between two tickets, measured from the page ---------- */
   const linkLayer = () => '<svg class="q47-links" aria-hidden="true" focusable="false"><defs><marker id="q47-ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="q47-ah" d="M0,0L8,4L0,8z"/></marker></defs><g></g></svg>';
   function drawLinks() {
@@ -310,8 +378,9 @@
   }
 
   /* ---------- the page ---------- */
-  const draftsBar = () => `<nav class="q47-drafts" aria-label="Drafts"><span>Draft ${draft} of ticket ORCH-4507</span>${[['A', 'a-timeline.html', 'A · Time line'], ['B', 'b-line.html', 'B · The line'], ['C', 'c-flow.html', 'C · What starts what']].map(d => `<a href="${d[1]}"${d[0] === draft ? ' aria-current="page"' : ''}>${d[2]}</a>`).join('')}<a href="index.html">All three</a></nav>`;
+  const draftsBar = () => `<nav class="q47-drafts" aria-label="Drafts"><span>Draft ${draft} of ticket ORCH-4507</span>${[['A', 'a-timeline.html', 'A · Time line'], ['B', 'b-line.html', 'B · The line'], ['B2', 'b2-simple.html', 'B2 · Simpler'], ['C', 'c-flow.html', 'C · What starts what']].map(d => `<a href="${d[1]}"${d[0] === draft ? ' aria-current="page"' : ''}>${d[2]}</a>`).join('')}<a href="index.html">All three</a></nav>`;
   function emptyHTML() {
+    if (S2) return `<section class="card page-empty"><h2>Nothing is working and nothing is waiting.</h2><p>${M.s.auto ? 'orch starts the next To do ticket by itself.' : 'orch does not start tickets by itself right now. Turn it on, or press Start on a ticket.'}</p><div class="page-empty-step">${M.s.auto ? '<a class="btn outline" href="../new.html">New ticket</a>' : '<button type="button" class="btn primary" data-act="auto-on" data-fid="auto-on">Start tickets by themselves</button>'}</div></section>`;
     return `<section class="card page-empty"><h2>${M.s.auto ? 'Nothing runs and nothing waits.' : 'Nothing runs and nothing waits. Auto start is off.'}</h2><p>${M.s.auto ? 'Auto start is on: orch starts the next To do ticket by itself.' : 'Turn Auto start on and orch starts To do tickets by itself. Or press Start on a ticket.'}</p><div class="page-empty-step">${M.s.auto ? '<a class="btn outline" href="../new.html">New ticket</a>' : '<button type="button" class="btn primary" data-act="auto-on" data-fid="auto-on">Turn on Auto start</button>'}</div></section>`;
   }
   function skeleton() {
@@ -323,7 +392,7 @@
   function render() {
     const a = document.activeElement, fid = a && a.dataset ? a.dataset.fid : '', key = fid ? fid.split(':').pop() : '';
     LINKS = [];
-    body.innerHTML = isEmpty() ? emptyHTML() : draft === 'A' ? viewA() : draft === 'B' ? viewB() : viewC();
+    body.innerHTML = isEmpty() ? emptyHTML() : draft === 'A' ? viewA() : draft === 'B' ? viewB() : S2 ? viewB2() : viewC();
     document.querySelectorAll('[data-say]').forEach(n => { n.innerHTML = headline(); n.hidden = isEmpty(); });
     syncSettings(); drawLinks();
     if (fid && !document.querySelector('dialog[open]')) {
@@ -340,6 +409,7 @@
     }
     const sayP = '<p class="q47-say" data-say role="status"></p>';
     if (draft === 'A') root.innerHTML = `${draftsBar()}<div class="columns q47-cols"><div class="q47-main">${sayP}<div id="q47-body" class="q47-body"></div></div><aside class="card q47-set" aria-labelledby="q47-h-set"><div class="card-h"><h2 id="q47-h-set">Settings</h2></div><div class="q47-set-stack">${settingsStack()}</div></aside></div>`;
+    else if (S2) root.innerHTML = `${draftsBar()}${sayP}<section class="card q47-s-set" aria-label="Settings">${settingsB2()}</section><div id="q47-body" class="q47-body"></div>`;
     else if (draft === 'B') root.innerHTML = `${draftsBar()}<section class="card q47-setbar" aria-label="Settings">${settingsBar()}</section>${sayP}<div id="q47-body" class="q47-body"></div>`;
     else root.innerHTML = `${draftsBar()}<div class="q47-chead">${sayP}<details class="menu q47-gear"><summary class="btn outline sm" data-fid="gear">${ic('settings')}Settings</summary><div class="menu-pop menu-pop-wide q47-pop" role="dialog" aria-label="Settings"><div class="q47-set-stack">${settingsStack()}</div></div></details></div><div id="q47-body" class="q47-body"></div>`;
     body = document.getElementById('q47-body');
@@ -396,12 +466,23 @@
     rewhen(k, w) { const a = M.after.find(y => y.key === k); if (!a || a.when === w) return ''; a.when = w; return `${q(k)} now starts when ${q(a.on)} ${EV[w]}.`; },
     back(k) { pull(k); M.line.push({ key: k, prio: 'normal', base: 'todo' }); return `${q(k)} is back in line, place ${placeOf(k)}.`; },
     todo(k) { pull(k); M.line.push({ key: k, prio: 'normal', base: 'todo' }); return `${q(k)} is in To do now: place ${placeOf(k)} in line.`; },
-    'auto-on'() { M.s.auto = true; return `Auto start is on: orch starts To do tickets by itself, up to ${plural(M.s.target, 'helper', 'helpers')}.`; }
+    top(k) {
+      const i = M.line.findIndex(x => x.key === k); if (i < 1) return '';
+      const x = M.line.splice(i, 1)[0]; x.moved = true; M.line.unshift(x);
+      return `${q(k)} is now first in line.`;
+    },
+    off(k) { M.timed = M.timed.filter(x => x.key !== k); pull(k); M.skipped.unshift({ key: k, why: 'hold' }); return `${q(k)} will not start by itself. You find it under “Won’t start by itself”.`; },
+    wait(k, on) {
+      const a = M.after.find(y => y.key === k);
+      if (a) { if (a.on === on) return ''; a.on = on; } else { M.timed = M.timed.filter(x => x.key !== k); pull(k); M.after.push({ key: k, on, when: 'review' }); }
+      return `${q(k)} now starts after ${q(on)}.`;
+    },
+    'auto-on'() { M.s.auto = true; if (S2) return SAID.auto(true); return `Auto start is on: orch starts To do tickets by itself, up to ${plural(M.s.target, 'helper', 'helpers')}.`; }
   };
   const SAID = {
-    auto: v => (v ? `Auto start is on: orch starts To do tickets by itself, up to ${plural(M.s.target, 'helper', 'helpers')}.` : 'Auto start is off: a ticket starts only when you press Start. Helpers at work go on.'),
+    auto: v => (S2 ? (v ? `orch now starts tickets by itself, up to ${plural(M.s.target, 'helper', 'helpers')} at once.` : 'orch no longer starts tickets by itself. Helpers at work go on.') : v ? `Auto start is on: orch starts To do tickets by itself, up to ${plural(M.s.target, 'helper', 'helpers')}.` : 'Auto start is off: a ticket starts only when you press Start. Helpers at work go on.'),
     prepare: v => (v ? `New tickets are made ready when saved: a helper prepares each one first, up to ${D.prepareLimit} a day.` : 'New tickets are no longer made ready when saved: they stay as you wrote them.'),
-    target: v => `The usual number is now ${plural(v, 'helper', 'helpers')} at once.`,
+    target: v => (S2 ? `orch now keeps ${plural(v, 'helper', 'helpers')} at work at once.` : `The usual number is now ${plural(v, 'helper', 'helpers')} at once.`),
     share: v => `orch now aims to use up to ${v} % of this week’s budget by ${D.budget.reset}.`,
     limit: v => (v > 10 ? 'No helper limit: as many helpers as needed may work at once.' : `At most ${plural(v, 'helper works', 'helpers work')} at once.`)
   };
@@ -438,7 +519,10 @@
   }
 
   document.addEventListener('click', e => {
-    const b = e.target.closest('[data-act],[data-open],[data-step],[data-info],[data-story]'); if (!b || !body) return;
+    const b = e.target.closest('[data-act],[data-open],[data-step],[data-info],[data-story],[data-wait]');
+    if (!b && body) { const r = e.target.closest('[data-rowopen]'); if (r && !e.target.closest('details,a,button')) openTicket(r.dataset.rowopen); }
+    if (!b || !body) return;
+    if (b.dataset.wait) { const m = b.closest('details.menu'); if (m) m.open = false; openWait(b.dataset.wait); return; }
     if (b.getAttribute('aria-disabled') === 'true' || b.disabled) return;
     const dlg = b.closest('dialog.sheet');
     if (b.dataset.step) {
@@ -459,6 +543,8 @@
     const id = s.dataset.set, v = s.checked;
     change(() => { M.s[id] = v; return SAID[id](v); });
   });
+
+  document.addEventListener('toggle', e => { if (e.target.matches && e.target.matches('[data-wont]')) ui.wont = e.target.open; }, true);
 
   /* the Preview pill of the kit has Loaded, Loading, Empty: the drafts add Error */
   function addError() {
