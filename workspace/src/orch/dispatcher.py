@@ -2,15 +2,15 @@
 
 Off until the owner turns it on (`orch config set workflow.dispatcher on`). Each `orch run tend` pass then:
 
-1. Works out the target. `workflow.dispatcher_helpers` (H, default 3) helpers work while the weekly budget
-   is exactly on pace. The pace is the budget left divided by the share of the week left, over the
-   subscription helpers use now (the row marked active; every row an add-on reports when none is marked),
-   aiming at `workflow.budget_cap_percent` (default 100 %) at each reset (ORCH-4211): behind pace (budget
-   to spare) the target rises, at most to 2 H; ahead of pace it falls; the active account's week used up to
+1. Works out the target. Settings > Limits > Helpers working at once (`workspace.auto_max`, N, default 3:
+   ORCH-4530, one number in place of the dispatcher's own `workflow.dispatcher_helpers` that auto_max used to
+   cap silently) helpers work while the weekly budget is on pace or behind. The pace is the budget left
+   divided by the share of the week left, over the subscription helpers use now (the row marked active;
+   every row an add-on reports when none is marked), aiming at `workflow.budget_cap_percent` (default 100 %)
+   at each reset (ORCH-4211): ahead of pace the target falls below N; the active account's week used up to
    the cap makes it 0, and so do every account's 5-hour window full or every account at a limit (helpers
-   may switch to any account, so these look at all rows at their own caps). Unknown budget: H.
-   Never more than the helper limit (`workspace.live_max`), orch's own limit for the helpers it
-   starts by itself (`workspace.auto_max`, default 2: ORCH-2502) or 10.
+   may switch to any account, so these look at all rows at their own caps). Unknown budget: N. Never more
+   than N, the helper limit (`workspace.live_max`) or 10.
 2. Holds every new start while automation is paused, a usage-limit stop is noted, the computer is busy
    (load above LOAD_PER_CORE per core, or runs_live's own load and disk check) or the disk is almost full.
 3. Starts tickets while fewer helpers work than the target: the ticket's priority first (high, normal,
@@ -227,8 +227,8 @@ def target(root: Path, now: float | None = None, load=None) -> dict:
     """{"target": n, "helpers": H, "most": cap, "pace": ratio or None, "used": % or None, "held": plain
     reason a new start waits or None, "why": one plain line}."""
     now = time.time() if now is None else now
-    h = config.dispatcher_helpers(root)
-    most = min(2 * h, HARD_MAX, runs_live.max_live(root) or HARD_MAX, config.auto_max(root))
+    h = config.auto_max(root)
+    most = min(h, HARD_MAX, runs_live.max_live(root) or HARD_MAX)
     accounts = budget_accounts(root, now)
     p = pace(in_use(accounts), now, float(config.budget_cap_percent(root)))
     if p is not None:  # the limits: any account helpers could switch to still has room
@@ -375,7 +375,7 @@ def working(root: Path) -> int:
     """Helpers that count: live sessions that hold a slot plus one-turn runs alive (helpers_alive), except a
     session long quiet at its prompt (runs_live.quiet_long, ORCH-4530): it does no work, and counted it kept
     the dispatcher from starting anything until it closed an hour later."""
-    return sum(1 for r in runs_live.helpers_alive(root) if not runs_live.quiet_long(root, r))
+    return len(runs_live.auto_alive(root))  # the very count Helpers working at once is checked against
 
 
 NOT_STARTED = "The dispatcher could not start a helper here:"
@@ -457,3 +457,25 @@ def text(res: dict, dry_run: bool = False) -> str:
     if res["running"] >= res["target"]:
         return f"{head}."
     return f"{head}; nothing to start in Ready or Backlog."
+
+
+def helpers_now(root: Path, now: float | None = None, load=None) -> dict:
+    """Settings > Limits (ORCH-4530): what Helpers working at once means right now, in one line.
+    {"working": helpers counted, "most": the number, "waiting": tickets in line, "aim": the budget start's
+    target now or None while it is off, "line": "Now: 2 of 3 working, 1 in line: <why>."}"""
+    most = config.auto_max(root)
+    n = working(root)
+    queued = runs_live.line_status(root) or {}
+    waiting = len(queued.get("waiting") or [])
+    why = queued.get("why") if waiting else None
+    aim = None
+    if config.dispatcher_on(root):
+        tg = target(root, now, load)
+        aim = tg["target"]
+        if why is None and tg["held"]:
+            why = f"no new start: {tg['held']}"
+        elif why is None and aim < most:
+            why = f"the budget start aims at {aim} now ({tg['why']})"
+    line = f"Now: {n} of {most} working" + (f", {waiting} in line" if waiting else "")
+    line += f": {why}." if why else "."
+    return {"working": n, "most": most, "waiting": waiting, "aim": aim, "line": line}

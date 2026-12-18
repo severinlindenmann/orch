@@ -567,6 +567,7 @@ def _held(root: Path, by: str = "agent:tend") -> str | None:
     return "other helpers are just starting" if _too_soon(root) else None
 
 
+AUTO_WHERE = "Settings > Limits > Helpers working at once"
 AUTO_PACE_SECONDS = 30  # between two helpers orch starts by itself: due work starts one after the other
 # ORCH-4530: a live session idle at its prompt this long (the pages say Blocked then, runwatch.STUCK_MINUTES)
 # no longer holds one of the places orch fills by itself: two such sessions kept the line still for an hour
@@ -591,20 +592,16 @@ def quiet_long(root: Path, rec: dict, now: float | None = None) -> bool:
 
 
 def auto_alive(root: Path) -> list[dict]:
-    """The helpers at work that no person started (a repeat, a wait that was over, a role of orch's own, a
-    problem report): the ones `workspace.auto_max` counts. A session long quiet at its prompt is not at work
-    (quiet_long, ORCH-4530)."""
-    return [
-        r
-        for r in helpers_alive(root)
-        if not str(r.get("by") or "").startswith("human:") and not quiet_long(root, r)
-    ]
+    """The helpers at work that `workspace.auto_max` (Helpers working at once) counts: every helper that holds
+    a place, a person's own too, so orch makes room for them (ORCH-4530; before, only the ones no person
+    started). A session long quiet at its prompt is not at work (quiet_long)."""
+    return [r for r in helpers_alive(root) if not quiet_long(root, r)]
 
 
 def auto_hold(root: Path, tid: str, by: str) -> str | None:
     """ORCH-2502: why a start no person made must wait in line right now, else None. orch never overloads
     the computer it runs on, so of the helpers it starts by itself
-      - at most `workspace.auto_max` (default 2) work at once,
+      - none while `workspace.auto_max` (default 3) helpers work at once, a person's own counted too,
       - none starts while the 5-minute load per processor core is high (procs.helpers_busy),
       - and one starts at a time, AUTO_PACE_SECONDS apart: after `orch resume` (or a night's worth of due
         repeats) the work that became due starts one after the other, never all at once.
@@ -629,12 +626,13 @@ def auto_hold(root: Path, tid: str, by: str) -> str | None:
     most = config.auto_max(root)
     if len(mine) >= most:
         return (
-            f"{most} helper{'' if most == 1 else 's'} that orch started by itself "
-            f"{'is' if most == 1 else 'are'} working at once, the most it starts "
-            "(orch config set workspace.auto_max)"
+            f"{most} helper{'' if most == 1 else 's'} {'is' if most == 1 else 'are'} working at once, "
+            f"the most orch starts by itself ({AUTO_WHERE})"
         )
     now = time.time()
     for r in mine:
+        if str(r.get("by") or "").startswith("human:"):
+            continue  # the pace is between orch's own starts
         with contextlib.suppress(ValueError, TypeError, AttributeError):
             if 0 <= now - runs._parse(r.get("started_at")) < AUTO_PACE_SECONDS:
                 return "another helper that orch started by itself is just starting"

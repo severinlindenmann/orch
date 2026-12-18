@@ -419,21 +419,34 @@ def live_max(root: Path | None) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and v in LIVE_MAX_CHOICES else None
 
 
-AUTO_MAX_DEFAULT = 2  # helpers orch starts by itself at once ([workspace] auto_max), ORCH-2502
+AUTO_MAX_DEFAULT = 3  # Settings > Limits > Helpers working at once ([workspace] auto_max), ORCH-4530
 AUTO_MAX_CHOICES = range(1, 11)
 
 
+def _whole(v: object, choices: range) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) and v in choices else None
+
+
 def auto_max(root: Path | None) -> int:
-    """[workspace] auto_max: how many helpers that orch started by itself (a repeat, a wait that is over, a
-    role, a problem report: every start no person made) may work at once in this workspace. Default 2; a
-    value outside 1..10 is the default. A person's own start never waits for it."""
+    """[workspace] auto_max, Settings > Limits > Helpers working at once (ORCH-4530): how many helpers may
+    work at once before orch starts no more by itself (a repeat, a wait that is over, the line, the budget
+    start, a role, a problem report). Every helper at work counts, a person's own too, so orch makes room
+    for them; a person's own start never waits for it. Default 3.
+
+    It took the place of [workflow] dispatcher_helpers (the budget start's own number, which this one silently
+    capped): while that is still in the file and the budget start is on, it is the number, so a workspace that
+    had "about 3 at once" keeps 3; saving this setting removes it (set_auto_max)."""
     if root is None:
         return AUTO_MAX_DEFAULT
     try:
-        v = (read(root).get("workspace") or {}).get("auto_max")
+        data = read(root)
     except Refused:
         return AUTO_MAX_DEFAULT
-    return v if isinstance(v, int) and not isinstance(v, bool) and v in AUTO_MAX_CHOICES else AUTO_MAX_DEFAULT
+    old = _whole((data.get("workflow") or {}).get("dispatcher_helpers"), DISPATCHER_HELPERS_CHOICES)
+    if old is not None and dispatcher_on(root):
+        return old
+    mine = _whole((data.get("workspace") or {}).get("auto_max"), AUTO_MAX_CHOICES)
+    return mine if mine is not None else old if old is not None else AUTO_MAX_DEFAULT
 
 
 DEFAULT_FOCUS_LIVE_SESSION = True
@@ -1076,24 +1089,16 @@ def set_dispatcher(root: Path, value: bool, by: str | None = None) -> bool:
 
 
 def dispatcher_helpers(root: Path | None) -> int:
-    """[workflow] dispatcher_helpers: how many helpers the dispatcher keeps working while the budget is
-    exactly on pace (1 to 10, default 3). Behind pace it aims higher (at most twice this), ahead lower."""
-    if root is None:
-        return DISPATCHER_HELPERS_DEFAULT
-    try:
-        v = (read(root).get("workflow") or {}).get("dispatcher_helpers")
-    except Refused:
-        return DISPATCHER_HELPERS_DEFAULT
-    ok = isinstance(v, int) and not isinstance(v, bool) and v in DISPATCHER_HELPERS_CHOICES
-    return v if ok else DISPATCHER_HELPERS_DEFAULT
+    """The budget start's number of helpers: since ORCH-4530 the one number, Helpers working at once
+    (auto_max). Kept so `orch config get/set workflow.dispatcher_helpers` still answers."""
+    return auto_max(root)
 
 
 def set_dispatcher_helpers(root: Path, value: str) -> int:
     v = value.strip()
     if not (v.isascii() and v.isdigit()) or int(v) not in DISPATCHER_HELPERS_CHOICES:
         raise Refused("Give a number of helpers from 1 to 10.")
-    set_key(root, "workflow", "dispatcher_helpers", int(v))
-    return int(v)
+    return set_auto_max(root, v)
 
 
 SPACE_HELPERS_DEFAULT = 3
@@ -1182,6 +1187,7 @@ def set_auto_max(root: Path, value: str) -> int:
     if not (v.isascii() and v.isdigit()) or int(v) not in AUTO_MAX_CHOICES:
         raise Refused(f"Give a whole number from 1 to 10 (the default is {AUTO_MAX_DEFAULT}).")
     set_key(root, "workspace", "auto_max", int(v))
+    set_key(root, "workflow", "dispatcher_helpers", None)  # ORCH-4530: one number from now on
     return int(v)
 
 
