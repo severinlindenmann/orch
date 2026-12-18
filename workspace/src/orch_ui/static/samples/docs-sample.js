@@ -2837,7 +2837,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper."
+    "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+    "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
    ],
    "related": [
     "models"
@@ -2855,6 +2856,10 @@ window.DOCS_SAMPLE = {
      [
       "orch usage limit <account> <number>",
       "only when you ask"
+     ],
+     [
+      "orch usage show copilot on",
+      "show GitHub Copilot use, read only"
      ]
     ],
     "live": [
