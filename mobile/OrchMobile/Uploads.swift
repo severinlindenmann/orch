@@ -2,14 +2,22 @@ import AVFoundation
 import CoreLocation
 import Foundation
 import ImageIO
+import UIKit
 import UniformTypeIdentifiers
 
-/// Media helpers for attachments (logic only, no views). Photos are JPEG, at most 2048 px on the long side, quality 0.8, without
-/// EXIF or GPS data; any file is at most 25 MB (the relay's limit).
+/// Media helpers for attachments (logic only, no views). A photo goes as the file it is, with its metadata (place, time,
+/// camera: owner 11 Dec, ORCH-3998). Only a picture over 25 MB, or of a kind the workspace does not show, becomes a JPEG of
+/// at most 2048 px (quality 0.8) with its metadata copied over. Any file is at most 25 MB (the relay's limit).
 enum MediaPrep {
     static let maxPixel = 2048
     static let jpegQuality = 0.8
     static let maxFileBytes = SendRequest.maxBlobBytes
+    /// Picture kinds that go as they are, by their type identifier: the file extension and mime they are sent with.
+    static let keptKinds: [String: (ext: String, mime: String)] = [
+        UTType.jpeg.identifier: ("jpg", "image/jpeg"), UTType.png.identifier: ("png", "image/png"),
+        UTType.heic.identifier: ("heic", "image/heic"), UTType.heif.identifier: ("heic", "image/heic"),
+        UTType.webP.identifier: ("webp", "image/webp"), UTType.gif.identifier: ("gif", "image/gif"),
+    ]
 
     enum Problem: Error, Equatable, LocalizedError {
         case notAnImage, empty, tooBig(limitMB: Int), notAVideo, videoTooBig(limitMB: Int)
@@ -24,7 +32,8 @@ enum MediaPrep {
         }
     }
 
-    /// Re-encodes any image (HEIC, PNG, JPEG...) as JPEG: orientation applied, scaled down to `maxPixel`, all metadata dropped.
+    /// Re-encodes any image (HEIC, PNG, TIFF...) as JPEG: orientation applied, scaled down to `maxPixel`, its metadata (Exif,
+    /// GPS, TIFF, IPTC) kept; only the orientation and the old pixel size go, as they no longer fit the new pixels.
     static func jpeg(from data: Data, maxPixel: Int = MediaPrep.maxPixel, quality: Double = MediaPrep.jpegQuality) throws -> Data {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(src) > 0 else { throw Problem.notAnImage }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
@@ -35,8 +44,17 @@ enum MediaPrep {
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { throw Problem.notAnImage }
         let out = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { throw Problem.notAnImage }
-        // A bare CGImage carries no EXIF/GPS; only the compression quality is passed.
-        CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        let meta = NSMutableDictionary(dictionary: props ?? [:])
+        for key in [kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight, kCGImagePropertyOrientation] { meta.removeObject(forKey: key) }
+        if let tiff = (meta[kCGImagePropertyTIFFDictionary] as? NSDictionary)?.mutableCopy() as? NSMutableDictionary {
+            tiff.removeObject(forKey: kCGImagePropertyTIFFOrientation); meta[kCGImagePropertyTIFFDictionary] = tiff
+        }
+        if let exif = (meta[kCGImagePropertyExifDictionary] as? NSDictionary)?.mutableCopy() as? NSMutableDictionary {
+            exif.removeObject(forKey: kCGImagePropertyExifPixelXDimension); exif.removeObject(forKey: kCGImagePropertyExifPixelYDimension)
+            meta[kCGImagePropertyExifDictionary] = exif
+        }
+        meta[kCGImageDestinationLossyCompressionQuality] = quality
+        CGImageDestinationAddImage(dest, cg, meta as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { throw Problem.notAnImage }
         return out as Data
     }
@@ -55,17 +73,51 @@ enum MediaPrep {
     }
 
     /// A picked photo (image bytes from the picker or camera) as a draft attachment, written to `directory` (a temp folder).
+    /// The bytes go as they are (JPEG, PNG, HEIC, WebP, GIF up to 25 MB), named by their real kind; anything else is `jpeg(from:)`.
     static func photoDraft(from data: Data, name: String = "photo.jpg", directory: URL = FileManager.default.temporaryDirectory) throws -> DraftFile {
-        let jpg = try jpeg(from: data)
-        guard jpg.count <= maxFileBytes else { throw Problem.tooBig(limitMB: maxFileBytes / 1_048_576) }
-        let base = (name as NSString).deletingPathExtension
-        let url = directory.appendingPathComponent(UUID().uuidString + "-" + Outbox.safeFileName(base) + ".jpg")
-        try jpg.write(to: url)
-        return DraftFile(url: url, kind: .image, name: Outbox.safeFileName(base) + ".jpg", mime: "image/jpeg")
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(src) > 0 else { throw Problem.notAnImage }
+        let kept = (CGImageSourceGetType(src) as String?).flatMap { keptKinds[$0] }.flatMap { data.count <= maxFileBytes ? $0 : nil }
+        let bytes = try kept == nil ? jpeg(from: data) : data
+        let kind = kept ?? (ext: "jpg", mime: "image/jpeg")
+        guard bytes.count <= maxFileBytes else { throw Problem.tooBig(limitMB: maxFileBytes / 1_048_576) }
+        let file = Outbox.safeFileName((name as NSString).deletingPathExtension) + "." + kind.ext
+        let url = directory.appendingPathComponent(UUID().uuidString + "-" + file)
+        try bytes.write(to: url)
+        return DraftFile(url: url, kind: .image, name: file, mime: kind.mime)
     }
 
-    /// A picked or filmed video (ORCH-3434) as a draft attachment: made smaller (medium quality MP4, fast start) and without
-    /// location or other personal metadata, then checked against the 25 MB limit. Sent as a file with mime video/mp4 and
+    /// A camera picture (UIImagePickerController) as a JPEG with the metadata the camera gave (`.mediaMetadata`: time, camera
+    /// and its settings); the pixels stay as taken, the orientation says how to show them.
+    static func cameraJPEG(_ image: UIImage, metadata: [AnyHashable: Any]?, quality: Double = 1) -> Data? {
+        guard let cg = image.cgImage else { return image.jpegData(compressionQuality: quality) }
+        let meta = NSMutableDictionary(dictionary: metadata ?? [:])
+        meta[kCGImagePropertyOrientation] = orientation(image.imageOrientation).rawValue
+        if let tiff = (meta[kCGImagePropertyTIFFDictionary] as? NSDictionary)?.mutableCopy() as? NSMutableDictionary {
+            tiff[kCGImagePropertyTIFFOrientation] = orientation(image.imageOrientation).rawValue; meta[kCGImagePropertyTIFFDictionary] = tiff
+        }
+        meta[kCGImageDestinationLossyCompressionQuality] = quality
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, cg, meta as CFDictionary)
+        return CGImageDestinationFinalize(dest) ? out as Data : nil
+    }
+
+    static func orientation(_ o: UIImage.Orientation) -> CGImagePropertyOrientation {
+        switch o {
+        case .up: .up
+        case .upMirrored: .upMirrored
+        case .down: .down
+        case .downMirrored: .downMirrored
+        case .left: .left
+        case .leftMirrored: .leftMirrored
+        case .right: .right
+        case .rightMirrored: .rightMirrored
+        @unknown default: .up
+        }
+    }
+
+    /// A picked or filmed video (ORCH-3434) as a draft attachment: made smaller (medium quality MP4, fast start) with its
+    /// metadata (place, time, device: ORCH-3998), then checked against the 25 MB limit. Sent as a file with mime video/mp4 and
     /// its length in `duration` (no new attachment kind: older workspaces see a file).
     static func videoDraft(from source: URL, name: String = "video.mp4", directory: URL = FileManager.default.temporaryDirectory) async throws -> DraftFile {
         let asset = AVURLAsset(url: source)
@@ -74,8 +126,7 @@ enum MediaPrep {
         let seconds = (try? await asset.load(.duration))?.seconds
         let base = Outbox.safeFileName((name as NSString).deletingPathExtension)
         let url = directory.appendingPathComponent(UUID().uuidString + "-" + base + ".mp4")
-        export.shouldOptimizeForNetworkUse = true
-        export.metadataItemFilter = .forSharing()
+        export.shouldOptimizeForNetworkUse = true  // no metadataItemFilter: the asset's metadata is written as it is
         do { try await export.export(to: url, as: .mp4) }
         catch { try? FileManager.default.removeItem(at: url); throw error is CancellationError ? error : Problem.notAVideo }
         do { try checkFile(at: url) }
