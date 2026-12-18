@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 
 from orch import mcplist
@@ -58,7 +59,8 @@ def _where(server: dict | None) -> str:
         return s["url"]
     cmd = s.get("command")
     parts = cmd if isinstance(cmd, list) else [cmd or "", *(s.get("args") or [])]
-    return " ".join(str(p) for p in parts).strip()
+    # quoted as a shell would read it, control characters shown escaped: the person sees exactly what runs
+    return mcplist.CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", shlex.join(str(p) for p in parts if p))
 
 
 def _line(e: dict, raw: dict | None) -> str:

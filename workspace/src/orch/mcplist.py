@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -30,6 +31,9 @@ from orch.errors import Refused
 
 NAME_RE = re.compile(r"^[a-z0-9_-]{1,64}\Z")
 MAX_SERVERS = 64
+SHORT = 16  # hex characters of the version a person sees and confirms (64 bits)
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+MAX_TABLE = 32 * 1024  # a config override longer than this would not fit a command line everywhere
 RECORD = "mcp"  # the key-store record that holds the person's OKs: {"ok": {name: version}}
 SHAPE_KEYS = {"command", "args", "url", "type", "label"}  # what orch hands over; anything else needs a key
 KEY_KEYS = {"env", "headers", "profile", "http_headers", "env_http_headers", "bearer_token_env_var"}
@@ -113,7 +117,7 @@ def shape(server) -> tuple[dict | None, str | None]:
     if cmd is not None and url is not None:
         return None, "it has both a program and an address"
     if url is not None:
-        if not isinstance(url, str) or not _https(url):
+        if not isinstance(url, str) or CONTROL.search(url) or not _https(url):
             return None, "its address is not an https address"
         out = {"url": url}
         if server.get("type") in ("sse", "http"):
@@ -132,8 +136,8 @@ def shape(server) -> tuple[dict | None, str | None]:
         or not all(isinstance(a, str) and len(a) <= 2000 for a in args)
     ):
         return None, "its arguments are not a list of words"
-    if any("\x00" in a for a in [cmd, *args]):
-        return None, "its arguments are not a list of words"
+    if any(CONTROL.search(a) for a in [cmd, *args]):
+        return None, "its program or arguments hold control characters"
     return {"command": cmd, "args": list(args)}, None
 
 
@@ -316,7 +320,10 @@ def approve(
     if name in admin_servers(root):
         raise Refused(f"The relay admin shares a server named {name}; the admin's is used.")
     v = version(raw)
-    if seen is not None and not (len(seen) >= 8 and v.removeprefix("sha256:").startswith(seen.lower())):
+    digest = v.removeprefix("sha256:")
+    if seen is not None and not (
+        len(seen) >= SHORT and hmac.compare_digest(digest[: len(seen)], seen.lower()[: len(digest)])
+    ):
         raise Refused(f"{name} changed since you looked at it. See it again with: orch mcp list")
     _set_ok(root, name, v)
     return {"name": name, "version": v, "server": raw}
@@ -324,7 +331,7 @@ def approve(
 
 def short(v: str | None) -> str | None:
     """The short version a person compares (orch mcp list, orch mcp ok --seen)."""
-    return v.removeprefix("sha256:")[:12] if v else None
+    return v.removeprefix("sha256:")[:SHORT] if v else None
 
 
 def _set_ok(root: Path, name: str, v: str | None) -> None:
@@ -373,7 +380,8 @@ def set_tool_mcp(root: Path, value: str) -> str:
 
 
 def _toml_str(s: str) -> str:
-    return json.dumps(s, ensure_ascii=False)  # a JSON string is a TOML basic string
+    # a JSON string is a TOML basic string, except DEL: TOML wants it escaped
+    return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007F")
 
 
 def _toml(v) -> str:
@@ -447,6 +455,7 @@ def local_json_doc(servers: dict[str, dict]) -> dict:
     return {"mcpServers": out}
 
 
+_PLAIN_OWN = {"command", "args", "env", "url", "enabled", "type"}  # own entry with more: not merged
 _TABLE_KEYS = ("env", "env_vars", "http_headers", "env_http_headers", "bearer_token_env_var", "cwd")
 
 
@@ -461,7 +470,7 @@ def toml_table(servers: dict[str, dict], own: dict[str, dict], strict: bool) -> 
         mine = own.get(name)
         if isinstance(mine, dict):
             other_kind = ("url" in s) != ("url" in mine)
-            keyed = any(mine.get(k) for k in _TABLE_KEYS if k != "env")
+            keyed = any(mine.get(k) for k in _TABLE_KEYS if k != "env") or bool(set(mine) - _PLAIN_OWN)
             if other_kind or keyed or ("url" in s and mine.get("env")):
                 skipped.append(f"{name} (the tool has its own server of that name; rename one)")
                 if strict:
@@ -563,7 +572,13 @@ def hand_over(
             table, skipped = toml_table(servers, own, strict)
             if not table:
                 return argv, None
-            extra += [x.replace("{mcp_table}", _toml(table)) for x in spec.get("args") or []]
+            text = _toml(table)
+            if len(text) > MAX_TABLE:
+                return (
+                    argv,
+                    f"{label} did not get the workspace's MCP servers: the list is too long to hand over.",
+                )
+            extra += [x.replace("{mcp_table}", text) for x in spec.get("args") or []]
         else:
             return argv, None
         out = _insert(argv, extra)

@@ -112,6 +112,9 @@ def test_names_are_lower_case_letters_digits_dash_underscore(proj):
         {"url": "http://plain.example/mcp"},
         {"url": "https://user:pw@x.example/mcp"},
         {"command": "x", "cwd": "/tmp"},
+        {"command": "x", "args": ["a\x1b[2Jb"]},
+        {"command": "x", "args": ["a\x7fb"]},
+        {"url": "https://x.example/\x1b[0m"},
     ],
 )
 def test_a_server_that_needs_a_key_or_has_an_odd_shape_waits(proj, server):
@@ -321,3 +324,31 @@ def test_a_start_plan_carries_the_list(proj, new_ticket, run):
 
 # The tools' own list commands (plan point 7) run against real Claude and Codex in e2e/mcp_handover_check.py:
 # the test suite never starts a real helper tool.
+
+
+def test_codex_table_survives_odd_characters_and_too_many_own_servers(proj, monkeypatch):
+    _admin(proj, {"odd": {"command": "x", "args": ["a b", 'q"uote', "ü"]}})
+    _codex_own(proj, monkeypatch, "")
+    argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    assert note is None and _table(argv)["odd"]["args"] == ["a b", 'q"uote', "ü"]
+    many = "".join(f'[mcp_servers.own{i}]\ncommand = "x"\n' for i in range(3000))
+    _codex_own(proj, monkeypatch, many)
+    argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    assert argv == CODEX and "too long" in note
+
+
+def test_codex_own_server_with_tool_filters_is_not_merged(proj, monkeypatch):
+    _admin(proj, {"crm": {"command": "npx"}})
+    _codex_own(proj, monkeypatch, '[mcp_servers.crm]\ncommand = "own"\nenabled_tools = ["a"]\n')
+    argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    assert _table(argv) == {"crm": {"enabled": False}} and "crm" in note
+
+
+def test_a_short_seen_is_refused_and_the_list_shows_what_runs_quoted(proj, run, person):
+    _ws(proj, {"weather": {"command": ["uvx", "weather mcp", "--x"]}})
+    v = mcplist.short(mcplist.version({"command": ["uvx", "weather mcp", "--x"]}))
+    assert len(v) == 16
+    with pytest.raises(mcplist.Refused, match="changed since"):
+        mcplist.approve(proj, "weather", seen=v[:8])
+    out = run("mcp", "list")[1]
+    assert "uvx 'weather mcp' --x" in out and f"[version {v}]" in out
