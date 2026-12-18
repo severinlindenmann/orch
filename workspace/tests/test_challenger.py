@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 
 import pytest
 from test_pictures import _art, menu
@@ -255,7 +256,7 @@ def test_the_picked_draft_is_shown_as_the_look_to_match_not_the_result(proj, run
     t["parent"] = parent
     tickets.save(proj, t)
     b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF)
-    assert [p.rsplit("/", 1)[-1] for p in b["pictures"]] == ["draft-b.png"]
+    assert [Path(p).name for p in b["pictures"]] == ["draft-b.png"]
     assert "the draft the person picked on" in b["text"] and "bigger hint" in b["text"]
     assert "NOT the result" in b["text"]
 
