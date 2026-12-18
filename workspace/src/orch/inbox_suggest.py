@@ -155,14 +155,24 @@ def _linked_ids(root: Path, frm: str) -> set[str]:
     return ids
 
 
-def reachable(root: Path, item: dict, every: list[dict] | None = None) -> list[dict] | None:
+def reachable(
+    root: Path, item: dict, every: list[dict] | None = None, memo: dict | None = None
+) -> list[dict] | None:
     """The open tickets this item's sender may reach, or None when its sender gets no guess at all.
-    `every`: the workspace's tickets when the caller already read them (one read per pass)."""
+    `every`: the workspace's tickets when the caller already read them (one read per pass). `memo`: a dict the
+    caller keeps for one pass, so a workspace's linked tickets are worked out once per sender, not once per
+    message (ORCH-4455: a conversation of 96 sorted texts read every ticket 96 times and Chat gave up)."""
     frm, src = str(item.get("from", "")), item.get("source")
     if src == "phone" and _owner_phone(root, frm):
         allowed = None
     elif src == "workspace" and frm.startswith("ws_"):
-        allowed = _linked_ids(root, frm)
+        if memo is None:
+            allowed = _linked_ids(root, frm)
+        else:
+            key = ("linked_ids", frm)
+            if key not in memo:
+                memo[key] = _linked_ids(root, frm)
+            allowed = memo[key]
     elif src in ("tool", "webhook"):
         # ORCH-4006: an outside tool or webhook reaches only the tickets it is linked to (a webhook: the
         # ticket it was made for; both: the tickets a person put its drops on). Mail gets no guess: a From
@@ -335,10 +345,11 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
         spent = spent_today(root)
         todo = waiting(root, rows)
         every = tickets.list_all(root) if todo else []
+        memo: dict = {}
         for item in todo:
             if len(res["guessed"]) + res["failed"] >= limit:
                 break
-            cands = reachable(root, item, every)
+            cands = reachable(root, item, every, memo)
             if cands is None:
                 continue  # a sender that gets no guess: the item stays as the program left it
             known = program_knows(item, cands)
