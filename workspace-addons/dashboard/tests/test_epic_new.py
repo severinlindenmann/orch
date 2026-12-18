@@ -55,7 +55,6 @@ def test_a_ticket_that_fails_is_named_and_the_others_are_kept(made):
         {"steps": [{"title": "T"}] * 51},
         {"steps": ["not a ticket"]},
         {"epic": False},
-        {"steps": [{"title": "a"}, {"title": "b", "keep_key": "shop-hook"}]},  # ORCH-3708
         {"steps": [{"title": "a", "steps": [{"title": "c"}]}]},  # ORCH-3708
     ],
 )

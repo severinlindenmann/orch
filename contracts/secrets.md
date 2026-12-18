@@ -189,7 +189,20 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   around it stays), and keeps the value as above, rolled back on failure (the ticket then says it was saved without
   the key). The value is never in the ticket, its history, the answer or a record. `[key <name>]` is a placeholder
   for the scanner like `[hidden]`: a profile name only, followed by a space or the line end; anything glued to it is
-  scanned as a value. Not covered (later): a long text kept as note.md, ticket edit, an epic's parts.
+  scanned as a value.
+- **Keep it as a key on ticket edit, long texts and epic parts (ORCH-4312).** `orch ticket edit` refused for a secret
+  answers the same `secret_in_ticket` JSON with `keep_name`; `orch ticket edit ... --keep-key <name>` (a person only)
+  cuts the value out of the texts being changed (title, note, done-when), saves them with `[key <name>]` and keeps the
+  value for that ticket, as above. A new ticket's long text comes as `long_text` in the `--texts-stdin` JSON (new only,
+  at most 500000 characters; stdin up to 3 MB for a new ticket, 1 MB for an edit): it is scanned with the other texts
+  (the refusal says "in its pasted text on line N", as the page's chip calls it), `--keep-key` cuts it too, and the core itself keeps it as `note.md`
+  (a request file) after the ticket is made (`long_text_file` in the answer, or `long_text_failed`). Before, the
+  dashboard attached it after the ticket was made, with no secret check. An epic's parts: the dashboard checks every
+  part with the core's scanner before the epic is made (a refused part answers 422 "Part N: ..." with the offered name
+  and `keep_part`, nothing is made); each part may say `keep_key`, kept for that part's ticket; names stay distinct
+  across the epic and its parts. The epic's own text may keep a key next to its parts. Not covered: `orch ticket
+  attach` by a helper or the command line (no scan yet), long texts from the phone or the relay, the Spaces page's
+  note box.
 - **Ticket texts on stdin (ORCH-3417).** `orch ticket new --texts-stdin` reads `{"title", "note"?, "done_when"?}` as
   JSON from stdin (at most 1 MB) with the same checks as the arguments; the dashboard sends every new ticket's texts
   this way (New ticket, a paste, each part of an epic), so a refused password never shows in the list of running
