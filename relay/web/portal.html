@@ -608,9 +608,9 @@ async function config(v){
    if(kind!=='openai'&&!Object.keys(models).length)throw new FieldError('Name at least one model.','gw_sonnet');
    try{await api('/gateways/'+enc(n),'PUT',{kind,url,models,headers:undefined})}catch(e){const m=gwPlain(e.message);throw new FieldError(m,/url/i.test(e.message)?'gwUrl':/model/i.test(e.message)?'gw_sonnet':null)}
    await refresh();await orch.close(d);if(old)toast('Saved '+n);else{toast('Added '+n+'. Give each workspace its own key.');gwSheet(n)}},
-   seg,say,old?null:field('Name',input('gwName','',{placeholder:'team-gateway',autocomplete:'off'}),'A short name. Workspaces see it in Usage.'),
+   seg,old?null:field('Name',input('gwName','',{placeholder:'eu-gateway',autocomplete:'off'}),'A short name. Workspaces see it in Usage.'),
    field('Address',input('gwUrl',old?.url||'',{type:'url',placeholder:'https://gateway.example.com',autocomplete:'off'}),'The gateway’s address. https only.'),
-   el('fieldset',{class:'tool-fieldset'},el('legend',{},'Model names'),...GW_MODELS.map(([m,l])=>field(l,input('gw_'+m,old?.models?.[m]||'',{autocomplete:'off'})))));
+   el('fieldset',{class:'tool-fieldset'},el('legend',{},'Model names'),say,...GW_MODELS.map(([m,l])=>field(l,input('gw_'+m,old?.models?.[m]||'',{autocomplete:'off'})))));
   fillSeg();d=dialogBox(old?'Change '+old.name:'Add a model gateway',f);f.append(el('div',{class:'actions'},cancel(d),submit(old?'Save gateway':'Add gateway')));(old?f.elements.gwUrl:f.elements.gwName).focus()}
  function gwKeyDialog(g,w){const had=gwHas(g,w);let d;
   const f=form(async f=>{const k=f.elements.gwKey.value.trim();if(!k)throw new FieldError('Paste the key.','gwKey');
@@ -626,14 +626,14 @@ async function config(v){
  function gwSheet(n){const body=el('div',{class:'stack'}),d=sheet(n,body);d.onclosed=()=>{sheetDraw=null;document.querySelector('[data-fk="'+CSS.escape('row:gw:'+n)+'"]')?.focus()};
   sheetDraw=()=>{const g=gwFind(n);if(!g){orch.close(d);return}const fk=document.activeElement?.dataset?.fk;
    body.replaceChildren(el('p',{class:'muted'},(GW_KINDS[g.kind]||g.kind)+' · '+g.url),el('p',{class:'meta'},gwModels(g)),
-    el('h3',{},'Who has a key'),el('p',{class:'meta muted'},'One key per workspace. A workspace gets only its own key.'),
+    el('h3',{},'Who has a key'),el('p',{class:'meta muted'},'A workspace gets only its own key. This page never shows a key.'),
     ...blocks().map(b=>el('section',{class:'card tool-who '+gClass(b.g)},el('div',{class:'card-h'},el('h2',{},b.g?b.g.name:'No group'),el('span',{class:'meta'},b.ws.filter(w=>gwHas(g,w)).length+' of '+b.ws.length)),
      b.ws.map(w=>{const on=gwHas(g,w);return el('div',{class:'card-row'},el('span',{class:'grow tool-name'},el('span',{},w.name),el('span',{class:'meta'},on?'Has a key':'No key')),
       el('button',{type:'button',class:'outline sm','data-fk':'gw:key:'+w.id,onclick:()=>gwKeyDialog(g,w)},on?'Replace key':'Give key'),on?el('button',{type:'button',class:'ghost sm','data-fk':'gw:back:'+w.id,onclick:()=>gwTakeBack(g,w)},'Take back'):null)}))),
     el('div',{class:'actions tool-sheet-actions'},el('button',{type:'button',class:'outline','data-fk':'gw:change',onclick:()=>gwDialog(g)},'Change gateway'),el('button',{type:'button',class:'danger',onclick:()=>gwRemove(g,()=>orch.close(d))},'Remove gateway')));
    if(fk)d.querySelector('[data-fk="'+CSS.escape(fk)+'"]')?.focus({preventScroll:true})};
   sheetDraw()}
- function gwCard(){return el('section',{class:'card','aria-label':'Model gateways'},el('div',{class:'card-h'},uiIcon('swap'),el('h2',{},'Gateways'),el('span',{class:'count'},String(gws.length)),el('span',{class:'tools-say'},'Helpers run through it; you pay the gateway.'),el('span',{class:'grow'}),gws.length?el('button',{type:'button',class:'outline sm','data-fk':'gw:add',onclick:()=>gwDialog()},uiIcon('plus'),'Add gateway'):null),
+ function gwCard(){return el('section',{class:'card','aria-label':'Model gateways'},el('div',{class:'card-h'},uiIcon('swap'),el('h2',{},'Gateways'),el('span',{class:'count'},String(gws.length)),el('span',{class:'tools-say'},'One key per workspace.'),el('span',{class:'grow'}),gws.length?el('button',{type:'button',class:'outline sm','data-fk':'gw:add',onclick:()=>gwDialog()},uiIcon('plus'),'Add gateway'):null),
    gws.length?gws.map(g=>{const u=gwUsers(g);return el('button',{type:'button',class:'ghost tool-line','data-fk':'row:gw:'+g.name,'aria-label':g.name+', '+usedWords(u)+'. Change who has a key',onclick:()=>gwSheet(g.name)},
      el('span',{class:'grow tool-name'},el('strong',{},g.name),el('span',{class:'meta'},(GW_KINDS[g.kind]||g.kind)+' · '+gwHost(g.url))),el('span',{class:'tool-used'},usedChips(u)),uiIcon('chevron-right'))})
    :el('div',{class:'card-row'},el('span',{class:'grow muted'},'No gateways yet.'),el('button',{type:'button',class:'outline','data-fk':'gw:add',onclick:()=>gwDialog()},'Add gateway')))}
@@ -650,7 +650,7 @@ async function config(v){
   show(el('header',{class:'page-heading tools-head'},el('div',{},el('h1',{tabindex:'-1'},'Shared tools'),el('p',{class:'muted'},summaryLine())),none?null:addBtn()),
    el('section',{class:'stack','aria-labelledby':'tools-for'},el('div',{class:'tools-sec'},el('h2',{id:'tools-for'},'For your workspaces'),el('p',{class:'muted'},'Add a tool once, then pick who gets it.')),
     none?el('section',{class:'card'},empty('Nothing shared yet','Add a secret, connection or skill and choose who gets it.',addBtn())):TOOL_KIND_IDS.map(kindCard)),
-   el('section',{class:'stack','aria-labelledby':'tools-gateways'},el('div',{class:'tools-sec'},el('h2',{id:'tools-gateways'},'Model gateways'),el('p',{class:'muted'},'Helpers in the workspaces you pick run through a gateway. Each workspace gets its own key.')),gwCard()),
+   el('section',{class:'stack','aria-labelledby':'tools-gateways'},el('div',{class:'tools-sec'},el('h2',{id:'tools-gateways'},'Model gateways'),el('p',{class:'muted'},'Helpers in the workspaces you pick run through a gateway, which bills you for them.')),gwCard()),
    el('section',{class:'stack','aria-labelledby':'tools-services'},el('div',{class:'tools-sec'},el('h2',{id:'tools-services'},'Transcription and reading aloud'),el('p',{class:'muted'},'For the phone app, and for orch Companion in the workspaces you pick.')),
     el('div',{class:'stack'},serviceCard('trans'),serviceCard('aloud'))));
   if(fk){window.scrollTo(0,y);app.querySelector('[data-fk="'+CSS.escape(fk)+'"]')?.focus({preventScroll:true})}}

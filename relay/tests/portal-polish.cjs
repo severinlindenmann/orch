@@ -104,7 +104,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  });
  click(d.querySelector('[data-fk="row:gw:foundry-eu"]'));
  check('ORCH-4377 the side panel shows address and models and gives a key per workspace',()=>{
-  const x=dlg();assert.match(x.textContent,/Microsoft Foundry · https:\/\/acme-eu\.services\.ai\.azure\.com\/anthropic/);assert.match(x.textContent,/Sonnet: sonnet-eu/);assert.match(x.textContent,/One key per workspace/);
+  const x=dlg();assert.match(x.textContent,/Microsoft Foundry · https:\/\/acme-eu\.services\.ai\.azure\.com\/anthropic/);assert.match(x.textContent,/Sonnet: sonnet-eu/);assert.match(x.textContent,/A workspace gets only its own key/);
   assert.equal(x.querySelectorAll('[data-fk^="gw:back:"]').length,0);
  });
  click(dlg().querySelector('[data-fk="gw:key:ws_demo_e"]'));
