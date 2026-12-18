@@ -91,14 +91,16 @@ def test_the_line_never_starts_a_ticket_before_the_ticket_it_waits_on(proj, run,
     assert [t for t, _ in runs_live.waiting_line(proj)] == [b]  # the wait is over: its place is back
 
 
-def test_a_start_that_could_not_happen_keeps_its_place(proj, run):
+@pytest.mark.parametrize("start", [True, False])
+def test_a_wait_with_no_wake_of_its_own_keeps_its_place(proj, run, start):
+    """A start that could not happen (a sign-in), or a wait on something outside: nothing else starts it."""
     b = _ticket(run)
     runs_live._queue_for_slot(proj, b, "human:t", "start please")
     tickets.apply_op(
         proj,
         b,
         lambda t: t.update(
-            status="waiting", waiting_on={"kind": "external", "ref": "sign-in", "start": True}
+            status="waiting", waiting_on={"kind": "external", "ref": "sign-in", "start": start}
         ),
         by="human:t",
     )

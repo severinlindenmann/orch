@@ -285,12 +285,15 @@ def _status(root: Path, tid: str) -> str | None:
         return None
 
 
-LATER_WAITS = ("ticket", "time", "pr", "external")  # waits that wake the ticket by themselves (tend._wakes)
+# waits that start the ticket by themselves once over (tend._wakes, the time wake); an outside wait has no
+# wake of its own, so a ticket waiting on one keeps its place in line
+LATER_WAITS = ("ticket", "time", "pr")
 
 
 def _waits_for_later(root: Path, tid: str) -> bool:
-    """ORCH-4530: the ticket is Waiting on another ticket, a time, a pull request or something outside: its
-    own wake starts it then. A place in line it got before (a start that waited) must not start it early."""
+    """ORCH-4530: the ticket is Waiting on another ticket, a time or a pull request: its own wake starts it
+    then (a wake that finds no free place clears the wait and queues it again). A place in line it got before
+    (a start that waited) must not start it early."""
     with contextlib.suppress(Exception):
         t = tickets.load(root, tid)
         w = t.get("waiting_on") or {}
