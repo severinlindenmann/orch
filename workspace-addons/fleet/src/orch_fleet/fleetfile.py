@@ -275,6 +275,12 @@ def _check(data: Any, lines: dict) -> dict:
                 c.fail(("store", "folder"), "folder belongs to kind file.")
             if "bootstrap" in st and not str(c.text(st["bootstrap"], ("store", "bootstrap"))).startswith("/"):
                 c.fail(("store", "bootstrap"), "bootstrap must be a full path starting with /.")
+            fws = [s.get("firewall") for s in data["servers"] if isinstance(s, dict)]
+            if "bootstrap" in st and any(isinstance(f, dict) and f.get("enabled") is False for f in fws):
+                # the sign-in came in the user-data, which the metadata address serves to anyone the firewall
+                # does not keep out: without the firewall every workspace user could read it
+                c.fail(("store", "bootstrap"), "a first sign-in needs the firewall on (it keeps workspace users "
+                       "away from the metadata address that serves it).")  # fmt: skip
             for k in ("get", "put"):
                 if k not in st:
                     c.fail(("store",), f"kind command needs '{k}': the program and its words, as a list.")

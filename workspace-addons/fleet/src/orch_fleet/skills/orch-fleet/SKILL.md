@@ -62,5 +62,8 @@ Recipes ship with the add-on (folder `recipes/` of the orch_fleet package); copy
 | `gopass.sh` | gopass | items under `orch/` |
 
 The first sign-in can come from `store.bootstrap`: a root-only `KEY=VALUE` file Terraform writes (mode 0600). Its
-values reach only the store program. After a run that finished, the file is deleted, together with every
-cloud-init copy of the server that holds one of its values.
+values reach only the store program. After the last run of the first boot the file is deleted, together with
+every cloud-init copy that wrote it. The provider's metadata address still serves the user-data: the firewall
+keeps workspace users away from it (a first sign-in with the firewall off is refused), but root and the relay and
+publish service users can read it. Give a short-lived, single-use sign-in (OpenBao: a wrapped token or an
+AppRole secret-id with few uses and a short time to live) or rotate it right after the first boot.

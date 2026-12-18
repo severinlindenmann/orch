@@ -33,8 +33,10 @@ def cloud_init_copies(base: str = CLOUD_INIT) -> list[Path]:
 class Bootstrap:
     """The store program's sign-in for the first run: a root-only KEY=VALUE file Terraform wrote. Its values reach
     only the store program's environment; after the last run of the first boot, the file and every cloud-init
-    copy of the user-data that wrote it are deleted (forget). Rotate those values afterwards: the provider may
-    still serve the user-data to root."""
+    copy of the user-data that wrote it are deleted (forget). The provider's metadata address still serves the
+    user-data: the firewall keeps workspace users away from it (fleet refuses a first sign-in with the firewall
+    off), root and the relay and publish service users can still read it. So use a short-lived, single-use
+    sign-in (a wrapped token, a secret-id with few uses) or rotate it right after the first boot."""
 
     def __init__(self, path: Path):
         self.path = Path(path)

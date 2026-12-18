@@ -153,3 +153,12 @@ def test_store_program_needs_full_path(sample_text):
         "get: [/usr/local/bin/orch-store-proton-pass,", "get: [orch-store-proton-pass,"
     )
     assert "full path" in refused(text)
+
+
+def test_a_first_sign_in_needs_the_firewall(sample_text, tmp_path):
+    text = sample_text.replace("firewall: { enabled: true,", "firewall: { enabled: false,")
+    assert "enabled: false" in text and "bootstrap:" in text
+    f = tmp_path / "fleet.yaml"
+    f.write_text(text)
+    with pytest.raises(Refused, match="first sign-in needs the firewall on"):
+        load(f, lambda t: None)
