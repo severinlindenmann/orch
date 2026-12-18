@@ -1147,7 +1147,7 @@ class Scheduler:
                     # ORCH-4404: a webhook made with --check-first is checked before it wakes the ticket;
                     # a suspicious call waits as a Release or Drop card (core keeps it, per message id)
                     rated = orchcli.call(
-                        self.root, "relay", "webhook", "rated", mid, "--webhook", checked_id, "--ticket", t["id"],
+                        self.root, "relay", "webhook", "check", mid, "--webhook", checked_id, "--ticket", t["id"],
                         by=False, stdin=str(body.get("payload", "")),
                     )  # fmt: skip
                     if not isinstance(rated, dict):

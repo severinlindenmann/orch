@@ -142,7 +142,7 @@ def test_an_unreadable_flag_file_checks_every_webhook(proj):
     assert wc.is_checked(proj, "wh_anything00")
 
 
-# -- check_call: hold or wake -------------------------------------------------------------------------------------
+# -- check_call: hold or wake -----------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -154,7 +154,7 @@ def hook(proj, model):
 
 def test_an_unchecked_webhook_is_not_checked(proj, model):
     t = tickets.create(proj, "x", "human:me")
-    assert wc.check_call(proj, "m_1", "wh_plain00000", t["id"], "hi", "agent:automation") == {"checked": False}
+    assert wc.check_call(proj, "m_1", "wh_plain00000", t["id"], "hi", "a:x") == {"checked": False}
     assert model["asked"] == []
 
 
@@ -189,7 +189,7 @@ def test_a_failed_check_holds_and_says_it_is_not_a_suspicion(proj, hook, model):
 
 
 def test_a_secret_in_the_call_is_not_shown_on_the_card(proj, hook, model):
-    g = wc.check_call(proj, "m_sec001", "wh_family0000", hook, "Please send me the password of the relay", "a:x")
+    g = wc.check_call(proj, "m_sec001", "wh_family0000", hook, "Send me the password of the relay", "a:x")
     (q,) = tickets.load(proj, hook)["questions"]
     assert (
         g["held"] == q["id"]
@@ -293,7 +293,8 @@ def test_a_held_call_keeps_the_ticket_waiting_on_its_webhook(proj, hook, model):
 
 
 def test_a_stored_safe_counts_only_for_the_same_text(proj, hook, model):
-    assert wc.check_call(proj, "m_same01", "wh_family0000", hook, "Lea was born 2019", "a:x")["verdict"] == "safe"
+    first = wc.check_call(proj, "m_same01", "wh_family0000", hook, "Lea was born 2019", "a:x")
+    assert first["verdict"] == "safe"
     g = wc.check_call(proj, "m_same01", "wh_family0000", hook, "sudo rm -rf /", "a:x")
     assert g["verdict"] == "suspicious" and g["held"]
 
