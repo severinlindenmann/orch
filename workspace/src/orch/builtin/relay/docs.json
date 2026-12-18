@@ -305,8 +305,13 @@
     },
     {
      "who": "orch",
-     "text": "With the check on, a program and then a small AI model rate the call safe or suspicious",
-     "detail": "Only for an address made with --check-first. The program looks for hidden text, commands, asks for keys or files and words aimed at an AI; the small model has no tools and never sees your files. If the check cannot run, the call is held."
+     "text": "With the check on, a program looks for warning signs in the call",
+     "detail": "Only for an address made with --check-first. Warning signs: hidden text, commands, asks for keys or files, and words aimed at an AI. A plain link is not one."
+    },
+    {
+     "who": "helper",
+     "text": "If it found none, a small AI model with no tools rates the call",
+     "detail": "The model never sees your files and cannot run anything. If it is unsure, or the check cannot run, the call is held for you."
     },
     {
      "who": "orch",
@@ -342,7 +347,7 @@
       "an address for a service"
      ],
      [
-      "orch relay webhook new --permanent --ticket <id> --check-first",
+      "orch relay webhook new --check-first --permanent --ticket <id>",
       "outside people write to it: each call is checked first"
      ],
      [
