@@ -67,7 +67,7 @@ function tcItems(t) {
   const lines = array(t.history).filter(e => e && e.in_chat === true && typeof e.text === 'string' && e.text.trim())
     .map((e, i) => ({kind:'line', at:e.at, key:e.id || 'h-' + i + '-' + (e.at || ''), e}));
   // a plain question, and the owner cards of another workspace's request or task (ORCH-2575 router; owner 30 Nov)
-  const asks = array(t.questions).filter(q => q && typeof q.text === 'string' && (q.kind == null || ['plain', 'relay:request', 'relay:allow'].includes(q.kind)));
+  const asks = array(t.questions).filter(q => q && typeof q.text === 'string' && (q.kind == null || ['plain', 'relay:request', 'relay:allow', 'relay:webhook-hold'].includes(q.kind)));
   const asked = asks.map(q => ({kind:'question', at:q.asked_at || t.updated_at, key:'q-' + q.id, q, e:{by:'helper', at:q.asked_at}}));
   const answers = asks.filter(q => q.answer != null && !q.taken_back)
     .map(q => ({kind:'answer', at:q.answered_at || q.asked_at || t.updated_at, key:'a-' + q.id, q, e:{by:q.answered_by, at:q.answered_at}}));

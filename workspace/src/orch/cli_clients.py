@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-from orch import cardtext, msgsummary, net, publish, relay, templates, term, tickets
+from orch import cardtext, msgsummary, net, publish, relay, templates, term, tickets, webhookcheck
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -390,9 +390,20 @@ def add_parsers(sub, common) -> None:
         action="store_true",
         help="an Inbox address: each call sends one file (up to 25 MB) that waits in the Inbox, from outside",
     )
+    x.add_argument(
+        "--check-first",
+        action="store_true",
+        help="check each call before it wakes the ticket; a suspicious one waits for your Release or Drop",
+    )
     w.add_parser("list", parents=[common], help="list webhooks")
     x = w.add_parser("delete", parents=[common], help="delete a webhook")
     x.add_argument("id")
+    x = w.add_parser("check", parents=[common], help="for the automation: check a call (text on stdin)")
+    x.add_argument("id", help="the message id of the call")
+    x.add_argument("--webhook", required=True)
+    x.add_argument("--ticket", dest="check_ticket", required=True)
+    x = w.add_parser("released", parents=[common], help="for the automation: held calls a person released")
+    x.add_argument("--started", metavar="MESSAGE", help="the helper for this released call started")
 
 
 def _add_group(rel, common) -> None:
@@ -1093,7 +1104,8 @@ def _run_relay(args, root: Path, out) -> None:
     if (
         sub not in ("connect", "invite", "status", "outbox", "view", "needs", "key", "signin", "link", "move")
         and not dry
-    ):  # a preview sends nothing, not even the outbox
+        and not (sub == "webhook" and getattr(args, "wsub", None) in ("check", "released"))
+    ):  # a preview sends nothing, not even the outbox; the webhook check is local only
         _resend_waiting(root)
         _key_once(root)
     if sub == "group":
@@ -1378,7 +1390,21 @@ def _run_relay(args, root: Path, out) -> None:
     elif sub == "webhook":
         if args.wsub == "new":
             mode = "once" if args.once else "permanent"
+            first = bool(getattr(args, "check_first", False))
+            if first and (getattr(args, "inbox", False) or not t):
+                raise Refused(
+                    "--check-first goes with --ticket and without --inbox: "
+                    "an Inbox address never wakes a helper."
+                )
             r = relay.webhook_new(root, mode, t, inbox=bool(getattr(args, "inbox", False)))
+            if first:
+                try:
+                    webhookcheck.mark(root, r["id"], t)
+                except Exception:  # never leave an address that wakes the ticket unchecked
+                    with contextlib.suppress(Refused, OSError, ValueError):
+                        relay.webhook_delete(root, r["id"])
+                    raise
+                r["check_first"] = True
             how = (
                 "\nSend one file per call as the body (name=<file name>, text=<words> in the address). "
                 "It waits in "
@@ -1386,17 +1412,49 @@ def _run_relay(args, root: Path, out) -> None:
                 if getattr(args, "inbox", False)
                 else ""
             )
+            if first:
+                how += "\nEach call is checked first: a suspicious one waits for your Release or Drop."
+                if not webhookcheck.can_check(root):
+                    how += (
+                        "\nThis workspace's helper tool cannot give a short answer without tools, "
+                        "so every call will wait for you."
+                    )
             out(args, r, f"Webhook {r['id']} ({mode})\n{r['url']}\nThis address is shown only now.{how}")
         elif args.wsub == "list":
             r = relay.webhook_list(root)
+            checked = webhookcheck.checked_ids(root)
+            for w in r:
+                if w.get("id") in checked:
+                    w["check_first"] = True
             lines = [
-                f"{w['id']}  {w['mode']:<9}{'  Inbox' if w.get('inbox') else ''}  last call: "
+                f"{w['id']}  {w['mode']:<9}{'  Inbox' if w.get('inbox') else ''}"
+                f"{'  checked first' if w.get('check_first') else ''}  last call: "
                 f"{w['last_call_at'] or 'never'}"
                 for w in r
             ]
             out(args, r, "\n".join(lines) or "No webhooks.")
+        elif args.wsub in ("check", "released") and (
+            tickets._helper_tool() or (getattr(args, "by", None) or "").startswith("agent:")
+        ):
+            raise Refused(
+                "Only the automation checks webhook calls and starts released ones; a helper does not."
+            )
+        elif args.wsub == "check":
+            raw = sys.stdin.read() if not term.is_terminal(sys.stdin) else ""
+            who = tickets.current_actor(getattr(args, "by", None))
+            g = webhookcheck.check_call(root, args.id, args.webhook, args.check_ticket, raw, who)
+            word = "not checked" if not g["checked"] else g["verdict"]
+            out(args, g, f"{args.id}: {word}")
+        elif args.wsub == "released":
+            if args.started:
+                ok = webhookcheck.started(root, args.started)
+                out(args, {"ok": ok}, "Noted." if ok else "No released call with that id.")
+            else:
+                rows = webhookcheck.settle(root)
+                out(args, rows, "\n".join(f"{r['message']} -> {r['ticket']}" for r in rows) or "None.")
         else:
             relay.webhook_delete(root, args.id)
+            webhookcheck.unmark(root, args.id)
             out(args, {"ok": True}, f"Deleted webhook {args.id}.")
 
 
