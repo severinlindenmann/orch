@@ -43,7 +43,9 @@ async function wsV2(ws, m) {
   return full;
 }
 async function pairPhone(wsIds, name) {
-  const d = await admin('POST', '/admin/api/phones', { name, kind: 'phone', workspaces: wsIds });
+  // ORCH-4504: a phone belongs to a person and reaches what the person may
+  const who = await admin('POST', '/admin/api/people', { name: name + ' person', workspaces: Object.fromEntries(wsIds.map((w) => [w, 'owner'])) });
+  const d = await admin('POST', '/admin/api/phones', { name, kind: 'phone', person: who.j.id });
   const code = /code=([^&]+)/.exec(d.j.link)[1];
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url');
