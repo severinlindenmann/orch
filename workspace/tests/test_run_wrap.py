@@ -523,7 +523,7 @@ def test_a_claude_run_gets_no_account_connectors_unless_turned_on(proj, run, mon
     """ORCH-4407: claude.ai connectors are off in a workspace helper run; the workspace can turn them on."""
     from orch import config
 
-    monkeypatch.delenv(CONNECTORS, raising=False)
+    monkeypatch.setenv(CONNECTORS, "true")  # orch's own environment never decides it
     if setting:
         config.set_key(proj, "workspace", "account_connectors", setting)
     tid = _ticket_with_check(proj, run)
@@ -532,8 +532,7 @@ def test_a_claude_run_gets_no_account_connectors_unless_turned_on(proj, run, mon
     monkeypatch.setattr(runs, "_on_term", lambda *a: None)
     monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
     assert runs.wrap(proj, rec["run"], tid, "claude", ["claude"]) == 0
-    assert seen and all(e.get(CONNECTORS) == (None if setting else "false") for e in seen)
-    assert CONNECTORS not in os.environ
+    assert seen and all(e.get(CONNECTORS) == ("true" if setting else "false") for e in seen)
 
 
 def test_a_live_claude_session_gets_no_account_connectors(proj, run, monkeypatch):

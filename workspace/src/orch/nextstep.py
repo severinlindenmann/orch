@@ -579,7 +579,7 @@ HINTS = {
     "mcp add": "see what helpers get: orch mcp list",
     "mcp remove": "see what helpers get: orch mcp list",
     "mcp ok": "sign in once if it needs it: orch mcp signin <name>",
-    "mcp signin": "every helper tool gets the sign-in at its next start: orch mcp list",
+    "mcp signin": "the tools that can take it get it at their next start: orch mcp list",
     "mcp signout": "orch mcp list",
     "config ask-when": "helpers read this list before they ask; keep working: orch ticket list",
     "config propose": "a person accepts or edits it in Settings; keep working: orch ticket list",

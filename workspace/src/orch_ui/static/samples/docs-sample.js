@@ -1132,7 +1132,7 @@ window.DOCS_SAMPLE = {
      "branch": [
       {
        "if": "The sign-in ran out and cannot be renewed",
-       "then": "The start says to sign in again"
+       "then": "The start writes on the ticket to sign in again"
       },
       {
        "if": "The tool has servers of its own or of your account",

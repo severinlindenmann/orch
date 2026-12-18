@@ -591,7 +591,10 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
             it["locked"] = _by_hand(hand[0])
         items.append(it)
     acc = _account_switch(root, list(tl))
-    return items + acc + _account_services(seen, asker, {i["server"] for i in items}, bool(acc) and not acc[0]["on"])
+    # the switch covers the account services of the tool it names (the check ran with that tool)
+    label = (asker or {}).get("label") or seen.get("by")
+    off = bool(acc) and not acc[0]["on"] and acc[0]["name"] == f"{label} account connectors"
+    return items + acc + _account_services(seen, asker, {i["server"] for i in items}, off)
 
 
 # ---- orch's own server list (ORCH-4405/4406/4407): one sign-in per server, handed to every tool -------------
@@ -637,11 +640,7 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
             it["problems"].append(look["detail"])
             it["looks"].append(look)
     else:
-        it["signin"] = (
-            f"No sign-in kept by orch. If it needs one, sign in once: orch mcp signin {name}"
-            if (e.get("server") or {}).get("url")
-            else "No sign-in kept by orch"
-        )
+        it["signin"] = f"No sign-in kept by orch. If it needs one, sign in once: orch mcp signin {name}"
     if e.get("state") == "needs-ok":
         look = _look(
             "Waits for a person's OK", "Helpers get it after a person's OK.", f"In your terminal: orch mcp ok {name}."

@@ -440,7 +440,7 @@ def handover_reach(names: list[str], root: Path | None = None) -> dict[str, str]
 
 
 def account_tools(names: list[str], root: Path | None = None) -> list[dict]:
-    """[{tool, label}] for the tools named that have account-wide connectors (adapter `account_connectors`)."""
+    """[{tool, label}] for the tools named with account-wide connectors (adapter `account_connectors`)."""
     from orch import adapters
 
     out = []

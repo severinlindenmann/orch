@@ -515,7 +515,7 @@
    },
    "problems": [],
    "actions": [],
-   "signin": "No sign-in kept by orch",
+   "signin": "No sign-in kept by orch. If it needs one, sign in once: orch mcp signin playwright",
    "can_delete": false,
    "looks": [],
    "reach": "Claude, Codex, Copilot (if its version can)"
