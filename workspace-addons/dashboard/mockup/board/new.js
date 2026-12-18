@@ -66,3 +66,22 @@ function helper(none){document.body.dataset.helper=none?'none':'ready';button.se
 button.onclick=()=>helper(document.body.dataset.helper!=='none');
 helper(new URLSearchParams(location.search).get('helper')==='none');
 })();
+// Voice (ORCH-4503): Speak beside Add files; the strip says Listening with the time, Stop and Cancel; the words
+// land after what is typed, to check before Save or Start. Nothing is saved by itself. Preview only: fake words.
+(()=>{const $=s=>document.querySelector(s),btn=$('#speak-btn'),strip=$('#voice-strip'),hint=$('#voice-hint'),box=$('#request');if(!btn)return;
+let t=null,secs=0;const stopIc='<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+const clock=n=>Math.floor(n/60)+':'+String(n%60).padStart(2,'0');
+const end=(note,alert)=>{clearInterval(t);t=null;strip.hidden=true;strip.removeAttribute('data-rec');strip.innerHTML='';btn.hidden=false;
+  hint.hidden=!note;hint.textContent=note||'';alert?hint.setAttribute('role','alert'):hint.removeAttribute('role')};
+btn.onclick=()=>{hint.hidden=true;btn.hidden=true;secs=0;strip.hidden=false;strip.setAttribute('data-rec','');
+  strip.innerHTML='<span class="live-voice-wave" aria-hidden="true">'+'<i></i>'.repeat(6)+'</span><span>Listening <span class="live-voice-t">0:00</span></span><span class="grow"></span><button type="button" class="btn icon sm outline" data-voice="stop" aria-label="Stop" title="Stop and write down the words">'+stopIc+'</button><button type="button" class="btn sm ghost" data-voice="cancel">Cancel</button>';
+  strip.querySelector('[data-voice=stop]').focus();
+  t=setInterval(()=>{secs++;const el=strip.querySelector('.live-voice-t');if(el)el.textContent=clock(secs)},1000)};
+strip.addEventListener('click',e=>{const a=e.target.closest('[data-voice]')?.dataset.voice;if(!a)return;
+  if(a==='cancel'){end('');btn.focus();return}
+  clearInterval(t);strip.removeAttribute('data-rec');strip.innerHTML='<span>Writing down your words…</span>';
+  setTimeout(()=>{const words='Add a page that lists every job application in the space Job Bewerbungen, with the date each one was sent.';
+    box.value=box.value.replace(/\s+$/,'')?box.value.replace(/\s+$/,'')+' '+words:words;
+    end('From your voice. Check the words, change what is wrong, then save or start.');box.focus()},900)});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!strip.hidden){end('');btn.focus()}});
+})();
