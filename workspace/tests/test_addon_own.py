@@ -249,7 +249,7 @@ def test_yes_alone_is_no_yes_and_the_card_says_what_it_adds(ws, run):
 def test_turned_on_its_command_page_and_home_card_work_from_the_copy(ws, run):
     _git(ws, "init", "-q")
     _make(run, ws)
-    _git(ws, "add", "-A")
+    _git(ws, "add", ".orch/own-addons")  # only the add-on: on Windows the skill copies would turn "yours"
     _git(ws, "commit", "-qm", "Add the printer add-on")
     code, out, err = run("addon", "add", "printer", "--yes", "--expect", _hash(run))
     assert code == 0, err
@@ -286,7 +286,7 @@ def test_its_process_gets_the_cleaned_environment(ws, run, monkeypatch):
 def test_a_teammates_change_turns_it_off_and_the_new_card_shows_who_and_what(ws, run):
     _git(ws, "init", "-q")
     folder = _make(run, ws)
-    _git(ws, "add", "-A")
+    _git(ws, "add", ".orch/own-addons")  # only the add-on: on Windows the skill copies would turn "yours"
     _git(ws, "commit", "-qm", "Add the printer add-on")
     assert run("addon", "add", "printer", "--yes", "--expect", _hash(run))[0] == 0
     _toml(folder, "network = []", 'network = ["printer.local"]')
