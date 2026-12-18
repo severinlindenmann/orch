@@ -398,6 +398,7 @@ def decide(
     agents = [x for x in req.get("agents") or [] if isinstance(x, str)]
     given = bool((req.get("chosen") or {}).get("agent"))
     tz = when.zone(root)
+    gateway.from_admin(root)  # ORCH-4377: a gateway the relay admin shares with this workspace, or took back
     with store.change(root) as (accounts, rows):
         store.expire(accounts, rows, at, say=lambda ends: when.words(ends, tz))
     doc = store.load(root)
