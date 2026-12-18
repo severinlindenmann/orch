@@ -501,3 +501,42 @@ def build(data: dict, root: Path) -> dict:
         "share": share.view(root, data["accounts"]),
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)
     }
+
+
+def stops(data: dict, root: Path) -> dict:
+    """ORCH-4397: what Settings > Your helper shows under Subscriptions: every account in its order; a subscription
+    with one row per window (5 hours, week) and per model week the switcher reports, each with how far it is, when
+    it starts again and its stop (None: no stop); an API credit or helper tool as one line. Labels, numbers and
+    times only (R5.2)."""
+    view = build(data, root)
+    out = []
+    for a in sorted(view["accounts"], key=lambda x: x["order"]):
+        row = {"id": a["id"], "label": a["label"], "type": a["type"], "on": a["on"], "state": a["state"]}
+        if a["type"] == "subscription" and not a.get("gateway"):
+            row["rows"] = [
+                {
+                    "window": b["period"],
+                    "label": b["label"],
+                    "used": b.get("used"),
+                    "resets_at": b.get("resets_at"),
+                    "stop": b.get("limit"),
+                }
+                for b in a["bars"]
+                if b.get("unit") == "%" and b["period"] in ("5h", "week")
+            ]
+            row["rows"] += [
+                {
+                    "model": m["model"],
+                    "label": m["model"].capitalize(),
+                    "used": m.get("used"),
+                    "resets_at": m.get("resets_at"),
+                    "stop": m.get("stop"),
+                }
+                for m in a.get("model_bars") or []
+            ]
+        else:
+            c = a.get("credit") or {}
+            row["spent_month"] = c.get("spent_month")
+            row["limits"] = [{"value": lim["value"], "unit": lim.get("unit"), "period": lim["period"]} for lim in a["limits"]]
+        out.append(row)
+    return {"accounts": out}

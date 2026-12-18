@@ -30,7 +30,7 @@ def test_a_start_on_the_first_account_says_first_in_order(cli, fake_switcher, ws
     routing.decide(ws, {**req(model="opus"), "key": "DM1-48", "title": "Export CSV"}, switch=lambda s: False)
     (e,) = _routed(ws)
     assert e["label"] == "first" and e["model"] == "opus" and e["key"] == "DM1-48"
-    assert e["why"] == "first in your order with room" and "dollars" not in e
+    assert e["why"] == "First in your order, and it had room." and "dollars" not in e
     row = _today(ws, "first")
     assert row["starts"] == 1 and row["today"][0]["title"] == "Export CSV"
 
@@ -41,8 +41,9 @@ def test_a_fable_start_past_the_main_stop_says_why_it_went_to_the_second(cli, fa
     routing.decide(ws, {**req(model="fable"), "key": "DM1-47"}, switch=_switch_to(fake_switcher, calls))
     (e,) = _routed(ws)
     assert e["label"] == "second" and e["model"] == "fable"
-    assert e["why"] == "first: Fable 50% of 48%"
-    assert _today(ws, "second")["today"][0]["why"] == "first: Fable 50% of 48%"
+    assert e["why"] == "first reached its Fable stop at 48% (50% used). second is next and had room."
+    assert _today(ws, "second")["today"][0]["why"].startswith("first reached its Fable stop")
+    assert _today(ws, "second")["helpers"] == 1
     assert _today(ws, "first")["today"] == []
 
 
@@ -131,3 +132,43 @@ def test_the_page_model_shows_model_weeks_with_their_stops(cli, fake_switcher, w
         {"model": "fable", "label": "Fable this week", "unit": "%", "used": 50.0,
          "resets_at": "2026-11-19T17:00:00+00:00", "stop": 48},
     ]  # fmt: skip
+
+
+def test_settings_sees_each_window_and_model_with_its_stop(cli, fake_switcher, ws):
+    _two_accounts(cli, fake_switcher)
+    jrun(cli, "limit", "second", "40%", "--period", "week")
+    code, d = jrun(cli, "stops")
+    assert code == 0
+    first, second = d["accounts"][:2]
+    assert first["label"] == "first" and [r.get("window") or r.get("model") for r in first["rows"]] == [
+        "5h", "week", "fable",
+    ]  # fmt: skip
+    assert first["rows"][-1]["stop"] == 48 and first["rows"][-1]["used"] == 50.0
+    assert next(r for r in second["rows"] if r.get("window") == "week")["stop"] == 40
+    assert "rule" not in first and "source" not in first  # labels and numbers only
+
+
+def test_why_words_read_as_sentences():
+    a = {"label": "HARBOR"}
+    assert routing.why_words(["NORTHWIND: 5 hours 74% of 70%"], a) == (
+        "NORTHWIND reached its 5-hour stop at 70% (74% used). HARBOR is next and had room."
+    )
+    assert routing.why_words(["NORTHWIND: week 66% of 70%, reached in under 10 min at this pace"], a) == (
+        "NORTHWIND is close to its week stop at 70% (66% used). HARBOR is next and had room."
+    )
+    assert routing.why_words(["NORTHWIND: turned off in the account switcher"], a).startswith(
+        "NORTHWIND: turned off in the account switcher. HARBOR is next"
+    )
+
+
+def test_a_credit_ask_is_no_helper_start_in_the_list(ws):
+    a = {"id": "a_1", "label": "first", "type": "subscription"}
+    at = datetime.now(UTC).replace(hour=1, minute=0, second=0, microsecond=0)
+    picker.routed(ws, {"ticket": "t_1", "key": "DM1-1"}, a, "helpers", None, "w", at)
+    data = json.loads((store.ensure(ws) / picker.STARTS).read_text())
+    data["starts"]["ask:1"] = {**next(iter(data["starts"].values())), "state": "held", "ticket": None}
+    (store.ensure(ws) / picker.STARTS).write_text(json.dumps(data))
+    row = spread.build(
+        ws, [{"id": "a_1", "label": "first", "type": "subscription", "rule": store.empty_rule()}]
+    )["sources"][0]
+    assert row["starts"] == 2 and row["helpers"] == 1 and row["today"][0]["ticket"] == "t_1"

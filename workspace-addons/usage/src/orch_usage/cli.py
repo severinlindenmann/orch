@@ -426,12 +426,13 @@ def _ender(root: Path):
     return lambda ends: when.words(ends, tz)
 
 
-def gather(root: Path) -> dict:
-    """Sync what the readers see, let ended rules fall back, and return accounts with their use."""
+def gather(root: Path, recent: bool = False) -> dict:
+    """Sync what the readers see, let ended rules fall back, and return accounts with their use. recent: take the
+    Usage loop's last look when it is fresh (Settings, ORCH-4397), so no switcher runs while a page loads."""
     warnings: list[str] = []
-    found = None
+    found = switching.last_found(root, _now()) if recent else None
     try:
-        found = cswap.read()
+        found = found if found is not None else cswap.read()
     except cswap.ReaderError as e:
         warnings.append(str(e))
     if found is None and not warnings:
@@ -678,6 +679,17 @@ def run(args) -> int:
         return 0
     if cmd in ("follow", "take-over"):
         return _switcher_cmd(args, root)
+    if cmd == "stops":  # ORCH-4397: Settings > Your helper, Subscriptions
+        view = page.stops(gather(root, recent=True), root)
+        if args.json:
+            print(json.dumps(view, ensure_ascii=False))
+            return 0
+        for a in view["accounts"]:
+            print(f"{a['label']}: " + ", ".join(
+                f"{r['label']} {r['used'] if r['used'] is not None else '-'}% stop {r['stop'] if r['stop'] is not None else 'none'}"
+                for r in a.get("rows", [])
+            ) if a.get("rows") else f"{a['label']}: {a['type']}")
+        return 0
     if cmd == "history":
         rows = store.history(root)
         if args.account and args.account.strip().lower() in (share_mod.ACCOUNT, share_mod.LABEL.lower()):
@@ -1372,6 +1384,7 @@ def main(argv=None) -> int:
     s.add_argument("--message", help="the chat message with the person's words, quoted on the card")
     s.add_argument("--dry-run", action="store_true", help="only show the rule now and after; no card")
     s.add_argument("--by", help=BY)
+    p("stops", "Where each subscription stops taking new helpers: per window and per model, with its use now")
     s = p("history", "Every rule change and switch, newest first")
     s.add_argument("--account", help="only this account (name or number)")
     s = p("limit", "Set how far an account may go: a %% or dollars")

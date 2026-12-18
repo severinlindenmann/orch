@@ -3706,6 +3706,56 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
  .usage-bar .bulk-actions{margin-left:auto}
  .usage-bar .bulk-actions .btn{min-height:36px}
 }
+/* ORCH-4397 (owner picked draft D, 18 Dec): where each subscription stops taking new helpers, and which account each
+   helper started on today. .stop-bar: used now (--used) with a line where it stops (--stop; .is-none: no stop,
+   .is-near 2 points under it, .is-at at or past it). .stop-row: one window or model of a subscription in Settings (its
+   name and reset; the bar and how far it is; the Stop at field with a Saved mark, .stop-saved). .stop-past: the line
+   under a bar that is past its stop. .split-bar: today's starts per account as parts of one bar (data-tone 1..3, never
+   the teal and amber of the use bars) with its legend (.split-legend, .split-key). .start-row: one helper start (time,
+   ticket, why) with its model and account chips (.acc-chip with the account's tone). */
+.usage-tiles:has(>.usage-tile.is-sub){grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))}
+.stop-bar{--used:0;--stop:100;position:relative;display:block;height:var(--s2);border-radius:var(--s1);background:var(--surface-3)}
+.stop-bar-fill{position:absolute;inset:0 auto 0 0;width:calc(min(var(--used),100) * 1%);border-radius:var(--s1);background:var(--brand)}
+.stop-bar.is-near .stop-bar-fill,.stop-bar.is-at .stop-bar-fill{background:var(--warning)}
+.stop-bar-line{position:absolute;top:calc(var(--s1) * -1);bottom:calc(var(--s1) * -1);left:calc(var(--stop) * 1%);width:2px;margin-left:-1px;border-radius:1px;background:var(--text);box-shadow:0 0 0 2px var(--surface)}
+.stop-bar.is-none .stop-bar-line{display:none}
+.stop-row{display:grid;grid-template-columns:168px minmax(0,1fr) 260px;gap:var(--s2) var(--s5);align-items:center;padding:var(--s3) var(--s4)}
+.stop-row+.stop-row,.card-h+.stop-row{border-top:1px solid var(--border)}
+.stop-row-l{display:grid;gap:2px;min-width:0}
+.stop-row-m{display:grid;gap:var(--s2);min-width:0}
+.stop-box{display:flex;align-items:center;justify-content:flex-end;gap:var(--s2);min-width:0;white-space:nowrap}
+.stop-box .usage-num{width:calc(var(--s9) + var(--s5))}
+.stop-saved{order:-1}
+.stop-past{color:var(--warning)}
+.split-bar{display:flex;gap:2px;height:var(--s5);border-radius:var(--r1);overflow:hidden}
+.split-seg{flex:var(--n) 1 0;display:grid;align-items:center;min-width:0;padding-inline:var(--s2);font-size:12px;font-weight:600;color:var(--on-brand);white-space:nowrap;overflow:hidden}
+.split-seg[data-tone="1"],.split-key[data-tone="1"]{background:var(--info)}
+.split-seg[data-tone="2"],.split-key[data-tone="2"]{background:var(--chart-4)}
+.split-seg[data-tone="3"],.split-key[data-tone="3"]{background:var(--text-muted)}
+.split-key{flex:none;display:inline-block;width:var(--s3);height:var(--s3);border-radius:3px;background:var(--surface-3)}
+.split-legend{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s4);font-size:13px;line-height:18px}
+.split-legend>span{display:inline-flex;align-items:center;gap:var(--s2)}
+.acc-chip{display:inline-flex;align-items:center;gap:var(--s1)}
+.acc-chip .split-key{width:var(--s2);height:var(--s2)}
+.acc-chip[data-tone="1"]{border-color:var(--info)}
+.acc-chip[data-tone="2"]{border-color:var(--chart-4)}
+.acc-chip[data-tone="3"]{border-color:var(--text-muted)}
+.start-row{align-items:flex-start;padding-block:var(--s2)}
+.start-row .usage-when{min-width:3.25em}
+.start-row-t{display:grid;gap:2px;min-width:0;flex:1}
+.start-why{color:var(--text-faint)}
+.start-why::after{content:":"}
+.start-row-c{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s1);flex:none;max-width:50%}
+@media (max-width:720px){
+ .stop-row{grid-template-columns:minmax(0,1fr);gap:var(--s2)}
+ .stop-row-l{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s1) var(--s2)}
+ .stop-box{justify-content:flex-start}
+ .stop-box .stop-saved{order:1}
+ .stop-box .usage-num{width:calc(var(--s9) + var(--s7))}
+ .start-row{flex-wrap:wrap}
+ .start-row-t{flex-basis:calc(100% - 5em)}
+ .start-row-c{max-width:none;justify-content:flex-start;padding-left:calc(3.25em + var(--s3))}
+}
 /* ORCH-3439: the table block carries its own base, so a page that loads widgets.css without components.css (the relay
    admin page) still gets left headings and row lines. Wholly inside :where() (no weight), so any other rule wins and
    pages with components.css look the same. */

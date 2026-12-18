@@ -482,7 +482,7 @@ def _go(
             root, a["id"], store.KIND_WORDS[kind], at
         )  # ORCH-3841: the loop keeps it a while
     # ORCH-4397: which account this start ran on and why, for the Usage page's Started today
-    ran, why = a, why_words(skipped)
+    ran, why = a, why_words(skipped, a)
     if sub is not None and not sub.use.active and not str(out.get("say", "")).startswith("Switched"):
         ran, why = (
             _in_use(root, found) or a,
@@ -500,12 +500,25 @@ def _in_use(root: Path, found) -> dict | None:
     return next((x for x in store.load(root)["accounts"] if (x.get("source") or {}).get("key") == key), None)
 
 
-def why_words(skipped: list[str] | None) -> str:
-    """Why a start went to its account: the first account in the order passed over (with its reason), else that
-    it is the first in the order with room."""
-    if skipped:
-        return f"{skipped[0]}" + (f" (and {len(skipped) - 1} more)" if len(skipped) > 1 else "")
-    return "first in your order with room"
+_STOP = re.compile(r"(?P<acc>.+?): (?P<what>.+?) (?P<pct>[\d.]+)%(?:,)? (?:of|switches early at) (?P<stop>[\d.]+)%(?P<soon>, reached in under .*)?")
+_WIN = {"5 hours": "5-hour", "week": "week"}
+
+
+def why_words(skipped: list[str] | None, a: dict | None = None) -> str:
+    """Why a start went to its account, in one or two short sentences for the Usage page (ORCH-4397): the first
+    account in the order it passed over and why, then that this one was next; else that it was first with room."""
+    if not skipped:
+        return "First in your order, and it had room."
+    m = _STOP.fullmatch(skipped[0])
+    if m:
+        what = _WIN.get(m["what"], m["what"])
+        verb = "is close to" if m["soon"] else "reached"
+        text = f"{m['acc']} {verb} its {what} stop at {m['stop']}% ({m['pct']}% used)."
+    else:
+        text = skipped[0].rstrip(".") + "."
+        text = text[0].upper() + text[1:]
+    nxt = f" {a['label']} is next and had room." if a else ""
+    return (text + nxt)[:200]
 
 
 def _switch_for(
