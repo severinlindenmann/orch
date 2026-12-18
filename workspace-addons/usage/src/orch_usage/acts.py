@@ -5,6 +5,8 @@ the rules, refusals and history lines are the CLI's own:
 
     limit      <account>:<period>:<value>[:<YYYY-MM-DD>]   value: 90, 90%, $100 or none (remove that limit)
     period     <account>:<old period>:<new period>[:<YYYY-MM-DD>]
+    stop       <account>:<model>:<percent|none>   a subscription's stop for one model (haiku sonnet opus fable),
+               a percent of that model's week (ORCH-4397)
     order      <account>:up | <account>:down | <account>:<place>   (place: 1 is used first)
     on, off    <account>
     end        <account>:<YYYY-MM-DD>[T<HH:MM>] | <account>:reset | <account>:none   (the workspace's time zone)
@@ -38,6 +40,7 @@ VERBS = (
     "limit",
     "period",
     "order",
+    "stop",
     "on",
     "off",
     "end",
@@ -69,6 +72,7 @@ PATTERNS = {
     "limit": re.compile(rf"({_ACC}):({_PERIOD}):({_VALUE})(?::({_DAY}))?"),
     "period": re.compile(rf"({_ACC}):({_PERIOD}):({_PERIOD})(?::({_DAY}))?"),
     "order": re.compile(rf"({_ACC}):(up|down|[1-9]\d{{0,2}})"),
+    "stop": re.compile(rf"({_ACC}):({'|'.join(store.MODEL_FAMILIES)}):(none|\d{{1,3}}(?:\.\d{{1,2}})?%?)"),
     "on": re.compile(rf"({_ACC})"),
     "off": re.compile(rf"({_ACC})"),
     "end": re.compile(rf"({_ACC}):({_DAY_TIME}|reset|none)"),
@@ -108,6 +112,10 @@ def argv_for(root: Path, verb: str, target: str, by: str | None) -> list[str]:
     if verb == "limit":
         acc, period, value, until = g
         return ["limit", acc, value, "--period", period, *(["--until", until] if until else []), *who]
+    if verb == "stop":
+        acc, model, value = g
+        value = value if value == "none" or value.endswith("%") else value + "%"
+        return ["limit", acc, value, "--model", model, *who]
     if verb == "period":
         acc, old, new, until = g
         return ["period", acc, new, "--of", old, *(["--until", until] if until else []), *who]

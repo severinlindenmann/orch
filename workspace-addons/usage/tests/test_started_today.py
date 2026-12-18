@@ -7,6 +7,7 @@ expires as crashed); the Today section lists them per account, newest first.
 import json
 from datetime import UTC, datetime
 
+from conftest import jrun
 from test_model_stops import _two_accounts
 from test_routing import _switch_to, req
 
@@ -95,3 +96,25 @@ def test_the_page_list_is_capped_but_the_count_is_exact(ws):
     )["sources"][0]
     assert row["starts"] == spread.TODAY_MAX + 3 and len(row["today"]) == spread.TODAY_MAX
     assert row["today"][0]["at"] > row["today"][-1]["at"]
+
+
+def test_the_page_sets_and_removes_a_model_stop(cli, fake_switcher, ws):
+    from orch_usage import acts
+
+    jrun(cli, "list")
+    a = store.find(store.load(ws)["accounts"], "first")
+    assert acts.argv_for(ws, "stop", f"{a['id']}:fable:48", "human:o") == [
+        "limit", a["id"], "48%", "--model", "fable", "--by", "human:o",
+    ]  # fmt: skip
+    for bad in (f"{a['id']}:gpt:48", f"{a['id']}:fable:$5", f"{a['id']}:fable:1000", "first:fable:48"):
+        try:
+            acts.argv_for(ws, "stop", bad, None)
+            raise AssertionError(bad)
+        except store.Refused:
+            pass
+    code, _out, _ = cli("act", "stop", f"{a['id']}:fable:48", "--by", "human:o")
+    assert code == 0 and store.find(store.load(ws)["accounts"], "first")["rule"]["model_stops"] == {
+        "fable": 48
+    }
+    code, _out, _ = cli("act", "stop", f"{a['id']}:fable:none", "--by", "human:o")
+    assert code == 0 and "model_stops" not in store.find(store.load(ws)["accounts"], "first")["rule"]
