@@ -625,7 +625,12 @@ def _go(
         )  # ORCH-3841: the loop keeps it a while
     # ORCH-4397: which account this start ran on and why, for the Usage page's Started today
     ran, why = a, why_words(skipped, a)
-    if sub is not None and not per and not sub.use.active and not str(out.get("say", "")).startswith("Switched"):
+    if (
+        sub is not None
+        and not per
+        and not sub.use.active
+        and not str(out.get("say", "")).startswith("Switched")
+    ):
         ran, why = (
             _in_use(root, found) or a,
             out.get("say") or why,
@@ -642,7 +647,9 @@ def _in_use(root: Path, found) -> dict | None:
     return next((x for x in store.load(root)["accounts"] if (x.get("source") or {}).get("key") == key), None)
 
 
-_STOP = re.compile(r"(?P<acc>.+?): (?P<what>.+?) (?P<pct>[\d.]+)%(?:,)? (?:of|switches early at) (?P<stop>[\d.]+)%(?P<soon>, reached in under .*)?")
+_STOP = re.compile(
+    r"(?P<acc>.+?): (?P<what>.+?) (?P<pct>[\d.]+)%(?:,)? (?:of|switches early at) (?P<stop>[\d.]+)%(?P<soon>, reached in under .*)?"
+)
 _WIN = {"5 hours": "5-hour", "week": "week"}
 
 

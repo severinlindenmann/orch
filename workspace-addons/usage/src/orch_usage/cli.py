@@ -686,10 +686,15 @@ def run(args) -> int:
             print(json.dumps(view, ensure_ascii=False))
             return 0
         for a in view["accounts"]:
-            print(f"{a['label']}: " + ", ".join(
-                f"{r['label']} {r['used'] if r['used'] is not None else '-'}% stop {r['stop'] if r['stop'] is not None else 'none'}"
-                for r in a.get("rows", [])
-            ) if a.get("rows") else f"{a['label']}: {a['type']}")
+            print(
+                f"{a['label']}: "
+                + ", ".join(
+                    f"{r['label']} {r['used'] if r['used'] is not None else '-'}% stop {r['stop'] if r['stop'] is not None else 'none'}"
+                    for r in a.get("rows", [])
+                )
+                if a.get("rows")
+                else f"{a['label']}: {a['type']}"
+            )
         return 0
     if cmd == "history":
         rows = store.history(root)

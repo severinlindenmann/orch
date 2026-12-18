@@ -539,6 +539,9 @@ def stops(data: dict, root: Path) -> dict:
         else:
             c = a.get("credit") or {}
             row["spent_month"] = c.get("spent_month")
-            row["limits"] = [{"value": lim["value"], "unit": lim.get("unit"), "period": lim["period"]} for lim in a["limits"]]
+            row["limits"] = [
+                {"value": lim["value"], "unit": lim.get("unit"), "period": lim["period"]}
+                for lim in a["limits"]
+            ]
         out.append(row)
     return {"accounts": out}

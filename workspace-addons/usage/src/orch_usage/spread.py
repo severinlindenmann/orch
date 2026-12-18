@@ -48,7 +48,9 @@ def _starts(root: Path) -> list[dict]:
         return []
     if not isinstance(data, dict) or data.get("schema") != SCHEMA or not isinstance(data.get("starts"), dict):
         return []
-    return [e for e in data["starts"].values() if isinstance(e, dict) and e.get("state") in (*COUNTED, ROUTED)]
+    return [
+        e for e in data["starts"].values() if isinstance(e, dict) and e.get("state") in (*COUNTED, ROUTED)
+    ]
 
 
 def _money(e: dict) -> float:
