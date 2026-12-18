@@ -3032,6 +3032,10 @@ def _main(argv: list[str] | None, watchdog) -> int:
                 return addons.dispatch(root, argv[0], argv[1:])
             if argv[0] in addons.SHIPPED_ADDONS:  # a shipped add-on that is off here: say how to turn it on
                 raise Refused(addons.not_on_message(root, argv[0]))
+            from orch import addonown
+
+            if addonown.is_own(root, argv[0]):  # made here, not on (or changed): say how (ORCH-4321)
+                raise Refused(addons.not_on_message(root, argv[0]))
         args = parser.parse_args(argv)
         _resolve_keys(args, root)
         with diag.span(

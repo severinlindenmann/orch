@@ -355,7 +355,7 @@ def _call(
     if sub == "start":
         env = launchenv.with_tmux(env)  # a short PATH never hides an installed tmux (ORCH-2367)
     env = addons.addon_env(m, env)  # an add-on from a link: the cleaned environment (ORCH-4320)
-    argv = [addons.python_of(m), "-P", "-m", m["run"], sub, "--json"]
+    argv = addons.command(m, sub, "--json")
     if sub == "start":
         # under launchd / systemd, so what it starts never belongs to the terminal (ORCH-3317)
         try:

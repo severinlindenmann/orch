@@ -403,6 +403,9 @@ def _addon_add(d, args) -> str:
 
 
 def _addon_check(data, args) -> str:
+    made_here = "own-addons" in str(args.name).replace("\\", "/").split("/")
+    if isinstance(data, dict) and data.get("ok") and made_here:  # only a person turns it on (ORCH-4321)
+        return "try every command with orch addon try, then ask the person to turn it on: orch ask"
     if isinstance(data, dict) and data.get("ok"):
         return f"turn it on with: orch addon add {args.name}"
     return f"fix what is listed, then run orch addon check {args.name} again"
@@ -546,6 +549,11 @@ HINTS = {
     "addon update": "check it still works: orch addon list",
     "addon back": "orch addon list",
     "addon check": _addon_check,
+    # an add-on made in this workspace (ORCH-4321): write it, try each command, then ask the person
+    "addon new": lambda data, args: (
+        f"write its commands in main.py, then: orch addon check ./.orch/own-addons/{args.name}"
+    ),
+    "addon try": "try every command, then ask the person to turn it on: orch ask",
     "manager start": "talk to it in Focus, or join it: orch manager status",
     "manager stop": "start it again any time: orch manager start",
     "manager status": "orch manager start",

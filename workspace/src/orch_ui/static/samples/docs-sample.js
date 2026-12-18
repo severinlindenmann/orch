@@ -1042,6 +1042,92 @@ window.DOCS_SAMPLE = {
    "group": "orch"
   },
   {
+   "id": "addons-made-here",
+   "icon": "puzzle",
+   "title": "An add-on made here",
+   "one": "A helper can write a small add-on into the workspace folder. It runs only after you say yes on this computer.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You ask for one on a ticket",
+     "detail": "For example: a card for the office printer with its ink and the last documents."
+    },
+    {
+     "who": "helper",
+     "text": "A helper writes it from the template",
+     "detail": "One description file and one Python file in the workspace folder, plus its skill. It tries every command once."
+    },
+    {
+     "who": "helper",
+     "text": "It asks you to turn it on",
+     "detail": "A question card on the ticket. A helper can never turn it on itself."
+    },
+    {
+     "who": "you",
+     "text": "You read its card and turn it on",
+     "detail": "Settings, Add-ons, Made here: who made it, what it adds, what it may touch. One click."
+    },
+    {
+     "who": "orch",
+     "text": "orch keeps a copy of exactly that version",
+     "detail": "Its page, Home card and command run from that copy."
+    },
+    {
+     "who": "other",
+     "text": "A teammate changes it in git",
+     "detail": "The new version is off here until you look at the change."
+    },
+    {
+     "who": "you",
+     "text": "You look at the change and say yes again",
+     "detail": "The card names who changed it, shows the change and marks anything new it may touch.",
+     "end": true
+    }
+   ],
+   "good": [
+    "Every computer gives its own yes: your team gets the add-on with the workspace, not the yes.",
+    "It is code that runs as you. orch shows what it says it touches, but cannot check it.",
+    "One name means one add-on on a computer: the same name from another workspace is refused."
+   ],
+   "related": [
+    "addons-plug"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch addon new <name>",
+      "a helper starts one from the template"
+     ],
+     [
+      "orch addon try <name> <command>",
+      "run it once without turning it on"
+     ],
+     [
+      "orch addon add <name> --preview",
+      "its card: who made it, what it adds, what changed"
+     ],
+     [
+      "orch addon add <name>",
+      "turn it on here (a person only)"
+     ]
+    ],
+    "files": [
+     [
+      ".orch/own-addons/<name>/",
+      "the add-on, in the workspace folder (in git)"
+     ],
+     [
+      "orch-addon.toml, main.py",
+      "its description and its commands"
+     ]
+    ],
+    "live": [
+     "addons"
+    ]
+   },
+   "group": "orch"
+  },
+  {
    "id": "safety",
    "icon": "lock",
    "title": "Keys and passwords",
