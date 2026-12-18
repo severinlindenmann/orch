@@ -88,6 +88,7 @@ V = {
     "pull-requests-ext": validator("addons/pull-requests/ext"),
     "factory-proposal": validator("addons/factory/proposal"),
     "lessons-list": validator("addons/lessons/list"),
+    "fleet-file": validator("addons/fleet/fleet-file"),
     "context-item": validator("addons/context/item"),
 }
 # The [workspace] agent + [agents.<name>] part of .orch/config.toml: a $def of agent-adapter.schema.json.
