@@ -1,0 +1,69 @@
+---
+name: orch-fleet
+description: Use when a person wants to set up or rebuild a whole orch installation on a Linux server (relay, publish, customer workspaces) from one fleet file, asks what a fleet file would change, or writes a fleet.yaml. Not for one workspace on a laptop (use orch init) and never for a test on a production server.
+metadata:
+  owner: "orch"
+  status: "active"
+---
+# orch fleet
+
+A fleet file (`fleet.yaml`) describes one orch installation on one Linux server: the server's roles (relay,
+publish, workspaces), the pinned versions with their checksums, where secrets are kept, the relay groups and the
+customer workspaces. `orch fleet apply` makes the server match the file; running it again changes only what differs.
+
+## Commands
+
+    orch fleet apply fleet.yaml --plan     # what would be added, changed or kept; changes nothing
+    orch fleet apply fleet.yaml --plan --json
+
+This version shows the plan only. Setting up the server and the workspaces comes in the next versions.
+
+## Rules
+
+- The file never holds a secret value. A model key is named by its store item (`item: claude-api-kunde-a`); the
+  value lives in the store. orch's secret scan refuses a file with a value that looks like a key.
+- Unknown names are refused with their line, so a typo never passes; own notes start with `x-`.
+- A workspace's Linux user, folder and code cannot change once it exists: add a new workspace instead.
+- One server per file; one installation per server.
+- Never try it out on a production server: use a throwaway server.
+
+## Firewall and getting back in
+
+`orch fleet server setup` turns the firewall on (unless `firewall: { enabled: false }`). Before it changes anything it
+saves the old firewall and sets a timer (10 minutes by default, `firewall.rollback_after`) that puts the old one back,
+also after a reboot (the time counts again from the boot). When the private network still works afterwards (a peer
+shook hands after the change, and SSH still listens on the private address) the change stays by itself. Otherwise reconnect over the private network and run
+`orch fleet server confirm` before the time it printed.
+
+It refuses to start when SSH would be cut: the private network has no address yet, or SSH does not listen there,
+and the file does not keep public SSH (`firewall.keep_public_ssh: true`).
+
+Locked out anyway: wait for the timer (the old firewall comes back), or open the server's console at the provider
+(the web console of the cloud panel, no network needed), log in as root and run `ufw disable`. Then fix the cause
+and run the setup again.
+
+## Where secrets go (store)
+
+Setup keeps the relay and publish keys (master key, admin tokens, app key) and reads the model keys from the store of
+the file. Workspace tokens are never kept: a rebuild gives each workspace a new one.
+
+- `kind: file`: a root-only folder on the server. Simple, but the secrets sit on the same server: every run says so.
+- `kind: command`: your own vault, through a small program with two words: `get <name>` prints the value (exit 3
+  when the item is missing; any other failure stops the run, so a locked vault never looks empty), and
+  `put <name>` takes the value on stdin. The values never go on a command line or into a log.
+
+Recipes ship with the add-on (folder `recipes/` of the orch_fleet package); copy one to `/usr/local/bin` as root:
+
+| Recipe | Vault | Note |
+|---|---|---|
+| `proton-pass.sh` | Proton Pass (`pass-cli`) | pass-cli takes a new value only on its command line: `put` refuses unless `/proc` is mounted with `hidepid=2` |
+| `openbao.sh` | OpenBao (`bao`, or `BAO=vault`) | kv engine under `secret/orch`, field `value`; needs `BAO_ADDR` and a token |
+| `bitwarden.sh` | Bitwarden or Vaultwarden (`bw`) | secure notes; needs `BW_SESSION` and `jq` |
+| `gopass.sh` | gopass | items under `orch/` |
+
+The first sign-in can come from `store.bootstrap`: a root-only `KEY=VALUE` file Terraform writes (mode 0600). Its
+values reach only the store program. After the last run of the first boot the file is deleted, together with
+every cloud-init copy that wrote it. The provider's metadata address still serves the user-data: the firewall
+keeps workspace users away from it (a first sign-in with the firewall off is refused), but root and the relay and
+publish service users can read it. Give a short-lived, single-use sign-in (OpenBao: a wrapped token or an
+AppRole secret-id with few uses and a short time to live) or rotate it right after the first boot.

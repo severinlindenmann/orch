@@ -1,0 +1,207 @@
+"""orch fleet check with fakes: a good installation passes, each break fails clearly, test items always go."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from test_apply import _ff
+
+from orch_fleet import checks, fleetcheck, store
+from orch_fleet.fleetfile import Refused
+
+PRIV = "100.64.0.7"
+PUB = "203.0.113.9"
+
+
+class FakeUser:
+    """One workspace user's orch: relay, publish and the files it makes."""
+
+    def __init__(self, world, name):
+        self.world, self.name, self.sysm = world, name, world
+        self.orch = Path("/opt/orch/bin/orch")
+
+    def run(self, argv, cwd=None, stdin=None, check=True):
+        self.world.ran.append((self.name, list(argv)))
+        if argv[:2] == ["rm", "-rf"]:
+            self.world.removed.append(argv[2])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def orch_cmd(self, folder, *args, stdin=None, check=True):
+        self.world.ran.append((self.name, ["orch", *args]))
+        if args[:2] == ("publish", "delete"):
+            self.world.items.discard(args[2])
+            return subprocess.CompletedProcess(args, 1 if self.world.stuck == args[2] else 0, "", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    def orch_json(self, folder, *args):
+        w = self.world
+        w.ran.append((self.name, ["orch", *args, "--json"]))
+        if args[:2] == ("relay", "send"):
+            if w.relay_down:
+                return {"sent": False, "problem": "relay not reachable"}
+            w.inbox[args[2]] = "m_1"
+            return {"sent": True, "id": "m_1"}
+        if args[:2] == ("relay", "inbox"):
+            return {"items": [{"id": w.inbox[self.name]}] if self.name in w.inbox else []}
+        if args[:2] == ("publish", "file"):
+            w.items.add("f_1")
+            return {"id": "f_1", "url": "https://publish.kunde-x.example/f/f_1"}
+        if args[:2] == ("publish", "new"):
+            return {"name": Path(args[3]).name}
+        if args[:2] == ("publish", "app"):
+            name = Path(args[2]).name
+            w.items.add(name)
+            return {"name": name, "status": "running", "link": f"https://publish.kunde-x.example/a/{name}/"}
+        raise AssertionError(args)
+
+
+class World:
+    def __init__(self):
+        self.ran, self.removed, self.inbox, self.items = [], [], {}, set()
+        self.relay_down = False
+        self.stuck = None
+        self.release = "0.9.3"
+        self.answers = {}
+        self.key_status = 200
+        self.open_ports = set()
+        self.keys_seen = []
+
+    def sleep(self, s):
+        pass
+
+    def get(self, url):
+        if url in self.answers:
+            return self.answers[url]
+        if url.endswith("/health"):
+            return 200, "ok b3b88f76"  # the build id, as the released programs answer
+        if "/admin/api" in url:
+            return 404, ""
+        return 200, "page"
+
+    def post_json(self, url, headers, body):
+        self.keys_seen.append(headers["x-api-key"])
+        assert body["max_tokens"] == 1
+        return self.key_status, {}
+
+    def tcp_open(self, host, port):
+        return port in self.open_ports
+
+
+@pytest.fixture
+def world(monkeypatch):
+    w = World()
+    # the version comes from the program (--version); /health only says ok and the build id
+    monkeypatch.setattr(
+        fleetcheck.pinned, "installed_version", lambda role, sysm: w.release if role == "relay" else "0.7.1"
+    )
+    monkeypatch.setattr(checks, "run", lambda *a, **k: [{"check": "isolation", "ok": True, "line": "x"}])
+    monkeypatch.setattr(
+        fleetcheck, "firewall_drift", lambda *a: {"check": "firewall as set up", "ok": True, "line": ""}
+    )
+    return w
+
+
+@pytest.fixture
+def st(tmp_path):
+    s = store.FileStore(tmp_path / "store")
+    s.put("claude-api-kunde-a", "sk-test-a")
+    s.put("claude-api-kunde-b", "sk-test-b")
+    return s
+
+
+def _inside(world, st, **kw):
+    return fleetcheck.inside(
+        _ff(), world, st, lambda w: FakeUser(world, w["name"]), PRIV, "fc12180000abcd", **kw
+    )
+
+
+def test_a_good_installation_passes_and_leaves_nothing(world, st):
+    lines = _inside(world, st)
+    assert fleetcheck.summary(lines)["ok"], [x for x in lines if not x["ok"]]
+    names = {x["check"] for x in lines}
+    assert {"relay answers with 0.9.3", "message round trip", "kunde-a: file share", "kunde-a: app",
+            "kunde-a: dashboard opens", "kunde-b: helper model answers", "test items removed"} <= names  # fmt: skip
+    assert "kunde-b: app" not in names  # its file says apps: false
+    assert world.items == set() and "/home/kunde-a/fc12180000abcd" in world.removed
+    assert world.keys_seen == ["sk-test-a", "sk-test-b"]
+    assert "sk-test" not in json.dumps(lines)
+
+
+@pytest.mark.parametrize(
+    ("broken", "check"),
+    [
+        (lambda w: setattr(w, "release", "0.9.2"), "relay answers with 0.9.3"),
+        (lambda w: setattr(w, "relay_down", True), "message round trip"),
+        (
+            lambda w: w.answers.update({"https://publish.kunde-x.example/f/f_1/meta": (404, "")}),
+            "kunde-a: file share",
+        ),
+        (lambda w: w.answers.update({f"http://{PRIV}:8421/": (None, "refused")}), "kunde-a: dashboard opens"),
+        (lambda w: setattr(w, "key_status", 401), "kunde-a: helper model answers"),
+        (lambda w: setattr(w, "stuck", "f_1"), "test items removed"),
+    ],
+)
+def test_each_break_fails_clearly(world, st, broken, check):
+    broken(world)
+    lines = _inside(world, st)
+    assert check in [x["check"] for x in lines if x["ok"] is False], lines
+    assert not fleetcheck.summary(lines)["ok"]
+
+
+def test_no_agent_says_not_checked(world, st):
+    lines = _inside(world, st, with_agent=False)
+    assert world.keys_seen == []
+    x = next(x for x in lines if x["check"] == "kunde-a: helper model answers")
+    assert x["ok"] is None and fleetcheck.summary(lines)["not_checked"] >= 2
+
+
+def test_a_check_that_breaks_is_a_failed_line_and_items_still_go(world, st, monkeypatch):
+    monkeypatch.setattr(fleetcheck, "dashboard", lambda *a: (_ for _ in ()).throw(OSError("boom")))
+    lines = _inside(world, st)
+    bad = {x["check"]: x["line"] for x in lines if x["ok"] is False}
+    assert bad == {"kunde-a: dashboard opens": "OSError: boom", "kunde-b: dashboard opens": "OSError: boom"}
+    assert world.items == set() and "kunde-a: app" in {x["check"] for x in lines}
+
+
+def test_the_message_is_marked_done(world, st):
+    _inside(world, st)
+    assert ("kunde-b", ["orch", "relay", "done", "m_1"]) in world.ran
+
+
+def test_the_release_must_match_exactly(world, st):
+    world.release = "0.9.31"
+    assert "relay answers with 0.9.3" in [x["check"] for x in _inside(world, st) if x["ok"] is False]
+
+
+@pytest.mark.parametrize("rid", ["../..", "fc0001", "fc12180000abcd; rm -rf /", ""])
+def test_only_real_run_ids(world, st, rid):
+    with pytest.raises(Refused, match="not a run id"):
+        fleetcheck.inside(_ff(), world, st, lambda w: FakeUser(world, w["name"]), PRIV, rid)
+
+
+def test_confirm_only_when_the_server_part_really_ran():
+    ok = [
+        {"check": "firewall as set up", "ok": True, "line": ""},
+        {"check": "test items removed", "ok": True, "line": ""},
+    ]
+    assert fleetcheck.may_confirm(ok + [{"check": "x: helper model answers", "ok": None, "line": "skipped"}])
+    assert not fleetcheck.may_confirm(ok + [{"check": "x", "ok": False, "line": ""}])
+    assert not fleetcheck.may_confirm([{"check": "server part over ssh", "ok": None, "line": ""}])
+    assert not fleetcheck.may_confirm([{"check": "firewall as set up", "ok": None, "line": "off"}, ok[1]])
+
+
+def test_outside_sees_open_admin_ports_and_public_admin(world):
+    assert all(x["ok"] for x in fleetcheck.outside(_ff(), world, PUB))
+    world.open_ports = {8412, 22}
+    world.answers["https://publish.kunde-x.example/admin/api/workspaces"] = (200, "")
+    bad = {x["check"]: x["line"] for x in fleetcheck.outside(_ff(), world, PUB) if not x["ok"]}
+    assert bad["closed to the world"] == f"open on {PUB}: 8412, 22"
+    assert "publish admin not public" in bad
+
+
+def test_relay_down_fails_even_with_the_right_program(world, st):
+    world.answers["http://127.0.0.1:8103/health"] = (None, "refused")
+    bad = [x for x in _inside(world, st) if x["ok"] is False]
+    assert [x["check"] for x in bad] == ["relay answers with 0.9.3"]
+    assert "program says 0.9.3" in bad[0]["line"]

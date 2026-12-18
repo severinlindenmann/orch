@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 from pathlib import Path
 
 from orch import harness, skillstatus
@@ -125,6 +126,16 @@ def skill_text(source: Path) -> str:
     return text.decode("utf-8")
 
 
+def _owner_can_write(dest: Path) -> None:
+    """The copy belongs to the workspace: orch installed read-only (one install for every user of a server) must
+    not leave read-only files that the next install or update cannot replace."""
+    for p in (dest, *dest.rglob("*")):
+        if not p.is_symlink():
+            mode = p.stat().st_mode
+            if not mode & stat.S_IWUSR:
+                os.chmod(p, mode | stat.S_IWUSR)
+
+
 def install_skill(root: Path, name: str, source: Path) -> None:
     """Copy a skill folder to .orch/harness/skills/<name>/ (replaced whole, minus the block file); the
     links come from apply_agent_files. Files an add-on wrote into the folder (relay's workspaces.json) stay."""
@@ -138,6 +149,7 @@ def install_skill(root: Path, name: str, source: Path) -> None:
                 keep[f.name] = f.read_bytes()
         shutil.rmtree(dest)
     shutil.copytree(source, dest, ignore=shutil.ignore_patterns(*BLOCK_FILES, "description.toml", "topics"))
+    _owner_can_write(dest)
     for fn, data in keep.items():
         (dest / fn).write_bytes(data)
     if (source / "topics").is_dir():

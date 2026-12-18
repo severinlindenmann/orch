@@ -1,5 +1,6 @@
 """The core skill = SKILL.md + topics/*.md; with no topic files it is exactly SKILL.md."""
 
+import os
 import shutil
 
 import pytest
@@ -53,3 +54,19 @@ def test_packaged_skill_ships_the_topics_folder():
 @pytest.mark.parametrize("name", ["SKILL.md"])
 def test_core_skill_file_exists(name):
     assert (skills.packaged_skills_dir() / "orch" / name).is_file()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="read-only install folders: POSIX file modes")
+def test_install_from_a_read_only_orch_install(tmp_path, proj):
+    """One orch installed read-only for every user of a server (fleet): the copy is the workspace's own."""
+    _, src = _copy_without_topics(tmp_path)
+    for p in (*src.rglob("*"), src):
+        os.chmod(p, 0o555 if p.is_dir() else 0o444)
+    try:
+        skills.install_skill(proj, "orch", src)
+        dest = skills.harness_skill(proj, "orch")
+        assert os.access(dest / "SKILL.md", os.W_OK) and os.access(dest, os.W_OK)
+        skills.install_skill(proj, "orch", src)  # a second install (update) replaces it
+    finally:
+        for p in (src, *src.rglob("*")):
+            os.chmod(p, 0o755 if p.is_dir() else 0o644)
