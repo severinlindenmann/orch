@@ -55,7 +55,8 @@
     "Linux servers with systemd only. orch fleet runs as root; each workspace's steps run as its own user.",
     "Apps run in Kiri, never Docker.",
     "The store is a folder on the server (it warns on every run) or your own vault through a small recipe.",
-    "Given a ticket, the check puts its report there and records each check."
+    "Given a ticket, the check puts its report there and records each check.",
+    "A rebuilt server gets its server keys back from the store, not the relay's messages: move those as relay/deploy/MOVE.md says."
    ],
    "related": [
     "relay",
@@ -63,6 +64,10 @@
    ],
    "tech": {
     "cmds": [
+     [
+      "cloud-init status --wait",
+      "on the new server: waits for the first boot to end"
+     ],
      [
       "orch fleet apply <file> --plan",
       "what a run would change, nothing done"
@@ -92,6 +97,10 @@
      [
       "/var/lib/orch-fleet",
       "run journal, firewall record and check reports"
+     ],
+     [
+      "/var/lib/orch-fleet/result.json",
+      "how the last run ended: the failed step and the line to run again"
      ]
     ],
     "live": [
