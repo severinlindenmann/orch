@@ -124,7 +124,33 @@ def _addon_files_mark(root: Path) -> tuple:
                 mark.append((st.st_mtime_ns, st.st_size))
             except OSError:
                 mark.append(None)
+    mark.append(_own_files_mark(root))
     return tuple(mark)
+
+
+def _own_files_mark(root: Path) -> tuple:
+    """The add-ons made in this workspace (ORCH-4321): a helper makes or changes one while the page is open, and
+    the Made here row, its banner and a changed card show at the next poll, not after the 120 s rebuild."""
+    top = root / ".orch" / "own-addons"
+    out = []
+    with contextlib.suppress(OSError):
+        for d in sorted(top.iterdir())[:50]:
+            if not d.is_dir() or d.is_symlink():
+                continue
+            seen = 0
+            # stops after 200 files, never follows links
+            for parent, dirs, files in os.walk(d, followlinks=False):
+                dirs[:] = sorted(x for x in dirs if not os.path.islink(os.path.join(parent, x)))
+                for name in sorted(files):
+                    seen += 1
+                    with contextlib.suppress(OSError):
+                        st = os.lstat(os.path.join(parent, name))
+                        out.append(
+                            (os.path.relpath(os.path.join(parent, name), top), st.st_mtime_ns, st.st_size)
+                        )
+                if seen >= 200:
+                    break
+    return tuple(out)
 
 
 def _argv0(orch_bin):
@@ -2129,6 +2155,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
                 "detail": _addon_detail(root, r["name"]),
                 **_tier(r),
                 **_link(r),
+                **_own(r),
                 # core says: part of orch, only turned off; so does the Built in tier of the marketplace index
                 "removable": r["name"] not in _core_addons() and r.get("tier") != "built-in",
                 # the add-on page of a live-session add-on carries the Typing switch
@@ -2192,6 +2219,37 @@ def _link(r: dict) -> dict:
                 for k in ("network", "reads", "programs", "secrets")
             },
             "can_go_back": r.get("can_go_back") is True,
+        }
+    }
+
+
+def _own(r: dict) -> dict:
+    """An add-on made in this workspace (ORCH-4321): its state here (on, off, new = ready to turn on, changed =
+    needs a new yes, broken), who made or last changed it, the content hash the Turn on click binds to."""
+    if r.get("source") != "own" or not isinstance(r.get("own"), dict):
+        return {}
+    o, made = r["own"], r["own"].get("made") if isinstance(r["own"].get("made"), dict) else {}
+    st = o.get("state") if o.get("state") in ("on", "off", "new", "changed", "broken") else "broken"
+    perms = r.get("permissions") if isinstance(r.get("permissions"), dict) else {}
+    h = o.get("hash")
+    return {
+        "own": {
+            "state": st,
+            "version": str(r.get("version") or "")[:20],
+            "hash": h if isinstance(h, str) and re.fullmatch(r"[0-9a-f]{64}", h) else None,
+            "problem": str(o.get("problem") or "")[:300],
+            "made": {k: str(made.get(k) or "")[:120] for k in ("by", "commit", "when", "subject")}
+            | {"saved": made.get("saved") is True, "git": made.get("git") is True},
+            "permissions": {
+                k: [str(x)[:120] for x in perms.get(k, []) if isinstance(x, str)][:20]
+                for k in ("network", "reads", "programs", "secrets")
+            },
+            "home_card": [
+                str(c.get("title") or "")[:40] for c in r.get("home_card") or [] if isinstance(c, dict)
+            ][:3],
+            "tab": str((r.get("dashboard") or {}).get("label") or "")[:24]
+            if isinstance(r.get("dashboard"), dict)
+            else "",
         }
     }
 
