@@ -209,7 +209,7 @@ def test_a_live_session_opens_claude_code_with_its_own_sign_in(local, run, monke
 
 def test_chat_stays_on_this_computer_and_a_local_helper_answers_it(local, run, monkeypatch):
     root, report = local
-    code, out, err = run("chat", "say", "Hello, what is open today?", "--by", "human:t", "--json")
+    code, out, err = run("chat", "say", "Hello, what is open right now?", "--by", "human:t", "--json")
     assert code == 0, err
     said = json.loads(out)
     assert not said["sent"]  # no relay: the text stays here, and that is not an error
@@ -225,7 +225,7 @@ def test_chat_stays_on_this_computer_and_a_local_helper_answers_it(local, run, m
     [call] = _calls(report)
     assert call["ticket"] == gid and call["gateway_env"] == []
     texts = [m.get("text") for d in chat.days(root) for m in chat._read_day(root, d["day"])["messages"]]
-    assert "Hello, what is open today?" in texts and "Hello from this computer." in texts
+    assert "Hello, what is open right now?" in texts and "Hello from this computer." in texts
 
 
 # ---------------------------------------------------------------- setup and start never ask for a gateway
