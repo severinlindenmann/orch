@@ -2998,6 +2998,17 @@ def _agent_environ(root: Path) -> dict:
     return {**env, "ORCH_ROOT": str(root)}
 
 
+def _mcp_env(root: Path, tid: str) -> dict:
+    """ORCH-4406: the MCP sign-in tokens of the servers this start hands over, as env (refreshed
+    first; never in a file). Never blocks a start."""
+    try:
+        from orch import mcpsignin
+
+        return mcpsignin.helper_env(root, tid)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def open_log(path: Path):
     """A run's output file: private (0600) from the first byte, appended to; an old one is made private."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -3299,6 +3310,7 @@ def _wrap(
         tickets.run_started(root, tid, run, name)
     env = {
         **_agent_environ(root),
+        **_mcp_env(root, tid),  # before the tool's own settings and orch's names: never over them
         **adapters.run_env(name, root),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,
@@ -3554,6 +3566,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         tickets.run_started(root, tid, run, name)
     env = {
         **_agent_environ(root),
+        **_mcp_env(root, tid),  # before the tool's own settings and orch's names: never over them
         **adapters.run_env(name, root),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,

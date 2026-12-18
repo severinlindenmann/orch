@@ -807,6 +807,8 @@ HINTS = {
     "mcp add": "see it and whether it waits for a person's OK: orch mcp list",
     "mcp remove": "orch mcp list",
     "mcp ok": "helpers get it from their next start: orch mcp list",
+    "mcp signin": "every helper tool gets the sign-in from its next start: orch mcp list",
+    "mcp signout": "helpers get no sign-in for it from their next start: orch mcp list",
     "skill check": "after you change a skill, run it again: orch skill check",
     "skill list": "orch skill show <name>",
     "skill show": "orch skill check <name>",

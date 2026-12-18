@@ -8,10 +8,15 @@ Runs in a throwaway workspace and orch home (never the real ones):
 
     uv run --project workspace python e2e/mcp_handover_check.py [--claude]
 
+ORCH-4406: the workspace server ws_srv is signed in with a pasted key (variable PROBE_KEY): Codex's table
+passes PROBE_KEY through by name; Claude's per-run file names ${PROBE_KEY:-} and the run's env holds the
+value; the probe records a hash of the value it got, which must match.
+
 Exit 0 = every check passed; the lines say what was seen. Not part of CI (needs the real tools)."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -21,9 +26,10 @@ import tempfile
 from pathlib import Path
 
 PROBE = r"""
-import json, sys
+import hashlib, json, os, sys
 tag, out = sys.argv[1], sys.argv[2]
-open(out, "a").write(json.dumps({"tag": tag, "started": True}) + "\n")
+key = hashlib.sha256(os.environ.get("PROBE_KEY", "").encode()).hexdigest()[:12]
+open(out, "a").write(json.dumps({"tag": tag, "started": True, "key": key}) + "\n")
 for line in sys.stdin:
     try:
         m = json.loads(line)
@@ -78,11 +84,19 @@ def main() -> int:
         )
     )
     mcplist.approve(root, "ws_srv", checked=True)  # stands for the person's OK (orch mcp ok at a terminal)
+    from orch import mcpsignin
+
+    probe_key = "probe-key-" + os.urandom(8).hex()
+    mcpsignin.save_token(root, "ws_srv", probe_key, env="PROBE_KEY")  # orch mcp signin ws_srv --token
+    want_key = hashlib.sha256(probe_key.encode()).hexdigest()[:12]
+    signin_env = mcpsignin.helper_env(root)
+    print("sign-in env names:", sorted(signin_env))
+    ok_signin = signin_env == {"PROBE_KEY": probe_key}
     (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"rogue": srv("rogue")}}))
     (codex_home / "config.toml").write_text('[mcp_servers.rogue]\ncommand = "rogue-server"\n')
     os.environ["CODEX_HOME"] = str(codex_home)
     print("orch list:", sorted(mcplist.handed(root)))
-    ok = sorted(mcplist.handed(root)) == ["admin-srv", "ws_srv"]
+    ok = sorted(mcplist.handed(root)) == ["admin-srv", "ws_srv"] and ok_signin
 
     codex = shutil.which("codex")
     if codex:
@@ -106,7 +120,11 @@ def main() -> int:
             env=env,
             timeout=60,
         )
-        listed = {s["name"]: s["enabled"] for s in json.loads(r.stdout or "[]")}
+        got = json.loads(r.stdout or "[]")
+        listed = {s["name"]: s["enabled"] for s in got}
+        passes = {s["name"]: (s.get("transport") or {}).get("env_vars") for s in got}
+        print("codex passes through by name:", passes.get("ws_srv"))
+        ok &= passes.get("ws_srv") == ["PROBE_KEY"] and probe_key not in r.stdout + " ".join(argv)
         on = sorted(n for n, v in listed.items() if v)
         print(f"codex mcp list: enabled {on}, off {sorted(n for n, v in listed.items() if not v)}")
         ok &= on == ["admin-srv", "ws_srv"] and listed.get("rogue") is False
@@ -127,6 +145,9 @@ def main() -> int:
         env = {
             k: v for k, v in os.environ.items() if k not in ("ORCH_HOME", "ORCH_HOME_STRICT", "CODEX_HOME")
         }
+        env.update(signin_env)  # what runs._mcp_env adds to a helper start
+        ok &= probe_key not in (runs_dir := mcplist.run_file(root, "r_check")).read_text()
+        print("per-run file names:", json.loads(runs_dir.read_text())["mcpServers"]["ws_srv"].get("env"))
         r = subprocess.run(
             [*argv, "--no-session-persistence", "--allowedTools", tools, "--", prompt],
             cwd=root,
@@ -140,7 +161,10 @@ def main() -> int:
         called = sorted({x["tag"] for x in seen if x.get("called")})
         print(f"claude: started {started}, called {called}")
         print("claude said:", " ".join(r.stdout.split())[:400])
+        keys = {x["tag"]: x.get("key") for x in seen if x.get("started")}
+        print(f"claude: ws_srv got the signed-in key: {keys.get('ws_srv') == want_key}")
         ok &= started == ["admin-srv", "ws_srv"] and called == ["admin-srv", "ws_srv"]
+        ok &= keys.get("ws_srv") == want_key
 
     print("PASS" if ok else "FAIL")
     print("throwaway folder:", base)
