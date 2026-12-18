@@ -3,6 +3,7 @@ page. `publish view` makes one short try (no waits between tries) and, when ther
 local record and says publish can't be reached."""
 
 import json
+import threading
 import time
 
 from test_publish_client import connect
@@ -21,10 +22,19 @@ def test_view_gives_up_on_a_stalled_request_and_lists_the_local_record(proj, run
     publish._remember(proj, fid, expires_at="2099-01-01T00:00:00Z")  # the fake server's date is long past
     timeouts = []
     slept = []
-    monkeypatch.setattr(net.time, "sleep", lambda s: slept.append(s))
+    real_sleep, me = time.sleep, threading.current_thread()
+
+    def sleep(s):  # net.time is the time module: a thread an earlier test left behind sleeps here too
+        if threading.current_thread() is me:
+            slept.append(s)
+        else:
+            real_sleep(s)
+
+    monkeypatch.setattr(net.time, "sleep", sleep)
 
     def stalls(req, timeout, **kw):
-        timeouts.append(timeout)
+        if threading.current_thread() is me:
+            timeouts.append(timeout)
         raise TimeoutError("timed out")
 
     monkeypatch.setattr(net.urllib.request, "urlopen", stalls)
