@@ -174,24 +174,22 @@ def target(root: Path, name: str) -> dict:
     from orch import mcplist
 
     name = mcplist.check_name(name)
-    admin = mcplist.admin_servers(root)
-    source, raw = ("admin", admin[name]) if name in admin else ("workspace", None)
-    if raw is None:
-        raw = mcplist.workspace_servers(root).get(name)
-    if raw is None:
+    # one read of the list: the server, its source and its OK come from the same entry
+    found = [e for e in mcplist.entries(root) if e["name"] == name]
+    if not found:
         raise Refused(
             f"There is no MCP server named {name}. Add it first: orch mcp add {name} --url <address>"
         )
-    got, why = mcplist.shape(raw)
-    if got is None:
-        raise Refused(f"{name} cannot get a sign-in: {why}.")
-    state = next((e for e in mcplist.entries(root) if e["name"] == name and e["source"] == source), {})
-    if state.get("state") != "on":
+    on = next((e for e in found if e["state"] == "on" and e["server"]), None)
+    if on is None:
+        e = found[0]
+        if e["state"] == "waits":
+            raise Refused(f"{name} cannot get a sign-in: {e['why']}.")
         raise Refused(
-            f"{name} is not on the list helpers get yet ({state.get('why') or 'not used'}). "
+            f"{name} is not on the list helpers get yet ({e.get('why') or 'not used'}). "
             f"Give it its OK first: orch mcp ok {name}"
         )
-    return {"name": name, "source": source, "server": got, "where": where(got)}
+    return {"name": name, "source": on["source"], "server": on["server"], "where": where(on["server"])}
 
 
 def where(server: dict) -> str:

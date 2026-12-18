@@ -215,6 +215,7 @@ def _signin_cmd(args, root: Path) -> None:
         return
     if args.start:
         got = mcpoauth.start(root, name, port=None, client_key=args.client)
+        got.pop("sock", None)
         _out(
             args,
             got,
@@ -224,15 +225,9 @@ def _signin_cmd(args, root: Path) -> None:
         )
         return
     t = mcpsignin.target(root, name)
-    print(
-        f"Signing in to {name} at {mcplist.CONTROL.sub('?', t['server'].get('url') or '')}", file=sys.stderr
-    )
-    got = mcpoauth.start(root, name, port=None, client_key=args.client)  # the kept client's port if free
-    try:
-        sock, port = mcpoauth.listen(got["port"])
-    except OSError:
-        sock, port = mcpoauth.listen(0)
-        got = mcpoauth.start(root, name, port=port, client_key=args.client)
+    print(f"Signing in to {name} at {_where(t['server'])}", file=sys.stderr)
+    got = mcpoauth.start(root, name, port=None, client_key=args.client, bind=True)
+    sock = got.pop("sock")
     try:
         print(f"Sign in to {name} in your browser:\n  {got['url']}", file=sys.stderr)
         if not args.no_browser:

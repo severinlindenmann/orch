@@ -651,3 +651,29 @@ def test_odd_addresses_from_a_sign_in_server_are_refused():
     ]:
         with pytest.raises(Exception, match="https"):
             mcpoauth._https(bad)
+
+
+def test_orch_listens_before_it_picks_the_client_and_keeps_the_port(two, web):
+    f = web()
+    got = mcpoauth.start(two, "docs", port=None, bind=True)
+    sock = got["sock"]
+    try:
+        assert sock.getsockname()[1] == got["port"]
+        assert _q(got["url"])["redirect_uri"] == f"http://127.0.0.1:{got['port']}/callback"
+    finally:
+        sock.close()
+    n = sum(1 for c in f.calls if c[1].endswith("/register"))
+    again = mcpoauth.start(two, "docs", port=None, bind=True)
+    again["sock"].close()
+    assert again["port"] == got["port"]  # the kept client is used again on its own port
+    assert sum(1 for c in f.calls if c[1].endswith("/register")) == n
+
+
+def test_a_failed_start_closes_its_listener(two, web, monkeypatch):
+    web({("POST", AS + "/register"): (500, {}, b"")})
+    socks = []
+    real = mcpoauth.listen
+    monkeypatch.setattr(mcpoauth, "listen", lambda port=0: socks.append(real(port)) or socks[-1])
+    with pytest.raises(Exception, match="did not register"):
+        mcpoauth.start(two, "docs", port=None, bind=True)
+    assert socks and socks[0][0].fileno() == -1

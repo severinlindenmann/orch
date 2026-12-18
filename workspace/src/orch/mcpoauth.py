@@ -85,15 +85,15 @@ fetch = _http  # tests put a fake in its place
 def _https(url) -> str:
     if not isinstance(url, str):
         raise Refused("The sign-in server named an address that is not an https address.")
-    p = urllib.parse.urlsplit(url.strip())
-    if (
-        re.search(r"[\x00-\x20\x7f-\x9f]", url.strip())
-        or p.scheme != "https"
-        or not p.hostname
-        or p.username
-        or p.password
-        or p.fragment
-    ):
+    u = url.strip()
+    if not u.isascii() or re.search(r"[\x00-\x20\x7f]", u):  # what the person sees is what is used
+        raise Refused("The sign-in server named an address that is not an https address.")
+    try:
+        p = urllib.parse.urlsplit(u)
+        _ = p.port  # a bad port raises here
+    except ValueError:
+        raise Refused("The sign-in server named an address that is not an https address.") from None
+    if p.scheme != "https" or not p.hostname or p.username or p.password or p.fragment:
         raise Refused("The sign-in server named an address that is not an https address.")
     return url.strip()
 
@@ -371,11 +371,14 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
-def start(root: Path, name: str, *, port: int | None, client_key: str | None = None) -> dict:
+def start(
+    root: Path, name: str, *, port: int | None, client_key: str | None = None, bind: bool = False
+) -> dict:
     """Begin a sign-in: discovery, the client, PKCE and state, kept as the server's pending sign-in (10
-    minutes, outside the folder). {url (to open in a browser), redirect, port}. port: the loopback port the
-    caller listens on; None (nobody listens, the person pastes the address): the kept client's port, else a
-    free one."""
+    minutes, outside the folder). {url (to open in a browser), redirect, port, sock}. port: the loopback port
+    the caller listens on; None: the kept client's port, else a free one. bind: orch listens itself; the
+    listener is bound before the client is chosen (the kept client's port when free, else a new one) and
+    comes back as `sock`, so no other program can take the port in between."""
     from orch import mcpsignin
 
     t = mcpsignin.target(root, name)
@@ -385,52 +388,64 @@ def start(root: Path, name: str, *, port: int | None, client_key: str | None = N
         )
     meta = discover(t["server"]["url"])
     kept = None if client_key else kept_client(root, meta["issuer"])
-    if port is None:
-        kept_port = (
-            urllib.parse.urlsplit(kept["redirect_uri"]).port if kept and kept.get("redirect_uri") else None
-        )
-        port = kept_port or _free_port()
-    want = f"http://127.0.0.1:{port}{CALLBACK}"
-    if client_key:
-        client = {**given_client(root, client_key), "redirect_uri": want}
-    elif kept is not None and kept.get("redirect_uri") == want:
-        client = kept
-    else:
-        client = register(root, meta, want)
-    verifier = _b64(secrets.token_bytes(48))
-    state = _b64(secrets.token_bytes(24))
-    q = {
-        "response_type": "code",
-        "client_id": client["client_id"],
-        "redirect_uri": client["redirect_uri"],
-        "code_challenge": _b64(hashlib.sha256(verifier.encode()).digest()),
-        "code_challenge_method": "S256",
-        "state": state,
-        "resource": meta["resource"],
-    }
-    if meta.get("scope"):
-        q["scope"] = meta["scope"]
-    sep = "&" if urllib.parse.urlsplit(meta["authorization_endpoint"]).query else "?"
-    url = meta["authorization_endpoint"] + sep + urllib.parse.urlencode(q)
-    mcpsignin.pending_write(
-        root,
-        t["name"],
-        {
-            "name": t["name"],
-            "source": t["source"],
-            "where": t["where"],
-            "state": state,
-            "verifier": verifier,
-            "meta": meta,
-            "client": client,
-            "created": time.time(),
-        },
+    sock = None
+    kept_port = (
+        urllib.parse.urlsplit(kept["redirect_uri"]).port if kept and kept.get("redirect_uri") else None
     )
-    return {
-        "url": url,
-        "redirect": client["redirect_uri"],
-        "port": urllib.parse.urlsplit(client["redirect_uri"]).port,
-    }
+    if bind:
+        try:
+            sock, port = listen(kept_port or 0)
+        except OSError:
+            sock, port = listen(0)
+    elif port is None:
+        port = kept_port or _free_port()
+    try:
+        want = f"http://127.0.0.1:{port}{CALLBACK}"
+        if client_key:
+            client = {**given_client(root, client_key), "redirect_uri": want}
+        elif kept is not None and kept.get("redirect_uri") == want:
+            client = kept
+        else:
+            client = register(root, meta, want)
+        verifier = _b64(secrets.token_bytes(48))
+        state = _b64(secrets.token_bytes(24))
+        q = {
+            "response_type": "code",
+            "client_id": client["client_id"],
+            "redirect_uri": client["redirect_uri"],
+            "code_challenge": _b64(hashlib.sha256(verifier.encode()).digest()),
+            "code_challenge_method": "S256",
+            "state": state,
+            "resource": meta["resource"],
+        }
+        if meta.get("scope"):
+            q["scope"] = meta["scope"]
+        sep = "&" if urllib.parse.urlsplit(meta["authorization_endpoint"]).query else "?"
+        url = meta["authorization_endpoint"] + sep + urllib.parse.urlencode(q)
+        mcpsignin.pending_write(
+            root,
+            t["name"],
+            {
+                "name": t["name"],
+                "source": t["source"],
+                "where": t["where"],
+                "state": state,
+                "verifier": verifier,
+                "meta": meta,
+                "client": client,
+                "created": time.time(),
+            },
+        )
+        return {
+            "url": url,
+            "redirect": client["redirect_uri"],
+            "port": urllib.parse.urlsplit(client["redirect_uri"]).port,
+            "sock": sock,
+        }
+    except BaseException:
+        if sock is not None:
+            sock.close()
+        raise
 
 
 def finish(root: Path, name: str, address: str) -> dict:
