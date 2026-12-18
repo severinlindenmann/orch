@@ -17,13 +17,7 @@ fn pk(k: &SigningKey) -> String {
 }
 
 async fn pair_with_key(t: &T, ws: &Ws, k: Option<&SigningKey>) -> (String, String) {
-    let (_, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "P", "workspaces": [ws.id]})),
-        )
-        .await;
+    let (_, v) = t.phone_code(&[&ws.id], json!({"name": "P"})).await;
     let code = v["link"]
         .as_str()
         .unwrap()
@@ -341,13 +335,7 @@ async fn a_retry_that_says_something_else_is_a_mismatch_not_a_duplicate() {
     let a = t.add_ws("A").await;
     let b = t.add_ws("B").await;
     let k = key(7);
-    let (_, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "P", "workspaces": [a.id, b.id]})),
-        )
-        .await;
+    let (_, v) = t.phone_code(&[&a.id, &b.id], json!({"name": "P"})).await;
     let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
     let r = t
         .http

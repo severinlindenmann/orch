@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from lib import check, http, scenario
+from lib import add_phone, check, http, scenario
 from scenarios_ws import tload
 
 JPG = b"\xff\xd8\xff\xe0" + b"fake-jpeg-bytes-v3" * 20
@@ -326,7 +326,7 @@ def p7(e):
     cleared and texts still arrive; removing a workspace drops it from the list and sending to it is refused."""
     ids, ph = pair2(e, ["Pilatus"], "V3-P7 phone")
     pil, home = ids["Pilatus"], ids["Home"]
-    inv = e.rel.admin.call("POST", "/admin/api/phones", {"name": "V3-P7 invitation", "workspaces": [home]})
+    inv = add_phone(e.rel.admin, "V3-P7 invitation", [home])
     check(inv.status == 201, f"invitation: {inv}")
     code = inv.json()["link"].split("code=")[1]
     check(send(e, ph, home, text="not yet").status == 403, "sent to a workspace not on the list")
