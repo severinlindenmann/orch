@@ -105,10 +105,10 @@ test('Dash 20/23/34/02: Tasks tab, Resume when paused, Properties without Detail
   assert.deepEqual(all.filter(n => n.attrs.role === 'tab').map(n => n.attrs['data-tab']), ['overview', 'conversation', 'tasks', 'files', 'activity']);
   assert.equal(all.filter(n => n.attrs['data-key'] === 'parts').length, 0);
   assert.ok(all.find(n => n.attrs['data-key'] === 'ticket-start') && /Continue/.test(body) && !/Start helper/.test(body))  // ORCH-475: the one Start button says Continue;
-  // ORCH-415 (UX D2): a start is outlined, never filled; its cost is one line under the title (ORCH-2155)
+  // ORCH-3735 (UX audit 10 Dec): the start is the one filled button when it is the next step; its cost stays one line under the title (ORCH-2155)
   assert.ok(nodes(all.find(n => n.attrs['data-key'] === 'ticket-actions')).find(n => n.attrs['data-key'] === 'ticket-start'), 'the start sits in the bar (ORCH-2155)');
   assert.match(text(all.find(n => n.attrs['data-key'] === 'ticket-start-cost')), /paid helper time|estimate about|used so far/);
-  assert.ok(!all.some(n => /\bprimary\b/.test(n.attrs.className || '') && /Continue|Start helper/.test(text(n))), 'no filled start');
+  assert.ok(all.some(n => /\bprimary\b/.test(n.attrs.className || '') && /Continue|Start helper/.test(text(n))), 'the start is the filled next step');
   assert.equal(all.filter(n => n.tag === 'h2' && /What (was|you) asked/.test(text(n))).length, 1, 'one heading for the ask');
   assert.ok(!all.find(n => n.attrs.id === 'ticket-panel-tasks').attrs.hidden, 'the Tasks choice opens the Tasks tab');
   assert.ok(nodes(all.find(n => n.attrs.id === 'ticket-panel-overview')).some(n => n.attrs['data-field'] === 'note'), 'Note in Overview');
