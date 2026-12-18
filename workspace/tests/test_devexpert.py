@@ -659,3 +659,38 @@ def test_overlap_skips_queue_group_branches():
 
     s = de.survey(GH(), [], 0, T)
     assert s["overlaps"] == []
+
+
+def test_overlap_one_line_per_cluster_and_skips_shared_files():
+    # ORCH-4358: 4 PRs through 2 files were 4 pair lines; shared files (docs, gallery, hub files) link none
+    files = {
+        10: ["workspace/src/orch/tickets.py", "workspace/src/orch_ui/static/gallery.html"],
+        11: ["workspace/src/orch/tickets.py", "workspace-addons/dashboard/src/orch_dashboard/actions.py"],
+        12: ["workspace-addons/dashboard/src/orch_dashboard/actions.py"],
+        13: ["workspace/src/orch/tickets.py"],
+        20: ["contracts/relay-api.md"],
+        21: ["contracts/relay-api.md", "DESIGN.md"],
+        30: ["workspace/src/orch_ui/static/gallery.html", "a/DESIGN.md", "b/SKILL.md"],
+        31: ["workspace-addons/dashboard/src/orch_dashboard/static/app.js", "x/data.py", "b/SKILL.md"],
+        32: ["workspace-addons/dashboard/src/orch_dashboard/static/app.js", "x/data.py"],
+    }
+    ov = de.overlaps(files)
+    assert ov == [
+        {
+            "prs": [10, 11, 12, 13],
+            "files": [
+                "workspace/src/orch/tickets.py",
+                "workspace-addons/dashboard/src/orch_dashboard/actions.py",
+            ],
+            "count": 2,
+        },
+        {"prs": [20, 21], "files": ["contracts/relay-api.md"], "count": 1},
+    ]
+    s = {"stale_prs": [], "overlaps": ov, "conflicting": [], "reruns": [], "duplicates": [], "waiting": [],
+         "cancel_streaks": [], "branch": "develop", "merge": None}  # fmt: skip
+    lines = [x for x in de.judgement(s) if "overlap in" in x]
+    assert lines == [
+        "PRs 10, 11, 12 and 13 overlap in 2 file(s), e.g. workspace/src/orch/tickets.py, "
+        "workspace-addons/dashboard/src/orch_dashboard/actions.py: bundle them or merge in order",
+        "PRs 20 and 21 overlap in 1 file(s), e.g. contracts/relay-api.md: bundle them or merge in order",
+    ]
