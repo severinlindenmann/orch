@@ -1,0 +1,10 @@
+{"model": "HP OfficeJet Pro 9010", "state": "ready", "waiting": 1,
+ "ink": {"black": 62, "cyan": 18, "magenta": 44, "yellow": 71},
+ "jobs": [
+  {"file": "flyer-fr-v3.pdf", "by": "ORCH-21 Translate the flyer", "pages": 20, "at": "2026-12-17T14:02:00"},
+  {"file": "price-list-december.pdf", "by": "ORCH-14 Update the price list", "pages": 6, "at": "2026-12-17T11:40:00"},
+  {"file": "newsletter-proof.pdf", "by": "ORCH-12 Plan the autumn newsletter", "pages": 2, "at": "2026-12-17T09:15:00"},
+  {"file": "delivery-note-4471.pdf", "by": "Anna", "pages": 1, "at": "2026-12-16T16:30:00"},
+  {"file": "shop-poster-a3.pdf", "by": "ORCH-9 Winter window poster", "pages": 3, "at": "2026-12-15T10:05:00"},
+  {"file": "old-menu.pdf", "by": "Anna", "pages": 1, "at": "2026-12-14T08:00:00"}
+ ]}
