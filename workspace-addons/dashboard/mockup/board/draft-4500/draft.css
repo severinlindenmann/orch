@@ -1,0 +1,60 @@
+/* ORCH-4500 drafts A, B, C: a space on a new ticket and the line after Save. The one draft sheet (DESIGN.md rule 3):
+   tokens and components from the master only (select, chip-btn, menu, banner, toast), every rule under the drafts'
+   own body class. What is here is only where the pieces sit. */
+
+/* draft switcher (draft chrome, not part of the product) */
+.d4500 .d4500-bar { display: flex; align-items: center; gap: var(--s1) var(--s2); flex-wrap: wrap; padding: var(--s2) var(--s3); margin-bottom: var(--s4); border: 1px dashed var(--border-strong); border-radius: var(--radius-card); font-size: var(--fs-meta); color: var(--text-muted); }
+.d4500 .d4500-bar a { color: var(--text-muted); text-decoration: none; padding: var(--space-0) var(--s2); border-radius: var(--s1); }
+.d4500 .d4500-bar a:hover { color: var(--text); background: var(--surface-2); }
+.d4500 .d4500-bar a[aria-current] { color: var(--text); background: var(--surface-3); }
+.d4500 .d4500-bar .grow { flex: 1; }
+.d4500 .d4500-bar span a { text-decoration: underline; padding: 0; }
+.d4500 .d4500-show { display: inline-flex; align-items: center; gap: var(--s1); }
+.d4500 .d4500-show button { border: 1px solid var(--border); border-radius: var(--s1); background: none; color: var(--text-muted); font: inherit; padding: var(--space-0) var(--s2); cursor: pointer; }
+.d4500 .d4500-show button:hover { color: var(--text); background: var(--surface-2); }
+.d4500 .d4500-show button[aria-pressed=true] { color: var(--text); background: var(--surface-3); }
+
+/* A: the field in the Optional part */
+.d4500 .d4500-field p { margin: 0; }
+.d4500 .d4500-field .ui-select, .d4500 .d4500-field .ui-select-trigger { width: 100%; }
+
+/* B: the row of spaces under the text */
+.d4500 .d4500-row { display: grid; gap: var(--s2); }
+.d4500 .d4500-row p { margin: 0; }
+.d4500 .d4500-row .chip-btn { cursor: pointer; }
+.d4500 .d4500-row .chip-btn.sel { color: var(--text); }
+
+/* C: the small button above Save ticket, its list opens to the right and upwards-safe */
+.d4500 .d4500-pill { display: flex; }
+.d4500 .d4500-pill summary { cursor: pointer; color: var(--text); }
+.d4500 .d4500-pill .menu-pop { left: 0; right: auto; width: max-content; max-width: min(calc(var(--s9) * 5), calc(100vw - var(--s6))); }
+.d4500 .d4500-two { display: grid; text-align: left; white-space: normal; }
+
+/* the ticket: the space under Properties, A's bar, C's line in the head */
+.d4500 .d4500-space { display: inline-flex; align-items: center; gap: var(--s2); }
+.d4500 [data-line-top] .banner { margin-bottom: var(--s4); }
+.d4500 .d4500-head { display: flex; align-items: center; gap: var(--s1) var(--s2); flex-wrap: wrap; margin: var(--s1) 0 0; }
+.d4500 .d4500-head[hidden] { display: none; }
+
+/* overview: the three drafts side by side */
+.d4500 .d4500-index { display: grid; gap: var(--s5); }
+.d4500 .d4500-index .d4500-bar { margin: 0; }
+.d4500 .d4500-index h1, .d4500 .d4500-index ul { margin: 0; }
+.d4500 .d4500-index ul { padding-left: var(--s4); color: var(--text-muted); display: grid; gap: var(--s1); }
+.d4500 .d4500-words { margin: 0; padding: var(--s3) var(--s4); border-left: 2px solid var(--border-strong); color: var(--text-muted); max-width: var(--reading-width); }
+.d4500 .d4500-pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); }
+.d4500 .d4500-pick .card { display: grid; gap: var(--s2); grid-template-rows: auto auto 1fr auto; }
+.d4500 .d4500-pick h2 { margin: 0; display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-4); }
+.d4500 .d4500-pick p { margin: 0; }
+.d4500 .d4500-links { display: flex; gap: var(--s2); flex-wrap: wrap; margin-top: var(--s2); }
+
+/* phone */
+@media (max-width: 720px) {
+  .d4500 .d4500-bar .grow { display: none; }
+  .d4500 .d4500-show { flex-wrap: wrap; }
+  .d4500 [data-line-top] .banner { flex-wrap: nowrap; }
+  .d4500 [data-line-top] .banner .grow { min-width: 0; }
+  .d4500 .d4500-pick { grid-template-columns: minmax(0, 1fr); }
+  .d4500 :is(.d4500-row .chip-btn, .d4500-pill summary, .d4500-head .btn, [data-line-top] .btn, .d4500-links .btn) { min-height: var(--touch); }
+  .d4500 [data-line-top] .btn.icon { min-width: var(--touch); }
+}
