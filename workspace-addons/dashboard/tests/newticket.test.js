@@ -848,6 +848,53 @@ test('ORCH-3022: a refusal without a name to offer shows the plain message as be
   assert.match(walk(s.d).find(n => n.role === 'alert' && n.className === 'bad').textContent, /Remove it and try again/);
 });
 
+// ORCH-4312: the same offer for one part of an epic (the page checks every part before anything is made) and for a
+// long text kept as note.md.
+test('ORCH-4312: a refused part of an epic gets the offer under that part; one press sends the epic again with its key', async () => {
+  const s = setup();
+  s.form.requestSubmit = () => s.form.fire('submit');
+  let first = true;
+  s.c.act = async (op, args) => {
+    s.calls.push({op, args});
+    if (op === 'ticket.new' && first) { first = false; return {ok:false, status:422, text:'Part 2: The ticket has an API key in its note on line 1, so nothing was saved.', keepKey:'shop-hook', keepPart:1}; }
+    if (op === 'ticket.new') { s.c.tickets().push({id:'new', title:args.title}); return {ok:true, state:{created:{id:'new'}, steps:{made:[{index:0}, {index:1}], failed:[]}}}; }
+    return {ok:true};
+  };
+  s.input.value = 'Shop fixes'; await s.input.fire('input');
+  await addStepButton(s).click(); await addStepButton(s).click();
+  const [one, two] = stepBoxes(s);
+  walk(one).find(n => n.tag === 'textarea').value = 'Larger buttons';
+  walk(two).find(n => n.tag === 'textarea').value = 'Test https://shop.example.com/hook?token=Qz7Xp2mK9-vL4zR8sT-Wn5d';
+  await s.form.fire('submit');
+  assert.equal(keepBanner({d:one}), undefined, 'not under the part that passed');
+  const banner = keepBanner({d:two});
+  assert.ok(banner, 'the offer sits under part 2');
+  assert.match(text(banner), /^Part 2: The ticket has an API key/);
+  await walk(banner).find(n => n.textContent === 'Keep it as a key and save').click(); await new Promise(resolve => setImmediate(resolve));
+  const sent = s.calls.filter(x => x.op === 'ticket.new');
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].args.keep_key, undefined, 'the epic itself keeps no key');
+  assert.equal(sent[1].args.steps[0].keep_key, undefined);
+  assert.equal(sent[1].args.steps[1].keep_key, 'shop-hook');
+  assert.equal(s.c.location.hash, '#ticket/new');
+});
+test('ORCH-4312: a refused long text offers the key; Remove it myself puts the text back in the box with the line selected', async () => {
+  const s = setup();
+  s.form.requestSubmit = () => s.form.fire('submit');
+  s.c.act = async (op, args) => { s.calls.push({op, args}); return {ok:false, status:422, text:'The ticket has an API key in its pasted text on line 3, so nothing was saved.', keepKey:'shop-hook'}; };
+  const long = 'a'.repeat(1600) + '\nsecond\nhttps://shop.example.com/hook?token=Qz7Xp2mK9-vL4zR8sT-Wn5d';
+  s.input.value = long; await s.input.fire('input');
+  await s.form.fire('submit');
+  assert.equal(s.calls[0].args.long_text, long);
+  const banner = keepBanner(s);
+  assert.ok(banner && walk(banner).some(n => n.textContent === 'Keep it as a key and save'));
+  let selected = null; s.input.setSelectionRange = (a, b) => { selected = [a, b]; };
+  await walk(banner).find(n => n.textContent === 'Remove it myself').click();
+  assert.equal(s.input.value, long, 'the long text is back in the box');
+  assert.ok(!walk(s.d).some(n => n['aria-label'] === 'Added files' && n.children.length), 'no note.md chip any more');
+  assert.deepEqual(selected, [1608, long.length], 'line 3 is selected');
+});
+
 // ORCH-3732: the picked helper tool is not signed in: Start now is off, its line is the one sentence of every page, and
 // the one Sign in sits under it; Save ticket still works. Picking a tool that is signed in turns Start now on again.
 test('ORCH-3732: signed out, Start now is off with the sentence and Sign in; no terminal words', async () => {

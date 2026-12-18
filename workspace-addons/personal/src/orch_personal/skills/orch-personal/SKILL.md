@@ -109,6 +109,9 @@ A way in runs only the actions listed in its `way.toml`, gives text only (at mos
 secret) and checks itself once a day. Off, Needs your permission or Stopped: tell the person on your ticket; only
 they turn a way in on or off (`orch personal ways on|off <way>`) or fix its script. Changing anything in a way's
 folder stops it until the person turns it on again; a script keeps what it writes in `$ORCH_PERSONAL_WAY_DATA` and never loads code from there.
+A Mail or Messages way in is looked at every 5 minutes, and what it gave is kept that long. Its `way.toml` can say
+`refresh_minutes = 15` (5 or more; less counts as 5) so a way in that costs a call each time is asked less often;
+the person's Look now still asks at once.
 
 **Hand a note to a ticket** (the person does this; you only when the read rule is "All notes")
 

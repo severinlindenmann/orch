@@ -3,8 +3,10 @@
     python tests/stress_page.py <folder made by stress_files.py> [--shots <folder>]
 
 Needs Playwright (the browse add-on's environment has it). Starts the Files server on the folder, opens the page
-and prints one JSON line: ms to the first list, to open the 20,000-file folder, rows in the page, a search typed
-letter by letter, 40 arrow-key steps, the grid view of the big folder and the From tickets gallery.
+and prints one JSON line: ms to the first list, to open the 20,000-file folder (mostly pictures: it opens as the
+photo grid), rows in the page, a search typed letter by letter, 40 arrow-key steps in the list, the grid view of
+the big folder and the From tickets gallery. --shots: the photo grid, a document folder, a search and the From
+tickets gallery at 1280, 1920 and 390 px.
 """
 
 from __future__ import annotations
@@ -67,8 +69,14 @@ def run(root: Path, shots: Path | None) -> dict:
                 "document.querySelectorAll('#files-list [role=option]').length"
             )
             out["flat_count_text"] = pg.evaluate("document.querySelector('#files-count')?.textContent")
-            if shots:
-                pg.screenshot(path=str(shots / "flat-1280.png"))
+            out["flat_opens_as"] = pg.evaluate(
+                "document.querySelector('#files-list .files-photos') ? 'photo grid' : 'list'"
+            )
+            out["flat_days"] = pg.evaluate(
+                "[...document.querySelectorAll('#files-list .files-day')].map(h => h.textContent)"
+            )
+            pg.click("[data-view=list]")  # the person's choice wins over the automatic grid
+            pg.wait_for_function("document.querySelector('#files-list .files-row')", timeout=60_000)
             t = time.perf_counter()
             for _ in range(4):  # scroll to the end four times: the next pages come in
                 pg.evaluate(
@@ -104,10 +112,22 @@ def run(root: Path, shots: Path | None) -> dict:
             )
             t = time.perf_counter()
             pg.click("[data-view=grid]")
-            pg.wait_for_function("document.querySelector('#files-list .result-grid')", timeout=60_000)
+            pg.wait_for_function(
+                "document.querySelector('#files-list .files-photos .files-photo')", timeout=60_000
+            )
             pg.evaluate("new Promise(r => requestAnimationFrame(() => r()))")
             out["grid_flat_ms"] = round((time.perf_counter() - t) * 1000)
-            out["grid_cards_in_page"] = pg.evaluate("document.querySelectorAll('#files-list .result').length")
+            out["grid_cards_in_page"] = pg.evaluate(
+                "document.querySelectorAll('#files-list .files-photo').length"
+            )
+            # ↓ in the photo grid: the tile below, in the same column, also across a day heading
+            pg.focus("#files-list")
+            out["grid_down_same_column"] = []
+            for _ in range(6):
+                before = pg.evaluate("document.querySelector('#files-list [aria-selected=true]')?.offsetLeft")
+                pg.keyboard.press("ArrowDown")
+                after = pg.evaluate("document.querySelector('#files-list [aria-selected=true]')?.offsetLeft")
+                out["grid_down_same_column"].append(before == after)
             pg.click("[data-view=list]")
             pg.goto(base)
             pg.wait_for_function(
@@ -145,14 +165,20 @@ def run(root: Path, shots: Path | None) -> dict:
             until("/ of |found/.test(document.querySelector('#files-count').textContent)")
             out["type_search_tree_open_ms"] = round((time.perf_counter() - t) * 1000)
             if shots:
-                pg.set_viewport_size({"width": 1920, "height": 1080})
-                pg.goto(base + "?q=invoice")
-                pg.wait_for_timeout(1500)
-                pg.screenshot(path=str(shots / "search-1920.png"))
-                pg.set_viewport_size({"width": 390, "height": 844})
-                pg.goto(base + "?open=" + FLAT)
-                pg.wait_for_timeout(1500)
-                pg.screenshot(path=str(shots / "flat-390.png"))
+                for w, h in ((1280, 860), (1920, 1080), (390, 844)):
+                    pg.set_viewport_size({"width": w, "height": h})
+                    for name, query in (
+                        ("photos", "?open=" + FLAT),
+                        (
+                            "documents",
+                            "?open=Customers/region-1/" + _first_folder(root, "Customers/region-1"),
+                        ),
+                        ("search", "?q=invoice"),
+                        ("tickets", "?place=tickets"),
+                    ):
+                        pg.goto(base + query)
+                        pg.wait_for_timeout(1800)
+                        pg.screenshot(path=str(shots / f"{name}-{w}.png"))
             out["page_errors"] = errors[:5]
             b.close()
     finally:
@@ -160,6 +186,10 @@ def run(root: Path, shots: Path | None) -> dict:
         srv.shutdown()
         srv.server_close()
     return out
+
+
+def _first_folder(root: Path, path: str) -> str:
+    return min(p.name for p in (root / path).iterdir() if p.is_dir())
 
 
 def main() -> int:
