@@ -467,3 +467,14 @@ def test_add_records_an_addon_from_a_read_only_tool_env(proj, run, tmp_path, mon
     assert code == 0, err
     assert uv_calls == []
     assert "dashboard" in addons.active(proj)
+
+
+def test_read_only_tool_env_without_the_addon_says_who_adds_it(proj, run, tmp_path, monkeypatch, uv_calls):  # noqa: F811
+    monkeypatch.setattr(addons, "_entry_points", lambda: {})
+    monkeypatch.setattr(addons, "_reinstall_plan", lambda: {"kind": "normal", "env": tmp_path, "pin": "/"})
+    monkeypatch.setattr(addons, "_tool_env_writable", lambda: False)
+    monkeypatch.setattr(addons, "_reinstall_anywhere", lambda: False)
+    _write_registry([])
+    code, out, err = run("addon", "add", "dashboard", "--yes")
+    assert code != 0 and "only its admin can add it" in err
+    assert uv_calls == []

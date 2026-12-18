@@ -3204,6 +3204,11 @@ def add(root: Path, source: str, yes: bool = False, project_only: bool = False) 
             entry = {**entry, "version": found["version"]}
             _save_registry([e for e in registry(ships_check=False) if e["name"] != entry["name"]] + [entry])
             reg = registry()
+        elif _reinstall_plan() is not None:  # a tool folder this user may not change: say so, try nothing
+            raise Refused(
+                f"{entry['name']} is not in the orch this computer shares, and only its admin can add it "
+                "(on a fleet server: list it in the fleet file and run orch fleet apply)."
+            )
     if entry not in reg or entry["name"] not in discover():  # new, changed, or its package is gone
         new = [e for e in reg if e["name"] != entry["name"]] + [entry]
         if batch is not None:  # collected: batch_install records the consents and installs once
