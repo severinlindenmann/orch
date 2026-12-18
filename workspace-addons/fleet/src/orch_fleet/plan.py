@@ -43,13 +43,21 @@ def wanted(ff: FleetFile) -> dict[str, dict]:
         "apps": s.get("apps", "none"),
         "relay_host": s.get("relay", {}).get("host"),
         "publish_host": s.get("publish", {}).get("host"),
+        "private_wait": s.get("private_wait", 120),
         "firewall": fw.get("enabled", True),
         "keep_public_ssh": fw.get("keep_public_ssh", False),
+        "private_udp_port": fw.get("private_udp_port"),
+        "rollback_after": fw.get("rollback_after", 600),
+        "store": d.get("store", {}).get("kind", "file"),
     }
     for k, r in d["releases"].items():
         if k.startswith("x-"):
             continue
-        out[f"release/{k}"] = {"commit": r["commit"]} if k == "orch" else {"version": r["version"]}
+        out[f"release/{k}"] = (
+            {"commit": r["commit"]}
+            if k == "orch"
+            else {"version": r["version"], **{f"sha256_{a}": v for a, v in sorted(r["sha256"].items())}}
+        )
     for g in d.get("groups", []):
         out[f"group/{g['name']}"] = {}
     for w in d.get("workspaces", []):
@@ -123,6 +131,8 @@ def _show(v) -> str:
     if isinstance(v, dict):
         on = [k for k, x in v.items() if x]
         return ", ".join(on) or "none"
+    if isinstance(v, str) and len(v) == 64 and all(ch in "0123456789abcdef" for ch in v):
+        return v[:12] + "..."  # a checksum: the start is enough to see it changed
     return "none" if v is None else str(v)
 
 
@@ -130,7 +140,9 @@ LABEL = {
     "private_if": "private network", "relay_host": "relay host", "publish_host": "publish host",
     "keep_public_ssh": "public SSH", "model_item": "key item", "budget_usd": "budget USD",
     "budget_period": "budget period", "subscription_fallback": "subscription fallback",
-    "dashboard_port": "dashboard port",
+    "dashboard_port": "dashboard port", "private_wait": "wait for private network (s)",
+    "private_udp_port": "private network port", "rollback_after": "firewall rollback after (s)",
+    "store": "store", "sha256_x86_64": "checksum x86_64", "sha256_aarch64": "checksum aarch64",
 }  # fmt: skip
 
 

@@ -6,6 +6,7 @@ store items only, and the whole text goes through orch's secret scan before anyt
 
 from __future__ import annotations
 
+import posixpath
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,6 +68,8 @@ def _no_duplicates(loader, node, deep=False):
     seen: set = set()
     for k, _ in node.value:
         key = loader.construct_object(k, deep=deep)
+        if not isinstance(key, (str, int, float, bool)) and key is not None:
+            raise Refused(f"Line {k.start_mark.line + 1}: a name must be a word, not a list or a block.")
         if key in seen:
             raise Refused(f"Line {k.start_mark.line + 1}: '{key}' is written twice. Keep one of them.")
         seen.add(key)
@@ -272,6 +275,10 @@ def _check(data: Any, lines: dict) -> dict:
                 argv = c.listof(st[k], ("store", k), 1)
                 for i, a in enumerate(argv):
                     c.text(a, ("store", k, i))
+                if not argv[0].startswith("/"):
+                    c.fail(
+                        ("store", k, 0), "the store program needs its full path, such as /usr/bin/pass-cli."
+                    )
                 if not any("{name}" in a for a in argv):
                     c.fail(("store", k), "the command needs {name} where the item name goes.")
         else:
@@ -299,8 +306,9 @@ def _check(data: Any, lines: dict) -> dict:
         if w["user"] in ("root", "orch-relay", "orch-publish", "kiri"):
             c.fail((*p, "user"), f"'{w['user']}' is a system user. Give the workspace its own user.")
         folder = c.text(w["folder"], (*p, "folder"))
-        if not folder.startswith("/") or "/../" in folder + "/" or "//" in folder:
-            c.fail((*p, "folder"), "folder must be a full path starting with /, without .. or //.")
+        if not folder.startswith("/") or posixpath.normpath(folder) != folder or folder.count("/") < 2:
+            c.fail((*p, "folder"), "folder must be a full path such as /home/kunde-a/workspace, without .., "
+                   "// or a / at the end.")  # fmt: skip
         c.text(w["code"], (*p, "code"), CODE_RE, "2 to 4 capital letters or digits, such as KA")
         if "group" in w:
             c.text(w["group"], (*p, "group"))
@@ -355,6 +363,11 @@ def _check(data: Any, lines: dict) -> dict:
                 )
     for k in ("name", "user", "folder", "code"):
         _unique(c, [w[k] for w in wss], "workspaces", k)
+    for i, w in enumerate(wss):
+        for v in wss:
+            if v is not w and w["folder"].startswith(v["folder"] + "/"):
+                c.fail(("workspaces", i, "folder"), f"folder {w['folder']} is inside the folder of {v['name']}. "
+                       "Each workspace needs its own folder.")  # fmt: skip
     _unique(c, [w["dashboard"]["port"] for w in wss if "dashboard" in w], "workspaces", "dashboard port")
     return data
 
@@ -375,6 +388,12 @@ def parse(text: str, path: Path | str = "fleet.yaml", secret_check=None) -> Flee
     if secret_check is not None:
         secret_check(text)
     try:
+        for tok in yaml.scan(text, Loader=_Loader):  # anchors, aliases and << merge keys are not used here
+            if isinstance(tok, (yaml.AnchorToken, yaml.AliasToken)) or (
+                isinstance(tok, yaml.ScalarToken) and tok.value == "<<" and tok.plain
+            ):
+                raise Refused(f"Line {tok.start_mark.line + 1}: a fleet file does not use &, * or <<. "
+                              "Write each value out.")  # fmt: skip
         node = yaml.compose(text, Loader=_Loader)
         data = yaml.load(text, Loader=_Loader)
     except Refused:

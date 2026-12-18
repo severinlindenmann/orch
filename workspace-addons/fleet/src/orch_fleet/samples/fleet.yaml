@@ -26,7 +26,7 @@ releases:
 
 store:
   kind: command
-  get: [pass-cli, item, view, --vault-name, orch-kunde-x, --item-title, "{name}", --field, password]
+  get: [/usr/bin/pass-cli, item, view, --vault-name, orch-kunde-x, --item-title, "{name}", --field, password]
   put: [/usr/local/bin/orch-store-put, orch-kunde-x, "{name}"]
 
 groups:

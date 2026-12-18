@@ -49,7 +49,7 @@
  "store": {
   "kind": "command",
   "get": [
-   "pass-cli",
+   "/usr/bin/pass-cli",
    "item",
    "view",
    "--vault-name",

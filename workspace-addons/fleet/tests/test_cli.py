@@ -62,3 +62,20 @@ def test_file_store_warns(capsys, tmp_path, sample_text):
     f.write_text(sample_text[:start] + "store: { kind: file }\n\n" + sample_text[end:])
     code, out, _ = run(capsys, "apply", str(f), "--plan")
     assert code == 0 and "Note: The secrets are kept in a folder on this server" in out
+
+
+def test_without_plan_reads_nothing(capsys, state_dir):
+    state_dir.mkdir(mode=0o755)  # a state folder that would be refused if it were read
+    code, _, err = run(capsys, "apply", "/nonexistent/fleet.yaml")
+    assert code == 2 and "Run it again with --plan" in err
+
+
+def test_store_error_is_one_line(capsys, monkeypatch):
+    from orch_fleet import store
+
+    def boom(spec):
+        raise store.StoreError("The store program /x is not installed on this server.")
+
+    monkeypatch.setattr(store, "open_store", boom)
+    code, _, err = run(capsys, "apply", str(SAMPLE), "--plan")
+    assert code == 2 and err.strip() == "Refused: The store program /x is not installed on this server."

@@ -121,3 +121,32 @@ def test_secret_check_runs_first(sample_text):
 
 def test_sample_file_on_disk():
     assert load(SAMPLE).install == "kunde-x"
+
+
+@pytest.mark.parametrize("extra", ["x-a: &one 1\nx-b: *one\n", "x-base: { a: 1 }\nx-c:\n  <<: { a: 2 }\n"])
+def test_anchors_and_merge_keys_are_refused(sample_text, extra):
+    assert "does not use &, * or <<" in refused(sample_text + extra)
+
+
+def test_list_as_a_name_is_refused(sample_text):
+    assert "must be a word" in refused(sample_text + "? [a, b]\n: 1\n")
+
+
+@pytest.mark.parametrize(
+    ("folder", "words"),
+    [
+        ("/home/kunde-b/workspace/", "/ at the end"),
+        ("/home/kunde-b/./workspace", "without .."),
+        ("/", "full path"),
+        ("/home/kunde-a/workspace/inner", "inside the folder of kunde-a"),
+    ],
+)
+def test_folder_rules(sample_text, folder, words):
+    assert words in refused(
+        sample_text.replace("    folder: /home/kunde-b/workspace", f"    folder: {folder}")
+    )
+
+
+def test_store_program_needs_full_path(sample_text):
+    text = sample_text.replace("get: [/usr/bin/pass-cli,", "get: [pass-cli,")
+    assert "full path" in refused(text)

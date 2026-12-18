@@ -23,8 +23,9 @@ def state_dir(tmp_path, monkeypatch):
     """Every test gets its own fleet folder; nothing under /var/lib is ever touched."""
     d = tmp_path / "fleet-state"
     monkeypatch.setenv("ORCH_FLEET_STATE_DIR", str(d))
-    os.umask(0o022)
-    return d
+    old = os.umask(0o022)
+    yield d
+    os.umask(old)
 
 
 @pytest.fixture

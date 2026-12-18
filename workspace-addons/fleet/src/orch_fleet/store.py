@@ -42,14 +42,14 @@ class FileStore:
         return self.folder / (_item(name).replace("/", "__"))
 
     def exists(self, name: str) -> bool:
-        return self._path(name).is_file()
+        return self.get(name) is not None
 
     def get(self, name: str) -> str | None:
         p = self._path(name)
-        if not p.exists():
+        if not os.path.lexists(self.folder) or not os.path.lexists(p):
             return None
         _check_private(self.folder, True)
-        _check_private(p, False)
+        _check_private(p, False)  # a link or a file of another user is refused, never read or replaced
         return p.read_text(encoding="utf-8")
 
     def put(self, name: str, value: str, rotate: bool = False) -> str:
@@ -93,7 +93,7 @@ class CommandStore:
         r = self._run(self._argv(self.get_cmd, name), None)
         if r.returncode != 0:
             return None
-        return r.stdout.rstrip("\n")
+        return r.stdout.removesuffix("\n")  # the line end a program prints after the value
 
     def exists(self, name: str) -> bool:
         return self.get(name) is not None

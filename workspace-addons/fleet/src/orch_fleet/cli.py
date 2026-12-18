@@ -41,13 +41,11 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _apply(args) -> int:
-    ff = load(Path(args.file), _secret_check)
-    state = runstate.read_state()
-    changes = planmod.plan(ff, state)
-    st = store.open_store(ff.data.get("store"))
-    warn = st.warn or ""
-    if not args.plan:
+    if not args.plan:  # before anything is read: this version changes nothing on a server
         raise Refused("This version of the fleet add-on shows the plan only. Run it again with --plan.")
+    ff = load(Path(args.file), _secret_check)
+    changes = planmod.plan(ff, runstate.read_state())
+    warn = store.open_store(ff.data.get("store")).warn
     if args.json:
         print(json.dumps({"ok": True, "install": ff.install, "plan": [c.as_json() for c in changes],
                           "warnings": [warn] if warn else []}, indent=1))  # fmt: skip
@@ -64,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "apply":
             return _apply(args)
-    except Refused as e:
+    except (Refused, store.StoreError) as e:
         if getattr(args, "json", False):
             print(json.dumps({"ok": False, "refused": str(e)}))
         else:

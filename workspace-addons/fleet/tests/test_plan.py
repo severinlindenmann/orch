@@ -77,7 +77,31 @@ def test_gone_from_file_is_only_reported(sample_text):
     assert "Nothing to change. 1 not in the file." in out
 
 
-def test_no_secret_value_in_plan(sample_text):
+def test_no_secret_value_in_plan(sample_text, state_dir):
+    from orch_fleet import store
+
+    store.FileStore().put("claude-api-kunde-a", "value-that-must-not-show")
     ff = parse(sample_text)
-    out = "\n".join(plan.lines(ff, plan.plan(ff, {"objects": {}})))
-    assert "key item claude-api-kunde-a" in out
+    changes = plan.plan(ff, {"objects": {}})
+    out = "\n".join(plan.lines(ff, changes)) + repr([c.as_json() for c in changes])
+    assert "key item claude-api-kunde-a" in out and "value-that-must-not-show" not in out
+
+
+def test_checksum_change_shows(sample_text):
+    ff = parse(sample_text)
+    state = state_of(ff)
+    old = "682fbae20f3428bcec4c117c57bea18d438c4758d972909b41dbe22884e0d6b8"
+    changes = plan.plan(parse(sample_text.replace(old, "f" * 64)), state)
+    (c,) = [c for c in changes if c.action == "change"]
+    assert (
+        c.key == "release/relay"
+        and "checksum x86_64 682fbae20f34... -> ffffffffffff..." in plan.lines(ff, [c])[1]
+    )
+
+
+def test_firewall_setting_change_shows(sample_text):
+    ff = parse(sample_text)
+    changes = plan.plan(
+        parse(sample_text.replace("keep_public_ssh: false", "keep_public_ssh: true")), state_of(ff)
+    )
+    assert [c.fields for c in changes if c.action == "change"] == [{"keep_public_ssh": [False, True]}]

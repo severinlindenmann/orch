@@ -80,3 +80,23 @@ def test_command_store_missing_program():
 
 def test_hex_text():
     assert store.to_text(bytes(range(4))) == "00010203"
+
+
+def test_linked_item_is_refused_not_replaced(state_dir, tmp_path):
+    s = store.FileStore()
+    s.put("first", "v")
+    target = tmp_path / "elsewhere"
+    target.write_text("other")
+    (state_dir / "store" / "linked").symlink_to(target)
+    for call in (lambda: s.get("linked"), lambda: s.exists("linked"), lambda: s.put("linked", "x")):
+        with pytest.raises(Refused, match="is a link"):
+            call()
+    assert target.read_text() == "other"
+
+
+def test_plan_never_calls_the_store_program(capsys, tmp_path, sample_text):
+    from orch_fleet.cli import main
+
+    f = tmp_path / "fleet.yaml"
+    f.write_text(sample_text.replace("/usr/bin/pass-cli", "/nonexistent/pass-cli"))
+    assert main(["apply", str(f), "--plan"]) == 0  # the plan never calls the store program

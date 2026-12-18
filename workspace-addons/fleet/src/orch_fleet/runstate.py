@@ -13,6 +13,7 @@ import json
 import os
 import secrets
 import stat
+import tempfile
 import time
 from pathlib import Path
 
@@ -40,16 +41,17 @@ def _check_private(p: Path, want_dir: bool) -> None:
 
 def ensure_dir(d: Path | None = None) -> Path:
     d = d or state_dir()
-    if not d.exists():
-        d.mkdir(mode=0o700, parents=True)
+    if not os.path.lexists(d):  # a link (also a broken one) is never followed: _check_private refuses it
+        d.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        d.mkdir(mode=0o700)
         os.chmod(d, 0o700)
     _check_private(d, True)
     return d
 
 
 def _write_private(p: Path, text: str) -> None:
-    tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    fd, name = tempfile.mkstemp(prefix=f".{p.name}.", suffix=".tmp", dir=p.parent)  # new file, 0600, O_EXCL
+    tmp = Path(name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
@@ -98,7 +100,7 @@ def fingerprint(value: str | bytes, d: Path | None = None) -> str:
     """A salted fingerprint of a secret value: shows that a key changed without keeping the key."""
     d = ensure_dir(d)
     salt_file = d / "salt"
-    if not salt_file.exists():
+    if not os.path.lexists(salt_file):
         _write_private(salt_file, secrets.token_hex(32) + "\n")
     _check_private(salt_file, False)
     salt = salt_file.read_text(encoding="utf-8").strip().encode()
@@ -149,6 +151,8 @@ class Journal:
         rec = {"run": self.run_id, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "step": what,
                "outcome": outcome, "line": line}  # fmt: skip
         self.steps.append(rec)
+        if os.path.lexists(self.path):
+            _check_private(self.path, False)
         fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, sort_keys=True) + "\n")
