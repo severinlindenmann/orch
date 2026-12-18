@@ -22,7 +22,14 @@ module.exports = {
       Element.prototype.animate = function (k, o) { window.__moves.push({key:this.dataset?.key || '', cls:String(this.className || ''), from:k[0], to:k[k.length - 1], ms:o?.duration}); return a.call(this, k, o); }; });
     const moves = () => page.evaluate(() => window.__moves.splice(0));
     await record();
-    await card.getByRole('link', {name:/^Open ticket/}).click();
+    // the focused review (on by default since ORCH-2408) folds Open ticket into the card's More menu
+    const openTicket = async c => {
+      if (await c.locator('.swipe-more > summary').count()) {
+        await c.locator('.swipe-more > summary').click();
+        await c.getByRole('menuitem', {name:/^Open ticket/}).click();
+      } else await c.getByRole('link', {name:/^Open ticket/}).click();
+    };
+    await openTicket(card);
     const panel = page.locator('.review-ticket');
     await panel.waitFor();
     must(page.url().includes('ticket=' + tid), 'the address names the ticket: ' + page.url());
@@ -43,7 +50,7 @@ module.exports = {
     await page.waitForFunction(() => !document.querySelector('[data-leaving]'));
     // reduced motion: the same open and close, nothing moves
     await page.emulateMedia({reducedMotion:'reduce'});
-    await page.locator('.swipe-card:not(.under):not(.under2)', {hasText:'Six dishes with spring vegetables'}).first().getByRole('link', {name:/^Open ticket/}).click();
+    await openTicket(page.locator('.swipe-card:not(.under):not(.under2)', {hasText:'Six dishes with spring vegetables'}).first());
     await page.locator('.review-ticket').waitFor();
     must((await moves()).length === 0, 'something moved with reduced motion');
     await page.emulateMedia({reducedMotion:null});
