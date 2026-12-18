@@ -787,6 +787,8 @@ def run(args) -> int:
         return _key_cmd(args, root, who)
     if cmd == "only-keys":
         return _only_keys_cmd(args, root, who)
+    if cmd == "route":
+        return _route_cmd(args, root, who)
     if cmd == "gateway-policy":
         return _gateway_policy_cmd(args, root, who)
     tz, at = when.zone(root), _now()
@@ -805,7 +807,12 @@ def run(args) -> int:
     with store.change(root) as (accounts, rows):
         store.expire(accounts, rows, at, say=_ender(root))
         a = store.find(accounts, args.account)
-        if cmd == "limit":
+        if cmd == "limit" and getattr(args, "model", None):
+            value, unit = parse_value(args.value)
+            if unit not in (None, "%") or args.period or args.until or args.resets:
+                raise Refused("A model stop is a percent of that model's week, for example 48%.")
+            store.set_model_stop(a, rows, who, args.model.strip().lower(), value, end)
+        elif cmd == "limit":
             value, unit = parse_value(args.value)
             until = parse_time(args.until) if args.until else None
             store.set_limit(a, rows, who, value, unit, parse_period(args.period), until, end)
@@ -1006,6 +1013,43 @@ def _key_cmd(args, root: Path, who: str) -> int:
     _person_only(who)
     a, first = apikey.set_key(root, who, args.account, _read_key(args))
     return _key_done(args, root, a, first, "API key saved" if first else "API key replaced")
+
+
+def _route_cmd(args, root: Path, who: str) -> int:
+    """`orch usage route [start|switch]` (ORCH-4396): start = each helper starts on a subscription with room by
+    itself and the computer's login stays; switch = the computer's login is switched (every running session
+    moves with it). A person's choice; without a value it only says how it is set."""
+    from . import route
+
+    if args.value is not None:
+        _person_only(who)
+        route.set_route(root, args.value)
+        store._append_history(
+            root,
+            [
+                {
+                    "at": store.now(),
+                    "who": who,
+                    "what": f"helper starts: {args.value}",
+                    "account": None,
+                    "label": "Usage",
+                    "before": None,
+                    "after": args.value,
+                }
+            ],
+        )
+    value = route.ensure(root)
+    works = route.probe(root)
+    if value == "start" and works:
+        text = "Each helper starts on a subscription with room; the computer's login stays as it is."
+    elif value == "start":
+        text = (
+            "Each helper should start on a subscription with room, but the account switcher here cannot run one "
+            "helper alone (update it), so the computer's login is switched as before."
+        )
+    else:
+        text = "The computer's login is switched to a subscription with room; running sessions move with it."
+    return _emit(args, {"route": value, "per_start": value == "start" and works}, text)
 
 
 def _only_keys_cmd(args, root: Path, who: str) -> int:
@@ -1315,6 +1359,10 @@ def _look_text(r: dict) -> str:
         "stay": f"Staying on {r.get('active')}.",
         "switched": f"Switched from {r.get('active')} to {r.get('target')}.",
         "would switch": f"Would switch from {r.get('active')} to {r.get('target')} (switching is off).",
+        "per start": (
+            f"Staying on {r.get('active')}: each helper starts on an account with room by itself, "
+            "so the computer's login is not switched."
+        ),
         "switch failed": f"Could not switch to {r.get('target')}. It is tried again in 10 minutes.",
         "waiting to try again": f"Waiting to try {r.get('target')} again.",
         "held": (
@@ -1421,6 +1469,9 @@ def main(argv=None) -> int:
     s.add_argument("--period", help="which limit it is: 5h, week, month or until (needed when there are two)")
     s.add_argument("--until", help="for an until limit: the last day it counts (YYYY-MM-DD)")
     s.add_argument("--resets", help="the day a monthly credit starts again, e.g. 2026-11-17")
+    s.add_argument(
+        "--model", help="a stop for one model of a subscription (haiku, sonnet, opus, fable): %% of its week"
+    )
     s.add_argument("--end", help=END)
     s.add_argument("--by", help=BY)
     s = p("period", "Change the time a limit counts over")
@@ -1536,6 +1587,17 @@ def main(argv=None) -> int:
     )
     s.add_argument(
         "state", nargs="?", choices=("on", "off"), help="on or off (leave it out to see how it is set)"
+    )
+    s.add_argument("--by", help=BY)
+    s = p(
+        "route",
+        "How a helper gets a subscription with room: start (that helper alone) or switch (the computer's login)",
+    )
+    s.add_argument(
+        "value",
+        nargs="?",
+        choices=("start", "switch"),
+        help="start or switch (leave it out to see how it is set)",
     )
     s.add_argument("--by", help=BY)
     s = p(
