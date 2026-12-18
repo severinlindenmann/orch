@@ -58,6 +58,14 @@ for _ in $(seq 1 300); do  # the agent and an address come up after boot (nested
   sleep 3
 done
 [ -n "$ip" ] || { echo "The VM got no address within 15 minutes." >&2; exit 1; }
+# The incus cloud images come without an SSH server: put one in through incus itself
+incus exec "$NAME" -- sh -c 'command -v sshd >/dev/null || { export DEBIAN_FRONTEND=noninteractive;
+  apt-get -q update && apt-get -q install -y openssh-server; } >/dev/null 2>&1; systemctl enable --now ssh' >/dev/null 2>&1 \
+  || { echo "Could not start an SSH server in the VM." >&2; exit 1; }
+# root's key through incus as well (cloud-init's users list does not reach root on every image); root's account
+# is locked in these images, which sshd refuses even for a key: '*' unlocks it with no usable password
+incus exec "$NAME" -- sh -c 'install -d -m 0700 /root/.ssh && cat > /root/.ssh/authorized_keys &&
+  chmod 0600 /root/.ssh/authorized_keys && usermod -p "*" root' < "$KEY.pub"
 # The VM's host key comes through incus itself (not over the network), so ssh checks it like any other host
 KNOWN=$STATE/known_hosts-$SYSTEM
 incus exec "$NAME" -- cat /etc/ssh/ssh_host_ed25519_key.pub | awk -v ip="$ip" '{print ip, $1, $2}' > "$KNOWN"
@@ -68,11 +76,12 @@ for _ in $(seq 1 30); do "${SSH[@]}" true 2>/dev/null && break; sleep 2; done
 echo "VM $NAME at $ip answers on ssh."
 
 "${SSH[@]}" 'mkdir -p /root/test/out'
-scp -q "${OPTS[@]}" "$SCRIPT" "$@" "root@$ip:/root/test/"
+# tar over ssh, not scp: the images have no SFTP server, which scp needs
+tar -c --transform='s|.*/||' -f - "$SCRIPT" "$@" | "${SSH[@]}" 'tar -x -f - -C /root/test'
 set +e
 "${SSH[@]}" "cd /root/test && bash ./$(basename "$SCRIPT")" 2>&1 | tee "$OUT/run.log"
 rc=${PIPESTATUS[0]}
 set -e
-scp -q -r "${OPTS[@]}" "root@$ip:/root/test/out" "$OUT/" 2>/dev/null || true
+"${SSH[@]}" 'tar -c -f - -C /root/test out' 2>/dev/null | tar -x -f - -C "$OUT" || true
 echo "Test script exit $rc; output in $OUT"
 exit "$rc"
