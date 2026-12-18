@@ -104,7 +104,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  });
  click(d.querySelector('[data-fk="row:gw:foundry-eu"]'));
  check('ORCH-4377 the side panel shows address and models and gives a key per workspace',()=>{
-  const x=dlg();assert.match(x.textContent,/AddressMicrosoft|Addresshttps:\/\/acme-eu\.services\.ai\.azure\.com\/anthropic/);assert.match(x.textContent,/Sonnet: sonnet-eu/);assert.match(x.textContent,/One key per workspace/);
+  const x=dlg();assert.match(x.textContent,/Microsoft Foundry · https:\/\/acme-eu\.services\.ai\.azure\.com\/anthropic/);assert.match(x.textContent,/Sonnet: sonnet-eu/);assert.match(x.textContent,/One key per workspace/);
   assert.equal(x.querySelectorAll('[data-fk^="gw:back:"]').length,0);
  });
  click(dlg().querySelector('[data-fk="gw:key:ws_demo_e"]'));
@@ -112,7 +112,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   check('ORCH-4377 an empty key is said next to the field',()=>assert.match(f.elements.gwKey.closest('.field').textContent,/Paste the key\./));
   f.elements.gwKey.value='gw-demo-key-123456';f.requestSubmit();await settle();await wait();}
  check('ORCH-4377 a given key shows as Has its own key, never the key',()=>{
-  assert.deepEqual([...w.portalDemo.gateways[1].keys.map(k=>k.ws)],['ws_demo_e']);const x=dlg();assert.match(x.textContent,/HomeHas its own key/);assert.doesNotMatch(d.body.textContent,/gw-demo-key/);assert.ok(x.querySelector('[data-fk="gw:back:ws_demo_e"]'));
+  assert.deepEqual([...w.portalDemo.gateways[1].keys.map(k=>k.ws)],['ws_demo_e']);const x=dlg();assert.match(x.textContent,/HomeHas a key/);assert.doesNotMatch(d.body.textContent,/gw-demo-key/);assert.ok(x.querySelector('[data-fk="gw:back:ws_demo_e"]'));
  });
  [...d.querySelectorAll('dialog[open]')].forEach(x=>x.close());await settle();
  click(d.querySelector('[data-fk="gw:add"]'));

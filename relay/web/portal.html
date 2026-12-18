@@ -625,10 +625,10 @@ async function config(v){
  function gwModels(g){const l=GW_MODELS.filter(([m])=>g.models?.[m]).map(([m,lbl])=>lbl+': '+g.models[m]);return l.length?l.join(' · '):'The helper picks the model'}
  function gwSheet(n){const body=el('div',{class:'stack'}),d=sheet(n,body);d.onclosed=()=>{sheetDraw=null;document.querySelector('[data-fk="'+CSS.escape('row:gw:'+n)+'"]')?.focus()};
   sheetDraw=()=>{const g=gwFind(n);if(!g){orch.close(d);return}const fk=document.activeElement?.dataset?.fk;
-   body.replaceChildren(settingRow('Kind',el('span',{},GW_KINDS[g.kind]||g.kind)),settingRow('Address',el('span',{class:'mono'},g.url)),settingRow('Models',el('span',{},gwModels(g))),
+   body.replaceChildren(el('p',{class:'muted'},(GW_KINDS[g.kind]||g.kind)+' · '+g.url),el('p',{class:'meta'},gwModels(g)),
     el('h3',{},'Who has a key'),el('p',{class:'meta muted'},'One key per workspace. A workspace gets only its own key.'),
     ...blocks().map(b=>el('section',{class:'card tool-who '+gClass(b.g)},el('div',{class:'card-h'},el('h2',{},b.g?b.g.name:'No group'),el('span',{class:'meta'},b.ws.filter(w=>gwHas(g,w)).length+' of '+b.ws.length)),
-     b.ws.map(w=>{const on=gwHas(g,w);return el('div',{class:'card-row'},el('span',{class:'grow tool-name'},el('span',{},w.name),el('span',{class:'meta'},on?'Has its own key':'No key')),
+     b.ws.map(w=>{const on=gwHas(g,w);return el('div',{class:'card-row'},el('span',{class:'grow tool-name'},el('span',{},w.name),el('span',{class:'meta'},on?'Has a key':'No key')),
       el('button',{type:'button',class:'outline sm','data-fk':'gw:key:'+w.id,onclick:()=>gwKeyDialog(g,w)},on?'Replace key':'Give key'),on?el('button',{type:'button',class:'ghost sm','data-fk':'gw:back:'+w.id,onclick:()=>gwTakeBack(g,w)},'Take back'):null)}))),
     el('div',{class:'actions tool-sheet-actions'},el('button',{type:'button',class:'outline','data-fk':'gw:change',onclick:()=>gwDialog(g)},'Change gateway'),el('button',{type:'button',class:'danger',onclick:()=>gwRemove(g,()=>orch.close(d))},'Remove gateway')));
    if(fk)d.querySelector('[data-fk="'+CSS.escape(fk)+'"]')?.focus({preventScroll:true})};
