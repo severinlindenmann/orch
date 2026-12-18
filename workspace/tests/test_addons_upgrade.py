@@ -418,3 +418,33 @@ def test_the_project_step_turns_it_off(proj, run, github, uv_calls, tmp_path, mo
     assert "orch publish delete sheet-budget-a1b2c3" in out
     assert "sheets" not in addons.listed(proj)
     assert (proj / "sheets" / "budget.xlsx").is_file()
+
+
+def test_add_records_an_addon_from_a_shared_install(proj, run, tmp_path, monkeypatch, uv_calls):  # noqa: F811
+    """Fleet: one read-only orch for every user of a server, add-ons already in it. A user's own orch folder
+    has
+    no record of them; adding one records and turns it on, with no reinstall (which would be refused)."""
+    folder = make_addon(tmp_path / "pkgs", name="dashboard")
+    monkeypatch.setattr(addons, "_entry_points", lambda: {"dashboard": "orch_dashboard"})
+    monkeypatch.setattr(addons, "_reinstall_plan", lambda: None)
+    monkeypatch.setattr(addons, "_reinstall_anywhere", lambda: False)
+    _write_registry([])
+    sys.path.insert(0, str(folder / "src"))
+    try:
+        code, out, err = run("addon", "add", "dashboard", "--yes")
+    finally:
+        sys.path.remove(str(folder / "src"))
+    assert code == 0, err
+    assert uv_calls == []
+    assert addons.installed_names() == ["dashboard"]
+    assert "dashboard" in addons.active(proj)
+
+
+def test_shared_install_without_the_addon_still_refuses(proj, run, monkeypatch, uv_calls):  # noqa: F811
+    monkeypatch.setattr(addons, "_entry_points", lambda: {})
+    monkeypatch.setattr(addons, "_reinstall_plan", lambda: None)
+    monkeypatch.setattr(addons, "_reinstall_anywhere", lambda: False)
+    _write_registry([])
+    code, out, err = run("addon", "add", "dashboard", "--yes")
+    assert code != 0 and "not running from its tool folder" in err
+    assert uv_calls == []

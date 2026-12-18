@@ -1879,6 +1879,23 @@ def shipped_recommended(fetch: bool = True) -> dict[str, dict]:
     return {n: m for n, m in shipped_available(fetch).items() if m.get("recommended")}
 
 
+def _preinstalled(entry: dict) -> dict | None:
+    """The manifest of a built-in add-on whose package is already in orch's own environment (one entry point,
+    a manifest that agrees, the same version when one was asked for), else None."""
+    eps = _entry_points()
+    eps = list(eps.items()) if isinstance(eps, dict) else list(eps)
+    mods = [m for n, m in eps if n == entry["name"]]
+    if len(mods) != 1 or (f := _manifest_file(mods[0])) is None:
+        return None
+    try:
+        m = parse_manifest(f)
+    except Refused:
+        return None
+    if m["name"] != entry["name"] or m["run"] != mods[0]:
+        return None
+    return m if entry["version"] in (UNKNOWN_VERSION, m["version"]) else None
+
+
 def discover() -> dict[str, dict]:
     """Every installed add-on with a valid manifest, by name (the built-in core ones included)."""
     importlib.invalidate_caches()
@@ -3074,6 +3091,15 @@ def add(root: Path, source: str, yes: bool = False, project_only: bool = False) 
     then = [["addon", "add", entry["name"], "--project-only"]]
     if batch is not None and m is not None:
         batch.requires[entry["name"]] = requires_of(entry["name"], m)
+    shared = _reinstall_plan() is None and not _reinstall_anywhere()
+    if entry not in reg and entry["source"] == "built-in" and shared:
+        # one orch for every user of a server (fleet): the add-on came with that install, which no user may
+        # change, so it is only recorded here (a reinstall would be refused)
+        found = _preinstalled(entry)
+        if found is not None:
+            entry = {**entry, "version": found["version"]}
+            _save_registry([e for e in registry(ships_check=False) if e["name"] != entry["name"]] + [entry])
+            reg = registry()
     if entry not in reg or entry["name"] not in discover():  # new, changed, or its package is gone
         new = [e for e in reg if e["name"] != entry["name"]] + [entry]
         if batch is not None:  # collected: batch_install records the consents and installs once

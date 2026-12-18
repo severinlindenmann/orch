@@ -155,8 +155,12 @@ def users(ff: FleetFile, sysm, private_ip: str | None) -> list[dict]:
         others = [f"/home/{o}" for o in names if o != u]
         want = {"connect": [[firewall.METADATA["4"], 80]] + ([[private_ip, p] for p in ports] if private_ip else []),
                 "shut": others}  # fmt: skip
-        res = sysm.run(["runuser", "-u", u, "--", "python3", "-c", PROBE, json.dumps(want)], check=False)
-        got = _probe_result(res.stdout)
+        # the system's python, isolated (-I: no user site, no PYTHON* settings; -S: no site), a bare environment,
+        # from /: nothing the user wrote runs, and the answer must be the one line the probe prints
+        res = sysm.run(["runuser", "-u", u, "--", "/usr/bin/python3", "-I", "-S", "-c", PROBE, json.dumps(want)],
+                       cwd=Path("/"), env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, check=False)  # fmt: skip
+        lines = res.stdout.strip().splitlines()
+        got = _probe_result(lines[0]) if len(lines) == 1 else None
         if got is None:
             out.append(_line(f"users: {u} kept out", False, "the check did not run as this user"))
             continue

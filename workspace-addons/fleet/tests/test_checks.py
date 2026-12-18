@@ -27,6 +27,7 @@ class FakeHost:
         self.public_admin = 404
         self.users = {"kunde-a", "kunde-b"}
         self.user_reaches: set[str] = set()
+        self.user_extra = ""
 
     def sleep(self, s):
         pass
@@ -42,7 +43,7 @@ class FakeHost:
         readable = [d for d in want.get("shut", []) if d in reach]
         return "some log line\n" + json.dumps({"open": opened, "ipv6": ipv6, "readable": readable})
 
-    def run(self, argv, check=True, env=None):
+    def run(self, argv, check=True, env=None, cwd=None):
         self.ran.append(list(argv))
         out, rc = "", 0
         if argv[:3] == ["kiri", "image", "inspect"]:
@@ -60,7 +61,11 @@ class FakeHost:
         elif argv[0] == "ss":
             out = "\n".join(f"LISTEN 0 128 {a} 0.0.0.0:*" for a in self.listen)
         elif argv[0] == "runuser":
-            out = self._probe(json.loads(argv[-1]), self.user_reaches, [])
+            assert argv[4:7] == ["/usr/bin/python3", "-I", "-S"] and env == {
+                "PATH": "/usr/bin:/bin",
+                "LANG": "C.UTF-8",
+            }
+            out = self._probe(json.loads(argv[-1]), self.user_reaches, []).split("\n", 1)[1] + self.user_extra
         if check and rc:
             raise subprocess.CalledProcessError(rc, argv)
         return subprocess.CompletedProcess(argv, rc, out, "")
@@ -174,3 +179,10 @@ def test_the_probe_script_itself(tmp_path):
         assert got["open"] == [] and got["readable"] == []
     finally:
         shut.chmod(0o700)
+
+
+def test_extra_output_from_a_user_probe_counts_as_failed(host, state_dir):
+    """A second line (something the user made print) never passes as a good answer."""
+    host.user_extra = '\n{"open": [], "ipv6": [], "readable": []}'
+    lines = checks.run(_ff(), host, PRIV, ["users"], state_dir)
+    assert not any(x["ok"] for x in lines)
