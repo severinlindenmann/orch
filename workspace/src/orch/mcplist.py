@@ -8,7 +8,9 @@ refresh`, and the key-store record inventory.py reads) and the workspace's own `
   whole entry); the OK is kept in the key store outside the folder, so the folder file cannot approve itself.
   A changed entry needs a new OK.
 - Only the server's shape is handed over (a program with its arguments, or an https address). An entry that
-  needs a key (env, headers, a key profile) waits for orch's sign-in (ORCH-4406) and is not handed over yet.
+  carries a key itself (env, headers, a key profile) is not handed over: keys come only from orch's sign-in
+  (ORCH-4406, mcpsignin.py), bound to the server's source, name and address, and reach the run as env; the
+  per-run file and the Codex table name the variable, never the value.
 
 How each tool gets the list is data (`mcp_handover` in agents/base.json); `hand_over` changes only the argv of
 one start and writes one per-run file without any key in it (`.orch/run/mcp-<run>.json`, removed with the
@@ -109,7 +111,7 @@ def shape(server) -> tuple[dict | None, str | None]:
     if not isinstance(server, dict):
         return None, "it is not a server entry"
     if any(server.get(k) for k in KEY_KEYS):
-        return None, "it needs a key; keys come with orch's sign-in, not yet in this version"
+        return None, "it holds a key itself; give it its key with orch mcp signin instead"
     extra = set(server) - SHAPE_KEYS - KEY_KEYS
     if extra:
         return None, f"it has settings orch does not hand over ({', '.join(sorted(extra))})"
@@ -432,16 +434,24 @@ def own_servers(
     return out
 
 
-def servers_json_doc(servers: dict[str, dict]) -> dict:
+def servers_json_doc(servers: dict[str, dict], auth: dict[str, dict] | None = None) -> dict:
+    """Claude's --mcp-config file. A signed-in server names its variable as ${VAR:-} (Claude fills it from the
+    run's environment), never the value."""
     out = {}
+    auth = auth or {}
     for name, s in servers.items():
+        a = auth.get(name)
         if "url" in s:
             out[name] = {
                 "type": s.get("type") or ("sse" if s["url"].rstrip("/").endswith("/sse") else "http"),
                 "url": s["url"],
             }
+            if a and a.get("header"):
+                out[name]["headers"] = {a["header"]: f"{a.get('prefix') or ''}${{{a['var']}:-}}"}
         else:
             out[name] = {"type": "stdio", "command": s["command"], "args": s["args"]}
+            if a and a.get("env"):
+                out[name]["env"] = {a["env"]: f"${{{a['var']}:-}}"}
     return {"mcpServers": out}
 
 
@@ -459,7 +469,9 @@ _PLAIN_OWN = {"command", "args", "env", "url", "enabled", "type"}  # own entry w
 _TABLE_KEYS = ("env", "env_vars", "http_headers", "env_http_headers", "bearer_token_env_var", "cwd")
 
 
-def toml_table(servers: dict[str, dict], own: dict[str, dict], strict: bool) -> tuple[dict, list[str]]:
+def toml_table(
+    servers: dict[str, dict], own: dict[str, dict], strict: bool, auth: dict[str, dict] | None = None
+) -> tuple[dict, list[str]]:
     """The `mcp_servers` inline table for a config override (toml-table/1), and the names not handed over
     (why). The tool merges the table into its own list, so: with strict, every own server not in orch's list
     gets enabled = false; an own server of the same name keeps its own fields unless set, so its env values
@@ -476,12 +488,22 @@ def toml_table(servers: dict[str, dict], own: dict[str, dict], strict: bool) -> 
                 if strict:
                     table[name] = {"enabled": False}
                 continue
+        a = (auth or {}).get(name)
         if "url" in s:
             entry: dict = {"url": s["url"], "enabled": True}
+            if a and a.get("header", "").lower() == "authorization" and a.get("prefix") == "Bearer ":
+                entry["bearer_token_env_var"] = a["var"]  # by name: Codex reads the value from the run's env
+            elif a and a.get("header"):
+                entry["env_http_headers"] = {a["header"]: a["var"]}
         else:
             entry = {"command": s["command"], "args": s["args"], "enabled": True}
             if isinstance(mine, dict) and isinstance(mine.get("env"), dict) and mine["env"]:
                 entry["env"] = {k: "" for k in mine["env"] if isinstance(k, str)}
+            if a and a.get("env"):
+                entry.setdefault("env", {}).pop(a["env"], None)
+                if not entry.get("env"):
+                    entry.pop("env", None)
+                entry["env_vars"] = [a["env"]]  # passed through from the run's env by name
         table[name] = entry
     if strict:
         for name in own:
@@ -550,8 +572,18 @@ def hand_over(
         fmt = spec.get("format")
         extra: list[str] = []
         skipped: list[str] = []
+        from orch import mcpsignin
+
+        try:
+            auth = mcpsignin.refs(root, servers)
+        except Exception:  # noqa: BLE001 - no sign-in readable: the servers go without one
+            auth = {}
+        if fmt == "local-json/1" and auth:
+            # Copilot: not tested to fill a variable in a header or env, so a signed-in server is left out
+            skipped += [f"{n} (its sign-in cannot be handed to {label} yet)" for n in sorted(auth)]
+            servers = {n: s for n, s in servers.items() if n not in auth}
         if fmt in ("servers-json/1", "local-json/1"):
-            doc = servers_json_doc(servers) if fmt == "servers-json/1" else local_json_doc(servers)
+            doc = servers_json_doc(servers, auth) if fmt == "servers-json/1" else local_json_doc(servers)
             if not servers and not strict:
                 return argv, None
             f = run_file(root, run)
@@ -569,7 +601,7 @@ def hand_over(
                             extra += [x.replace("{name}", own) for x in off["args"]]
         elif fmt == "toml-table/1":
             own = own_servers(spec, folder, account_home, environ)
-            table, skipped = toml_table(servers, own, strict)
+            table, skipped = toml_table(servers, own, strict, auth)
             if not table:
                 return argv, None
             text = _toml(table)
