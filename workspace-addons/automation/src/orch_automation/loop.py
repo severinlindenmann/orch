@@ -1146,20 +1146,20 @@ class Scheduler:
                 ):
                     # ORCH-4404: a webhook made with --check-first is checked before it wakes the ticket;
                     # a suspicious call waits as a Release or Drop card (core keeps it, per message id)
-                    gate = orchcli.call(
-                        self.root, "relay", "webhook", "gate", mid, "--webhook", checked_id, "--ticket", t["id"],
+                    rated = orchcli.call(
+                        self.root, "relay", "webhook", "rated", mid, "--webhook", checked_id, "--ticket", t["id"],
                         by=False, stdin=str(body.get("payload", "")),
                     )  # fmt: skip
-                    if not isinstance(gate, dict):
+                    if not isinstance(rated, dict):
                         return None  # could not check: the message stays, the next pass tries again
                     done = orchcli.call(self.root, "relay", "done", mid, by=False)
                     if not isinstance(done, dict):
                         return None
-                    if gate.get("checked") and gate.get("verdict") != "safe":
+                    if rated.get("checked") and rated.get("verdict") != "safe":
                         return None  # held for the person's Release or Drop
                     note = outside_prompt("webhook", str(body.get("payload", "")))
-                    if gate.get("checked"):
-                        note += "\n" + str(gate.get("line") or "")
+                    if rated.get("checked"):
+                        note += "\n" + str(rated.get("line") or "")
                     return (
                         t["id"]
                         if self.start_run(t["id"], f"relay webhook {mid}", now, note) == "started"

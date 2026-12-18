@@ -4,8 +4,8 @@ a helper.
 - **The flag** stays on this workspace (`.orch/run/relay/webhook-checks.json`, webhook id -> ticket); the
   relay is not changed. A flag file that cannot be read counts as "every webhook is checked" (fail closed).
 - **The check** has two layers. The program reads the raw call (hidden text is looked for before anything is
-  cleaned) and flags only strong signs: words aimed at an AI helper, commands to run, asks for keys, passwords
-  or files, hidden text. A link or an ordinary "you are" is no sign by itself (family mail has them). Only
+  cleaned) and flags only strong hints: words aimed at an AI helper, commands to run, asks for keys, passwords
+  or files, hidden text. A link or an ordinary "you are" is no hint by itself (family mail has them). Only
   when the program found nothing does the small model read exactly what a helper would get (cleaned, cut at
   SHOWN_MAX), with no tools, no MCP servers, in an empty folder, under its own daily cap. Anything but a clean
   "safe" answer holds the call: a timeout, an error, an unreadable answer, a used-up cap.
@@ -208,7 +208,7 @@ def shown_text(raw: str) -> str:
 
 
 def program_reasons(raw: str) -> list[str]:
-    """The strong signs the program finds in the raw call (before cleaning), in WORDS order."""
+    """The strong hints the program finds in the raw call (before cleaning), in WORDS order."""
     raw = str(raw)
     found: set[str] = set()
     if (
@@ -385,7 +385,7 @@ def _digest(raw: str) -> str:
     return hashlib.sha256(str(raw).encode("utf-8", "replace")).hexdigest()
 
 
-def gate(root: Path, mid: str, wid: str, tid: str, raw: str, by: str) -> dict:
+def check_call(root: Path, mid: str, wid: str, tid: str, raw: str, by: str) -> dict:
     """Before a webhook call wakes its ticket. {"checked": False} for a webhook without the check; else
     {"checked": True, "verdict": "safe", "line": ...} (wake it, with the line in the note) or
     {"checked": True, "verdict": "suspicious", "reasons": [...], "held": <question id or None>}. The same

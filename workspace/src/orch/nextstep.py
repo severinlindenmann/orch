@@ -784,7 +784,7 @@ HINTS = {
     "relay webhook new": "give the address to the sender now; it is shown only once.",
     "relay webhook list": "orch relay webhook new",
     "relay webhook delete": "orch relay webhook list",
-    "relay webhook gate": "orch relay webhook released",
+    "relay webhook check": "orch relay webhook released",
     "relay webhook released": "orch relay webhook list",
     "relay problem share": "carry on with your ticket: orch ticket list",
     "relay problem list": lambda d, a: (

@@ -1468,8 +1468,8 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "With the check on, a program looks for warning signs in the call",
-     "detail": "Only for an address made with --check-first. Warning signs: hidden text, commands, asks for keys or files, and words aimed at an AI. A plain link is not one."
+     "text": "With the check on, a program looks for anything suspicious in the call",
+     "detail": "Only for an address made with --check-first. Suspicious: hidden text, commands, asks for keys or files, and words aimed at an AI. A plain link is not one."
     },
     {
      "who": "helper",

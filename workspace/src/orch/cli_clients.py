@@ -398,10 +398,10 @@ def add_parsers(sub, common) -> None:
     w.add_parser("list", parents=[common], help="list webhooks")
     x = w.add_parser("delete", parents=[common], help="delete a webhook")
     x.add_argument("id")
-    x = w.add_parser("gate", parents=[common], help="for the automation: check a call (text on stdin)")
+    x = w.add_parser("check", parents=[common], help="for the automation: check a call (text on stdin)")
     x.add_argument("id", help="the message id of the call")
     x.add_argument("--webhook", required=True)
-    x.add_argument("--ticket", dest="gate_ticket", required=True)
+    x.add_argument("--ticket", dest="check_ticket", required=True)
     x = w.add_parser("released", parents=[common], help="for the automation: held calls a person released")
     x.add_argument("--started", metavar="MESSAGE", help="the helper for this released call started")
 
@@ -1104,7 +1104,7 @@ def _run_relay(args, root: Path, out) -> None:
     if (
         sub not in ("connect", "invite", "status", "outbox", "view", "needs", "key", "signin", "link", "move")
         and not dry
-        and not (sub == "webhook" and getattr(args, "wsub", None) in ("gate", "released"))
+        and not (sub == "webhook" and getattr(args, "wsub", None) in ("check", "released"))
     ):  # a preview sends nothing, not even the outbox; the webhook check is local only
         _resend_waiting(root)
         _key_once(root)
@@ -1433,16 +1433,16 @@ def _run_relay(args, root: Path, out) -> None:
                 for w in r
             ]
             out(args, r, "\n".join(lines) or "No webhooks.")
-        elif args.wsub in ("gate", "released") and (
+        elif args.wsub in ("check", "released") and (
             tickets._helper_tool() or (getattr(args, "by", None) or "").startswith("agent:")
         ):
             raise Refused(
                 "Only the automation checks webhook calls and starts released ones; a helper does not."
             )
-        elif args.wsub == "gate":
+        elif args.wsub == "check":
             raw = sys.stdin.read() if not sys.stdin.isatty() else ""
             who = tickets.current_actor(getattr(args, "by", None))
-            g = webhookcheck.gate(root, args.id, args.webhook, args.gate_ticket, raw, who)
+            g = webhookcheck.check_call(root, args.id, args.webhook, args.check_ticket, raw, who)
             word = "not checked" if not g["checked"] else g["verdict"]
             out(args, g, f"{args.id}: {word}")
         elif args.wsub == "released":

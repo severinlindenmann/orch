@@ -46,10 +46,10 @@ elif args[:2] == ["diag", "tickets"]:
     p = root / "diag-tickets.json"
     print(p.read_text() if p.exists() else json.dumps({{"opened": []}}))
     if p.exists(): p.unlink()
-elif args[:3] == ["relay", "webhook", "gate"]:  # ORCH-4404: gate.json says core's verdict for the call
-    (root / "gate-stdin.txt").write_text(sys.stdin.read())
-    p = root / "gate.json"
-    if (root / "gate-fails").exists(): sys.exit(2)
+elif args[:3] == ["relay", "webhook", "check"]:  # ORCH-4404: check.json says core's verdict for the call
+    (root / "check-stdin.txt").write_text(sys.stdin.read())
+    p = root / "check.json"
+    if (root / "check-fails").exists(): sys.exit(2)
     print(p.read_text() if p.exists() else json.dumps({{"checked": False}}))
 elif args[:3] == ["relay", "webhook", "released"] and "--started" in args:
     p = root / "released.json"; mid = args[args.index("--started") + 1]
