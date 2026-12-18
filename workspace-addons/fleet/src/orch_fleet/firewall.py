@@ -200,6 +200,25 @@ def foreign_public_ssh(sysm) -> list[str]:
 # --- save, rollback, confirm -------------------------------------------------------------------------------------
 
 
+DEFAULTS = "Default: deny (incoming), allow (outgoing), deny (routed)"
+
+
+def live_ours(sysm, known: list[list[str]]) -> list[list[str]]:
+    """Our rules as ufw has them now, in ufw's order."""
+    by_line = {f"ufw {_sh(r)} comment '{COMMENT}'": r for r in known}
+    return [by_line[ln.strip()] for ln in sysm.run(["ufw", "show", "added"], check=False).stdout.splitlines()
+            if ln.strip() in by_line]  # fmt: skip
+
+
+def live_matches(sysm, want: list[list[str]]) -> bool:
+    """ufw is on with our default policies and our rules stand in the wanted order (a rule removed or moved by hand
+    is drift)."""
+    verbose = sysm.run(["ufw", "status", "verbose"], check=False).stdout
+    if not verbose.startswith("Status: active") or DEFAULTS not in verbose:
+        return False
+    return live_ours(sysm, want) == want
+
+
 def _ufw_active(sysm) -> bool:
     return sysm.run(["ufw", "status"], check=False).stdout.startswith("Status: active")
 
@@ -328,8 +347,8 @@ def apply(ff: FleetFile, sysm, paths, steps, private_ip: str | None, d: Path | N
     gone = [r for r in ours if r not in want]
     warn = foreign_public_ssh(sysm) if not fw["keep_public_ssh"] else []
     note = f"; still open to everyone by another rule: {warn[0]}" if warn else ""
-    if (had["rules"] == want and not gone and all(o == n for o, n in files.values()) and _ufw_active(sysm)
-            and not armed(paths)):  # fmt: skip
+    if (had["rules"] == want and not gone and all(o == n for o, n in files.values()) and not armed(paths)
+            and live_matches(sysm, want)):  # fmt: skip
         return steps("firewall", "ok", f"{len(want)} rules{note}")
     if armed(paths) and (d / "firewall-before").is_dir():
         keep = (
@@ -339,6 +358,14 @@ def apply(ff: FleetFile, sysm, paths, steps, private_ip: str | None, d: Path | N
         keep = save(sysm, paths, d)
     at = arm(sysm, paths, keep, d, int(fw["rollback_after"]), clock)
     steps("firewall safety net", "changed", f"the old firewall comes back at {at} unless confirmed")
+    # order matters (denies before the gateway allow): keep the rules that already stand in the wanted order from
+    # the top (SSH first, so it is never taken away), take the rest of ours away and add them again in order
+    live = live_ours(sysm, [*want, *[r for r in ours if r not in want]])
+    k = 0
+    while k < min(len(live), len(want)) and live[k] == want[k]:
+        k += 1
+    for r in live[k:]:
+        sysm.run(["ufw", "--force", "delete", *r], check=False)
     added = 0
     for n, r in enumerate(want, 1):  # one by one, stop at the first failure (the timer puts it back)
         res = sysm.run(["ufw", *r, "comment", COMMENT], check=False)
@@ -351,7 +378,8 @@ def apply(ff: FleetFile, sysm, paths, steps, private_ip: str | None, d: Path | N
                 ours.append(r)
         runstate._write_private(rec_path, json.dumps({"rules": had["rules"], "ours": ours}, indent=1) + "\n")
     for r in gone:
-        sysm.run(["ufw", "--force", "delete", *r], check=False)
+        if r in live[:k]:  # an old rule of ours inside the kept top part
+            sysm.run(["ufw", "--force", "delete", *r], check=False)
         ours.remove(r)
     for p, (old, new) in files.items():
         if new != old:

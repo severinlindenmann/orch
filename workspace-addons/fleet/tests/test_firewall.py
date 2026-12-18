@@ -33,6 +33,7 @@ class FakeUfw:
         self.ran: list[list[str]] = []
         self.active = False
         self.added: list[list[str]] = []
+        self.foreign: list[list[str]] = []  # added by someone else, without our comment
         self.timer_starts = True
         (root / "etc/ufw").mkdir(parents=True)
         (root / "etc/default").mkdir(parents=True)
@@ -71,14 +72,18 @@ class FakeUfw:
             out = "active" if self.timer_starts else "inactive"
         elif argv[:2] == ["ufw", "status"]:
             out = "Status: active" if self.active else "Status: inactive"
+            if self.active and argv[2:] == ["verbose"]:
+                out += "\n" + firewall.DEFAULTS
         elif argv[:3] == ["ufw", "show", "added"]:
             out = "ufw allow OpenSSH\n" + "\n".join(
-                f"ufw {firewall._sh(r)} comment 'orch-fleet'" for r in self.added
+                f"ufw {firewall._sh(r)}" + ("" if r in self.foreign else " comment 'orch-fleet'")
+                for r in self.added
             )
         elif argv[:3] == ["ufw", "--force", "enable"] or argv[:2] == ["ufw", "reload"]:
             self.active, self.reloaded_at = True, self.t
         elif argv[:3] == ["ufw", "--force", "delete"]:
-            self.added.remove(argv[3:])
+            if argv[3:] in self.added:
+                self.added.remove(argv[3:])
         elif argv[0] == "ufw" and argv[-2:] == ["comment", "orch-fleet"]:
             r = argv[1:-2]
             if r == self.fail_rule:
@@ -226,6 +231,7 @@ def test_failed_rule_stops_with_rollback_armed(fw, state_dir):
 
 def test_only_own_rules_that_left_the_file_are_removed(fw, state_dir):
     fw.added.append(["allow", "51820/udp"])  # someone else's identical rule: never ours
+    fw.foreign.append(["allow", "51820/udp"])
     _apply(_ff(keep_public_ssh=True), fw, state_dir)
     _apply(_ff(keep_public_ssh=False, private_udp_port=51821), fw, state_dir)
     assert ["ufw", "--force", "delete", "allow", "22/tcp"] in fw.ran
@@ -246,3 +252,36 @@ def test_udp_port_unknown_is_refused(fw, state_dir):
 def test_firewall_off_in_the_file(fw, state_dir):
     assert _apply(_ff(enabled=False), fw, state_dir)[-1]["outcome"] == "skipped"
     assert not fw.ran
+
+
+def test_a_rule_removed_by_hand_is_put_back(fw, state_dir):
+    _apply(_ff(), fw, state_dir)
+    fw.added.remove(["allow", "80/tcp"])
+    lines = _apply(_ff(), fw, state_dir)
+    assert lines[-1]["outcome"] == "changed" and ["allow", "80/tcp"] in fw.added
+
+
+def test_a_new_rule_lands_in_its_place_not_at_the_end(fw, state_dir):
+    """A new dashboard port: its kiri0 deny must stand before the gateway allow, so the rules after it are re-added."""
+    _apply(_ff(), fw, state_dir)
+    ff = _ff()
+    ff.data["workspaces"][1]["dashboard"] = {"port": 8422}
+    _apply(ff, fw, state_dir)
+    want = firewall.rules(ff, "eth0", "10.213.0.1", 51820)
+    assert [r for r in fw.added if r in want] == want
+    assert fw.added[0][:4] == ["allow", "in", "on", "wt0"]  # SSH never taken away
+    assert [
+        "ufw",
+        "--force",
+        "delete",
+        "allow",
+        "in",
+        "on",
+        "wt0",
+        "to",
+        "any",
+        "port",
+        "22",
+        "proto",
+        "tcp",
+    ] not in fw.ran
