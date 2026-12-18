@@ -23,7 +23,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from orch import addons, addonsnap
+from orch import addons, addonsnap, safegit
 from orch.errors import Refused
 
 RUN = "main"
@@ -166,21 +166,8 @@ def read_folder(root: Path, name: str) -> tuple[dict, dict[str, bytes], str]:
 
 
 def _git(root: Path, *args: str) -> str | None:
-    if not shutil.which("git"):
-        return None
-    try:
-        r = subprocess.run(
-            ["git", "-C", str(root), *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-            stdin=subprocess.DEVNULL,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return r.stdout if r.returncode == 0 else None
+    rc, out, _ = safegit.run(list(args), root, 10, read_only=True, strip=False, root=root)
+    return out if rc == 0 else None
 
 
 def made_by(root: Path, name: str) -> dict:
