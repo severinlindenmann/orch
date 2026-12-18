@@ -286,6 +286,7 @@ def _found_row(f: SubscriptionUse) -> dict:
             n: {"pct": w.pct, "resets_at": w.resets_at, "lasts_to_reset": w.lasts_to_reset}
             for n, w in f.windows.items()
         },
+        "models": {n: {"pct": w.pct, "resets_at": w.resets_at} for n, w in f.models.items()},
         "fetched_at": f.fetched_at,
         "status": f.status,
         "disabled": f.disabled,
@@ -306,12 +307,21 @@ def _from_row(r) -> SubscriptionUse | None:
                 resets_at=w.get("resets_at") if isinstance(w.get("resets_at"), str) else None,
                 lasts_to_reset=w.get("lasts_to_reset") if isinstance(w.get("lasts_to_reset"), bool) else None,
             )
+    models = {}
+    for n, w in (r.get("models") if isinstance(r.get("models"), dict) else {}).items():
+        if n in store.MODEL_FAMILIES and isinstance(w, dict):
+            pct = w.get("pct")
+            models[n] = Window(
+                pct=float(pct) if isinstance(pct, (int, float)) and not isinstance(pct, bool) else None,
+                resets_at=w.get("resets_at") if isinstance(w.get("resets_at"), str) else None,
+            )
     return SubscriptionUse(
         key=r["key"],
         label=str(r.get("label") or "")[:40],
         slot=r["slot"],
         active=r.get("active") is True,
         windows=windows,
+        models=models,
         fetched_at=r.get("fetched_at") if isinstance(r.get("fetched_at"), str) else None,
         status=str(r.get("status") or "ok")[:20],
         disabled=r.get("disabled") is True,
@@ -453,7 +463,21 @@ def _limits(a: dict) -> list[tuple[str, float, float]]:
     return out
 
 
-def judge(a: dict, use: SubscriptionUse, pace: dict[str, float], ahead: float) -> Candidate:
+def _model_stop(a: dict, use: SubscriptionUse, model: str | None) -> str | None:
+    """ORCH-2382: plain words when the start's model is at its stop on this account (rule `model_stops`, a percent
+    of the switcher's week window of that model). A model window the switcher does not report never blocks."""
+    stop = (a["rule"].get("model_stops") or {}).get(model) if model else None
+    w = use.models.get(model) if stop is not None else None
+    if w is None or w.pct is None or w.pct < float(stop):
+        return None
+    return f"{model.capitalize()} {w.pct:g}% of {float(stop):g}%"
+
+
+def judge(
+    a: dict, use: SubscriptionUse, pace: dict[str, float], ahead: float, model: str | None = None
+) -> Candidate:
+    """model: the start's model family (a before-start answer); the Usage loop passes none, so a model's stop only
+    keeps that model's starts off the account and never draws a switch of the whole computer."""
     under, good, why = True, True, ""
     if use.disabled:
         return Candidate(a, use, False, False, "turned off in the account switcher")
@@ -480,6 +504,10 @@ def judge(a: dict, use: SubscriptionUse, pace: dict[str, float], ahead: float) -
         elif w.pct + pace.get(window, 0.0) * ahead >= limit:
             good = False
             why = why or f"{word} {w.pct:g}% of {limit:g}%, reached in under {ahead:g} min at this pace"
+    stopped = _model_stop(a, use, model)
+    if stopped:
+        under = good = False
+        why = why or stopped
     return Candidate(a, use, under, good, why)
 
 
@@ -726,7 +754,10 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
     from . import forecast
 
     forecast.track(memory, found, at)  # today's pace: what every subscription used, per hour
-    on = switching_on(root)
+    from . import route  # route reads this module's files
+
+    per = route.per_start(root, at)  # ORCH-4396: each start gets its own account; the computer's login stays
+    on = switching_on(root) and not per
     failed = _recent_failures(memory, at)  # account id -> when a switch to it failed, within RETRY_MINUTES
     ch = choose(accounts, found, pace, ahead, frozenset(failed))
     served0 = memory.get("served")  # what this look saw: a different note on disk at the end is a start's
@@ -809,6 +840,9 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
             and outside.get("to") == ch.active.account["id"]
             and int(outside.get("count", 0)) > FIGHT_TRIES
         )
+        if per:
+            did = "per start"  # starts go to the account with room one by one: nothing to switch, nothing to say
+            break
         if not on:
             did = "would switch"
             if memory.get("would") != plan:  # once per choice, not every 30 seconds
@@ -1174,7 +1208,13 @@ def run_forever(root: Path, once: bool = False, clock=None, sleep=None, log=prin
                         sleep(config(root)["every_seconds"])
                         continue
                 r = look(root, clock())
-                if r["did"] not in ("stay", "nothing", "follow", "held"):  # held: said once in the history
+                if r["did"] not in (
+                    "stay",
+                    "nothing",
+                    "follow",
+                    "held",
+                    "per start",
+                ):  # held: said once in the history
                     log(f"{r['at']} {r['did']}: {r.get('active')} -> {r.get('target')}")
             except store.Refused as e:
                 log(f"skipped: {e}")

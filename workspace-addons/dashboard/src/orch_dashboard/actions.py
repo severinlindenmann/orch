@@ -39,6 +39,7 @@ except ImportError:  # standalone use without orch: nothing runs
 
 MAX_TEXT = 2000
 LONG_TEXT = 1500  # a longer new-ticket text is kept as a file (note.md), the Note stays short
+PASTED = "note.md"  # tickets.PASTED_NAME
 MAX_LONG = 500_000  # characters of one long text (core refuses a file over 2 MB)
 # Mirror of orch.tickets (ATTACH_TEXT/ATTACH_IMAGES/ATTACH_AUDIO/ATTACH_ORIGINALS/ATTACH_MAX): refuse early, before a
 # ticket is made. orch decides.
@@ -408,6 +409,10 @@ def _new_texts(a) -> dict:
     for k in ("note", "done_when"):
         if a.get(k):
             texts[k] = _text(a[k], k)
+    if (
+        a.get("long_text") is not None
+    ):  # ORCH-4312: checked for secrets by the core, which keeps it as note.md
+        texts["long_text"] = _text(a["long_text"], "text", limit=MAX_LONG)
     return texts
 
 
@@ -456,13 +461,8 @@ def attachments(op, args) -> list[tuple[str, bytes]]:
     if op not in ("ticket.new", "ticket.paste", "ticket.attach") or not isinstance(args, dict):
         return []
     out: list[tuple[str, bytes]] = []
-    long_text = args.get("long_text")
-    if op == "ticket.paste":
-        long_text = args.get("text") if len(args.get("text") or "") > LONG_TEXT else None
-    if long_text is not None:
-        out.append(("note.md", _text(long_text, "text", limit=MAX_LONG).encode("utf-8")))
-        if len(out[0][1]) > ATTACH_MAX:
-            raise BadRequest("The text is too long (at most 2 MB).")
+    # ORCH-4312: a long text goes to `orch ticket new` on stdin with the other texts (checked for secrets there,
+    # kept as note.md by the core), never as a file attached after the ticket is made
     files = args.get("files")
     if files is None:
         return out
@@ -596,9 +596,14 @@ def _ticket_edit(a):
             "priority",
             "kept_open",
             "if_revision",
+            "keep_key",
         ),
     )
     flags = []
+    if "keep_key" in a:  # ORCH-4312: Keep it as a key and save on a ticket's text; the core finds the value
+        if not _edit_texts(a):
+            raise BadRequest("Keep it as a key goes with the text that holds the password or token.")
+        flags.append(f"--keep-key={_key_name(a['keep_key'])}")
     if "kept_open" in a:  # ORCH-2581: Keep open / Stop keeping open in a ticket's menu on the Tickets page
         if not isinstance(a["kept_open"], bool):
             raise BadRequest("kept_open is true or false.")
@@ -2958,13 +2963,16 @@ def epic_new(root: Path, orch_bin: str | None, args: dict, session: bool) -> tup
         # ORCH-3708: refused here, before the epic exists (inside run_op they failed after it was made)
         if "steps" in step:
             raise BadRequest(f"Ticket {number} cannot hold tickets of its own.")
-        if "keep_key" in step:
-            raise BadRequest("Keep it as a key works for one ticket at a time. Save the parts without it.")
+        if "keep_key" in step and not session:  # storing a key is the signed-in person's click
+            raise NeedsPerson(SIGNIN)
         try:
             build_argv("ticket.new", {**step, "parent": "t_aaaaaa"}, root)
             attachments("ticket.new", step)
         except BadRequest as e:
             raise BadRequest(f"Ticket {number}: {e}") from None
+    refused = epic_parts_secret(root, rest, steps)  # ORCH-4312: before the epic exists
+    if refused is not None:
+        return refused
     status, text, out = run_op(root, orch_bin, "ticket.new", rest, session)
     if status != 200 or not isinstance(out, dict):
         return status, text, out
@@ -2988,6 +2996,62 @@ def epic_new(root: Path, orch_bin: str | None, args: dict, session: bool) -> tup
         else:
             failed.append({"index": index, "message": msg})
     return 200, "", {**out, "steps": {"made": made, "failed": failed}}
+
+
+def _part_texts(step: dict) -> dict:
+    """A part's texts as the core checks them (the long text under the name its refusal uses)."""
+    texts = {k: step[k] for k in ("title", "note", "done_when") if isinstance(step.get(k), str) and step[k]}
+    if isinstance(step.get("long_text"), str):
+        texts["pasted text"] = step["long_text"]  # tickets.LONG_TEXT_FIELD
+    return texts
+
+
+def epic_parts_secret(root: Path, epic: dict, steps: list) -> tuple[int, str, dict | None] | None:
+    """ORCH-4312: every part of an epic is checked for a password or token before the epic is made, with the
+    core's own scanner, so a refused part never leaves a half-made epic. A part that holds one value the core
+    can cut answers like a refused new ticket (422, the plain refusal, `keep_key`) plus `keep_part` (its
+    position): the page offers Keep it as a key for that part and sends the whole epic again. A part that
+    already says keep_key is checked as the core will (name free, the rest clean); names stay distinct across
+    the epic and its parts. None when every part passes. Without the core (the stand-alone page service) the
+    core checks each part as it is made."""
+    try:
+        from orch import keepkey
+        from orch import tickets as core
+        from orch.errors import Refused, SecretInTicket
+    except ImportError:
+        return None
+    taken = {epic["keep_key"]} if isinstance(epic.get("keep_key"), str) else set()
+    for index, step in enumerate(steps):
+        name = step.get("keep_key")
+        if isinstance(name, str):
+            if name in taken:
+                return (
+                    422,
+                    f"Part {index + 1}: there is already a key named {name}. Choose another name.",
+                    None,
+                )
+            taken.add(name)
+    for index, step in enumerate(steps):
+        texts = _part_texts(step)
+        try:
+            if isinstance(step.get("keep_key"), str):
+                keepkey.take(root, step["keep_key"], texts)
+            else:
+                core.no_secret(root, texts, "ticket")
+        except SecretInTicket as e:
+            extra = getattr(e, "extra", None) or {}
+            plain = str(extra.get("plain") or e)
+            name = extra.get("keep_name")
+            if not (isinstance(name, str) and KEY_NAME.fullmatch(name)):
+                return 422, f"Part {index + 1}: {plain}"[:500], None
+            base, n = name, 2
+            while name in taken:  # the number always fits in the 32 characters of a name
+                name, n = f"{base[: 31 - len(str(n))]}-{n}", n + 1
+            text = f"Part {index + 1}: " + plain.removesuffix(" Remove it and try again.")
+            return 422, text[:500], {"keep_key": name, "keep_part": index}
+        except Refused as e:
+            return 422, f"Part {index + 1}: " + str(e).removeprefix("Refused: ")[:480], None
+    return None
 
 
 def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) -> tuple[int, str, dict | None]:
@@ -3063,11 +3127,9 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         return 200, "", None
     if orch_bin == SELF and turns_review_off(op, args) and not session:  # ORCH-424: only the signed-in person
         raise NeedsPerson(SIGNIN)
-    if op == "ticket.new" and isinstance(args, dict) and "keep_key" in args:
-        if not session:  # storing a key is the signed-in person's click, never an add-on page's
-            raise NeedsPerson(SIGNIN)
-        if "steps" in args:
-            raise BadRequest("Keep it as a key works for one ticket at a time. Save the parts without it.")
+    keeps = op in ("ticket.new", "ticket.edit") and isinstance(args, dict) and "keep_key" in args
+    if keeps and not session:  # storing a key is the signed-in person's click, never an add-on page's
+        raise NeedsPerson(SIGNIN)
     if op == "ticket.new" and isinstance(args, dict) and "steps" in args:
         return epic_new(root, orch_bin, args, session)
     argv = build_argv(op, args, root)
@@ -3208,9 +3270,15 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             _data.copies_disk_forget(root)
         if files and op == "ticket.attach":
             out = {**(out if isinstance(out, dict) else {}), "id": args["ticket"]}
+        if isinstance(out, dict) and ("long_text_file" in out or "long_text_failed" in out):
+            note = {
+                "saved": [out["long_text_file"]] if isinstance(out.get("long_text_file"), str) else [],
+                "failed": [PASTED] if "long_text_failed" in out else [],
+            }  # ORCH-4312: kept by the core
+            out["attached"] = note
         if files and isinstance(out, dict) and isinstance(out.get("id"), str) and TID.fullmatch(out["id"]):
             feedback = op == "ticket.attach" and args.get("feedback") is True
-            out["attached"] = _attach_all(
+            more = _attach_all(
                 root,
                 orch_bin,
                 out["id"],
@@ -3218,11 +3286,19 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
                 feedback=feedback,
                 request=op in ("ticket.new", "ticket.paste"),
             )
+            note = (
+                out.get("attached") if isinstance(out.get("attached"), dict) else {"saved": [], "failed": []}
+            )
+            out["attached"] = {k: [*note.get(k, []), *more[k]] for k in ("saved", "failed")}
         return 200, "", out if isinstance(out, dict) else None
     if op == "review.answer":  # JSON the page reads: the code decides what it says (changed = look again)
         return 422, review_error(out, r.stderr, r.returncode), None
     msg = out.get("error") if isinstance(out, dict) else None
-    if op == "ticket.new" and isinstance(out, dict) and out.get("code") == "secret_in_ticket":
+    if (
+        op in ("ticket.new", "ticket.edit")
+        and isinstance(out, dict)
+        and out.get("code") == "secret_in_ticket"
+    ):
         return secret_refusal(out)
     if not msg:
         msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")

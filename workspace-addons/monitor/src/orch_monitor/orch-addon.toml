@@ -21,10 +21,19 @@ group = "computer"
 can = "Watch this computer and stop programs that run away"
 until = "Nothing watches this computer"
 
+[rule_area]
+id = "computer"
+label = "Computer limits"
+who = "A person; a helper only for its own run"
+page = "#addon/monitor"
+page_label = "Change on Monitor page"
+now = ["rules", "now"]
+past = ["rules", "past"]
+
 [dashboard]
 label = "Monitor"
 subtitle = "This computer's processor, memory, disks and helper programs, and what the rules did."
-icon = "chart"
+icon = "monitor"
 order = 38
 
 # The Monitor page (page C, owner pick of 9 Dec; ORCH-3681): the dashboard's Monitor entry shows it, served by the
