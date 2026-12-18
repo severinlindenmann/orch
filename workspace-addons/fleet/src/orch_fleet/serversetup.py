@@ -346,11 +346,6 @@ class RealSystem(pinned.System):
     def sleep(self, s: float) -> None:
         time.sleep(s)
 
-    def tcp_open(self, host: str, port: int) -> bool:
-        from .firewall import tcp_open
-
-        return tcp_open(host, port)
-
     def which(self, name: str) -> bool:
         import shutil
 

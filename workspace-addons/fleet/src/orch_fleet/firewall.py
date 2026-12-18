@@ -1,20 +1,21 @@
 """The server firewall (ufw) with an SSH safety net (plan ORCH-4400 section 5 and V3 point 2).
 
-Order: work out the rules, refuse a set that would cut SSH, save the firewall as it is, arm a rollback timer that
-also fires after a reboot, add the rules one by one (stop at the first failure), turn ufw on or reload it, then
-confirm by itself when the private network still works (a fresh peer handshake and sshd answering on the private
-address). Unconfirmed, the timer puts the saved firewall back. `orch fleet server confirm` confirms by hand.
+Order: work out the rules, refuse a set that would cut SSH, save the firewall as it is (never over a save that a
+pending rollback still needs), arm a rollback timer that also fires after a reboot, add the rules one by one (stop at
+the first failure), then the default policies, then turn ufw on or reload it. It confirms by itself only when a
+private-network peer shook hands after the change (its packets passed the new firewall) and sshd still listens on
+the private address; otherwise the timer puts the saved firewall back. `orch fleet server confirm` confirms by hand.
 
-Only rules this module added are ever removed (they are listed in firewall.json in the state folder). The rollback
-covers only the firewall step.
+Only rules this module added are ever removed (firewall.json in the state folder). The rollback covers only the
+firewall step.
 """
 
 from __future__ import annotations
 
 import json
+import pwd
 import shlex
 import shutil
-import socket
 import time
 from pathlib import Path
 
@@ -24,17 +25,19 @@ from .fleetfile import FleetFile, Refused
 COMMENT = "orch-fleet"
 ADMIN_PORTS = {"relay": (8412,), "publish": (8411, 8410)}
 SERVICE_USERS = {"relay": "orch-relay", "publish": "orch-publish"}
-METADATA = "169.254.169.254"
+METADATA = {"4": "169.254.169.254", "6": "fd00:ec2::254"}
 APP_SUBNETS = "10.213.0.0/16"
 PRIVATE_RANGES = ("169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")
-SAVED = ("/etc/ufw/user.rules", "/etc/ufw/user6.rules", "/etc/ufw/after.rules", "/etc/ufw/ufw.conf",
-         "/etc/default/ufw")  # fmt: skip
+SAVED = ("/etc/ufw/user.rules", "/etc/ufw/user6.rules", "/etc/ufw/before.rules", "/etc/ufw/before6.rules",
+         "/etc/ufw/ufw.conf", "/etc/default/ufw")  # fmt: skip
+BEFORE = {"4": "/etc/ufw/before.rules", "6": "/etc/ufw/before6.rules"}
+LO_ACCEPT = "-A ufw-before-output -o lo -j ACCEPT"
+LO_ACCEPT6 = "-A ufw6-before-output -o lo -j ACCEPT"
 UNIT = "orch-fleet-firewall-rollback"
-BLOCK_BEGIN = (
-    "# orch-fleet begin: only root and the service users reach the admin ports and the metadata address"
-)
-BLOCK_END = "# orch-fleet end"
-HANDSHAKE_FRESH = 180
+BEGIN = "# orch-fleet begin"
+END = "# orch-fleet end"
+CHAIN = "orch-fleet-owner"
+HANDSHAKE_WAIT = 150  # WireGuard renews a handshake at least every 2 minutes while peers talk
 
 
 def settings(ff: FleetFile) -> dict:
@@ -47,32 +50,45 @@ def _sh(argv: list[str]) -> str:
     return " ".join(shlex.quote(a) for a in argv)
 
 
+def _roles(ff: FleetFile) -> list[str]:
+    return [r for r in ff.server["roles"] if r in ("relay", "publish")]
+
+
+def _private_ports(ff: FleetFile) -> list[int]:
+    ports = [p for r in _roles(ff) for p in ADMIN_PORTS[r]]
+    ports += [
+        w["dashboard"]["port"]
+        for w in ff.data.get("workspaces", [])
+        if (w.get("dashboard") or {}).get("port")
+    ]
+    return ports
+
+
 def rules(ff: FleetFile, public_if: str | None, kiri_gw: str | None, udp_port: int) -> list[list[str]]:
     """The ufw rules for this server, in the order they must stand (deny before allow)."""
-    s = ff.server
-    priv = s["private_if"]
-    roles = [r for r in s["roles"] if r in ("relay", "publish")]
+    priv = ff.server["private_if"]
     out = [["allow", "in", "on", priv, "to", "any", "port", "22", "proto", "tcp"]]
     if settings(ff)["keep_public_ssh"]:
         out.append(["allow", "22/tcp"])
     out.append(["allow", f"{udp_port}/udp"])  # the private network's own port: without it the network drops
-    if roles:
+    if _roles(ff):
         out += [["allow", "80/tcp"], ["allow", "443/tcp"], ["allow", "443/udp"]]
-    for r in roles:
-        out += [
-            ["allow", "in", "on", priv, "to", "any", "port", str(p), "proto", "tcp"] for p in ADMIN_PORTS[r]
-        ]
-    for w in ff.data.get("workspaces", []):
-        port = (w.get("dashboard") or {}).get("port")
-        if port:  # the workspace's dashboard, reached by name over the private network
-            out.append(["allow", "in", "on", priv, "to", "any", "port", str(port), "proto", "tcp"])
-    if s.get("apps") == "kiri" and "publish" in roles:
+    out += [
+        ["allow", "in", "on", priv, "to", "any", "port", str(p), "proto", "tcp"] for p in _private_ports(ff)
+    ]
+    if ff.server.get("apps") == "kiri" and "publish" in _roles(ff):
         if not public_if:
             raise Refused("No default route found: the firewall rules for apps need the public interface.")
-        if kiri_gw:
-            out.append(["allow", "in", "on", "kiri0", "to", kiri_gw, "proto", "tcp"])
+        if not kiri_gw:
+            raise Refused("Kiri's network kiri0 has no address yet: the firewall rules for apps need it. Check "
+                          "that Kiri is installed and running, then run again.")  # fmt: skip
+        # apps never reach SSH, the admin ports or the dashboards on the host; Kiri's image mirror port changes
+        # between runs, so the rest of the gateway address stays open to apps (docs/publish.md)
+        out += [["deny", "in", "on", "kiri0", "to", "any", "port", str(p), "proto", "tcp"]
+                for p in (22, *_private_ports(ff))]  # fmt: skip
+        out.append(["allow", "in", "on", "kiri0", "to", kiri_gw, "proto", "tcp"])
         out += [["route", "deny", "in", "on", "kiri0", "to", net] for net in PRIVATE_RANGES]
-        out.append(["route", "allow", "in", "on", "kiri0", "out", "on", public_if])
+        out.append(["route", "allow", "in", "on", "kiri0", "out", "on", public_if, "from", APP_SUBNETS])
         out += [["route", "deny", "from", APP_SUBNETS, "to", net] for net in PRIVATE_RANGES]
         out.append(["route", "allow", "out", "on", public_if, "from", APP_SUBNETS])
         out += [
@@ -82,35 +98,51 @@ def rules(ff: FleetFile, public_if: str | None, kiri_gw: str | None, udp_port: i
     return out
 
 
-def owner_block(ff: FleetFile, private_ip: str) -> str:
-    """iptables lines for /etc/ufw/after.rules: programs on this server (workspace users, apps run by them) cannot
-    reach the admin ports or the cloud metadata address; root and the service users can."""
-    roles = [r for r in ff.server["roles"] if r in ("relay", "publish")]
-    ports = ",".join(str(p) for r in roles for p in ADMIN_PORTS[r])
-    lines = [BLOCK_BEGIN, ":orch-fleet-owner - [0:0]"]
+def owner_lines(ff: FleetFile, fam: str, uids: list[int]) -> tuple[str, str]:
+    """(chain declaration, rules) for before.rules / before6.rules: programs on this server (workspace users and the
+    apps they run) cannot reach the admin ports or the cloud metadata address; root and the service users can. The
+    rules stand before ufw's own loopback accept, so traffic to the server's own addresses is checked too."""
+    out_chain = "ufw-before-output" if fam == "4" else "ufw6-before-output"
+    ports = ",".join(str(p) for r in _roles(ff) for p in ADMIN_PORTS[r])
+    decl = f"{BEGIN}\n:{CHAIN} - [0:0]\n{END}\n"
+    lines = [BEGIN]
     if ports:
-        lines.append(
-            f"-A ufw-after-output -d {private_ip} -p tcp -m multiport --dports {ports} -j orch-fleet-owner"
-        )
-    lines.append(f"-A ufw-after-output -d {METADATA} -j orch-fleet-owner")
-    lines.append("-A orch-fleet-owner -m owner --uid-owner 0 -j RETURN")
-    lines += [f"-A orch-fleet-owner -m owner --uid-owner {SERVICE_USERS[r]} -j RETURN" for r in roles]
-    lines += ["-A orch-fleet-owner -j REJECT", BLOCK_END]
-    return "\n".join(lines) + "\n"
+        lines.append(f"-A {out_chain} -p tcp -m multiport --dports {ports} -j {CHAIN}")
+    lines.append(f"-A {out_chain} -d {METADATA[fam]} -j {CHAIN}")
+    lines += [f"-A {CHAIN} -m owner --uid-owner {u} -j RETURN" for u in uids]
+    lines += [f"-A {CHAIN} -j REJECT", END]
+    return decl, "\n".join(lines) + "\n"
 
 
-def with_block(after_rules: str, block: str) -> str:
-    """after.rules with our block just before the COMMIT of its *filter table (an older block replaced)."""
-    text = after_rules
-    if BLOCK_BEGIN in text:
-        a = text.index(BLOCK_BEGIN)
-        b = text.index(BLOCK_END, a) + len(BLOCK_END) + 1
-        text = text[:a] + text[b:]
-    i = text.find("*filter")
-    j = text.find("\nCOMMIT", i) if i >= 0 else -1
-    if j < 0:
-        raise Refused("/etc/ufw/after.rules has no *filter part with COMMIT. Check the ufw package.")
-    return text[: j + 1] + block + text[j + 1 :]
+def strip_blocks(text: str) -> str:
+    while BEGIN in text:
+        a = text.index(BEGIN)
+        b = text.index(END, a) + len(END)
+        text = text[:a] + text[b + 1 :]
+    return text
+
+
+def with_owner(before_rules: str, decl: str, block: str) -> str:
+    """before.rules with our chain declared after *filter and our rules just before the loopback accept."""
+    text = strip_blocks(before_rules)
+    f = text.find("*filter\n")
+    lo = max(text.find(LO_ACCEPT + "\n"), text.find(LO_ACCEPT6 + "\n"))
+    if f < 0 or lo < 0:
+        raise Refused("The ufw rules file has no *filter part with its loopback rule. Check the ufw package.")
+    text = text[:lo] + block + text[lo:]
+    f += len("*filter\n")
+    return text[:f] + decl + text[f:]
+
+
+def service_uids(ff: FleetFile) -> list[int]:
+    uids = [0]
+    for r in _roles(ff):
+        try:
+            uids.append(pwd.getpwnam(SERVICE_USERS[r]).pw_uid)
+        except KeyError:
+            raise Refused(f"The user {SERVICE_USERS[r]} does not exist: the {r} install did not finish. "
+                          "Run again.") from None  # fmt: skip
+    return uids
 
 
 # --- facts about the server --------------------------------------------------------------------------------------
@@ -129,8 +161,12 @@ def if_addr(sysm, iface: str) -> str | None:
 def udp_port(ff: FleetFile, sysm) -> int:
     if settings(ff)["private_udp_port"]:
         return int(settings(ff)["private_udp_port"])
-    out = sysm.run(["wg", "show", ff.server["private_if"], "listen-port"], check=False).stdout.strip()
-    return int(out) if out.isdigit() else 51820
+    iface = ff.server["private_if"]
+    out = sysm.run(["wg", "show", iface, "listen-port"], check=False).stdout.strip()
+    if not out.isdigit():
+        raise Refused(f"Could not read the UDP port of the private network on {iface}. Write it in the file as "
+                      "firewall.private_udp_port, then run again.")  # fmt: skip
+    return int(out)
 
 
 def sshd_listens(sysm, private_ip: str) -> bool:
@@ -154,6 +190,13 @@ def safe_to_apply(ff: FleetFile, sysm, private_ip: str | None) -> None:
                       "Let sshd listen there (ListenAddress) or keep public SSH, then run again.")  # fmt: skip
 
 
+def foreign_public_ssh(sysm) -> list[str]:
+    """Rules someone else added that keep SSH open to everyone (left alone, but said)."""
+    out = sysm.run(["ufw", "show", "added"], check=False).stdout
+    return [ln.strip() for ln in out.splitlines() if ln.startswith("ufw ") and COMMENT not in ln
+            and " on " not in ln and (" 22" in ln or "OpenSSH" in ln)]  # fmt: skip
+
+
 # --- save, rollback, confirm -------------------------------------------------------------------------------------
 
 
@@ -166,32 +209,43 @@ def save(sysm, paths, d: Path) -> Path:
     if keep.exists():
         shutil.rmtree(keep)
     keep.mkdir(mode=0o700)
+    absent = []
     for f in SAVED:
         src = paths(f)
         if src.is_file():
             shutil.copy2(src, keep / Path(f).name)
+        else:
+            absent.append(f)
+    (keep / "absent").write_text("".join(a + "\n" for a in absent))
     (keep / "was-active").write_text("yes\n" if _ufw_active(sysm) else "no\n")
     return keep
 
 
 def rollback_script(keep: Path, d: Path) -> str:
     copies = "\n".join(f'[ -f "$K/{Path(f).name}" ] && cp -p "$K/{Path(f).name}" {f}' for f in SAVED)
+    units = " ".join(f"/etc/systemd/system/{UNIT}.{u}" for u in ("timer", "service"))
     return f"""#!/bin/sh
 # orch fleet: the last firewall change was not confirmed in time; put the saved firewall back.
+set -u
 K={shlex.quote(str(keep))}
-{copies}
-if [ "$(cat "$K/was-active")" = yes ]; then ufw reload; else ufw --force disable; fi
-systemctl disable {UNIT}.timer
 date -u +%Y-%m-%dT%H:%M:%SZ > {shlex.quote(str(d / "firewall-rolled-back"))}
+{copies}
+while read -r f; do [ -n "$f" ] && rm -f "$f"; done < "$K/absent"
+if [ "$(cat "$K/was-active")" = yes ]; then ufw reload; else ufw --force disable; fi
+for t in iptables ip6tables; do $t -F {CHAIN} 2>/dev/null; $t -X {CHAIN} 2>/dev/null; done
+systemctl disable {UNIT}.timer
+rm -f {units}
+systemctl daemon-reload
+logger -t orch-fleet "firewall rolled back to the saved one (change not confirmed)"
 """
 
 
 def arm(sysm, paths, keep: Path, d: Path, after: int, clock=time.time) -> str:
-    """A timer that survives a reboot: at the deadline (or that long after a boot) the saved firewall comes back."""
+    """A timer that counts from its start: now, and again at every boot while it stays enabled. At the end the saved
+    firewall comes back. Checked to be running before the firewall is touched."""
     script = d / "firewall-rollback.sh"
     script.write_text(rollback_script(keep, d))
     script.chmod(0o700)
-    at = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(clock() + after))
     units = paths("/etc/systemd/system")
     units.mkdir(parents=True, exist_ok=True)
     (units / f"{UNIT}.service").write_text(f"""[Unit]
@@ -205,9 +259,7 @@ ExecStart=/bin/sh {script}
 Description=orch fleet: firewall rollback deadline
 
 [Timer]
-OnCalendar={at}
-OnBootSec={after}
-Persistent=true
+OnActiveSec={after}
 AccuracySec=1s
 
 [Install]
@@ -215,8 +267,11 @@ WantedBy=timers.target
 """)
     (d / "firewall-rolled-back").unlink(missing_ok=True)
     sysm.run(["systemctl", "daemon-reload"])
-    sysm.run(["systemctl", "enable", "--now", f"{UNIT}.timer"])
-    return at
+    sysm.run(["systemctl", "enable", f"{UNIT}.timer"])
+    sysm.run(["systemctl", "restart", f"{UNIT}.timer"])  # restart: the count starts again from now
+    if sysm.run(["systemctl", "is-active", f"{UNIT}.timer"], check=False).stdout.strip() != "active":
+        raise Refused("The firewall safety timer did not start, so the firewall was not touched.")
+    return time.strftime("%H:%M UTC", time.gmtime(clock() + after))
 
 
 def armed(paths) -> bool:
@@ -234,44 +289,56 @@ def confirm(sysm, paths) -> str:
     return "changed"
 
 
-def private_network_works(ff: FleetFile, sysm, private_ip: str, clock=time.time) -> bool:
-    """A peer handshake in the last 3 minutes and sshd answering on the private address."""
+def fresh_handshake(ff: FleetFile, sysm, since: float) -> bool:
+    """A peer of the private network shook hands after `since`: its packets came in through the new firewall."""
     out = sysm.run(["wg", "show", ff.server["private_if"], "latest-handshakes"], check=False).stdout
     stamps = [int(w) for ln in out.splitlines() for w in ln.split()[1:2] if w.isdigit()]
-    if not stamps or clock() - max(stamps) > HANDSHAKE_FRESH:
-        return False
-    return sysm.tcp_open(private_ip, 22)
+    return bool(stamps) and max(stamps) > since
 
 
 # --- the whole step ------------------------------------------------------------------------------------------------
 
 
 def apply(ff: FleetFile, sysm, paths, steps, private_ip: str | None, d: Path | None = None,
-          clock=time.time) -> str:  # fmt: skip
+          clock=time.time, uids: list[int] | None = None) -> str:  # fmt: skip
     fw = settings(ff)
     if not fw["enabled"]:
         return steps("firewall", "skipped", "firewall.enabled is false in the file")
     d = runstate.ensure_dir(d)
     if not sysm.which("ufw"):
         sysm.run(["apt-get", "install", "-y", "ufw"])
-    kiri_gw = if_addr(sysm, "kiri0") if ff.server.get("apps") == "kiri" else None
+    kiri_gw = if_addr(sysm, "kiri0") if ff.server.get("apps") == "kiri" and "publish" in _roles(ff) else None
     want = rules(ff, public_if(sysm), kiri_gw, udp_port(ff, sysm))
     safe_to_apply(ff, sysm, private_ip)
+    uids = service_uids(ff) if uids is None else uids
+    files = {}
+    for fam, f in BEFORE.items():
+        p = paths(f)
+        old = p.read_text() if p.exists() else ""
+        files[p] = (old, with_owner(old, *owner_lines(ff, fam, uids)) if old else old)
+    defaults = paths("/etc/default/ufw")
+    dtext = defaults.read_text() if defaults.exists() else ""
+    files[defaults] = (
+        dtext,
+        "\n".join("IPV6=yes" if ln.startswith("IPV6=") else ln for ln in dtext.split("\n")),
+    )
     rec_path = d / "firewall.json"
-    had = json.loads(rec_path.read_text()) if rec_path.exists() else {"rules": [], "block": ""}
-    gone = [r for r in had["rules"] if r not in want]
-    block = owner_block(ff, private_ip) if private_ip else ""
-    after = paths("/etc/ufw/after.rules")
-    after_text = after.read_text() if after.exists() else ""
-    new_after = with_block(after_text, block) if block else after_text
-    if not gone and new_after == after_text and _ufw_active(sysm) and _all_present(sysm, want):
-        return steps("firewall", "ok", f"{len(want)} rules")
-    keep = save(sysm, paths, d)
+    had = json.loads(rec_path.read_text()) if rec_path.exists() else {"rules": [], "ours": []}
+    ours = had.get("ours", [])
+    gone = [r for r in ours if r not in want]
+    warn = foreign_public_ssh(sysm) if not fw["keep_public_ssh"] else []
+    note = f"; still open to everyone by another rule: {warn[0]}" if warn else ""
+    if (had["rules"] == want and not gone and all(o == n for o, n in files.values()) and _ufw_active(sysm)
+            and not armed(paths)):  # fmt: skip
+        return steps("firewall", "ok", f"{len(want)} rules{note}")
+    if armed(paths) and (d / "firewall-before").is_dir():
+        keep = (
+            d / "firewall-before"
+        )  # an earlier change was never confirmed: its save is the one to go back to
+    else:
+        keep = save(sysm, paths, d)
     at = arm(sysm, paths, keep, d, int(fw["rollback_after"]), clock)
     steps("firewall safety net", "changed", f"the old firewall comes back at {at} unless confirmed")
-    sysm.run(["ufw", "default", "deny", "incoming"])
-    sysm.run(["ufw", "default", "allow", "outgoing"])
-    sysm.run(["ufw", "default", "deny", "routed"])
     added = 0
     for n, r in enumerate(want, 1):  # one by one, stop at the first failure (the timer puts it back)
         res = sysm.run(["ufw", *r, "comment", COMMENT], check=False)
@@ -280,39 +347,39 @@ def apply(ff: FleetFile, sysm, paths, steps, private_ip: str | None, d: Path | N
                           f"firewall comes back at {at}.")  # fmt: skip
         if "Skipping" not in res.stdout:
             added += 1
+            if r not in ours:
+                ours.append(r)
+        runstate._write_private(rec_path, json.dumps({"rules": had["rules"], "ours": ours}, indent=1) + "\n")
     for r in gone:
-        sysm.run(["ufw", "delete", *r], check=False)
-    if new_after != after_text:
-        after.write_text(new_after)
-    runstate._write_private(rec_path, json.dumps({"rules": want, "block": block}, indent=1) + "\n")
+        sysm.run(["ufw", "--force", "delete", *r], check=False)
+        ours.remove(r)
+    for p, (old, new) in files.items():
+        if new != old:
+            tmp = p.with_name(p.name + ".orch-fleet")
+            tmp.write_text(new)
+            tmp.replace(p)
+    sysm.run(["ufw", "default", "deny", "incoming"])  # after the SSH rule stands
+    sysm.run(["ufw", "default", "allow", "outgoing"])
+    sysm.run(["ufw", "default", "deny", "routed"])
+    since = clock()
     if _ufw_active(sysm):
         sysm.run(["ufw", "reload"])
     else:
         sysm.run(["ufw", "--force", "enable"])
-    line = f"{added} rule(s) added, {len(gone)} removed, {len(want)} in all"
-    if private_ip and _wait_works(ff, sysm, private_ip, clock):
+    runstate._write_private(rec_path, json.dumps({"rules": want, "ours": ours}, indent=1) + "\n")
+    line = f"{added} rule(s) added, {len(gone)} removed, {len(want)} in all{note}"
+    if private_ip and sshd_listens(sysm, private_ip) and _wait_handshake(ff, sysm, since, clock):
         confirm(sysm, paths)
         return steps("firewall", "changed", line + "; the private network still works, so it stays")
     return steps("firewall", "changed", line + f"; not confirmed yet: reconnect over the private network and run "
                  f"orch fleet server confirm before {at}, or the old firewall comes back")  # fmt: skip
 
 
-def _all_present(sysm, want: list[list[str]]) -> bool:
-    out = sysm.run(["ufw", "show", "added"], check=False).stdout
-    return all(f"ufw {_sh(r)} comment '{COMMENT}'" in out for r in want)
-
-
-def _wait_works(ff, sysm, private_ip, clock, tries: int = 10) -> bool:
-    for _ in range(tries):
-        if private_network_works(ff, sysm, private_ip, clock):
+def _wait_handshake(ff, sysm, since, clock) -> bool:
+    end = clock() + HANDSHAKE_WAIT
+    while True:
+        if fresh_handshake(ff, sysm, since):
             return True
-        sysm.sleep(3)
-    return False
-
-
-def tcp_open(host: str, port: int) -> bool:
-    try:
-        with socket.create_connection((host, port), timeout=5):
-            return True
-    except OSError:
-        return False
+        if clock() >= end:
+            return False
+        sysm.sleep(5)
