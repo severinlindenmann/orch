@@ -15,8 +15,9 @@ from typing import Any
 import yaml
 
 FORMAT = 1
-# Ports relay and publish use on their own server (relay 8103/8412, publish 8102/8410/8411).
-RESERVED_PORTS = {8102, 8103, 8410, 8411, 8412}
+# Ports relay and publish use on their own server (relay 8103/8412, publish 8102/8410/8411), and Kiri's own web
+# routers (8490/8491, moved there by server setup so Caddy keeps 80 and 443).
+RESERVED_PORTS = {8102, 8103, 8410, 8411, 8412, 8490, 8491}
 ROLES = ("relay", "publish", "workspaces")
 ARCHES = ("x86_64", "aarch64")
 

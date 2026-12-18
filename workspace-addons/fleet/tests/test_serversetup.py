@@ -1,6 +1,7 @@
 """orch fleet server setup with a fake server: every step, a second run that changes nothing, Caddy put back."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -29,6 +30,7 @@ class FakeServer:
         self.clock = 0.0
         self.kiri = ""
         self.kiri_on = False  # the package leaves Kiri's engine off
+        self.routers = (80, 443)  # Kiri's web routers start on Caddy's ports
         self.caddy_installed = False
         (root / "etc").mkdir(parents=True, exist_ok=True)
         (root / "etc/os-release").write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
@@ -85,6 +87,10 @@ class FakeServer:
             sock = self.root / serversetup.KIRI_SOCKET.lstrip("/")
             sock.parent.mkdir(parents=True, exist_ok=True)
             sock.touch()
+        elif argv[:3] == ["kiri", "domains", "--json"]:
+            out = json.dumps({"http": {"port": self.routers[0]}, "https": {"port": self.routers[1]}})
+        elif argv[:3] == ["kiri", "domains", "set"]:
+            self.routers = (int(argv[4]), int(argv[6]))
         elif argv[:2] == ["systemctl", "is-active"]:
             out = "active"
         if check and rc:
@@ -281,3 +287,61 @@ def test_kiri_engine_that_never_starts_is_refused(tmp_path, server):
     server.run = lambda argv, check=True, env=None: subprocess.CompletedProcess(argv, 0, "", "")
     with pytest.raises(Refused, match="did not start within 60 s"):
         serversetup.kiri_engine(server, paths)
+
+
+def test_binary_key_goes_into_the_store_as_hex_and_comes_back_as_the_same_bytes(tmp_path, server, state_dir):
+    """publish's app-env.key is 32 raw bytes (found on a Debian 13 VM: saving it stopped setup)."""
+    ff = _ff(tmp_path)
+    st = store.FileStore(tmp_path / "store")
+    raw = bytes(range(0xBB, 0xBB + 32))
+    etc = server.root / "etc/orch-publish"
+    etc.mkdir(parents=True)
+    (etc / "app-env.key").write_bytes(raw)
+    _setup(ff, server, st, state_dir)
+    assert st.get("kunde-x/publish/app-env.key") == "hex:" + raw.hex()
+
+    rebuilt = FakeServer(tmp_path / "root2")  # a new server: the key comes back from the store before install
+    paths = serversetup.Paths(rebuilt.root)
+    assert serversetup.restore_keys(ff, "publish", st, paths) == 2  # admin-token and app-env.key
+    assert (rebuilt.root / "etc/orch-publish/app-env.key").read_bytes() == raw
+
+
+def test_key_text_round_trip():
+    for raw in (b"plain-token\n", b"\xbb\x00\xff" * 11, b"hex:looks-like-ours"):
+        assert serversetup.key_bytes(serversetup.key_text(raw)) == raw
+    assert serversetup.key_text(b"abc") == "abc"
+    with pytest.raises(Refused, match="not hex"):
+        serversetup.key_bytes("hex:zz")
+
+
+def test_caddy_files_are_readable_by_caddy_under_a_strict_umask(tmp_path, server, state_dir):
+    """First boot runs under umask 077; Caddy reads its files as its own user."""
+    ff = _ff(tmp_path)
+    old = os.umask(0o077)
+    try:
+        _setup(ff, server, store.FileStore(tmp_path / "store"), state_dir)
+        assert os.umask(0o077) == 0o077  # setup put the caller's umask back
+    finally:
+        os.umask(old)
+    for p in ("etc/caddy/Caddyfile", "etc/caddy/orch/relay.caddy", "etc/caddy/orch/publish.caddy"):
+        assert (server.root / p).stat().st_mode & 0o777 == 0o644, p
+    assert (server.root / "etc/caddy/orch").stat().st_mode & 0o777 == 0o755
+
+
+def test_kiri_routers_move_off_caddys_ports_once(tmp_path, server, state_dir):
+    """Kiri 0.3.3 starts web routers on 127.0.0.1:80 and :443 (Debian 13 VM: Caddy could not start)."""
+    ff = _ff(tmp_path)
+    st = store.FileStore(tmp_path / "store")
+    by = {x["step"]: x for x in _setup(ff, server, st, state_dir)}
+    assert server.routers == serversetup.KIRI_ROUTER_PORTS
+    assert "moved off ports 80 and 443" in by["kiri"]["line"]
+    server.ran.clear()
+    by = {x["step"]: x for x in _setup(ff, server, st, state_dir)}
+    assert by["kiri"]["outcome"] == "ok"
+    assert not any(a[:3] == ["kiri", "domains", "set"] for a in server.ran)
+
+
+def test_kiri_routers_that_cannot_be_read_are_refused(tmp_path, server):
+    server.run = lambda argv, check=True, env=None: subprocess.CompletedProcess(argv, 1, "", "not running")
+    with pytest.raises(Refused, match="Kiri's web routers"):
+        serversetup.kiri_routers(server)

@@ -120,7 +120,7 @@ def orch_tool(
     if sysm.read(dest / "installed") == want and (dest / "venv" / "bin" / "orch").exists():
         _point_current(dest, base)
         return "ok"
-    base.mkdir(mode=0o755, parents=True, exist_ok=True)
+    _public_dirs(base)
     if dest.exists():  # a build that stopped halfway (no "installed" file): start it again
         shutil.rmtree(dest)
     dest.mkdir(mode=0o755)
@@ -184,6 +184,15 @@ def orch_tool(
         raise
     _point_current(dest, base)
     return "changed"
+
+
+def _public_dirs(d: Path) -> None:
+    """d and the folders above it that are made here, each 0755: mkdir's parents follow the umask (077 on the
+    first boot), and a 0700 /opt/orch kept the relay user from its own binary (found on a Debian 13 VM)."""
+    missing = [p for p in (d, *d.parents) if not p.exists()]
+    for p in reversed(missing):
+        p.mkdir(mode=0o755)
+        os.chmod(p, 0o755)
 
 
 def _point_current(dest: Path, base: Path) -> None:

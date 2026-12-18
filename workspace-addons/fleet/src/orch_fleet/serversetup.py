@@ -114,7 +114,30 @@ def _read_key(f: Path) -> str | None:
         st = os.fstat(h.fileno())
         if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_KEY:
             raise Refused(f"{f} is not a plain key file. Nothing was read: check the file.")
-        return h.read(MAX_KEY).decode("utf-8")
+        return key_text(h.read(MAX_KEY))
+
+
+# a key file that is not text (publish's app-env.key: 32 raw bytes) is kept in the store as hex
+BINARY = "hex:"
+
+
+def key_text(raw: bytes) -> str:
+    """The store value of a key file: its text, or hex:<bytes> when it is not text (found on a Debian 13 VM)."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return BINARY + raw.hex()
+    return BINARY + raw.hex() if text.startswith(BINARY) else text
+
+
+def key_bytes(value: str) -> bytes:
+    """The key file's bytes back from its store value."""
+    if value.startswith(BINARY):
+        try:
+            return bytes.fromhex(value[len(BINARY) :])
+        except ValueError:
+            raise Refused("A key in the store starts with hex: but is not hex. Nothing was written.") from None  # fmt: skip
+    return value.encode("utf-8")
 
 
 def restore_keys(ff: FleetFile, role: str, store, paths: Paths) -> int:
@@ -130,8 +153,8 @@ def restore_keys(ff: FleetFile, role: str, store, paths: Paths) -> int:
             continue
         etc.mkdir(mode=0o750, parents=True, exist_ok=True)
         fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as h:
-            h.write(value)
+        with os.fdopen(fd, "wb") as h:
+            h.write(key_bytes(value))
         n += 1
     return n
 
@@ -156,6 +179,7 @@ def save_keys(ff: FleetFile, role: str, store, paths: Paths) -> int:
 
 
 KIRI_SOCKET = "/run/kiri/docker.sock"
+KIRI_ROUTER_PORTS = (8490, 8491)  # Kiri's own web routers (http, https), on loopback; 80 and 443 are Caddy's
 
 
 def kiri(ff: FleetFile, sysm, steps: Steps, cache: Path, paths: Paths | None = None) -> str:
@@ -167,9 +191,29 @@ def kiri(ff: FleetFile, sysm, steps: Steps, cache: Path, paths: Paths | None = N
         sysm.run(["apt-get", "install", "-y", "--no-install-recommends", str(deb)])
     # The package leaves its engine off until Kiri is set up (seen on Debian 13, Kiri 0.3.3): turn it on
     started = kiri_engine(sysm, paths)
+    moved = kiri_routers(sysm)
+    extra = "; its web routers moved off ports 80 and 443 (Caddy's)" if moved else ""
     if have == rel["version"]:
-        return steps("kiri", "changed" if started else "ok", f"Kiri {have}" + ("; engine turned on" if started else ""))
-    return steps("kiri", "changed", f"Kiri {have or 'none'} -> {rel['version']}, engine on")
+        return steps("kiri", "changed" if started or moved else "ok",
+                     f"Kiri {have}" + ("; engine turned on" if started else "") + extra)  # fmt: skip
+    return steps("kiri", "changed", f"Kiri {have or 'none'} -> {rel['version']}, engine on" + extra)
+
+
+def kiri_routers(sysm) -> bool:
+    """Kiri's engine starts web routers for container names on 127.0.0.1:80 and :443 (Kiri 0.3.3); there they
+    keep Caddy off its ports (found on a Debian 13 VM: Caddy did not start). They have no off switch, so they
+    move to loopback ports of their own. True when they had to move."""
+    r = sysm.run(["kiri", "domains", "--json"], check=False)
+    try:
+        now = json.loads(r.stdout or "")
+        ports = (int(now["http"]["port"]), int(now["https"]["port"]))
+    except (ValueError, KeyError, TypeError):
+        raise Refused("Could not read which ports Kiri's web routers use (kiri domains). See: journalctl -u kiri") from None  # fmt: skip
+    if ports == KIRI_ROUTER_PORTS:
+        return False
+    http, https = KIRI_ROUTER_PORTS
+    sysm.run(["kiri", "domains", "set", "--http", str(http), "--https", str(https)])
+    return True
 
 
 def kiri_engine(sysm, paths: Paths, wait: int = 60) -> bool:
@@ -247,10 +291,14 @@ def caddy(ff: FleetFile, roles: list[str], source: Path, sysm, paths: Paths, ste
     if new_cf == old_cf and all(before[p] == t for p, t in want.items()):
         return steps("caddy", "ok", "sites " + ", ".join(ff.server[r]["host"] for r in roles))
     sites.mkdir(mode=0o755, parents=True, exist_ok=True)
+    os.chmod(sites, 0o755)
     for p, t in want.items():
         p.write_text(t, encoding="utf-8")
+        os.chmod(p, 0o644)  # Caddy runs as its own user: under root's umask 077 it could not read a new file
     caddyfile.parent.mkdir(parents=True, exist_ok=True)
     caddyfile.write_text(new_cf, encoding="utf-8")
+    if old_cf is None:
+        os.chmod(caddyfile, 0o644)
     r = sysm.run(["caddy", "validate", "--config", str(caddyfile), "--adapter", "caddyfile"], check=False)
     if r.returncode != 0:
         for p, t in before.items():
@@ -341,6 +389,16 @@ def tool_addons(ff: FleetFile) -> list[str]:
 
 def setup(ff: FleetFile, sysm, store, paths: Paths | None = None, steps: Steps | None = None,
           tool_base: Path = pinned.TOOL_BASE, cache: Path = pinned.DOWNLOADS, state: Path | None = None) -> list[dict]:  # fmt: skip
+    # first boot runs under umask 077: service users must still read what is shared
+    old_umask = os.umask(0o022)
+    try:
+        return _setup(ff, sysm, store, paths, steps, tool_base, cache, state)
+    finally:
+        os.umask(old_umask)
+
+
+def _setup(ff: FleetFile, sysm, store, paths: Paths | None, steps: Steps | None, tool_base: Path, cache: Path,
+           state: Path | None) -> list[dict]:  # fmt: skip
     paths = paths or Paths()
     steps = steps or Steps(runstate.Journal(d=state))
     roles = [r for r in ff.server["roles"] if r in ("relay", "publish")]

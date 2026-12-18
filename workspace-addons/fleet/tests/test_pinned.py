@@ -219,3 +219,14 @@ def test_key_file_with_a_second_key_is_refused():
         pinned.key_fingerprint(key + b"\x00")
     with pytest.raises(Refused, match="other than"):
         pinned.key_fingerprint(key + bytes([0xCB, 1, 0]))  # a literal data packet (tag 11)
+
+
+def test_folders_made_for_the_shared_orch_are_0755_under_a_strict_umask(tmp_path):
+    """A 0700 /opt/orch kept the relay service user from /opt/orch/bin/orch-relay (Debian 13 VM, first boot)."""
+    old = os.umask(0o077)
+    try:
+        pinned._public_dirs(tmp_path / "opt" / "orch" / "fleet")
+    finally:
+        os.umask(old)
+    for p in (tmp_path / "opt", tmp_path / "opt" / "orch", tmp_path / "opt" / "orch" / "fleet"):
+        assert p.stat().st_mode & 0o777 == 0o755, p
