@@ -706,10 +706,14 @@ window.DOCS_SAMPLE = {
     {
      "who": "helper",
      "text": "The space's lead helper may hold several tickets at once",
-     "detail": "It takes each one the same way every helper takes a ticket, so no ticket ever has two helpers. It counts as one helper.",
+     "detail": "It takes each one the same way every helper takes a ticket, so no ticket ever has two helpers. Its own session and every ticket it holds count as one helper.",
      "branch": [
       {
-       "if": "The lead stops, is silent for 30 minutes, or a ticket is finished",
+       "if": "The lead stops",
+       "then": "Every ticket it holds is free at once"
+      },
+      {
+       "if": "It is silent for 30 minutes, or a ticket is finished",
        "then": "That ticket is free again"
       }
      ]
@@ -726,6 +730,11 @@ window.DOCS_SAMPLE = {
      ]
     },
     {
+     "who": "orch",
+     "text": "The space's questions wait in its own Review",
+     "detail": "The Review tab of the space, with its number. The main Review, its number and the ticket list leave them out; the main Review and Home show one line per space that waits."
+    },
+    {
      "who": "you",
      "text": "You finish the space when the topic is done",
      "decision": true,
@@ -734,6 +743,10 @@ window.DOCS_SAMPLE = {
        "if": "A helper still works on one of its tickets",
        "then": "orch refuses until it stopped",
        "stop": true
+      },
+      {
+       "if": "Questions of the space still wait",
+       "then": "orch says so first: answer them, or finish anyway and they keep waiting there"
       },
       {
        "if": "Nothing runs",
@@ -769,16 +782,16 @@ window.DOCS_SAMPLE = {
       "put a ticket in it, with its sub-tickets"
      ],
      [
+      "orch review list --space \"<space>\"",
+      "what waits in the space's own Review"
+     ],
+     [
       "orch space lead start \"<space>\"",
-      "start (or stop) the space's lead helper"
+      "start (or stop) the space's lead helper; orch space keep or drop: its proposed first plan"
      ],
      [
-      "orch space keep \"<space>\"",
-      "keep the proposed first plan (drop: throw it away)"
-     ],
-     [
-      "orch space reports \"<space>\"",
-      "the reports from its tickets' helpers"
+      "orch space hold \"<space>\" <ticket>",
+      "the lead holds a ticket (release: lets it go)"
      ],
      [
       "orch space send \"<space>\" <ticket|d1> --model sonnet",

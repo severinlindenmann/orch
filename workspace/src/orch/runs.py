@@ -910,6 +910,8 @@ def claim(
                 rec["claimant_pid"], rec["claimant_started"] = claimant
             if lead:
                 rec["lead"] = lead
+        elif tickets.hidden_kind(ticket) == tickets.SPACE_LEAD and isinstance(ticket.get("space"), str):
+            rec["lead"] = ticket["space"]  # the lead's own session: it and its holds count once (ORCH-4337)
         if (
             retry_of
         ):  # the one retry of a start that ran out of time: in the record from the start (ORCH-3658)
@@ -1047,7 +1049,14 @@ def release(root: Path, tid: str, run: str | None = None, keep_if_pending: bool 
 
 
 def lead_of(rec: dict | None) -> str | None:
-    """The space whose lead holds this claim (ORCH-4226), else None."""
+    """The space whose lead holds this claim (ORCH-4226), else None. Only a hold (a hand claim): the lead's
+    own session carries the mark too (lead_space) but holds no ticket of the space."""
+    v = (rec or {}).get("lead")
+    return v if isinstance(v, str) and v and (rec or {}).get("hand") else None
+
+
+def lead_space(rec: dict | None) -> str | None:
+    """The space whose lead this run belongs to: its own session or one of its holds (ORCH-4337)."""
     v = (rec or {}).get("lead")
     return v if isinstance(v, str) and v else None
 

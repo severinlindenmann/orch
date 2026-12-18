@@ -23,10 +23,14 @@
     own.forEach(r => { counts[''] += 1; const p = r.folder ? r.folder.split('/') : []; p.forEach((_, i) => { const k = p.slice(0, i + 1).join('/'); counts[k] = (counts[k] || 0) + 1; }); });
     return {folders: Object.keys(counts).sort().map(path => ({path, count: counts[path]}))};
   }
-  function folder(p) {
-    const prefix = p ? p + '/' : '', subs = {};
+  // like the add-on's server (ORCH-4414): one sorted page of files, the total, sub-folders with the first page
+  function folder(p, q) {
+    const prefix = p ? p + '/' : '', subs = {}, offset = +q.get('offset') || 0, limit = +q.get('limit') || 300;
+    const key = q.get('sort') || 'name', dir = q.get('dir') === 'desc' ? -1 : 1;
+    const val = r => key === 'size' ? r.size : key === 'changed' ? r.changed : key === 'kind' ? r.kind : r.name.toLowerCase();
     own.forEach(r => { if (r.folder.startsWith(prefix) && r.folder !== p) { const top = r.folder.slice(prefix.length).split('/')[0]; subs[top] = (subs[top] || 0) + 1; } });
-    return {path: p, folders: Object.keys(subs).sort().map(n => ({path: prefix + n, name: n, count: subs[n]})), files: own.filter(r => r.folder === p).sort((a, b) => a.name.localeCompare(b.name))};
+    const all = own.filter(r => r.folder === p).sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : a.name.localeCompare(b.name)) * dir);
+    return {path: p, folders: offset ? [] : Object.keys(subs).sort().map(n => ({path: prefix + n, name: n, count: subs[n]})), files: all.slice(offset, offset + limit), total: all.length, offset};
   }
   function tickets() {
     const parts = {working: [], review: [], done: [], earlier: []};
@@ -68,9 +72,9 @@
   }
   const answer = (u, body) => {
     const p = new URLSearchParams(u.search), path = u.pathname;
-    if (path === '/api/status') return {ready: true, total: STATE === 'loading' ? D.building.total : rows.length, unread: STATE === 'loading' ? D.building.total - D.building.read : 0, checked_at: now - 40, building: STATE === 'loading', error: null, stars: stars.size, new_since: secs(D.lastLooked), new: rows.filter(r => r.changed > secs(D.lastLooked)).length, workspace: D.workspace, now};
+    if (path === '/api/status') return {ready: true, total: STATE === 'loading' ? D.building.total : rows.length, unread: STATE === 'loading' ? D.building.total - D.building.read : 0, checked_at: now - 40, building: STATE === 'loading', rev: 1, error: null, stars: stars.size, new_since: secs(D.lastLooked), new: rows.filter(r => r.changed > secs(D.lastLooked)).length, workspace: D.workspace, now};
     if (path === '/api/tree') return tree();
-    if (path === '/api/folder') return folder(p.get('p') || '');
+    if (path === '/api/folder') return folder(p.get('p') || '', p);
     if (path === '/api/tickets') return tickets();
     if (path === '/api/search') return search(p.get('q') || '', p.get('names') === '1');
     if (path === '/api/recent') return {files: rows.slice().sort((a, b) => b.changed - a.changed).slice(0, 30)};

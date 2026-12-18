@@ -50,21 +50,28 @@ def held_by_lead(root: Path, sid: str) -> list[str]:
 
 
 def helpers(root: Path, sid: str) -> dict:
-    """{"lead": tickets the lead holds, "sent": tickets a helper of its own works on, "count": places}.
-    The lead is one place however many tickets it holds; a claim past its lease still counts until run tend
-    frees it."""
+    """{"lead": tickets the lead holds, "session": the lead's own session runs, "sent": tickets a helper of
+    its own works on, "count": places}. The lead is one place, its session and however many tickets it holds
+    together (ORCH-4337); a claim past its lease still counts until run tend frees it."""
     from orch import runs_live
 
     mine = {t["id"] for t in spaces.tickets_of(root, sid)}
-    lead, sent = [], []
+    lead, sent, session = [], [], False
     for r in runs_live.records(root):
         if runs.state(r) == "dead":
             continue
         if runs.lead_of(r) == sid:
             lead.append(r["ticket"])
-        elif r["ticket"] in mine and not runs.lead_of(r):
+        elif runs.lead_space(r) == sid:
+            session = True
+        elif r["ticket"] in mine and not runs.lead_space(r):
             sent.append(r["ticket"])
-    return {"lead": lead, "sent": sent, "count": len(sent) + (1 if lead else 0)}
+    return {
+        "lead": lead,
+        "session": session,
+        "sent": sent,
+        "count": len(sent) + (1 if lead or session else 0),
+    }
 
 
 def _room(root: Path, sp: dict) -> None:
@@ -77,7 +84,8 @@ def _room(root: Path, sp: dict) -> None:
         raise Refused(
             f"{n} helper{'s work' if n != 1 else ' works'} in {sp['name']} already, "
             "the most a space has at once"
-            f"{' (its lead counts as one)' if h['lead'] else ''}. Wait until one is finished, or let one go. "
+            f"{' (its lead counts as one)' if h['lead'] or h['session'] else ''}. "
+            "Wait until one is finished, or let one go. "
             "To allow more: orch config set spaces.max_helpers <number>."
         )
     hit = runs_live._full(root)
@@ -213,8 +221,9 @@ def hold(root: Path, ref, items: list[str], by: str, agent: str, *, claimant=Non
         for tid in before:
             (out["renewed"] if runs.lead_renew(root, tid, sp["id"]) else out["lost"]).append(_key(root, tid))
         want = [t for t in want if t["id"] not in before]
-        if want and not held_by_lead(root, sp["id"]):
-            _room(root, sp)  # the lead's first ticket takes its one place
+        h = helpers(root, sp["id"])
+        if want and not h["lead"] and not h["session"]:
+            _room(root, sp)  # the lead's first ticket takes its one place (a running session has it already)
         for t in want:
             k = spaces._key(t)
             try:
