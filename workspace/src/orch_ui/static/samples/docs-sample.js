@@ -2126,7 +2126,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "orch",
      "text": "Turns the firewall on",
-     "detail": "With a timer that puts the old firewall back after 10 minutes unless the change is confirmed."
+     "detail": "A timer puts the old firewall back after 10 minutes, unless the private network answered after the change or the change is confirmed."
     },
     {
      "who": "orch",
@@ -2137,15 +2137,15 @@ window.DOCS_SAMPLE = {
      "who": "orch",
      "text": "Checks from outside",
      "decision": true,
-     "detail": "Messages, a file, an app, the dashboards and a model call per workspace.",
+     "detail": "Messages, a file, an app, the dashboards and a model call per workspace. Its test items carry the run id and are removed.",
      "branch": [
       {
        "if": "All pass",
-       "then": "Firewall kept, report on a ticket"
+       "then": "Firewall confirmed, report written"
       },
       {
        "if": "One fails",
-       "then": "Old firewall back after 10 minutes",
+       "then": "Fix it and check again",
        "stop": true
       }
      ]
@@ -2153,13 +2153,15 @@ window.DOCS_SAMPLE = {
     {
      "who": "orch",
      "text": "Checks again daily",
-     "end": true
+     "end": true,
+     "detail": "The server checks (isolation, admin, other users) run every day and before publish starts."
     }
    ],
    "good": [
-    "Only Linux servers with systemd; every step runs as root. Apps run in Kiri, never Docker.",
-    "Test items of a check carry its run id and are always removed.",
-    "The store can be a folder on the server (it warns on every run) or your own vault through a small recipe."
+    "Linux servers with systemd only. orch fleet runs as root; each workspace's steps run as its own user.",
+    "Apps run in Kiri, never Docker.",
+    "The store is a folder on the server (it warns on every run) or your own vault through a small recipe.",
+    "Given a ticket, the check puts its report there and records each check."
    ],
    "related": [],
    "tech": {

@@ -9,12 +9,17 @@ set -eu
 vault="${ORCH_STORE_VAULT:-orch}"
 cmd="${1:-}"; name="${2:-}"
 [ -n "$name" ] || { echo "usage: $0 get|put <name>" >&2; exit 2; }
-if ! pass-cli item list --vault-name "$vault" --output json | grep -q "\"title\": *\"$name\""; then
-    [ "$cmd" = get ] && exit 3
-    found=no
-else
-    found=yes
-fi
+# a failed list is a failure (exit 1), never "missing": a locked vault must not look empty
+list=$(pass-cli item list --vault-name "$vault" --output json) || exit 1
+# any "title" field equal to the name, wherever pass-cli puts it in its answer
+found=$(printf '%s' "$list" | python3 -I -c '
+import json, sys
+def walk(x):
+    if isinstance(x, dict):
+        return x.get("title") == sys.argv[1] or any(walk(v) for v in x.values())
+    return isinstance(x, list) and any(walk(v) for v in x)
+print("yes" if walk(json.load(sys.stdin)) else "no")' "$name") || exit 1
+if [ "$found" = no ] && [ "$cmd" = get ]; then exit 3; fi
 case "$cmd" in
 get) exec pass-cli item view --vault-name "$vault" --item-title "$name" --field password ;;
 put)

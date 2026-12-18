@@ -11,9 +11,12 @@
 # The orch commit comes from releases.orch.commit in the fleet file: the clone is checked against it. Watch the
 # boot with: cloud-init status --wait; then /var/lib/orch-fleet/result.json says how the run ended. The
 # private network must be joined by this boot too (its own cloud-init part), or setup waits for it and stops.
+# Then run orch fleet check <file> --server <ssh name> from another computer: it confirms the new firewall.
+# Without it the firewall keeps itself only when the private network answered after the change; otherwise
+# the timer puts the old one back after 10 minutes. Rotate the store's first sign-in after the first boot.
 
 package_update: true
-packages: [git, ca-certificates, curl, python3, python3-yaml]
+packages: [git, curl, python3, python3-yaml]
 
 write_files:
   - path: /etc/orch-fleet/fleet.yaml
@@ -21,13 +24,13 @@ write_files:
     permissions: "0600"
     encoding: b64
     content: ${base64encode(fleet_yaml)}
-%{ if bootstrap_env != "" ~}
+%{~ if bootstrap_env != "" }
   - path: /etc/orch-fleet/bootstrap.env
     owner: root:root
     permissions: "0600"
     encoding: b64
     content: ${base64encode(bootstrap_env)}
-%{ endif ~}
+%{~ endif }
   - path: /usr/local/lib/orch-fleet/first-boot.sh
     owner: root:root
     permissions: "0700"

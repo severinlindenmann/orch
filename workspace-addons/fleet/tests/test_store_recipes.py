@@ -63,7 +63,7 @@ def test_bootstrap_must_be_root_only(fake, tmp_path):
 def test_bootstrap_forget_deletes_the_file_and_cloud_init_copies(tmp_path):
     b = Bootstrap(_boot(tmp_path))
     copy = tmp_path / "user-data.txt"
-    copy.write_text("write_files: ... FAKE_LOGIN=letmein-0123456789 ...")
+    copy.write_text(f"write_files:\n  - path: {b.path}\n    encoding: b64\n    content: RkFLRV9MT0dJTj0=\n")
     other = tmp_path / "user-data.txt.i"
     other.write_text("nothing of it here")
     gone = b.forget((str(copy), str(other)))
@@ -97,3 +97,35 @@ def test_recipes_are_plain_sh_and_runnable():
         assert os.stat(p).st_mode & stat.S_IXUSR
         r = subprocess.run(["sh", "-n", str(p)], capture_output=True, text=True, check=False)
         assert r.returncode == 0, r.stderr
+
+
+def test_proton_pass_recipe_never_reads_a_failure_as_missing(tmp_path):
+    """pass-cli that cannot list (not signed in) makes get fail (1), not say missing (3)."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    fake = bin_ / "pass-cli"
+    fake.write_text(
+        '#!/bin/sh\n[ "$FAIL" = 1 ] && exit 1\necho \'{"items": [{"content": {"title": "have"}}]}\'\n'
+    )
+    fake.chmod(0o755)
+    env = {"PATH": f"{bin_}:/usr/bin:/bin"}
+
+    def get(name, fail):
+        return subprocess.run(["sh", str(RECIPES / "proton-pass.sh"), "get", name], env={**env, "FAIL": fail},
+                              capture_output=True, text=True, check=False).returncode  # fmt: skip
+
+    assert get("missing", "0") == 3
+    assert get("missing", "1") == 1
+
+
+def test_bootstrap_stays_until_apply_has_read_the_model_keys(tmp_path):
+    from orch_fleet import cli, serversetup
+
+    b = _boot(tmp_path)
+    st = CommandStore(["/bin/true", "{name}"], ["/bin/true", "{name}"], b)
+    steps = serversetup.Steps(None, out=None)
+    cli._after_run(st, steps, last=False)
+    assert b.exists()
+    st.bootstrap.forget = lambda copies=None: Bootstrap.forget(st.bootstrap, [])
+    cli._after_run(st, steps)
+    assert not b.exists()

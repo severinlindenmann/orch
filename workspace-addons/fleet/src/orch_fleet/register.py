@@ -47,22 +47,25 @@ class Admin:
             )
         return data or {}
 
+    def all(self, path: str) -> list[dict]:
+        """Every item of a list, page by page."""
+        items, after = [], None
+        while True:
+            page = self.call("GET", path + (f"?after={after}" if after else ""))
+            items += page.get("items", [])
+            after = page.get("next")
+            if not after:
+                return items
+
     def workspaces(self) -> list[dict]:
         if self._list is None:
-            items, after = [], None
-            while True:
-                page = self.call("GET", "/workspaces" + (f"?after={after}" if after else ""))
-                items += page.get("items", [])
-                after = page.get("next")
-                if not after:
-                    break
-            self._list = items
+            self._list = self.all("/workspaces")
         return self._list
 
 
 def groups(ff: FleetFile, relay: Admin, steps) -> dict[str, str]:
     """Relay groups of the file by name -> id (made when missing)."""
-    have = {g["name"].lower(): g["id"] for g in relay.call("GET", "/groups").get("items", [])}
+    have = {g["name"].lower(): g["id"] for g in relay.all("/groups")}
     out, made = {}, []
     for g in ff.data.get("groups", []):
         gid = have.get(g["name"].lower())

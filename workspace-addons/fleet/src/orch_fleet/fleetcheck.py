@@ -13,6 +13,7 @@ report is always written; with --ticket it is attached to that ticket and every 
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time
 from pathlib import Path
@@ -28,8 +29,18 @@ def _line(check: str, ok: bool | None, line: str) -> dict:
     return {"check": check, "ok": ok, "line": line}
 
 
+RUN_RE = re.compile(r"fc[0-9]{8}[0-9a-f]{4}")
+
+
 def run_id() -> str:
     return "fc" + time.strftime("%m%d%H%M", time.gmtime()) + secrets.token_hex(2)
+
+
+def check_run_id(rid: str) -> str:
+    """The run id names folders that are removed again: only the form run_id makes."""
+    if not RUN_RE.fullmatch(rid):
+        raise Refused(f"'{rid}' is not a run id of fleet check.")
+    return rid
 
 
 # --- on the server --------------------------------------------------------------------------------------------------
@@ -42,7 +53,7 @@ def health(ff: FleetFile, sysm) -> list[dict]:
             continue
         want = ff.data["releases"][role]["version"]
         status, text = sysm.get(f"http://127.0.0.1:{port}/health")
-        ok = status == 200 and text.strip().startswith("ok") and want in text
+        ok = status == 200 and text.split()[:2] == ["ok", want]
         out.append(_line(f"{role} answers with {want}", ok, f"{status} {text.strip()[:60]}"))
     return out
 
@@ -60,7 +71,7 @@ def firewall_drift(ff: FleetFile, sysm, d: Path | None) -> dict:
     )
 
 
-def round_trip(ff: FleetFile, users: dict, rid: str) -> dict:
+def round_trip(ff: FleetFile, users: dict, rid: str, cleanup: list) -> dict:
     """A message from the first relay workspace to another one of its group arrives."""
     ws = [w for w in ff.data.get("workspaces", []) if w.get("relay")]
     pair = next(((a, b) for a in ws for b in ws if a is not b and a.get("group") == b.get("group")), None)
@@ -70,6 +81,10 @@ def round_trip(ff: FleetFile, users: dict, rid: str) -> dict:
     sent = users[a["name"]].orch_json(
         a["folder"], "relay", "send", b["name"], f"fleet check {rid}: please ignore"
     )
+    if sent.get("id"):  # the receiver marks it done, whether it arrived in time or later
+        cleanup.append(
+            lambda: users[b["name"]].orch_cmd(b["folder"], "relay", "done", sent["id"], check=False)
+        )
     if not sent.get("sent") or not sent.get("id"):
         return _line(
             "message round trip", False, f"{a['name']} could not send: {sent.get('problem') or sent}"
@@ -82,15 +97,15 @@ def round_trip(ff: FleetFile, users: dict, rid: str) -> dict:
     return _line("message round trip", False, f"{a['name']} -> {b['name']}: not arrived in 30 s")
 
 
-def publish_items(w: dict, me, sysm, rid: str, cleanup: list) -> list[dict]:
-    out = []
+def publish_items(w: dict, me, sysm, rid: str, cleanup: list, out: list) -> None:
+    """Appends to out as each result comes, so a failure halfway keeps what was found."""
     p = w.get("publish") or {}
     tmp = f"/home/{w['user']}/{rid}"
     me.run(["mkdir", "-p", tmp])
     cleanup.append(lambda: me.run(["rm", "-rf", tmp], check=False))
     if p.get("files"):
         me.run(["tee", f"{tmp}/check.txt"], stdin=f"fleet check {rid}\n")
-        f = me.orch_json(w["folder"], "publish", "file", f"{tmp}/check.txt", "--days", "1", "--note", rid)
+        f = me.orch_json(w["folder"], "publish", "file", f"{tmp}/check.txt", "--days", "1")
         if f.get("id"):
             cleanup.append(
                 lambda fid=f["id"]: me.orch_cmd(w["folder"], "publish", "delete", fid, check=False)
@@ -102,14 +117,13 @@ def publish_items(w: dict, me, sysm, rid: str, cleanup: list) -> list[dict]:
     if p.get("apps"):
         app = f"{tmp}/{rid}"
         me.orch_json(w["folder"], "publish", "new", "static", app)
-        a = me.orch_json(w["folder"], "publish", "app", app, "--days", "1", "--no-auth")
+        a = me.orch_json(w["folder"], "publish", "app", app, "--days", "1")  # opened by its link with key
         if a.get("name"):
             cleanup.append(lambda n=a["name"]: me.orch_cmd(w["folder"], "publish", "delete", n, check=False))
             status, _ = sysm.get(a.get("link") or a.get("url", ""))
             out.append(_line(f"{w['name']}: app", status == 200, f"{a.get('status')}, answers {status}"))
         else:
             out.append(_line(f"{w['name']}: app", False, str(a.get("error") or a)[:200]))
-    return out
 
 
 def dashboard(w: dict, sysm, private_ip: str | None) -> dict | None:
@@ -127,7 +141,7 @@ def agent(w: dict, store, sysm) -> dict | None:
     m = w.get("model") or {}
     if m.get("source") != "api":
         return None
-    key = store.get(m["item"])
+    key = (store.get(m["item"]) or "").strip()
     if not key:
         return _line(f"{w['name']}: helper model answers", False, f"the store has no {m['item']}")
     status, _ = sysm.post_json("https://api.anthropic.com/v1/messages",
@@ -136,32 +150,40 @@ def agent(w: dict, store, sysm) -> dict | None:
     return _line(f"{w['name']}: helper model answers", status == 200, f"model API {status}")
 
 
+def _guarded(out: list, name: str, fn, *args) -> None:
+    """One check that breaks is one failed line; the rest still run and the test items still go."""
+    try:
+        x = fn(*args)
+    except Exception as e:  # noqa: BLE001 - any failure of one check is that check's result
+        x = _line(name, False, f"{type(e).__name__}: {str(e)[:200]}")
+    if isinstance(x, dict):
+        out.append(x)
+    elif isinstance(x, list):
+        out += x
+
+
 def inside(ff: FleetFile, sysm, store, as_user, private_ip: str | None, rid: str, with_agent: bool = True,
            d: Path | None = None) -> list[dict]:  # fmt: skip
     """Every check that runs on the server; test items are removed whatever happens."""
-    out = health(ff, sysm)
-    out += checks.run(ff, sysm, private_ip, list(checks.KINDS), d)
-    out.append(firewall_drift(ff, sysm, d))
+    check_run_id(rid)
+    out: list = []
+    _guarded(out, "relay and publish answer", health, ff, sysm)
+    _guarded(out, "server checks", checks.run, ff, sysm, private_ip, list(checks.KINDS), d)
+    _guarded(out, "firewall as set up", firewall_drift, ff, sysm, d)
     ws = ff.data.get("workspaces", [])
     users = {w["name"]: as_user(w) for w in ws}
     cleanup: list = []
     try:
-        out.append(round_trip(ff, users, rid))
+        _guarded(out, "message round trip", round_trip, ff, users, rid, cleanup)
         for w in ws:
-            try:
-                out += publish_items(w, users[w["name"]], sysm, rid, cleanup)
-            except Refused as e:
-                out.append(_line(f"{w['name']}: publish", False, str(e)))
-            x = dashboard(w, sysm, private_ip)
-            if x:
-                out.append(x)
-            x = (
-                agent(w, store, sysm)
-                if with_agent
-                else _line(f"{w['name']}: helper model answers", None, "skipped")
+            _guarded(
+                out, f"{w['name']}: publish", publish_items, w, users[w["name"]], sysm, rid, cleanup, out
             )
-            if x:
-                out.append(x)
+            _guarded(out, f"{w['name']}: dashboard opens", dashboard, w, sysm, private_ip)
+            if with_agent:
+                _guarded(out, f"{w['name']}: helper model answers", agent, w, store, sysm)
+            elif (w.get("model") or {}).get("source") == "api":
+                out.append(_line(f"{w['name']}: helper model answers", None, "skipped"))
     finally:
         left = 0
         for undo in reversed(cleanup):
@@ -197,6 +219,13 @@ def outside(ff: FleetFile, sysm, public_ip: str) -> list[dict]:
                      f"ports {', '.join(map(str, closed))} closed on {public_ip}" if not open_
                      else f"open on {public_ip}: {', '.join(map(str, open_))}"))  # fmt: skip
     return out
+
+
+def may_confirm(lines: list[dict]) -> bool:
+    """Keep the new firewall only when nothing failed and the server part and its firewall check really ran."""
+    by = {x["check"]: x["ok"] for x in lines}
+    return all(x["ok"] is not False for x in lines) and by.get("firewall as set up") is True \
+        and by.get("test items removed") is True  # fmt: skip
 
 
 def summary(lines: list[dict]) -> dict:

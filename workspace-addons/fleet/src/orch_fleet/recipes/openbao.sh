@@ -12,10 +12,11 @@ cmd="${1:-}"; name="${2:-}"
 [ -n "$name" ] || { echo "usage: $0 get|put <name>" >&2; exit 2; }
 case "$cmd" in
 get)
-    if out=$("$bao" kv get -field=value "$base/$name" 2>/dev/null); then printf '%s\n' "$out"; exit 0; fi
-    # exit 2 from kv get with a working connection means no such item
-    "$bao" kv list "$base" >/dev/null 2>&1 || { "$bao" token lookup >/dev/null 2>&1 && exit 3; exit 1; }
-    exit 3 ;;
+    err=$(mktemp)
+    if out=$("$bao" kv get -field=value "$base/$name" 2>"$err"); then rm -f "$err"; printf '%s\n' "$out"; exit 0; fi
+    # only "No value found" means missing; any other failure (sign-in, rights, network) stops the run
+    if grep -q 'No value found' "$err"; then rm -f "$err"; exit 3; fi
+    rm -f "$err"; exit 1 ;;
 put) exec "$bao" kv put "$base/$name" value=- ;;
 *) echo "usage: $0 get|put <name>" >&2; exit 2 ;;
 esac

@@ -108,7 +108,9 @@ def st(tmp_path):
 
 
 def _inside(world, st, **kw):
-    return fleetcheck.inside(_ff(), world, st, lambda w: FakeUser(world, w["name"]), PRIV, "fc0001", **kw)
+    return fleetcheck.inside(
+        _ff(), world, st, lambda w: FakeUser(world, w["name"]), PRIV, "fc12180000abcd", **kw
+    )
 
 
 def test_a_good_installation_passes_and_leaves_nothing(world, st):
@@ -118,7 +120,7 @@ def test_a_good_installation_passes_and_leaves_nothing(world, st):
     assert {"relay answers with 0.9.3", "message round trip", "kunde-a: file share", "kunde-a: app",
             "kunde-a: dashboard opens", "kunde-b: helper model answers", "test items removed"} <= names  # fmt: skip
     assert "kunde-b: app" not in names  # its file says apps: false
-    assert world.items == set() and "/home/kunde-a/fc0001" in world.removed
+    assert world.items == set() and "/home/kunde-a/fc12180000abcd" in world.removed
     assert world.keys_seen == ["sk-test-a", "sk-test-b"]
     assert "sk-test" not in json.dumps(lines)
 
@@ -151,11 +153,39 @@ def test_no_agent_says_not_checked(world, st):
     assert x["ok"] is None and fleetcheck.summary(lines)["not_checked"] >= 2
 
 
-def test_test_items_go_even_when_a_check_breaks(world, st, monkeypatch):
-    monkeypatch.setattr(fleetcheck, "dashboard", lambda *a: (_ for _ in ()).throw(Refused("boom")))
-    with pytest.raises(Refused):
-        _inside(world, st)
-    assert world.items == set()
+def test_a_check_that_breaks_is_a_failed_line_and_items_still_go(world, st, monkeypatch):
+    monkeypatch.setattr(fleetcheck, "dashboard", lambda *a: (_ for _ in ()).throw(OSError("boom")))
+    lines = _inside(world, st)
+    bad = {x["check"]: x["line"] for x in lines if x["ok"] is False}
+    assert bad == {"kunde-a: dashboard opens": "OSError: boom", "kunde-b: dashboard opens": "OSError: boom"}
+    assert world.items == set() and "kunde-a: app" in {x["check"] for x in lines}
+
+
+def test_the_message_is_marked_done(world, st):
+    _inside(world, st)
+    assert ("kunde-b", ["orch", "relay", "done", "m_1"]) in world.ran
+
+
+def test_the_release_must_match_exactly(world, st):
+    world.release = "0.9.31"
+    assert "relay answers with 0.9.3" in [x["check"] for x in _inside(world, st) if x["ok"] is False]
+
+
+@pytest.mark.parametrize("rid", ["../..", "fc0001", "fc12180000abcd; rm -rf /", ""])
+def test_only_real_run_ids(world, st, rid):
+    with pytest.raises(Refused, match="not a run id"):
+        fleetcheck.inside(_ff(), world, st, lambda w: FakeUser(world, w["name"]), PRIV, rid)
+
+
+def test_confirm_only_when_the_server_part_really_ran():
+    ok = [
+        {"check": "firewall as set up", "ok": True, "line": ""},
+        {"check": "test items removed", "ok": True, "line": ""},
+    ]
+    assert fleetcheck.may_confirm(ok + [{"check": "x: helper model answers", "ok": None, "line": "skipped"}])
+    assert not fleetcheck.may_confirm(ok + [{"check": "x", "ok": False, "line": ""}])
+    assert not fleetcheck.may_confirm([{"check": "server part over ssh", "ok": None, "line": ""}])
+    assert not fleetcheck.may_confirm([{"check": "firewall as set up", "ok": None, "line": "off"}, ok[1]])
 
 
 def test_outside_sees_open_admin_ports_and_public_admin(world):

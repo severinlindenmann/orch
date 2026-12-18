@@ -18,13 +18,23 @@ from .runstate import _check_private, _write_private, ensure_dir, state_dir
 
 TIMEOUT = 60
 MISSING = 3  # the store program's exit code for "no such item" (see the recipes)
-CLOUD_INIT_COPIES = ("/var/lib/cloud/instance/user-data.txt", "/var/lib/cloud/instance/user-data.txt.i")
+CLOUD_INIT = "/var/lib/cloud/instances"
+CLOUD_INIT_COPIES = ("user-data.txt", "user-data.txt.i", "cloud-config.txt", "obj.pkl")
+
+
+def cloud_init_copies(base: str = CLOUD_INIT) -> list[Path]:
+    """Every file where cloud-init keeps the user-data of this server's boots."""
+    root = Path(base)
+    if not root.is_dir():
+        return []
+    return [p for d in sorted(root.iterdir()) for p in (d / n for n in CLOUD_INIT_COPIES) if p.is_file()]
 
 
 class Bootstrap:
     """The store program's sign-in for the first run: a root-only KEY=VALUE file Terraform wrote. Its values reach
-    only the store program's environment; after a run that finished, the file and every cloud-init copy that
-    holds one of its values are deleted (forget)."""
+    only the store program's environment; after the last run of the first boot, the file and every cloud-init
+    copy of the user-data that wrote it are deleted (forget). Rotate those values afterwards: the provider may
+    still serve the user-data to root."""
 
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -47,21 +57,21 @@ class Bootstrap:
                     self._vals[k.strip()] = v.strip()
         return self._vals
 
-    def forget(self, copies: tuple[str, ...] = CLOUD_INIT_COPIES) -> list[str]:
-        vals = [v for v in self.values().values() if len(v) >= 8]
+    def forget(self, copies: list[Path] | None = None) -> list[str]:
+        """The copies are found by the file's path, which the user-data names in plain text (its values are
+        base64 there), so a run after a crash that already deleted the file still finds them."""
         gone = []
         if os.path.lexists(self.path):
             self.path.unlink()
             gone.append(str(self.path))
-        for c in copies:
-            p = Path(c)
+        mark = str(self.path).encode()
+        for p in cloud_init_copies() if copies is None else copies:
             try:
-                text = p.read_text(encoding="utf-8", errors="replace")
+                if mark in Path(p).read_bytes():
+                    Path(p).unlink()
+                    gone.append(str(p))
             except OSError:
                 continue
-            if any(v in text for v in vals):
-                p.unlink()
-                gone.append(c)
         return gone
 
 

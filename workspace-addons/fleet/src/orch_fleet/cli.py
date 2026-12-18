@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -130,23 +131,25 @@ def _check(args) -> int:
 
     ff = load(Path(args.file), _secret_check)
     sysm = serversetup.RealSystem()
-    rid = args.run or fleetcheck.run_id()
+    rid = fleetcheck.check_run_id(args.run) if args.run else fleetcheck.run_id()
     if args.server:
         host = ff.server["relay"]["host"] if "relay" in ff.server else ff.server["publish"]["host"]
         public_ip = args.public_ip or socket.gethostbyname(host)
         lines = fleetcheck.outside(ff, sysm, public_ip)
-        remote = ["ssh", "-o", "BatchMode=yes", args.server, "sudo", "-n", REMOTE, "-P", "-m", "orch_fleet", "check",
-                  args.server_file, "--json", "--run", rid, *(["--no-agent"] if args.no_agent else [])]  # fmt: skip
-        r = sysm.run(remote, check=False)
+        words = [REMOTE, "-P", "-m", "orch_fleet", "check", args.server_file, "--json", "--run", rid,
+                 *(["--no-agent"] if args.no_agent else [])]  # fmt: skip
+        # ssh hands its words to the server's shell: each one quoted
+        r = sysm.run(["ssh", "-o", "BatchMode=yes", "--", args.server, "sudo", "-n",
+                      *map(shlex.quote, words)], check=False)  # fmt: skip
         try:
             lines += json.loads(r.stdout)["checks"]
         except (ValueError, KeyError):
             lines.append(
                 fleetcheck._line("server part over ssh", False, (r.stderr or r.stdout).strip()[-200:])
             )
-        if all(x["ok"] is not False for x in lines):  # the private network carried a full round trip
-            c = sysm.run(["ssh", "-o", "BatchMode=yes", args.server, "sudo", "-n", REMOTE, "-P", "-m", "orch_fleet",
-                          "server", "confirm"], check=False)  # fmt: skip
+        if fleetcheck.may_confirm(lines):
+            c = sysm.run(["ssh", "-o", "BatchMode=yes", "--", args.server, "sudo", "-n", REMOTE, "-P", "-m",
+                          "orch_fleet", "server", "confirm"], check=False)  # fmt: skip
             lines.append(fleetcheck._line("firewall confirmed", c.returncode == 0, c.stdout.strip()[:120]))
         report = Path.cwd() / f"fleet-check-{ff.install}-{rid}.json"
     else:
@@ -163,10 +166,13 @@ def _check(args) -> int:
                                   not args.no_agent)  # fmt: skip
         report = runstate.ensure_dir() / f"fleet-check-{rid}.json"
     result = {"install": ff.install, "run": rid, **fleetcheck.summary(lines)}
-    report.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
-    report.chmod(0o600)
+    fd = os.open(report, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(result, indent=1) + "\n")
     if args.ticket:
-        _to_ticket(args.ticket, ff, rid, result, report, sysm)
+        missed = _to_ticket(args.ticket, ff, rid, result, report, sysm)
+        if missed:
+            print(f"Not everything reached {args.ticket}: {missed}", file=sys.stderr)
     if args.json:
         print(json.dumps(result, indent=1))
     else:
@@ -178,7 +184,7 @@ def _check(args) -> int:
     return 0 if result["ok"] else 1
 
 
-def _to_ticket(ticket: str, ff, rid: str, result: dict, report: Path, sysm) -> None:
+def _to_ticket(ticket: str, ff, rid: str, result: dict, report: Path, sysm) -> str:
     """The report on the ticket, and one record per check on a task of its own."""
     import re
 
@@ -186,20 +192,25 @@ def _to_ticket(ticket: str, ff, rid: str, result: dict, report: Path, sysm) -> N
     m = re.search(r"\[(c\d+)\]", r.stdout)
     if not m:
         raise Refused(f"Could not add a task on {ticket}: {(r.stderr or r.stdout).strip()[:200]}")
+    failed = 0
     for x in result["checks"]:
-        sysm.run(["orch", "check", "record", ticket, m.group(1), "--cmd", f"{x['check']}: {x['line']}"[:300],
-                  "--exit", "0" if x["ok"] is not False else "1"], check=False)  # fmt: skip
-    sysm.run(
+        r = sysm.run(["orch", "check", "record", ticket, m.group(1), "--cmd", f"{x['check']}: {x['line']}"[:300],
+                      "--exit", "0" if x["ok"] is not False else "1"], check=False)  # fmt: skip
+        failed += r.returncode != 0
+    a = sysm.run(
         ["orch", "ticket", "attach", ticket, "--name", report.name], stdin=report.read_text(), check=False
     )
+    return ", ".join(filter(None, [f"{failed} checks not recorded" if failed else "",
+                                   "the report not attached" if a.returncode else ""]))  # fmt: skip
 
 
-def _after_run(st, steps) -> None:
-    """Every run says when secrets sit on the same server; a run that finished forgets the bootstrap sign-in."""
+def _after_run(st, steps, last: bool = True) -> None:
+    """Every run says when secrets sit on the same server; the last run of the first boot that finished forgets
+    the bootstrap sign-in (server setup is not the last when apply follows: apply reads the model keys)."""
     if st.warn:
         steps("store", "ok", st.warn)
     boot = getattr(st, "bootstrap", None)
-    if boot is not None:
+    if boot is not None and last:
         gone = boot.forget()
         if gone:
             steps("bootstrap file", "changed", "deleted: " + ", ".join(gone))
@@ -245,7 +256,7 @@ def _server(args) -> int:
         st = store.open_store(ff.data.get("store"))
         try:
             lines = serversetup.setup(ff, serversetup.RealSystem(), st, steps=steps)
-            _after_run(st, steps)
+            _after_run(st, steps, last="workspaces" not in ff.server["roles"])
         except (Refused, store.StoreError) as e:
             journal.finish(f"Fix it, then run again: orch fleet server setup {args.file}")
             if args.json:

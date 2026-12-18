@@ -17,7 +17,8 @@ VARS = {"uv_version": "0.14.0", "uv_sha256.x86_64": "a" * 64, "uv_sha256.aarch64
 def render(fleet_yaml="install: x\n", bootstrap_env=""):
     """Terraform's templatefile, as far as this template uses it."""
     text = TPL.read_text()
-    text = re.sub(r"%\{ if bootstrap_env != \"\" ~\}\n(.*?)%\{ endif ~\}\n",
+    # %{~ ...} strips the white space before the directive (Terraform's rule); the text after it stays
+    text = re.sub(r"\s*%\{~ if bootstrap_env != \"\" \}(.*?)\s*%\{~ endif \}",
                   lambda m: m.group(1) if bootstrap_env else "", text, flags=re.DOTALL)  # fmt: skip
     text = text.replace("${base64encode(fleet_yaml)}", base64.b64encode(fleet_yaml.encode()).decode())
     text = text.replace("${base64encode(bootstrap_env)}", base64.b64encode(bootstrap_env.encode()).decode())

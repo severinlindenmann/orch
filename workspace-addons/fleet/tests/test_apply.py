@@ -70,8 +70,9 @@ class FakeServer:
         if args[0] == "init":
             if u == self.fail_init_for:
                 return "", 1
-            (self.p(cwd) / ".orch").mkdir()
+            (self.p(cwd) / ".orch").mkdir(exist_ok=True)
             (self.p(cwd) / ".orch/addons.json").write_text(json.dumps({"active": {}}))
+            (self.p(cwd) / ".orch/config.toml").write_text("")
             return "", 0
         if args[:2] == ["addon", "add"]:
             f = self.p(cwd) / ".orch/addons.json"
@@ -118,7 +119,16 @@ def st(tmp_path):
     return s
 
 
+def _part1(ff):
+    """Part 1 alone: a workspaces-only server without dashboards (relay, publish and dashboards: test_register)."""
+    ff.server["roles"] = ["workspaces"]
+    for w in ff.data.get("workspaces", []):
+        w.pop("dashboard", None)
+    return ff
+
+
 def _run(ff, srv, st, state_dir):
+    _part1(ff)
     steps = serversetup.Steps(None, out=None)
     failed = apply.workspaces(
         ff, srv, st, serversetup.Paths(srv.root), steps, state_dir, Path("/opt/orch/bin/orch")
@@ -213,3 +223,38 @@ def test_an_existing_plain_user_is_used(srv, st, state_dir):
     srv.info["kunde-a"] = (1001, "/home/kunde-a", ["kunde-a"])
     failed, _ = _run(_ff(), srv, st, state_dir)
     assert failed == []
+
+
+def test_no_private_address_refuses_before_any_change(srv, st, state_dir):
+    steps = serversetup.Steps(None, out=None)
+    with pytest.raises(Refused, match="private network address is not there"):
+        apply.workspaces(
+            _ff(), srv, st, serversetup.Paths(srv.root), steps, state_dir, Path("/opt/orch/bin/orch")
+        )
+    assert not [a for a in srv.ran if a[:1] == ["useradd"]]
+
+
+def test_another_install_gets_no_admin_writes(srv, st, state_dir, monkeypatch):
+    from orch_fleet import register, runstate
+
+    runstate.write_state({"install": "other", "objects": {}}, state_dir)
+    monkeypatch.setattr(register, "Admin", lambda *a: pytest.fail("an admin client was made"))
+    steps = serversetup.Steps(None, out=None)
+    with pytest.raises(Refused, match="belongs to install 'other'"):
+        apply.workspaces(_ff(), srv, st, serversetup.Paths(srv.root), steps, state_dir, Path("/opt/orch/bin/orch"),
+                         private_ip="100.64.0.7")  # fmt: skip
+
+
+def test_a_failed_list_never_reads_as_empty():
+    class Sys:
+        def run(self, argv, **k):
+            return subprocess.CompletedProcess(
+                argv, 1, json.dumps({"error": "usage add-on not reachable"}), ""
+            )
+
+        def uid_of(self, u):
+            return 1001
+
+    me = apply.AsUser(Sys(), "kunde-a", "/home/kunde-a", Path("/opt/orch/bin/orch"))
+    with pytest.raises(Refused, match="usage list failed for kunde-a: usage add-on not reachable"):
+        me.orch_json("/home/kunde-a/workspace", "usage", "list")

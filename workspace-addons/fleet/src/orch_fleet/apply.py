@@ -42,9 +42,16 @@ class AsUser:
     def orch_json(self, folder: str, *args: str):
         r = self.orch_cmd(folder, *args, "--json", check=False)
         try:
-            return json.loads(r.stdout)
+            out = json.loads(r.stdout)
         except ValueError:
             raise Refused(f"orch {' '.join(args)} gave no readable answer for {self.user}.") from None
+        if r.returncode != 0 or (isinstance(out, dict) and out.get("error")):
+            # a failed list must never read as an empty one (apply would add a second account)
+            why = out.get("error") if isinstance(out, dict) else ""
+            raise Refused(
+                f"orch {' '.join(args[:2])} failed for {self.user}: {str(why or r.returncode)[:200]}"
+            )
+        return out
 
 
 def _home(user: str) -> str:
@@ -78,13 +85,14 @@ def linux_user(w: dict, sysm, paths, steps, state: dict) -> str:
         changed.append("home closed to others")
     if not paths(f"/var/lib/systemd/linger/{u}").exists():
         sysm.run(["loginctl", "enable-linger", u])
+        sysm.run(["systemctl", "start", f"user@{sysm.uid_of(u)}.service"])  # its user services can start now
         changed.append("services keep running after logout")
     return steps(f"{w['name']}: user {u}", "changed" if changed else "ok", ", ".join(changed))
 
 
 def workspace(w: dict, me: AsUser, paths, steps) -> str:
     folder = w["folder"]
-    if paths(f"{folder}/.orch").is_dir():
+    if paths(f"{folder}/.orch/config.toml").is_file():  # init writes it last: a half-done init is run again
         return steps(f"{w['name']}: workspace", "ok", folder)
     me.run(["mkdir", "-p", folder])
     me.orch_cmd(folder, "init", "--yes", "--code", w["code"], "--no-starter")
@@ -94,7 +102,16 @@ def workspace(w: dict, me: AsUser, paths, steps) -> str:
 def addons(w: dict, me: AsUser, paths, steps) -> str:
     """Adds the missing add-ons; never takes one away (that is for a later --prune)."""
     listed_file = paths(f"{w['folder']}/.orch/addons.json")
-    listed = json.loads(listed_file.read_text()).get("active", {}) if listed_file.exists() else {}
+    unreadable = Refused(f"{listed_file} cannot be read; fix or remove it, then run again.")
+    if listed_file.is_symlink():  # a file of the user's: never followed through a link
+        raise unreadable
+    try:
+        data = json.loads(listed_file.read_text()) if listed_file.exists() else {}
+    except (OSError, ValueError):
+        raise unreadable from None
+    listed = data.get("active", {}) if isinstance(data, dict) else None
+    if not isinstance(listed, dict):  # a broken file stops only this workspace
+        raise unreadable
     missing = [a for a in w.get("addons", []) if a not in listed]
     for a in missing:
         me.orch_cmd(w["folder"], "addon", "add", a, "--yes")
@@ -155,12 +172,16 @@ def workspaces(ff: FleetFile, sysm, store, paths, steps, d: Path | None = None, 
 
     failed = []
     roles = ff.server["roles"]
+    state = runstate.read_state(d)  # first: a server of another install gets no admin writes at all
+    if state.get("install") not in (None, ff.install):
+        raise Refused(f"This server belongs to install '{state['install']}'; the file says '{ff.install}'.")
+    if private_ip is None and ({"relay", "publish"} & set(roles) or any(w.get("dashboard") for w in
+                                                                         ff.data.get("workspaces", []))):  # fmt: skip
+        raise Refused("The private network address is not there yet: relay, publish and the dashboards need it. "
+                      "Join the private network, then run again.")  # fmt: skip
     relay = register.Admin(sysm, paths, "relay", private_ip) if private_ip and "relay" in roles else None
     pub = register.Admin(sysm, paths, "publish", private_ip) if private_ip and "publish" in roles else None
     gids = register.groups(ff, relay, steps) if relay else {}
-    state = runstate.read_state(d)
-    if state.get("install") not in (None, ff.install):
-        raise Refused(f"This server belongs to install '{state['install']}'; the file says '{ff.install}'.")
     state["install"] = ff.install
     for w in ff.data.get("workspaces", []):
         try:
