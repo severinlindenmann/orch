@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from . import store
@@ -61,6 +62,14 @@ def has_key(root: Path, a: dict) -> bool:
     name = a.get("keyname")
     if not name:
         return False
+    if a.get("admin"):  # only ever the admin's own key of its provider, never a workspace key of that name
+        rule = admin_rule(name)
+        if not rule or rule[0] != a.get("provider"):
+            return False
+        try:
+            return name in _admin_offered(root)
+        except (_core_refused(), OSError):
+            return False
     try:
         return any(
             r.get("name") == name and r.get("type") == "token" and r.get("state") != "shadowed"
@@ -111,6 +120,8 @@ def set_key(root: Path, who: str, ref: str, key: str | None, tool: str | None = 
         a = store.find(accounts, ref)
         if a["type"] != "api-key" or a.get("gateway"):
             raise store.Refused(f"{a['label']} is not an API credit. Add one: orch usage add <name> --key")
+        if a.get("admin"):
+            raise store.Refused(ADMIN_ONLY)
         if a.get("removed"):
             raise store.Refused(
                 f"'{a['label']}' was removed. Bring it back: orch usage restore \"{a['label']}\"."
@@ -173,9 +184,122 @@ def status(root: Path, a: dict) -> str | None:
     """One plain line for `orch usage list` and the page: whether its key is here. None for other accounts."""
     if not a.get("keyname"):
         return None
+    if a.get("admin"):
+        if has_key(root, a):
+            return "API key from your admin; helpers here start on it."
+        return "Your admin took this API key back; helpers here do not start on it."
     if has_key(root, a):
         return "API key saved in this workspace; helpers here start on it."
     return f'Its API key is missing here. Set it: orch usage key "{a["label"]}"'
+
+
+# ---- keys the relay admin gives this workspace (ORCH-4315) -----------------------------------------------------
+#
+# The relay admin makes a shared credential named `anthropic-api-key` or `anthropic-api-key-<anything>` (OpenAI:
+# `openai-api-key...`), its value the plain API key, and gives it to a workspace. The relay refresh stores it as an
+# ADMIN key (orch.keystore.set_admin, read-only here). Usage turns each such key into an API credit of this
+# workspace, first in the order, so helpers start on it with nothing typed. Only NAMES and types are read, never
+# a value: a name with "admin" in it is never taken (an organisation's admin key is not a helper key).
+
+ADMIN_RULE = re.compile(r"(anthropic|openai)-api-key(?:[-.]([A-Za-z0-9][A-Za-z0-9._-]{0,40}))?")
+ADMIN_MAX = 3  # live admin credits per provider (not removed, key still given): more are left out
+ADMIN_WORDS = {"anthropic": "Anthropic API key from your admin", "openai": "OpenAI API key from your admin"}
+ADMIN_ONLY = "This API key is managed by your admin and cannot be changed here."
+
+
+def admin_rule(name: str) -> tuple[str, str] | None:
+    """(provider, suffix) when a key-store name follows the admin rule, else None."""
+    m = ADMIN_RULE.fullmatch(name or "")
+    if not m or "admin" in name.lower():
+        return None
+    return m.group(1), m.group(2) or ""
+
+
+def _admin_offered(root: Path) -> dict[str, tuple[str, str]]:
+    """The admin keys here that follow the rule, are tokens and are not shadowed by a workspace key of the same
+    name: {name: (provider, suffix)}. Names and types only."""
+    from orch import keystore
+
+    rows = keystore.list_keys(root)
+    mine = {r["name"] for r in rows if r.get("source") == "workspace"}
+    out = {}
+    for r in rows:
+        n = r.get("name") or ""
+        if r.get("source") != "admin" or r.get("type") != "token" or r.get("state") != "active" or n in mine:
+            continue
+        rule = admin_rule(n)
+        if rule:
+            out[n] = rule
+    return out
+
+
+def _admin_label(provider: str, suffix: str) -> str:
+    base = ADMIN_WORDS[provider]
+    return f"{base} ({suffix})" if suffix else base
+
+
+def from_admin(root: Path) -> list[str]:
+    """Add an API credit for each admin key that follows the rule and has none yet (a removed credit included: the
+    person removed it, so it stays removed). Never raises: a key store or account file that cannot be read leaves
+    everything as it is. Returns the labels added."""
+    try:
+        offered = _admin_offered(root)
+    except Exception:  # noqa: BLE001 - no guarded home, a damaged key file, an older orch: nothing to add
+        return []
+    if not offered:
+        return []
+    try:
+        have = {a.get("keyname") for a in store.load(root)["accounts"]}
+        if all(n in have for n in offered):
+            return []
+        added: list[str] = []
+        with store.change(root) as (accounts, rows):
+            have = {
+                a.get("keyname") for a in accounts
+            }  # again inside the lock: one credit even from two starts
+            count = {
+                p: sum(
+                    1
+                    for a in accounts
+                    if a.get("admin")
+                    and a.get("provider") == p
+                    and not a.get("removed")
+                    and a.get("keyname") in offered
+                )
+                for p in ADMIN_WORDS
+            }
+            for name in sorted(offered):
+                provider, suffix = offered[name]
+                if name in have or count[provider] >= ADMIN_MAX:
+                    continue
+                helper = tool_for(root, provider)
+                if not helper:
+                    continue
+                label = _admin_label(provider, suffix)
+                if any(a["label"].lower() == label.lower() for a in accounts):
+                    label = _admin_label(provider, name)
+                    if any(a["label"].lower() == label.lower() for a in accounts):
+                        continue
+                a = {
+                    "id": store.new_id(accounts),
+                    "label": label,
+                    "type": "api-key",
+                    "provider": provider,
+                    "on": True,
+                    "order": 0,
+                    "rule": {"limits": [], "for": [], "ends": None},
+                    "prev": None,
+                }
+                _attach(root, a, helper)
+                a["keyname"] = name  # the admin key itself: keystore.get_value reads it at the start
+                a["admin"] = True
+                accounts.append(a)
+                rows.append(store._line("usage", f"API key from your admin ({name})", a, None, None))
+                count[provider] += 1
+                added.append(label)
+        return added
+    except Exception:  # noqa: BLE001 - never stop a start or the list for this
+        return []
 
 
 # ---- the Usage page: the save item ----------------------------------------------------------------------------
