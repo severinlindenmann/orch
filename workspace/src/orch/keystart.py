@@ -21,8 +21,11 @@ says (agents/*.json `api_key`):
   "drop": [..]       sign-in names removed from the helper's environment, so the picked key is the only one.
 
 Every read is recorded in the run's record as a key use (no value) before the helper starts; a use that cannot
-be recorded stops the start. A start on a key always runs one step at a time (no live session: no environment
-file, no "use this key?" question, and both tools print their spend there).
+be recorded stops the start. A start on a plain key always runs one step at a time (no live session: no
+environment file, no "use this key?" question, and both tools print their spend there). A model gateway key
+with its own token may start live (ORCH-4376): the live wrapper does the same handoff once, right before it
+starts the tool, and counts the session's spend from its conversation file (livespend.py); a gateway that
+signs in as a service principal stays one step at a time (live_refusal).
 
 Spend comes from the helper's own output, one row per turn in `.orch/run/helper-spend.jsonl`
 ({"t", "id": "<run>:<turn>", "account", "ticket", "usd"}): a row with usd null is written before the turn and
@@ -137,6 +140,29 @@ def check(root: Path, name: str, credit: dict, picked: bool = False) -> dict:
     if rows[key].get("type") != "token":
         raise Refused(f"The key {key} is not stored as a token, so it is not an API key.")
     return {"account": account, "key": key, "why": why}
+
+
+KEY_ONE_STEP = "A start on an API key works one step at a time; it does not open a live session."
+SP_ONE_STEP = (
+    "A gateway that signs in as a service principal works one step at a time: its sign-in lasts one hour, "
+    "longer than a live session can count on."
+)
+
+
+def live_refusal(root: Path, credit: dict) -> str | None:
+    """Why a start on this credit cannot open a live session, in plain words; None when it can (ORCH-4376):
+    a model gateway key with its own token. A plain API key, and a gateway that signs in as a service
+    principal (a one-hour token, fetched fresh for each step), work one step at a time. A key that cannot
+    be read here is not judged: the wrapper says why it cannot be used."""
+    if credit.get("via") != "gateway":
+        return KEY_ONE_STEP
+    from orch import gateway
+
+    try:
+        cfg = gateway.read(root, credit["key"])
+    except (Refused, OSError, KeyError):
+        return None
+    return None if cfg.get("token") else SP_ONE_STEP
 
 
 INSIDE_HELPER = (
