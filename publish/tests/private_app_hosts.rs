@@ -79,6 +79,18 @@ async fn open_private_app_answers_on_its_host_on_the_private_listener_only() {
     let p = call(&t.public, "GET", "/", &[("host", HOST)], vec![]).await;
     assert_eq!(p.status, 404);
     assert!(!p.text().contains("budget"));
+    // a write from a page elsewhere is refused; from the app itself or a script without Origin it passes
+    let w = |o: &'static str| {
+        let mut h = vec![("host", HOST)];
+        if !o.is_empty() {
+            h.push(("origin", o));
+        }
+        let r = t.private.clone();
+        async move { call(&r, "POST", "/x", &h, vec![]).await.status }
+    };
+    assert_eq!(w("https://evil.example").await, 401);
+    assert_ne!(w("https://travel.private.test").await, 401);
+    assert_ne!(w("").await, 401);
     // nothing of publish itself on the host name
     assert_eq!(private_host(&t, "/_/style.css", &[]).await.status, 404);
 }

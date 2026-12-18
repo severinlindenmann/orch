@@ -247,7 +247,8 @@ Outside the server: a DNS record for the name pointing at the publish server, an
 same port as the main site (Caddy sets up https itself and keeps the `Host` header), see `deploy/publish.caddy`.
 For a private-reach app the DNS record points at the server's private-network address and a Caddy site on the
 private interface proxies it with https (a service worker needs https) to the private listener's port. The link check
-is the same as on the public listener. Then restart `orch-publish`. Known limit: every `*.severin.io` name is the same site for the browser, so a page on an
+is the same as on the public listener; an open private app there takes writes only from its own page (or a script
+that sends no `Origin`), as its secret address does on `/a/`. Then restart `orch-publish`. Known limit: every `*.severin.io` name is the same site for the browser, so a page on an
 own host name could set a cookie for `severin.io` with JavaScript; give host names only to apps you trust. For apps of
 strangers a separate apps domain on the Public Suffix List is the later fix.
 

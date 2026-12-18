@@ -1866,6 +1866,14 @@ async fn host_inner(
         );
     }
     let mut rest = rest;
+    // an open app on the private network: on /a/ its secret address keeps writes of outside pages out; on its own
+    // host name the browser's Origin does (ORCH-4443), so a page on the internet cannot write to it
+    if app.public
+        && app.reach == "private"
+        && !same_origin_write(&req, &format!("{}://{host}", host_scheme(st)))
+    {
+        return private_page();
+    }
     if !app.public {
         let Some(cap) = app_cap(st, app) else {
             return private_page();
