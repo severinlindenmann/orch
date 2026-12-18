@@ -8,6 +8,7 @@ description = "Set up a whole orch installation on a Linux server from one fleet
 run = "orch_fleet"
 skill = "skills/orch-fleet"
 agents_block = "skills/orch-fleet/AGENTS-block.md"
+docs = "docs.json"
 
 [about]
 group = "computer"

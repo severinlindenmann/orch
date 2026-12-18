@@ -1,0 +1,101 @@
+{
+ "schema": "orch.docs/1",
+ "pages": [
+  {
+   "id": "fleet",
+   "icon": "cloud",
+   "title": "Fleet",
+   "one": "A whole orch installation on a Linux server from one fleet file: relay, publish, customer workspaces and their dashboards.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You give a new server the fleet file",
+     "detail": "One server per file, on its first boot (the add-on's cloud-init template). Secrets are never in it, only the names of the items in your store."
+    },
+    {
+     "who": "orch",
+     "text": "Sets up the server",
+     "detail": "orch at the file's commit, then relay, publish, Kiri and the web server; each release checked by checksum against two sources. Server keys go to your store."
+    },
+    {
+     "who": "orch",
+     "text": "Turns the firewall on",
+     "detail": "With a timer that puts the old firewall back after 10 minutes unless the change is confirmed."
+    },
+    {
+     "who": "orch",
+     "text": "Sets up workspaces",
+     "detail": "Users, add-ons, model keys and budgets, relay, publish, dashboards. A second run changes only what differs; a rebuild gives each workspace a new token."
+    },
+    {
+     "who": "orch",
+     "text": "Checks from outside",
+     "decision": true,
+     "detail": "Messages, a file, an app, the dashboards and a model call per workspace.",
+     "branch": [
+      {
+       "if": "All pass",
+       "then": "Firewall kept, report on a ticket"
+      },
+      {
+       "if": "One fails",
+       "then": "Old firewall back after 10 minutes",
+       "stop": true
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "Checks again daily",
+     "end": true
+    }
+   ],
+   "good": [
+    "Only Linux servers with systemd; every step runs as root. Apps run in Kiri, never Docker.",
+    "Test items of a check carry its run id and are always removed.",
+    "The store can be a folder on the server (it warns on every run) or your own vault through a small recipe."
+   ],
+   "related": [
+    "relay",
+    "publish"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch fleet apply <file> --plan",
+      "what a run would change, nothing done"
+     ],
+     [
+      "orch fleet server setup <file>",
+      "relay, publish, Kiri, web server and firewall"
+     ],
+     [
+      "orch fleet apply <file>",
+      "workspaces, users and dashboards"
+     ],
+     [
+      "orch fleet check <file> --server <host> --ticket <id>",
+      "the whole installation, from outside"
+     ],
+     [
+      "orch fleet server confirm",
+      "keep the new firewall by hand"
+     ]
+    ],
+    "files": [
+     [
+      "/etc/orch-fleet/fleet.yaml",
+      "the file on the server"
+     ],
+     [
+      "/var/lib/orch-fleet",
+      "run journal, firewall record and check reports"
+     ]
+    ],
+    "live": [
+     "self"
+    ]
+   }
+  }
+ ]
+}

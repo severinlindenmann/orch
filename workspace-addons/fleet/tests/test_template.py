@@ -1,0 +1,56 @@
+"""The cloud-init template: only Terraform's own variables, a first-boot script that is valid sh, checksums used."""
+
+import base64
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from orch_fleet import bootstrap, serversetup
+
+TPL = Path(bootstrap.__file__).parent / "templates" / "cloud-init.yaml.tftpl"
+VARS = {"uv_version": "0.14.0", "uv_sha256.x86_64": "a" * 64, "uv_sha256.aarch64": "b" * 64}
+
+
+def render(fleet_yaml="install: x\n", bootstrap_env=""):
+    """Terraform's templatefile, as far as this template uses it."""
+    text = TPL.read_text()
+    text = re.sub(r"%\{ if bootstrap_env != \"\" ~\}\n(.*?)%\{ endif ~\}\n",
+                  lambda m: m.group(1) if bootstrap_env else "", text, flags=re.DOTALL)  # fmt: skip
+    text = text.replace("${base64encode(fleet_yaml)}", base64.b64encode(fleet_yaml.encode()).decode())
+    text = text.replace("${base64encode(bootstrap_env)}", base64.b64encode(bootstrap_env.encode()).decode())
+    for k, v in VARS.items():
+        text = text.replace("${" + k + "}", v)
+    assert "${" not in text and "%{" not in text, "a template variable the test does not know"
+    return text
+
+
+@pytest.mark.parametrize("boot", ["", "FAKE_LOGIN=x\n"])
+def test_renders_to_cloud_config_with_a_valid_first_boot_script(tmp_path, boot):
+    text = render(bootstrap_env=boot)
+    assert text.startswith("#cloud-config\n")
+    doc = yaml.safe_load(text)
+    files = {f["path"]: f for f in doc["write_files"]}
+    assert files["/etc/orch-fleet/fleet.yaml"]["permissions"] == "0600"
+    assert ("/etc/orch-fleet/bootstrap.env" in files) == bool(boot)
+    script = files["/usr/local/lib/orch-fleet/first-boot.sh"]["content"]
+    (tmp_path / "s.sh").write_text(script)
+    assert subprocess.run(["sh", "-n", str(tmp_path / "s.sh")], check=False).returncode == 0
+    assert "sha256sum -c -" in script and '"a' in script  # uv only by its checksum
+    assert "rev-parse HEAD" in script and "-m orch_fleet.bootstrap" in script
+    assert doc["runcmd"] == [["sh", "/usr/local/lib/orch-fleet/first-boot.sh"]]
+    assert "python3-yaml" in doc["packages"]
+
+
+def test_bootstrap_needs_root_and_a_file(capsys):
+    assert bootstrap.main([]) == 2
+    if __import__("os").geteuid() != 0:
+        assert bootstrap.main(["/nonexistent.yaml"]) == 2 and "as root" in capsys.readouterr().err
+
+
+def test_shared_orch_always_has_fleet():
+    from test_apply import _ff
+
+    assert serversetup.tool_addons(_ff()) == ["dashboard", "fleet", "services", "usage"]

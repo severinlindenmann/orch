@@ -312,13 +312,18 @@ def status(d: Path | None = None) -> dict:
 # --- the whole setup ----------------------------------------------------------------------------------------------
 
 
+def tool_addons(ff: FleetFile) -> list[str]:
+    """The add-ons of the shared orch: the workspaces' ones, and fleet itself (its checks run from there)."""
+    return sorted({"fleet", *(a for w in ff.data.get("workspaces", []) for a in w.get("addons", []))})
+
+
 def setup(ff: FleetFile, sysm, store, paths: Paths | None = None, steps: Steps | None = None,
           tool_base: Path = pinned.TOOL_BASE, cache: Path = pinned.DOWNLOADS, state: Path | None = None) -> list[dict]:  # fmt: skip
     paths = paths or Paths()
     steps = steps or Steps(runstate.Journal(d=state))
     roles = [r for r in ff.server["roles"] if r in ("relay", "publish")]
     private_ip = preflight(ff, sysm, paths, steps)
-    addons = sorted({a for w in ff.data.get("workspaces", []) for a in w.get("addons", [])})
+    addons = tool_addons(ff)
     commit = ff.data["releases"]["orch"]["commit"]
     steps("orch", pinned.orch_tool(commit, addons, sysm, tool_base), commit[:12])
     source = pinned.tool_dir(commit, addons, tool_base) / "src"

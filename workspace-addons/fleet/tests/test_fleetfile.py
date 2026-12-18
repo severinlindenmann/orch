@@ -149,5 +149,7 @@ def test_folder_rules(sample_text, folder, words):
 
 
 def test_store_program_needs_full_path(sample_text):
-    text = sample_text.replace("get: [/usr/local/bin/orch-store-proton-pass,", "get: [orch-store-proton-pass,")
+    text = sample_text.replace(
+        "get: [/usr/local/bin/orch-store-proton-pass,", "get: [orch-store-proton-pass,"
+    )
     assert "full path" in refused(text)

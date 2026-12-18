@@ -1,6 +1,8 @@
 """The command store with a fake store program that follows the recipe rules, the bootstrap file, and setup
 storing the relay and publish keys through it with nothing secret in any output."""
 
+# ruff: noqa: F811 - the server fixture comes from test_serversetup by import
+
 import json
 import os
 import stat
@@ -70,7 +72,11 @@ def test_bootstrap_forget_deletes_the_file_and_cloud_init_copies(tmp_path):
 
 
 def test_setup_stores_server_keys_through_a_recipe_with_nothing_secret_shown(
-    fake, tmp_path, server, state_dir, capsys  # noqa: F811
+    fake,
+    tmp_path,
+    server,
+    state_dir,
+    capsys,
 ):
     secretscan = pytest.importorskip("orch.secretscan")
     st = CommandStore([str(fake), "get", "{name}"], [str(fake), "put", "{name}"], _boot(tmp_path))
