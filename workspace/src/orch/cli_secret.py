@@ -255,19 +255,27 @@ def keep_new_key(root, name: str, type_: str, value, ticket: str, who: str, *, f
 
 def _keeps_helper_use(old: dict | None, new: dict) -> bool:
     """`profile set` keeps helper use (MGMT-137) only when the profile was on and reaches no more than before:
-    every key it names was named before, its command is the same or none, and the real home and any-command
-    only when it had them. A person who widens a profile turns helper use on again on purpose."""
+    every variable it sets was set the same way before, its command is the same or none, the real home and
+    any-command only when it had them, and no ticket limit dropped or widened. A person who widens a profile
+    turns helper use on again on purpose."""
     if not old or old.get("agents_may_env") is not True:
         return False
 
     def keys(p):
         return {*(p.get("env") or {}).values(), *(p.get("files") or {}).values()}
 
+    def pairs(p, sect):
+        return set((p.get(sect) or {}).items())
+
+    old_tickets, new_tickets = old.get("tickets"), new.get("tickets")
     return (
         keys(new) <= keys(old)
+        and all(pairs(new, sect) <= pairs(old, sect) for sect in ("env", "files", "set"))
         and (not new.get("run") or new["run"] == old.get("run"))
         and all(not new.get(f) or old.get(f) is True for f in ("real_home", "any_command"))
         and set(new.get("extra") or []) <= set(old.get("extra") or [])
+        # a ticket limit dropped or widened reaches more helpers (security review)
+        and (old_tickets is None or (new_tickets is not None and set(new_tickets) <= set(old_tickets)))
     )
 
 
