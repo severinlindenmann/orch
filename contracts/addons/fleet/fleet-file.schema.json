@@ -14,8 +14,8 @@
   },
   "install": {
    "type": "string",
-   "pattern": "^[a-z][a-z0-9-]{0,39}$",
-   "description": "Name of the installation; fixed once a server is set up with it."
+   "pattern": "^[a-z][a-z0-9-]{0,17}$",
+   "description": "Name of the installation (at most 18 characters: relay and publish tag their workspaces with fleet-<install>); fixed once a server is set up with it."
   },
   "servers": {
    "type": "array",

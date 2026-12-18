@@ -21,6 +21,7 @@ ROLES = ("relay", "publish", "workspaces")
 ARCHES = ("x86_64", "aarch64")
 
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")
+INSTALL_RE = re.compile(r"[a-z][a-z0-9-]{0,17}")  # relay/publish tags: fleet-<install>, 24 at most
 USER_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 CODE_RE = re.compile(r"[A-Z0-9]{2,4}")
 HOST_RE = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
@@ -192,7 +193,8 @@ def _check(data: Any, lines: dict) -> dict:
     c.mapping(data, (), top, ("version", "install", "servers", "releases"))
     if data["version"] != FORMAT:
         c.fail(("version",), f"version must be {FORMAT}.")
-    c.text(data["install"], ("install",), NAME_RE, "small letters, digits and -, starting with a letter")
+    c.text(data["install"], ("install",), INSTALL_RE,
+           "at most 18 small letters, digits and -, starting with a letter")  # fmt: skip
 
     servers = c.listof(data["servers"], ("servers",), 1)
     if len(servers) > 1:

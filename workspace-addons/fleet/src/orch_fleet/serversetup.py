@@ -358,6 +358,31 @@ class RealSystem(pinned.System):
     def sleep(self, s: float) -> None:
         time.sleep(s)
 
+    def http_json(self, method: str, url: str, headers: dict, body: dict | None = None):
+        """(status, JSON) of one admin call; redirects are never followed (the admin token stays here)."""
+        import urllib.error
+        import urllib.request
+
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method,
+                                     headers={**headers, "Content-Type": "application/json"})  # fmt: skip
+        opener = urllib.request.build_opener(_NoRedirect)
+        try:
+            with opener.open(req, timeout=30) as r:
+                raw = r.read()
+                return r.status, (json.loads(raw) if raw else None)
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"null")
+            except ValueError:
+                return e.code, None
+        except OSError as e:
+            raise Refused(f"No answer from {url.split('/admin')[0]}: {e}") from None
+
     def user_info(self, name: str) -> tuple[int, str, list[str]]:
         import grp
         import pwd

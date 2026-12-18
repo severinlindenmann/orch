@@ -147,11 +147,17 @@ def model(ff: FleetFile, w: dict, me: AsUser, store, state: dict, steps, d: Path
     return steps(f"{w['name']}: model", "changed" if did else "ok", "; ".join(did))
 
 
-def workspaces(
-    ff: FleetFile, sysm, store, paths, steps, d: Path | None = None, orch: Path = ORCH
-) -> list[str]:
-    """Every workspace of the file; returns the names that failed (the run goes on past them)."""
+def workspaces(ff: FleetFile, sysm, store, paths, steps, d: Path | None = None, orch: Path = ORCH,
+               private_ip: str | None = None) -> list[str]:  # fmt: skip
+    """Every workspace of the file; returns the names that failed (the run goes on past them). With the private
+    address, also relay, publish and the dashboards (part 2) for the roles this server has."""
+    from . import register
+
     failed = []
+    roles = ff.server["roles"]
+    relay = register.Admin(sysm, paths, "relay", private_ip) if private_ip and "relay" in roles else None
+    pub = register.Admin(sysm, paths, "publish", private_ip) if private_ip and "publish" in roles else None
+    gids = register.groups(ff, relay, steps) if relay else {}
     state = runstate.read_state(d)
     if state.get("install") not in (None, ff.install):
         raise Refused(f"This server belongs to install '{state['install']}'; the file says '{ff.install}'.")
@@ -163,9 +169,17 @@ def workspaces(
             workspace(w, me, paths, steps)
             addons(w, me, paths, steps)
             model(ff, w, me, store, state, steps, d)
+            if relay and w.get("relay"):
+                register.relay_workspace(ff, w, relay, gids, me, paths, steps)
+            if pub and w.get("publish"):
+                register.publish_workspace(ff, w, pub, me, paths, steps)
+            if private_ip:
+                register.dashboard(ff, w, me, sysm, paths, steps, private_ip)
         except Refused as e:
             steps(f"{w['name']}", "failed", str(e))
             failed.append(w["name"])
         finally:
             runstate.write_state(state, d)
+    writes = sum(a.writes for a in (relay, pub) if a)
+    steps("admin writes", "changed" if writes else "ok", f"{writes} on relay and publish")
     return failed

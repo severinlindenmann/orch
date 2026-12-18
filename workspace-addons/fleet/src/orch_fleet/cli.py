@@ -69,8 +69,12 @@ def _apply_run(args) -> int:
     with runstate.lock():
         journal = runstate.Journal()
         steps = serversetup.Steps(journal, out=None if args.json else print)
-        failed = apply.workspaces(ff, serversetup.RealSystem(), store.open_store(ff.data.get("store")),
-                                  serversetup.Paths(), steps)  # fmt: skip
+        from . import firewall
+
+        sysm = serversetup.RealSystem()
+        private_ip = firewall.if_addr(sysm, ff.server["private_if"])
+        failed = apply.workspaces(ff, sysm, store.open_store(ff.data.get("store")), serversetup.Paths(), steps,
+                                  private_ip=private_ip)  # fmt: skip
         journal.finish(f"Fix it, then run again: orch fleet apply {args.file}" if failed else "")
     changed = [x for x in steps.lines if x["outcome"] == "changed"]
     if args.json:
