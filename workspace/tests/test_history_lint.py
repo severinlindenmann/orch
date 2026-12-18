@@ -181,6 +181,10 @@ PERSON_OK = {
 # shown_item, checked below) and read person fields of THAT: the reason says which.
 SHOWN = {
     (
+        "workspace/src/orch/webhookcheck.py",
+        "settle",
+    ): "t = history.shown_ticket(root, tickets.load(...)) before a held call's answered_by is read",
+    (
         "workspace/src/orch/reviewer.py",
         "accepted",
     ): "shown = history.shown_ticket(root, t) before a question's answered_by is read",
