@@ -506,7 +506,7 @@ function loginStoppedRow(item) {
 // One short line, never the list of waiting tickets (ORCH-1100: 112 links filled the screen; owner picked design B).
 // No reason (only the short pause between two starts): no banner, it passes within seconds.
 function lineWords(line) {
-  if (line.limit || /started by itself .*the most it starts/i.test(clean(line.why))) return 'Helper limit reached.';
+  if (line.limit || /the most (?:it|orch) starts/i.test(clean(line.why))) return 'Helper limit reached.';
   const why = clean(line.why);
   if (/^the usage limit/i.test(why)) return 'Usage limit reached.';
   if (/^the disk is almost full/i.test(why)) return 'Disk almost full.';
@@ -520,7 +520,7 @@ function lineBanner() {
   if (!array(line.waiting).some(id => known.has(id))) return null;
   return h('div', {className:'banner attn', role:'status', 'data-key':'start-line'},
     h('p', {className:'grow'}, h('strong', {}, lineWords(line))),
-    line.limit || /started by itself .*the most it starts/i.test(clean(line.why)) ? h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'start-line-limit'}, 'Allow more helpers') : null);
+    line.limit || /the most (?:it|orch) starts/i.test(clean(line.why)) ? h('a', {className:'btn outline sm', href:line.limit ? '#settings/helper' : '#settings/limits', 'data-key':'start-line-limit'}, 'Allow more helpers') : null);
 }
 // Home A (ORCH-3902, owner picked A on ORCH-3699, 11 Dec; replaces O-01 D's one Review line): a calm page. The heading
 // says the day and how many things need the person; Blocked now stays first while anything stops work; then Needs you

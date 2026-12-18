@@ -12,11 +12,11 @@ const slMinutes = v => v < 60 ? v + ' min' : v % 1440 === 0 ? (v / 1440) + (v ==
 // key: n name, say one line, o the choices (num), w the words of a value, sw on/off values (switch), pick [value, words]
 const SL = {
   'workflow.prepare_daily_limit': {n:'Tickets prepared per day', say:'Stops “Prepare tickets when I save” after this many in one day.', o:[0, 5, 10, 20, 30, 50, 100], w:v => v === 0 ? 'Off' : String(v)},  // 0 = none prepared at all, not no limit
-  'workspace.auto_max': {n:'Helpers orch starts by itself', say:'How many helpers may run from a repeat or from arriving work at once.', o:[1, 2, 3, 4, 5, 6, 8, 10]},
+  // ORCH-4530 (owner pick A): one number for everything orch starts by itself, the budget start included
+  'workspace.auto_max': {n:'Helpers working at once', say:'orch starts no more by itself while this many work, yours counted too: repeats, waits that are over, the line and the budget start. Your own Start always goes.', o:[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]},
   'workspace.background_max': {n:'Background tasks', say:'How many small background tasks run at once. They wait while this computer is busy.', o:[1, 2, 3, 4, 6, 8, 12, 16]},
   'workspace.live_idle_minutes': {n:'Close a quiet live session after', say:'Time without anything happening before a live session closes.', o:[10, 15, 30, 60, 120, 240, 480, 1440], w:slMinutes},
-  'workflow.dispatcher': {n:'Start waiting tickets by budget', say:'orch starts tickets from the line by itself, paced so the week’s budget lasts.', sw:['on', 'off']},
-  'workflow.dispatcher_helpers': {n:'Helpers while on pace', o:[1, 2, 3, 4, 5, 6, 8, 10]},
+  'workflow.dispatcher': {n:'Start waiting tickets by budget', say:'orch starts To do tickets by itself, up to the number above, and fewer while the week runs ahead of pace.', sw:['on', 'off']},
   'github.merge_per_hour': {n:'Merges', o:[5, 10, 20, 30, 60, 120]},
   'github.pr_per_hour': {n:'Pull requests', o:[5, 10, 20, 30, 60, 120]},
   'github.comment_per_hour': {n:'Comments', o:[5, 10, 20, 30, 60, 120]},
@@ -74,12 +74,11 @@ function slRow(settings, key, extra = null) {
 const slCard = (key, rows) => { const shown = rows.filter(Boolean); return shown.length ? h('div', {className:'card', 'data-key':'settings-card-' + key}, shown) : null; };
 
 // ---- Limits: every cap in one place.
-function slDispatcherRow(settings) {
-  const on = slNow(settings, 'workflow.dispatcher') === true;
-  // its helper count is one sentence under it, only while it is on
-  const nested = on && slRule(settings, 'workflow.dispatcher_helpers') ? h('div', {className:'row', 'data-key':'set-row-workflow.dispatcher_helpers'},
-    settingsText('p', {className:'meta'}, 'While the week is on pace, about'), slSelect(settings, 'workflow.dispatcher_helpers', 'Helpers while on pace'), settingsText('p', {className:'meta'}, 'helpers work at once.'), settingsSaving('set:workflow.dispatcher_helpers')) : null;
-  return slRow(settings, 'workflow.dispatcher', nested);
+// Helpers working at once (ORCH-4530): the one number, the line of what it means right now, and the budget start under it.
+function slHelpersCard(settings) {
+  const now = settings?.helpers_now;
+  const line = now && typeof now.line === 'string' ? settingsText('p', {'data-key':'set-helpers-now'}, now.line) : null;
+  return slCard('helpers', [slRow(settings, 'workspace.auto_max', line), slRow(settings, 'workflow.dispatcher')]);
 }
 function slGithubCard(settings) {
   const keys = ['github.merge_per_hour', 'github.pr_per_hour', 'github.comment_per_hour', 'github.other_per_hour'].filter(k => slRule(settings, k));
@@ -92,9 +91,10 @@ function slGithubCard(settings) {
 function settingsLimitsPage(settings) {
   return [settingsText('p', {className:'meta'}, 'Every cap in one place. A helper may lower these; only you raise them.'),
     budgetCard(settings),
-    helpersAtOnceCard(settings),
-    slCard('limits', ['workflow.prepare_daily_limit', 'workspace.auto_max', 'workspace.background_max', 'workspace.live_idle_minutes'].map(k => slRow(settings, k))),
-    slCard('dispatcher', [slDispatcherRow(settings)]),
+    slHelpersCard(settings),
+    // a hard limit set before (ORCH-4530): shown only while it is set, so it can be taken off; new ones are set in the terminal
+    Number.isInteger(settings?.live_max) ? helpersAtOnceCard(settings) : null,
+    slCard('limits', ['workflow.prepare_daily_limit', 'workspace.background_max', 'workspace.live_idle_minutes'].map(k => slRow(settings, k))),
     slGithubCard(settings)];
 }
 

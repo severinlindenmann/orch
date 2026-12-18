@@ -1966,6 +1966,16 @@ def _budget(root) -> dict | None:
         return None
 
 
+def _helpers_now(root) -> dict | None:
+    """Settings > Limits > Helpers working at once (ORCH-4530): the line under it, "Now: 2 of 3 working, ..."."""
+    try:
+        from orch import dispatcher
+
+        return dispatcher.helpers_now(root)
+    except Exception:  # noqa: BLE001  an older core: no line
+        return None
+
+
 def _ws_tags(root: Path) -> list[str]:
     """The workspace's own tags; [] with an older core that has none."""
     from orch import config
@@ -2093,6 +2103,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "live_max": live_max(root),  # Settings > Helper > Helpers at once: None = no limit (the default)
         "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
+        "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why
         "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
         "copy_setup": copy_setup(root) or "",
         "ws_name": workspace_name(root) or "",

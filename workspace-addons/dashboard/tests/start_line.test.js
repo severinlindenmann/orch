@@ -36,6 +36,10 @@ test('the helper limit: a short line and one click to allow more', () => {
 test('the limit on helpers orch starts by itself: plain words, no command (ORCH-2626)', () => {
   const v = banner({waiting:['t_aaaaaa'], why:'2 helpers that orch started by itself are working at once, the most it starts (orch config set workspace.auto_max)', limit:null});
   assert.equal(text(v), 'Helper limit reached. Allow more helpers');
+  // ORCH-4530: Helpers working at once, set on Limits
+  const now = banner({waiting:['t_aaaaaa'], why:'3 helpers are working at once, the most orch starts by itself (Settings > Limits > Helpers working at once)', limit:null});
+  assert.equal(text(now), 'Helper limit reached. Allow more helpers');
+  assert.deepEqual(all(now, n => n.tag === 'a').map(n => n.attrs.href), ['#settings/limits']);
   assert.doesNotMatch(text(v), /orch config/);
 });
 

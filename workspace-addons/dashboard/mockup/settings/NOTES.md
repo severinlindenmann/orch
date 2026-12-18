@@ -34,6 +34,15 @@
 - Every page here is the product as it renders (click-through demo, 15 Dec) put into the mockup shell, with the
   workspace called Demo; the drafts that led here are in `draft-4146/`.
 
+## Helpers working at once (ORCH-4530, the owner's pick A)
+
+- Limits starts with one card after the budget: **Helpers working at once** (1 to 10, default 3: everything orch
+  starts by itself stops while this many work, the person's own counted; their own Start always goes) with the line
+  "Now: 2 of 3 working, 1 in line: <why>", and under it **Start waiting tickets by budget** (no number of its own: up
+  to the number above, fewer while the week runs ahead of pace).
+- Helpers at once (a hard limit on every start) shows only while one is set, so it can be taken off; the demo has
+  none. "Helpers orch starts by itself" and "Helpers while on pace" are gone (one number now).
+
 ## Terminal-only settings on the page (ORCH-4150)
 
 - Two new tabs after What helpers may do: **Limits** (`settings-limits.html`: Helpers at once, moved here from Your
