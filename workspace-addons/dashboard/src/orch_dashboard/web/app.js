@@ -552,7 +552,7 @@ function pageRoute() {
   if (hash === '#spaces' && !snapshot && typeof spacesPage === 'function') return {kind:'spaces', hash:'#spaces'};
   // Rules (ORCH-4334, pages/rules.js): one timeline of who changed what helpers may do
   if (hash === '#rules' && !snapshot && typeof rulesPage === 'function') return {kind:'rules', hash:'#rules'};
-  const spaceAt = /^#space\/(s_[a-z0-9]{6,16})(?:\/(files|review))?$/.exec(hash);
+  const spaceAt = /^#space\/(s_[a-z0-9]{6,16})(?:\/(files|links|review))?$/.exec(hash);
   if (spaceAt && !snapshot && typeof spacePage === 'function') {
     const rest = spaceAt[2] === 'review' ? (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term)=/.test(p)).join('&') : '';
     return {kind:'space', id:spaceAt[1], tab:spaceAt[2] || 'work', hash:'#space/' + spaceAt[1] + (spaceAt[2] === 'review' ? '/review' + (rest ? '?' + rest : '') : '')};
