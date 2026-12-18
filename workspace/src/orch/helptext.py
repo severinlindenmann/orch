@@ -160,6 +160,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "review verdict": (f'orch review verdict {K} accept "small and tested"',),
     "review security": ('orch review security 812 ok "no new way in"',),
     "review undo": (f"orch review undo {K}",),
+    "review challenge": (f"orch review challenge {K} --dry-run", f"orch review challenge {K} --show-prompt"),
     "review accepted": ("orch review accepted", "orch review accepted --since 2026-12-01"),
     "shot": ("orch shot http://localhost:8000", "orch shot page.html --width 1280,390"),
     "look": ("orch look show", "orch look set --icon none --color auto"),

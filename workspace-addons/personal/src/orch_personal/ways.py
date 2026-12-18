@@ -5,6 +5,7 @@ Yogurt, a folder), run by Personal inside the workspace (owner, ORCH-649: no sep
         name = "Teams"
         part = "messages"                      # which part it serves (shown next to it)
         selfcheck = ["./check.sh"]             # exit 0 works, exit 3 needs the person's permission, else stopped
+        refresh_minutes = 15                   # Mail/Messages: how often the page looks (5 or more; 5 when missing)
         [actions]
         list = ["python3", "list.py"]          # values arrive as JSON on stdin; text comes back on stdout
     .orch/addons/personal/ways/<slug>/...      the script and the skill files it uses
@@ -26,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import signal
@@ -60,6 +62,11 @@ PART_ACTIONS = {
     "mail": frozenset({"accounts", "list", "find", "show", "draft"}),
     "messages": frozenset({"accounts", "list", "find", "show", "draft"}),
 }
+# How often the Personal page server looks at a Mail/Messages way in, and how long that look is kept (ORCH-4402).
+REFRESH_MINUTES = (
+    5  # when way.toml does not say; less is raised to this, so a way in is never asked more often
+)
+REFRESH_MAX = 24 * 60
 FIX_AFTER = 2  # failed self-checks in a row before Personal makes a ticket to fix the way in
 _LOCK = threading.Lock()
 
@@ -103,8 +110,16 @@ def _argv_ok(v) -> bool:
     )
 
 
+def refresh_minutes(v) -> int:
+    """way.toml's refresh_minutes as whole minutes: 5 when missing or not a number, under 5 raised to 5, at most a
+    day."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or math.isnan(v):
+        return REFRESH_MINUTES
+    return int(min(max(v, REFRESH_MINUTES), REFRESH_MAX))
+
+
 def found(root: Path) -> dict[str, dict]:
-    """{slug: {name, part, actions, selfcheck, dir}} for every valid ways/<slug>/way.toml."""
+    """{slug: {name, part, actions, selfcheck, refresh_minutes, dir}} for every valid ways/<slug>/way.toml."""
     _refresh_templates(root)
     out: dict[str, dict] = {}
     d = folder(root)
@@ -123,6 +138,7 @@ def found(root: Path) -> dict[str, dict]:
             "part": part if part in store.PARTS or part in store.SOON else "",
             "actions": {a: v for a, v in acts.items() if SLUG.fullmatch(a) and _argv_ok(v)},
             "selfcheck": sc if _argv_ok(sc) else None,
+            "refresh_minutes": refresh_minutes(cfg.get("refresh_minutes")),
             "dir": w,
         }
     return out
@@ -198,7 +214,14 @@ def status(root: Path) -> list[dict]:
         s,
     ) in st.items():  # turned on, but its way.toml no longer reads: still shown, so it can be turned off
         if s.get("on") and slug not in ways:
-            ways[slug] = {"name": slug, "part": "", "actions": {}, "selfcheck": None, "dir": None}
+            ways[slug] = {
+                "name": slug,
+                "part": "",
+                "actions": {},
+                "selfcheck": None,
+                "refresh_minutes": REFRESH_MINUTES,
+                "dir": None,
+            }
     rows = []
     for slug, w in sorted(ways.items()):
         s = st.get(slug, {})
@@ -225,6 +248,7 @@ def status(root: Path) -> list[dict]:
                 "reason": s.get("reason") if on and state == "stopped" and not changed else None,
                 "changed": changed,
                 "actions": sorted(w["actions"]),
+                "refresh_minutes": w.get("refresh_minutes", REFRESH_MINUTES),
                 "fix_ticket": s.get("fix_ticket") if on and state == "stopped" else None,
             }
         )

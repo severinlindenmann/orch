@@ -3114,6 +3114,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 "keep_key"
             ):  # Keep it as a key (ORCH-3022): the name offered, never a value
                 hdr = {"X-Orch-Keep-Key": str(extra["keep_key"])}
+                if isinstance(extra.get("keep_part"), int):  # ORCH-4312: which part of an epic holds it
+                    hdr["X-Orch-Keep-Part"] = str(extra["keep_part"])
             return self._send(code, text.encode(), "text/plain; charset=utf-8", hdr)
         tid = (body.get("args") or {}).get("ticket") if isinstance(body.get("args"), dict) else None
         if isinstance(extra, dict) and body.get("op") in ("ticket.new", "ticket.paste"):
