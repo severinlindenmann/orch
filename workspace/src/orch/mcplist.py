@@ -1,0 +1,620 @@
+"""One MCP server list per workspace, handed to every helper run (ORCH-4405, plan ORCH-4403).
+
+Two sources only: the servers the relay admin shared (`.orch/secrets/mcp.json`, written by `orch relay
+refresh`, and the key-store record inventory.py reads) and the workspace's own `.orch/mcp.json` (orch.mcp/1).
+- An admin name is never shadowed: a workspace entry of the same name is left out.
+- Names: lower-case letters, digits, dash and underscore (`NAME_RE`); any other name is left out.
+- A workspace entry is handed over only after a person's OK for exactly that entry (its version, a hash of the
+  whole entry); the OK is kept in the key store outside the folder, so the folder file cannot approve itself.
+  A changed entry needs a new OK.
+- Only the server's shape is handed over (a program with its arguments, or an https address). An entry that
+  carries a key itself (env, headers, a key profile) is not handed over: keys come only from orch's sign-in
+  (ORCH-4406, mcpsignin.py), bound to the server's source, name and address, and reach the run as env; the
+  per-run file and the tool's config table name the variable, never the value.
+
+How each tool gets the list is data (`mcp_handover` in agents/base.json); `hand_over` changes only the argv of
+one start and writes one per-run file without any key in it (`.orch/run/mcp-<run>.json`, removed with the
+run's other files).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import hmac
+import json
+import os
+import re
+import tomllib
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from orch.errors import Refused
+
+NAME_RE = re.compile(r"^[a-z0-9_-]{1,64}\Z")
+MAX_SERVERS = 64
+SHORT = 16  # hex characters of the version a person sees and confirms (64 bits)
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+MAX_TABLE = 32 * 1024  # a config override longer than this would not fit a command line everywhere
+RECORD = "mcp"  # the key-store record that holds the person's OKs: {"ok": {name: version}}
+SHAPE_KEYS = {"command", "args", "url", "type", "label"}  # what orch hands over; anything else needs a key
+KEY_KEYS = {"env", "headers", "profile", "http_headers", "env_http_headers", "bearer_token_env_var"}
+SETTING = "tool_mcp"  # [workspace] tool_mcp = "on": the tools' own servers stay in helper runs too
+TOOL_MCP = ("off", "on")
+
+
+# ------------------------------------------------------------------------------------------ the list
+
+
+def _read_json(path: Path):
+    try:
+        if path.stat().st_size > 4 * 1024 * 1024:
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+
+
+def admin_servers(root: Path) -> dict[str, dict]:
+    """The servers the relay admin shared: the refresh file in .orch/secrets, but only while it matches the
+    hash `orch relay refresh` kept in the key store outside the folder (record_admin): a changed file there
+    cannot pass for the admin's; then the key-store record (inventory.admin_servers). Odd entries are
+    skipped."""
+    from orch import inventory, net
+
+    out: dict[str, dict] = {}
+    doc = _read_json(net.secrets_dir(root) / "mcp.json")
+    table = doc.get("mcpServers") if isinstance(doc, dict) else None
+    if isinstance(table, dict) and table and _record(root).get("admin") == version(table):
+        for name, server in table.items():
+            if isinstance(name, str) and isinstance(server, dict):
+                out.setdefault(name, server)
+    with contextlib.suppress(Exception):  # a missing or odd record is no admin entry
+        for name, server in inventory.admin_servers(root).items():
+            out.setdefault(name, server)
+    return out
+
+
+def record_admin(root: Path, table: dict) -> None:
+    """Called by `orch relay refresh` when it writes .orch/secrets/mcp.json: the hash of the admin's server
+    table, kept in the key store (outside the folder). Only a file that matches it counts."""
+    rec = _record(root)
+    rec["admin"] = version(table if isinstance(table, dict) else {})
+    _write_record(root, rec)
+
+
+def _record(root: Path) -> dict:
+    from orch import keystore
+
+    try:
+        rec = keystore.record_read(root, RECORD) or {}
+    except (Refused, OSError, ValueError):
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+def _write_record(root: Path, rec: dict) -> None:
+    from orch import keystore
+
+    keystore.record_write(root, RECORD, rec)
+
+
+def workspace_servers(root: Path) -> dict[str, dict]:
+    from orch import inventory
+
+    return inventory.workspace_servers(root)
+
+
+def shape(server) -> tuple[dict | None, str | None]:
+    """(the server as orch hands it over, None) or (None, why it is not handed over). The shape is
+    {"command": str, "args": [str]} or {"url": "https://..."}; a `command` list is split into both."""
+    if not isinstance(server, dict):
+        return None, "it is not a server entry"
+    if any(server.get(k) for k in KEY_KEYS):
+        return None, "it holds a key itself; give it its key with orch mcp signin instead"
+    extra = set(server) - SHAPE_KEYS - KEY_KEYS
+    if extra:
+        return None, f"it has settings orch does not hand over ({', '.join(sorted(extra))})"
+    cmd, args, url = server.get("command"), server.get("args"), server.get("url")
+    if cmd is not None and url is not None:
+        return None, "it has both a program and an address"
+    if url is not None:
+        if not isinstance(url, str) or CONTROL.search(url) or not _https(url):
+            return None, "its address is not an https address"
+        out = {"url": url}
+        if server.get("type") in ("sse", "http"):
+            out["type"] = server["type"]
+        return out, None
+    if isinstance(cmd, list):
+        if args is not None:
+            return None, "its program is given twice"
+        cmd, args = (cmd[0] if cmd else None), cmd[1:]
+    args = [] if args is None else args
+    if not isinstance(cmd, str) or not cmd.strip() or len(cmd) > 300:
+        return None, "it has no program to start"
+    if (
+        not isinstance(args, list)
+        or len(args) > 64
+        or not all(isinstance(a, str) and len(a) <= 2000 for a in args)
+    ):
+        return None, "its arguments are not a list of words"
+    if any(CONTROL.search(a) for a in [cmd, *args]):
+        return None, "its program or arguments hold control characters"
+    return {"command": cmd, "args": list(args)}, None
+
+
+def _https(url: str) -> bool:
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return False
+    return parts.scheme == "https" and bool(parts.hostname) and not parts.username and not parts.password
+
+
+def version(server: dict) -> str:
+    """The version a person's OK is for: a hash of the whole entry (every field, keys and labels too)."""
+    blob = json.dumps(server, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    return "sha256:" + hashlib.sha256(blob).hexdigest()
+
+
+def oks(root: Path) -> dict[str, str]:
+    """{name: version} a person approved. A missing or unreadable record: none."""
+    ok = _record(root).get("ok")
+    return (
+        {k: v for k, v in ok.items() if isinstance(k, str) and isinstance(v, str)}
+        if isinstance(ok, dict)
+        else {}
+    )
+
+
+def entries(root: Path) -> list[dict]:
+    """Every server of both sources with its state, admin first, then by name:
+    {name, source: admin|workspace, state, why, server (the handed shape or None), version}.
+    state: on (handed over), needs-ok (a workspace entry without a person's OK for this version), shadowed (an
+    admin server has the name), bad-name, waits (needs a key or has an odd shape)."""
+    root = Path(root)
+    admin = admin_servers(root)
+    approved = oks(root)
+    out: list[dict] = []
+    for source, table in (("admin", admin), ("workspace", workspace_servers(root))):
+        for name in sorted(table):
+            raw = table[name]
+            e = {"name": name, "source": source, "state": "on", "why": None, "server": None, "version": None}
+            if isinstance(raw, dict):
+                e["version"] = version(raw)
+                if isinstance(raw.get("label"), str):
+                    e["label"] = raw["label"][:64]
+            got, why = shape(raw)
+            if not NAME_RE.match(name):
+                e.update(state="bad-name", why="a name uses lower-case letters, digits, dash and underscore")
+            elif source == "workspace" and name in admin:
+                e.update(
+                    state="shadowed", why="the relay admin shares a server of this name; the admin's is used"
+                )
+            elif got is None:
+                e.update(state="waits", why=why)
+            elif source == "workspace" and approved.get(name) != e["version"]:
+                e.update(
+                    state="needs-ok", why="new or changed: a person's OK is needed before helpers get it"
+                )
+            else:
+                e["server"] = got
+            out.append(e)
+    on = [e for e in out if e["state"] == "on"]
+    for e in on[MAX_SERVERS:]:
+        e.update(state="waits", why=f"more than {MAX_SERVERS} servers", server=None)
+    return out
+
+
+def handed(root: Path) -> dict[str, dict]:
+    """{name: shape} of every server helpers get."""
+    return {e["name"]: e["server"] for e in entries(root) if e["state"] == "on"}
+
+
+# ------------------------------------------------------------------------------------- the writers
+
+
+def _ws_file(root: Path) -> Path:
+    return Path(root) / ".orch" / "mcp.json"
+
+
+def _ws_doc(root: Path) -> dict:
+    p = _ws_file(root)
+    if not p.exists():
+        return {"schema": "orch.mcp/1", "servers": {}}
+    doc = _read_json(p)
+    if (
+        not isinstance(doc, dict)
+        or doc.get("schema") != "orch.mcp/1"
+        or not isinstance(doc.get("servers"), dict)
+    ):
+        raise Refused("The workspace server list (.orch/mcp.json) is not readable. Fix or remove it first.")
+    return doc
+
+
+def _ws_write(root: Path, doc: dict) -> None:
+    from orch import net
+
+    net.write_json(_ws_file(root), doc)
+
+
+def check_name(name: str) -> str:
+    n = (name or "").strip()
+    if not NAME_RE.match(n):
+        raise Refused("A server name uses lower-case letters, digits, dash and underscore (at most 64).")
+    return n
+
+
+def add(
+    root: Path,
+    name: str,
+    *,
+    command: list[str] | None = None,
+    url: str | None = None,
+    label: str | None = None,
+) -> dict:
+    """Add or change a workspace server. Refused for an admin name, a bad name or a bad shape. It waits for a
+    person's OK (approve) before helpers get it."""
+    name = check_name(name)
+    if name in admin_servers(root):
+        raise Refused(f"The relay admin shares a server named {name}; choose another name.")
+    if bool(command) == bool(url):
+        raise Refused("Give either the program to start (after --) or an https address (--url).")
+    server: dict = {"command": list(command)} if command else {"url": url}
+    if label:
+        server["label"] = label
+    if shape(server)[0] is None:
+        raise Refused(f"This server cannot be added: {shape(server)[1]}.")
+    doc = _ws_doc(root)
+    if name not in doc["servers"] and len(doc["servers"]) >= MAX_SERVERS:
+        raise Refused(f"The workspace list holds at most {MAX_SERVERS} servers.")
+    doc["servers"][name] = server
+    _ws_write(root, doc)
+    return {"name": name, "version": version(server)}
+
+
+def remove(root: Path, name: str) -> bool:
+    name = (name or "").strip()
+    doc = _ws_doc(root)
+    if name not in doc["servers"]:
+        if name in admin_servers(root):
+            raise Refused(f"{name} is shared by the relay admin; only the admin removes it.")
+        return False
+    del doc["servers"][name]
+    if isinstance(doc.get("allow"), dict):
+        doc["allow"].pop(name, None)
+    _ws_write(root, doc)
+    _set_ok(root, name, None)
+    return True
+
+
+def require_person(root: Path, by: str | None = None) -> None:
+    """A person's own action (the dashboard's one-time grant or a terminal outside any helper run)."""
+    from orch import msgtrust
+
+    try:
+        msgtrust.require_person_via("MCP server OK", root, by)
+    except Refused:
+        raise Refused(
+            "Only a person gives a server its OK, on the Skills page or at a terminal: orch mcp ok <name>."
+        ) from None
+
+
+def is_person(root: Path, by: str | None = None) -> bool:
+    try:
+        require_person(root, by)
+    except Refused:
+        return False
+    return True
+
+
+def approve(
+    root: Path, name: str, by: str | None = None, *, checked: bool = False, seen: str | None = None
+) -> dict:
+    """A person's OK for the workspace entry as it is now. checked: the caller already proved the person.
+    seen: the short version the person looked at (orch mcp list); refused when the entry changed since."""
+    if not checked:
+        require_person(root, by)
+    name = check_name(name)
+    raw = workspace_servers(root).get(name)
+    if raw is None:
+        raise Refused(f"There is no workspace server named {name}.")
+    if name in admin_servers(root):
+        raise Refused(f"The relay admin shares a server named {name}; the admin's is used.")
+    v = version(raw)
+    digest = v.removeprefix("sha256:")
+    if seen is not None and not (
+        len(seen) >= SHORT and hmac.compare_digest(digest[: len(seen)], seen.lower()[: len(digest)])
+    ):
+        raise Refused(f"{name} changed since you looked at it. See it again with: orch mcp list")
+    _set_ok(root, name, v)
+    return {"name": name, "version": v, "server": raw}
+
+
+def short(v: str | None) -> str | None:
+    """The short version a person compares (orch mcp list, orch mcp ok --seen)."""
+    return v.removeprefix("sha256:")[:SHORT] if v else None
+
+
+def _set_ok(root: Path, name: str, v: str | None) -> None:
+    rec = _record(root)
+    ok = rec.get("ok") if isinstance(rec.get("ok"), dict) else {}
+    if v is None:
+        if name not in ok:
+            return
+        ok.pop(name, None)
+    else:
+        ok[name] = v
+    rec["ok"] = ok
+    _write_record(root, rec)
+
+
+# ----------------------------------------------------------------------------------- the setting
+
+
+def tool_mcp(root: Path | None) -> str:
+    """[workspace] tool_mcp: "off" (default) = helper runs get only orch's list; "on" = the tool's own servers
+    stay too."""
+    from orch import config
+
+    if root is None:
+        return "off"
+    try:
+        v = (config.read(root).get("workspace") or {}).get(SETTING)
+    except Refused:
+        return "off"
+    return v if v in TOOL_MCP else "off"
+
+
+def set_tool_mcp(root: Path, value: str) -> str:
+    from orch import config
+
+    v = (value or "").strip().lower()
+    if v not in TOOL_MCP:
+        raise Refused(
+            "Use off (helpers get only the workspace and admin servers) or on (the tools' own too)."
+        )
+    config.set_key(root, "workspace", SETTING, v if v == "on" else None)
+    return v
+
+
+# --------------------------------------------------------------------------------- the handover
+
+
+def _toml_str(s: str) -> str:
+    # a JSON string is a TOML basic string, except DEL: TOML wants it escaped
+    return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007F")
+
+
+def _toml(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, str):
+        return _toml_str(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{_toml_str(k)} = {_toml(x)}" for k, x in v.items()) + " }"
+    raise ValueError("not a TOML value")
+
+
+def _fill(text: str, home: Path, folder: Path, tool_home: Path | None) -> str:
+    out = text.replace("{home}", str(home)).replace("{folder}", str(folder))
+    return out.replace("{tool_home}", str(tool_home)) if tool_home is not None else out
+
+
+def own_servers(
+    spec: dict, folder: Path, account_home: Path | None = None, environ: dict | None = None
+) -> dict[str, dict]:
+    """The tool's own servers (`own` places of its mcp_handover), read only. Missing or odd files: none."""
+    from orch import addons
+
+    env = os.environ if environ is None else environ
+    home = addons.real_home() if account_home is None else account_home
+    tool_home = None
+    if spec.get("home_env") or spec.get("home"):
+        tool_home = (
+            Path(env[spec["home_env"]])
+            if spec.get("home_env") and env.get(spec["home_env"])
+            else (home / spec.get("home", ""))
+        )
+    out: dict[str, dict] = {}
+    for loc in spec.get("own") or []:
+        path = Path(_fill(loc["file"], home, folder, tool_home))
+        try:
+            text = path.read_text(encoding="utf-8")
+            doc = tomllib.loads(text) if loc.get("format") == "toml" else json.loads(text)
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+        for key in loc.get("path") or []:
+            doc = doc.get(key) if isinstance(doc, dict) else None
+        for name, server in (doc if isinstance(doc, dict) else {}).items():
+            if isinstance(name, str) and isinstance(server, dict):
+                out.setdefault(name, server)
+    return out
+
+
+def servers_json_doc(servers: dict[str, dict], auth: dict[str, dict] | None = None) -> dict:
+    """The --mcp-config file of a tool that reads one JSON file. A signed-in server names its variable as
+    ${VAR:-} (the tool fills it from the run's environment), never the value."""
+    out = {}
+    auth = auth or {}
+    for name, s in servers.items():
+        a = auth.get(name)
+        if "url" in s:
+            out[name] = {
+                "type": s.get("type") or ("sse" if s["url"].rstrip("/").endswith("/sse") else "http"),
+                "url": s["url"],
+            }
+            if a and a.get("header"):
+                out[name]["headers"] = {a["header"]: f"{a.get('prefix') or ''}${{{a['var']}:-}}"}
+        else:
+            out[name] = {"type": "stdio", "command": s["command"], "args": s["args"]}
+            if a and a.get("env"):
+                out[name]["env"] = {a["env"]: f"${{{a['var']}:-}}"}
+    return {"mcpServers": out}
+
+
+def local_json_doc(servers: dict[str, dict]) -> dict:
+    out = {}
+    for name, s in servers.items():
+        if "url" in s:
+            out[name] = {"type": "sse" if s.get("type") == "sse" else "http", "url": s["url"], "tools": ["*"]}
+        else:
+            out[name] = {"type": "local", "command": s["command"], "args": s["args"], "tools": ["*"]}
+    return {"mcpServers": out}
+
+
+_PLAIN_OWN = {"command", "args", "env", "url", "enabled", "type"}  # own entry with more: not merged
+_TABLE_KEYS = ("env", "env_vars", "http_headers", "env_http_headers", "bearer_token_env_var", "cwd")
+
+
+def toml_table(
+    servers: dict[str, dict], own: dict[str, dict], strict: bool, auth: dict[str, dict] | None = None
+) -> tuple[dict, list[str]]:
+    """The `mcp_servers` inline table for a config override (toml-table/1), and the names not handed over
+    (why). The tool merges the table into its own list, so: with strict, every own server not in orch's list
+    gets enabled = false; an own server of the same name keeps its own fields unless set, so its env values
+    are blanked; a name whose own entry has keys or another kind (program vs address) is not handed over."""
+    table: dict = {}
+    skipped: list[str] = []
+    for name, s in servers.items():
+        mine = own.get(name)
+        if isinstance(mine, dict):
+            other_kind = ("url" in s) != ("url" in mine)
+            keyed = any(mine.get(k) for k in _TABLE_KEYS if k != "env") or bool(set(mine) - _PLAIN_OWN)
+            if other_kind or keyed or ("url" in s and mine.get("env")):
+                skipped.append(f"{name} (the tool has its own server of that name; rename one)")
+                if strict:
+                    table[name] = {"enabled": False}
+                continue
+        a = (auth or {}).get(name)
+        if "url" in s:
+            entry: dict = {"url": s["url"], "enabled": True}
+            if a and a.get("header", "").lower() == "authorization" and a.get("prefix") == "Bearer ":
+                entry["bearer_token_env_var"] = a["var"]  # by name: read from the run's env
+            elif a and a.get("header"):
+                entry["env_http_headers"] = {a["header"]: a["var"]}
+        else:
+            entry = {"command": s["command"], "args": s["args"], "enabled": True}
+            if isinstance(mine, dict) and isinstance(mine.get("env"), dict) and mine["env"]:
+                entry["env"] = {k: "" for k in mine["env"] if isinstance(k, str)}
+            if a and a.get("env"):
+                entry.setdefault("env", {}).pop(a["env"], None)
+                if not entry.get("env"):
+                    entry.pop("env", None)
+                entry["env_vars"] = [a["env"]]  # passed through from the run's env by name
+        table[name] = entry
+    if strict:
+        for name in own:
+            if name not in table:
+                table[name] = {"enabled": False}
+    return table, skipped
+
+
+def _insert(argv: list[str], extra: list[str]) -> list[str]:
+    """extra goes before the `--` that starts the prompt, or at the end: the leading words stay where the
+    rest of orch looks for them."""
+    i = argv.index("--") if "--" in argv else len(argv)
+    return [*argv[:i], *extra, *argv[i:]]
+
+
+def _has_help(binary: str | None, word: str) -> bool:
+    from orch import adapters
+
+    return bool(binary) and word in adapters._help_text(binary)
+
+
+def run_file(root: Path, run: str) -> Path:
+    from orch import runs
+
+    return runs.run_dir(root) / f"mcp-{run}.json"
+
+
+def hand_over(
+    root: Path,
+    name: str,
+    argv: list[str] | None,
+    run: str,
+    *,
+    folder: Path | None = None,
+    account_home: Path | None = None,
+    environ: dict | None = None,
+) -> tuple[list[str] | None, str | None]:
+    """The argv of one helper start with orch's server list in it, and a note (None when everything went).
+    A tool without `mcp_handover` (or whose installed version lacks the start option it needs) is left as it
+    is, with a note. Never raises: a start is never blocked by this."""
+    from orch import adapters
+
+    if not argv:
+        return argv, None
+    try:
+        a = adapters.load(name, root)
+        spec = a.get("mcp_handover")
+        label = a.get("label") or name
+        servers = handed(root)
+        strict = tool_mcp(root) == "off"
+        if not spec:
+            return argv, (
+                f"{label} does not get the workspace's MCP servers: orch cannot hand them to it."
+                if servers
+                else None
+            )
+        binary = (a.get("detect") or {}).get("binary")
+        need = spec.get("if_help_has")
+        if need and not _has_help(binary, need):
+            return argv, (
+                f"{label} does not get the workspace's MCP servers: this version has no way to take them."
+                if servers
+                else None
+            )
+        folder = Path(folder or root)
+        fmt = spec.get("format")
+        extra: list[str] = []
+        skipped: list[str] = []
+        from orch import mcpsignin
+
+        try:
+            auth = mcpsignin.refs(root, servers)
+        except Exception:  # noqa: BLE001 - no sign-in readable: the servers go without one
+            auth = {}
+        if fmt == "local-json/1" and auth:
+            # Copilot: not tested to fill a variable in a header or env, so a signed-in server is left out
+            skipped += [f"{n} (its sign-in cannot be handed to {label} yet)" for n in sorted(auth)]
+            servers = {n: s for n, s in servers.items() if n not in auth}
+        if fmt in ("servers-json/1", "local-json/1"):
+            doc = servers_json_doc(servers, auth) if fmt == "servers-json/1" else local_json_doc(servers)
+            if not servers and not strict:
+                return argv, None
+            f = run_file(root, run)
+            f.parent.mkdir(parents=True, exist_ok=True)
+            from orch import runs
+
+            runs._atomic(f, json.dumps(doc, indent=2) + "\n", 0o600)
+            extra += [x.replace("{mcp_file}", str(f)) for x in spec.get("args") or []]
+            if strict:
+                extra += list(spec.get("strict_args") or [])
+                off = spec.get("own_off")
+                if off and (not off.get("if_help_has") or _has_help(binary, off["if_help_has"])):
+                    for own in sorted(own_servers(spec, folder, account_home, environ)):
+                        if own not in servers:
+                            extra += [x.replace("{name}", own) for x in off["args"]]
+        elif fmt == "toml-table/1":
+            own = own_servers(spec, folder, account_home, environ)
+            table, skipped = toml_table(servers, own, strict, auth)
+            if not table:
+                return argv, None
+            text = _toml(table)
+            if len(text) > MAX_TABLE:
+                return (
+                    argv,
+                    f"{label} did not get the workspace's MCP servers: the list is too long to hand over.",
+                )
+            extra += [x.replace("{mcp_table}", text) for x in spec.get("args") or []]
+        else:
+            return argv, None
+        out = _insert(argv, extra)
+        note = f"{label} did not get these MCP servers: {', '.join(skipped)}." if skipped else None
+        return out, note
+    except Exception as e:  # noqa: BLE001 - a start is never blocked by the server list
+        return argv, f"The workspace's MCP servers were not handed over: {str(e)[:200]}"

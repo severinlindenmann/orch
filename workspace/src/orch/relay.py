@@ -7263,6 +7263,10 @@ def _commit(root: Path, stage: Path, snap: dict, names: list[str], skipped: list
                 shutil.rmtree(d)
                 skills.unlink_skill(root, d.name)
     net.replace_private(stage / "mcp.json", sec / "mcp.json")
+    if pairs:  # ORCH-4405: only a file that matches this hash (kept outside the folder) counts as the admin's
+        from orch import mcplist
+
+        mcplist.record_admin(root, snap["mcp"])
     # before shared.json: a failure here leaves the old version, so the next refresh retries
     _admin_keys(root, snap["credentials"], skipped)
     skills.apply_agent_files(root)
