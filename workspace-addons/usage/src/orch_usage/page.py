@@ -440,7 +440,9 @@ def build(data: dict, root: Path) -> dict:
                 "set": bool(row.get("keyname")),
                 "here": apikey.has_key(root, row),
                 "item": apikey.item(row["id"]),
-                "can": bool(row.get("keyname")) or bool(apikey.tool_for(root, row.get("provider") or "")),
+                "can": not row.get("admin")  # ORCH-4315: the admin's key is never set here
+                and (bool(row.get("keyname")) or bool(apikey.tool_for(root, row.get("provider") or ""))),
+                "admin": bool(row.get("admin")),
             }
         acc = accounts[-1]
         # ORCH-1468: one state per account across the page: a ready account Today skips for its limit says so here too

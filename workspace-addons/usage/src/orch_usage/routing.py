@@ -43,12 +43,13 @@ Only labels, numbers and times: never a key or login.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import apikey, computer, gateway, left, picker, store, switching, when
+from . import apikey, computer, gateway, left, picker, route, store, switching, when
 from .readers import cswap
 
 REVIEW_ROLES = ("reviewer", "checker", "challenger", "critic", "review", "challenge")
@@ -293,6 +294,9 @@ class _Subs:
         self.at = at
         self.clock = clock or _Clock()
         self.found = None
+        self.starts: list[dict] | None = (
+            None  # per-start route (ORCH-4396): starts sent lately, counted as use
+        )
         self.stale = False  # an account was passed over because its numbers are too old
         self.cfg = switching.config(root)
         memory = switching._read(switching.memory_path(root))
@@ -321,6 +325,8 @@ class _Subs:
         if switching.stale(f, self.at):
             self.stale = True  # too old to switch to: the next account; never a reason to wait
             return False, "", None, None
+        if self.starts:
+            f = route.inflight(f, self.starts)  # starts sent here since the switcher read it count as use
         c = switching.judge(a, f, self.pace, float(self.cfg["ahead_minutes"]), model=model)
         if c.good or (c.under and f.active):
             return True, "", None, c
@@ -340,7 +346,7 @@ def _model(a: dict, req: dict) -> str | None:
 
 
 def _family(model) -> str | None:
-    """The model family of a start's model (`opus`, or a full name such as claude-fable-5-2), for a model stop."""
+    """The model family of a start's model (`opus`, or a full model name holding `fable`), for a model stop."""
     m = str(model or "").lower()
     return next((f for f in store.MODEL_FAMILIES if f in m), None)
 
@@ -391,6 +397,40 @@ def credit_start(root: Path, req: dict, at: datetime | None = None) -> dict:
     return {"go": False, "why": why[:200]} if why else {"go": True, "account": a["label"][:64]}
 
 
+@contextlib.contextmanager
+def _choosing(root: Path, per: bool):
+    """Per-start route (ORCH-4396): one choice at a time on this computer, so starts at the same moment see each
+    other (route.inflight). Yields whether the lock is held; a busy lock never holds a start back."""
+    if not per:
+        yield False
+        return
+    try:
+        cm = route.lock(root)
+        cm.__enter__()
+    except store.Refused:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        cm.__exit__(None, None, None)
+
+
+def _more_rooms(rest: list[dict], req: dict, subs: _Subs) -> list[tuple[dict, switching.Candidate]]:
+    """The next subscriptions not in use with room, in the person's order (at most two): the core tries them
+    when it cannot open the first."""
+    out = []
+    for a in rest:
+        if len(out) == 2:
+            break
+        if a["type"] != "subscription":
+            continue
+        ok, _, _, c = subs.check(a, _model(a, req) or _family(req.get("model")))
+        if ok and c is not None and not c.use.active:
+            out.append((a, c))
+    return out
+
+
 def decide(
     root: Path, req: dict, at: datetime | None = None, switch=None, clock: _Clock | None = None
 ) -> dict:
@@ -410,6 +450,7 @@ def decide(
     agents = [x for x in req.get("agents") or [] if isinstance(x, str)]
     given = bool((req.get("chosen") or {}).get("agent"))
     tz = when.zone(root)
+    apikey.from_admin(root)  # ORCH-4315: a key the relay admin gave this workspace, with nothing typed
     with store.change(root) as (accounts, rows):
         store.expire(accounts, rows, at, say=lambda ends: when.words(ends, tz))
     doc = store.load(root)
@@ -447,42 +488,48 @@ def decide(
     elif policy == "fallback":
         usable = [a for a in usable if a.get("gateway")] + [a for a in usable if not a.get("gateway")]
     subs = _Subs(root, at, clock)
+    per = any(a["type"] == "subscription" for a in usable) and route.per_start(root, at)
     reasons: list[str] = []
     wakes: list[str] = []
     passed: list[str] = []  # the gateways that did not answer, said on the start that went elsewhere
-    for a in usable:
-        if a.get("gateway"):
-            ok, why, wake = _credit_room(a, at, accounts, doc["together"], root)
-            if not ok:
-                reasons += [why] if why else []
-                wakes += [wake] if wake else []
-                continue
-            h = _health(root, a, at)
-            if h["ok"]:
-                out = _go(root, kind, a, req, at, skipped=reasons)
-                return _passed_say(out, passed)
-            if policy in ("fallback", "gateway"):  # the next account (gateway: only another gateway)
-                passed.append(f"{a['label']} did not answer ({HEALTH_SAY.get(h['state'], 'no answer')})")
-                continue
-            why = f"{a['label']} does not answer now: {HEALTH_SAY.get(h['state'], 'no answer')}."
-            again = store.utc_text(at + timedelta(seconds=HEALTH_OK_SECONDS))
-            _hold(root, kind, req, why, again, at)
-            return {"go": False, "why": why[:200], "until": again}
-        if a["type"] == "subscription":
-            ok, why, wake, c = subs.check(a, _model(a, req) or _family(req.get("model")))
-            if ok:
-                out = _go(
-                    root, kind, a, req, at, sub=c, found=subs.found, switch=switch, clock=clock, skipped=reasons
-                )
-                return _passed_say(out, passed)
-        else:
-            ok, why, wake = _credit_room(a, at, accounts, doc["together"], root)
-            if ok:  # its helper tool runs on this credit, not a subscription
-                return _passed_say(_go(root, kind, a, req, at, skipped=reasons), passed)
-        if why:
-            reasons.append(why)
-        if wake:
-            wakes.append(wake)
+    with _choosing(root, per) as locked:
+        if locked:
+            subs.starts = route.recent(root, at)
+        for i, a in enumerate(usable):
+            if a.get("gateway"):
+                ok, why, wake = _credit_room(a, at, accounts, doc["together"], root)
+                if not ok:
+                    reasons += [why] if why else []
+                    wakes += [wake] if wake else []
+                    continue
+                h = _health(root, a, at)
+                if h["ok"]:
+                    out = _go(root, kind, a, req, at, skipped=reasons)
+                    return _passed_say(out, passed)
+                if policy in ("fallback", "gateway"):  # the next account (gateway: only another gateway)
+                    passed.append(f"{a['label']} did not answer ({HEALTH_SAY.get(h['state'], 'no answer')})")
+                    continue
+                why = f"{a['label']} does not answer now: {HEALTH_SAY.get(h['state'], 'no answer')}."
+                again = store.utc_text(at + timedelta(seconds=HEALTH_OK_SECONDS))
+                _hold(root, kind, req, why, again, at)
+                return {"go": False, "why": why[:200], "until": again}
+            if a["type"] == "subscription":
+                ok, why, wake, c = subs.check(a, _model(a, req) or _family(req.get("model")))
+                if ok:
+                    more = _more_rooms(usable[i + 1 :], req, subs) if per and c and not c.use.active else []
+                    out = _go(
+                        root, kind, a, req, at, sub=c, found=subs.found, switch=switch, clock=clock,
+                        per=per, more=more, counted=locked, skipped=reasons,
+                    )  # fmt: skip
+                    return _passed_say(out, passed)
+            else:
+                ok, why, wake = _credit_room(a, at, accounts, doc["together"], root)
+                if ok:  # its helper tool runs on this credit, not a subscription
+                    return _passed_say(_go(root, kind, a, req, at, skipped=reasons), passed)
+            if why:
+                reasons.append(why)
+            if wake:
+                wakes.append(wake)
     reasons += passed
     if policy == "gateway":  # only gateways: never a subscription start as usual, whatever else is open
         if not usable:
@@ -537,6 +584,9 @@ def _go(
     found=None,
     switch=switching._switch,
     clock: _Clock | None = None,
+    per: bool = False,
+    more: list | None = None,
+    counted: bool = False,
     skipped: list[str] | None = None,
 ) -> dict:
     _room_again(root, kind, at)
@@ -555,7 +605,17 @@ def _go(
     elif a.get("keyname"):  # ORCH-2747: the start runs on this credit's own API key
         out["keyname"] = a["keyname"]
         out["say"] = f"Runs on {a['label']} for {store.KIND_WORDS[kind]}."
-    if sub is not None and not sub.use.active:
+    if sub is not None and per:  # ORCH-4396: never a switch; a start in flight counts on its account
+        if counted:
+            with contextlib.suppress(OSError):
+                route.note_start(root, sub.use.key, at)
+        if not sub.use.active:
+            word = store.KIND_WORDS[kind]
+            out["subscriptions"] = [_sub_entry(x, c) for x, c in [(a, sub), *(more or [])]]
+            before = next((x.label for x in found or [] if x.active), None)
+            stays = f"; the computer's login stays on {before}" if before else ""
+            out["say"] = f"Runs on {a['label']} for {word}{stays}."[:200]
+    elif sub is not None and not sub.use.active:
         word = store.KIND_WORDS[kind]
         before = next((x.label for x in found or [] if x.active), None)
         out["say"] = _switch_for(root, a, word, sub, before, at, switch, clock)
@@ -565,7 +625,7 @@ def _go(
         )  # ORCH-3841: the loop keeps it a while
     # ORCH-4397: which account this start ran on and why, for the Usage page's Started today
     ran, why = a, why_words(skipped, a)
-    if sub is not None and not sub.use.active and not str(out.get("say", "")).startswith("Switched"):
+    if sub is not None and not per and not sub.use.active and not str(out.get("say", "")).startswith("Switched"):
         ran, why = (
             _in_use(root, found) or a,
             out.get("say") or why,
@@ -601,6 +661,11 @@ def why_words(skipped: list[str] | None, a: dict | None = None) -> str:
         text = text[0].upper() + text[1:]
     nxt = f" {a['label']} is next and had room." if a else ""
     return (text + nxt)[:200]
+
+
+def _sub_entry(a: dict, c: switching.Candidate) -> dict:
+    """One subscription of the answer: its label, the switcher's number now and the stable key (no address)."""
+    return {"account": a["label"][:64], "slot": c.use.slot, "key": c.use.key}
 
 
 def _switch_for(

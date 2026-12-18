@@ -743,7 +743,14 @@ function syncPlaceWords(card) {
 function syncInfoLine(card, withLink = true) {
   if (!card) return null;
   const link = withLink && !snapshot ? h('a', {className:'btn ghost sm', href:addonSettingsPlace(SYNC), 'data-key':'sync-settings-link'}, 'Backup settings →') : null;
-  if (card.mode === 'off') return h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, 'Backup is off: no copy is kept.'), link);
+  // ORCH-3746 (UX audit 10 Dec): off is the master page-empty card with one button, not a quiet line beside the
+  // page's own Settings button.
+  // In Backup settings (withLink false) the choice sits right below, so the plain line stays there.
+  if (card.mode === 'off' && !withLink) return h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, 'Backup is off: no copy is kept.'));
+  if (card.mode === 'off') return h('section', {className:'card page-empty', 'data-key':'sync-off'},
+    h('h2', {}, 'Backup is off'),
+    h('p', {}, 'No copy of your tickets and their files is kept. Turn it on to keep one on this computer or on your own storage.'),
+    !snapshot ? h('div', {className:'page-empty-step'}, h('a', {className:'btn primary', href:addonSettingsPlace(SYNC), 'data-key':'sync-turn-on'}, 'Turn on backup')) : null);
   const place = card.mode === 'remote' && card.remote ? 'your storage at ' + (syncHost(card.remote) || 'the address you gave') : card.mode === 'remote' ? 'this computer (no storage address yet)' : 'this computer only';
   return h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, 'Backed up to ' + place + ', last time ' + (syncWhen(card.last_ok) || 'not yet') + '.'), link);
 }

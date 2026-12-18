@@ -500,6 +500,9 @@ def _append_history(root: Path, rows: list[dict]) -> None:
     name = computer.label(root)
     rows = [r if r.get("workspace") else {**r, "workspace": name} for r in rows]
     computer.append_lines(usage_dir(root) / "history.jsonl", rows)
+    from . import rulelines
+
+    rulelines.record_rows(root, rows)  # the one rules log of this workspace (ORCH-4334); never raises
 
 
 def _line(who: str, what: str, account: dict, before, after, at: datetime | None = None) -> dict:

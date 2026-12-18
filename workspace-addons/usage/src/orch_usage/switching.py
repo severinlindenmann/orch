@@ -754,7 +754,10 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
     from . import forecast
 
     forecast.track(memory, found, at)  # today's pace: what every subscription used, per hour
-    on = switching_on(root)
+    from . import route  # route reads this module's files
+
+    per = route.per_start(root, at)  # ORCH-4396: each start gets its own account; the computer's login stays
+    on = switching_on(root) and not per
     failed = _recent_failures(memory, at)  # account id -> when a switch to it failed, within RETRY_MINUTES
     ch = choose(accounts, found, pace, ahead, frozenset(failed))
     served0 = memory.get("served")  # what this look saw: a different note on disk at the end is a start's
@@ -837,6 +840,9 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
             and outside.get("to") == ch.active.account["id"]
             and int(outside.get("count", 0)) > FIGHT_TRIES
         )
+        if per:
+            did = "per start"  # starts go to the account with room one by one: nothing to switch, nothing to say
+            break
         if not on:
             did = "would switch"
             if memory.get("would") != plan:  # once per choice, not every 30 seconds
@@ -1202,7 +1208,13 @@ def run_forever(root: Path, once: bool = False, clock=None, sleep=None, log=prin
                         sleep(config(root)["every_seconds"])
                         continue
                 r = look(root, clock())
-                if r["did"] not in ("stay", "nothing", "follow", "held"):  # held: said once in the history
+                if r["did"] not in (
+                    "stay",
+                    "nothing",
+                    "follow",
+                    "held",
+                    "per start",
+                ):  # held: said once in the history
                     log(f"{r['at']} {r['did']}: {r.get('active')} -> {r.get('target')}")
             except store.Refused as e:
                 log(f"skipped: {e}")

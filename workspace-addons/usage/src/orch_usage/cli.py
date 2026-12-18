@@ -438,6 +438,7 @@ def gather(root: Path, recent: bool = False) -> dict:
     if found is None and not warnings:
         warnings.append(NO_SWITCHER)
     at = _now()
+    apikey.from_admin(root)  # ORCH-4315: a key the relay admin gives this workspace becomes a credit
     with store.change(root) as (accounts, rows):
         store.expire(accounts, rows, at, say=_ender(root))
         if found:
@@ -800,6 +801,8 @@ def run(args) -> int:
         return _key_cmd(args, root, who)
     if cmd == "only-keys":
         return _only_keys_cmd(args, root, who)
+    if cmd == "route":
+        return _route_cmd(args, root, who)
     if cmd == "gateway-policy":
         return _gateway_policy_cmd(args, root, who)
     tz, at = when.zone(root), _now()
@@ -993,6 +996,7 @@ def _add_keyed(args, root: Path, who: str, value: float | None) -> int:
     if args.type != "api-key" or args.shared:
         raise Refused("An API key belongs to one workspace: add it as an API credit, without --shared.")
     _person_only(who)
+    notes: list[str] = []
     a = apikey.add(
         root,
         who,
@@ -1004,19 +1008,25 @@ def _add_keyed(args, root: Path, who: str, value: float | None) -> int:
         period=parse_period(args.period) or "month",
         since=parse_resets_day(args.resets) if args.resets else None,
         tool=args.tool,
+        notes=notes,
     )
     if args.left is not None:
         with store.change(root) as (accounts, rows):
             store.set_left(store.find(accounts, a["id"]), rows, who, parse_money(args.left))
-    return _key_done(args, root, a, True, "added")
+    return _key_done(args, root, a, True, "added", notes)
 
 
-def _key_done(args, root: Path, a: dict, first: bool, word: str) -> int:
+def _key_done(args, root: Path, a: dict, first: bool, word: str, notes: list[str] | None = None) -> int:
     a = store.find(store.load(root)["accounts"], a["id"])
     result = {k: v for k, v in a.items() if k != "source"}
     text = f"{a['label']} {word}: {_rule_text(a['rule'])}, place {a['order']}.\n{apikey.status(root, a)}"
+    for line in notes or []:
+        text += f"\n{line}"
     nxt = SAVED + " Spend of the helpers that run on it counts here; see it with: orch usage list"
-    return _emit(args, {"account": result, "first": first, "next": nxt}, f"{text}\n{nxt}")
+    out = {"account": result, "first": first, "next": nxt}
+    if notes:
+        out["limit_note"] = notes[0]
+    return _emit(args, out, f"{text}\n{nxt}")
 
 
 def _key_cmd(args, root: Path, who: str) -> int:
@@ -1024,6 +1034,43 @@ def _key_cmd(args, root: Path, who: str) -> int:
     _person_only(who)
     a, first = apikey.set_key(root, who, args.account, _read_key(args))
     return _key_done(args, root, a, first, "API key saved" if first else "API key replaced")
+
+
+def _route_cmd(args, root: Path, who: str) -> int:
+    """`orch usage route [start|switch]` (ORCH-4396): start = each helper starts on a subscription with room by
+    itself and the computer's login stays; switch = the computer's login is switched (every running session
+    moves with it). A person's choice; without a value it only says how it is set."""
+    from . import route
+
+    if args.value is not None:
+        _person_only(who)
+        route.set_route(root, args.value)
+        store._append_history(
+            root,
+            [
+                {
+                    "at": store.now(),
+                    "who": who,
+                    "what": f"helper starts: {args.value}",
+                    "account": None,
+                    "label": "Usage",
+                    "before": None,
+                    "after": args.value,
+                }
+            ],
+        )
+    value = route.ensure(root)
+    works = route.probe(root)
+    if value == "start" and works:
+        text = "Each helper starts on a subscription with room; the computer's login stays as it is."
+    elif value == "start":
+        text = (
+            "Each helper should start on a subscription with room, but the account switcher here cannot run one "
+            "helper alone (update it), so the computer's login is switched as before."
+        )
+    else:
+        text = "The computer's login is switched to a subscription with room; running sessions move with it."
+    return _emit(args, {"route": value, "per_start": value == "start" and works}, text)
 
 
 def _only_keys_cmd(args, root: Path, who: str) -> int:
@@ -1333,6 +1380,10 @@ def _look_text(r: dict) -> str:
         "stay": f"Staying on {r.get('active')}.",
         "switched": f"Switched from {r.get('active')} to {r.get('target')}.",
         "would switch": f"Would switch from {r.get('active')} to {r.get('target')} (switching is off).",
+        "per start": (
+            f"Staying on {r.get('active')}: each helper starts on an account with room by itself, "
+            "so the computer's login is not switched."
+        ),
         "switch failed": f"Could not switch to {r.get('target')}. It is tried again in 10 minutes.",
         "waiting to try again": f"Waiting to try {r.get('target')} again.",
         "held": (
@@ -1363,7 +1414,30 @@ class _Parser(argparse.ArgumentParser):
         self.exit(2, f"Refused: {message}. Run {self.prog} --help.\n")
 
 
+def _rules_read(argv) -> int | None:
+    """`orch usage rules now|past` (ORCH-4334): the two reads of the rules page. Hidden: not a parser command, so
+    help never lists it. None when argv is something else."""
+    a = list(sys.argv[1:] if argv is None else argv)
+    d = os.environ.get("ORCH_ROOT", ".")
+    if len(a) >= 2 and a[0] == "--dir":
+        d, a = a[1], a[2:]
+    if len(a) != 2 or a[0] != "rules" or a[1] not in ("now", "past"):
+        return None
+    from . import rulelines
+
+    root = _root(d)
+    print(
+        json.dumps(
+            {"line": rulelines.now_line(root)} if a[1] == "now" else rulelines.past(root), ensure_ascii=False
+        )
+    )
+    return 0
+
+
 def main(argv=None) -> int:
+    done = _rules_read(argv)
+    if done is not None:
+        return done
     ap = _Parser(prog="orch usage")
     ap.add_argument(
         "--dir",
@@ -1535,6 +1609,17 @@ def main(argv=None) -> int:
     )
     s.add_argument(
         "state", nargs="?", choices=("on", "off"), help="on or off (leave it out to see how it is set)"
+    )
+    s.add_argument("--by", help=BY)
+    s = p(
+        "route",
+        "How a helper gets a subscription with room: start (that helper alone) or switch (the computer's login)",
+    )
+    s.add_argument(
+        "value",
+        nargs="?",
+        choices=("start", "switch"),
+        help="start or switch (leave it out to see how it is set)",
     )
     s.add_argument("--by", help=BY)
     s = p(
