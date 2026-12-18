@@ -99,7 +99,7 @@ test('the router: a #review link to a Space card opens it in that Space\'s Revie
   const src = read('app.js');
   assert.match(src, /card=core%3A\(\?:q\|review\)%3A\(t_\[a-z0-9\]\{6,16\}\)/);
   assert.match(src, /history\.replaceState\(null, '', '#space\/' \+ sid \+ '\/review' \+ full\.slice\(query\)\)/);
-  assert.match(src, /\(files\|review\)/);
+  assert.match(src, /\(files\|review\|chat\)/);  // chat: ORCH-4227
   assert.match(src, /r\.kind === 'space' && r\.tab === 'review'\)\) mountReview\(main\)/);
   const sp = read('pages/spaces.js');
   assert.match(sp, /'data-key':'space-tab-review'/);
