@@ -1,5 +1,7 @@
 import XCTest
 import CoreLocation
+import ImageIO
+import UniformTypeIdentifiers
 @testable import OrchMobile
 
 private func tmpDir() -> URL {
@@ -565,21 +567,62 @@ final class SmallPartsTests: XCTestCase {
         XCTAssertEqual(Presence.of(lastSeen: "2026-11-03T08:00:00Z", now: now).text(now: now, calendar: cal), "Last seen 3 Nov")
         XCTAssertEqual(Presence.of(lastSeen: nil, now: now).text(), "Offline"); XCTAssertEqual(Presence.online.text(), "Online")
     }
-    func testPhotoIsJpegBoundedAndStripped() throws {
-        let r = UIGraphicsImageRenderer(size: CGSize(width: 3000, height: 1500), format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }())
-        let png = r.pngData { c in UIColor.red.setFill(); c.fill(CGRect(x: 0, y: 0, width: 3000, height: 1500)) }
-        // a source with GPS metadata
-        let out = NSMutableData(); let dest = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil)!
-        CGImageDestinationAddImage(dest, UIImage(data: png)!.cgImage!, [kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 47.0, kCGImagePropertyGPSLongitude: 8.0]] as CFDictionary)
+    /// A picture of `size` px in `type` with a GPS place (what a phone camera writes).
+    private func pictureWithPlace(_ type: UTType = .jpeg, width: Int = 3000, height: Int = 1500) -> Data {
+        let r = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }())
+        let png = r.pngData { c in UIColor.red.setFill(); c.fill(CGRect(x: 0, y: 0, width: width, height: height)) }
+        let out = NSMutableData(); let dest = CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil)!
+        let gps: [CFString: Any] = [kCGImagePropertyGPSLatitude: 47.05, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 8.31, kCGImagePropertyGPSLongitudeRef: "E"]
+        CGImageDestinationAddImage(dest, UIImage(data: png)!.cgImage!, [kCGImagePropertyGPSDictionary: gps] as CFDictionary)
         CGImageDestinationFinalize(dest)
-        let src0 = CGImageSourceCreateWithData(out, nil)!; XCTAssertNotNil((CGImageSourceCopyPropertiesAtIndex(src0, 0, nil) as? [CFString: Any])?[kCGImagePropertyGPSDictionary], "fixture has GPS")
-        let jpg = try MediaPrep.jpeg(from: out as Data)
+        return out as Data
+    }
+    private func place(_ data: Data) -> (Double, Double)? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let gps = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])?[kCGImagePropertyGPSDictionary] as? [CFString: Any],
+              let lat = gps[kCGImagePropertyGPSLatitude] as? Double, let lon = gps[kCGImagePropertyGPSLongitude] as? Double else { return nil }
+        return (lat, lon)
+    }
+    /// ORCH-3998 (owner 11 Dec): metadata is never removed on purpose; a picked photo goes as the file it is, place included.
+    func testPhotoGoesAsItIsWithItsPlace() throws {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let jpg = pictureWithPlace()
+        XCTAssertNotNil(place(jpg), "fixture has GPS")
+        let d = try MediaPrep.photoDraft(from: jpg, name: "IMG_0042.JPG", directory: scratch)
+        XCTAssertEqual(try Data(contentsOf: d.url), jpg, "byte for byte")
+        XCTAssertEqual(d.name, "IMG_0042.jpg"); XCTAssertEqual(d.mime, "image/jpeg"); XCTAssertEqual(d.kind, .image)
+        let png = pictureWithPlace(.png, width: 40, height: 20)
+        let p = try MediaPrep.photoDraft(from: png, name: "photo-1.jpg", directory: scratch)
+        XCTAssertEqual(try Data(contentsOf: p.url), png); XCTAssertEqual(p.name, "photo-1.png"); XCTAssertEqual(p.mime, "image/png")
+        // a kind the workspace does not show (TIFF) becomes a JPEG, its place copied over
+        let tiff = pictureWithPlace(.tiff, width: 40, height: 20)
+        let t = try MediaPrep.photoDraft(from: tiff, name: "scan.tiff", directory: scratch)
+        let made = try Data(contentsOf: t.url)
+        XCTAssertEqual(t.name, "scan.jpg"); XCTAssertEqual(t.mime, "image/jpeg")
+        XCTAssertEqual(place(made)?.0 ?? 0, 47.05, accuracy: 0.0001); XCTAssertEqual(place(made)?.1 ?? 0, 8.31, accuracy: 0.0001)
+        XCTAssertThrowsError(try MediaPrep.photoDraft(from: Data("nope".utf8), directory: scratch))
+    }
+    func testReencodedPhotoIsBoundedAndKeepsItsPlace() throws {
+        let jpg = try MediaPrep.jpeg(from: pictureWithPlace())
         let src = CGImageSourceCreateWithData(jpg as CFData, nil)!; let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as! [CFString: Any]
         XCTAssertEqual(CGImageSourceGetType(src) as String?, "public.jpeg")
         XCTAssertEqual(max(p[kCGImagePropertyPixelWidth] as! Int, p[kCGImagePropertyPixelHeight] as! Int), 2048)
-        XCTAssertNil(p[kCGImagePropertyGPSDictionary])
+        XCTAssertEqual(place(jpg)?.0 ?? 0, 47.05, accuracy: 0.0001)
+        XCTAssertEqual((p[kCGImagePropertyOrientation] as? Int) ?? 1, 1, "orientation is applied to the pixels")
         XCTAssertThrowsError(try MediaPrep.jpeg(from: Data("nope".utf8)))
-        let small = try MediaPrep.jpeg(from: png.prefix(png.count) as Data, maxPixel: 100); XCTAssertNotNil(small)
+        XCTAssertNotNil(try MediaPrep.jpeg(from: pictureWithPlace(width: 300, height: 100), maxPixel: 100))
+    }
+    func testCameraPictureKeepsTheCameraMetadata() throws {
+        let image = UIImage(data: pictureWithPlace(width: 40, height: 20))!
+        let meta: [AnyHashable: Any] = [kCGImagePropertyExifDictionary as String: [kCGImagePropertyExifDateTimeOriginal as String: "2026:12:17 10:00:00"],
+                                        kCGImagePropertyGPSDictionary as String: [kCGImagePropertyGPSLatitude as String: 47.05, kCGImagePropertyGPSLongitude as String: 8.31]]
+        let jpg = try XCTUnwrap(MediaPrep.cameraJPEG(image, metadata: meta))
+        let p = CGImageSourceCopyPropertiesAtIndex(CGImageSourceCreateWithData(jpg as CFData, nil)!, 0, nil) as! [CFString: Any]
+        XCTAssertEqual((p[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal] as? String, "2026:12:17 10:00:00")
+        XCTAssertEqual(place(jpg)?.0 ?? 0, 47.05, accuracy: 0.0001)
+        XCTAssertEqual(MediaPrep.orientation(.right), .right)
     }
     func testLocationShare() {
         let l = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 47.05, longitude: 8.3), altitude: 0, horizontalAccuracy: 12, verticalAccuracy: -1, timestamp: Date())
