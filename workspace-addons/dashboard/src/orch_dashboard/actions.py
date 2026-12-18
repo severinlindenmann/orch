@@ -1973,7 +1973,15 @@ def addon_add(root: Path, orch_bin: str | None, args) -> tuple[int, str, dict | 
     return 202, "", page_job
 
 
-ADDON_LINK_DO = ("read", "add", "look", "update", "back")
+ADDON_LINK_DO = (
+    "read",
+    "add",
+    "look",
+    "update",
+    "back",
+    "own_read",
+    "own_on",
+)  # own_*: made here (ORCH-4321)
 # An add-on from a link is a program that runs as the owner on this computer (ORCH-4320): only the owner's own
 # sign-in link at this computer may add, update or take it back; never another person's sign-in or a framed page.
 ADDON_LINK_OWNER_ONLY = (
@@ -1999,9 +2007,11 @@ def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[i
     if do not in ADDON_LINK_DO:
         raise BadRequest("That is not something orch can do with an add-on from a link.")
     expect = args.get("expect")
-    if do in ("add", "update") and not (isinstance(expect, str) and SHA_RE.fullmatch(expect)):
+    if do in ("add", "update", "own_on") and not (isinstance(expect, str) and SHA_RE.fullmatch(expect)):
         raise BadRequest("Read the add-on's card first.")
-    if do in ("add", "look", "update", "back") and not (isinstance(name, str) and ADDON.fullmatch(name)):
+    if do in ("add", "look", "update", "back", "own_read", "own_on") and not (
+        isinstance(name, str) and ADDON.fullmatch(name)
+    ):
         raise BadRequest("Pick an add-on.")
     try:
         from orch import addongit
@@ -2023,6 +2033,10 @@ def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[i
             argv = ["addon", "add", spec, "--commit", commit, "--yes", "--expect", expect, "--json"]
         else:
             argv = ["addon", "add", link.strip(), "--preview", "--json"]
+    elif do == "own_read":  # an add-on made in this workspace: its card (ORCH-4321)
+        argv = ["addon", "add", name, "--preview", "--json"]
+    elif do == "own_on":  # exactly what the card showed: refused when the folder changed since
+        argv = ["addon", "add", name, "--yes", "--expect", expect, "--json"]
     elif do == "look":
         argv = ["addon", "update", name, "--preview", "--json"]
     elif do == "update":
@@ -2054,7 +2068,7 @@ def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[i
         lines = [ln for ln in (r.stderr or "").splitlines() if ln.strip() and not ln.startswith("Next")]
         text = str(said or (lines[0] if lines else "That did not work. Nothing was changed."))
         return 409, text.removeprefix("Refused: ")[:600], None
-    if do != "read" and do != "look":
+    if do not in ("read", "look", "own_read"):
         forget_static()
         _audit(root, "addon.link", {"name": name or data.get("name", ""), "do": do})
     return 200, "", {"do": do, "card": data}
