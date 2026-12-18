@@ -2976,7 +2976,10 @@ def _main(argv: list[str] | None, watchdog) -> int:
         ):
             if argv[0] in addons.active(root) or argv[0] in addons.discover():
                 return addons.dispatch(root, argv[0], argv[1:])
-            owner = addons.word_owner(argv[0])  # `orch server ...` of the fleet add-on (ORCH-4479)
+            outside = {} if addons.in_workspace(root) else addons.outside_manifests()
+            if argv[0] in outside:  # a fleet server's shared orch, from /root (ORCH-4477)
+                return addons.dispatch(root, argv[0], argv[1:])
+            owner = addons.word_owner(argv[0], outside or None)  # `orch server ...` of fleet (ORCH-4479)
             if owner:
                 return addons.dispatch(root, owner, argv)
             if argv[0] in addons.SHIPPED_ADDONS:  # a shipped add-on that is off here: say how to turn it on
