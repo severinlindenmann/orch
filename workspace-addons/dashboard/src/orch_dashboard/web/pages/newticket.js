@@ -694,7 +694,8 @@ function ticketForm(t, {host = null} = {}) {
       if (result.ok && created) {
         sent = true;
         // ORCH-4500: orch put it in a space by itself; the ticket page says so once, with Undo
-        const sp = spacePick?.value === 'auto' && created.space ? array(state?.spaces).find(x => x && x.id === created.space) : null;
+        const byOrch = !Array.isArray(created.history) || created.history.some(x => /^Added to the space .* by orch$/.test(x?.text || ''));
+        const sp = spacePick?.value === 'auto' && created.space && byOrch ? array(state?.spaces).find(x => x && x.id === created.space) : null;
         ticketSpaceAdded = sp ? {id:created.id, space:sp.id, name:sp.name, icon:sp.icon || ''} : null;
         if (onPage) { await launchInto(created); return; }
         window.orch.toast(waitSent ? 'Saved. It starts by itself when ' + waitSent.label + '.' : startAfter ? (epicMade ? 'Ticket and its parts created' : 'Ticket created') : 'Saved. The ' + (epicMade ? 'ticket and its parts are' : 'ticket is') + ' open; start it when you are ready.', 'ok');

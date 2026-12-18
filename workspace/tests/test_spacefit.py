@@ -109,3 +109,8 @@ def test_a_big_space_does_not_win_by_size(proj, run):
 def test_words_drop_short_and_common_ones():
     assert spacefit.words("The new Pricing page, and a form!") == {"pricing", "page", "form"}
     assert spacefit.words("") == set()
+
+
+def test_a_space_cannot_be_called_auto(proj, run):
+    code, _, err = run("space", "new", "Auto", *BY)
+    assert code == 2 and "cannot be called auto" in err
