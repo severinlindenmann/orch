@@ -47,12 +47,21 @@ def main(argv: list[str]) -> int:
     if "workspaces" in ff.server["roles"]:
         steps.append(["apply", str(path)])
     for s in steps:
+        start = time.time()
         rc = os.spawnv(os.P_WAIT, py, [py, "-P", "-m", "orch_fleet", *s])
-        if rc != 0:  # the run wrote its own result.json; a crash before it did not
-            if rc < 0:
+        if rc != 0:  # a run that ended on its own wrote result.json; a crash or a kill did not
+            if not _marker_since(start):
                 _failed(" ".join(s[:2]), f"orch fleet {' '.join(s)}")
             return rc if rc > 0 else 1
     return 0
+
+
+def _marker_since(start: float) -> bool:
+    """Did a run write result.json after start? (Found on the end-to-end walk: an exception left none.)"""
+    try:
+        return (runstate.state_dir() / "result.json").stat().st_mtime >= start - 1
+    except OSError:
+        return False
 
 
 def _failed(step: str, again: str) -> None:

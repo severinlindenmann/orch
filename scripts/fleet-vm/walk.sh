@@ -12,7 +12,8 @@
 #    boot (nothing to change), kill-and-rerun of apply, reboot, the firewall rollback timer firing, a grep for every
 #    secret value over all logs, destroy and rebuild (same keys from the store), fleet check again.
 # Lines starting with RESULT are the evidence (also in results.txt). Logs of every phase go to logs/<phase>/.
-# Takes the harness lock (one VM run at a time with vm.sh). WALK_KEEP=1 keeps both machines for a look.
+# Takes the harness lock (one VM run at a time with vm.sh). WALK_KEEP=1 keeps both machines for a look;
+# WALK_FILE=walk-fleet-relay.yaml.in walks a server without publish.
 set -uo pipefail
 
 SYSTEM=${1:?usage: walk.sh <debian-13|ubuntu-24.04> <orch commit>}
@@ -45,7 +46,7 @@ O=fleet-walk-outside
 T_IP=100.90.0.10
 O_IP=100.90.0.1
 OUT_ORCH=/root/orch
-FLEETPY="PYTHONPATH=$OUT_ORCH/workspace-addons/fleet/src uv run -q --project $OUT_ORCH/workspace --no-dev python -P -m orch_fleet"
+FLEETPY="PYTHONPATH=$OUT_ORCH/workspace-addons/fleet/src uv run -q --project $OUT_ORCH/workspace --no-dev --with pyyaml python -P -m orch_fleet"
 SERVERPY="/opt/orch/fleet/current/venv/bin/python -P -m orch_fleet"
 exec > >(tee -a "$W/walk.log") 2>&1
 
@@ -131,7 +132,7 @@ R "outside host up: WireGuard $(ox wg show wt0 listen-port) on $O_LAN, store and
 
 # --- 2. the server's user-data: the rendered template + the private network part --------------------------------
 say "render the template with OpenTofu $TOFU_V"
-sed "s/@COMMIT@/$COMMIT/" "$HERE/walk-fleet.yaml.in" > "$W/fleet.yaml"
+sed "s/@COMMIT@/$COMMIT/" "$HERE/${WALK_FILE:-walk-fleet.yaml.in}" > "$W/fleet.yaml"
 mkdir -p "$W/tf" && cp "$HERE/walk.tf" "$W/tf/main.tf"
 BOOT="WALK_STORE_KEY_B64=$(ox base64 -w0 /root/walk/store)"
 (cd "$W/tf" && "$TOFU" init -input=false >/dev/null && TF_VAR_bootstrap_env="$BOOT" "$TOFU" apply -input=false \

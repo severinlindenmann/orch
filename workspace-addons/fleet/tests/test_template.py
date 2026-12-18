@@ -55,3 +55,34 @@ def test_shared_orch_always_has_fleet():
     from test_apply import _ff
 
     assert serversetup.tool_addons(_ff()) == ["dashboard", "fleet", "services", "usage"]
+
+
+@pytest.mark.parametrize("writes_own", [False, True])
+def test_a_crashed_run_still_leaves_the_result_marker(state_dir, monkeypatch, tmp_path, writes_own):
+    """Found on the end-to-end walk: server setup died on an exception and cloud-init had no result.json."""
+    import json
+    import os
+
+    from test_apply import _ff
+
+    from orch_fleet import pinned, runstate
+
+    ff = _ff()
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(bootstrap, "load", lambda path, check: ff)
+    monkeypatch.setattr(pinned, "orch_tool", lambda *a: "ok")
+
+    def run(mode, py, argv):
+        if writes_own:
+            runstate._write_private(
+                runstate.ensure_dir() / "result.json", json.dumps({"run": "own", "ok": False})
+            )
+        return 1  # an uncaught exception in the shared orch
+
+    monkeypatch.setattr(os, "spawnv", run)
+    assert bootstrap.main([str(tmp_path / "fleet.yaml")]) == 1
+    d = json.loads((runstate.state_dir() / "result.json").read_text())
+    assert d["ok"] is False
+    assert d["run"] == ("own" if writes_own else "bootstrap")
+    if not writes_own:
+        assert d["failed"] == ["server setup"] and "orch fleet server setup" in d["again"]
