@@ -145,7 +145,7 @@ LABEL = {
 
 
 def lines(ff: FleetFile, changes: list[Change]) -> list[str]:
-    sign = {"add": "+", "change": "~", "keep": "=", "orphan": "!"}
+    mark = {"add": "+", "change": "~", "keep": "=", "orphan": "!"}
     out = [f"Plan for install {ff.install} ({ff.path.name}):"]
     for c in changes:
         if c.action == "add":
@@ -157,7 +157,7 @@ def lines(ff: FleetFile, changes: list[Change]) -> list[str]:
             text = "nothing to change"
         else:
             text = "on this server but not in the file (kept; it is only reported)"
-        out.append(f"  {sign[c.action]} {c.kind} {c.name}: {text}")
+        out.append(f"  {mark[c.action]} {c.kind} {c.name}: {text}")
     n = {a: sum(1 for c in changes if c.action == a) for a in ("add", "change", "orphan")}
     if not n["add"] and not n["change"]:
         out.append("Nothing to change." + (f" {n['orphan']} not in the file." if n["orphan"] else ""))

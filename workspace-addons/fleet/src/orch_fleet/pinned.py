@@ -22,6 +22,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+from .aptline import CADDY_REPO_LINE
 from .fleetfile import Refused
 
 ORCH_REPO = "https://github.com/severinlindenmann/orch"
@@ -38,7 +39,6 @@ CADDY_KEY_URL = "https://dl.cloudsmith.io/public/caddy/stable/gpg.key"
 CADDY_KEY_FINGERPRINT = "65760C51EDEA2017CEA2CA15155B6D79CA56EA34"
 CADDY_KEYRING = Path("/usr/share/keyrings/caddy-stable-archive-keyring.gpg")
 CADDY_SOURCES = Path("/etc/apt/sources.list.d/caddy-stable.list")
-CADDY_REPO_LINE = f"deb [signed-by={CADDY_KEYRING}] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main\n"
 
 UPDATE_TIMERS = ("orch-relay-update-check.timer", "orch-publish-update-check.timer")
 SERVICE_DATA = {  # what a backup before an upgrade keeps
@@ -328,7 +328,7 @@ def _armor_to_binary(text: str) -> bytes:
     return base64.b64decode(data)
 
 
-# A transferable public key: the primary key (6) and its signatures (2), user ids (13), user attributes (17),
+# A transferable public key: the primary key (6) and its certification packets (2), user ids (13), user attributes (17),
 # subkeys (14) and trust packets (12). Anything else in the key file is refused.
 KEY_PACKETS = {2, 6, 12, 13, 14, 17}
 
