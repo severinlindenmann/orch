@@ -3999,6 +3999,10 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
         from orch import phone_view
 
         return phone_view.queue_load(root, str(msg.get("ticket") or ""), frm, mid), ""
+    if "inbox" in body:  # ORCH-4005: the person's action in the phone's Inbox tab, never a message in Chat
+        from orch import phone_inbox
+
+        return phone_inbox.act(root, msg, who), ""
     if body.get("drop") is True:  # ORCH-4001: a share into the Inbox: it waits there, no helper reads it
         return _phone_drop(root, msg, who, final)
     by = _by_relay(frm)
@@ -4101,6 +4105,10 @@ def _phone_drop(root: Path, msg: dict, who: str, final: bool) -> tuple[str, str]
     else:
         text = f"In the Inbox: {n} item{'s' if n != 1 else ''}"
     _ack_once(root, mid, frm, put.get("ticket") or "", not put.get("put"), text)
+    with contextlib.suppress(Refused, OSError, ValueError):
+        from orch import phone_inbox
+
+        phone_inbox.send(root, only={frm}, force=True)  # ORCH-4005: the phone's Inbox tab shows it at once
     return text, put.get("ticket") or ""
 
 
@@ -4590,6 +4598,10 @@ def sync_phone_views(root: Path) -> None:
         send_working(root)
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         send_sorted(root)  # ORCH-3430: where each phone text in Chat went
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+        from orch import phone_inbox
+
+        phone_inbox.send(root)  # ORCH-4005: the Inbox tab on each phone, when it changed
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         from orch import chatstate
 

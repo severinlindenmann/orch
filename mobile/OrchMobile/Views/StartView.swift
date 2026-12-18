@@ -2,7 +2,7 @@ import SafariServices
 import SwiftUI
 
 /// The two places of the bottom bar (ORCH-3542, owner pick D1): Chats and Start.
-enum MainTab: Hashable { case chats, start }
+enum MainTab: Hashable { case chats, start, inbox }
 
 /// Start (ORCH-3542, owner picks D1 + S3): each workspace with its pinned pages and apps and its dashboard. A
 /// dashboard opens in the in-app browser at the address the relay admin set; the person signs in there the normal
