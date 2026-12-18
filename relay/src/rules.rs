@@ -141,6 +141,18 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
             "`load` is sent only by a phone (POST /v1/phone/send). Send the text without it.",
         ));
     }
+    // ORCH-4005: an action on the Inbox is the person's, sent only by a phone (POST /v1/phone/send).
+    if msg["body"].get("inbox").is_some() {
+        return Err(invalid(
+            "`inbox` is sent only by a phone (POST /v1/phone/send). Send the text without it.",
+        ));
+    }
+    // ORCH-4004: a share into the Inbox is the person's, sent only by a phone (POST /v1/phone/send).
+    if msg["body"].get("drop").is_some() {
+        return Err(invalid(
+            "`drop` is sent only by a phone (POST /v1/phone/send). Send the text without it.",
+        ));
+    }
     if msg["body"].get("proposal_result").is_some() {
         if typ != "text" {
             return Err(invalid("Invalid proposal result."));
@@ -198,6 +210,7 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
         if typ == "text" {
             check_ticket_view(c, sender, &msg)?;
             check_sorted(c, sender, &msg)?;
+            check_inbox_view(c, sender, &msg)?;
         }
         if typ == "question" {
             check_review_question(&msg)?;
@@ -760,6 +773,52 @@ fn check_sorted(c: &Connection, sender: &str, msg: &Value) -> Res<()> {
     let own = get_msg(c, rid)?.is_some_and(|m| m.typ == "text" && m.from == to && m.to == sender);
     if !own {
         return Err(not_found("The message you reply to does not exist."));
+    }
+    Ok(())
+}
+
+/// Largest `body.inbox_view`: compact UTF-8 JSON bytes (message.schema.json `inbox_view`, ORCH-4005).
+pub const MAX_INBOX_VIEW: usize = 16384;
+
+/// The thumbs an `inbox_view` names (blob id, size): every item of every group.
+pub fn inbox_view_thumbs(view: &Value) -> Vec<(String, Option<i64>)> {
+    let mut out = Vec::new();
+    for g in view["groups"].as_array().into_iter().flatten() {
+        for i in g["items"].as_array().into_iter().flatten() {
+            if let Some(b) = i["thumb"]["blob_id"].as_str() {
+                out.push((b.to_string(), i["thumb"]["size"].as_i64()));
+            }
+        }
+    }
+    out
+}
+
+/// `body.inbox_view` (relay-api.md "The Inbox on the phone"; the schema checked its shape, `to` a `ph_…` and the General
+/// note around it): at most 16 KB, and every thumb is a blob THIS sender uploaded, with its size. A blob of someone else
+/// answers exactly like a missing one (no existence oracle).
+fn check_inbox_view(c: &Connection, sender: &str, msg: &Value) -> Res<()> {
+    let view = &msg["body"]["inbox_view"];
+    if view.is_null() {
+        return Ok(());
+    }
+    if compact_len(view) > MAX_INBOX_VIEW {
+        return Err(invalid(
+            "inbox_view is bigger than 16 KB. Send fewer groups or shorter words.",
+        ));
+    }
+    for (id, want) in inbox_view_thumbs(view) {
+        let size: Option<i64> = c
+            .query_row(
+                "SELECT size FROM blobs WHERE id=?1 AND uploader=?2",
+                [&id, sender],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match size {
+            Some(n) if Some(n) == want => {}
+            Some(_) => return Err(invalid("A thumb's size does not match the uploaded file.")),
+            None => return Err(not_found("Upload the thumb first (POST /v1/blobs).")),
+        }
     }
     Ok(())
 }

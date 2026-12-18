@@ -1096,7 +1096,7 @@ async fn send(
                 let own = first.is_some_and(|m| {
                     let body = store::open_payload(&app.key, &m).0;
                     body["general"] != true
-                        && ["move", "load", "join"]
+                        && ["move", "load", "join", "inbox"]
                             .iter()
                             .all(|k| body.get(*k).is_none())
                 });
@@ -1158,6 +1158,8 @@ async fn send(
             "move",
             "load",
             "join",
+            "drop",
+            "inbox",
         ] {
             if !v[k].is_null() {
                 b.insert(k.into(), v[k].clone());
