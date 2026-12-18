@@ -667,6 +667,10 @@ window.DOCS_SAMPLE = {
       {
        "if": "The ticket is in another space already",
        "then": "Move it from there instead"
+      },
+      {
+       "if": "You make a ticket and leave Space on Automatic",
+       "then": "orch puts it in the one space it clearly fits and says so, with Undo"
       }
      ]
     },
