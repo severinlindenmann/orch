@@ -1229,7 +1229,7 @@ def _link_by(who) -> str:
 
 
 def space_links(members: list[dict], todo_notes: list[tuple[str, str]] = ()) -> list[dict]:
-    """Every link of the space's tickets, newest first: links on a ticket (refs), proof links on a step (evidence of
+    """Every link of the space's tickets, newest first: links on a ticket (refs), evidence links on a step (evidence of
     type url or pr) and web addresses written in a ticket's note or description or in a to-do's note. One row per
     address: the first place it was seen keeps where it came from, the other tickets go to `also`."""
     by_url: dict[str, dict] = {}

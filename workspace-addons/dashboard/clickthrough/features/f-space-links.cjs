@@ -1,4 +1,4 @@
-// ORCH-4511 (owner picked draft C): a Space's Links tab lists every link of its tickets (a link on a ticket, a proof
+// ORCH-4511 (owner picked draft C): a Space's Links tab lists every link of its tickets (a link on a ticket, an evidence
 // link of a step, an address in a note), one row per address with its other tickets. Files and Links have a search,
 // are newest first under day headings, and order by a column on a click; the order is kept after a reload and
 // "Back to newest first" brings the day headings back. Space notes fold to one line with their first words.
@@ -10,9 +10,9 @@ module.exports = {
   covers: ['page:space'],
   async run({ page, open, reload, must, orch, workspace, shot }) {
     const stamp = Date.now().toString(36);
-    const sid = JSON.parse(orch('space', 'new', 'Walk links: job search ' + stamp, '--json')).space.id;
-    const a = JSON.parse(orch('ticket', 'new', 'Walk links: first job list ' + stamp, '--space', sid, '--json')).id;
-    const b = JSON.parse(orch('ticket', 'new', 'Walk links: bigger job list ' + stamp, '--space', sid, '--json')).id;
+    const sid = JSON.parse(orch('space', 'new', 'Walk links: shop search ' + stamp, '--json')).space.id;
+    const a = JSON.parse(orch('ticket', 'new', 'Walk links: first shop list ' + stamp, '--space', sid, '--json')).id;
+    const b = JSON.parse(orch('ticket', 'new', 'Walk links: bigger shop list ' + stamp, '--space', sid, '--json')).id;
     orch('ref', 'add', a, 'https://www.jobs.ch/de/stellenangebote/detail/walk-1');
     orch('ref', 'add', b, 'https://www.jobs.ch/de/stellenangebote/detail/walk-1');
     orch('ref', 'add', b, 'https://docs.google.com/document/d/walk-cv/edit');
@@ -29,7 +29,7 @@ module.exports = {
     must(await list.locator('.rlog-day', { hasText: 'Today' }).count() === 1, 'newest first has no Today heading');
     const both = rows.filter({ hasText: 'jobs.ch/de/stellenangebote/detail/walk-1' });
     must(await both.count() === 1 && (await both.innerText()).includes('also on'), 'the address on two tickets is not one row with "also on"');
-    must((await rows.filter({ hasText: 'publish.example.ch' }).innerText()).includes('Proof of the step “Share the list as a page”'), 'the proof link does not say its step');
+    must((await rows.filter({ hasText: 'publish.example.ch' }).innerText()).includes('Evidence of the step “Share the list as a page”'), 'the evidence link does not say its step');
     must((await rows.filter({ hasText: 'lohnrechner' }).innerText()).includes('In the note'), 'the note address does not say it came from the note');
     must((await page.locator('.space-notes-fold > summary').innerText()).includes('For Mama: cleaning and kitchen jobs.'), 'the folded notes do not show their first line');
 

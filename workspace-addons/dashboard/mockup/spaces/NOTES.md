@@ -21,5 +21,5 @@ Not here yet (later Spaces tickets): the lead helper card and its first plan, "+
 - `files.html` and `links.html`: the Files tab and the new Links tab as the dashboard draws them (captured from the real
   page on a seeded workspace): count and search, newest first under Today / Yesterday / This week / Earlier, a click on
   a column head orders by it ("Sorted by … · Back to newest first"), a phone has a Sort menu; Links: every link of the
-  space's tickets (on a ticket, proof of a step, in a note), one row per address with "also on"; Copy link per row.
+  space's tickets (on a ticket, evidence of a step, in a note), one row per address with "also on"; Copy link per row.
   Space notes fold to one line with their first words. The drafts A, B and C of that round are deleted.

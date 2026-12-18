@@ -23,7 +23,7 @@ const item = (name, at, o = owner('VIK-14', 'Plan'), extra = {}) => ({name, at, 
 
 test('search: every word in the name, the address or a ticket key or title', () => {
   const {api} = ctx();
-  const x = item('Lebenslauf', 1, owner('VIK-16', 'CV per job'), {url:'https://docs.google.com/document/d/1'});
+  const x = item('Lebenslauf', 1, owner('VIK-16', 'CV per application'), {url:'https://docs.google.com/document/d/1'});
   assert.ok(api.spMatches(x, 'docs.google'));
   assert.ok(api.spMatches(x, 'vik-16 cv'));
   assert.ok(!api.spMatches(x, 'vik-16 jobs.ch'));

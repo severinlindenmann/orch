@@ -395,12 +395,12 @@ function spMatches(x, q) {
   return words.every(w => hay.includes(w));
 }
 function spSorted(list, sort) {
-  const sign = sort.dir === 'asc' ? 1 : -1;
+  const factor = sort.dir === 'asc' ? 1 : -1;
   const val = {name:x => x.name.toLowerCase(), ticket:x => (x.owner.todo ? '~' : '') + (x.owner.key ? x.owner.key.replace(/\d+/, n => n.padStart(8, '0')) : x.owner.title.toLowerCase()),
     size:x => x.size, added:x => x.at}[sort.key];
   return list.slice().sort((a, b) => {
     const x = val(a), y = val(b), c = typeof x === 'string' ? x.localeCompare(y) : x - y;
-    return c ? c * sign : b.at - a.at;
+    return c ? c * factor : b.at - a.at;
   });
 }
 // midnight `back` days before the day of `ms`, by the calendar (a day with a clock change is 23 or 25 hours)
@@ -422,7 +422,7 @@ const spOwnerEl = o => o.todo
   : h('span', {className:'space-list-ticket truncate', title:(o.key + ' ' + o.title).trim()}, h('span', {className:'key'}, o.key), ' ', h('a', {href:href(o.id)}, o.title));
 function spFromWords(l) {
   const by = l.by === 'helper' ? 'Helper' : clean(l.by || '');
-  const where = l.from === 'step' ? 'Proof of the step “' + clean(l.step) + '”' : l.from === 'note' ? 'In the note' : l.from === 'todo' ? 'In the to-do note' : 'Link on the ticket';
+  const where = l.from === 'step' ? 'Evidence of the step “' + clean(l.step) + '”' : l.from === 'note' ? 'In the note' : l.from === 'todo' ? 'In the to-do note' : 'Link on the ticket';
   return by ? where + ' · ' + by : where;
 }
 function spTicketCell(x) {
@@ -489,7 +489,7 @@ function spListTab(d, tab) {
     h('button', {type:'button', className:'btn ghost sm', 'data-sp-act':'sort-reset', 'data-tab':tab}, 'Back to newest first'));
   let list;
   if (!all.length) list = h('div', {className:'empty', 'data-key':'space-' + tab + '-none'}, h('strong', {}, files ? 'No files yet' : 'No links yet'),
-    h('p', {}, files ? 'Paste a screenshot into a task, or let a helper put its files on a ticket of this space.' : 'Links on its tickets, proof links of their steps and web addresses in their notes show here.'));
+    h('p', {}, files ? 'Paste a screenshot into a task, or let a helper put its files on a ticket of this space.' : 'Links on its tickets, evidence links of their steps and web addresses in their notes show here.'));
   else if (!found.length) list = h('div', {className:'card', 'data-key':'space-list-nomatch'}, h('div', {className:'empty'}, h('p', {}, 'No ' + word + 's match ‘' + q.trim() + '’'),
     h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'search-clear', 'data-tab':tab}, 'Clear')));
   else {
@@ -511,7 +511,7 @@ function spListTab(d, tab) {
     h('textarea', {className:'input space-notes-box', rows:'4', maxlength:'20000', placeholder:'Who is it for, what matters, what to avoid.', 'data-sp-notes':sid, 'data-key':'space-notes-box', 'aria-label':'Notes of this space'}, d.notes || ''),
     h('p', {className:'meta space-notes-reads'}, 'Every helper in this space reads them first.'));
   return h('div', {className:'stack', role:'tabpanel', 'data-key':'space-' + tab},
-    h('p', {className:'meta'}, files ? 'Every file of its to-dos and tickets, linked, not copied. Add one to a task in Work.' : 'Every link of its tickets: on a ticket, as proof of a step, or written in a note. Each opens in a new tab.'),
+    h('p', {className:'meta'}, files ? 'Every file of its to-dos and tickets, linked, not copied. Add one to a task in Work.' : 'Every link of its tickets: on a ticket, as evidence of a step, or written in a note. Each opens in a new tab.'),
     all.length ? tools : null, sorted, list, notes);
 }
 

@@ -246,11 +246,11 @@ def test_space_links_come_from_ticket_links_step_proof_and_notes_newest_first():
         "https://github.com/o/r/pull/3",
         "https://lohnrechner.bfs.admin.ch/",
     ]
-    proof, pr, note = got
+    evidence, pr, note = got
     assert (
-        proof["from"] == "step"
-        and proof["step"] == "Share the list as a page"
-        and proof["kind"] == "published"
+        evidence["from"] == "step"
+        and evidence["step"] == "Share the list as a page"
+        and evidence["kind"] == "published"
     )
     assert (
         pr["kind"] == "pr"
