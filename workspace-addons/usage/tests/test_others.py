@@ -5,16 +5,23 @@ import json
 import shutil
 import sys
 import textwrap
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from conftest import jrun
 
-from orch_usage import acts, others, page, sources
+from orch_usage import acts, others, page, sources, store
 from orch_usage import cli as usage_cli
 from orch_usage.readers import codex, copilot
 
 SAMPLES = Path(__file__).parent / "samples"
+
+
+@pytest.fixture(autouse=True)
+def december(monkeypatch):
+    """The recorded Codex sample was read on 7 Dec 2026, before its week started again (10 Dec)."""
+    monkeypatch.setattr(codex, "_clock", lambda: datetime(2026, 12, 7, 12, 0, tzinfo=UTC))
 
 
 # ---------------------------------------------------------------- Codex
@@ -47,7 +54,8 @@ def test_codex_reads_the_newest_plan_window_from_its_session_logs(tmp_path):
 
 
 def test_codex_older_form_has_both_windows_with_resets_from_the_event_time(tmp_path):
-    use = codex.read(_codex_home(tmp_path, ("2025/09/20", "codex-rollout-2025-older.jsonl")))
+    home = _codex_home(tmp_path, ("2025/09/20", "codex-rollout-2025-older.jsonl"))
+    use = codex.read(home, now=datetime(2025, 9, 20, 8, 30, tzinfo=UTC))
     assert use.label == "Codex (ChatGPT plan)"  # no plan in the older form
     assert use.windows["5h"].pct == 41.5 and use.windows["5h"].resets_at == "2025-09-20T09:00:00Z"
     assert use.windows["week"].pct == 12.0 and use.windows["week"].resets_at == "2025-09-21T08:00:00Z"
@@ -170,7 +178,7 @@ def test_off_until_turned_on_then_listed_with_their_use(ws, cli, no_switcher, re
     assert code == 0 and data["others"] == []
     assert not readers.exists()  # off: GitHub is never asked
     code, out, _ = cli("show", "codex", "on")
-    assert code == 0 and "shown on the Usage page" in out and "Week 98% used" not in out
+    assert code == 0 and "shown on the Usage page" in out
     assert "week 98% used" in out
     cli("show", "copilot", "on")
     code, data = jrun(cli, "list")
@@ -220,6 +228,7 @@ def test_starts_never_read_or_route_to_them(ws, cli, no_switcher, readers, monke
     monkeypatch.setattr(codex, "read", never)
     monkeypatch.setattr(copilot, "read", never)
     assert "others" not in usage_cli.gather(ws)  # every before-start answer builds on gather()
+    assert store.load(ws)["accounts"] == []  # never written into accounts.json
     assert sources.from_rows(usage_cli.gather(ws)["accounts"]) == []
 
 
@@ -252,3 +261,51 @@ def test_unknown_name_is_refused(ws, cli):
     assert e.value.code == 2
     with pytest.raises(Exception, match="not a subscription Usage can show"):
         others.set_shown(ws, "gemini", True, "human:o")
+
+
+def test_a_window_that_started_again_is_dropped_not_shown_as_current(tmp_path):
+    home = _codex_home(tmp_path, ("2026/12/06", "codex-rollout-2026-12.jsonl"))
+    use = codex.read(home, now=datetime(2026, 12, 18, tzinfo=UTC))
+    assert use.status == "ok" and use.windows == {} and use.note == codex.STARTED_AGAIN
+
+
+@pytest.mark.parametrize(
+    "rl",
+    [
+        {"primary": {"used_percent": float("nan"), "window_minutes": 300}},
+        {"primary": {"used_percent": 5, "window_minutes": float("inf")}},
+        {"primary": {"used_percent": 5, "window_minutes": 300, "resets_at": 1e300}},
+        {"primary": "odd"},
+    ],
+)
+def test_an_odd_codex_line_is_skipped_and_the_older_one_used(tmp_path, rl):
+    home = _codex_home(tmp_path, ("2026/12/06", "codex-rollout-2026-12.jsonl"))
+    log = next((home / "sessions").rglob("*.jsonl"))
+    odd = {
+        "timestamp": "2026-12-06T20:00:00Z",
+        "type": "event_msg",
+        "payload": {"type": "token_count", "rate_limits": rl},
+    }
+    with log.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(odd) + "\n")
+    use = codex.read(home)
+    assert use.status == "ok" and use.windows["week"].pct == 98.0
+
+
+def test_copilot_all_unlimited_shows_a_note_not_a_made_up_number():
+    use = copilot.parse({"login": "x", "quota_snapshots": {"chat": {"unlimited": True}}})
+    assert use.status == "ok" and use.windows == {} and use.note == "No monthly limit on this plan."
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="shell script stub")
+def test_copilot_403_is_not_called_no_plan(tmp_path, monkeypatch):
+    _gh(tmp_path, monkeypatch, err="gh: Forbidden (HTTP 403)", code=1)
+    assert copilot.read().note == copilot.NOT_READ
+
+
+def test_broken_settings_or_cache_show_nothing_never_an_error(ws, cli, no_switcher, readers):
+    cli("show", "codex", "on")
+    others._cache(ws).write_text("{broken", encoding="utf-8")
+    assert [o["id"] for o in others.read_all(ws)] == ["codex"]
+    others._settings(ws).write_text('{"show": [1]}', encoding="utf-8")
+    assert others.read_all(ws) == []

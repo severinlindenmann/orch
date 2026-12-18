@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -59,7 +60,8 @@ def label_of(plan) -> str:
 
 
 def _num(v) -> float | None:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    return float(v) if ok else None
 
 
 def _iso(t: datetime) -> str:
@@ -96,9 +98,17 @@ def _window(w, at: datetime | None) -> tuple[str, Window] | None:
 
 
 def parse_event(line: str) -> tuple[dict[str, Window], str | None, str | None] | None:
-    """One log line: (windows, plan, event time) when it is a token_count event with at least one window."""
+    """One log line: (windows, plan, event time) when it is a token_count event with at least one window; None for
+    any other or odd line (an older line is tried next)."""
     if '"rate_limits"' not in line:
         return None
+    try:
+        return _event(line)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+def _event(line: str):
     try:
         d = json.loads(line)
     except ValueError:
@@ -142,7 +152,24 @@ def _newest(p: Path):
     return None
 
 
-def read(where: Path | None = None) -> SubscriptionUse | None:
+def _clock() -> datetime:
+    return datetime.now(UTC)
+
+
+STARTED_AGAIN = "Started again since Codex last ran on this computer."
+
+
+def _current(windows: dict[str, Window], now: datetime) -> dict[str, Window]:
+    """Drop a window whose reset is past: its percent is from before it started again."""
+    out = {}
+    for name, w in windows.items():
+        t = _when(w.resets_at)
+        if t is None or t > now:
+            out[name] = w
+    return out
+
+
+def read(where: Path | None = None, now: datetime | None = None) -> SubscriptionUse | None:
     where = where or home()
     if not (where / "sessions").is_dir():
         return None
@@ -151,7 +178,10 @@ def read(where: Path | None = None) -> SubscriptionUse | None:
         got = _newest(p)
         if got:
             windows, plan, at = got
-            base.label, base.windows, base.fetched_at = label_of(plan), windows, at
+            base.label, base.fetched_at = label_of(plan), at
+            base.windows = _current(windows, now or _clock())
+            if len(base.windows) < len(windows):
+                base.note = STARTED_AGAIN
             return base
     base.status, base.note = "not-readable", NOT_READ
     return base

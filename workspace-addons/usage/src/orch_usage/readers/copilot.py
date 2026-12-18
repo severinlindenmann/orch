@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -57,7 +58,8 @@ def label_of(plan) -> str:
 
 
 def _num(v) -> float | None:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    return float(v) if ok else None
 
 
 def _now() -> str:
@@ -125,7 +127,6 @@ def parse(data) -> SubscriptionUse:
             isinstance(s, dict) and s.get("unlimited") is True for s in data["quota_snapshots"].values()
         )
         if unlimited and data["quota_snapshots"]:
-            out.windows = {"month": Window(pct=0.0, resets_at=_reset(data, "quota_reset_date"))}
             out.note = "No monthly limit on this plan."
             return out
         out.status, out.note = "not-readable", UNKNOWN
@@ -149,7 +150,7 @@ def read(timeout: float = TIMEOUT) -> SubscriptionUse | None:
         err = (p.stderr or "") + (p.stdout or "")
         if "auth login" in err or "not logged" in err.lower() or "HTTP 401" in err:
             blank.note = NOT_SIGNED_IN
-        elif "HTTP 404" in err or "HTTP 403" in err:
+        elif "HTTP 404" in err:
             blank.note = NO_COPILOT
         else:
             blank.note = NOT_READ

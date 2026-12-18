@@ -119,6 +119,14 @@ def read_one(name: str) -> dict:
 
 
 def read_all(root: Path, fresh: bool = False) -> list[dict]:
+    """Never raises: a broken settings or cache file shows nothing rather than breaking the page or the list."""
+    try:
+        return _read_all(root, fresh)
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _read_all(root: Path, fresh: bool) -> list[dict]:
     on = shown(root)
     want = [n for n in READERS if on[n]]
     if not want:
