@@ -1,12 +1,13 @@
-"""Subscription use reader for Codex on a ChatGPT plan (ORCH-4398). Read only, no network, no login.
+"""Subscription use reader for a ChatGPT plan (ORCH-4398). Read only, no network, no login.
 
-Codex writes its own rate limits into its session logs (`<codex home>/sessions/YYYY/MM/DD/rollout-*.jsonl`): every
-`token_count` event carries `rate_limits` with a `primary` and a `secondary` window (`used_percent`,
+The helper tool of provider openai (its name, label and home folder come from its adapter: agents.json
+`session.chat_files`) writes its own rate limits into its session logs (`<home>/sessions/YYYY/MM/DD/rollout-*.jsonl`):
+every `token_count` event carries `rate_limits` with a `primary` and a `secondary` window (`used_percent`,
 `window_minutes`, `resets_at` in epoch seconds, or `resets_in_seconds` in older versions) and the `plan_type`.
-This reader takes the newest such event. It never opens Codex's sign-in file and never calls ChatGPT: the numbers
-are as fresh as the last Codex session on this computer (`fetched_at` says when).
+This reader takes the newest such event. It never opens the tool's sign-in file and never calls ChatGPT: the numbers
+are as fresh as the tool's last session on this computer (`fetched_at` says when).
 
-`read()` answers None when Codex is not set up here (no sessions folder), else one SubscriptionUse: status "ok"
+`read()` answers None when the tool is not set up here (no sessions folder), else one SubscriptionUse: status "ok"
 with its windows, or "not-readable" with a plain note (never an exception: a reader error never blocks a start).
 """
 
@@ -17,11 +18,41 @@ import json
 import math
 import os
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from pathlib import Path
 
 from . import SubscriptionUse, Window
 
-ENV = "ORCH_USAGE_CODEX_HOME"  # where Codex keeps its files (tests, unusual installs); else CODEX_HOME, ~/.codex
+ENV = (
+    "ORCH_USAGE_CHATGPT_HOME"  # where the tool keeps its files (tests, unusual installs); else its adapter's
+)
+
+
+_NONE = {"name": "chatgpt", "label": "ChatGPT", "dir_env": None, "home": ".chatgpt"}
+
+
+@cache
+def tool() -> dict | None:
+    """The helper tool on a ChatGPT plan, from the adapters: {"name", "label", "dir_env", "home"}; None when the
+    core is not importable here or no adapter of provider openai keeps session files."""
+    try:
+        from orch import agentsdata  # the core, imported when used (Usage starts fast)
+
+        adapters = agentsdata.load()["adapters"]
+    except Exception:  # noqa: BLE001 - no reader rather than a broken Usage
+        return None
+    for name, a in adapters.items():
+        files = ((a.get("session") or {}).get("chat_files")) or {}
+        if a.get("provider") == "openai" and files.get("home"):
+            label = a.get("label") or name
+            return {"name": name, "label": label, "dir_env": files.get("dir_env"), "home": files["home"]}
+    return None
+
+
+def _t() -> dict:
+    return tool() or _NONE
+
+
 FILES = 30  # the newest session logs looked at
 TAIL = 512 * 1024  # bytes read from the end of each log (the newest events are at the end)
 _WINDOWS = {300: "5h", 10080: "week"}
@@ -36,27 +67,33 @@ PLANS = {
     "enterprise": "Enterprise",
     "edu": "Edu",
 }
-NOT_READ = "Codex has not shown its limits yet. Start Codex once on this computer, then look again."
+
+
+def not_read() -> str:
+    t = _t()["label"]
+    return f"{t} has not shown its limits yet. Start {t} once on this computer, then look again."
 
 
 def home() -> Path:
-    explicit = os.environ.get(ENV) or os.environ.get("CODEX_HOME")
-    return Path(explicit) if explicit else Path.home() / ".codex"
+    t = _t()
+    explicit = os.environ.get(ENV) or (os.environ.get(t["dir_env"]) if t["dir_env"] else None)
+    return Path(explicit) if explicit else Path.home() / t["home"]
 
 
 def key_of(where: Path) -> str:
-    """Stable per Codex home on this computer (Codex's logs do not name the account, and the sign-in file is never
+    """Stable per tool home on this computer (the logs do not name the account, and the sign-in file is never
     read)."""
     try:
         text = str(where.resolve())
     except OSError:
         text = str(where)
-    return "x_" + hashlib.sha256(("codex:" + text).encode("utf-8")).hexdigest()[:16]
+    return "x_" + hashlib.sha256((_t()["name"] + ":" + text).encode("utf-8")).hexdigest()[:16]
 
 
 def label_of(plan) -> str:
     words = PLANS.get(str(plan or "").strip().lower())
-    return f"Codex (ChatGPT {words})" if words else "Codex (ChatGPT plan)"
+    t = _t()["label"]
+    return f"{t} (ChatGPT {words})" if words else f"{t} (ChatGPT plan)"
 
 
 def _num(v) -> float | None:
@@ -79,7 +116,7 @@ def _when(text) -> datetime | None:
 
 
 def _window(w, at: datetime | None) -> tuple[str, Window] | None:
-    """One of Codex's windows as Usage's ("5h", "week"); None for an empty or unknown one."""
+    """One of the tool's windows as Usage's ("5h", "week"); None for an empty or unknown one."""
     if not isinstance(w, dict):
         return None
     pct, minutes = _num(w.get("used_percent")), _num(w.get("window_minutes"))
@@ -117,7 +154,7 @@ def _event(line: str):
     if not isinstance(payload, dict) or payload.get("type") != "token_count":
         return None
     rl = payload.get("rate_limits")
-    if not isinstance(rl, dict) or rl.get("limit_id") not in (None, "codex"):
+    if not isinstance(rl, dict) or rl.get("limit_id") not in (None, _t()["name"]):
         return None  # another limit (such as "premium") is not the plan's window
     at = _when(d.get("timestamp"))
     windows = dict(w for w in (_window(rl.get(k), at) for k in ("primary", "secondary")) if w)
@@ -156,7 +193,7 @@ def _clock() -> datetime:
     return datetime.now(UTC)
 
 
-STARTED_AGAIN = "Started again since Codex last ran on this computer."
+STARTED_AGAIN = "Started again since it last ran on this computer."
 
 
 def _current(windows: dict[str, Window], now: datetime) -> dict[str, Window]:
@@ -183,5 +220,5 @@ def read(where: Path | None = None, now: datetime | None = None) -> Subscription
             if len(base.windows) < len(windows):
                 base.note = STARTED_AGAIN
             return base
-    base.status, base.note = "not-readable", NOT_READ
+    base.status, base.note = "not-readable", not_read()
     return base

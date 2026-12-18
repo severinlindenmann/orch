@@ -29,7 +29,7 @@
     add: t => t.split(':').slice(6).join(':') + ' added', check: t => nameOf(t) + ': checked', restore: t => removedName(t) + ' is back',
     seen: () => 'Warning', switcher: t => t === 'follow' ? 'Follow' : 'Take over',
     show: t => otherName(t) + (t.endsWith(':on') ? ' shown' : ' no longer shown')};
-  const OTHER_WORDS = {codex: 'Codex (ChatGPT plan)', copilot: 'GitHub Copilot'};
+  let OTHER_WORDS = {};  // id -> label, from the page's others.can_show and tiles
   const otherName = t => OTHER_WORDS[t.split(':')[0]] || 'Subscription';
   const removedName = id => model?.removed?.find(r => r.id === id)?.label || 'It';
 
@@ -568,7 +568,7 @@
     kids.push(h('span', {className: 'meta', text: a.type === 'subscription' && !g ? kindsLong(a.for || []) + modelWord + end : limitWords(a) + ' · ' + kindsShort(a.for || []) + modelWord + end}));
     return h('article', {className: 'card usage-tile' + (a.on ? '' : ' is-dim'), 'data-acc': a.id}, kids);
   }
-  // ORCH-4398: Codex and GitHub Copilot, shown only: their use, read only; helpers never start on them
+  // ORCH-4398: a ChatGPT plan and GitHub Copilot, shown only: their use, read only; helpers never start on them
   function otherTile(o) {
     const unread = o.status !== 'ok';
     const kids = [h('div', {className: 'usage-tile-h'}, h('strong', {text: o.label}),
@@ -931,6 +931,7 @@
         G.gw.map((a, i) => tile(a, G.gw.length > 1 ? i + 1 : 0, gwHost)), [gwHost, gw ? h('div', {className: 'usage-adds'}, gw.button) : null, gw ? gw.host : null]));
     } else later(gw);
     const oth = m.others || {tiles: [], can_show: []};
+    for (const c of [...(oth.can_show || []), ...(oth.tiles || [])]) if (c.id && c.label) OTHER_WORDS[c.id] = c.label;
     if (oth.tiles.length) parts.push(group('Other subscriptions', 'Shown only: helpers never start on these.', oth.tiles.map(otherTile)));
     for (const c of oth.can_show || []) adds.push({button: h('button', {type: 'button', className: 'btn outline sm', 'data-show': c.id, onclick: e => act('show', c.id + ':on', e.currentTarget)}, ic('plus', 14), ' Show ' + c.label), host: null});
     const under = [];

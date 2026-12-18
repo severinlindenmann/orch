@@ -581,12 +581,12 @@ def others_text(o: dict) -> str:
 
 
 def _show_cmd(args, root: Path) -> int:
-    """`orch usage show codex|copilot on|off`: list that subscription's use on the Usage page, or stop."""
+    """`orch usage show <tool>|copilot on|off`: list that subscription's use on the Usage page, or stop."""
     if args.state not in ("on", "off"):
         raise Refused(f"'{args.state}' is not on or off. Write: orch usage show {args.name} on, or off.")
     on = args.state == "on"
     changed = others.set_shown(root, args.name, on, _actor(args.by))
-    label = others.READERS[args.name]["label"]
+    label = others.readers()[args.name]["label"]
     row = others.read_one(args.name) if on else None
     text = (
         f"{label} is shown on the Usage page now (read only; helpers never start on it)."
@@ -1702,8 +1702,11 @@ def main(argv=None) -> int:
         s.add_argument("start", help="the start's id")
         if name == "finished":
             s.add_argument("--spent", help="what the helper really spent, in dollars, or unknown")
-    s = p("show", "Show a Codex or GitHub Copilot subscription's use on the Usage page (read only), or stop")
-    s.add_argument("name", choices=others.names(), help="codex or copilot")
+    s = p(
+        "show",
+        "Show a ChatGPT plan or GitHub Copilot subscription's use on the Usage page (read only), or stop",
+    )
+    s.add_argument("name", help="the helper tool on a ChatGPT plan, or copilot (orch usage list names them)")
     s.add_argument("state", help="on or off")
     s.add_argument("--by", help=BY)
     s = p("switching", "Turn switching accounts by itself on or off")

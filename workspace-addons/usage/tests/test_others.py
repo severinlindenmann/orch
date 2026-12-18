@@ -13,7 +13,8 @@ from conftest import jrun
 
 from orch_usage import acts, others, page, sources, store
 from orch_usage import cli as usage_cli
-from orch_usage.readers import codex, copilot
+from orch_usage.readers import chatgpt as codex
+from orch_usage.readers import copilot
 
 SAMPLES = Path(__file__).parent / "samples"
 
@@ -256,9 +257,8 @@ def test_page_click_becomes_the_show_command(ws):
 
 
 def test_unknown_name_is_refused(ws, cli):
-    with pytest.raises(SystemExit) as e:
-        cli("show", "gemini", "on")
-    assert e.value.code == 2
+    code, out, err = cli("show", "gemini", "on")
+    assert code != 0 and "not a subscription Usage can show" in out + err
     with pytest.raises(Exception, match="not a subscription Usage can show"):
         others.set_shown(ws, "gemini", True, "human:o")
 
@@ -309,3 +309,29 @@ def test_broken_settings_or_cache_show_nothing_never_an_error(ws, cli, no_switch
     assert [o["id"] for o in others.read_all(ws)] == ["codex"]
     others._settings(ws).write_text('{"show": [1]}', encoding="utf-8")
     assert others.read_all(ws) == []
+
+
+def test_the_chatgpt_plan_row_is_named_by_its_adapter():
+    from orch import agentsdata
+
+    name = codex.tool()["name"]
+    assert agentsdata.load()["adapters"][name]["provider"] == "openai"
+    assert others.names() == (name, "copilot")
+
+
+def test_without_the_core_only_copilot_is_offered(monkeypatch):
+    from orch import agentsdata
+
+    def gone():
+        raise ModuleNotFoundError("No module named 'orch'")  # as in a bare Usage process
+
+    monkeypatch.setattr(agentsdata, "load", gone)
+    codex.tool.cache_clear()
+    others.readers.cache_clear()
+    try:
+        assert codex.tool() is None and others.names() == ("copilot",)
+    finally:
+        monkeypatch.undo()
+        codex.tool.cache_clear()
+        others.readers.cache_clear()
+    assert len(others.names()) == 2

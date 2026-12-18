@@ -236,7 +236,7 @@ def others_view(rows: list[dict], root: Path) -> dict:
             }
         )
     on = others.shown(root)
-    can = [{"id": n, "label": r["label"]} for n, r in others.READERS.items() if not on[n]]
+    can = [{"id": n, "label": r["label"]} for n, r in others.readers().items() if not on[n]]
     return {"tiles": tiles, "can_show": can}
 
 
@@ -510,7 +510,7 @@ def build(data: dict, root: Path) -> dict:
         "runs_out": _runs_out(root, fc),
         "history": history_rows(root),
         "share": share.view(root, data["accounts"]),
-        # ORCH-4398: Codex and GitHub Copilot shown only (never a start's account), and the ones that can be turned on
+        # ORCH-4398: a ChatGPT plan and GitHub Copilot shown only (never a start's account), and the ones that can be turned on
         "others": others_view(data.get("others") or [], root),
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)
     }
