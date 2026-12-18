@@ -82,3 +82,9 @@ def test_store_error_is_one_line(capsys, monkeypatch):
     monkeypatch.setattr(store, "open_store", boom)
     code, _, err = run(capsys, "apply", str(SAMPLE), "--plan")
     assert code == 2 and err.strip() == "Refused: The store program /x is not installed on this server."
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the refusal is for a normal user")
+def test_check_on_the_server_needs_root(capsys, state_dir):
+    code, _, err = run(capsys, "check", str(SAMPLE))
+    assert code == 2 and "as root" in err and "--server" in err

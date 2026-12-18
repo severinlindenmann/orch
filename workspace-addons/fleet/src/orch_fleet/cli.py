@@ -12,8 +12,8 @@ import json
 import sys
 from pathlib import Path
 
+from . import firewall, runstate, store
 from . import plan as planmod
-from . import runstate, store
 from .fleetfile import Refused, load
 
 
@@ -38,6 +38,19 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("file", help="the fleet file (fleet.yaml)")
     a.add_argument("--plan", action="store_true", help="only show what would change; change nothing")
     a.add_argument("--json", action="store_true", help="machine-readable output")
+    c = sub.add_parser("check", help="check that the whole installation of the file works")
+    c.add_argument("file", help="the fleet file (fleet.yaml)")
+    c.add_argument("--server", help="run from another machine: the server's ssh name (user@host)")
+    c.add_argument(
+        "--server-file", default="/etc/orch-fleet/fleet.yaml", help="the file's place on the server"
+    )
+    c.add_argument("--public-ip", help="the server's public address (default: the relay host name's)")
+    c.add_argument("--ticket", help="attach the report to this ticket and record each check there")
+    c.add_argument(
+        "--no-agent", action="store_true", help="skip the one tiny call with each workspace's model key"
+    )
+    c.add_argument("--run", help=argparse.SUPPRESS)
+    c.add_argument("--json", action="store_true", help="machine-readable output")
     sv = sub.add_parser("server", help="relay and publish on this server (run as root)")
     ssub = sv.add_subparsers(dest="server_cmd", required=True)
     su = ssub.add_parser(
@@ -104,6 +117,81 @@ def _apply(args) -> int:
     return 0
 
 
+REMOTE = "/opt/orch/fleet/current/venv/bin/python"
+
+
+def _check(args) -> int:
+    import os
+    import socket
+
+    from . import apply, fleetcheck, serversetup
+
+    ff = load(Path(args.file), _secret_check)
+    sysm = serversetup.RealSystem()
+    rid = args.run or fleetcheck.run_id()
+    if args.server:
+        host = ff.server["relay"]["host"] if "relay" in ff.server else ff.server["publish"]["host"]
+        public_ip = args.public_ip or socket.gethostbyname(host)
+        lines = fleetcheck.outside(ff, sysm, public_ip)
+        remote = ["ssh", "-o", "BatchMode=yes", args.server, "sudo", "-n", REMOTE, "-P", "-m", "orch_fleet", "check",
+                  args.server_file, "--json", "--run", rid, *(["--no-agent"] if args.no_agent else [])]  # fmt: skip
+        r = sysm.run(remote, check=False)
+        try:
+            lines += json.loads(r.stdout)["checks"]
+        except (ValueError, KeyError):
+            lines.append(
+                fleetcheck._line("server part over ssh", False, (r.stderr or r.stdout).strip()[-200:])
+            )
+        if all(x["ok"] is not False for x in lines):  # the private network carried a full round trip
+            c = sysm.run(["ssh", "-o", "BatchMode=yes", args.server, "sudo", "-n", REMOTE, "-P", "-m", "orch_fleet",
+                          "server", "confirm"], check=False)  # fmt: skip
+            lines.append(fleetcheck._line("firewall confirmed", c.returncode == 0, c.stdout.strip()[:120]))
+        report = Path.cwd() / f"fleet-check-{ff.install}-{rid}.json"
+    else:
+        if os.geteuid() != 0:
+            raise Refused(
+                "On the server, orch fleet check runs as root (sudo); from another machine add --server."
+            )
+        private_ip = firewall.if_addr(sysm, ff.server["private_if"])
+
+        def as_user(w):
+            return apply.AsUser(sysm, w["user"], f"/home/{w['user']}")
+
+        lines = fleetcheck.inside(ff, sysm, store.open_store(ff.data.get("store")), as_user, private_ip, rid,
+                                  not args.no_agent)  # fmt: skip
+        report = runstate.ensure_dir() / f"fleet-check-{rid}.json"
+    result = {"install": ff.install, "run": rid, **fleetcheck.summary(lines)}
+    report.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    report.chmod(0o600)
+    if args.ticket:
+        _to_ticket(args.ticket, ff, rid, result, report, sysm)
+    if args.json:
+        print(json.dumps(result, indent=1))
+    else:
+        for x in lines:
+            mark = {True: "ok  ", False: "FAIL", None: "--  "}[x["ok"]]
+            print(f"{mark} {x['check']}: {x['line']}")
+        print(f"{result['passed']} passed, {result['failed']} failed, {result['not_checked']} not checked. "
+              f"Report: {report}")  # fmt: skip
+    return 0 if result["ok"] else 1
+
+
+def _to_ticket(ticket: str, ff, rid: str, result: dict, report: Path, sysm) -> None:
+    """The report on the ticket, and one record per check on a task of its own."""
+    import re
+
+    r = sysm.run(["orch", "check", "add", ticket, f"Fleet check of {ff.install} ({rid})"], check=False)
+    m = re.search(r"\[(c\d+)\]", r.stdout)
+    if not m:
+        raise Refused(f"Could not add a task on {ticket}: {(r.stderr or r.stdout).strip()[:200]}")
+    for x in result["checks"]:
+        sysm.run(["orch", "check", "record", ticket, m.group(1), "--cmd", f"{x['check']}: {x['line']}"[:300],
+                  "--exit", "0" if x["ok"] is not False else "1"], check=False)  # fmt: skip
+    sysm.run(
+        ["orch", "ticket", "attach", ticket, "--name", report.name], stdin=report.read_text(), check=False
+    )
+
+
 def _server(args) -> int:
     from . import serversetup
 
@@ -166,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
             return _apply(args)
         if args.cmd == "server":
             return _server(args)
+        if args.cmd == "check":
+            return _check(args)
     except (Refused, store.StoreError) as e:
         if getattr(args, "json", False):
             print(json.dumps({"ok": False, "refused": str(e)}))

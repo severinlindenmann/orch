@@ -383,6 +383,36 @@ class RealSystem(pinned.System):
         except OSError as e:
             raise Refused(f"No answer from {url.split('/admin')[0]}: {e}") from None
 
+    def get(self, url: str) -> tuple[int | None, str]:
+        """(status, first 4 KB of text) of a GET without redirects; (None, reason) when nothing answers."""
+        import urllib.error
+        import urllib.request
+
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+
+        try:
+            with urllib.request.build_opener(_NoRedirect).open(url, timeout=15) as r:
+                return r.status, r.read(4096).decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, ""
+        except OSError as e:
+            return None, str(e)
+
+    def post_json(self, url: str, headers: dict, body: dict) -> tuple[int | None, dict | None]:
+        status, data = self.http_json("POST", url, headers, body)
+        return status, data
+
+    def tcp_open(self, host: str, port: int) -> bool:
+        import socket
+
+        try:
+            with socket.create_connection((host, port), timeout=5):
+                return True
+        except OSError:
+            return False
+
     def user_info(self, name: str) -> tuple[int, str, list[str]]:
         import grp
         import pwd
