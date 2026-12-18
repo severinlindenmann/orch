@@ -1353,7 +1353,30 @@ class _Parser(argparse.ArgumentParser):
         self.exit(2, f"Refused: {message}. Run {self.prog} --help.\n")
 
 
+def _rules_read(argv) -> int | None:
+    """`orch usage rules now|past` (ORCH-4334): the two reads of the rules page. Hidden: not a parser command, so
+    help never lists it. None when argv is something else."""
+    a = list(sys.argv[1:] if argv is None else argv)
+    d = os.environ.get("ORCH_ROOT", ".")
+    if len(a) >= 2 and a[0] == "--dir":
+        d, a = a[1], a[2:]
+    if len(a) != 2 or a[0] != "rules" or a[1] not in ("now", "past"):
+        return None
+    from . import rulelines
+
+    root = _root(d)
+    print(
+        json.dumps(
+            {"line": rulelines.now_line(root)} if a[1] == "now" else rulelines.past(root), ensure_ascii=False
+        )
+    )
+    return 0
+
+
 def main(argv=None) -> int:
+    done = _rules_read(argv)
+    if done is not None:
+        return done
     ap = _Parser(prog="orch usage")
     ap.add_argument(
         "--dir",
