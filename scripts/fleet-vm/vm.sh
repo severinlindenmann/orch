@@ -20,7 +20,7 @@ SYSTEM=$1; SCRIPT=$2; shift 2
 [ -f "$SCRIPT" ] || { echo "No test script at $SCRIPT." >&2; exit 2; }
 command -v incus >/dev/null || { echo "incus is not installed on this machine (see ORCH-4478)." >&2; exit 2; }
 
-NAME=fleet-test-$SYSTEM
+NAME=fleet-test-${SYSTEM//./}  # incus names: letters, digits and hyphens only
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}/fleet-vm
 mkdir -p "$STATE"
 exec 9>"$STATE/lock"
@@ -52,12 +52,12 @@ incus launch "$IMAGE" "$NAME" --vm \
   -c cloud-init.user-data="$USERDATA" >/dev/null
 
 ip=""
-for _ in $(seq 1 120); do  # the agent and an address come up after boot
+for _ in $(seq 1 300); do  # the agent and an address come up after boot (nested arm64 on orch-edge: 3-8 min)
   ip=$(incus list "$NAME" -c 4 -f csv 2>/dev/null | grep -oE '^[0-9.]+' | head -1 || true)
   [ -n "$ip" ] && incus exec "$NAME" -- cloud-init status --wait >/dev/null 2>&1 && break
   sleep 3
 done
-[ -n "$ip" ] || { echo "The VM got no address within 6 minutes." >&2; exit 1; }
+[ -n "$ip" ] || { echo "The VM got no address within 15 minutes." >&2; exit 1; }
 # The VM's host key comes through incus itself (not over the network), so ssh checks it like any other host
 KNOWN=$STATE/known_hosts-$SYSTEM
 incus exec "$NAME" -- cat /etc/ssh/ssh_host_ed25519_key.pub | awk -v ip="$ip" '{print ip, $1, $2}' > "$KNOWN"
