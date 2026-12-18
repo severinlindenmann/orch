@@ -28,6 +28,7 @@ def main(argv: list[str]) -> int:
         print("Refused: run it as root.", file=sys.stderr)
         return 2
     path = Path(argv[0])
+    os.umask(0o022)  # first-boot.sh runs under 077; the shared orch and the services' folders are for others too
     try:
         ff = load(
             path, lambda text: None
