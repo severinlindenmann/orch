@@ -1,0 +1,178 @@
+/* ORCH-4507 Queue tab drafts A, B, C. The one draft sheet (DESIGN.md rule 3): tokens and components come from the
+   master; what is here is the new look the drafts propose (stepper, time line, ticket rows with a place, flow cards,
+   arrows). Every rule sits under the drafts' own body class .q47. Product pages never link this file. */
+.q47 #q47 { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; padding-bottom: var(--s8); }
+.q47 .q47-body, .q47 .q47-main { display: grid; gap: var(--s4); min-width: 0; align-content: start; }
+.q47 .q47-say { margin: 0; line-height: 24px; }
+.q47 .q47-say[hidden] { display: none; }
+.q47 .q47-card .card-h h2, .q47 .q47-tl .card-h h2, .q47 .q47-set .card-h h2 { margin: 0; }
+.q47 .skeleton-page .card-h .skeleton { max-width: 160px; }
+.q47 .q47-sk-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); }
+
+/* draft switcher (draft chrome, not part of the product) */
+.q47 .q47-drafts { display: flex; align-items: center; gap: var(--s2) var(--s3); flex-wrap: wrap; padding: var(--s2) var(--s3); border: 1px dashed var(--border-strong); border-radius: var(--radius-card); font-size: var(--fs-meta); color: var(--text-muted); }
+.q47 .q47-drafts a { color: var(--text-muted); text-decoration: none; padding: 2px var(--s2); border-radius: 4px; }
+.q47 .q47-drafts a:hover { color: var(--text); background: var(--surface-2); }
+.q47 .q47-drafts a[aria-current] { color: var(--text); background: var(--surface-3); }
+
+/* a ticket named in a sentence, and a ticket's name as the way to its detail */
+.q47 .q47-ref { display: inline; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 500; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
+.q47 .q47-ref:hover { text-decoration-color: var(--text); }
+.q47 .q47-ref .key, .q47 .q47-node-t .key { display: inline-block; margin-left: 6px; font: 400 12px/16px var(--font-mono); color: var(--text-faint); text-decoration: none; }
+.q47 .q47-tk { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; max-width: 100%; min-height: 24px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 500; text-align: left; cursor: pointer; }
+.q47 .q47-tk:hover .q47-tt { text-decoration: underline; text-underline-offset: 2px; }
+.q47 .q47-tk .key, .q47 .q47-bar-t .key { font: 400 12px/16px var(--font-mono); color: var(--text-faint); flex: none; }
+.q47 .q47-tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* number with a minus and a plus: one click a step */
+.q47 .q47-step { display: inline-flex; align-items: center; gap: var(--s1); flex: none; }
+.q47 .q47-step-v { min-width: 64px; text-align: center; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* settings, stacked (A: side panel, C: pop-over) */
+.q47 .q47-set-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s3); align-items: center; padding: var(--s2) var(--s4); }
+.q47 .q47-set-stack .q47-step-v { min-width: 48px; }
+.q47 .q47-set-row + .q47-set-row, .q47 .q47-set-foot { border-top: 1px solid var(--border); }
+.q47 .q47-set-t { display: grid; gap: 2px; min-width: 0; }
+.q47 .q47-set-t p { margin: 0; }
+.q47 .q47-set-t p:empty { display: none; }
+.q47 .q47-set-foot { display: grid; gap: var(--s2); justify-items: start; padding: var(--s3) var(--s4) var(--s2); }
+.q47 .q47-budget { width: 100%; }
+.q47 .q47-gear { position: relative; flex: none; margin-left: auto; }
+.q47 .q47-pop { padding: 0; width: min(380px, calc(100vw - 32px)); max-width: none; gap: 0; }
+.q47 .q47-chead { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; }
+.q47 .q47-chead .q47-say { flex: 1 1 320px; }
+
+/* settings as one compact bar (B) */
+.q47 .q47-setbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3) var(--s5); padding: var(--s3) var(--s4); }
+.q47 .q47-set-item { display: inline-flex; align-items: center; gap: var(--s2); min-height: 32px; }
+.q47 .q47-set-l { color: var(--text-muted); white-space: nowrap; }
+.q47 .q47-setbar-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s5); padding: var(--s2) var(--s4); border-top: 1px solid var(--border); }
+.q47 .q47-setbar-foot > p { margin: 0; flex: 1 1 280px; }
+.q47 .q47-setbar-foot .q47-budget { flex: 0 1 280px; width: auto; }
+
+/* one ticket as a row: place or state, name, its one reason, what you can do */
+.q47 .q47-row { flex-wrap: wrap; gap: var(--s2) var(--s3); }
+.q47 .q47-row-main { display: grid; gap: 2px; flex: 1 1 280px; min-width: 0; }
+.q47 .q47-row-main p { margin: 0; }
+.q47 .q47-row .row-acts { flex-wrap: wrap; }
+.q47 .q47-row .menu { position: relative; }
+.q47 .q47-n { display: grid; place-items: center; flex: none; min-width: 24px; height: 24px; border-radius: 99px; background: var(--surface-3); color: var(--text-muted); font: 500 12px/16px var(--font-mono); }
+.q47 .q47-row.is-ref .q47-tk { font-weight: 400; color: var(--text-muted); }
+.q47 .q47-ind1, .q47 .q47-ind2 { position: relative; padding-left: 44px; }
+.q47 .q47-ind2 { padding-left: 72px; }
+.q47 .q47-ind1::before, .q47 .q47-ind2::before { content: ''; position: absolute; left: 24px; top: 0; width: 12px; height: 22px; border-left: 1px solid var(--border-strong); border-bottom: 1px solid var(--border-strong); border-bottom-left-radius: 6px; }
+.q47 .q47-ind2::before { left: 52px; }
+.q47 .menu-item[aria-checked=true] { color: var(--text); }
+
+/* A: the time line. One lane per helper; it scrolls sideways inside its own box, never the page. */
+.q47 .q47-tl { --lw: 232px; }
+.q47 .q47-tl-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
+.q47 .q47-tl-scroll:focus-visible { outline-offset: -2px; }
+.q47 .q47-tl-canvas { position: relative; width: calc(var(--lw) + var(--w)); min-width: 100%; }
+.q47 .q47-lane, .q47 .q47-axis { display: flex; }
+.q47 .q47-lane { border-top: 1px solid var(--border); }
+.q47 .q47-lane-l { position: sticky; left: 0; z-index: 3; flex: none; width: var(--lw); display: grid; gap: 2px; align-content: center; padding: var(--s2) var(--s3); background: var(--surface); border-right: 1px solid var(--border-strong); min-width: 0; }
+.q47 .q47-lane-l .meta { display: flex; align-items: center; gap: 6px; }
+.q47 .q47-lane-n { font-size: var(--fs-meta); line-height: 16px; color: var(--text-faint); }
+.q47 .q47-lane-t { position: relative; flex: 1 0 var(--w); height: 56px; background-image: repeating-linear-gradient(90deg, var(--border) 0 1px, transparent 1px var(--tick, 60px)); background-position: var(--t0, 0) 0; }
+.q47 .q47-axis .q47-lane-t { height: 28px; background: none; }
+.q47 .q47-axis .q47-lane-l { border-right-color: transparent; }
+.q47 .q47-tick { position: absolute; top: 6px; padding-left: var(--s1); font-size: var(--fs-meta); line-height: 16px; color: var(--text-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.q47 .q47-tick.is-now { color: var(--text); font-weight: 500; }
+.q47 .q47-tl-h { border-top: 1px solid var(--border); background: var(--surface-2); }
+.q47 .q47-tl-h span { position: sticky; left: 0; display: inline-block; padding: var(--s1) var(--s3); font-size: var(--fs-meta); line-height: 16px; font-weight: 500; color: var(--text-muted); }
+.q47 .q47-bar { position: absolute; top: var(--s2); height: 40px; z-index: 2; display: grid; align-content: center; min-width: 0; padding: 2px var(--s2); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-2); color: var(--text); font: inherit; text-align: left; overflow: hidden; cursor: pointer; }
+.q47 .q47-bar:hover { border-color: var(--text); }
+.q47 .q47-bar.is-run { padding: 0; border: 0; border-radius: var(--radius); background: var(--info-soft); cursor: default; }
+.q47 .q47-bar.is-run.is-open { padding: 0 var(--s2); border-radius: var(--radius) 0 0 var(--radius); background: linear-gradient(90deg, var(--info-soft), transparent); }
+.q47 .q47-bar.is-after { border-style: dashed; background: var(--surface); }
+.q47 .q47-lane.is-timed .q47-lane-t { display: flex; align-items: center; justify-content: flex-end; }
+.q47 .q47-edge { position: sticky; right: var(--s2); margin: 0 var(--s2); z-index: 2; }
+.q47 .q47-bar-t { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-weight: 500; line-height: 18px; }
+.q47 .q47-bar-m { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-meta); line-height: 16px; color: var(--text-muted); }
+.q47 .q47-legend { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); margin: 0; padding: var(--s2) var(--s4); border-top: 1px solid var(--border); }
+.q47 .q47-sw { display: inline-block; width: 16px; height: 10px; margin-right: 6px; border-radius: 2px; vertical-align: -1px; }
+.q47 .q47-sw.is-run { background: var(--info-soft); }
+.q47 .q47-sw.is-next { background: var(--surface-2); border: 1px solid var(--border-strong); }
+.q47 .q47-sw.is-after { border: 1px dashed var(--border-strong); }
+.q47 .q47-sw.is-arrow { height: 0; border-top: 2px solid var(--border-strong); border-radius: 0; vertical-align: middle; }
+.q47 .q47-sw.is-arrow.is-dash { border-top-style: dashed; }
+
+/* arrows from the ticket that is waited for to the ticket that waits (A and C) */
+.q47 .q47-links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 1; }
+.q47 .q47-link { fill: none; stroke: var(--border-strong); stroke-width: 1.5; }
+.q47 .q47-link.is-dash { stroke-dasharray: 4 4; }
+.q47 .q47-ah { fill: var(--border-strong); }
+
+/* C: what starts what */
+.q47 .q47-story h2 { margin: 0; font-size: var(--fs-3); line-height: 20px; }
+.q47 .q47-story ol { margin: var(--s2) 0 0; padding-left: 20px; display: grid; gap: var(--s2); max-width: var(--reading-width); line-height: 22px; }
+.q47 .q47-story p { margin: var(--s2) 0 0; }
+.q47 .q47-flow { position: relative; display: grid; min-width: 0; }
+.q47 .q47-fr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--s3) var(--s8); align-items: start; padding: var(--s3) 0; border-top: 1px solid var(--border); }
+.q47 .q47-fhead { border-top: 0; padding: 0 0 var(--s2); }
+.q47 .q47-fb, .q47 .q47-fc { display: grid; gap: var(--s3); min-width: 0; align-content: start; }
+.q47 .q47-br { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3) var(--s8); align-items: start; }
+.q47 .q47-none { margin: 0; align-self: center; padding: var(--s3) 0; }
+.q47 .q47-node { position: relative; z-index: 2; display: grid; gap: var(--s1); min-width: 0; padding: var(--s3); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.q47 .q47-node:hover { border-color: var(--border-strong); }
+.q47 .q47-node.is-running { background: var(--surface-2); }
+.q47 .q47-node.is-after { border-style: dashed; border-color: var(--border-strong); }
+.q47 .q47-node-k { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); flex-wrap: wrap; }
+.q47 .q47-node-t { font-weight: 500; line-height: 20px; overflow-wrap: anywhere; }
+.q47 .q47-node-m { font-size: var(--fs-meta); line-height: 16px; color: var(--text-muted); }
+.q47 .q47-flow .q47-legend { border-top: 1px solid var(--border); padding: var(--s3) 0 0; }
+
+/* the detail of one ticket (side sheet) */
+.q47 .q47-sheet { display: grid; gap: var(--s3); }
+.q47 .q47-sheet p, .q47 .q47-sheet ol { margin: 0; }
+.q47 .q47-sheet ol { padding-left: 20px; display: grid; gap: var(--s1); }
+.q47 .q47-facts { display: grid; gap: var(--s1); margin: 0; }
+.q47 .q47-facts div { display: flex; gap: var(--s3); }
+.q47 .q47-facts dt { flex: 0 0 112px; color: var(--text-muted); }
+.q47 .q47-facts dd { margin: 0; min-width: 0; }
+.q47 .q47-sheet-acts { padding-top: var(--s2); }
+
+/* narrow page: everything stacks; only the time line still scrolls, inside its box */
+@media (max-width: 1099px) {
+  .q47 .q47-cols { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 899px) {
+  .q47 .q47-fr, .q47 .q47-br { grid-template-columns: minmax(0, 1fr); }
+  .q47 .q47-fhead { display: none; }
+  .q47 .q47-fb, .q47 .q47-then { padding-left: var(--s5); }
+  .q47 .q47-then:empty { display: none; }
+  .q47 .q47-sk-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .q47 .q47-tl { --lw: 0px; }
+  .q47 .q47-lane { flex-direction: column; }
+  .q47 .q47-lane-t { flex: none; width: max(100%, var(--w)); }
+  .q47 .q47-lane-l { width: max-content; max-width: min(320px, calc(100vw - 48px)); padding-bottom: 0; border-right: 0; }
+  .q47 .q47-axis .q47-lane-l { display: none; }
+  .q47 .q47-tt { white-space: normal; }
+  .q47 .q47-lane-l .q47-tt { white-space: nowrap; }
+  .q47 .q47-row .row-acts { flex: 1 1 100%; }
+  .q47 .q47-ind1, .q47 .q47-ind2 { padding-left: 36px; }
+  .q47 .q47-ind1::before, .q47 .q47-ind2::before { left: 16px; }
+  .q47 .q47-ind2 { padding-left: 52px; }
+  .q47 .q47-ind2::before { left: 32px; }
+  .q47 .q47-set-item { flex: 1 1 100%; justify-content: space-between; }
+  .q47 .q47-setbar-foot .q47-budget { flex-basis: 100%; }
+}
+
+/* second round (challenge on ORCH-4507) */
+.q47 .q47-note { margin: 0; }
+.q47 .q47-card .card-h .muted { font-size: var(--fs-meta); }
+.q47 .q47-sep { margin-top: var(--s1); border-top: 1px solid var(--border); border-radius: 0; }
+.q47 p.q47-sep { padding-top: var(--s2); }
+.q47 .q47-menu-long { width: min(320px, calc(100vw - 32px)); }
+.q47 .q47-menu-long .menu-item { min-width: 0; }
+.q47 .q47-fhead h3 { margin: 0; font-size: var(--fs-3); line-height: 20px; }
+.q47 .q47-fhead p { margin: 2px 0 0; }
+.q47 .q47-fhead.is-second { display: block; margin-top: var(--s4); padding: var(--s4) 0 var(--s2); border-top: 1px solid var(--border-strong); }
+.q47 .q47-story .btn { margin-top: var(--s2); }
+.q47 .q47-fb:empty { display: none; }
+@media (max-width: 899px) { .q47 .q47-fhead { display: block; } .q47 .q47-fhead .q47-fb { display: none; } }
+.q47 .q47-cols { --panel-width: 336px; }
+.q47 .q47-set-stack .q47-step-v { min-width: 0; padding: 0 var(--s1); white-space: nowrap; }
