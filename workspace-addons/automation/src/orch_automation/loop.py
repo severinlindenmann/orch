@@ -1134,14 +1134,15 @@ class Scheduler:
         ):  # an Inbox address call waits there (ORCH-4006)
             wid = body.get("webhook_id")
             frm = str(m.get("from") or "")
-            # ORCH-4404: the relay itself writes `from` (webhook:<id>); the check goes by that id
+            # ORCH-4404: the relay itself writes `from` (webhook:<id>); the ticket match and the check both go
+            # by that one id, so a body naming another webhook can never pick an unchecked ticket
             checked_id = frm.split(":", 1)[1] if frm.startswith("webhook:") else str(wid)
             for t in read_tickets(self.root):
                 w = t.get("waiting_on") or {}
                 if (
                     t["status"] == "waiting"
                     and w.get("kind") == "external"
-                    and w.get("ref") in (wid, m.get("from"))
+                    and w.get("ref") in (checked_id, m.get("from"))
                 ):
                     # ORCH-4404: a webhook made with --check-first is checked before it wakes the ticket;
                     # a suspicious call waits as a Release or Drop card (core keeps it, per message id)

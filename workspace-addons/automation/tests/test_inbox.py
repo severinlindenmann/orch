@@ -463,3 +463,19 @@ def test_the_check_goes_by_the_relay_set_sender_id(ws):
     Scheduler(ws).tick(T(8))
     gate = next(a for a in names(ws) if a[:3] == ["relay", "webhook", "gate"])
     assert gate[gate.index("--webhook") + 1] == "wh_realaddr00"
+
+
+def test_a_body_naming_another_webhook_wakes_nothing(ws):
+    add_ticket(ws, "t_hook0013", status="waiting", waiting_on={"kind": "external", "ref": "wh_unchecked0"})
+    relay_on(
+        ws,
+        [
+            {
+                "id": "m_13",
+                "type": "webhook",
+                "from": "webhook:wh_checked000",
+                "body": {"webhook_id": "wh_unchecked0", "payload": "x"},
+            }
+        ],
+    )
+    assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
