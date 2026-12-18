@@ -30,11 +30,7 @@ impl Dev {
 async fn device(t: &T, ws: &[&Ws], kind: &str, seed: Option<u8>) -> Dev {
     let ids: Vec<&str> = ws.iter().map(|w| w.id.as_str()).collect();
     let (s, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": format!("My {kind}"), "kind": "phone", "workspaces": ids})),
-        )
+        .phone_code(&ids, json!({"name": format!("My {kind}"), "kind": "phone"}))
         .await;
     assert_eq!(s, 201, "{v}");
     let code = v["link"]
@@ -285,14 +281,7 @@ async fn a_device_reads_only_its_own_feed() {
     assert_eq!(r.status(), 200);
     // the list is read at read time: dropping the workspace hides its rows at once
     assert_eq!(ids(&feed(&t, &mine, "").await).len(), 1);
-    let (s, _) = t
-        .admin_json(
-            "PATCH",
-            &format!("/admin/api/phones/{}", mine.id),
-            Some(json!({"workspaces": [fern.id]})),
-        )
-        .await;
-    assert_eq!(s, 200);
+    t.set_rights(&t.person_of(&mine.id), &[&fern.id]).await; // ORCH-4504: rights of the phone's person
     assert!(ids(&feed(&t, &mine, "").await).is_empty());
 }
 

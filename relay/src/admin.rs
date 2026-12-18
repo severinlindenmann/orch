@@ -1487,6 +1487,10 @@ async fn busiest(
     Ok(Json(json!({ "items": items })))
 }
 
+/// ORCH-4504: the refusal when a phone's own workspace list is given.
+const PHONE_FOLLOWS_PERSON: &str =
+    "A phone reaches what its person may. Give the person access to workspaces on People.";
+
 async fn add_phone(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -1510,16 +1514,28 @@ async fn add_phone(
         _ => return Err(invalid("`kind` is phone.")),
     };
     let c = app.db.lock().unwrap();
-    let ws = check_ws_list(&c, &v["workspaces"])?;
-    // A phone with no workspace pairs fine and then reaches nothing.
-    if ws.is_empty() {
-        return Err(invalid("Pick at least one workspace the phone can reach."));
+    // ORCH-4504: a phone always belongs to a person and reaches what the person may; it has no list of its own
+    if !v["workspaces"].is_null() {
+        return Err(invalid(PHONE_FOLLOWS_PERSON));
     }
+    let person = match v["person"].as_str() {
+        Some(p) if !p.is_empty() => p.to_string(),
+        _ => return Err(invalid("Pick the person this phone belongs to.")),
+    };
+    let known: bool = c.query_row(
+        "SELECT COUNT(*)>0 FROM people WHERE id=?1",
+        [&person],
+        |r| r.get(0),
+    )?;
+    if !known {
+        return Err(invalid("No such person."));
+    }
+    let ws = crate::webapp::phone_reach(&c, &person)?;
     let pid = rand_id("ph_", 10);
     let code = rand_token("pc_", 16);
     c.execute(
-        "INSERT INTO phones(id,name,workspaces,created_at,kind) VALUES(?1,?2,?3,?4,?5)",
-        params![pid, name, serde_json::to_string(&ws).unwrap(), now(), kind],
+        "INSERT INTO phones(id,name,workspaces,created_at,kind,person_id) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![pid, name, serde_json::to_string(&ws).unwrap(), now(), kind, person],
     )?;
     c.execute(
         "INSERT INTO pair_codes(hash,phone_id,expires_at) VALUES(?1,?2,?3)",
@@ -1581,28 +1597,11 @@ async fn edit_phone(
         }
         _ => {}
     }
-    let old = store::phone_workspaces(&c, &id);
-    let n = c.execute(
-        "UPDATE phones SET workspaces=?2 WHERE id=?1",
-        params![id, serde_json::to_string(&ws).unwrap()],
-    )?;
-    if n == 0 {
-        return Err(not_found("No such phone."));
+    // ORCH-4504: a phone reaches what its person may; it has no list of its own
+    if kind.is_some() {
+        return Err(invalid(PHONE_FOLLOWS_PERSON));
     }
-    for w in old.iter().filter(|w| !ws.contains(w)) {
-        store::forget_group_mutes_of(&c, &id, w);
-    }
-    // Workspaces that gained or lost the phone refresh their phone list.
-    let changed: Vec<String> = old
-        .iter()
-        .filter(|w| !ws.contains(w))
-        .chain(ws.iter().filter(|w| !old.contains(w)))
-        .cloned()
-        .collect();
-    if !changed.is_empty() {
-        store::bump_and_hint(&c, &app.key, &changed)?;
-    }
-    Ok(StatusCode::OK)
+    Err(not_found("No such phone."))
 }
 
 async fn del_phone(
