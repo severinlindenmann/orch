@@ -129,11 +129,12 @@ def forget(root: Path, name: str) -> bool:
     if d is None:
         return False
     gone = False
-    for suffix in (".json", ".pending.json"):
-        p = _path(d, name, suffix)
-        with contextlib.suppress(FileNotFoundError):
-            p.unlink()
-            gone = gone or suffix == ".json"
+    with lock(root, name):  # never while a refresh writes: a signed-out server does not come back
+        for suffix in (".json", ".pending.json"):
+            p = _path(d, name, suffix)
+            with contextlib.suppress(FileNotFoundError):
+                p.unlink()
+                gone = gone or suffix == ".json"
     return gone
 
 
@@ -184,6 +185,12 @@ def target(root: Path, name: str) -> dict:
     got, why = mcplist.shape(raw)
     if got is None:
         raise Refused(f"{name} cannot get a sign-in: {why}.")
+    state = next((e for e in mcplist.entries(root) if e["name"] == name and e["source"] == source), {})
+    if state.get("state") != "on":
+        raise Refused(
+            f"{name} is not on the list helpers get yet ({state.get('why') or 'not used'}). "
+            f"Give it its OK first: orch mcp ok {name}"
+        )
     return {"name": name, "source": source, "server": got, "where": where(got)}
 
 
@@ -198,11 +205,11 @@ def where(server: dict) -> str:
 
 def env_name(name: str) -> str:
     """The environment name an address server's token travels under: ORCH_MCP_<NAME>_<4 hex>, dash as
-    underscore; the short hash of the exact name keeps `a-b` and `a_b` apart."""
+    underscore; the hash of the exact name keeps `a-b` and `a_b` apart (refs() also refuses any duplicate)."""
     import hashlib
 
     return (
-        PREFIX + name.upper().replace("-", "_") + "_" + hashlib.sha256(name.encode()).hexdigest()[:4].upper()
+        PREFIX + name.upper().replace("-", "_") + "_" + hashlib.sha256(name.encode()).hexdigest()[:10].upper()
     )
 
 
@@ -236,7 +243,7 @@ def check_token(value: str) -> str:
     v = (value or "").strip()
     if not v:
         raise Refused("No token was given. Paste it on the line orch asks for (it is not shown).")
-    if len(v) > TOKEN_MAX or any(ord(c) < 0x21 or ord(c) == 0x7F for c in v.replace(" ", "!")):
+    if len(v) > TOKEN_MAX or any(not 0x21 <= ord(c) <= 0x7E for c in v.replace(" ", "!")):
         raise Refused("This does not look like a token: one line of letters, digits and signs.")
     if len(v) < 8:
         raise Refused("This token is too short to hide safely in records: at least 8 characters.")
@@ -301,7 +308,8 @@ def save_token(
         if not env:
             raise Refused("Say which variable the program reads its key from: --env NAME")
         doc["env"] = _check_env(root, t["name"], env)
-    _save(root, doc)
+    with lock(root, t["name"]):
+        _save(root, doc)
     return {
         "name": t["name"],
         "source": t["source"],
@@ -313,6 +321,11 @@ def save_token(
 
 def save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
     """Keep the outcome of orch's sign-in flow (mcpoauth.finish) for target t."""
+    with lock(root, t["name"]):
+        _save_oauth(root, t, tokens, oauth)
+
+
+def _save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
     _save(
         root,
         {
@@ -387,7 +400,11 @@ def refs(root: Path, servers: dict[str, dict], sources: dict[str, str] | None = 
             }
         elif rec.get("env"):
             out[name] = {"var": rec["env"], "env": rec["env"]}
-    return out
+    seen: dict[str, int] = {}
+    for r in out.values():
+        seen[r["var"]] = seen.get(r["var"], 0) + 1
+    # two servers on one variable would get each other's key: neither gets one (fail closed)
+    return {n: r for n, r in out.items() if seen[r["var"]] == 1}
 
 
 def _sources(root: Path) -> dict[str, str]:

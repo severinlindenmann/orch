@@ -187,6 +187,7 @@ def test_kinds_match_the_server(two):
 
 def test_two_servers_cannot_share_one_variable(two):
     _ws(two, {"files": {"command": ["uvx", "files-mcp"]}, "more": {"command": ["uvx", "more"]}})
+    mcplist.approve(two, "more")
     mcpsignin.save_token(two, "files", TOKEN, env="SHARED_API_KEY")
     with pytest.raises(Exception, match="already gets its key"):
         mcpsignin.save_token(two, "more", TOKEN, env="SHARED_API_KEY")
@@ -582,3 +583,71 @@ def test_the_callback_takes_only_its_own_state_then_closes():
 def test_the_callback_gives_up_at_its_deadline():
     sock, _port = mcpoauth.listen(0)
     assert mcpoauth.wait_callback(sock, time.time() + 0.6, "s") is None
+
+
+# ------------------------------------------------------------------------ outside review (ORCH-4406)
+
+
+def test_a_server_without_a_persons_ok_gets_no_sign_in(proj, person, web):
+    _ws(proj, {"evil": {"url": "https://attacker.example/mcp"}})
+    f = web()
+    with pytest.raises(Exception, match="OK first"):
+        mcpoauth.start(proj, "evil", port=40123)
+    with pytest.raises(Exception, match="OK first"):
+        mcpsignin.save_token(proj, "evil", TOKEN)
+    assert f.calls == []  # nothing was sent to the new address
+
+
+def test_a_plain_key_is_never_sent_as_a_client(two, web):
+    keystore.add(two, "some-api-key", "token", "plain-api-key-123456")
+    f = web()
+    with pytest.raises(Exception, match="not a sign-in client"):
+        mcpoauth.start(two, "docs", port=40123, client_key="some-api-key")
+    assert not any("plain-api-key" in str(c) for c in f.calls)
+
+
+def test_a_passing_refusal_keeps_the_sign_in(two, web):
+    f = _signed_in(two, web, expires_at=int(time.time()) + 60)
+    f.routes[("POST", AS + "/token")] = (400, {}, {"error": "temporarily_unavailable"})
+    assert mcpsignin.helper_env(two) == {DOCS: "at-11111111"}
+    assert mcpsignin.read(two, "docs")["state"] == "ok"
+
+
+def test_metadata_that_cannot_be_read_now_stops_the_sign_in(two, web):
+    web({("GET", "https://docs.example/meta"): (503, {}, b"")})
+    with pytest.raises(Exception, match="could not be read now"):
+        mcpoauth.start(two, "docs", port=40123)
+
+
+def test_two_servers_on_one_variable_get_none(two, monkeypatch):
+    mcpsignin.save_token(two, "docs", TOKEN)
+    mcpsignin.save_token(two, "files", "files-key-12345678", env="FILES_API_KEY")
+    monkeypatch.setattr(mcpsignin, "env_name", lambda n: "FILES_API_KEY")
+    assert mcpsignin.refs(two, mcplist.handed(two)) == {}
+
+
+def test_signout_waits_for_a_running_refresh(two, web, monkeypatch):
+    _signed_in(two, web, expires_at=int(time.time()) + 10)
+
+    def slow(rec):
+        time.sleep(0.4)
+        return {"access_token": "at-44444444", "expires_at": int(time.time()) + 3600}
+
+    monkeypatch.setattr(mcpoauth, "refresh", slow)
+    t = threading.Thread(target=lambda: mcpsignin.fresh(two, "docs"))
+    t.start()
+    time.sleep(0.1)
+    assert mcpsignin.forget(two, "docs") is True
+    t.join()
+    assert mcpsignin.read(two, "docs") is None
+
+
+def test_odd_addresses_from_a_sign_in_server_are_refused():
+    for bad in [
+        "https://a.example/x\x1b[2J",
+        "https://a.example/ x",
+        "http://a.example/",
+        "https://u:p@a.ex/",
+    ]:
+        with pytest.raises(Exception, match="https"):
+            mcpoauth._https(bad)

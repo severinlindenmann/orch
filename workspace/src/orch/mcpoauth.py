@@ -86,7 +86,14 @@ def _https(url) -> str:
     if not isinstance(url, str):
         raise Refused("The sign-in server named an address that is not an https address.")
     p = urllib.parse.urlsplit(url.strip())
-    if p.scheme != "https" or not p.hostname or p.username or p.password or p.fragment:
+    if (
+        re.search(r"[\x00-\x20\x7f-\x9f]", url.strip())
+        or p.scheme != "https"
+        or not p.hostname
+        or p.username
+        or p.password
+        or p.fragment
+    ):
         raise Refused("The sign-in server named an address that is not an https address.")
     return url.strip()
 
@@ -103,6 +110,8 @@ def _json(status: int, raw: bytes) -> dict | None:
 
 def _get(url: str) -> dict | None:
     status, _h, raw = fetch("GET", _https(url), {"Accept": "application/json"}, None)
+    if status not in (200, 404, 410):  # only "not there" lets discovery try the next place or the old spec
+        raise Refused(f"The sign-in details could not be read now (the server answered {status}). Try again.")
     return _json(status, raw)
 
 
@@ -305,12 +314,14 @@ def given_client(root: Path, key: str) -> dict:
     if isinstance(value, str) and value.lstrip().startswith("{"):  # a json key comes back as its text
         with contextlib.suppress(ValueError):
             value = json.loads(value)
-    if isinstance(value, dict):
-        cid, sec = value.get("client_id"), value.get("client_secret")
-    else:
-        cid, sec = value, None
+    # only a key made for this: json with a client_id (a plain API key is never sent as a client id)
+    cid, sec = (
+        (value.get("client_id"), value.get("client_secret")) if isinstance(value, dict) else (None, None)
+    )
     if not isinstance(cid, str) or not cid.strip():
-        raise Refused(f"The key {key} holds no client id.")
+        raise Refused(
+            f"The key {key} is not a sign-in client: keep it as json with client_id (and client_secret)."
+        )
     return {"client_id": cid.strip(), "client_secret": sec if isinstance(sec, str) else None, "key": key}
 
 
@@ -506,7 +517,11 @@ def _token_call(endpoint: str, client: dict, methods: list, form: dict) -> dict:
     doc = None
     with contextlib.suppress(ValueError, UnicodeDecodeError):
         doc = json.loads(raw.decode("utf-8"))
-    if status in (400, 401) and isinstance(doc, dict) and doc.get("error"):
+    if (
+        status in (400, 401)
+        and isinstance(doc, dict)
+        and doc.get("error") in ("invalid_grant", "invalid_client", "unauthorized_client")
+    ):
         raise Denied("The sign-in server refused: sign in again.")
     if status != 200 or not isinstance(doc, dict):
         raise Refused(f"The sign-in server answered {status}. Try again later.")
