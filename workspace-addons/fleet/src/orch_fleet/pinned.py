@@ -151,8 +151,25 @@ def orch_tool(
             for a in sorted(addons)
             if (src / "workspace-addons" / a).is_dir()
         ]
-        if extra:
-            sysm.run(["uv", "pip", "install", "--python", str(venv / "bin" / "python"), *extra])
+        py = str(venv / "bin" / "python")
+        for a in extra:  # each add-on's packages from its own lock file, with their checksums
+            reqs = dest / f"requirements-{Path(a).name}.txt"
+            sysm.run(
+                [
+                    "uv",
+                    "export",
+                    "--frozen",
+                    "--no-dev",
+                    "--no-emit-project",
+                    "--project",
+                    a,
+                    "-o",
+                    str(reqs),
+                ],
+                env=env,
+            )
+            sysm.run(["uv", "pip", "install", "--python", py, "--require-hashes", "-r", str(reqs)], env=env)
+            sysm.run(["uv", "pip", "install", "--python", py, "--no-deps", a], env=env)
         for p in (dest, *dest.rglob("*")):  # readable by every workspace user, writable by root only
             if not p.is_symlink():
                 os.chmod(p, 0o755 if p.is_dir() or os.stat(p).st_mode & 0o100 else 0o644)
@@ -308,25 +325,54 @@ def _armor_to_binary(text: str) -> bytes:
     return base64.b64decode(data)
 
 
-def key_fingerprint(binary: bytes) -> str:
-    """The v4 fingerprint of the first public key packet (RFC 4880 12.2), no gpg needed."""
-    if not binary:
-        raise Refused("Caddy's package key is empty.")
-    b = binary[0]
-    if b & 0x40:  # new packet format
-        tag, l1 = b & 0x3F, binary[1]
-        if l1 < 192:
-            hl, ln = 2, l1
-        elif l1 < 224:
-            hl, ln = 3, ((l1 - 192) << 8) + binary[2] + 192
+# A transferable public key: the primary key (6) and its signatures (2), user ids (13), user attributes (17),
+# subkeys (14) and trust packets (12). Anything else in the key file is refused.
+KEY_PACKETS = {2, 6, 12, 13, 14, 17}
+
+
+def _packets(binary: bytes):
+    """(tag, body) of every OpenPGP packet (RFC 4880 4.2); anything that does not parse is refused."""
+    i = 0
+    while i < len(binary):
+        b = binary[i]
+        if not b & 0x80:
+            raise Refused("Caddy's package key file is not a key file. Nothing was added.")
+        if b & 0x40:  # new packet format
+            tag = b & 0x3F
+            if i + 1 >= len(binary):
+                raise Refused("Caddy's package key file is cut off. Nothing was added.")
+            l1 = binary[i + 1]
+            if l1 < 192:
+                hl, ln = 2, l1
+            elif l1 < 224:
+                hl, ln = 3, ((l1 - 192) << 8) + binary[i + 2] + 192
+            elif l1 == 255:
+                hl, ln = 6, int.from_bytes(binary[i + 2 : i + 6], "big")
+            else:  # partial lengths are for data, never in a key file
+                raise Refused("Caddy's package key file is not a plain key file. Nothing was added.")
         else:
-            hl, ln = 6, int.from_bytes(binary[2:6], "big")
-    else:
-        tag, lt = (b >> 2) & 0x0F, b & 3
-        hl = 1 + (1, 2, 4, 0)[lt]
-        ln = int.from_bytes(binary[1:hl], "big")
-    body = binary[hl : hl + ln]
-    if tag != 6 or not body or body[0] != 4:
+            tag, lt = (b >> 2) & 0x0F, b & 3
+            if lt == 3:
+                raise Refused("Caddy's package key file is not a plain key file. Nothing was added.")
+            hl = 1 + (1, 2, 4)[lt]
+            ln = int.from_bytes(binary[i + 1 : i + hl], "big")
+        if i + hl + ln > len(binary):
+            raise Refused("Caddy's package key file is cut off. Nothing was added.")
+        yield tag, binary[i + hl : i + hl + ln]
+        i += hl + ln
+
+
+def key_fingerprint(binary: bytes) -> str:
+    """The v4 fingerprint of the one primary key in the file (RFC 4880 12.2), no gpg needed. A file with more
+    than one primary key is refused: apt would trust every key in the keyring."""
+    packets = list(_packets(binary))
+    if any(tag not in KEY_PACKETS for tag, _ in packets):
+        raise Refused("Caddy's package key file holds something other than one key. Nothing was added.")
+    primaries = [body for tag, body in packets if tag == 6]
+    if len(primaries) != 1:
+        raise Refused(f"Caddy's package key file holds {len(primaries)} keys, not 1. Nothing was added.")
+    body = primaries[0]
+    if not body or body[0] != 4:
         raise Refused("Caddy's package key is not a version 4 public key. Nothing was added.")
     return hashlib.sha1(b"\x99" + len(body).to_bytes(2, "big") + body).hexdigest().upper()
 

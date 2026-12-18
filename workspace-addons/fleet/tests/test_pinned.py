@@ -124,9 +124,12 @@ def test_orch_tool_from_checked_commit(tmp_path):
         "HEAD",
     ] in sysm.ran
     installs = [a for a in sysm.ran if a[:3] == ["uv", "pip", "install"]]
-    assert len(installs) == 1 and installs[0][-1].endswith(
-        "workspace-addons/usage"
-    )  # dashboard has no folder here
+    assert (
+        len(installs) == 2
+    )  # dashboard has no folder in the fake source; usage: locked packages, then itself
+    assert "--require-hashes" in installs[0] and installs[1][-2] == "--no-deps"
+    assert installs[1][-1].endswith("workspace-addons/usage")
+    assert any(a[:2] == ["uv", "export"] and "--frozen" in a for a in sysm.ran)
     assert stat.S_IMODE((dest / "venv" / "bin" / "orch").stat().st_mode) == 0o755
     assert stat.S_IMODE((dest / "installed").stat().st_mode) == 0o644
     sysm.ran.clear()
@@ -202,3 +205,17 @@ def test_userns(tmp_path):
     f.write_text("0\n")
     assert pinned.userns_restricted(sysm, f) is False
     assert pinned.userns_restricted(sysm, tmp_path / "none") is False
+
+
+def test_key_file_with_a_second_key_is_refused():
+    key = pinned._armor_to_binary((DATA / "caddy-gpg.key").read_text())
+    assert pinned.key_fingerprint(key) == pinned.CADDY_KEY_FINGERPRINT
+    body = next(iter(pinned._packets(key)))[1]  # the primary key packet again, appended as a second key
+    with pytest.raises(Refused, match="holds 2 keys"):
+        pinned.key_fingerprint(key + bytes([0xC6, 255]) + len(body).to_bytes(4, "big") + body)
+    with pytest.raises(Refused, match="cut off"):
+        pinned.key_fingerprint(key + bytes([0xC6, 50, 1]))
+    with pytest.raises(Refused, match="not a key file"):
+        pinned.key_fingerprint(key + b"\x00")
+    with pytest.raises(Refused, match="other than"):
+        pinned.key_fingerprint(key + bytes([0xCB, 1, 0]))  # a literal data packet (tag 11)
