@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from orch import mcplist
+from orch import mcplist, term
 from orch.errors import Refused
 
 STATE_WORDS = {
@@ -182,7 +182,7 @@ WAIT_SECONDS = 300
 
 def _read_hidden(prompt: str) -> str:
     """A secret from the person: hidden at a terminal, else one line of stdin. Never from the command line."""
-    if sys.stdin.isatty():
+    if term.is_terminal(sys.stdin):
         return getpass.getpass(prompt)
     return sys.stdin.readline()
 

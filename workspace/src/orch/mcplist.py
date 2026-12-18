@@ -10,7 +10,7 @@ refresh`, and the key-store record inventory.py reads) and the workspace's own `
 - Only the server's shape is handed over (a program with its arguments, or an https address). An entry that
   carries a key itself (env, headers, a key profile) is not handed over: keys come only from orch's sign-in
   (ORCH-4406, mcpsignin.py), bound to the server's source, name and address, and reach the run as env; the
-  per-run file and the Codex table name the variable, never the value.
+  per-run file and the tool's config table name the variable, never the value.
 
 How each tool gets the list is data (`mcp_handover` in agents/base.json); `hand_over` changes only the argv of
 one start and writes one per-run file without any key in it (`.orch/run/mcp-<run>.json`, removed with the
@@ -435,8 +435,8 @@ def own_servers(
 
 
 def servers_json_doc(servers: dict[str, dict], auth: dict[str, dict] | None = None) -> dict:
-    """Claude's --mcp-config file. A signed-in server names its variable as ${VAR:-} (Claude fills it from the
-    run's environment), never the value."""
+    """The --mcp-config file of a tool that reads one JSON file. A signed-in server names its variable as
+    ${VAR:-} (the tool fills it from the run's environment), never the value."""
     out = {}
     auth = auth or {}
     for name, s in servers.items():
@@ -492,7 +492,7 @@ def toml_table(
         if "url" in s:
             entry: dict = {"url": s["url"], "enabled": True}
             if a and a.get("header", "").lower() == "authorization" and a.get("prefix") == "Bearer ":
-                entry["bearer_token_env_var"] = a["var"]  # by name: Codex reads the value from the run's env
+                entry["bearer_token_env_var"] = a["var"]  # by name: read from the run's env
             elif a and a.get("header"):
                 entry["env_http_headers"] = {a["header"]: a["var"]}
         else:

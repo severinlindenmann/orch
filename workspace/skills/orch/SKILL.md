@@ -487,8 +487,9 @@ puts them on the card, every page at each width.
     orch mcp remove <name>
 
 Names use a-z, 0-9, dash and underscore; a name the admin already shares cannot be added here. A server a helper adds
-waits for a person's OK before helpers get it: ask the person with `orch ask`. Keys never go in the command; sign-in
-happens in the helper tool.
+waits for a person's OK before helpers get it: ask the person with `orch ask`. Keys never go in the command. A server
+that needs a sign-in: the person signs in once with `orch mcp signin <name>` (helpers are refused; ask with `orch ask`),
+orch keeps it outside the folder and every helper tool gets it at its next start.
 
 **Skills of this workspace** (writing or changing a skill)
 
