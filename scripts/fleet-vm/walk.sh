@@ -82,7 +82,7 @@ say "outside host $O"
 incus launch images:debian/13/cloud "$O" >/dev/null || exit 1
 for _ in $(seq 1 60); do ox cloud-init status --wait >/dev/null 2>&1 && break; sleep 2; done
 ox sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get -q update && apt-get -q install -y wireguard-tools \
-  openssh-server openssh-client git curl python3 python3-yaml ca-certificates' >/dev/null || { R "FAIL outside packages"; exit 1; }
+  openssh-server openssh-client git curl python3 python3-yaml' >/dev/null || { R "FAIL outside packages"; exit 1; }
 # keys: WireGuard both ends, the server's store sign-in (ssh key), the outside host's key for root on the server
 ox sh -c 'umask 077; mkdir -p /root/walk && cd /root/walk && wg genkey > o.key && wg pubkey < o.key > o.pub &&
   wg genkey > t.key && wg pubkey < t.key > t.pub && ssh-keygen -q -t ed25519 -N "" -C walk-store -f store &&
