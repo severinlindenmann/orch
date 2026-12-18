@@ -207,3 +207,49 @@
   .q47 .q47-s-answer { flex: 1 1 100%; }
   .q47 .q47-s-set .q47-gear { margin-left: 0; }
 }
+
+/* B3: B2 plus chains you can see. The tree lines are borders: a vertical line the siblings share, an elbow and a
+   small arrowhead per ticket that starts by itself. */
+.q47 .q47-c-legend { margin: calc(-1 * var(--s2)) 0 0; }
+.q47 .q47-chain + .q47-chain { border-top: 1px solid var(--border); }
+.q47 .q47-chain { transition: opacity var(--dur-base) var(--ease-out); }
+.q47 .q47-chain.has-kids { cursor: pointer; padding-bottom: var(--s1); }
+.q47 .q47-t { --ind: 28px; list-style: none; margin: 0 0 0 var(--tx, 24px); padding: 0 0 0 var(--ind); }
+.q47 .q47-chain.is-num > .q47-t { --tx: 28px; }
+.q47 .q47-t .q47-t { --tx: 8px; }
+.q47 .q47-t > li { position: relative; }
+.q47 .q47-t > li::before { content: ''; position: absolute; left: calc(-1 * var(--ind)); top: 0; bottom: 0; border-left: 1px solid var(--border-strong); }
+.q47 .q47-t > li:last-child::before { bottom: auto; height: 20px; }
+.q47 .q47-c-row { position: relative; display: flex; align-items: center; gap: var(--s3); min-height: 40px; padding: var(--s1) var(--s4) var(--s1) 0; }
+.q47 .q47-c-row::before { content: ''; position: absolute; left: calc(-1 * var(--ind)); top: 20px; width: calc(var(--ind) - 8px); border-top: 1px solid var(--border-strong); }
+.q47 .q47-c-row::after { content: ''; position: absolute; left: -9px; top: 16px; border: 4.5px solid transparent; border-left: 6px solid var(--border-strong); border-right: 0; }
+.q47 .q47-c-main { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s3); flex: 1 1 0; min-width: 0; }
+.q47 .q47-c-main .q47-tk { flex: 0 1 auto; }
+.q47 .q47-c-sub { display: inline-flex; align-items: center; gap: var(--s2); flex: none; }
+.q47 .q47-c-group { border-top: 1px solid var(--border-strong); }
+.q47 .q47-c-group h3 { margin: 0; padding: var(--s3) var(--s4) var(--s1); }
+.q47 .q47-chain.has-kids.is-on, .q47 .q47-chain.has-kids:focus-within { background: var(--surface-2); box-shadow: inset 2px 0 var(--brand); }
+.q47 .q47-chain.is-on .q47-t > li::before, .q47 .q47-chain.is-on .q47-c-row::before, .q47 .q47-chain.has-kids:focus-within .q47-t > li::before, .q47 .q47-chain.has-kids:focus-within .q47-c-row::before { border-color: var(--brand); }
+.q47 .q47-chain.is-on .q47-c-row::after, .q47 .q47-chain.has-kids:focus-within .q47-c-row::after { border-left-color: var(--brand); }
+.q47 .q47-body:has(.q47-chain.is-on) .q47-chain:not(.is-on) { opacity: .55; }
+@media (hover: hover) {
+  .q47 .q47-chain.has-kids:hover { background: var(--surface-2); box-shadow: inset 2px 0 var(--brand); }
+  .q47 .q47-chain.has-kids:hover .q47-s-row:hover { background: none; }
+  .q47 .q47-chain.has-kids:hover .q47-t > li::before, .q47 .q47-chain.has-kids:hover .q47-c-row::before { border-color: var(--brand); }
+  .q47 .q47-chain.has-kids:hover .q47-c-row::after { border-left-color: var(--brand); }
+  .q47 .q47-body:has(.q47-chain.has-kids:hover) .q47-chain:not(:hover) { opacity: .55; }
+}
+@media (max-width: 720px) {
+  .q47 .q47-t { --ind: 12px; --tx: 20px; }
+  .q47 .q47-chain.is-num > .q47-t { --tx: 28px; }
+  .q47 .q47-t .q47-t { --tx: 4px; }
+  .q47 .q47-c-row { align-items: flex-start; padding-right: var(--s2); }
+  .q47 .q47-c-row::before { width: calc(var(--ind) - 5px); }
+  .q47 .q47-c-row::after { left: -5px; top: 16.5px; border-width: 3.5px; border-left-width: 5px; }
+  .q47 .q47-c-main { display: grid; gap: 2px; padding-top: 6px; }
+  .q47 .q47-c-main .q47-tt { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+}
+/* B3 phone: in-line titles wrap to two lines instead of cutting off (ORCH-4507 B3 check) */
+@media (max-width: 700px) {
+  .q47 .q47-chain .q47-tt { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+}
