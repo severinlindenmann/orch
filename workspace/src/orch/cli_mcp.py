@@ -158,6 +158,7 @@ def dispatch(args, root: Path) -> bool:
     if args.sub == "signout":
         from orch import mcpsignin
 
+        mcpsignin.require_person(root, _actor(args))
         gone = mcpsignin.forget(root, mcplist.check_name(args.name))
         text = (
             f"Signed out of {args.name}. Helpers no longer get its sign-in."
@@ -190,6 +191,7 @@ def _signin_cmd(args, root: Path) -> None:
     from orch import mcpoauth, mcpsignin
 
     name = mcplist.check_name(args.name)
+    mcpsignin.require_person(root, _actor(args))
     if args.token:
         if args.start or args.finish or args.client:
             raise Refused(

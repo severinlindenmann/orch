@@ -14,6 +14,7 @@ import pytest
 from orch import keystore, mcplist, mcpoauth, mcpsignin, msgtrust, net, runs, tickets
 
 TOKEN = "tok-abcdefghijklmnop-123"
+DOCS = mcpsignin.env_name("docs")
 
 
 def _ws(root, servers):
@@ -82,15 +83,15 @@ def test_every_tool_gets_the_variable_name_and_the_run_gets_the_value(two, monke
     argv, note = mcplist.hand_over(two, "claude", list(CLAUDE), "r_1")
     assert note is None
     doc = json.loads((runs.run_dir(two) / "mcp-r_1.json").read_text())["mcpServers"]
-    assert doc["docs"]["headers"] == {"Authorization": "Bearer ${ORCH_MCP_DOCS:-}"}
+    assert doc["docs"]["headers"] == {"Authorization": "Bearer ${" + DOCS + ":-}"}
     assert doc["files"]["env"] == {"FILES_API_KEY": "${FILES_API_KEY:-}"}
     monkeypatch.setattr(mcplist, "_has_help", lambda b, w: True)
     argv, _ = mcplist.hand_over(two, "codex", list(CODEX), "r_1")
     t = _table(argv)
-    assert t["docs"]["bearer_token_env_var"] == "ORCH_MCP_DOCS"
+    assert t["docs"]["bearer_token_env_var"] == DOCS
     assert t["files"]["env_vars"] == ["FILES_API_KEY"]
     assert TOKEN not in " ".join(argv) and TOKEN not in (runs.run_dir(two) / "mcp-r_1.json").read_text()
-    assert mcpsignin.helper_env(two) == {"ORCH_MCP_DOCS": TOKEN, "FILES_API_KEY": "files-key-12345678"}
+    assert mcpsignin.helper_env(two) == {DOCS: TOKEN, "FILES_API_KEY": "files-key-12345678"}
     _no_token_in_folder(two, TOKEN, "files-key-12345678")
 
 
@@ -98,9 +99,9 @@ def test_a_named_header_goes_raw(two, monkeypatch):
     mcpsignin.save_token(two, "docs", TOKEN, header="X-Api-Key")
     mcplist.hand_over(two, "claude", list(CLAUDE), "r_1")
     doc = json.loads((runs.run_dir(two) / "mcp-r_1.json").read_text())["mcpServers"]
-    assert doc["docs"]["headers"] == {"X-Api-Key": "${ORCH_MCP_DOCS:-}"}
+    assert doc["docs"]["headers"] == {"X-Api-Key": "${" + DOCS + ":-}"}
     argv, _ = mcplist.hand_over(two, "codex", list(CODEX), "r_1")
-    assert _table(argv)["docs"]["env_http_headers"] == {"X-Api-Key": "ORCH_MCP_DOCS"}
+    assert _table(argv)["docs"]["env_http_headers"] == {"X-Api-Key": DOCS}
 
 
 def test_copilot_leaves_a_signed_in_server_out_and_says_so(two, monkeypatch):
@@ -136,7 +137,7 @@ def test_an_admin_server_of_the_same_name_does_not_get_the_workspace_sign_in(two
     assert mcpsignin.helper_env(two) == {}
     mcpsignin.save_token(two, "docs", TOKEN)  # a sign-in for the admin's server is its own
     assert mcpsignin.read(two, "docs")["source"] == "admin"
-    assert mcpsignin.helper_env(two) == {"ORCH_MCP_DOCS": TOKEN}
+    assert mcpsignin.helper_env(two) == {DOCS: TOKEN}
 
 
 @pytest.mark.parametrize("value", ["", "short", "two\nlines-of-token", "tab\there-token", "x" * 20000])
@@ -151,7 +152,25 @@ def test_odd_headers_are_refused(two, header):
         mcpsignin.save_token(two, "docs", TOKEN, header=header)
 
 
-@pytest.mark.parametrize("env", ["PATH", "ORCH_ROOT", "ORCH_MCP_X", "lower", "LD_PRELOAD", "NODE_OPTIONS"])
+@pytest.mark.parametrize(
+    "env",
+    [
+        "PATH",
+        "ORCH_ROOT",
+        "ORCH_MCP_X",
+        "lower",
+        "LD_PRELOAD",
+        "NODE_OPTIONS",
+        "ANTHROPIC_BASE_URL",
+        "OPENAI_API_KEY",
+        "CLAUDE_CONFIG_DIR",
+        "HTTPS_PROXY",
+        "CODEX_HOME",
+        "GH_TOKEN",
+        "NPM_TOKEN",
+        "FOO",
+    ],
+)
 def test_odd_variable_names_are_refused(two, env):
     with pytest.raises(Exception, match="variable"):
         mcpsignin.save_token(two, "files", TOKEN, env=env)
@@ -159,7 +178,7 @@ def test_odd_variable_names_are_refused(two, env):
 
 def test_kinds_match_the_server(two):
     with pytest.raises(Exception, match="header"):
-        mcpsignin.save_token(two, "docs", TOKEN, env="API_KEY")
+        mcpsignin.save_token(two, "docs", TOKEN, env="SHARED_API_KEY")
     with pytest.raises(Exception, match="variable"):
         mcpsignin.save_token(two, "files", TOKEN)
     with pytest.raises(Exception, match="no MCP server"):
@@ -168,9 +187,25 @@ def test_kinds_match_the_server(two):
 
 def test_two_servers_cannot_share_one_variable(two):
     _ws(two, {"files": {"command": ["uvx", "files-mcp"]}, "more": {"command": ["uvx", "more"]}})
-    mcpsignin.save_token(two, "files", TOKEN, env="API_KEY")
+    mcpsignin.save_token(two, "files", TOKEN, env="SHARED_API_KEY")
     with pytest.raises(Exception, match="already gets its key"):
-        mcpsignin.save_token(two, "more", TOKEN, env="API_KEY")
+        mcpsignin.save_token(two, "more", TOKEN, env="SHARED_API_KEY")
+
+
+def test_names_with_dash_or_underscore_get_their_own_variable():
+    assert mcpsignin.env_name("a-b") != mcpsignin.env_name("a_b")
+    assert mcpsignin.env_name("a-b").startswith("ORCH_MCP_A_B_")
+
+
+def test_a_helper_cannot_sign_in_or_out(two, run, monkeypatch):
+    mcpsignin.save_token(two, "docs", TOKEN)
+    monkeypatch.setattr(msgtrust, "_is_tty", lambda: False)
+    monkeypatch.setenv("ORCH_RUN", "r_x")
+    monkeypatch.setattr("sys.stdin", io.StringIO("helper-token-123456\n"))
+    code, _out, err = run("mcp", "signin", "docs", "--token")
+    assert code == 2 and "Only a person" in err
+    assert run("mcp", "signout", "docs")[0] == 2
+    assert mcpsignin.read(two, "docs")["access_token"] == TOKEN
 
 
 def test_sign_ins_are_hidden_from_output(two):
@@ -193,7 +228,7 @@ def test_cli_signin_list_signout(two, run, monkeypatch):
 def test_a_start_env_carries_the_sign_in(two, new_ticket):
     mcpsignin.save_token(two, "docs", TOKEN)
     tid = new_ticket("x")
-    assert runs._mcp_env(two, tid) == {"ORCH_MCP_DOCS": TOKEN}
+    assert runs._mcp_env(two, tid) == {DOCS: TOKEN}
 
 
 # ------------------------------------------------------------------------------- the sign-in flow
@@ -299,7 +334,7 @@ def test_the_full_sign_in(two, web):
     assert rec["kind"] == "oauth" and rec["access_token"] == "at-11111111"
     assert rec["oauth"]["token_endpoint"] == AS + "/token"
     assert mcpsignin.pending_read(two, "docs") is None
-    assert mcpsignin.helper_env(two) == {"ORCH_MCP_DOCS": "at-11111111"}
+    assert mcpsignin.helper_env(two) == {DOCS: "at-11111111"}
     _no_token_in_folder(two, "at-11111111", "rt-11111111", v)
 
 
@@ -470,7 +505,7 @@ def _signed_in(two, web, **tok):
 def test_an_ending_token_is_refreshed_before_a_start(two, web):
     f = _signed_in(two, web, expires_at=int(time.time()) + 10)
     f.routes[("POST", AS + "/token")] = (200, {}, {"access_token": "at-22222222", "expires_in": 3600})
-    assert mcpsignin.helper_env(two) == {"ORCH_MCP_DOCS": "at-22222222"}
+    assert mcpsignin.helper_env(two) == {DOCS: "at-22222222"}
     form = urllib.parse.parse_qs(f.calls[-1][3].decode())
     assert form["grant_type"] == ["refresh_token"] and form["refresh_token"] == ["rt-11111111"]
     assert form["resource"] == [SERVER]
@@ -495,7 +530,7 @@ def test_no_answer_keeps_the_old_token_while_it_lasts(two, web):
         raise mcpoauth.Refused("Can't reach auth.example right now.")
 
     f.routes[("POST", AS + "/token")] = down
-    assert mcpsignin.helper_env(two) == {"ORCH_MCP_DOCS": "at-11111111"}
+    assert mcpsignin.helper_env(two) == {DOCS: "at-11111111"}
     assert mcpsignin.read(two, "docs")["state"] == "ok"
 
 

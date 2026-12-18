@@ -3264,8 +3264,8 @@ def _wrap(
         tickets.run_started(root, tid, run, name)
     env = {
         **_agent_environ(root),
+        **_mcp_env(root, tid),  # before the tool's own settings and orch's names: never over them
         **adapters.run_env(name, root),
-        **_mcp_env(root, tid),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,
         "ORCH_AGENT": name,
@@ -3449,8 +3449,8 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         tickets.run_started(root, tid, run, name)
     env = {
         **_agent_environ(root),
+        **_mcp_env(root, tid),  # before the tool's own settings and orch's names: never over them
         **adapters.run_env(name, root),
-        **_mcp_env(root, tid),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,
         "ORCH_AGENT": name,

@@ -197,8 +197,32 @@ def where(server: dict) -> str:
 
 
 def env_name(name: str) -> str:
-    """The environment name an address server's token travels under: ORCH_MCP_<NAME>, dash as underscore."""
-    return PREFIX + name.upper().replace("-", "_")
+    """The environment name an address server's token travels under: ORCH_MCP_<NAME>_<4 hex>, dash as
+    underscore; the short hash of the exact name keeps `a-b` and `a_b` apart."""
+    import hashlib
+
+    return (
+        PREFIX + name.upper().replace("-", "_") + "_" + hashlib.sha256(name.encode()).hexdigest()[:4].upper()
+    )
+
+
+# a program server's key variable: an ordinary secret name, never one that steers a helper tool or the system
+ENV_SUFFIX = ("_KEY", "_TOKEN", "_SECRET", "_PAT", "_PASSWORD")
+ENV_TOOL_PREFIX = (
+    "ANTHROPIC", "OPENAI", "CLAUDE", "CODEX", "COPILOT", "AZURE_OPENAI", "AWS_", "GOOGLE_APPLICATION", "GH_",
+    "GITHUB_TOKEN", "GEMINI", "MCP_",
+)  # fmt: skip
+
+
+def require_person(root: Path, by: str | None = None) -> None:
+    """A sign-in is a person's own action (the dashboard's grant or a terminal outside any helper run): a
+    helper never signs a server in or out."""
+    from orch import msgtrust
+
+    try:
+        msgtrust.require_person_via("MCP sign-in", root, by)
+    except Refused:
+        raise Refused("Only a person signs in to a server, at a terminal: orch mcp signin <name>") from None
 
 
 def bound(rec: dict | None, t: dict) -> bool:
@@ -230,10 +254,17 @@ def _check_env(root: Path, name: str, var: str) -> str:
     from orch import keystore
 
     v = (var or "").strip()
-    if not ENV_RE.match(v) or v.startswith(("ORCH_", PREFIX)) or keystore.env_denied(v):
+    if (
+        not ENV_RE.match(v)
+        or v.startswith(("ORCH_", *ENV_TOOL_PREFIX))
+        or not v.endswith(ENV_SUFFIX)
+        or keystore.env_denied(v)
+        or keystore.env_denied(v, "env")
+    ):
         raise Refused(
-            "Give the name of the variable the program reads its key from, in capitals, such as API_KEY "
-            "(not a name of the system or of orch)."
+            "Give the name of the variable the program reads its key from, in capitals, ending in _KEY, "
+            "_TOKEN, _SECRET, _PAT or _PASSWORD, such as WEATHER_API_KEY (not a name of the system, "
+            "of orch or of a helper tool)."
         )
     for other in _all(root):  # two servers in one helper cannot both own one variable
         if other.get("name") != name and other.get("env") == v:
