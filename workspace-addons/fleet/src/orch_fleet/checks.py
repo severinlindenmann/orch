@@ -16,7 +16,7 @@ import json
 import time
 from pathlib import Path
 
-from . import firewall, runstate
+from . import firewall, pinned, runstate
 from .fleetfile import FleetFile
 
 # python:3.12-slim, multi-arch index, read from Docker Hub on 18 Dec 2026; pulled once by digest during setup
@@ -157,7 +157,7 @@ def users(ff: FleetFile, sysm, private_ip: str | None) -> list[dict]:
                 "shut": others}  # fmt: skip
         # the system's python, isolated (-I: no user site, no PYTHON* settings; -S: no site), a bare environment,
         # from /: nothing the user wrote runs, and the answer must be the one line the probe prints
-        res = sysm.run(["runuser", "-u", u, "--", "/usr/bin/python3", "-I", "-S", "-c", PROBE, json.dumps(want)],
+        res = sysm.run([pinned.RUNUSER, "-u", u, "--", "/usr/bin/python3", "-I", "-S", "-c", PROBE, json.dumps(want)],
                        cwd=Path("/"), env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, check=False)  # fmt: skip
         lines = res.stdout.strip().splitlines()
         got = _probe_result(lines[0]) if len(lines) == 1 else None

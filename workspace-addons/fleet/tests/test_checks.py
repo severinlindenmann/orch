@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from orch_fleet import checks, fleetfile, serversetup
+from orch_fleet import checks, fleetfile, pinned, serversetup
 
 SAMPLE = Path(fleetfile.__file__).parent / "samples" / "fleet.yaml"
 PRIV = "100.64.0.7"
@@ -60,7 +60,7 @@ class FakeHost:
             out = self._probe(json.loads(argv[-1]), self.open_from_app, self.app_ipv6)
         elif argv[0] == "ss":
             out = "\n".join(f"LISTEN 0 128 {a} 0.0.0.0:*" for a in self.listen)
-        elif argv[0] == "runuser":
+        elif argv[0] == pinned.RUNUSER:
             assert argv[4:7] == ["/usr/bin/python3", "-I", "-S"] and env == {
                 "PATH": "/usr/bin:/bin",
                 "LANG": "C.UTF-8",

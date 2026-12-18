@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from orch_fleet import apply, fleetfile, serversetup, store
+from orch_fleet import apply, fleetfile, pinned, serversetup, store
 from orch_fleet.fleetfile import Refused
 
 SAMPLE = Path(fleetfile.__file__).parent / "samples" / "fleet.yaml"
@@ -54,7 +54,7 @@ class FakeServer:
             f = self.p(f"/var/lib/systemd/linger/{argv[2]}")
             f.parent.mkdir(parents=True, exist_ok=True)
             f.touch()
-        elif argv[0] == "runuser":
+        elif argv[0] == pinned.RUNUSER:
             u, cmd = argv[2], argv[4:]
             assert env["HOME"] == f"/home/{u}" and "SUDO_USER" not in env
             out, rc = self._as_user(u, cmd, str(cwd), stdin)
@@ -161,7 +161,7 @@ def test_two_workspaces_then_nothing_to_change(srv, st, state_dir):
     writes = [
         a
         for a in srv.ran
-        if a[0] == "runuser"
+        if a[0] == pinned.RUNUSER
         and a[5:7] not in (["usage", "list"], ["usage", "only-keys"])
         and a[4:6] != ["sh", "-c"]
     ]  # reads (sh -c ... head) change nothing
@@ -280,6 +280,6 @@ def test_user_files_are_read_as_the_user_never_by_root(srv, st, state_dir, monke
     monkeypatch.setattr(Path, "read_text", spy)
     srv.ran.clear()
     _run(_ff(), srv, st, state_dir)
-    reads = [a for a in srv.ran if a[0] == "runuser" and a[4:6] == ["sh", "-c"]]
+    reads = [a for a in srv.ran if a[0] == pinned.RUNUSER and a[4:6] == ["sh", "-c"]]
     assert any(a[-1].endswith("/.orch/addons.json") for a in reads)
     assert [o for o in opened if "fake" not in o and not o.endswith("addons.json")] == []

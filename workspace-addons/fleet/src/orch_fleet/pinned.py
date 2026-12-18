@@ -46,6 +46,9 @@ SERVICE_DATA = {  # what a backup before an upgrade keeps
     "publish": ("/etc/orch-publish", "/var/lib/orch-publish"),
 }
 DEB_ARCH = {"x86_64": "amd64", "aarch64": "arm64"}
+# by its path: the commands that run as a workspace user get a bare PATH (/usr/bin:/bin) and runuser is in
+# /usr/sbin on Debian 13 and Ubuntu 24.04 (harness VM, ORCH-4481)
+RUNUSER = "/usr/sbin/runuser"
 
 
 class System:

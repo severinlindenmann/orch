@@ -33,7 +33,7 @@ class AsUser:
                 "XDG_RUNTIME_DIR": f"/run/user/{self.sysm.uid_of(self.user)}"}  # fmt: skip
 
     def run(self, argv: list[str], cwd: str | None = None, stdin: str | None = None, check: bool = True):
-        return self.sysm.run(["runuser", "-u", self.user, "--", *argv], cwd=Path(cwd or self.home),
+        return self.sysm.run([pinned.RUNUSER, "-u", self.user, "--", *argv], cwd=Path(cwd or self.home),
                              env=self.env(), stdin=stdin, check=check)  # fmt: skip
 
     def read(self, path: str) -> str | None:
