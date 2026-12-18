@@ -230,3 +230,12 @@ def test_folders_made_for_the_shared_orch_are_0755_under_a_strict_umask(tmp_path
         os.umask(old)
     for p in (tmp_path / "opt", tmp_path / "opt" / "orch", tmp_path / "opt" / "orch" / "fleet"):
         assert p.stat().st_mode & 0o777 == 0o755, p
+
+
+def test_a_missing_program_is_an_answer_not_a_crash():
+    # seen on a harness VM (ORCH-4481): no wireguard-tools, `wg show` crashed setup with FileNotFoundError
+    sysm = pinned.System()
+    r = sysm.run(["orch-fleet-no-such-program"], check=False)
+    assert r.returncode == 127 and "orch-fleet-no-such-program" in r.stderr
+    with pytest.raises(Refused, match="not installed"):
+        sysm.run(["orch-fleet-no-such-program", "show"])

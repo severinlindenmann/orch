@@ -53,8 +53,11 @@ class System:
 
     def run(self, argv: list[str], *, cwd: Path | None = None, env: dict | None = None, check: bool = True,
             stdin: str | None = None):  # fmt: skip
-        r = subprocess.run(argv, cwd=cwd, env=env, input=stdin, capture_output=True, text=True, timeout=1800,
-                           check=False)  # fmt: skip
+        try:
+            r = subprocess.run(argv, cwd=cwd, env=env, input=stdin, capture_output=True, text=True, timeout=1800,
+                               check=False)  # fmt: skip
+        except FileNotFoundError:  # the program is not installed: answer like a shell does (exit 127)
+            r = subprocess.CompletedProcess(argv, 127, "", f"{argv[0]}: not installed")
         if check and r.returncode != 0:
             last = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or [""]
             shown = " ".join(a for a in argv[:6] if not a.startswith("-"))[:120]
