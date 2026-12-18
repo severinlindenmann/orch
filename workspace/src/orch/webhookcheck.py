@@ -402,14 +402,14 @@ def gate(root: Path, mid: str, wid: str, tid: str, raw: str, by: str) -> dict:
         return _outcome(rec)
     v = rate(root, raw)  # outside the lock: the model may take a while
     base = {"ticket": tid, "webhook": wid, "at": _now(), "by": v["by"], "hash": digest}
-    if v["verdict"] == "safe":
-        rec = {**base, "state": "safe"}
-        _calls_edit(root, lambda d: d.__setitem__(mid, rec))
-        return _outcome(rec)
     with _locked(root):
         now = _calls(root).get(mid)
         if isinstance(now, dict) and now.get("state") != "safe":
-            return _outcome(now)  # another pass held it meanwhile
+            return _outcome(now)  # another pass held it meanwhile: never turned back into safe
+        if v["verdict"] == "safe":
+            rec = {**base, "state": "safe"}
+            _write_calls(root, lambda d: d.__setitem__(mid, rec))
+            return _outcome(rec)
         rec = {**base, "reasons": v["reasons"]}
         try:
             rec.update(_hold(root, wid, tid, raw, v["reasons"], by))
