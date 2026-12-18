@@ -144,3 +144,42 @@ test('after a reload the first click or key ends the still time before the page 
   const js = readFileSync(new URL('../static/motion.js', import.meta.url), 'utf8');
   assert.match(js, /\['pointerdown','keydown'\]\.forEach\(type => document\.addEventListener\(type, resume, \{once:true, capture:true\}\)\)/);
 });
+
+// ORCH-4465: a plain switch (mockup) flips on click; one whose own click handler already flipped it (a dashboard switch
+// that redraws itself) is not flipped back. A click at the target runs capture listeners first, then the others.
+function loadSwitches(buttons) {
+  let ready = null;
+  const ctx = {
+    performance: {getEntriesByType: () => [{type: 'navigate'}]},
+    matchMedia: () => ({matches: false}),
+    setTimeout, clearTimeout, document: {
+      documentElement: {dataset: {}}, referrer: '', addEventListener: (n, f) => { if (n === 'DOMContentLoaded') ready = f; },
+      querySelector: () => null, querySelectorAll: sel => sel === '[role=switch]' ? buttons : [],
+    },
+    window: {addEventListener() {}, icon: () => ''}, console,
+  };
+  ctx.window.window = ctx.window;
+  vm.runInNewContext(readFileSync(new URL('../static/motion.js', import.meta.url), 'utf8'), ctx);
+  ready();
+}
+function fakeSwitch(own) {
+  const attrs = {'aria-checked': 'false'}, capture = [], bubble = [];
+  const b = {getAttribute: n => attrs[n], setAttribute: (n, v) => { attrs[n] = String(v); },
+    addEventListener: (n, f, opt) => (opt === true || opt?.capture ? capture : bubble).push(f),
+    click() { capture.forEach(f => f()); if (own) own(b); bubble.forEach(f => f()); }};
+  return b;
+}
+
+test('a plain switch flips once per click; one the page flips itself is left as the page set it', () => {
+  const plain = fakeSwitch(null);
+  const own = fakeSwitch(b => b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true'));
+  loadSwitches([plain, own]);
+  plain.click();
+  assert.equal(plain.getAttribute('aria-checked'), 'true');
+  plain.click();
+  assert.equal(plain.getAttribute('aria-checked'), 'false');
+  own.click();
+  assert.equal(own.getAttribute('aria-checked'), 'true', 'flipped back by the kit');
+  own.click();
+  assert.equal(own.getAttribute('aria-checked'), 'false');
+});
