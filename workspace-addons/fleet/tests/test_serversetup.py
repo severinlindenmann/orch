@@ -1,0 +1,217 @@
+"""orch fleet server setup with a fake server: every step, a second run that changes nothing, Caddy put back."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from orch_fleet import fleetfile, pinned, serversetup, store
+from orch_fleet.fleetfile import Refused
+
+SAMPLE = Path(fleetfile.__file__).parent / "samples" / "fleet.yaml"
+
+
+def _ff(tmp_path, **server):
+    text = SAMPLE.read_text().replace("kind: command", "kind: file").replace("\n  get:", "\n  x-get:")
+    text = text.replace("\n  put:", "\n  x-put:")
+    ff = fleetfile.parse(text, SAMPLE, lambda t: None)
+    ff.data["servers"][0].update(server)
+    return ff
+
+
+class FakeServer:
+    """Answers the commands setup runs; install.sh writes what the real one writes, under the test root."""
+
+    def __init__(self, root: Path, caddy_ok=True, ip="100.64.0.7"):
+        self.root, self.caddy_ok, self.ip = root, caddy_ok, ip
+        self.ran: list[list[str]] = []
+        self.clock = 0.0
+        self.kiri = ""
+        self.caddy_installed = False
+        (root / "etc").mkdir(parents=True, exist_ok=True)
+        (root / "etc/os-release").write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
+        (root / "run/systemd/system").mkdir(parents=True)
+
+    def read(self, p):
+        return Path(p).read_text() if Path(p).exists() else None
+
+    def euid(self):
+        return 0
+
+    def now(self):
+        return self.clock
+
+    def sleep(self, s):
+        self.clock += s
+
+    def which(self, name):
+        return name == "caddy" and self.caddy_installed
+
+    def http_status(self, url, host=None):
+        return 200 if host is None else 308
+
+    def run(self, argv, check=True, env=None):
+        self.ran.append(list(argv))
+        out, rc = "", 0
+        if argv[:2] == ["ip", "-4"]:
+            out = f"3: wt0    inet {self.ip}/16 scope global wt0\\" if self.ip else ""
+        elif argv[:2] == ["dpkg-query", "-W"]:
+            out = self.kiri
+        elif argv[:3] == ["apt-get", "install", "-y"] and argv[-1] == "caddy":
+            self.caddy_installed = True
+        elif argv[:2] == ["apt-get", "install"]:
+            self.kiri = "0.3.0"
+        elif argv[0] == "sh" and argv[1].endswith("install.sh"):
+            role = Path(argv[1]).parents[1].name
+            etc = self.root / f"etc/orch-{role}"
+            etc.mkdir(parents=True, exist_ok=True)
+            for name in serversetup.SECRETS[role]:
+                if not (etc / name).exists():
+                    (etc / name).write_text(f"new-{role}-{name}")
+            (etc / "env").write_text("X=1\n")
+            (etc / f"{role}.caddy").write_text(f"{argv[4].removeprefix('https://')} {{\n}}\n")
+            dest = self.root / f"opt/orch/bin/orch-{role}"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(Path(argv[2]).read_bytes())
+        elif argv[0] == "caddy" and argv[1] == "validate":
+            rc = 0 if self.caddy_ok else 1
+            out = "" if self.caddy_ok else "Error: adapting config: unknown directive"
+        elif argv[:2] == ["systemctl", "is-active"]:
+            out = "active"
+        if check and rc:
+            raise subprocess.CalledProcessError(rc, argv)
+        return subprocess.CompletedProcess(argv, rc, out, out if rc else "")
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch, state_dir):
+    root = tmp_path / "root"
+    sysm = FakeServer(root)
+    src = tmp_path / "tool" / "src"
+    for role in ("relay", "publish"):
+        (src / role / "deploy").mkdir(parents=True)
+        (src / role / "deploy" / "install.sh").write_text("# fake\n")
+    bins = tmp_path / "bins"
+    bins.mkdir()
+
+    def binary(name, release, sysm_, cache):
+        p = bins / f"orch-{name}-{release['version']}"
+        p.write_bytes(f"{name} {release['version']}".encode())
+        return p, "changed"
+
+    def deb(release, sysm_, cache):
+        return bins / "kiri.deb", "changed"
+
+    monkeypatch.setattr(pinned, "server_binary", binary)
+    monkeypatch.setattr(pinned, "kiri_package", deb)
+    monkeypatch.setattr(pinned, "orch_tool", lambda *a, **k: "ok")
+    monkeypatch.setattr(pinned, "tool_dir", lambda *a, **k: tmp_path / "tool")
+    monkeypatch.setattr(pinned, "update_policy", lambda s: "ok")
+    monkeypatch.setattr(pinned, "caddy_source", lambda *a, **k: "changed")
+    monkeypatch.setattr(pinned, "upgrade_needs_backup", lambda *a: None)
+    return sysm
+
+
+def _setup(ff, sysm, st, state_dir):
+    steps = serversetup.Steps(None, out=None)
+    return serversetup.setup(ff, sysm, st, serversetup.Paths(sysm.root), steps, state=state_dir)
+
+
+def test_setup_then_second_run_changes_nothing(tmp_path, server, state_dir):
+    ff = _ff(tmp_path)
+    st = store.FileStore(tmp_path / "store")
+    first = _setup(ff, server, st, state_dir)
+    by = {x["step"]: x for x in first}
+    for step in ("kiri", "relay", "publish", "caddy", "server file"):
+        assert by[step]["outcome"] == "changed", step
+    assert "2 new key(s) saved in the store" in by["relay"]["line"]
+    assert st.get("kunde-x/relay/master.key") == "new-relay-master.key"
+    cf = (server.root / "etc/caddy/Caddyfile").read_text()
+    assert serversetup.CADDY_IMPORT in cf
+    assert (server.root / "etc/caddy/orch/relay.caddy").read_text().startswith("relay.kunde-x.example")
+    rec = json.loads((state_dir / "server.json").read_text())
+    assert rec["hosts"] == {"relay": "relay.kunde-x.example", "publish": "publish.kunde-x.example"}
+    assert rec["private_ip"] == "100.64.0.7" and rec["kiri"] == "0.3.0"
+    assert serversetup.status(state_dir)["set_up"]
+
+    server.ran.clear()
+    second = _setup(ff, server, st, state_dir)
+    assert [x["step"] for x in second if x["outcome"] == "changed"] == []
+    assert not any(a[0] == "sh" or a[:2] == ["apt-get", "install"] for a in server.ran)
+    assert not any(a[:2] == ["systemctl", "reload"] for a in server.ran)
+
+
+def test_keys_come_back_from_the_store_before_install(tmp_path, server, state_dir):
+    """A rebuilt server keeps the old keys: they are written before install.sh, which then keeps them."""
+    ff = _ff(tmp_path)
+    st = store.FileStore(tmp_path / "store")
+    st.put("kunde-x/relay/master.key", "old-master")
+    st.put("kunde-x/relay/admin-token", "old-token")
+    lines = _setup(ff, server, st, state_dir)
+    relay = next(x for x in lines if x["step"] == "relay")
+    assert "2 key(s) from the store" in relay["line"]
+    assert (server.root / "etc/orch-relay/master.key").read_text() == "old-master"
+    assert (server.root / "etc/orch-relay/master.key").stat().st_mode & 0o777 == 0o600
+
+
+def test_store_with_other_key_is_refused(tmp_path, server, state_dir):
+    ff = _ff(tmp_path)
+    st = store.FileStore(tmp_path / "store")
+    st.put("kunde-x/publish/admin-token", "from-another-server")
+    etc = server.root / "etc/orch-publish"
+    etc.mkdir(parents=True)
+    (etc / "admin-token").write_text("this-server")
+    with pytest.raises(Refused, match="another publish admin-token"):
+        _setup(ff, server, st, state_dir)
+    assert st.get("kunde-x/publish/admin-token") == "from-another-server"
+
+
+def test_broken_caddy_config_is_put_back(tmp_path, server, state_dir):
+    ff = _ff(tmp_path)
+    st = store.FileStore(tmp_path / "store")
+    cf = server.root / "etc/caddy/Caddyfile"
+    cf.parent.mkdir(parents=True)
+    cf.write_text("other.example {\n}\n")
+    server.caddy_installed = True
+    server.caddy_ok = False
+    with pytest.raises(Refused, match="Caddy refused the new sites: Error: adapting config"):
+        _setup(ff, server, st, state_dir)
+    assert cf.read_text() == "other.example {\n}\n"
+    assert not (server.root / "etc/caddy/orch/relay.caddy").exists()
+    assert not any(a[:2] in (["systemctl", "reload"], ["systemctl", "restart"]) for a in server.ran)
+
+
+def test_caddy_comes_from_its_own_source_when_missing(tmp_path, server, state_dir):
+    _setup(_ff(tmp_path), server, store.FileStore(tmp_path / "store"), state_dir)
+    assert ["apt-get", "install", "-y", "caddy"] in server.ran
+
+
+def test_private_address_is_waited_for(tmp_path, server, state_dir):
+    server.ip = ""
+    with pytest.raises(Refused, match="wt0 has no address after 120 s"):
+        _setup(_ff(tmp_path), server, store.FileStore(tmp_path / "store"), state_dir)
+    assert server.clock >= 120
+
+
+@pytest.mark.parametrize(
+    ("release", "euid", "msg"),
+    [('ID=centos\nVERSION_ID="9"\n', 0, "runs centos 9"), ('ID=debian\nVERSION_ID="13"\n', 1000, "as root")],
+)
+def test_checks_before_setup(tmp_path, server, state_dir, release, euid, msg):
+    (server.root / "etc/os-release").write_text(release)
+    server.euid = lambda: euid
+    with pytest.raises(Refused, match=msg):
+        _setup(_ff(tmp_path), server, store.FileStore(tmp_path / "store"), state_dir)
+    assert not any(a[0] == "sh" for a in server.ran)
+
+
+def test_relay_only_server_skips_kiri_and_publish(tmp_path, server, state_dir):
+    ff = _ff(tmp_path, roles=["relay"])
+    lines = _setup(ff, server, store.FileStore(tmp_path / "store"), state_dir)
+    assert {x["step"] for x in lines} >= {"relay", "caddy"}
+    assert not {"kiri", "publish"} & {x["step"] for x in lines}
+
+
+def test_status_before_setup(state_dir):
+    assert serversetup.status(state_dir) == {"set_up": False}

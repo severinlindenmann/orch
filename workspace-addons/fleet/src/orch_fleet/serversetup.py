@@ -1,0 +1,340 @@
+"""orch server setup: relay and publish on this server from the server part of a fleet file.
+
+Steps, each check, change, check again, in this order: checks before setup, the pinned orch (its deploy scripts
+are used), Kiri (publish never runs without it), relay and publish with the existing install scripts (keys come
+back from the store first; new keys go into it), Caddy sites through one import line (checked, put back when
+Caddy refuses them), the self-update timers off, the server file, health. A second run with the same file
+changes nothing. The firewall is its own step (ORCH-4480).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import pinned, runstate
+from .fleetfile import FleetFile, Refused
+
+SUPPORTED = {("ubuntu", "24.04"), ("debian", "12"), ("debian", "13")}
+SERVICE_PORT = {"relay": 8103, "publish": 8102}
+SECRETS = {  # files install.sh makes; kept in the store so a rebuilt server keeps its keys
+    "relay": ("master.key", "admin-token"),
+    "publish": ("admin-token", "app-env.key"),
+}
+CADDY_IMPORT = "import /etc/caddy/orch/*.caddy"
+
+
+@dataclass
+class Paths:
+    """Where things live; tests give a folder as root."""
+
+    root: Path = Path("/")
+
+    def __call__(self, p: str) -> Path:
+        return self.root / p.lstrip("/")
+
+
+class Steps:
+    """Collects one line per step and writes it to the journal."""
+
+    def __init__(self, journal: runstate.Journal | None, out=print):
+        self.journal = journal
+        self.lines: list[dict] = []
+        self.out = out
+
+    def __call__(self, step: str, outcome: str, line: str = "") -> str:
+        if self.journal is not None:
+            self.journal.step(step, outcome, line)
+        self.lines.append({"step": step, "outcome": outcome, "line": line})
+        if self.out:
+            self.out(f"{step}: {outcome}{' - ' + line if line else ''}")
+        return outcome
+
+
+# --- checks before setup -----------------------------------------------------------------------------------------
+
+
+def os_release(text: str | None) -> tuple[str, str]:
+    vals = {}
+    for line in (text or "").splitlines():
+        if "=" in line:
+            k, _, v = line.partition("=")
+            vals[k.strip()] = v.strip().strip('"')
+    return vals.get("ID", ""), vals.get("VERSION_ID", "")
+
+
+def preflight(ff: FleetFile, sysm, paths: Paths, steps: Steps) -> str:
+    """The system, root, systemd and the private network address (waited for); returns that address."""
+    ident = os_release(sysm.read(paths("/etc/os-release")))
+    if ident not in SUPPORTED:
+        raise Refused(f"This server runs {' '.join(ident).strip() or 'an unknown system'}. Fleet sets up "
+                      "Ubuntu 24.04, Debian 12 or Debian 13.")  # fmt: skip
+    if sysm.euid() != 0:
+        raise Refused("orch server setup changes the whole server: run it as root (sudo).")
+    if not paths("/run/systemd/system").is_dir():
+        raise Refused("This server does not run systemd, which relay and publish need.")
+    iface = ff.server["private_if"]
+    wait = ff.server.get("private_wait", 120)
+    deadline = sysm.now() + wait
+    while True:
+        out = sysm.run(["ip", "-4", "-o", "addr", "show", "dev", iface], check=False).stdout
+        addr = next((w.split("/")[0] for w in out.split() if "/" in w and w[0].isdigit()), None)
+        if addr:
+            steps("private network", "ok", f"{iface} has {addr}")
+            return addr
+        if sysm.now() >= deadline:
+            raise Refused(f"The private network interface {iface} has no address after {wait} s. Join the "
+                          "private network first, then run again.")  # fmt: skip
+        sysm.sleep(3)
+
+
+# --- keys: back from the store before install, into it after ---------------------------------------------------
+
+
+def _item(ff: FleetFile, role: str, name: str) -> str:
+    return f"{ff.install}/{role}/{name}"
+
+
+def restore_keys(ff: FleetFile, role: str, store, paths: Paths) -> int:
+    """Keys the store has and the server lacks are written before install.sh runs, so it keeps them."""
+    etc = paths(f"/etc/orch-{role}")
+    n = 0
+    for name in SECRETS[role]:
+        f = etc / name
+        if f.exists():
+            continue
+        value = store.get(_item(ff, role, name))
+        if value is None:
+            continue
+        etc.mkdir(mode=0o750, parents=True, exist_ok=True)
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as h:
+            h.write(value)
+        n += 1
+    return n
+
+
+def save_keys(ff: FleetFile, role: str, store, paths: Paths) -> int:
+    """The server's keys into the store (same value: nothing written; another value: refused, never replaced)."""
+    n = 0
+    for name in SECRETS[role]:
+        f = paths(f"/etc/orch-{role}") / name
+        if not f.is_file():
+            continue
+        try:
+            if store.put(_item(ff, role, name), f.read_text(encoding="utf-8")) == "changed":
+                n += 1
+        except Refused:
+            raise Refused(f"The store holds another {role} {name} than this server. Nothing was replaced: "
+                          "decide which one is right, remove the other, then run again.") from None  # fmt: skip
+    return n
+
+
+# --- Kiri, relay, publish ---------------------------------------------------------------------------------------
+
+
+def kiri(ff: FleetFile, sysm, steps: Steps, cache: Path) -> str:
+    rel = ff.data["releases"]["kiri"]
+    have = sysm.run(["dpkg-query", "-W", "-f=${Version}", "kiri"], check=False).stdout.strip()
+    if have == rel["version"]:
+        return steps("kiri", "ok", f"Kiri {have}")
+    deb, _ = pinned.kiri_package(rel, sysm, cache)
+    sysm.run(["apt-get", "install", "-y", "--no-install-recommends", str(deb)])
+    return steps("kiri", "changed", f"Kiri {have or 'none'} -> {rel['version']}")
+
+
+def install_role(ff: FleetFile, role: str, private_ip: str, source: Path, sysm, store, paths: Paths,
+                 steps: Steps, cache: Path) -> str:  # fmt: skip
+    rel = ff.data["releases"][role]
+    binary, _ = pinned.server_binary(role, rel, sysm, cache)
+    installed = paths(f"/opt/orch/bin/orch-{role}")
+    env = paths(f"/etc/orch-{role}/env")
+    if installed.is_file() and env.is_file() and pinned.sha256_file(installed) == pinned.sha256_file(binary):
+        save_keys(ff, role, store, paths)  # a store added later still gets the keys
+        return steps(role, "ok", f"{role} {rel['version']}")
+    was = pinned.upgrade_needs_backup(role, rel["version"], sysm)
+    if was:
+        out = pinned.backup(role, was)
+        steps(f"{role} backup", "changed", f"keys and data of {role} {was} saved to {out}")
+    back = restore_keys(ff, role, store, paths)
+    script = source / role / "deploy" / "install.sh"
+    if not script.is_file():
+        raise Refused(f"The pinned orch has no {role} install script ({script}). Check releases.orch.commit.")
+    host = ff.server[role]["host"]
+    sysm.run(["sh", str(script), str(binary), ff.server["private_if"], f"https://{host}"])
+    new = save_keys(ff, role, store, paths)
+    detail = f"{role} {rel['version']} installed for https://{host}"
+    if back:
+        detail += f"; {back} key(s) from the store"
+    if new:
+        detail += f"; {new} new key(s) saved in the store"
+    return steps(role, "changed", detail)
+
+
+# --- Caddy ------------------------------------------------------------------------------------------------------
+
+
+def caddy(ff: FleetFile, roles: list[str], sysm, paths: Paths, steps: Steps) -> str:
+    """Our sites in /etc/caddy/orch, one import line in the Caddyfile; Caddy checks them first, and when it refuses
+    them the earlier files are put back and nothing is reloaded."""
+    if not sysm.which("caddy"):
+        pinned.caddy_source(sysm, paths(str(pinned.CADDY_KEYRING)), paths(str(pinned.CADDY_SOURCES)))
+        sysm.run(["apt-get", "update", "-q"])
+        sysm.run(["apt-get", "install", "-y", "caddy"])
+    caddyfile = paths("/etc/caddy/Caddyfile")
+    sites = paths("/etc/caddy/orch")
+    want: dict[Path, str] = {}
+    for role in roles:
+        block = paths(f"/etc/orch-{role}/{role}.caddy")
+        if not block.is_file():
+            raise Refused(f"{block} is missing: the {role} install did not finish. Run again.")
+        want[sites / f"{role}.caddy"] = block.read_text(encoding="utf-8")
+    old_cf = caddyfile.read_text(encoding="utf-8") if caddyfile.exists() else None
+    new_cf = old_cf or ""
+    if CADDY_IMPORT not in new_cf.splitlines():
+        new_cf = new_cf + ("" if not new_cf or new_cf.endswith("\n") else "\n") + CADDY_IMPORT + "\n"
+    before = {p: (p.read_text(encoding="utf-8") if p.exists() else None) for p in want}
+    if new_cf == old_cf and all(before[p] == t for p, t in want.items()):
+        return steps("caddy", "ok", "sites " + ", ".join(ff.server[r]["host"] for r in roles))
+    sites.mkdir(mode=0o755, parents=True, exist_ok=True)
+    for p, t in want.items():
+        p.write_text(t, encoding="utf-8")
+    caddyfile.parent.mkdir(parents=True, exist_ok=True)
+    caddyfile.write_text(new_cf, encoding="utf-8")
+    r = sysm.run(["caddy", "validate", "--config", str(caddyfile), "--adapter", "caddyfile"], check=False)
+    if r.returncode != 0:
+        for p, t in before.items():
+            if t is None:
+                p.unlink(missing_ok=True)
+            else:
+                p.write_text(t, encoding="utf-8")
+        if old_cf is None:
+            caddyfile.unlink(missing_ok=True)
+        else:
+            caddyfile.write_text(old_cf, encoding="utf-8")
+        why = next((ln.strip() for ln in (r.stderr or r.stdout or "").splitlines() if "rror" in ln), "")
+        raise Refused(f"Caddy refused the new sites{': ' + why[:200] if why else ''}. The earlier Caddy files "
+                      "are back and Caddy was not reloaded.")  # fmt: skip
+    active = sysm.run(["systemctl", "is-active", "caddy"], check=False).stdout.strip() == "active"
+    sysm.run(["systemctl", "reload" if active else "restart", "caddy"])
+    return steps("caddy", "changed", "sites " + ", ".join(ff.server[r]["host"] for r in roles))
+
+
+# --- server file, health, status --------------------------------------------------------------------------------
+
+
+def server_record(ff: FleetFile, private_ip: str) -> dict:
+    s = ff.server
+    roles = [r for r in s["roles"] if r in ("relay", "publish")]
+    return {
+        "version": 1,
+        "install": ff.install,
+        "server": s["name"],
+        "roles": roles,
+        "private_if": s["private_if"],
+        "private_ip": private_ip,
+        "hosts": {r: s[r]["host"] for r in roles},
+        "versions": {r: ff.data["releases"][r]["version"] for r in roles},
+        "kiri": ff.data["releases"].get("kiri", {}).get("version") if "publish" in roles else None,
+        "orch": ff.data["releases"]["orch"]["commit"],
+    }
+
+
+def write_server_file(ff: FleetFile, private_ip: str, steps: Steps, d: Path | None = None) -> str:
+    d = runstate.ensure_dir(d)
+    p = d / "server.json"
+    old = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+    if old and old.get("install") != ff.install:
+        raise Refused(f"This server was set up for install '{old.get('install')}'; the file says '{ff.install}'. "
+                      "One server holds one installation.")  # fmt: skip
+    new = server_record(ff, private_ip)
+    if old == new:
+        return steps("server file", "ok")
+    runstate._write_private(p, json.dumps(new, indent=1, sort_keys=True) + "\n")
+    return steps("server file", "changed", str(p))
+
+
+def health(ff: FleetFile, roles: list[str], sysm, steps: Steps, tries: int = 20) -> str:
+    """Each service answers on its own port, and Caddy answers for its host name (port 80, redirect or page)."""
+    bad = []
+    for role in roles:
+        host = ff.server[role]["host"]
+        local = f"http://127.0.0.1:{SERVICE_PORT[role]}/health"
+        for _ in range(tries):
+            ok_local = sysm.http_status(local) == 200
+            via = sysm.http_status("http://127.0.0.1/health", host=host)
+            if ok_local and via is not None and 200 <= via < 400:
+                break
+            sysm.sleep(3)
+        else:
+            bad.append(role)
+    if bad:
+        steps("health", "failed", "no answer from " + ", ".join(bad))
+        raise Refused(f"{' and '.join(bad)} did not answer after setup. Look at: journalctl -u orch-{bad[0]}")
+    return steps("health", "ok", ", ".join(f"{r} answers behind Caddy" for r in roles))
+
+
+def status(d: Path | None = None) -> dict:
+    p = (d or runstate.state_dir()) / "server.json"
+    if not p.exists():
+        return {"set_up": False}
+    return {"set_up": True, **json.loads(p.read_text(encoding="utf-8"))}
+
+
+# --- the whole setup ----------------------------------------------------------------------------------------------
+
+
+def setup(ff: FleetFile, sysm, store, paths: Paths | None = None, steps: Steps | None = None,
+          tool_base: Path = pinned.TOOL_BASE, cache: Path = pinned.DOWNLOADS, state: Path | None = None) -> list[dict]:  # fmt: skip
+    paths = paths or Paths()
+    steps = steps or Steps(runstate.Journal(d=state))
+    roles = [r for r in ff.server["roles"] if r in ("relay", "publish")]
+    private_ip = preflight(ff, sysm, paths, steps)
+    addons = sorted({a for w in ff.data.get("workspaces", []) for a in w.get("addons", [])})
+    commit = ff.data["releases"]["orch"]["commit"]
+    steps("orch", pinned.orch_tool(commit, addons, sysm, tool_base), commit[:12])
+    source = pinned.tool_dir(commit, addons, tool_base) / "src"
+    if "publish" in roles:
+        kiri(ff, sysm, steps, cache)
+    for role in roles:
+        install_role(ff, role, private_ip, source, sysm, store, paths, steps, cache)
+    if roles:
+        caddy(ff, roles, sysm, paths, steps)
+        steps("self-update", pinned.update_policy(sysm), "only a new version in the fleet file upgrades")
+    write_server_file(ff, private_ip, steps, state)
+    if roles:
+        health(ff, roles, sysm, steps)
+    return steps.lines
+
+
+class RealSystem(pinned.System):
+    def euid(self) -> int:
+        return os.geteuid()
+
+    def now(self) -> float:
+        return time.monotonic()
+
+    def sleep(self, s: float) -> None:
+        time.sleep(s)
+
+    def which(self, name: str) -> bool:
+        import shutil
+
+        return shutil.which(name) is not None
+
+    def http_status(self, url: str, host: str | None = None) -> int | None:
+        import http.client
+        import urllib.parse
+
+        u = urllib.parse.urlsplit(url)
+        conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=10)
+        try:
+            conn.request("GET", u.path or "/", headers={"Host": host} if host else {})
+            return conn.getresponse().status
+        except OSError:
+            return None
+        finally:
+            conn.close()

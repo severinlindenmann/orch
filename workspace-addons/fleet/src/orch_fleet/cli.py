@@ -37,6 +37,15 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("file", help="the fleet file (fleet.yaml)")
     a.add_argument("--plan", action="store_true", help="only show what would change; change nothing")
     a.add_argument("--json", action="store_true", help="machine-readable output")
+    sv = sub.add_parser("server", help="relay and publish on this server (run as root)")
+    ssub = sv.add_subparsers(dest="server_cmd", required=True)
+    su = ssub.add_parser(
+        "setup", help="set up relay, publish, Kiri and Caddy from the server part of the file"
+    )
+    su.add_argument("file", help="the fleet file (fleet.yaml)")
+    su.add_argument("--json", action="store_true", help="machine-readable output")
+    st = ssub.add_parser("status", help="what this server was set up with")
+    st.add_argument("--json", action="store_true", help="machine-readable output")
     return p
 
 
@@ -57,11 +66,48 @@ def _apply(args) -> int:
     return 0
 
 
+def _server(args) -> int:
+    from . import serversetup
+
+    if args.server_cmd == "status":
+        info = serversetup.status()
+        if args.json:
+            print(json.dumps(info, indent=1))
+        elif not info["set_up"]:
+            print("This server is not set up yet. Run: orch fleet server setup <fleet.yaml>")
+        else:
+            print(f"Install {info['install']}, server {info['server']}: " + ", ".join(
+                f"{r} {info['versions'][r]} at https://{info['hosts'][r]}" for r in info["roles"]))  # fmt: skip
+        return 0
+    ff = load(Path(args.file), _secret_check)
+    with runstate.lock():
+        journal = runstate.Journal()
+        steps = serversetup.Steps(journal, out=None if args.json else print)
+        try:
+            lines = serversetup.setup(ff, serversetup.RealSystem(), store.open_store(ff.data.get("store")),
+                                      steps=steps)  # fmt: skip
+        except (Refused, store.StoreError) as e:
+            journal.finish(f"Fix it, then run again: orch fleet server setup {args.file}")
+            if args.json:
+                print(json.dumps({"ok": False, "refused": str(e), "steps": steps.lines}))
+                return 2
+            raise
+        journal.finish("")
+    changed = [x for x in lines if x["outcome"] == "changed"]
+    if args.json:
+        print(json.dumps({"ok": True, "changed": len(changed), "steps": lines}, indent=1))
+    else:
+        print("Nothing to change." if not changed else f"Done: {len(changed)} step(s) changed.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         if args.cmd == "apply":
             return _apply(args)
+        if args.cmd == "server":
+            return _server(args)
     except (Refused, store.StoreError) as e:
         if getattr(args, "json", False):
             print(json.dumps({"ok": False, "refused": str(e)}))
