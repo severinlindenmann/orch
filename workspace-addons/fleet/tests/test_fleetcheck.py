@@ -74,8 +74,7 @@ class World:
         if url in self.answers:
             return self.answers[url]
         if url.endswith("/health"):
-            rel = self.release if ":8103" in url or "relay" in url else "0.7.1"
-            return 200, f"ok {rel}"
+            return 200, "ok b3b88f76"  # the build id, as the released programs answer
         if "/admin/api" in url:
             return 404, ""
         return 200, "page"
@@ -92,6 +91,10 @@ class World:
 @pytest.fixture
 def world(monkeypatch):
     w = World()
+    # the version comes from the program (--version); /health only says ok and the build id
+    monkeypatch.setattr(
+        fleetcheck.pinned, "installed_version", lambda role, sysm: w.release if role == "relay" else "0.7.1"
+    )
     monkeypatch.setattr(checks, "run", lambda *a, **k: [{"check": "isolation", "ok": True, "line": "x"}])
     monkeypatch.setattr(
         fleetcheck, "firewall_drift", lambda *a: {"check": "firewall as set up", "ok": True, "line": ""}
@@ -195,3 +198,10 @@ def test_outside_sees_open_admin_ports_and_public_admin(world):
     bad = {x["check"]: x["line"] for x in fleetcheck.outside(_ff(), world, PUB) if not x["ok"]}
     assert bad["closed to the world"] == f"open on {PUB}: 8412, 22"
     assert "publish admin not public" in bad
+
+
+def test_relay_down_fails_even_with_the_right_program(world, st):
+    world.answers["http://127.0.0.1:8103/health"] = (None, "refused")
+    bad = [x for x in _inside(world, st) if x["ok"] is False]
+    assert [x["check"] for x in bad] == ["relay answers with 0.9.3"]
+    assert "program says 0.9.3" in bad[0]["line"]

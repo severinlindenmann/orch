@@ -18,7 +18,7 @@ import secrets
 import time
 from pathlib import Path
 
-from . import checks, firewall, runstate
+from . import checks, firewall, pinned, runstate
 from .fleetfile import FleetFile, Refused
 
 HAIKU = "claude-haiku-5-5"
@@ -52,9 +52,13 @@ def health(ff: FleetFile, sysm) -> list[dict]:
         if role not in ff.server["roles"]:
             continue
         want = ff.data["releases"][role]["version"]
+        # /health says "ok <build id>" (the commit), never the version: the version comes from the program itself
         status, text = sysm.get(f"http://127.0.0.1:{port}/health")
-        ok = status == 200 and text.split()[:2] == ["ok", want]
-        out.append(_line(f"{role} answers with {want}", ok, f"{status} {text.strip()[:60]}"))
+        up = status == 200 and text.split()[:1] == ["ok"]
+        have = pinned.installed_version(role, sysm)
+        ok = up and have == want
+        said = f"health {status} {text.strip()[:40]}; program says {have or 'nothing'}"
+        out.append(_line(f"{role} answers with {want}", ok, said))
     return out
 
 
