@@ -205,11 +205,18 @@ function spacePage(r) {
   const body = tab === 'files' || tab === 'links' ? spListTab(d, tab) : spWorkTab(d, rows, finished);
   return h('div', {className:'space-page stack', 'data-space-page':sid, 'data-key':'space-page-' + sid}, head, crew, tabs, body);
 }
+// the model a helper runs on, as a word (ORCH-4498): a run gives a name, a ticket its model record {name, by, why};
+// the record itself printed as [object Object] on the card
+function spModelWord(m) {
+  const v = String((m && typeof m === 'object' ? m.name : m) || '').trim();
+  return /^(opus|sonnet|haiku|fable)$/i.test(v) ? v.charAt(0).toUpperCase() + v.slice(1).toLowerCase() : v;
+}
+
 // a card per helper at work on one of the space's tickets: who, what it does, its steps, then Watch and what it needs
 function spHelperCard(r) {
   const t = r.ticket, shown = window.DashHelpers.helperShown(r), you = ['you', 'waiting'].includes(r.state) || spArr(t.questions).some(q => q && q.answer == null);
   const tone = you ? 'warning' : shown.state === 'working' || shown.state === 'starting' ? 'working' : shown.state === 'stuck' ? 'danger' : 'text-faint';
-  const model = clean(state.runs?.[t.id]?.model || t.model || '');
+  const model = spModelWord(state.runs?.[t.id]?.model) || spModelWord(t.model);
   const step = r.step ? spBar(Math.max(0, r.step.n - 1), r.step.of, 'Step ' + r.step.n + ' of ' + r.step.of) : null;
   const watch = h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'watch', 'data-ticket':t.id, 'data-key':'helper-watch-' + t.id}, iconEl('terminal'), 'Watch');
   return h('article', {className:'helper-card', 'data-state':you ? 'waiting' : shown.state, 'data-key':'helper-card-' + t.id},

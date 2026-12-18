@@ -44,14 +44,17 @@ MAX_WORDS = 200
 MAX_TEXT = 20000
 MAX_DRAFT = 8000
 MAX_MESSAGES = 30
-CACHE_SECONDS = 300
+CACHE_SECONDS = 300  # the background look's beat when no way in is on
+DUE_SLACK = 30.0  # the background look asks a way in again this much before its time runs out
 REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@=+/-]{0,255}")
 ITEM_ID = re.compile(r"([a-z0-9][a-z0-9-]{0,31})~([A-Za-z0-9][A-Za-z0-9._:@=+/-]{0,255})")
 LINK = re.compile(
     r"(https://(outlook\.office\.com|outlook\.office365\.com|outlook\.live\.com|teams\.microsoft\.com)/|msteams:)\S{0,1500}"
 )
 UNSURE = "Not sure the draft was saved; look in Drafts before you write it again."
-_CACHE: dict[str, tuple[float, dict]] = {}
+_CACHE: dict[
+    str, tuple[dict, dict, int | None]
+] = {}  # root and part -> (look, when each way in was asked, file time)
 _CACHE_LOCK = threading.Lock()
 _DRAFTS = threading.Lock()
 _LOOK_LOCK = threading.Lock()
@@ -199,48 +202,128 @@ def _iso(when: str) -> str:
     return d.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def look(root: Path, part: str, srcs: list[dict], fresh: bool = False) -> dict:
+def look_every(src: dict) -> float:
+    """Seconds between two looks at this way in, and how long one look is kept: its way.toml's refresh_minutes
+    (ORCH-4402), 5 minutes when it does not say."""
+    return 60.0 * src.get("refresh_minutes", ways_mod.REFRESH_MINUTES)
+
+
+def look(root: Path, part: str, srcs: list[dict], fresh: bool = False, due: bool = False) -> dict:
     """Ask every usable source for its recent items. Returns {"items", "checked", "sources": [{way, name, ok,
-    problem, more}]}. Kept for a few minutes in memory and in the add-on's own folder (never synced), so every
-    helper call and the page share one look; a real look runs under a file lock, one at a time."""
+    problem, more}]}. Each way in's answer is kept for its own refresh_minutes (5 when its way.toml does not say),
+    in memory and in the add-on's own folder (never synced), so every helper call and the page share one look; a
+    real look runs under a file lock, one at a time, and asks only the ways in whose answer ran out.
+
+    fresh: the person asked to look now (every way in is asked again). due: the page server's background look
+    (a way in is asked again once its time is about up, so a look every 15 minutes is not stretched to 20)."""
     key = f"{root}\0{part}\0" + ",".join(f"{s['way']}:{','.join(s['accounts'])}" for s in srcs)
     _ROOTS.add(Path(root))
-    if not fresh and (got := _cached(root, part, key)):
+    if not (fresh or due) and (got := _cached(root, part, key, srcs)):
         return got
+    slack = DUE_SLACK if due else 0.0
     try:
         lock = ways_mod._file_lock(root, f"look-{part}.lock", _LOOK_LOCK)
         with lock:
-            if not fresh and (got := _cached(root, part, key)):
+            if not (fresh or due) and (got := _cached(root, part, key, srcs)):
                 return got
-            return _look(root, part, srcs, key)
+            return _look(root, part, srcs, key, None if fresh else slack)
     except OSError:
-        return _look(root, part, srcs, key)
+        return _look(root, part, srcs, key, None if fresh else slack)
 
 
 def _look_file(root: Path, part: str) -> Path:
     return store.base(root) / f"look-{part}.json"
 
 
-def _cached(root: Path, part: str, key: str) -> dict | None:
-    with _CACHE_LOCK:
-        hit = _CACHE.get(key)
-        if hit and time.time() - hit[0] < CACHE_SECONDS:
-            return hit[1]
+def _src_id(src: dict) -> str:
+    """What a kept answer was for: the way in, its accounts and whether it could be asked (turned off, stopped or
+    on again: asked again at once)."""
+    return f"{src['way']}:{','.join(src['accounts'])}:{int(_usable(src))}"
+
+
+def _kept(root: Path, part: str) -> tuple[dict, dict] | None:
+    """The last look of this part and when each way in in it was asked: (look, {way: {"at", "id"}}). Memory
+    first, unless another process (a helper call, the page server) wrote a newer look since."""
+    f = _look_file(root, part)
     try:
-        disk = json.loads(_look_file(root, part).read_text(encoding="utf-8"))
-        at, out = float(disk["at"]), disk["look"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    if disk.get("key") != key or not isinstance(out, dict) or not 0 <= time.time() - at < CACHE_SECONDS:
-        return None
+        mtime = f.stat().st_mtime_ns
+    except (OSError, Refused):
+        mtime = None
     with _CACHE_LOCK:
-        _CACHE[key] = (at, out)
+        hit = _CACHE.get(f"{root}\0{part}")
+    if hit and hit[2] == mtime:
+        return hit[0], hit[1]
+    if hit and mtime is None and hit[2] is not None:  # another process threw the look away (forget_cache)
+        with _CACHE_LOCK:
+            _CACHE.pop(f"{root}\0{part}", None)
+        return None
+    try:
+        disk = json.loads(f.read_text(encoding="utf-8"))
+        out, asked = disk["look"], disk["ways"]
+    except (OSError, ValueError, KeyError, TypeError, Refused):
+        return (hit[0], hit[1]) if hit else None
+    if not isinstance(out, dict) or not isinstance(asked, dict):
+        return (hit[0], hit[1]) if hit else None
+    with _CACHE_LOCK:
+        _CACHE[f"{root}\0{part}"] = (out, asked, mtime)
+    return out, asked
+
+
+def _fresh_for(asked: dict, src: dict, slack: float = 0.0) -> bool:
+    row = asked.get(src["way"])
+    if not isinstance(row, dict) or row.get("id") != _src_id(src):
+        return False
+    try:
+        age = time.time() - float(row["at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    # an answer that failed (or a way in that cannot be asked) is tried again after 5 minutes at most
+    keep = look_every(src) if row.get("ok") else min(look_every(src), CACHE_SECONDS)
+    return 0 <= age < keep - slack
+
+
+def next_due(root: Path, part: str, srcs: list[dict]) -> float | None:
+    """Seconds until the first way in of this part is due again (the page server's next beat)."""
+    got = _kept(root, part)
+    if not got:
+        return None
+    due = []
+    for src in srcs:
+        row = got[1].get(src["way"])
+        if not isinstance(row, dict) or row.get("id") != _src_id(src):
+            return 0.0
+        keep = look_every(src) if row.get("ok") else min(look_every(src), CACHE_SECONDS)
+        with contextlib.suppress(KeyError, TypeError, ValueError):
+            due.append(float(row["at"]) + keep - time.time())
+    return max(min(due), 0.0) if due else None
+
+
+def _cached(root: Path, part: str, key: str, srcs: list[dict]) -> dict | None:
+    got = _kept(root, part)
+    if not got:
+        return None
+    out, asked = got
+    if asked.get("") != key or not all(_fresh_for(asked, s) for s in srcs):
+        return None
     return out
 
 
-def _look(root: Path, part: str, srcs: list[dict], key: str) -> dict:
-    rows, report = [], []
+def _look(root: Path, part: str, srcs: list[dict], key: str, slack: float | None) -> dict:
+    """slack None: ask every way in. Else keep a way in's last answer while it is younger than its refresh time
+    less slack seconds."""
+    before = _kept(root, part) if slack is not None else None
+    old_out, old_asked = before or ({}, {})
+    old_rows = old_out.get("items") if isinstance(old_out.get("items"), list) else []
+    old_report = {r.get("way"): r for r in old_out.get("sources") or [] if isinstance(r, dict)}
+    rows, report, asked = [], [], {"": key}
+    now = time.time()
     for src in srcs:
+        if before and src["way"] in old_report and _fresh_for(old_asked, src, slack or 0.0):
+            rows += [r for r in old_rows if isinstance(r, dict) and r.get("way") == src["way"]]
+            report.append(old_report[src["way"]])
+            asked[src["way"]] = old_asked[src["way"]]
+            continue
+        asked[src["way"]] = {"at": now, "id": _src_id(src), "ok": False}
         if not _usable(src):
             why = (
                 "off"
@@ -266,15 +349,23 @@ def _look(root: Path, part: str, srcs: list[dict], key: str) -> dict:
         got, more = _items(part, src, data, LIST_LIMIT)
         rows += got
         report.append({"way": src["way"], "name": src["name"], "ok": True, "problem": None, "more": more})
+        asked[src["way"]]["ok"] = True
     rows.sort(key=lambda r: _iso(r["when"]), reverse=True)
-    out = {"items": rows, "checked": store.now(), "sources": report}
-    now = time.time()
-    with _CACHE_LOCK:
-        _CACHE[key] = (now, out)
+    # checked: when the oldest answer shown was asked, not the time of this look
+    oldest = min((float(a["at"]) for w, a in asked.items() if w), default=now)
+    out = {
+        "items": rows,
+        "checked": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(oldest)),
+        "sources": report,
+    }
+    mtime = None
     with contextlib.suppress(OSError, Refused, TypeError, ValueError):
         f = _look_file(root, part)
-        store._atomic_write(f, json.dumps({"at": now, "key": key, "look": out}, ensure_ascii=False))
+        store._atomic_write(f, json.dumps({"ways": asked, "look": out}, ensure_ascii=False))
         f.chmod(0o600)
+        mtime = f.stat().st_mtime_ns
+    with _CACHE_LOCK:
+        _CACHE[f"{root}\0{part}"] = (out, asked, mtime)
     return out
 
 
@@ -401,8 +492,8 @@ def _locked(root: Path):
 def title_of(part: str, iid: str) -> str:
     """The subject or chat name of an item from the last look (memory only), for the person's Needs you line."""
     with _CACHE_LOCK:
-        for _, got in _CACHE.values():
-            for r in got["items"]:
+        for got, _asked, _mtime in _CACHE.values():
+            for r in got.get("items") or []:
                 if r["id"] == iid:
                     return r.get("subject") or r.get("chat") or ""
     return ""
@@ -531,16 +622,24 @@ def forget_cache() -> None:
                 _look_file(root, part).unlink(missing_ok=True)
 
 
-def refresh_loop(root: Path, stop: threading.Event, every: float = CACHE_SECONDS) -> threading.Thread:
-    """In the Personal page server: look at Mail and Messages every few minutes, so the tiles open at once."""
+def refresh_loop(root: Path, stop: threading.Event, every: float | None = None) -> threading.Thread:
+    """In the Personal page server: look at Mail and Messages in the background, so the tiles open at once. Each
+    way in is asked again after its own refresh_minutes (5 when its way.toml does not say); the loop wakes as
+    often as the shortest of them needs."""
 
     def loop():
         while not stop.is_set():
+            beats = []
             for part in PARTS:
                 with contextlib.suppress(Exception):  # a broken way in must not end the page server
                     if store.settings(root)["parts"].get(part, {}).get("on"):
-                        look(root, part, sources(root, part), fresh=True)
-            stop.wait(every)
+                        srcs = sources(root, part)
+                        look(root, part, srcs, due=True)
+                        if (due := next_due(root, part, srcs)) is not None:
+                            beats.append(due)
+            # wake when the first way in is due (a 7- and a 10-minute way in each keep their own time)
+            wait = min(beats, default=CACHE_SECONDS) if every is None else every
+            stop.wait(max(wait, DUE_SLACK))
 
     t = threading.Thread(target=loop, name="personal-inbox", daemon=True)
     t.start()

@@ -12,6 +12,9 @@
 # for room; a start the guard still refuses ends in exit 76, a clone found paused or stopped after a failed step in
 # exit 77, both "host full, try later" (ORCH-4373). 77 is read from winvm ls, which a shutdown inside Windows could
 # also cause: the dispatcher counts it, and the same commit host-full too often counts as failed.
+# At background priority the suite runs 3-4 times slower (faf5d2f7, 18 Dec: 77-91 % after 3 h): tests still moving at
+# WINVM_TEST_MAX end in exit 78 "host busy, try later", counted like 77 (a commit that makes the suite slow goes red
+# after a few). Tests that stopped moving are stopped in the clone before the smoke and count as failed (ORCH-4532).
 set -euo pipefail
 COMMIT="${1:?commit}"; OUT="${2:-$PWD/winvm-out}"
 NAME="${WINVM_CLONE:-o1127}"; CPUS="${WINVM_CPUS:-4}"; MEM="${WINVM_MEM:-8G}"; PART="${WINVM_PART:-1/1}"
@@ -43,7 +46,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-HOST_FULL=76; HOST_STOPPED=77
+HOST_FULL=76; HOST_STOPPED=77; HOST_SLOW=78
 # A guard refusal (Management MGMT-150, checked on a real refused start): exit 1 like every winvm error, with
 #   vm-guard: no room to start <vm>: <reason>.[ Stop a test VM first: <vm> (<n> GB).]
 #   winvm: not started: no room on the host (see above)
@@ -111,8 +114,9 @@ t=$SECONDS; set +e
 # winvm passes arguments as quoted strings ('-Part' never binds as a name): positional arguments only.
 job="$(winvm run "$NAME" --detach "$HERE/tests.ps1" "$PART" "$CPUS" | sed -n 's/.*job \([0-9A-Za-z_-]*\) started.*/\1/p' | tail -1)"
 [ -n "$job" ] || { echo "no job id from winvm run --detach"; exit 1; }
-# A hung job must not hold the only clone: the tests get WINVM_TEST_MAX seconds (default 3 h), then count as failed.
-max="${WINVM_TEST_MAX:-10800}"
+# A hung job must not hold the only clone: the tests get WINVM_TEST_MAX seconds (default 3 h). Then tests whose log
+# still grew in the last wait are slowed by the host (exit 78); tests whose log stood still count as failed.
+max="${WINVM_TEST_MAX:-10800}"; seen=-1; moved=1
 # Exit 255 = ssh could not reach the clone (a busy guest misses the banner exchange): the job still runs there, so
 # wait again instead of counting the tests as failed and starting the smoke beside them (ORCH-1653).
 drops=0; maxdrops="${WINVM_SSH_DROPS:-10}"
@@ -133,10 +137,18 @@ while :; do
   fi
   mv "$OUT/tests.log.part" "$OUT/tests.log"
   [ $trc -eq 124 ] || break
+  size="$(wc -c < "$OUT/tests.log" | tr -d ' ')"; [ "$size" -gt "$seen" ] && moved=1 || moved=0; seen=$size
   [ $((SECONDS - t)) -lt "$max" ] || { echo "tests still running after ${max}s: stopped" >> "$OUT/tests.log"; trc=124; break; }
 done
 [ $drops -eq 0 ] || echo "connection drops while waiting for the tests: $drops" >> "$OUT/tests.log"
 [ $trc -eq 0 ] || guard_stopped tests
+if [ $trc -eq 124 ]; then
+  [ $moved -eq 0 ] || HOST_RC=$HOST_SLOW host_full "the tests were still running after ${max}s (a slow host)"
+  # Stuck: stop the tests in the clone, or the smoke runs beside them and finds orch in use (faf5d2f7, 18 Dec).
+  echo "the tests stopped moving: stopping them in the clone" >> "$OUT/tests.log"
+  winvm ssh "$NAME" 'Get-Process python*, uv, pytest* -ErrorAction SilentlyContinue | Stop-Process -Force' \
+    >> "$OUT/tests.log" 2>&1
+fi
 set -e; stamp tests $t
 winvm pull "$NAME" C:/ci/junit.xml "$OUT/junit.xml" || true
 
