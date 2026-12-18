@@ -441,20 +441,47 @@ def stale_prs(prs: list[dict], t: datetime) -> list[dict]:
 
 
 QUEUE_PREFIX = "orch-queue/"  # merge-queue group branches repeat their member PRs' files on purpose
-APPEND_ONLY = {"CLICKTHROUGH.md", "NOTES.md"}  # notes files every PR appends to: not a conflict
+# Files many lanes touch on purpose: notes every PR appends to, the design and skill docs, the style gallery
+# and the dashboard hub files. Two PRs that share only these are no finding; the merge queue orders them and
+# sends a real conflict back to its ticket (owner 17 Dec, ORCH-4358).
+SHARED = {"CLICKTHROUGH.md", "NOTES.md", "DESIGN.md", "SKILL.md", "gallery.html", "app.js", "data.py"}
 
 
 def overlaps(files: dict[int, list[str]]) -> list[dict]:
-    nums = sorted(files)
+    """Open PRs that change the same file, one entry per cluster (PRs linked through any shared file), so a
+    file five PRs touch is one finding, not ten pairs. Files in SHARED do not link PRs."""
+    own = {n: {f for f in fs if f.rsplit("/", 1)[-1] not in SHARED} for n, fs in files.items()}
+    head = {n: n for n in own}
+
+    def root(n: int) -> int:
+        while head[n] != n:
+            head[n] = head[head[n]]
+            n = head[n]
+        return n
+
+    by_file: dict[str, list[int]] = {}
+    for n in sorted(own):
+        for f in own[n]:
+            by_file.setdefault(f, []).append(n)
+    common: dict[str, list[int]] = {f: ns for f, ns in by_file.items() if len(ns) > 1}
+    for ns in common.values():
+        for n in ns[1:]:
+            head[root(n)] = root(ns[0])
+    groups: dict[int, dict] = {}
+    for f, ns in common.items():
+        g = groups.setdefault(root(ns[0]), {"prs": set(), "files": []})
+        g["prs"].update(ns)
+        g["files"].append(f)
     out = []
-    for i, a in enumerate(nums):
-        for b in nums[i + 1 :]:
-            common = sorted(
-                f for f in set(files[a]) & set(files[b]) if f.rsplit("/", 1)[-1] not in APPEND_ONLY
-            )
-            if common:
-                out.append({"prs": [a, b], "files": common[:5], "count": len(common)})
-    return out
+    for g in groups.values():
+        fs = sorted(g["files"], key=lambda f: (-len(common[f]), f))  # the file most of them share first
+        out.append({"prs": sorted(g["prs"]), "files": fs[:5], "count": len(fs)})
+    return sorted(out, key=lambda o: o["prs"])
+
+
+def _and(items: list) -> str:
+    items = [str(x) for x in items]
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def merge_times(merged: list[dict], t: datetime) -> dict | None:
@@ -589,8 +616,8 @@ def judgement(s: dict) -> list[str]:
         out.append(f"PR {p['number']} open {p['age_h']:.0f} h{' (draft)' if p['draft'] else ''}")
     for o in s["overlaps"]:
         out.append(
-            f"PRs {o['prs'][0]} and {o['prs'][1]} change the same {o['count']} file(s), "
-            f"e.g. {o['files'][0]}: bundle them or merge in order"
+            f"PRs {_and(o['prs'])} overlap in {o['count']} file(s), "
+            f"e.g. {', '.join(o['files'][:2])}: bundle them or merge in order"
         )
     for n in s["conflicting"]:
         out.append(
