@@ -564,6 +564,15 @@ voice. Check the words, change what is wrong, then send." (gone on the first key
 refusal (microphone blocked, nothing heard, the relay said no) is one plain sentence in the same place (`role=alert`).
 The recording itself is `UI.voiceRecorder` (composer.js) with `words:false`, its own controls drawn by the page.
 
+### A text box you can speak into (ORCH-4503)
+The New ticket box, and any other box later: `window.voiceField(textarea)` (dashboard livevoice.js) wraps it in
+`.voice-field`. Only while the relay is on, Speak (`btn outline sm`, the brand microphone) sits in the box's bottom
+right corner; the box keeps room for it at the bottom. While listening the frame turns `brand` and `.live-voice` sits
+inside the box over its last line, so nothing below the box moves; on a phone the level hides so the time fits. The
+words go after what is typed; `.voice-field-hint` under the box says "From your voice. Check the words, change what is
+wrong, then save or start." (gone on the first key). Same refusals, Esc and recorder as the message box above; one
+recording at a time across the page.
+
 ## Loading, errors and performance
 
 The brief asks for shell + skeleton within 100 ms while the numeric checklist says not to show indicators for sub-second work. Reconcile by expected latency (BP-05, BP-55–67):

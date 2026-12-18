@@ -253,9 +253,11 @@ function ticketForm(t, {host = null} = {}) {
     // Grows with the text (about 4 lines at first); CSSOM height, no style attribute.
     grow = () => { if (!input.style) return; input.style.height = 'auto'; if (input.scrollHeight) input.style.height = Math.min(input.scrollHeight + 2, 480) + 'px'; };
     input.addEventListener('input', updateValidity); input.addEventListener('input', grow);
-    label.htmlFor = input.id; label.append(input); inputs.text = input;
+    label.htmlFor = input.id; inputs.text = input;
+    // ORCH-4503: Speak in the box's corner when the relay can write down words (livevoice.js); else the box alone
+    const voice = typeof window.voiceField === 'function' ? window.voiceField(input) : {wrap:input, hint:null};
     offer = el('div', 'stack-sm new-ticket-key-offer'); offer.setAttribute('aria-live', 'polite');
-    fields.append(label, offer);
+    fields.append(label, voice.wrap, ...(voice.hint ? [voice.hint] : []), offer);
     // ORCH-2162 (owner chose option A): the files sit in a row right under the request, with Add files and Split
     // into parts as two plain buttons beside them; drops anywhere on the form land here.
     const picker = el('input'); picker.type = 'file'; picker.multiple = true; picker.hidden = true;
