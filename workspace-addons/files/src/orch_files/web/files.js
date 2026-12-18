@@ -471,7 +471,7 @@
     $('#files-about-count').textContent = !st.ready ? 'Reading the files for the first time.' : plural(st.total, 'file') + (st.checked_at ? ' · checked ' + when(st.checked_at) : '');
     const empty = st.ready && !st.total && !st.building;
     $('#files').hidden = empty || !st.ready; $('#files-empty').hidden = !empty;
-    if (empty && !$('#files-empty').firstChild) $('#files-empty').append(UI.state({title: 'No files yet', text: 'Files you put into this workspace folder show up under Your folders. Files helpers make for your tickets show up under From tickets.', action: TICKETS}));
+    if (empty && !$('#files-empty').firstChild) $('#files-empty').append(UI.state({title: 'No files yet', text: 'Files you put into ' + (st.folder ? 'the workspace folder ' + st.folder : 'this workspace folder') + ' show up under Your folders. Files helpers make for your tickets show up under From tickets.', action: TICKETS}));
     if (!st.ready || st.unread) {
       const total = st.total || 0, read = Math.max(0, total - (st.unread || 0));
       const box = el('div', 'banner info files-notice');
