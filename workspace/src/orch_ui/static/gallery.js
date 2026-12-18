@@ -171,6 +171,16 @@ if(document.getElementById('g-pw-qr')) document.getElementById('g-pw-qr').append
  const msg=(mine,words,items)=>{const a=document.createElement('article');a.className='thread-line msg-row'+(mine?' mine':'');const b=document.createElement('div');b.className='msg-bubble';if(words){const t=document.createElement('div');t.className='thread-line-text';t.textContent=words;b.append(t)}b.append(UI.msgMedia(items));const tm=document.createElement('span');tm.className='msg-time';tm.textContent='21:09';b.append(tm);a.append(b);return a};
  wmm.append(msg(false,'One picture from the phone',[A]),msg(true,'Two pictures',[A,B]),msg(false,'',[A,B,C,A,B,C,A,B,C,A,B]),msg(false,'A file',[F,{name:'a very long file name of the supplier price list 2026.xlsx',size:1887436}]))}}
 
+/* Pane split (ORCH-4227): two panes, the lead's chat with a report card left, its terminal right */
+{const q=s=>document.querySelector(s);const wps=q('#w-pane-split');if(wps&&UI.paneSplit){const E=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n};
+ const pick=name=>{const d=E('details','menu pane-pick'),s=E('summary'),t=E('span','pane-pick-t');t.append(E('strong',null,name),E('span','meta','The space · Working'));s.append(E('span','avatar helper sm','✦'),t);d.append(s);return d};
+ const head=(view)=>{const r=E('div','row grow'),seg=E('span','segmented');['Chat','Terminal'].forEach(w=>{const b=E('button','btn sm',w);b.type='button';b.setAttribute('aria-pressed',String(w===view));seg.append(b)});const x=E('button','btn ghost icon sm','×');x.type='button';x.setAttribute('aria-label','Close this pane');r.append(pick('Lead helper'),E('span','grow'),seg,x);return r};
+ const chat=E('div','live-pb space-pane-b'),card=E('article','report-card'),h=E('div','report-card-h');card.dataset.asks='';h.append(E('span','key','FM-15'),E('strong',null,'Payments'),E('span','chip warn','Asks you'));
+ const row=E('div','row');['Twint first','Stripe first'].forEach((w,i)=>{const b=E('button','btn sm '+(i?'outline':'primary'),w);b.type='button';row.append(b)});const o=E('a','btn ghost sm','Open');o.href='#g-pane-split';row.append(E('span','grow'),o);
+ card.append(h,E('p',null,'Which payment provider first?'),row);chat.append(E('span','meta','Helper reports back · 10:40'),card);
+ const term=E('div','live-pb space-pane-b');term.append(E('pre','live-lines','$ uv run pytest -q tests/test_upload.py\n....F.\n1 failed, 5 passed in 4.2s'));
+ const sp=UI.paneSplit({label:'Sample panes',panes:[{el:chat,head:head('Chat'),label:'Lead helper, chat'},{el:term,head:head('Terminal'),label:'Lead helper, terminal'}],onMove:()=>{}});
+ sp.el.style.setProperty('--pane-h','320px');wps.append(sp.el)}}
 // Pulse and activity lines (ORCH-4232)
 {const q=s=>document.querySelector(s),mon=q('#g-pulse-mon');if(mon&&UI.pulseTrace){const M=60000,to=Date.UTC(2026,11,16,14,0),from=to-60*M,at=m=>from+m*M;
  const el=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n};
