@@ -607,6 +607,8 @@ ACT_ARGS = {
     "space.done": {"space": "s_abc123", "item": "d1"},
     "space.move": {"space": "s_abc123", "item": "d1", "stage": "later"},
     "space.remove": {"space": "s_abc123", "item": "d1"},
+    "space.run": {"space": "s_abc123", "items": [{"item": "d1"}, {"item": "d2", "after": "d1"}]},
+    "space.unrun": {"space": "s_abc123", "item": TID},
     "space.notes": {"space": "s_abc123", "text": "Two need gluten-free food."},
     "space.finish": {"space": "s_abc123"},
     "space.reopen": {"space": "s_abc123"},

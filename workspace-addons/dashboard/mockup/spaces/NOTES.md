@@ -16,3 +16,14 @@ Not here yet (later Spaces tickets): the lead helper card and its first plan, "+
 - `review-in-spaces.html`: the main Review with only the questions outside Spaces and the "In Spaces" block under
   the Needs you list (a phone: right under the answers).
 - `space-review.js` and `space-review-data.js` draw the cards with the master's review deck; nothing is saved.
+
+## Run now (ORCH-4502, owner picked draft D on 18 Dec 2026)
+- `space.html` shows the Work tab with the Run now box filled: two tasks that start right away, one that starts after
+  another, one that waits for a free helper ("Run after..." menu per row, x "Take it out of Run now", "Model: Let orch
+  pick", Clear and the one Start, "Start 2 now, 2 later"), and under "Waiting" a ticket that was started earlier and
+  waits for a free helper (with its x). The rows in the box say "In Run now" in their Who cell and have no tick box;
+  other open rows nobody works on have "+ Run now". A click on "+ Run now" only adds a row to the box; Start is the
+  one click that sends them. On a phone the box's Start sits in a bar (`.run-now-bar`) above the tab bar.
+- The looks are the master kit's (`widgets.css`, "Run now"; gallery entry "Run now"). The draft folder stays on the
+  draft branch. The words never say line, queue or slot: "starts right away", "starts after ...", "waits for a free
+  helper".

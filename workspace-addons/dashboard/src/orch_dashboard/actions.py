@@ -2325,6 +2325,47 @@ def _space_move(a):
     return ["space", "move", _sid(a.get("space")), _space_item(a.get("item"))], flags, []
 
 
+SPACE_RUN_MODELS = ("haiku", "sonnet", "opus", "fable")
+
+
+def _space_run(a):
+    """Run now (ORCH-4502): several to-dos or tickets of a space at once; an item may start after another one of
+    the same call. One `orch space run`, so orch checks everything first and refuses the whole call on a bad item."""
+    _only(a, ("space", "items", "model"))
+    items = a.get("items")
+    if not isinstance(items, list) or not items:
+        raise BadRequest("Pick what to run.")
+    if len(items) > 20:
+        raise BadRequest("Run at most 20 at once.")
+    names: list[str] = []
+    flags: list[str] = []
+    for row in items:
+        if not isinstance(row, dict) or set(row) - {"item", "after"}:
+            raise BadRequest("That is not something to run.")
+        item = _space_item(row.get("item"))
+        if item in names:
+            raise BadRequest("The same one is in the list twice.")
+        names.append(item)
+        if row.get("after") is not None:
+            other = _space_item(row["after"])
+            if other == item:
+                raise BadRequest("It cannot wait for itself.")
+            flags.append(f"--after={item}={other}")
+    for f in flags:
+        if f.split("=", 2)[2] not in names:
+            raise BadRequest("It can only wait for another one in the list.")
+    if a.get("model") is not None:
+        if a["model"] not in SPACE_RUN_MODELS:
+            raise BadRequest("The model is haiku, sonnet, opus or fable.")
+        flags.append(f"--model={a['model']}")
+    return ["space", "run", _sid(a.get("space"))], flags, names
+
+
+def _space_unrun(a):
+    _only(a, ("space", "item"))
+    return ["space", "unrun", _sid(a.get("space")), _space_item(a.get("item"))], [], []
+
+
 def _space_remove(a):
     _only(a, ("space", "item"))
     return ["space", "remove", _sid(a.get("space")), _space_item(a.get("item"))], [], []
@@ -2465,6 +2506,8 @@ OPS = {
     "space.todo": _space_todo,
     "space.done": _space_done,
     "space.move": _space_move,
+    "space.run": _space_run,
+    "space.unrun": _space_unrun,
     "space.remove": _space_remove,
     "space.notes": _space_notes,
     "space.finish": _space_plain("finish"),
@@ -2912,7 +2955,7 @@ def _op_timeout(op, args) -> int:
         return 150
     if op == "checks.approve":  # the approved check runs once at once (checkfiles.TIMEOUT_MAX: 2 minutes)
         return 150
-    if op == "run.start":
+    if op in ("run.start", "space.run"):
         # a slow computer: the copy step may wait for its lock (worktrees.LOCK_WAIT, 150 s); cutting the start
         # off sooner kills it half way (ORCH-2362), so it must end by itself first
         return 180
@@ -3121,7 +3164,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if op == "addon.set" and args.get("on") is True:  # the install may still finish on its own
             forget_static()
             return 504, "Still adding it. Check again in a minute.", None
-        if op == "run.start":
+        if op in ("run.start", "space.run"):
             return 504, "Starting is slow on this computer. Wait a minute, then press Start again.", None
         return 504, "That took too long. Please try again.", None
     except ValueError:  # an argument subprocess cannot pass on (ORCH-3704): the page still gets an answer
