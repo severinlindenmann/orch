@@ -358,6 +358,14 @@ class RealSystem(pinned.System):
     def sleep(self, s: float) -> None:
         time.sleep(s)
 
+    def user_info(self, name: str) -> tuple[int, str, list[str]]:
+        import grp
+        import pwd
+
+        pw = pwd.getpwnam(name)
+        groups = [grp.getgrgid(g).gr_name for g in os.getgrouplist(name, pw.pw_gid)]
+        return pw.pw_uid, pw.pw_dir, groups
+
     def uid_of(self, name: str) -> int:
         import pwd
 

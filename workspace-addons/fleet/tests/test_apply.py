@@ -26,12 +26,16 @@ class FakeServer:
         self.accounts: dict[str, list[dict]] = {}  # user -> usage accounts
         self.only_keys: dict[str, bool] = {}
         self.fail_init_for: str | None = None
+        self.info: dict[str, tuple] = {}
 
     def p(self, path: str) -> Path:
         return self.root / path.lstrip("/")
 
     def user_exists(self, u):
         return u in self.users
+
+    def user_info(self, u):
+        return self.info[u]
 
     def uid_of(self, u):
         return 1000 + sorted(self.users).index(u)
@@ -185,3 +189,27 @@ def test_another_install_on_this_server_is_refused(srv, st, state_dir):
     _run(_ff(), srv, st, state_dir)
     with pytest.raises(Refused, match="belongs to install 'kunde-x'"):
         _run(_ff(SAMPLE.read_text().replace("install: kunde-x", "install: kunde-y")), srv, st, state_dir)
+
+
+@pytest.mark.parametrize(
+    ("info", "why"),
+    [
+        ((1001, "/home/kunde-a", ["kunde-a", "sudo"]), "group sudo"),
+        ((33, "/home/kunde-a", []), "user id 33"),
+        ((1001, "/var/www", []), "home /var/www"),
+    ],
+)
+def test_an_existing_admin_user_is_refused(srv, st, state_dir, info, why):
+    srv.users.add("kunde-a")
+    srv.info["kunde-a"] = info
+    failed, lines = _run(_ff(), srv, st, state_dir)
+    assert "kunde-a" in failed and why in next(x["line"] for x in lines if x["outcome"] == "failed")
+    assert "kunde-a" not in srv.accounts
+
+
+def test_an_existing_plain_user_is_used(srv, st, state_dir):
+    srv.users.add("kunde-a")
+    srv.p("/home/kunde-a").mkdir(parents=True)
+    srv.info["kunde-a"] = (1001, "/home/kunde-a", ["kunde-a"])
+    failed, _ = _run(_ff(), srv, st, state_dir)
+    assert failed == []

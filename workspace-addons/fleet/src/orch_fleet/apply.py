@@ -51,12 +51,27 @@ def _home(user: str) -> str:
     return f"/home/{user}"
 
 
-def linux_user(w: dict, sysm, paths, steps) -> str:
+ADMIN_GROUPS = {"sudo", "adm", "wheel", "admin", "root", "kiri", "docker", "lxd", "incus-admin"}
+
+
+def linux_user(w: dict, sysm, paths, steps, state: dict) -> str:
     u = w["user"]
     changed = []
+    made = state.setdefault("objects", {}).setdefault(f"user:{u}", {})
     if not sysm.user_exists(u):
         sysm.run(["useradd", "--create-home", "--user-group", "--shell", "/bin/bash", u])
+        made["made_by_fleet"] = True
         changed.append("made")
+    elif not made.get("made_by_fleet"):
+        # a user fleet did not make: only a plain one (it gets a workspace and its model key)
+        uid, home, groups = sysm.user_info(u)
+        bad = sorted(set(groups) & ADMIN_GROUPS)
+        if uid < 1000 or home != _home(u) or bad:
+            why = (
+                f"in group {', '.join(bad)}" if bad else (f"user id {uid}" if uid < 1000 else f"home {home}")
+            )
+            raise Refused(f"The user {u} exists already and is not a plain user ({why}). Fleet gives each "
+                          "workspace its own plain user: pick another name.")  # fmt: skip
     home = paths(_home(u))
     if home.exists() and home.stat().st_mode & 0o077:
         home.chmod(0o700)
@@ -143,7 +158,7 @@ def workspaces(
     state["install"] = ff.install
     for w in ff.data.get("workspaces", []):
         try:
-            linux_user(w, sysm, paths, steps)
+            linux_user(w, sysm, paths, steps, state)
             me = AsUser(sysm, w["user"], _home(w["user"]), orch)
             workspace(w, me, paths, steps)
             addons(w, me, paths, steps)
