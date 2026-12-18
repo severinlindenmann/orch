@@ -104,6 +104,12 @@ run keeps the account it started on. Model names come from the gateway's own lis
 `--allow` is refused (`--allow all` lifts it). On the Usage page: the card's Models button. A service principal
 signs in (OAuth) before each step; the helper gets only that short-lived token, never the secret.
 
+**A gateway from the relay admin** (nothing to set up here): the admin adds a model gateway on the relay's admin
+page and gives this workspace its own key. After the next relay refresh Usage lists it as "<name> (from your admin)",
+first in the order, and helpers start on it. The person can set its limits, kinds of work and order, turn it off or
+remove it; the address, the key and the model names are the admin's and cannot be changed here. When the admin
+takes the key back, the next refresh removes the key and the account.
+
 **What is left on an API credit** (in dollars; the person reads it at the provider and tells you; never a key).
 Write amounts without $ or in single quotes: in a shell an unquoted $74 turns into 4.
 
