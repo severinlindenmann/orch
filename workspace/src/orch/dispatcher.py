@@ -477,4 +477,5 @@ def helpers_now(root: Path, now: float | None = None, load=None) -> dict:
         elif why is None and aim < most:
             why = f"the budget start aims at {aim} now ({tg['why']})"
     line = f"Now: {n} of {most} working" + (f", {waiting} in line" if waiting else "")
-    return {"working": n, "most": most, "waiting": waiting, "aim": aim, "line": line + (f": {why}." if why else ".")}
+    line += f": {why}." if why else "."
+    return {"working": n, "most": most, "waiting": waiting, "aim": aim, "line": line}

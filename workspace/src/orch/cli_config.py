@@ -1028,7 +1028,8 @@ def _config_rest(args, root: Path) -> None:
         _out(
             args,
             {"workspace.auto_max": n},
-            f"Saved: workspace.auto_max = {n}. While {n} helper{' works' if n == 1 else 's work'} here, yours "
+            f"Saved: workspace.auto_max = {n}. While {n} helper{' works' if n == 1 else 's work'} here, "
+            "yours "
             "counted too, orch starts no more by itself; the next waits in line. Your own starts never wait "
             "for it.",
         )

@@ -419,7 +419,7 @@ def live_max(root: Path | None) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and v in LIVE_MAX_CHOICES else None
 
 
-AUTO_MAX_DEFAULT = 3  # Settings > Limits > Helpers working at once ([workspace] auto_max), ORCH-2502, ORCH-4530
+AUTO_MAX_DEFAULT = 3  # Settings > Limits > Helpers working at once ([workspace] auto_max), ORCH-4530
 AUTO_MAX_CHOICES = range(1, 11)
 
 
@@ -428,10 +428,10 @@ def _whole(v: object, choices: range) -> int | None:
 
 
 def auto_max(root: Path | None) -> int:
-    """[workspace] auto_max, Settings > Limits > Helpers working at once (ORCH-4530): how many helpers may work
-    at once before orch starts no more by itself (a repeat, a wait that is over, the line, the budget start,
-    a role, a problem report). Every helper at work counts, a person's own too, so orch makes room for them;
-    a person's own start never waits for it. Default 3.
+    """[workspace] auto_max, Settings > Limits > Helpers working at once (ORCH-4530): how many helpers may
+    work at once before orch starts no more by itself (a repeat, a wait that is over, the line, the budget
+    start, a role, a problem report). Every helper at work counts, a person's own too, so orch makes room
+    for them; a person's own start never waits for it. Default 3.
 
     It took the place of [workflow] dispatcher_helpers (the budget start's own number, which this one silently
     capped): while that is still in the file and the budget start is on, it is the number, so a workspace that

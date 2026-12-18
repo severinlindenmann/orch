@@ -626,8 +626,8 @@ def auto_hold(root: Path, tid: str, by: str) -> str | None:
     most = config.auto_max(root)
     if len(mine) >= most:
         return (
-            f"{most} helper{'' if most == 1 else 's'} {'is' if most == 1 else 'are'} working at once, the most "
-            f"orch starts by itself ({AUTO_WHERE})"
+            f"{most} helper{'' if most == 1 else 's'} {'is' if most == 1 else 'are'} working at once, "
+            f"the most orch starts by itself ({AUTO_WHERE})"
         )
     now = time.time()
     for r in mine:
