@@ -84,8 +84,8 @@ def test_number_read_as_number_says_quotes(sample_text):
             "two different host names",
         ),
         (
-            'put: [/usr/local/bin/orch-store-put, orch-kunde-x, "{name}"]',
-            "put: [/usr/local/bin/orch-store-put]",
+            'put: [/usr/local/bin/orch-store-proton-pass, put, "{name}"]',
+            "put: [/usr/local/bin/orch-store-proton-pass]",
             "{name}",
         ),
     ],
@@ -149,5 +149,5 @@ def test_folder_rules(sample_text, folder, words):
 
 
 def test_store_program_needs_full_path(sample_text):
-    text = sample_text.replace("get: [/usr/bin/pass-cli,", "get: [pass-cli,")
+    text = sample_text.replace("get: [/usr/local/bin/orch-store-proton-pass,", "get: [orch-store-proton-pass,")
     assert "full path" in refused(text)

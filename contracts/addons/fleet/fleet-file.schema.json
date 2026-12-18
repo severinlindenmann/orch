@@ -330,6 +330,11 @@
         "type": "string",
         "pattern": "\\{name\\}"
        }
+      },
+      "bootstrap": {
+       "type": "string",
+       "pattern": "^/",
+       "description": "Root-only KEY=VALUE file with the store program's sign-in for the first run; deleted after a run that finished."
       }
      },
      "required": [
@@ -339,7 +344,7 @@
      ]
     }
    ],
-   "description": "Where secrets are kept. file: a root-only folder on the server. command: the operator's own store program; the value goes on stdin, {name} is the item name."
+   "description": "Where secrets are kept. file: a root-only folder on the server. command: the operator's own store program; the value goes on stdin, {name} is the item name, exit 3 means the item is missing and any other failure stops the run."
   },
   "groups": {
    "type": "array",

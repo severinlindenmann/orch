@@ -259,7 +259,9 @@ def _check(data: Any, lines: dict) -> dict:
             _release(c, rel[k], ("releases", k))
 
     if "store" in data:
-        st = c.mapping(data["store"], ("store",), {"kind": 1, "folder": 1, "get": 1, "put": 1}, ("kind",))
+        st = c.mapping(
+            data["store"], ("store",), {"kind": 1, "folder": 1, "get": 1, "put": 1, "bootstrap": 1}, ("kind",)
+        )
         if st["kind"] == "file":
             for k in ("get", "put"):
                 if k in st:
@@ -271,6 +273,8 @@ def _check(data: Any, lines: dict) -> dict:
         elif st["kind"] == "command":
             if "folder" in st:
                 c.fail(("store", "folder"), "folder belongs to kind file.")
+            if "bootstrap" in st and not str(c.text(st["bootstrap"], ("store", "bootstrap"))).startswith("/"):
+                c.fail(("store", "bootstrap"), "bootstrap must be a full path starting with /.")
             for k in ("get", "put"):
                 if k not in st:
                     c.fail(("store",), f"kind command needs '{k}': the program and its words, as a list.")

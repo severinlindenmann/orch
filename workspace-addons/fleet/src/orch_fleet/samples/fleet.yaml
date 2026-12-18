@@ -26,8 +26,9 @@ releases:
 
 store:
   kind: command
-  get: [/usr/bin/pass-cli, item, view, --vault-name, orch-kunde-x, --item-title, "{name}", --field, password]
-  put: [/usr/local/bin/orch-store-put, orch-kunde-x, "{name}"]
+  get: [/usr/local/bin/orch-store-proton-pass, get, "{name}"]   # a recipe of the fleet add-on (see its skill)
+  put: [/usr/local/bin/orch-store-proton-pass, put, "{name}"]
+  bootstrap: /etc/orch-fleet/bootstrap.env   # the recipe's first sign-in, from Terraform; deleted after use
 
 groups:
   - name: kunde-x

@@ -86,8 +86,10 @@ def _apply_run(args) -> int:
 
         sysm = serversetup.RealSystem()
         private_ip = firewall.if_addr(sysm, ff.server["private_if"])
-        failed = apply.workspaces(ff, sysm, store.open_store(ff.data.get("store")), serversetup.Paths(), steps,
-                                  private_ip=private_ip)  # fmt: skip
+        st = store.open_store(ff.data.get("store"))
+        failed = apply.workspaces(ff, sysm, st, serversetup.Paths(), steps, private_ip=private_ip)
+        if not failed:
+            _after_run(st, steps)
         journal.finish(f"Fix it, then run again: orch fleet apply {args.file}" if failed else "")
     changed = [x for x in steps.lines if x["outcome"] == "changed"]
     if args.json:
@@ -192,6 +194,17 @@ def _to_ticket(ticket: str, ff, rid: str, result: dict, report: Path, sysm) -> N
     )
 
 
+def _after_run(st, steps) -> None:
+    """Every run says when secrets sit on the same server; a run that finished forgets the bootstrap sign-in."""
+    if st.warn:
+        steps("store", "ok", st.warn)
+    boot = getattr(st, "bootstrap", None)
+    if boot is not None:
+        gone = boot.forget()
+        if gone:
+            steps("bootstrap file", "changed", "deleted: " + ", ".join(gone))
+
+
 def _server(args) -> int:
     from . import serversetup
 
@@ -229,9 +242,10 @@ def _server(args) -> int:
     with runstate.lock():
         journal = runstate.Journal()
         steps = serversetup.Steps(journal, out=None if args.json else print)
+        st = store.open_store(ff.data.get("store"))
         try:
-            lines = serversetup.setup(ff, serversetup.RealSystem(), store.open_store(ff.data.get("store")),
-                                      steps=steps)  # fmt: skip
+            lines = serversetup.setup(ff, serversetup.RealSystem(), st, steps=steps)
+            _after_run(st, steps)
         except (Refused, store.StoreError) as e:
             journal.finish(f"Fix it, then run again: orch fleet server setup {args.file}")
             if args.json:

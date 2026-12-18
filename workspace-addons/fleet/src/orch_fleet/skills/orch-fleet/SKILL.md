@@ -41,3 +41,26 @@ and the file does not keep public SSH (`firewall.keep_public_ssh: true`).
 Locked out anyway: wait for the timer (the old firewall comes back), or open the server's console at the provider
 (the web console of the cloud panel, no network needed), log in as root and run `ufw disable`. Then fix the cause
 and run the setup again.
+
+## Where secrets go (store)
+
+Setup keeps the relay and publish keys (master key, admin tokens, app key) and reads the model keys from the store of
+the file. Workspace tokens are never kept: a rebuild gives each workspace a new one.
+
+- `kind: file`: a root-only folder on the server. Simple, but the secrets sit on the same server: every run says so.
+- `kind: command`: your own vault, through a small program with two words: `get <name>` prints the value (exit 3
+  when the item is missing; any other failure stops the run, so a locked vault never looks empty), and
+  `put <name>` takes the value on stdin. The values never go on a command line or into a log.
+
+Recipes ship with the add-on (folder `recipes/` of the orch_fleet package); copy one to `/usr/local/bin` as root:
+
+| Recipe | Vault | Note |
+|---|---|---|
+| `proton-pass.sh` | Proton Pass (`pass-cli`) | pass-cli takes a new value only on its command line: `put` refuses unless `/proc` is mounted with `hidepid=2` |
+| `openbao.sh` | OpenBao (`bao`, or `BAO=vault`) | kv engine under `secret/orch`, field `value`; needs `BAO_ADDR` and a token |
+| `bitwarden.sh` | Bitwarden or Vaultwarden (`bw`) | secure notes; needs `BW_SESSION` and `jq` |
+| `gopass.sh` | gopass | items under `orch/` |
+
+The first sign-in can come from `store.bootstrap`: a root-only `KEY=VALUE` file Terraform writes (mode 0600). Its
+values reach only the store program. After a run that finished, the file is deleted, together with every
+cloud-init copy of the server that holds one of its values.
