@@ -1953,6 +1953,17 @@ button.gtree-row:hover{background:var(--surface-2)}
 .live-vhint{margin:0}
 .live-vhint[role=alert]{color:var(--text)}
 @keyframes live-voice-bar{from{height:20%}to{height:100%}}
+/* a text box you can speak into (ORCH-4503): the microphone in the bottom right corner; while listening the strip
+   sits inside the box over its last line and the frame turns brand, so nothing below the box moves */
+.voice-field{position:relative;display:grid}
+.voice-field>textarea{padding-bottom:calc(var(--touch) + var(--s2))}
+.voice-field>.voice-field-mic{position:absolute;right:var(--s2);bottom:var(--s2);border-radius:999px;gap:var(--s1)}
+.voice-field>.voice-field-mic .ic{color:var(--brand)}
+.voice-field>.live-voice{position:absolute;left:var(--s1);right:var(--s1);bottom:var(--s1)}
+.voice-field[data-listening]>textarea{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-soft)}
+.voice-field-hint{display:flex;gap:var(--s1);align-items:center}
+.voice-field-hint .ic{flex:none;width:14px;height:14px;color:var(--brand)}
+@media(max-width:599px){.voice-field .live-voice-wave{display:none}}
 @media(prefers-reduced-motion:reduce){.live-voice[data-rec] .live-voice-wave i{animation:none;height:60%}}
 .lbar-rn .lbar-n{display:inline-block;margin-left:var(--s2)}
 .lbar-n{min-width:16px;padding:0 var(--s1);border-radius:var(--r1);background:var(--surface-3);color:var(--text-muted);font-variant-numeric:tabular-nums;text-align:center}

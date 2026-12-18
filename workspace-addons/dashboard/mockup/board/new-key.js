@@ -20,7 +20,7 @@ let longText='',longChip=null;
 if(MODE==='long')text.value=LONG_TEXT;
 else if(MODE==='part'){text.value='Shop webhook checks';setTimeout(()=>{const add=$('#epic-add');if(!add)return;add.click();add.click();const parts=[...document.querySelectorAll('#epic-tickets textarea')];parts[0].value='Check the order list loads in under a second';parts[1].value='Send one test order to https://shop.example.com/hook?token=Qz7Xp2mK9-vL4zR8sT'})}  // after new.js wired Split into parts
 else if(MODE!==null)text.value=TOKEN_TEXT;
-const offer=mk('div','stack-sm new-ticket-key-offer');offer.setAttribute('aria-live','polite');text.closest('label').after(offer);
+const offer=mk('div','stack-sm new-ticket-key-offer');offer.setAttribute('aria-live','polite');(text.closest('.voice-field')||text.closest('label')).after(offer);
 // where the value is: the box, the long text (note.md chip) or one part of the epic
 const parts=()=>[...document.querySelectorAll('#epic-tickets .new-ticket-step')];
 const where=()=>{if(SECRET.test(text.value))return{field:text,kind:'note'};if(longText&&SECRET.test(longText))return{kind:'pasted text'};const i=parts().findIndex(b=>SECRET.test(b.querySelector('textarea').value));return i<0?null:{field:parts()[i].querySelector('textarea'),kind:'note',part:i}};
