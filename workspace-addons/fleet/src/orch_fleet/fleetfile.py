@@ -306,7 +306,12 @@ def _check(data: Any, lines: dict) -> dict:
         if w["user"] in ("root", "orch-relay", "orch-publish", "kiri"):
             c.fail((*p, "user"), f"'{w['user']}' is a system user. Give the workspace its own user.")
         folder = c.text(w["folder"], (*p, "folder"))
-        if not folder.startswith("/") or posixpath.normpath(folder) != folder or folder.count("/") < 2:
+        if (
+            not folder.startswith("/")
+            or "//" in folder
+            or posixpath.normpath(folder) != folder
+            or folder.count("/") < 2
+        ):
             c.fail((*p, "folder"), "folder must be a full path such as /home/kunde-a/workspace, without .., "
                    "// or a / at the end.")  # fmt: skip
         c.text(w["code"], (*p, "code"), CODE_RE, "2 to 4 capital letters or digits, such as KA")

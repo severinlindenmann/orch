@@ -131,8 +131,6 @@ def _show(v) -> str:
     if isinstance(v, dict):
         on = [k for k, x in v.items() if x]
         return ", ".join(on) or "none"
-    if isinstance(v, str) and len(v) == 64 and all(ch in "0123456789abcdef" for ch in v):
-        return v[:12] + "..."  # a checksum: the start is enough to see it changed
     return "none" if v is None else str(v)
 
 

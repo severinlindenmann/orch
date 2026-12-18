@@ -138,6 +138,7 @@ def test_list_as_a_name_is_refused(sample_text):
         ("/home/kunde-b/workspace/", "/ at the end"),
         ("/home/kunde-b/./workspace", "without .."),
         ("/", "full path"),
+        ("//home/kunde-b/workspace", "without .."),
         ("/home/kunde-a/workspace/inner", "inside the folder of kunde-a"),
     ],
 )
