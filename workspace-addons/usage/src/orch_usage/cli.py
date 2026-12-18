@@ -976,6 +976,7 @@ def _add_keyed(args, root: Path, who: str, value: float | None) -> int:
     if args.type != "api-key" or args.shared:
         raise Refused("An API key belongs to one workspace: add it as an API credit, without --shared.")
     _person_only(who)
+    notes: list[str] = []
     a = apikey.add(
         root,
         who,
@@ -987,19 +988,25 @@ def _add_keyed(args, root: Path, who: str, value: float | None) -> int:
         period=parse_period(args.period) or "month",
         since=parse_resets_day(args.resets) if args.resets else None,
         tool=args.tool,
+        notes=notes,
     )
     if args.left is not None:
         with store.change(root) as (accounts, rows):
             store.set_left(store.find(accounts, a["id"]), rows, who, parse_money(args.left))
-    return _key_done(args, root, a, True, "added")
+    return _key_done(args, root, a, True, "added", notes)
 
 
-def _key_done(args, root: Path, a: dict, first: bool, word: str) -> int:
+def _key_done(args, root: Path, a: dict, first: bool, word: str, notes: list[str] | None = None) -> int:
     a = store.find(store.load(root)["accounts"], a["id"])
     result = {k: v for k, v in a.items() if k != "source"}
     text = f"{a['label']} {word}: {_rule_text(a['rule'])}, place {a['order']}.\n{apikey.status(root, a)}"
+    for line in notes or []:
+        text += f"\n{line}"
     nxt = SAVED + " Spend of the helpers that run on it counts here; see it with: orch usage list"
-    return _emit(args, {"account": result, "first": first, "next": nxt}, f"{text}\n{nxt}")
+    out = {"account": result, "first": first, "next": nxt}
+    if notes:
+        out["limit_note"] = notes[0]
+    return _emit(args, out, f"{text}\n{nxt}")
 
 
 def _key_cmd(args, root: Path, who: str) -> int:
