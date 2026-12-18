@@ -17,7 +17,7 @@ const SP_STAGES = [['now', 'Now'], ['next', 'Next'], ['later', 'Later'], ['idea'
 const SP_ID = /^s_[a-z0-9]{6,16}$/;
 const SP_FILE_MAX = 20 * 1024 * 1024;
 const spUi = {list:null, listAt:0, listLoading:false, listFailed:false, data:new Map(), at:new Map(), loading:new Set(), failed:new Set(), again:new Set(), listAgain:false,
-  sig:new Map(), panel:null, doneOpen:false, addFiles:[], addStage:'next', busy:new Set(), drag:null, run:new Map(), runBusy:false};
+  sig:new Map(), panel:null, doneOpen:false, addFiles:[], addStage:'next', busy:new Set(), drag:null, run:new Map(), runBusy:false, runTitles:new Map()};
 const spArr = v => Array.isArray(v) ? v : [];
 const spStageWord = s => (SP_STAGES.find(x => x[0] === s) || [s, s])[1];
 // a CSS variable on a node through its style object (style-src 'self' refuses a style attribute set from script)
@@ -333,13 +333,36 @@ function spRunSave(sid) {
 // what is no longer addable (done, taken by a helper, gone) leaves the box
 function spRunPrune(sid, rows, finished) {
   const st = spRunGet(sid), by = new Map(rows.map(x => [x.id, x]));
+  rows.forEach(x => spUi.runTitles.set(x.id, x.title));
   const keep = st.items.filter(i => by.has(i.item) && spAddable(by.get(i.item), finished));
   const names = new Set(keep.map(i => i.item));
   const next = keep.map(i => ({item:i.item, after:i.after && names.has(i.after) && i.after !== i.item ? i.after : null}));
-  if (next.length !== st.items.length || next.some((i, k) => i.after !== st.items[k].after)) { st.items = next; spRunSave(sid); }
+  if (next.length !== st.items.length || next.some((i, k) => i.after !== st.items[k].after)) {
+    spRunLostAfter(st.items, next);
+    st.items = next; spRunSave(sid);
+  }
   return st;
 }
-const spRunWaitingMany = sid => spArr(spUi.data.get(sid)?.rows).filter(x => x.in_line).length > 1;
+// a row whose "run after" target left the box would start right away: say so once, never silently
+function spRunLostAfter(was, next) {
+  const kept = new Map(next.map(i => [i.item, i]));
+  for (const i of was) {
+    const n = kept.get(i.item);
+    if (i.after && n && !n.after) window.orch.toast(clean(spUi.runTitles.get(i.item) || 'A task') + ' no longer waits for ' + clean(spUi.runTitles.get(i.after) || 'another one') + '. It starts right away.');
+  }
+}
+// the space's rows carry in_line (a place from 1) as the server's view gives them; several waiting shows the place
+const spRunWaitingMany = sid => spArr(spUi.data.get(sid)?.rows).filter(x => x && x.in_line).length > 1;
+const SP_RUN_MAX = 20;
+function spRunAdd(st, ids) {
+  let full = false;
+  for (const id of ids) {
+    if (st.items.some(i => i.item === id)) continue;
+    if (st.items.length >= SP_RUN_MAX) { full = true; break; }
+    st.items.push({item:id, after:null});
+  }
+  if (full) window.orch.toast('Run now holds ' + SP_RUN_MAX + ' at most');
+}
 // what each row of the box does at Start: after another one, right away while a place is free, or waits for a free helper
 function spRunPlan(sid, st) {
   const d = spUi.data.get(sid), ids = new Set(spArr(d?.tickets).map(t => t.id));
@@ -408,7 +431,7 @@ function spRunBox(sid, rows, finished) {
     plan.length ? h('ul', {className:'plan-list run-now-list', 'data-key':'run-now-list'}, plan.map(row)) : null,
     waits.length ? [h('p', {className:'run-now-wait-h'}, 'Waiting'), h('ul', {className:'plan-list run-now-list', 'data-key':'run-now-waiting'}, waits.map(waitRow))] : null,
     plan.length && counts.later && !plan.some(i => i.say === 'after') ? h('p', {className:'meta run-now-note'}, 'Only ' + Math.max(0, counts.now) + ' can start at once: this space runs ' + (spUi.data.get(sid)?.places?.max || SP_RUN_PLACES) + ' helpers at the same time. The others start when one is free.') : null);
-  const bar = plan.length ? h('div', {className:'bulk-bar run-now-bar', role:'region', 'aria-label':'Run now', 'data-key':'run-now-bar'},
+  const bar = plan.length ? h('div', {className:'bulk-bar run-now-bar', role:'region', 'aria-label':'Start Run now', 'data-key':'run-now-bar'},
     h('span', {className:'bulk-count', role:'status'}, plan.length + ' in Run now'), go(true)) : null;
   return {box, bar};
 }
@@ -416,13 +439,22 @@ async function spRunStart(sid) {
   const st = spRunGet(sid);
   if (!st.items.length || spUi.runBusy) return;
   spUi.runBusy = true; render();
+  const sent = new Set(st.items.map(i => i.item));
   const items = st.items.map(i => ({item:i.item, ...(i.after ? {after:i.after} : {})}));
-  const r = await act('space.run', {space:sid, items, ...(st.model ? {model:st.model} : {})});
-  spUi.runBusy = false;
-  if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); render(); return; }
+  let r;
+  try { r = await act('space.run', {space:sid, items, ...(st.model ? {model:st.model} : {})}); }
+  catch (_) { r = {ok:false}; }
+  finally { spUi.runBusy = false; }
+  if (!r.ok) {
+    spaceLoad(sid, true);  // read the space again: what is gone or already started leaves the box
+    window.orch.toast(r.text || 'That did not work. Try again.', 'error');
+    render(); return;
+  }
   const out = spArr(r.state?.run_now?.items);
   const started = out.filter(x => x.state === 'started').length, waits = out.length ? out.length - started : 0;
-  st.items = []; spRunSave(sid);
+  // what was added while the request ran stays in the box (its "run after" on a sent one is cleared)
+  st.items = st.items.filter(i => !sent.has(i.item)).map(i => ({item:i.item, after:i.after && !sent.has(i.after) ? i.after : null}));
+  spRunSave(sid);
   spaceLoad(sid, true); spUi.list = null;
   const said = out.length ? (started ? started + (started === 1 ? ' helper started' : ' helpers started') : 'No helper is free yet') + (waits ? (started ? ', ' : '. ') + waits + (waits === 1 ? ' waits' : ' wait') : '') : 'Started';
   window.orch.toast(said, 'ok');
@@ -458,7 +490,7 @@ function spWorkTab(d, rows, finished) {
     shown.length ? [h('ul', {className:'plan-list'}, shown.map(x => spRow(sid, x, finished))),
       done.length > shown.length ? h('p', {className:'meta plan-done-more'}, 'The newest ' + shown.length + ' of ' + done.length + '. ', h('a', {href:'#tickets?spaces=1'}, 'All on Tickets')) : null]
       : h('p', {className:'meta plan-done-more'}, 'Nothing done yet.'));
-  return h('div', {className:'stack', role:'tabpanel', 'data-key':'space-work'},
+  return h('div', {className:'stack' + (runBar ? ' space-work-run' : ''), role:'tabpanel', 'data-key':'space-work'},
     h('section', {className:'plan-group', 'aria-label':'Plan', 'data-key':'space-plan'},
       h('header', {className:'plan-group-h'}, h('h2', {}, 'Plan'), h('span', {className:'meta'}, done.length + ' of ' + rows.length + ' done')),
       add, runBox,
@@ -623,12 +655,14 @@ document.addEventListener('click', e => {
   if (a === 'run-add' || a === 'run-all') {
     const st = spRunGet(sid), rows = spRows(spUi.data.get(sid) || {});
     const pick = a === 'run-add' ? rows.filter(x => x.id === item) : rows.filter(x => x.stage === 'now');
-    for (const x of pick) if (spAddable(x, false) && !st.items.some(i => i.item === x.id) && st.items.length < 20) st.items.push({item:x.id, after:null});
+    spRunAdd(st, pick.filter(x => spAddable(x, false)).map(x => x.id));
     spRunSave(sid); render(); return;
   }
   if (a === 'run-out') {
     const st = spRunGet(sid);
-    st.items = st.items.filter(i => i.item !== item).map(i => i.after === item ? {...i, after:null} : i);
+    const was = st.items;
+    st.items = was.filter(i => i.item !== item).map(i => i.after === item ? {...i, after:null} : i);
+    spRunLostAfter(was, st.items);
     spRunSave(sid); render(); return;
   }
   if (a === 'run-after') { const i = spRunGet(sid).items.find(o => o.item === item); if (i) { i.after = c.dataset.after || null; spRunSave(sid); render(); } return; }

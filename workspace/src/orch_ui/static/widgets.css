@@ -4667,6 +4667,7 @@ a.plan-ask:hover{text-decoration:underline}
 .run-now-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--s2);min-height:var(--s8);padding:var(--s1) var(--s2);margin-inline:calc(var(--s1)*-1);border-radius:var(--r1)}
 .run-now-row:hover,.run-now-row:focus-within{background:var(--surface)}
 .run-now-main{min-width:0;display:grid;gap:2px}
+.run-now-h .run-now-acts{flex-wrap:wrap}
 .run-now-t{overflow-wrap:anywhere;line-height:20px;color:var(--text)}
 .run-now-sub{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;margin:0}
 .run-now-say[data-say=now]{color:var(--brand)}
@@ -4680,7 +4681,8 @@ a.plan-ask:hover{text-decoration:underline}
 .run-now-note{margin:var(--s2) 0 0}
 .plan-row.in-run-now .plan-row-tick{visibility:hidden}
 .who-chip.run-now-in{color:var(--brand)}
-.who-chip.run-now-waits{color:var(--warning);flex:0 1 auto}
+.who-chip.run-now-waits{color:var(--warning);flex:0 1 auto;min-width:0}
+.plan-row-who:has(.run-now-waits){min-width:0}
 .run-now-add{white-space:nowrap}
 .run-now-bar{display:none}
 @media(max-width:720px){
@@ -4696,6 +4698,9 @@ a.plan-ask:hover{text-decoration:underline}
   .run-now-bar{display:flex;flex-wrap:nowrap;bottom:calc(var(--touch) + var(--s6) + env(safe-area-inset-bottom));gap:var(--s2)}
   .run-now-bar .run-now-go{flex:1;min-height:var(--s7)}
   .run-now-add{min-height:var(--s7)}
+  .run-now-h .run-now-acts{flex-wrap:wrap}
+  .run-now-bar .bulk-count{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .space-work-run:has(.run-now-bar){padding-bottom:var(--s9)}
 }
 
 /* Workspace contact cards (16 Dec, ORCH-4229, owner picked draft B on ORCH-4219): the Relay page's "Workspaces you can

@@ -56,6 +56,15 @@ module.exports = {
     must(await page.locator(`[data-key="run-after-${ids[bus]}-none"]`).innerText().then(t => /At the same time/.test(t)), 'no At the same time');
     await page.locator(`[data-key="run-after-${ids[bus]}-none"]`).click();
 
+    // taking out the one another waits for says so: the forms would start right away; then put it back
+    await page.locator(`[data-key="run-out-${ids[bus]}"]`).click();
+    await page.locator('.ui-toast', { hasText: 'no longer waits for' }).waitFor({ timeout: 5000 });
+    must(/starts right away/.test(await boxRow(forms).innerText()), 'the forms row does not start right away after the bus left');
+    await page.locator(`[data-key="row-run-add-${ids[bus]}"]`).click();
+    await page.locator(`[data-key="run-now-when-${ids[forms]}"] > summary`).click();
+    await page.locator(`[data-key="run-after-${ids[forms]}-${ids[bus]}"]`).click();
+    must(/starts after Book the bus/.test(await boxRow(forms).innerText()), 'the forms row does not wait for the bus again');
+
     // the model menu
     await page.locator('[data-key="run-now-model"] > summary').click();
     await page.locator('[data-key="run-model-sonnet"]').click();

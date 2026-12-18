@@ -211,8 +211,9 @@ def test_run_now_sends_the_items_after_links_and_model():
         },
     )
     assert argv[:3] == ["space", "run", "s_abc123"]
-    assert "--after=d2=d1" in argv and "--model=sonnet" in argv
-    assert argv[-3:] == ["d1", "d2", "t_abcdef"] or {"d1", "d2", "t_abcdef"} <= set(argv)
+    # the flags first, then --by <person> and --json (who is the person's own), then the items after "--"
+    assert argv[:5] == ["space", "run", "s_abc123", "--after=d2=d1", "--model=sonnet"]
+    assert argv[argv.index("--by") + 2 :] == ["--json", "--", "d1", "d2", "t_abcdef"]
 
 
 @pytest.mark.parametrize(
