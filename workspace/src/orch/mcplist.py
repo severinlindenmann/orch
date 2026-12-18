@@ -10,7 +10,7 @@ refresh`, and the key-store record inventory.py reads) and the workspace's own `
 - Only the server's shape is handed over (a program with its arguments, or an https address). An entry that
   carries a key itself (env, headers, a key profile) is not handed over: keys come only from orch's sign-in
   (ORCH-4406, mcpsignin.py), bound to the server's source, name and address, and reach the run as env; the
-  per-run file and the Codex table name the variable, never the value.
+  per-run file and the TOML table name the variable, never the value.
 
 How each tool gets the list is data (`mcp_handover` in agents/base.json); `hand_over` changes only the argv of
 one start and writes one per-run file without any key in it (`.orch/run/mcp-<run>.json`, removed with the
@@ -378,6 +378,42 @@ def set_tool_mcp(root: Path, value: str) -> str:
     return v
 
 
+ACCOUNT_SETTING = "account_connectors"  # [workspace] account_connectors = "on": the account connectors too
+
+
+def account_connectors(root: Path | None) -> str:
+    """[workspace] account_connectors (ORCH-4407): "off" (default) = helper runs get none of a tool's
+    account-wide connectors (the adapter names them); "on" = the tool loads them as it does by itself."""
+    from orch import config
+
+    if root is None:
+        return "off"
+    try:
+        v = (config.read(root).get("workspace") or {}).get(ACCOUNT_SETTING)
+    except Refused:
+        return "off"
+    return v if v in TOOL_MCP else "off"
+
+
+def set_account_connectors(root: Path, value: str) -> str:
+    from orch import config
+
+    v = (value or "").strip().lower()
+    if v not in TOOL_MCP:
+        raise Refused("Use off (helpers here get no account connectors) or on (they get them).")
+    config.set_key(root, "workspace", ACCOUNT_SETTING, v if v == "on" else None)
+    return v
+
+
+def account_off_env(adapter: dict, root: Path | None) -> dict:
+    """The settings that keep a tool's account-wide connectors out of one helper run: its adapter's
+    `account_connectors.off_env`, unless the workspace turned them on."""
+    spec = adapter.get("account_connectors")
+    if not isinstance(spec, dict) or account_connectors(root) == "on":
+        return {}
+    return {str(k): str(v) for k, v in (spec.get("off_env") or {}).items()}
+
+
 # --------------------------------------------------------------------------------- the handover
 
 
@@ -435,8 +471,8 @@ def own_servers(
 
 
 def servers_json_doc(servers: dict[str, dict], auth: dict[str, dict] | None = None) -> dict:
-    """Claude's --mcp-config file. A signed-in server names its variable as ${VAR:-} (Claude fills it from the
-    run's environment), never the value."""
+    """The servers-json/1 per-run file. A signed-in server names its variable as ${VAR:-} (the tool fills it
+    from the run's environment), never the value."""
     out = {}
     auth = auth or {}
     for name, s in servers.items():
@@ -492,7 +528,7 @@ def toml_table(
         if "url" in s:
             entry: dict = {"url": s["url"], "enabled": True}
             if a and a.get("header", "").lower() == "authorization" and a.get("prefix") == "Bearer ":
-                entry["bearer_token_env_var"] = a["var"]  # by name: Codex reads the value from the run's env
+                entry["bearer_token_env_var"] = a["var"]  # by name: the tool reads it from the run's env
             elif a and a.get("header"):
                 entry["env_http_headers"] = {a["header"]: a["var"]}
         else:

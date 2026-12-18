@@ -232,6 +232,8 @@ when the ticket for that report is done. To only open it and leave it for others
     orch relay refresh   # installs what the admin assigned and rewrites workspaces.json and this skill
 
 Credentials go into orch's own key store outside this folder, never into the workspace. An inbox hint alone installs nothing.
+Shared MCP servers reach every helper tool here at its next start (`orch mcp list` shows them as admin). A person
+signs in to one once with `orch mcp signin <name>`, unless the admin shared its key.
 
 **Describe this workspace (once, after connecting)**
 

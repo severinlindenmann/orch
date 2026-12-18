@@ -352,3 +352,41 @@ def test_a_short_seen_is_refused_and_the_list_shows_what_runs_quoted(proj, run, 
         mcplist.approve(proj, "weather", seen=v[:8])
     out = run("mcp", "list")[1]
     assert "uvx 'weather mcp' --x" in out and f"[version {v}]" in out
+
+
+# ------------------------------------------------------------------- account-wide connectors (ORCH-4407)
+
+
+def test_claude_account_connectors_are_off_in_helper_runs_by_default(proj):
+    assert mcplist.account_connectors(proj) == "off"
+    assert adapters.run_env("claude", proj)["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
+    assert adapters.run_env("claude")["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"  # no workspace: off too
+
+
+def test_the_workspace_turns_account_connectors_on(proj):
+    config.set_key(proj, "workspace", "account_connectors", "on")
+    env = adapters.run_env("claude", proj)
+    assert "ENABLE_CLAUDEAI_MCP_SERVERS" not in env
+    assert env["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"] == "1"
+
+
+def test_a_tool_without_account_connectors_gets_nothing_new(proj):
+    assert "ENABLE_CLAUDEAI_MCP_SERVERS" not in adapters.run_env("codex", proj)
+    assert adapters.run_env("generic", proj) == {}
+
+
+def test_an_odd_value_counts_as_off(proj):
+    config.set_key(proj, "workspace", "account_connectors", "yes")
+    assert mcplist.account_connectors(proj) == "off"
+    assert adapters.run_env("claude", proj)["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
+
+
+def test_the_account_connectors_setting_is_a_persons(proj, run):
+    assert run("config", "set", "workspace.account_connectors", "on", "--by", "agent:claude")[0] == 2
+    assert mcplist.account_connectors(proj) == "off"
+    assert run("config", "set", "workspace.account_connectors", "on", "--by", "human:t")[0] == 0
+    assert mcplist.account_connectors(proj) == "on"
+    assert run("config", "get", "workspace.account_connectors")[1].strip().startswith("on")
+    assert run("config", "set", "workspace.account_connectors", "maybe", "--by", "human:t")[0] == 2
+    assert run("config", "set", "workspace.account_connectors", "off", "--by", "human:t")[0] == 0
+    assert "account_connectors" not in (config.read(proj).get("workspace") or {})
