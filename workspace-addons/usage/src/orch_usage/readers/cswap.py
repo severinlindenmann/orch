@@ -17,6 +17,10 @@ from . import SubscriptionUse, Window
 ENV = "ORCH_USAGE_SWITCHER"  # path of the switcher command (tests, unusual installs)
 TIMEOUT = 30  # the Usage loop; a before-start read passes a shorter one (routing.READ_SECONDS)
 _WINDOWS = {"fiveHour": "5h", "sevenDay": "week"}
+# ORCH-2382: `usage.scoped` holds one week window per model family ({"name": "Fable", "pct", "resetsAt"}). It is
+# kept in SubscriptionUse.models under the family in lower case; a name Usage does not know is dropped, so the page
+# never shows a window no stop can be set for.
+MODEL_FAMILIES = ("haiku", "sonnet", "opus", "fable")
 
 
 class ReaderError(Exception):
@@ -64,7 +68,7 @@ def parse(data) -> list[SubscriptionUse]:
         address = row.get("email")
         if not isinstance(address, str) or "@" not in address:
             continue
-        windows = {}
+        windows, models = {}, {}
         usage = row.get("usage") if isinstance(row.get("usage"), dict) else {}
         for src, name in _WINDOWS.items():
             w = usage.get(src)
@@ -75,6 +79,13 @@ def parse(data) -> list[SubscriptionUse]:
                     resets_at=w.get("resetsAt") if isinstance(w.get("resetsAt"), str) else None,
                     lasts_to_reset=last if isinstance(last, bool) else None,
                 )
+        for w in usage.get("scoped") if isinstance(usage.get("scoped"), list) else []:
+            name = str(w.get("name") or "").strip().lower() if isinstance(w, dict) else ""
+            if name in MODEL_FAMILIES:
+                models[name] = Window(
+                    pct=_num(w.get("pct")),
+                    resets_at=w.get("resetsAt") if isinstance(w.get("resetsAt"), str) else None,
+                )
         out.append(
             SubscriptionUse(
                 key=key_of(address),
@@ -82,6 +93,7 @@ def parse(data) -> list[SubscriptionUse]:
                 slot=row["number"],
                 active=bool(row.get("active")),
                 windows=windows,
+                models=models,
                 fetched_at=row.get("usageFetchedAt") if isinstance(row.get("usageFetchedAt"), str) else None,
                 status=str(row.get("usageStatus") or "ok")[:20],
                 disabled=row.get("disabled") is True,

@@ -274,6 +274,21 @@
   "orch_api": 1,
   "recommended": false,
   "requires": [],
+  "rule_area": {
+   "id": "web",
+   "label": "Web pages helpers may read",
+   "now": [
+    "rules",
+    "now"
+   ],
+   "page": "#addon/browse",
+   "page_label": "Change on Browser page",
+   "past": [
+    "rules",
+    "past"
+   ],
+   "who": "Only a person"
+  },
   "run": "orch_browse",
   "run_card": [],
   "runs_agents": false,
@@ -1233,6 +1248,21 @@
   },
   "recommended": true,
   "requires": [],
+  "rule_area": {
+   "id": "computer",
+   "label": "Computer limits",
+   "now": [
+    "rules",
+    "now"
+   ],
+   "page": "#addon/monitor",
+   "page_label": "Change on Monitor page",
+   "past": [
+    "rules",
+    "past"
+   ],
+   "who": "A person; a helper only for its own run"
+  },
   "run": "orch_monitor",
   "run_card": [],
   "runs_agents": false,
@@ -1981,6 +2011,21 @@
   },
   "recommended": false,
   "requires": [],
+  "rule_area": {
+   "id": "skills",
+   "label": "Skills and logins",
+   "now": [
+    "rules",
+    "now"
+   ],
+   "page": "#addon/skills",
+   "page_label": "Change on Skills page",
+   "past": [
+    "rules",
+    "past"
+   ],
+   "who": "Only a person"
+  },
   "run": "orch_skills",
   "run_card": [],
   "runs_agents": false,
@@ -2289,6 +2334,21 @@
   },
   "recommended": false,
   "requires": [],
+  "rule_area": {
+   "id": "spending",
+   "label": "Spending limits",
+   "now": [
+    "rules",
+    "now"
+   ],
+   "page": "#addon/usage",
+   "page_label": "Change on Usage page",
+   "past": [
+    "rules",
+    "past"
+   ],
+   "who": "Only a person (Usage switches accounts by itself within them)"
+  },
   "run": "orch_usage",
   "run_card": [],
   "runs_agents": false,

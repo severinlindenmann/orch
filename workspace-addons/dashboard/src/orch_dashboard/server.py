@@ -1814,6 +1814,17 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if (
+            path == "/api/rules"
+        ):  # ORCH-4334: the Rules page (every recorded rule change, the areas and their "now" line)
+            from .data import load_rule_changes
+
+            d = load_rule_changes(
+                self.root, self.orch_bin, (parse_qs(query).get("before") or [""])[0] or None
+            )
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
         if path == "/api/inbox":  # ORCH-4001: the Inbox grouped by drop (view waiting, put, bin or all)
             from .data import load_inbox
 
@@ -2089,7 +2100,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|spaces|pulse|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|spaces|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2501,7 +2512,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/browse/open":
             code, text = browseview.open_own(self.root, body["address"])
         else:
-            code, text = browseview.sites_change(self.root, body)
+            code, text = browseview.sites_change(self.root, body, self.orch_bin)
         self._send(
             code,
             text.encode(),
