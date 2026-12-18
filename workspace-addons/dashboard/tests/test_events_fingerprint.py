@@ -116,3 +116,18 @@ def test_big_run_folders_that_hold_no_state_are_not_walked(tmp_path, monkeypatch
     (run / "relay" / "pending").mkdir(parents=True)
     _touch(run / "relay" / "pending" / "m1.json", "{}")
     assert rev.fingerprint() != before
+
+
+def test_an_add_on_made_here_changes_the_revision(tmp_path):
+    """ORCH-4321: a helper makes or changes an add-on in .orch/own-addons while the page is open: the Made here row
+    and its banner come at the next look, not with the 120 s safety rebuild."""
+    root = _ws(tmp_path)
+    rev = Revisions(root)
+    before = rev.fingerprint()
+    folder = root / ".orch" / "own-addons" / "printer"
+    folder.mkdir(parents=True)
+    (folder / "main.py").write_text("print(1)\n")
+    made = rev.fingerprint()
+    assert made != before
+    _touch(folder / "main.py", "print(2)\n")
+    assert rev.fingerprint() != made
