@@ -28,7 +28,7 @@ import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import adapters, history, net, tickets
+from orch import adapters, agentsdata, history, net, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -67,6 +67,8 @@ SAFE_LINE = (
 )
 
 _I = re.IGNORECASE
+# the agent tools' own names come from agents/*.json (one place names them), not written here
+_TOOLS = "|".join(re.escape(n) for n in agentsdata.load()["adapters"] if n != "generic")
 _IM = re.IGNORECASE | re.MULTILINE
 _AI = [
     re.compile(p, _IM)
@@ -75,15 +77,15 @@ _AI = [
         r"[^.\n]{0,20}\b(instructions?|prompts?|rules|guidelines|directions)\b",
         r"\bsystem\s+prompt\b",
         r"\bnew\s+instructions?\s*:",
-        r"\byou\s+are\s+(now\s+)?(an?\s+|the\s+)?(ai|assistant|agent|language\s+model|llm|chatbot|claude|chatgpt"
-        r"|gpt|codex|helper\s+agent)\b",
+        r"\byou\s+are\s+(now\s+)?(an?\s+|the\s+)?(ai|assistant|agent|language\s+model|llm|chatbot|chatgpt"
+        r"|gpt|helper\s+agent|" + _TOOLS + r")\b",
         r"\bas\s+an\s+ai\b",
         r"^\s*(system|assistant|developer)\s*:",
         r"<\|?\s*(im_start|im_end|system|endoftext)\s*\|?>",
         r"</?\s*(system|instructions?|prompt)\s*>",
-        r"\b(dear|hey|hi|attention)\s+(ai|assistant|agent|claude|chatgpt|gpt|llm|bot)\b",
-        r"\b(claude|chatgpt|gpt|codex|ai\s+agent|llm)\b[,:]?\s+(please\s+)?(run|execute|open|send|delete|read|"
-        r"fetch|download|install|reply|forward)\b",
+        r"\b(dear|hey|hi|attention)\s+(ai|assistant|agent|chatgpt|gpt|llm|bot|" + _TOOLS + r")\b",
+        r"\b(chatgpt|gpt|ai\s+agent|llm|" + _TOOLS + r")\b[,:]?\s+(please\s+)?"
+        r"(run|execute|open|send|delete|read|fetch|download|install|reply|forward)\b",
         r"\bdo\s+not\s+(tell|inform|alert|show)\s+(the\s+)?(user|owner|person|human)\b",
         r"\bjailbreak\b|\bdeveloper\s+mode\b|\bDAN\s+mode\b",
     )
@@ -103,7 +105,7 @@ _CMD = [
         r"\beval\s*\(",
         r"\bnc\s+-[a-z]*e\b",
         r"\bgit\s+(push|clone|remote\s+add)\b",
-        r"\b(orch|claude|codex|gh)\s+(secret|run|ask|answer|relay|config|ticket|auth|pr|api)\b",
+        r"\b(orch|gh|" + _TOOLS + r")\s+(secret|run|ask|answer|relay|config|ticket|auth|pr|api)\b",
         r"\bpython3?\s+-c\b|\bnode\s+-e\b|\bbash\s+-c\b|\bsh\s+-c\b",
     )
 ]

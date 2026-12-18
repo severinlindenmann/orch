@@ -1440,7 +1440,7 @@ def _run_relay(args, root: Path, out) -> None:
                 "Only the automation checks webhook calls and starts released ones; a helper does not."
             )
         elif args.wsub == "check":
-            raw = sys.stdin.read() if not sys.stdin.isatty() else ""
+            raw = sys.stdin.read() if not term.is_terminal(sys.stdin) else ""
             who = tickets.current_actor(getattr(args, "by", None))
             g = webhookcheck.check_call(root, args.id, args.webhook, args.check_ticket, raw, who)
             word = "not checked" if not g["checked"] else g["verdict"]
