@@ -65,10 +65,10 @@ a ticket signed by another key; connecting the relay again (`orch relay connect 
 | GET | `/admin/api/people?limit=&offset=&q=&state=&ws=` | – | One page (ORCH-3440, additive: only when `limit` is given; `limit` 1–100, `offset` from 0): `{items: [person], total, offset, limit, counts: {all, set_up, waiting}}`. `q` finds name or e-mail (any case; `%`, `_` and `\` are plain characters), `state` = `set_up` \| `waiting`, `ws` = people who can open that workspace. `counts` are under the same `q` and `ws`; `total` also under `state`. Sorted by name |
 | GET | `/admin/api/people/<id>` | – | `200 {…person}` (additive, ORCH-3440) or `404` |
 | POST | `/admin/api/people` | `{name, email?, workspaces: {ws_…: "owner"\|"member"}}`; `name`: 1–40 of `[A-Za-z0-9_.@ -]` after trim (what a workspace can show; else `422`) | `201 {…person, setup_url}` (once, 24 h) |
-| PATCH | `/admin/api/people/<id>` | `{name?, email?, workspaces?}` | `200 {…person}` |
+| PATCH | `/admin/api/people/<id>` | `{name?, email?, workspaces?, devices?: true\|false}` | `200 {…person}`. `devices` (ORCH-4504, default `true`, every person item carries it): off → their phones and browsers reach nothing and a web app sign-in is refused (`403`, error `devices_off`); a `person_devices` history line |
 | POST | `/admin/api/people/<id>/reset` | – | `200 {…person, setup_url}`: password, authenticator and recovery codes are cleared |
-| DELETE | `/admin/api/people/<id>` | – | `204`: the person, rights and links are removed and their linked phones are signed out |
-| PUT | `/admin/api/phones/<id>/person` | `{person: "rp_…"\|null}` | `200 {…phone}` |
+| DELETE | `/admin/api/people/<id>` | – | `204`: the person, rights and links are removed, their phones are removed (as `DELETE /admin/api/phones/<id>`) and their browsers signed out |
+| PUT | `/admin/api/phones/<id>/person` | `{person: "rp_…"}` | `200 {…phone}`. ORCH-4504: only for a phone without a person (paired before); `null`, another person for a phone that has one, or a browser → `422` |
 | PUT | `/admin/api/workspaces/<id>/dashboard` | `{url: "https://…"\|null}` | `200 {…workspace}`: the dashboard address the relay may send people back to |
 | GET | `/admin/api/signin/providers` | – | `[{id, name, issuer, second_factor}]` (never the secret) |
 

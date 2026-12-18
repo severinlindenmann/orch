@@ -223,6 +223,8 @@ async fn phone_that_drops_the_workspace_loses_the_card_file() {
         )
         .await;
     assert_eq!(s, 204);
+    // ORCH-4504: a phone reaches what its person may, so a drop only sticks when the person loses the right
+    f.t.set_rights(&f.t.person_of(&f.iphone.0), &[]).await;
     assert_eq!(phone_get(&f.t, &f.iphone, b).await, 404);
 }
 

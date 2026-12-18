@@ -17,7 +17,7 @@ w.Element.prototype.checkVisibility??=function(){return this.getClientRects().le
 w.sessionStorage.setItem('orch_admin','demo');
 w.eval(read('workspace-addons/dashboard/mockup/relay/portal-demo.js'));
 w.eval(read('relay/web/kit.js'));
-w.eval(source+`\nwindow.testPortal={route,ticketLabel,plainError,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,versionLine,phoneEditor,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
+w.eval(source+`\nwindow.testPortal={route,ticketLabel,plainError,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,versionLine,personSheet,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
 const api=w.testPortal;
 const settle=async()=>{for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));if(!api.loading&&!api.refreshing)return}throw Error('Page did not settle')};
 const go=async key=>{w.history.replaceState(null,'','#'+key);await api.route();await settle()};
@@ -209,8 +209,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  click(d.querySelector('tr[data-list-row=ph_demo] td'));await new Promise(r=>setTimeout(r,20));
  check('ORCH-2798 last contact, days left and the two limits',()=>{const t=dlg().textContent;assert.match(t,/Last contact .* Removed in 7 days without contact/);assert.equal(d.querySelector('[name=phone_days]').value,'7');assert.equal(d.querySelector('[name=workspace_days]').value,'30');
   assert.equal(api.networkStatus({idle_warning:true,days_left:2}),'Unlinked in 2 days without contact');assert.equal(api.networkStatus({unlinked_at:'2026-11-28T12:00:00Z'}),'Unlinked')});
- check('ORCH-3440 the phone panel: belongs to with Change, can reach with search and add; P-014 textual status unchanged',()=>{
-  const x=dlg();assert.match(x.textContent,/Belongs toAnna/);assert.match(x.querySelector('.access-picker legend').textContent,/Can reach · 1/);assert.ok(x.querySelector('button[aria-label="Remove Marketing"]'));
+ check('ORCH-4504 the phone panel: belongs to its person for good, reaches what the person may (no list of its own); P-014 textual status unchanged',()=>{
+  const x=dlg();assert.match(x.textContent,/Belongs toAnna/);assert.equal(x.querySelector('.access-picker'),null);assert.equal(byText(x,'button','Change'),undefined);assert.match(x.textContent,/It reaches the workspaces Anna has a right on: Marketing\./);
   assert.deepEqual([...d.querySelectorAll('#app h2')].map(n=>n.textContent),['When unused']);
   assert.equal(api.networkStatus({online:true}),'Online');assert.equal(api.networkStatus({online:false}),'Not set up yet');
   assert.equal(api.phoneState({paired:false}),'Not set up yet · waits for its first scan');assert.equal(api.phoneState({paired:true,online:false}),'Set up · Not online');
@@ -274,14 +274,15 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  const editForm=[...d.querySelectorAll('dialog[open] form')].find(f=>f.elements.name);editForm.elements.name.value='';editForm.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,10));
  check('P-003 submit error stays below the name field',()=>{const field=editForm.elements.name;assert.equal(field.getAttribute('aria-invalid'),'true');assert.match(field.closest('.field').textContent,/Enter a workspace name/);assert.equal(d.activeElement,field)});
  await go('phones');
- const phoneForm=api.phoneEditor(w.portalDemo.phones[0]);d.querySelector('#app').append(phoneForm);
+ // ORCH-4504: a phone has no access list of its own; the dirty-save rule is checked on the person's access form
+ const ben=w.portalDemo.people.find(p=>p.id==='rp_ben'),benBefore={...ben.workspaces};api.personSheet(ben);const phoneForm=[...d.querySelectorAll('dialog[open] form')].pop();
  const save=phoneForm.querySelector('[type=submit]');
- check('P-008 unchanged phone access is disabled and outlined',()=>{assert.equal(save.disabled,true);assert.ok(save.classList.contains('outline'))});
+ check('P-008 unchanged access is disabled and outlined',()=>{assert.equal(save.disabled,true);assert.ok(save.classList.contains('outline'))});
  {const find=phoneForm.querySelector('input[type=search]');find.value='stud';find.dispatchEvent(new w.Event('input',{bubbles:true}));click(phoneForm.querySelector('button[aria-label="Add Studio"]'))}
- check('P-008 changed phone access is enabled and filled',()=>{assert.equal(save.disabled,false);assert.ok(save.classList.contains('primary'))});
+ check('P-008 changed access is enabled and filled',()=>{assert.equal(save.disabled,false);assert.ok(save.classList.contains('primary'))});
  phoneForm.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,10));
- check('P-008 successful save becomes the new baseline',()=>{assert.equal(save.disabled,true);assert.equal(save.classList.contains('primary'),false);assert.deepEqual([...w.portalDemo.phones[0].workspaces],['ws_demo_a','ws_demo_b'])});
- w.portalDemo.phones[0].workspaces=['ws_demo_a'];phoneForm.remove();
+ check('P-008 successful save becomes the new baseline',()=>{assert.equal(save.disabled,true);assert.equal(save.classList.contains('primary'),false);assert.deepEqual(Object.keys(ben.workspaces).sort(),['ws_demo_a','ws_demo_b'])});
+ ben.workspaces=benBefore;d.querySelectorAll('dialog[open]').forEach(x=>x.close());await wait();
  await go('problems');click([...d.querySelectorAll('button')].find(b=>b.textContent==='Change'));
  const receiver=d.querySelector('[name=receiver]'),receiverSave=receiver.form.querySelector('[type=submit]');
  check('P-008 unchanged report receiver save is disabled',()=>assert.equal(receiverSave.disabled,true));
