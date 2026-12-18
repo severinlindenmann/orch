@@ -160,10 +160,10 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   **off for every new profile and for every profile without a matching record** (deny by default). While it is off, an
   **agent** caller (an agent tool in the environment, or `--by agent:...`) of `env`, `file` or `exec` is refused unless its whole
   command equals the profile's `run` exactly: same argv, the program an **absolute path**, no extra arguments (for `exec`:
-  the profile's `run` plus the arguments the agent gave; vectors `agent_env`). One gate, applied before any key is read. Otherwise: `Refused: agents may only run this profile's own command. Ask the person to allow any command, or use orch secret exec <profile>.`
+  the profile's `run` plus the arguments the agent gave; vectors `agent_env`). One gate, applied before any key is read. Otherwise: `Refused: helpers may only run this profile's own command. Ask the person to turn <profile> on for helpers on the Skills page (Logins), or in a terminal: orch secret profile agents-enable <profile>. Or use orch secret exec <profile>.` (it names the switch that allows it, never `--any-command`, which only widens the profile's own command)
   (`data.refused` = `agent_command`). An agent calling `exec` may not add arguments unless `agents_may_env` is on; a person or script caller is not restricted (exec with extra arguments stays allowed). The switch counts
   only with a settings record (secret.agents_may_env.<profile>, like `allow_get`), set by a person with a `secret.profile`
-  proof, target `<profile>:agents_may_env`; `profile set` and `profile remove` turn it off. Turning a switch **off**
+  proof, target `<profile>:agents_may_env`; `profile remove` turns it off; `profile set` keeps it on while the profile reaches no more than before (MGMT-137: every key it names was named before, the same command or none, no new `real_home`, `any_command` or `extra`); a set that widens it turns it off and says so in its answer. `profile set` turns `allow_get` off. Turning a switch **off**
   (`profile get-disable`, `profile agents-disable`) needs no proof: anyone may lower it, and the record then says `reset`.
   Removing a profile has its own target `<profile>:remove` (a proof for `profile set` does not remove it). An agent that hides its
   identity looks like a script (Level 1: not a sandbox).
