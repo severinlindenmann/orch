@@ -71,3 +71,5 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 - The choice (Off / On this computer only / Another computer or your own storage, the address, Sync now) is edited in
   one place: the add-on's own Settings page (`../settings/addon-detail-backup.html`). Settings › General has one row
   that says where the copy goes and links there.
+
+- ORCH-3746 (UX audit 10 Dec): the Empty state is now Backup off: the master page-empty card with one Turn on backup button (no quiet line beside the page Settings button). The unread-setting notice stays in the page code (pageNotice).

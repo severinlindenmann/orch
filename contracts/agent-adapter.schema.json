@@ -64,6 +64,7 @@
         "provider": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$", "description": "Whose sign-in the tool runs on (e.g. a subscription of this provider). Add-ons asked before a start (before-start.schema.json `providers`) use it to tell which account a start spends." },
         "label": { "type": "string", "minLength": 1, "maxLength": 32, "description": "Shown to people. \"{name}\" = the user's entry name." },
         "run_env": { "type": "object", "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "additionalProperties": { "type": "string" }, "description": "Plain settings for every helper process of this tool (one-step and live, subscription, key or gateway start), e.g. to switch off a question that would stop a session with nobody at the screen." },
+        "run_settings": { "type": "object", "description": "Settings of the tool itself, merged into the per-run settings file a live start passes (e.g. to switch off a start-up question that would stop a helper nobody watches)." },
         "permission_env": { "type": "object", "propertyNames": { "enum": ["ask", "auto", "full"] }, "additionalProperties": { "type": "object", "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "additionalProperties": { "type": "string" } }, "description": "Plain settings for a helper process in one permission mode (ask, auto, full), on top of run_env; left out when the person's own tool config is stricter (as for permissions). E.g. at full: switch off the tool's own last question, so a helper in Bypass permissions never stops for a yes." },
         "api_key": {
           "type": "object", "additionalProperties": false,
@@ -83,6 +84,16 @@
             { "$ref": "#/$defs/gateway_style" },
             { "type": "object", "additionalProperties": false, "minProperties": 1, "properties": { "anthropic": { "$ref": "#/$defs/gateway_style" }, "foundry": { "$ref": "#/$defs/gateway_style" }, "openai": { "$ref": "#/$defs/gateway_style" } } }
           ]
+        },
+        "account_runner": {
+          "type": "object", "additionalProperties": false, "required": ["binary", "probe", "run"],
+          "description": "How one helper process runs on a stored subscription of the computer's account switcher while the computer's own login stays (ORCH-4396): the before-start answer names the subscriptions in order, the core tries `probe` for each and puts `run` in front of the tool's own arguments (the tool's program name dropped) for every process of that run. {slot} is the switcher's number of the account.",
+          "properties": {
+            "binary": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$", "description": "The account switcher's program, found on the PATH." },
+            "probe": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Arguments after the program that prove the account can run one helper alone (exit 0 within a few seconds)." },
+            "run": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Arguments after the program put before the tool's own arguments." },
+            "os": { "type": "array", "items": { "enum": ["posix", "nt"] }, "description": "Systems where it works (default every one)." }
+          }
         },
         "store_args": {
           "type": "object", "additionalProperties": false, "required": ["after", "args"],

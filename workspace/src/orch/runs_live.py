@@ -728,6 +728,7 @@ def start_live(
     start_opts: dict | None = None,
     retry_of: str | None = None,
     credit: dict | None = None,
+    subscription: dict | None = None,
 ) -> dict:
     """credit: a model gateway the session runs through (keystart.live_refusal said it can, ORCH-4376): kept
     on the run record (names and words only) before the pane starts; the pane's wrapper reads the key and
@@ -760,6 +761,7 @@ def start_live(
             **({"retry_of": retry_of} if retry_of else {}),  # ORCH-3992: a live retry is the only one too
         )  # fmt: skip
     run = rec["run"]
+    runs.keep_subscription(root, tid, run, subscription, by)  # ORCH-4396: before plan() builds the command
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
     # never blocks a start: a screen the tool still shows is explained by check_starting
     with contextlib.suppress(Exception):

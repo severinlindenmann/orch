@@ -2300,6 +2300,11 @@ def plan(
         argv and binary and argv[0] == binary and not shutil.which(binary)
     ):  # not on the PATH of a clean start: use where it really is
         argv = [adapters.find_binary(binary) or binary, *argv[1:]]
+    subscription = (read(root, tid) or {}).get("subscription") if not prepare else None
+    if subscription:  # ORCH-4396: every process of this run on the subscription it started on
+        from orch import acctrun
+
+        argv = acctrun.wrap(argv, subscription, name, root)
     perm_note = adapters.permission_note(name, root, perm, person)
     return {
         "agent": name,
@@ -2318,6 +2323,18 @@ def plan(
         "permission_note": perm_note,
         "permissions": perm or config.permissions(root),
     }
+
+
+def keep_subscription(root: Path, tid: str, run: str, subscription: dict | None, by: str) -> None:
+    """ORCH-4396: the subscription this run started on, on its record before the first process (plan() wraps
+    every process of the run with it). A new run's record starts without one. Label, number, stable id."""
+    if not subscription:
+        return
+    set_process_fields(root, tid, run, subscription=subscription)
+    from orch import acctrun
+
+    with contextlib.suppress(Exception):
+        tickets.log(root, tid, acctrun.start_line(subscription), by)
 
 
 LONG_CONVERSATION_BYTES = 2_000_000  # a saved conversation this big is long: well over 100k tokens
@@ -2431,6 +2448,8 @@ def _ask_addons(
         name = out["agent"]
     if out.get("key") and out.get("account"):  # Usage picked a credit for this start (e.g. a model gateway)
         picked.update(account=out["account"], key=out["key"], why=out.get("why") or "")
+    elif out.get("subscriptions"):  # ORCH-4396: this helper alone on a stored subscription (acctrun)
+        picked["subscriptions"] = out["subscriptions"]
     return name, out.get("model"), out.get("model_by")
 
 
@@ -2588,6 +2607,14 @@ def start(
                 tickets.start_model(root, tid, model_hint, hint_by, "orch")
 
     adapters.check_start_folder(name, root)  # live or oneshot, any agent: before anything is claimed
+    subscription = None
+    if picked.get("subscriptions") and not _prepare:
+        from orch import acctrun
+
+        # the ticket's last run on a subscription: tried first, so a resumed conversation stays on its account
+        before = (read(root, tid) or {}).get("subscription")
+        subscription, said_sub = acctrun.pick(name, picked.pop("subscriptions"), root, previous=before)
+        notes += said_sub
     if picked and not _prepare:
         from orch import keystart
 
@@ -2677,6 +2704,7 @@ def start(
             start_opts=start_opts("live"),
             retry_of=_retry_of,
             credit=credit,
+            subscription=subscription,
         )
         r["notes"] = notes + r.get("notes", []) + ([notice] if notice else [])
         if gone:
@@ -2745,6 +2773,7 @@ def start(
             if one_step == keystart.SP_ONE_STEP:  # ORCH-4376: the ticket says why there is no live session
                 with contextlib.suppress(Exception):
                     tickets.log(root, tid, one_step, "orch")
+        keep_subscription(root, tid, rec["run"], subscription, by)
         p = plan(
             root,
             tid,
