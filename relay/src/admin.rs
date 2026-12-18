@@ -111,6 +111,15 @@ pub fn router(app: AppState) -> Router {
         .route("/admin/api/messages", get(messages))
         .route("/admin/api/messages/busiest", get(busiest))
         .route("/admin/api/allows", get(allows))
+        .route("/admin/api/gateways", get(list_gateways))
+        .route(
+            "/admin/api/gateways/:name",
+            put(put_gateway).delete(del_gateway),
+        )
+        .route(
+            "/admin/api/gateways/:name/keys/:ws",
+            put(put_gateway_key).delete(del_gateway_key),
+        )
         .route("/admin/api/shared", get(get_shared))
         .route("/admin/api/shared/assign/:ws", put(assign))
         .route(
@@ -584,6 +593,8 @@ async fn del_ws(
         "DELETE FROM person_rights WHERE workspace=?1",
         "DELETE FROM signin_flows WHERE workspace=?1",
         "DELETE FROM signin_codes WHERE workspace=?1",
+        // its own keys of shared model gateways (gateways.rs)
+        "DELETE FROM gateway_keys WHERE ws=?1",
     ] {
         tx.execute(sql, [&id])?;
     }
@@ -1041,6 +1052,11 @@ async fn put_shared(
             shared::meeting_service(&parse_body(&body)?["value"])?,
             false,
         ),
+        _ if name.starts_with(crate::gateways::PREFIX) => {
+            return Err(invalid(
+                "Names starting with gateway- are kept for model gateways: share a gateway under Model gateways.",
+            ))
+        }
         _ => {
             let v = parse_body(&body)?;
             let val = v["value"]
@@ -1223,6 +1239,147 @@ fn needed_skills(
         }
     }
     Ok((added, missing))
+}
+
+// ---------- model gateways (gateways.rs, ORCH-4377) ----------
+
+async fn list_gateways(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    Ok(Json(crate::gateways::list(&c, &app.key)?))
+}
+
+fn gateway_name(name: &str) -> Res<()> {
+    if !crate::gateways::valid_name(name) {
+        return Err(invalid(
+            "A gateway name uses letters, digits, . _ and - (at most 56), starting with a letter or digit.",
+        ));
+    }
+    Ok(())
+}
+
+/// PUT /admin/api/gateways/<name> `{kind, url, models, headers}`: add or change a gateway. The workspaces with a
+/// key get the new address on their next refresh.
+async fn put_gateway(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+    body: Bytes,
+) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    gateway_name(&name)?;
+    let v = parse_body(&body)?;
+    let c = app.db.lock().unwrap();
+    let tx = c.unchecked_transaction()?;
+    let new = crate::gateways::put(&tx, &app.key, &name, &v)?;
+    let (kind, url) = crate::gateways::describe(&tx, &name)?.unwrap_or_default();
+    crate::webapp::history(
+        &tx,
+        "gateway",
+        "admin",
+        &format!(
+            "Model gateway {name} {} ({kind}, {url})",
+            if new { "added" } else { "changed" }
+        ),
+    );
+    let affected = crate::gateways::key_ws(&tx, &name)?;
+    store::bump_and_hint(&tx, &app.key, &affected)?;
+    tx.commit()?;
+    let out = crate::gateways::list(&c, &app.key)?;
+    drop(c);
+    app.notify.notify_waiters();
+    Ok(Json(out))
+}
+
+/// DELETE /admin/api/gateways/<name>: the gateway and every key of it; each workspace loses it on its next refresh.
+async fn del_gateway(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+) -> Res<StatusCode> {
+    guard(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    let tx = c.unchecked_transaction()?;
+    let Some(had) = crate::gateways::remove(&tx, &name)? else {
+        return Err(not_found("No such gateway."));
+    };
+    crate::webapp::history(
+        &tx,
+        "gateway",
+        "admin",
+        &format!(
+            "Model gateway {name} removed ({} workspace key{} taken back)",
+            had.len(),
+            if had.len() == 1 { "" } else { "s" }
+        ),
+    );
+    store::bump_and_hint(&tx, &app.key, &had)?;
+    tx.commit()?;
+    drop(c);
+    app.notify.notify_waiters();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// PUT /admin/api/gateways/<name>/keys/<ws> `{token}`: this workspace's own key (one per workspace).
+async fn put_gateway_key(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Path((name, ws)): Path<(String, String)>,
+    body: Bytes,
+) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    let token = crate::gateways::check_token(&parse_body(&body)?)?;
+    let c = app.db.lock().unwrap();
+    if !crate::gateways::exists(&c, &name)? {
+        return Err(not_found("No such gateway."));
+    }
+    if !store::ws_exists(&c, &ws) {
+        return Err(not_found("No such workspace."));
+    }
+    let tx = c.unchecked_transaction()?;
+    let new = crate::gateways::set_key(&tx, &app.key, &name, &ws, &token)?;
+    let wsname = store::ws_name(&tx, &ws).unwrap_or_else(|| ws.clone());
+    crate::webapp::history(
+        &tx,
+        "gateway",
+        "admin",
+        &format!(
+            "Model gateway {name}: key {} for {wsname}",
+            if new { "given" } else { "replaced" }
+        ),
+    );
+    store::bump_and_hint(&tx, &app.key, &[ws.clone()])?;
+    tx.commit()?;
+    let out = crate::gateways::list(&c, &app.key)?;
+    drop(c);
+    app.notify.notify_waiters();
+    Ok(Json(out))
+}
+
+/// DELETE /admin/api/gateways/<name>/keys/<ws>: revoke; the workspace's next refresh removes the gateway there.
+async fn del_gateway_key(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Path((name, ws)): Path<(String, String)>,
+) -> Res<StatusCode> {
+    guard(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    let tx = c.unchecked_transaction()?;
+    if !crate::gateways::remove_key(&tx, &name, &ws)? {
+        return Err(not_found("That workspace has no key for this gateway."));
+    }
+    let wsname = store::ws_name(&tx, &ws).unwrap_or_else(|| ws.clone());
+    crate::webapp::history(
+        &tx,
+        "gateway",
+        "admin",
+        &format!("Model gateway {name}: key taken back from {wsname}"),
+    );
+    store::bump_and_hint(&tx, &app.key, &[ws])?;
+    tx.commit()?;
+    drop(c);
+    app.notify.notify_waiters();
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------- webhooks ----------
