@@ -140,7 +140,7 @@ def test_rules_ssh_first_private_port_and_kiri_denies_before_allow():
     assert (
         public_ssh in kept and ["allow", "22/tcp"] not in kept
     )  # public interface only: apps never reach SSH
-    with pytest.raises(Refused, match="kiri0 has no address"):
+    with pytest.raises(Refused, match="default network has no address"):
         firewall.rules(_ff(), "eth0", None, 51820)
 
 
@@ -315,5 +315,7 @@ def test_kiri_gateway_from_kiri_when_kiri0_is_not_made_yet(tmp_path):
     (tmp_path / "b").mkdir()
     fresh = NoBridgeYet(tmp_path / "b")
     assert firewall.kiri_gateway(fresh) == "172.17.0.1"
+    fresh.answer = SimpleNamespace(returncode=0, stdout="999.9.9.9\n", stderr="")
+    assert firewall.kiri_gateway(fresh) is None  # not an address
     fresh.answer = SimpleNamespace(returncode=1, stdout="", stderr="no such network")
     assert firewall.kiri_gateway(fresh) is None  # rules() then refuses with its plain message

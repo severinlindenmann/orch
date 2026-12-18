@@ -239,3 +239,8 @@ def test_a_missing_program_is_an_answer_not_a_crash():
     assert r.returncode == 127 and "orch-fleet-no-such-program" in r.stderr
     with pytest.raises(Refused, match="not installed"):
         sysm.run(["orch-fleet-no-such-program", "show"])
+
+
+def test_a_missing_folder_is_said_as_such(tmp_path):
+    with pytest.raises(Refused, match="folder .* is missing"):
+        pinned.System().run(["true"], cwd=tmp_path / "gone", check=False)

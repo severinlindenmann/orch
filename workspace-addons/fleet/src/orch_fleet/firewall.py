@@ -12,6 +12,7 @@ firewall step.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import pwd
 import shlex
@@ -83,8 +84,9 @@ def rules(ff: FleetFile, public_if: str | None, kiri_gw: str | None, udp_port: i
         if not public_if:
             raise Refused("No default route found: the firewall rules for apps need the public interface.")
         if not kiri_gw:
-            raise Refused("Kiri's network kiri0 has no address yet: the firewall rules for apps need it. Check "
-                          "that Kiri is installed and running, then run again.")  # fmt: skip
+            raise Refused("Kiri's default network has no address yet (kiri0, or kiri network inspect bridge): the "
+                          "firewall rules for apps need it. Check that Kiri is installed and running, then run "
+                          "again.")  # fmt: skip
         # apps never reach SSH, the admin ports or the dashboards on the host; Kiri's image mirror port changes
         # between runs, so the rest of the gateway address stays open to apps (docs/publish.md)
         out += [["deny", "in", "on", "kiri0", "to", "any", "port", str(p), "proto", "tcp"]
@@ -169,8 +171,10 @@ def kiri_gateway(sysm) -> str | None:
         return gw
     out = sysm.run(["kiri", "network", "inspect", "-f", "{{(index .IPAM.Config 0).Gateway}}", "bridge"],
                    check=False)  # fmt: skip
-    gw = out.stdout.strip() if out.returncode == 0 else ""
-    return gw if gw.count(".") == 3 and all(p.isdigit() for p in gw.split(".")) else None
+    try:
+        return str(ipaddress.IPv4Address(out.stdout.strip())) if out.returncode == 0 else None
+    except ValueError:
+        return None
 
 
 def udp_port(ff: FleetFile, sysm) -> int:

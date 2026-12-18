@@ -59,7 +59,12 @@ class System:
         try:
             r = subprocess.run(argv, cwd=cwd, env=env, input=stdin, capture_output=True, text=True, timeout=1800,
                                check=False)  # fmt: skip
-        except FileNotFoundError:  # the program is not installed: answer like a shell does (exit 127)
+        except FileNotFoundError as e:
+            if (
+                cwd is not None and not Path(cwd).is_dir()
+            ):  # a missing folder is its own fault, not a program's
+                raise Refused(f"The folder {cwd} is missing, so {argv[0]} could not run there.") from e
+            # the program is not installed: answer like a shell does (exit 127); callers that check say it plainly
             r = subprocess.CompletedProcess(argv, 127, "", f"{argv[0]}: not installed")
         if check and r.returncode != 0:
             last = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or [""]
