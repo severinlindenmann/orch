@@ -45,6 +45,7 @@ ALLOW = {
     "orch/addons.py": {"skills": _SKILLS, "dashboard": _MANIFEST, "services": _KEY},
     "orch/cli.py": {"dashboard": _MANIFEST},
     "orch/addongit.py": {"dashboard": _MANIFEST},
+    "orch/addonown.py": {"dashboard": _MANIFEST},
     "orch/selfcheck.py": {"dashboard": _MANIFEST},
     "orch/cli_leave.py": {
         "services": "ORCH-843: orch doctor names a macOS-protected workspace folder only while the services "
