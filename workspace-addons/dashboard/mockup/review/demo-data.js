@@ -296,7 +296,7 @@ window.SWIPE_ONE={id:'one1',kind:'choice',kindLabel:'Choose',icon:'cards',ticket
 
 /* Focused review E (ORCH-2186): with ?decide=1 one ideas card (orch ask --idea): Keep / Later / No per idea, Save in the
    bar; saving part is fine. In Take your time (you sort the ideas yourself), in the Look at the result lane. */
-(()=>{if(!/[?&]decide\b/.test(location.search))return;const L=window.SWIPE_ITEMS,at=L.findIndex(it=>it.lane==='proposed');
+(()=>{if(/[?&]decide=0\b/.test(location.search))return;/* on by default since ORCH-2408 */const L=window.SWIPE_ITEMS,at=L.findIndex(it=>it.lane==='proposed');
  const ideas=['One winter with a heat pump: the Meier family, 3 short posts','Advent calendar with 24 saving tips','Answer the 5 most asked questions, one per week','60-second video with an installer (CHF 900 for the filming)','Live question hour on LinkedIn'];
  L.splice(at<0?L.length:at,0,{id:'i1',kind:'draft',kindLabel:'Document',icon:'file',lane:'look',laneName:'Look at the result',ticket:'NOR-76',ticketId:'t_nor76',ticketTitle:'Content ideas for December',
   title:'Content ideas for December',text:'Which content ideas should the helper work out?',ifWait:'Nothing is held up. December planning starts next week.',
