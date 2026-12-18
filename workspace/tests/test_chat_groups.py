@@ -2842,7 +2842,15 @@ def test_images_are_scanned_and_only_a_verified_png_passes_without_the_persons_o
 
     base = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", b"\0" * 13) + chunk(b"IDAT", b"\0") + chunk(b"IEND", b"")
     assert cg.check_file(base, "a.png") == "image/png"
-    hidden = base[:-12] + chunk(b"tEXt", b"note") + base[-12:]  # a text chunk: not verifiable
+    noted = base[:-12] + chunk(b"tEXt", b"note") + base[-12:]  # a text chunk is read and kept (ORCH-3998)
+    assert cg.check_file(noted, "a.png") == "image/png"
+    packed = (
+        base[:-12] + chunk(b"zTXt", b"Comment\0\0" + zlib.compress(b"password = hunter2hunter2")) + base[-12:]
+    )
+    for ok in (False, True):  # a key in compressed metadata is unpacked and found
+        with pytest.raises(cg.Refused, match="looks like it holds a password"):
+            cg.check_file(packed, "a.png", allow_unchecked=ok)
+    hidden = base[:-12] + chunk(b"prVt", b"note") + base[-12:]  # an unknown chunk: not verifiable
     with pytest.raises(cg.Unchecked, match="couldn't check this image"):
         cg.check_file(hidden, "a.png")
     assert cg.check_file(hidden, "a.png", allow_unchecked=True) == "image/png"  # after the person's confirm
