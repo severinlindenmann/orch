@@ -166,6 +166,18 @@ limits and would not reach one within 10 minutes at the current pace, and moves 
 switch it would make while switching is off, and a warning when every account is at or near its limit land in the
 history. Switching is off until the person turns it on. Without the account switcher Usage shows and warns only.
 
+**Each helper on its own account** (`[usage] route`, ORCH-4396)
+
+    orch usage route                               # how helpers get a subscription with room now
+    orch usage route start                         # only when the person asked: each helper alone on one
+    orch usage route switch                        # only when the person asked: switch the computer's login
+
+`start`: when the account in use has no room, the start answer names the next subscriptions with room and orch runs
+only that helper on the first one that opens (the account switcher's per-start run); the computer's login stays, so
+running sessions keep their account, and Usage never switches (not before a start, not in its loop). Each run keeps
+its account for all its steps. `switch`: the login is switched as described above. A workspace that used Usage before
+keeps `switch`; a new one gets `start`, used only while the account switcher can run one helper alone.
+
 The warnings "every account is at or near its limit" and "could not switch to an account" reach the person once each
 as a row in `orch usage needs` (Home shows it). The same warning shows again only after it was gone for 10 minutes
 and came back. `orch usage seen <warning>` (Got it) hides it until then; that is the person's click, not yours.
