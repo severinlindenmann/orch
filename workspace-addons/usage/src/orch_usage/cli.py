@@ -787,6 +787,8 @@ def run(args) -> int:
         return _key_cmd(args, root, who)
     if cmd == "only-keys":
         return _only_keys_cmd(args, root, who)
+    if cmd == "route":
+        return _route_cmd(args, root, who)
     tz, at = when.zone(root), _now()
     end_words = getattr(args, "end", None) or getattr(args, "when", None)
     reset, wants_reset = None, when.is_reset(end_words)
@@ -1009,6 +1011,43 @@ def _key_cmd(args, root: Path, who: str) -> int:
     _person_only(who)
     a, first = apikey.set_key(root, who, args.account, _read_key(args))
     return _key_done(args, root, a, first, "API key saved" if first else "API key replaced")
+
+
+def _route_cmd(args, root: Path, who: str) -> int:
+    """`orch usage route [start|switch]` (ORCH-4396): start = each helper starts on a subscription with room by
+    itself and the computer's login stays; switch = the computer's login is switched (every running session
+    moves with it). A person's choice; without a value it only says how it is set."""
+    from . import route
+
+    if args.value is not None:
+        _person_only(who)
+        route.set_route(root, args.value)
+        store._append_history(
+            root,
+            [
+                {
+                    "at": store.now(),
+                    "who": who,
+                    "what": f"helper starts: {args.value}",
+                    "account": None,
+                    "label": "Usage",
+                    "before": None,
+                    "after": args.value,
+                }
+            ],
+        )
+    value = route.ensure(root)
+    works = route.probe(root)
+    if value == "start" and works:
+        text = "Each helper starts on a subscription with room; the computer's login stays as it is."
+    elif value == "start":
+        text = (
+            "Each helper should start on a subscription with room, but the account switcher here cannot run one "
+            "helper alone (update it), so the computer's login is switched as before."
+        )
+    else:
+        text = "The computer's login is switched to a subscription with room; running sessions move with it."
+    return _emit(args, {"route": value, "per_start": value == "start" and works}, text)
 
 
 def _only_keys_cmd(args, root: Path, who: str) -> int:
@@ -1296,6 +1335,10 @@ def _look_text(r: dict) -> str:
         "stay": f"Staying on {r.get('active')}.",
         "switched": f"Switched from {r.get('active')} to {r.get('target')}.",
         "would switch": f"Would switch from {r.get('active')} to {r.get('target')} (switching is off).",
+        "per start": (
+            f"Staying on {r.get('active')}: each helper starts on an account with room by itself, "
+            "so the computer's login is not switched."
+        ),
         "switch failed": f"Could not switch to {r.get('target')}. It is tried again in 10 minutes.",
         "waiting to try again": f"Waiting to try {r.get('target')} again.",
         "held": (
@@ -1483,6 +1526,17 @@ def main(argv=None) -> int:
     )
     s.add_argument(
         "state", nargs="?", choices=("on", "off"), help="on or off (leave it out to see how it is set)"
+    )
+    s.add_argument("--by", help=BY)
+    s = p(
+        "route",
+        "How a helper gets a subscription with room: start (that helper alone) or switch (the computer's login)",
+    )
+    s.add_argument(
+        "value",
+        nargs="?",
+        choices=("start", "switch"),
+        help="start or switch (leave it out to see how it is set)",
     )
     s.add_argument("--by", help=BY)
     s = p("check", "Does each model gateway answer (one tiny message each)")
