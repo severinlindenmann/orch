@@ -448,3 +448,22 @@ def test_shared_install_without_the_addon_still_refuses(proj, run, monkeypatch, 
     code, out, err = run("addon", "add", "dashboard", "--yes")
     assert code != 0 and "not running from its tool folder" in err
     assert uv_calls == []
+
+
+def test_add_records_an_addon_from_a_read_only_tool_env(proj, run, tmp_path, monkeypatch, uv_calls):  # noqa: F811
+    """A fleet server's shared orch has no installer record, so it reads as a normal install; it is still
+    shared when this user may not write to it: the add-on is recorded, never reinstalled (Debian 13 VM)."""
+    folder = make_addon(tmp_path / "pkgs", name="dashboard")
+    monkeypatch.setattr(addons, "_entry_points", lambda: {"dashboard": "orch_dashboard"})
+    monkeypatch.setattr(addons, "_reinstall_plan", lambda: {"kind": "normal", "env": tmp_path, "pin": "/"})
+    monkeypatch.setattr(addons, "_tool_env_writable", lambda: False)
+    monkeypatch.setattr(addons, "_reinstall_anywhere", lambda: False)
+    _write_registry([])
+    sys.path.insert(0, str(folder / "src"))
+    try:
+        code, out, err = run("addon", "add", "dashboard", "--yes")
+    finally:
+        sys.path.remove(str(folder / "src"))
+    assert code == 0, err
+    assert uv_calls == []
+    assert "dashboard" in addons.active(proj)

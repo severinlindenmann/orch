@@ -1037,6 +1037,11 @@ def _reinstall_anywhere() -> bool:
     return run_uv is not _REAL_RUN_UV
 
 
+def _tool_env_writable() -> bool:
+    """Whether this user may change orch's own environment (a reinstall replaces it)."""
+    return os.access(os.path.realpath(sys.prefix), os.W_OK)
+
+
 def _reinstall_plan() -> dict | None:
     """What a reinstall of orch's tool environment must carry over, or None when orch is not running from
     one. The installer's record (valid only for this very environment) decides the kind; none (an install from
@@ -3188,7 +3193,9 @@ def add(root: Path, source: str, yes: bool = False, project_only: bool = False) 
     then = [["addon", "add", entry["name"], "--project-only"]]
     if batch is not None and m is not None:
         batch.requires[entry["name"]] = requires_of(entry["name"], m)
-    shared = _reinstall_plan() is None and not _reinstall_anywhere()
+    # shared: no tool folder of its own, or one this user may not change (a fleet server's /opt/orch venv
+    # has no installer record, so it reads as a normal install; found on a Debian 13 harness VM, ORCH-4482)
+    shared = (_reinstall_plan() is None or not _tool_env_writable()) and not _reinstall_anywhere()
     if entry not in reg and entry["source"] == "built-in" and shared:
         # one orch for every user of a server (fleet): the add-on came with that install, which no user may
         # change, so it is only recorded here (a reinstall would be refused)
