@@ -213,7 +213,13 @@ def test_the_page_adds_a_credit_with_its_key_on_stdin_only(two):
     assert acc["rule"]["limits"][0]["value"] == 150 and keystore.get_value(two["a"], acc["keyname"]) == KEY
     m = model(two["a"])
     card = m["accounts"][0]
-    assert card["key"] == {"set": True, "here": True, "item": apikey.item(acc["id"]), "can": True}
+    assert card["key"] == {
+        "set": True,
+        "here": True,
+        "item": apikey.item(acc["id"]),
+        "can": True,
+        "admin": False,
+    }
     assert KEY not in json.dumps(m)
     # an old page (before this credit was added) cannot add another one blindly
     code, _, err = a("act", "save", m["key_new"]["item"], "--value", "old", stdin=form)

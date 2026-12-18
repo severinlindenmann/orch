@@ -108,9 +108,9 @@ def _readers(root: Path, item: dict, gid: str | None, cache: dict) -> list[dict]
 # ------------------------------------------------------------------ the line and the card
 
 
-def options(root: Path, item: dict, every: list[dict] | None = None) -> list[dict]:
+def options(root: Path, item: dict, every: list[dict] | None = None, memo: dict | None = None) -> list[dict]:
     """The 2-3 best open tickets for the card: the guess first, then those sharing the most words."""
-    reach = inbox_suggest.reachable(root, item, every)
+    reach = inbox_suggest.reachable(root, item, every, memo)
     if not reach:
         return []
     out: list[dict] = []
@@ -149,7 +149,7 @@ def view(
             why = WHY["put"]
         out.update(why=why, best_guess=best)
     elif g and not _decided(item):
-        opts = options(root, item, every)
+        opts = options(root, item, every, cache)
         if not opts:
             return None
         out.update(
@@ -165,7 +165,7 @@ def view(
         return None
     if "unsure" not in out:  # Move's suggestions: the best tickets other than where it is
         here = out["where"].get("id")
-        out["options"] = [o for o in options(root, item, every) if o.get("id") != here][:OPTIONS_MAX]
+        out["options"] = [o for o in options(root, item, every, cache) if o.get("id") != here][:OPTIONS_MAX]
     out["read_by"] = _readers(root, item, gid, cache)
     if moved:
         prev = item["earlier"][-1]
