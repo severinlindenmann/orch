@@ -480,6 +480,17 @@ Base it on what is in the folder (never `.orch/secrets/`). Choose icons and colo
 When the project's checks already take pictures of the pages a pull request changes, take none yourself: `orch ask <id> "<question>" --draft "<title>" --ci-shots <pull request address> --then "<what next>"`
 puts them on the card, every page at each width.
 
+**MCP servers of this workspace** (added once, every helper tool gets them)
+
+    orch mcp list                                   # every server helpers get here, and the ones waiting for a person's OK
+    orch mcp add <name> -- <program> [args]         # a server that runs on this computer; --url https://... for one elsewhere
+    orch mcp remove <name>
+
+Names use a-z, 0-9, dash and underscore; a name the admin already shares cannot be added here. A server a helper adds
+waits for a person's OK before helpers get it: ask the person with `orch ask`. Keys never go in the command. A server
+that needs a sign-in: the person signs in once with `orch mcp signin <name>` (helpers are refused; ask with `orch ask`),
+orch keeps it outside the folder and every helper tool gets it at its next start.
+
 **Skills of this workspace** (writing or changing a skill)
 
     orch skill list --json                # every skill here with its parsed header, where it came from, or why it cannot be read
