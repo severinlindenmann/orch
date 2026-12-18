@@ -233,3 +233,77 @@ def test_a_damaged_line_is_refused_on_read(proj):
     assert not spaces.problems(
         {**spaces.load(proj, sp["id"]), "line": [{"ticket": "t_abc123", "by": BY, "model": None}]}
     )
+
+
+# ---- after the outside review --------------------------------------------------------------------------
+
+
+def test_a_woken_ticket_goes_on_the_line_when_a_send_holds_the_space(proj, sent, monkeypatch):
+    from orch.errors import LockBusy
+
+    sp = space(proj)
+    todo(proj, sp, "A")
+    out = spaces_work.run_now(proj, sp["id"], [{"item": "d1"}], BY)
+    tid = out["items"][0]["ticket"]
+    runs.release(proj, tid)
+
+    class Busy:
+        def __enter__(self):
+            raise LockBusy("busy")
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(spaces_work, "send_lock", lambda root, sid: Busy())
+    assert spaces_work.start_or_line(proj, tid, BY) == "line"
+    assert [x["ticket"] for x in spaces.load(proj, sp["id"])["line"]] == [tid]
+
+
+def test_the_line_size_is_checked_before_anything_changes(proj, sent, monkeypatch):
+    monkeypatch.setattr(spaces, "MAX_LINE", 1)
+    sp = space(proj)
+    todo(proj, sp, "A")
+    todo(proj, sp, "B")
+    with pytest.raises(Refused, match="Nothing started: at most 1"):
+        spaces_work.run_now(proj, sp["id"], [{"item": "d1"}, {"item": "d2"}], BY)
+    assert len(spaces.load(proj, sp["id"])["todos"]) == 2 and sent == []
+
+
+def test_the_model_of_an_after_ticket_is_kept_on_it(proj, sent):
+    sp = space(proj)
+    todo(proj, sp, "A")
+    todo(proj, sp, "B")
+    out = spaces_work.run_now(
+        proj, sp["id"], [{"item": "d1"}, {"item": "d2", "after": "d1"}], BY, model="opus"
+    )
+    after = tickets.load(proj, ids(out["items"])["d2"]["ticket"])
+    assert after["model"]["name"] == "opus"
+
+
+def test_a_start_that_fails_from_the_line_leaves_it_and_says_so(proj, sent, monkeypatch):
+    sp = space(proj)
+    for i in range(4):
+        todo(proj, sp, f"T{i}")
+    out = spaces_work.run_now(proj, sp["id"], [{"item": f"d{i}"} for i in range(1, 5)], BY)
+    waiting = out["items"][3]["ticket"]
+    finish(proj, out["items"][0]["ticket"])
+
+    def broken(root, tid, by, **kw):
+        raise Refused("The helper tool is not set up.")
+
+    monkeypatch.setattr(runs, "start", broken)
+    got = spaces_work.start_line(proj)
+    assert [(g["ticket"], g["done"]) for g in got] == [(waiting, False)]
+    s = spaces.load(proj, sp["id"])
+    assert "line" not in s and "could not start" in s["log"][-1]["text"]
+
+
+def test_taking_out_a_running_ticket_leaves_its_waiters(proj, sent):
+    sp = space(proj)
+    todo(proj, sp, "A")
+    todo(proj, sp, "B")
+    out = spaces_work.run_now(proj, sp["id"], [{"item": "d1"}, {"item": "d2", "after": "d1"}], BY)
+    rows = ids(out["items"])
+    with pytest.raises(Refused, match="does not wait in Run now"):
+        spaces_work.take_out(proj, sp["id"], rows["d1"]["key"], BY)
+    assert tickets.load(proj, rows["d2"]["ticket"])["status"] == "waiting"

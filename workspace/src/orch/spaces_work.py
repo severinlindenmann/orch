@@ -387,6 +387,10 @@ def run_now(root: Path, ref, items, by: str, *, model: str | None = None, agent:
                 found[x["item"]] = _check_item(root, sp, x["item"])
             except Refused as e:
                 raise Refused(f"Nothing started: {e}") from None
+        if len(_line(sp)) + len(want) > spaces.MAX_LINE:  # the most that could still go on the line
+            raise Refused(
+                f"Nothing started: at most {spaces.MAX_LINE} tickets can wait for a free helper in one space."
+            )
         tids: dict[str, str] = {}
         for x in want:
             f = found[x["item"]]
@@ -411,6 +415,9 @@ def run_now(root: Path, ref, items, by: str, *, model: str | None = None, agent:
                     startwhen.check(root, tid, okey, startwhen.DEFAULT)
                     tickets.wait(root, tid, None, f"ticket:{okey}", by, event=startwhen.DEFAULT)
                     row.update(state="after", after=okey)
+                    if model:  # the person's model for it, kept on the ticket for the start after the wait
+                        with contextlib.suppress(Refused):
+                            tickets.set_model(root, tid, model, by)
                 except Refused as e:  # cannot happen for a fresh chain; said in its row, never half silent
                     row.update(state="line", why=str(e))
                     line.append({"ticket": tid, "by": by, "model": model, "at": tickets.now()})
@@ -448,27 +455,26 @@ def start_line(root: Path, sid: str | None = None) -> list[dict]:
         if not _line(sp) or sp.get("finished_at"):
             continue
         try:
-            lock = send_lock(root, sp["id"])
-            lock.__enter__()
+            with send_lock(root, sp["id"]):
+                _start_line_locked(root, sp["id"], out)
         except LockBusy:
             continue  # a send runs now: the next pass looks again
-        try:
-            out += _start_line_locked(root, sp["id"])
-        finally:
-            lock.__exit__(None, None, None)
+        except Exception:  # noqa: BLE001 - one space's trouble never stops the others; the next pass retries
+            continue
     return out
 
 
-def _start_line_locked(root: Path, sid: str) -> list[dict]:
-    out: list[dict] = []
+def _start_line_locked(root: Path, sid: str, out: list[dict]) -> None:
+    """Under the space's send lock. Each entry leaves the line (saved) BEFORE its start, so a failed save can
+    never start it twice; a start that fails is written on the ticket and in the space's history."""
     sp = spaces.load(root, sid)
-    gone: set[str] = set()
+    stale: set[str] = set()
     for e in _line(sp):
         tid = e["ticket"]
         try:
             t = tickets.load(root, tid)
         except Exception:  # noqa: BLE001 - a ticket that is gone leaves the line
-            gone.add(tid)
+            stale.add(tid)
             continue
         rec = runs.read(root, tid)
         if (
@@ -477,26 +483,29 @@ def _start_line_locked(root: Path, sid: str) -> list[dict]:
             or t.get("status") in ("review", "waiting")
             or (rec and runs.state(rec) != "dead")
         ):
-            gone.add(tid)
+            stale.add(tid)  # finished, moved, waiting on something else, or someone works on it already
             continue
         if not _has_room(root, sp):
             break
-        gone.add(tid)
+        key = _key(root, tid)
+        _drop_from_line(root, sid, stale | {tid}, "agent:automation", None)
+        stale = set()
         try:
             runs.start(root, tid, e["by"], model=e.get("model"), addons_win=True)
-            out.append({"space": sid, "ticket": tid, "key": _key(root, tid), "done": True})
-        except runs.Busy as ex:
-            out.append({"space": sid, "ticket": tid, "key": _key(root, tid), "done": False, "why": str(ex)})
-        except Exception as ex:  # noqa: BLE001 - said on the ticket; it leaves the line
-            out.append({"space": sid, "ticket": tid, "key": _key(root, tid), "done": False, "why": str(ex)})
+            out.append({"space": sid, "ticket": tid, "key": key, "done": True})
+            line = f"Run now: started {key}, a helper was free"
+        except runs.Busy as ex:  # the workspace's own line has it now and starts it from there
+            out.append({"space": sid, "ticket": tid, "key": key, "done": False, "why": str(ex)})
+            line = f"Run now: {key} waits for a free helper of the workspace"
+        except Exception as ex:  # noqa: BLE001 - said where the person looks; Start on the ticket tries again
+            out.append({"space": sid, "ticket": tid, "key": key, "done": False, "why": str(ex)})
+            line = f"Run now: {key} could not start ({str(ex)[:150]})"
             with contextlib.suppress(Exception):
                 tickets.log(root, tid, f"Could not start it for Run now: {ex}", e["by"])
-    if gone:
-        started = [r["key"] for r in out if r["done"]]
-        _drop_from_line(
-            root, sid, gone, "agent:automation", f"Run now: started {', '.join(started)}" if started else None
-        )
-    return out
+        with contextlib.suppress(Exception):
+            spaces.update(root, sid, lambda s: None, "agent:automation", line)
+    if stale:
+        _drop_from_line(root, sid, stale, "agent:automation", None)
 
 
 def start_or_line(root: Path, tid: str, by: str) -> str:
@@ -513,12 +522,19 @@ def start_or_line(root: Path, tid: str, by: str) -> str:
         return "free"
     if sp.get("finished_at"):
         return "free"
-    with send_lock(root, sid):
-        sp = spaces.load(root, sid)
-        if _has_room(root, sp):
-            runs.start(root, tid, by)  # under the lock: no other start of the space takes the place meanwhile
-            return "started"
-        _put_in_line(root, sid, [{"ticket": tid, "by": by, "model": None, "at": tickets.now()}], by)
+    entry = [{"ticket": tid, "by": by, "model": None, "at": tickets.now()}]
+    try:
+        with send_lock(root, sid):
+            sp = spaces.load(root, sid)
+            if _has_room(root, sp):
+                runs.start(root, tid, by)  # under the lock: no other start of the space takes the place
+                return "started"
+            _put_in_line(root, sid, entry, by)
+            return "line"
+    except (
+        LockBusy
+    ):  # a send runs now: wait for a free helper (the line saves under the space file's own lock)
+        _put_in_line(root, sid, entry, by)
         return "line"
 
 
@@ -546,15 +562,14 @@ def take_out(root: Path, ref, item: str, by: str) -> dict:
                 _drop_from_line(root, sp["id"], {cur}, by, f"Took {_key(root, cur)} out of Run now")
                 hit = True
             w = ct.get("waiting_on") if ct.get("status") == "waiting" else None
-            if isinstance(w, dict) and w.get("kind") == "ticket":
+            if isinstance(w, dict) and w.get("kind") == "ticket" and not w.get("workspace"):
                 tickets.wait(root, cur, None, None, by, clear=True)
                 hit = True
-            if hit or cur == t["id"]:
-                if hit:
-                    taken.append(_key(root, cur))
-                for o in spaces.tickets_of(root, sp["id"]):  # the ones that wait for this one
+            if hit:
+                taken.append(_key(root, cur))
+                for o in spaces.tickets_of(root, sp["id"]):  # the ones that wait for this one go too
                     ow = o.get("waiting_on") if o.get("status") == "waiting" else None
-                    if isinstance(ow, dict) and ow.get("kind") == "ticket":
+                    if isinstance(ow, dict) and ow.get("kind") == "ticket" and not ow.get("workspace"):
                         other = startwhen._load(root, str(ow.get("ref") or ""))
                         if other and other["id"] == cur:
                             todo.append(o["id"])
