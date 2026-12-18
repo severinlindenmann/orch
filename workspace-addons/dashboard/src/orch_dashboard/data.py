@@ -1184,7 +1184,13 @@ def load_space(root: Path, sid: str) -> dict | None:
             }
         )
     todo_notes = [(d["id"], str(d.get("note") or "")) for d in sp.get("todos") or [] if d.get("id")]
-    return {**view, "tickets": tickets_out, "files": files, "links": space_links(members, todo_notes)}
+    return {
+        **view,
+        "tickets": tickets_out,
+        "files": files,
+        "links": space_links(members, todo_notes, root),
+        "lead": _space_lead(root, sp),
+    }
 
 
 # ORCH-4511: a Space's Links tab: every web address of its tickets, one row per address
@@ -1228,10 +1234,26 @@ def _link_by(who) -> str:
     return w.split(":", 1)[1] if w.startswith("human:") and ":" in w else ""
 
 
-def space_links(members: list[dict], todo_notes: list[tuple[str, str]] = ()) -> list[dict]:
+def space_links(
+    members: list[dict], todo_notes: list[tuple[str, str]] = (), root: Path | None = None
+) -> list[dict]:
     """Every link of the space's tickets, newest first: links on a ticket (refs), evidence links on a step (evidence of
     type url or pr) and web addresses written in a ticket's note or description or in a to-do's note. One row per
-    address: the first place it was seen keeps where it came from, the other tickets go to `also`."""
+    address: the first place it was seen keeps where it came from, the other tickets go to `also`. With `root`, each
+    ticket is read through shown(...) first, so a `by` this machine cannot prove is never shown as that person."""
+    try:
+        from orch import history
+    except ImportError:  # no core: nothing can be proven, every person field demoted (fail closed)
+        history = None
+    if root is not None:
+        members = [history.shown_ticket(root, t) if history else _demote_all(t) for t in members]
+
+    def step_by(t, c, e) -> str:
+        """'helper' for a helper's evidence; '' for a person's (history.evidence_author names no one)."""
+        if history is None:
+            return ""
+        return "helper" if history.evidence_author(t, c, e) == "agent" else ""
+
     by_url: dict[str, dict] = {}
 
     def add(url, tid, came, at, by="", title="", status="", step="", ref_kind=""):
@@ -1289,7 +1311,7 @@ def space_links(members: list[dict], todo_notes: list[tuple[str, str]] = ()) -> 
                         tid,
                         "step",
                         e.get("at") or born,
-                        _link_by(e.get("by")),
+                        step_by(t, c, e),
                         step=str(c.get("text") or ""),
                         ref_kind=str(e.get("type")),
                     )
@@ -1301,6 +1323,69 @@ def space_links(members: list[dict], todo_notes: list[tuple[str, str]] = ()) -> 
             add(u, item, "todo", "")
     out = sorted(by_url.values(), key=lambda x: str(x["at"]), reverse=True)
     return out[:SPACE_LINKS_MAX]
+
+
+SPACE_LEAD_LINES = (
+    200  # the newest lines of the lead's chat the Chat tab gets (talk adds its real conversation)
+)
+
+
+def _space_lead(root: Path, sp: dict) -> dict | None:
+    """ORCH-4227: the Chat tab's lead helper: its state (orch.spacelead.state), its report cards with the question
+    read from each ticket now, and its hidden ticket in the shape the Live chat reads (chat lines and report lines
+    only: the hidden ticket shows nowhere else). None with a core before the lead (ORCH-4225)."""
+    try:
+        from orch import history, runs, spacelead
+        from orch import tickets as core
+    except ImportError:
+        return None
+    try:
+        st = spacelead.state(root, sp)
+        cards = spacelead.reports(root, sp["id"])["cards"] if st.get("id") else []
+    except Exception:  # noqa: BLE001 - an unreadable lead: the tab offers to start it
+        return {
+            "state": {"id": None, "running": False, "agent": None, "model": None, "waiting": 0},
+            "cards": [],
+            "ticket": None,
+        }
+    ticket = None
+    if st.get("id"):
+        try:
+            t = core.load(root, st["id"])
+            keep = ("at", "by", "text", "chat_message", "summary", "report")
+            lines = [
+                {k: x[k] for k in keep if k in x}
+                for x in history.lines(root, t)
+                if isinstance(x, dict)
+                and (x.get("chat_message") is True or isinstance(x.get("report"), dict))
+            ]
+            ticket = {
+                "id": t["id"],
+                "key": "",
+                "title": t.get("title") or "",
+                "status": t.get("status"),
+                "space": sp["id"],
+                "lead": True,
+                "checklist": [],
+                "questions": [],
+                "refs": [],
+                "history": lines[-SPACE_LEAD_LINES:],
+            }
+            # the person's own messages to the lead, read or not: the chat shows them after a reload
+            ticket["run"] = {
+                "sent_input": [
+                    {
+                        "id": i.get("id"),
+                        "text": str(i.get("text") or "")[:2000],
+                        "at": i.get("at"),
+                        "by": i.get("by"),
+                    }
+                    for i in runs.human_sent(root, t["id"])
+                ][-20:]
+            }
+        except Exception:  # noqa: BLE001 - no chat lines yet
+            ticket = None
+    return {"state": st, "cards": cards, "ticket": ticket}
 
 
 def load_places(root: Path) -> dict | None:

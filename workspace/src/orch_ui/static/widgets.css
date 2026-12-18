@@ -4794,6 +4794,62 @@ a.plan-ask:hover{text-decoration:underline}
   .wsc-desc{min-height:0}
   .wsc-card-f .btn{min-height:var(--touch)}
 }
+/* Pane split (ORCH-4227, UI.paneSplit, Spaces Chat tab from draft D2): panes side by side with a 9 px line between
+   each two that a person drags (pointer, arrows, double click: equal). A pane is a card with a head row (its grip to
+   move the side, then the host's own picker and buttons) and a body that fills the height the host gives
+   (--pane-h). One pane on a phone: the host gives one. */
+.pane-area{--pane-line:9px;display:grid;grid-template-columns:var(--pane-cols,minmax(0,1fr));gap:0;min-height:0;height:var(--pane-h,auto)}
+.pane{display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
+.pane>:last-child{overflow:hidden;border-radius:0 0 var(--radius-card) var(--radius-card)}
+.pane[data-drop-here]{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand)}
+.pane[data-moving]{opacity:.6}
+.pane-h{display:flex;align-items:center;gap:var(--s2);min-width:0;min-height:calc(var(--s7) + var(--s3));padding:var(--s1) var(--s2);border-bottom:1px solid var(--border)}
+.pane-h>:not(.pane-grip){min-width:0}
+.pane-h>.row{flex-wrap:nowrap;gap:var(--s2)}
+.pane-h .segmented{flex:none;display:inline-flex;flex-wrap:nowrap}
+.pane-pick{min-width:0;flex:0 1 auto}
+.pane-pick>summary .ic{flex:none}
+.pane-grip{flex:none;width:var(--s3);height:var(--s6);cursor:grab;background:radial-gradient(circle,var(--text-muted) 1px,transparent 1.5px) center/6px 6px;opacity:.7}
+.pane-grip:not([draggable=true]){visibility:hidden;width:var(--s1)}
+.pane>:last-child{flex:1 1 auto;min-height:0}
+.pane-divider{position:relative;cursor:col-resize;touch-action:none;outline-offset:-2px}
+.pane-divider::after{content:"";position:absolute;inset:40% 3px;border-radius:var(--r1);background:var(--border-strong);transition:background var(--dur-fast) var(--ease-out)}
+.pane-divider:hover::after,.pane-divider[data-drag]::after,.pane-divider:focus-visible::after{background:var(--brand)}
+.pane-tools{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--s2) var(--s4)}
+.pane-tools .row{gap:var(--s2)}
+/* the session picker in a pane's head (a .menu with .menu-pop): avatar, name, what it does; a sub-ticket without a
+   helper says "Start a helper here" in the brand colour */
+.pane-pick>summary{display:flex;align-items:center;gap:var(--s2);min-width:0;padding:var(--s1) var(--s2);border-radius:var(--r2);cursor:pointer;list-style:none}
+.pane-pick>summary::-webkit-details-marker{display:none}
+.pane-pick>summary:hover{background:var(--surface-2)}
+.pane-pick-t{display:grid;min-width:0;line-height:1.25}
+.pane-pick-t>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pane-pick .menu-pop{left:0;right:auto;min-width:min(calc(var(--s9)*5 + var(--s6)),calc(100vw - var(--s6)));max-height:min(70vh,calc(var(--s9)*6));overflow:auto}
+.pane-pick-g{margin:var(--s2) var(--s2) var(--s1);color:var(--text-muted);font-size:var(--fs-meta)}
+.pane-pick-o{display:flex;align-items:center;gap:var(--s2);width:100%;text-align:left}
+.pane-pick-o .pane-pick-t .meta{font-size:var(--fs-meta)}
+.pane-pick-o .pane-pick-start{color:var(--brand)}
+.pane-pick-o[aria-current=true]{background:var(--surface-2)}
+/* a report card in a lead helper's chat (ORCH-4227): who reports, then the ticket, its question and the answers */
+.report-card{display:grid;gap:var(--s2);max-width:calc(var(--s9)*7);padding:var(--s3);border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
+.report-card[data-asks]{border-color:var(--warning)}
+.report-card-h{display:flex;align-items:baseline;gap:var(--s2);min-width:0}
+.report-card-h strong{min-width:0;overflow-wrap:anywhere}
+.report-card .report-card-q{margin:0;padding:0;background:none;color:var(--text)}
+.report-card-h .chip{margin-left:auto;flex:none}
+.report-card .row{flex-wrap:wrap;gap:var(--s2)}
+@media(max-width:720px){.pane-area{grid-template-columns:minmax(0,1fr)}.pane-divider{display:none}.pane-grip{display:none}.pane{border-width:1px 0 0;border-radius:0}.pane-h .segmented .ic{display:none}.space-chat>.pane-tools{display:none}}
+/* A Space's Chat tab (ORCH-4227): the pane area fills the screen under the tabs; a chat pane is the Live chat with its
+   message box at the foot, a terminal pane the Live terminal in the whole body. */
+.space-chat-area{--pane-h:calc(var(--s9)*7)}
+.space-chat-area .pane-area{height:var(--pane-h)}
+.space-pane-b.live-pb{padding:var(--s2) var(--s3)}
+.space-pane-b>.empty{margin:auto}
+.space-pane-note{flex:none;gap:var(--s2);padding:var(--s2);border-radius:var(--r2);background:var(--surface-2)}
+.space-pane-note .meta{margin:0}
+.space-term{display:flex;flex:1 1 auto;min-height:0;flex-direction:column}
+.space-term>*{flex:1 1 auto;min-height:0}
+.space-chat-area .live-chat-src{display:none}
 
 /* Rule changes timeline (17 Dec, ORCH-4334, owner picked draft B on ORCH-4109): who changed what helpers may do, newest
    first. `.rlog-filters` is the row of By, Area and the switch; `.rlog` the card of day headings (`.rlog-day`) and

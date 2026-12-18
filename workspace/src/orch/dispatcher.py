@@ -372,8 +372,10 @@ def candidates(root: Path) -> list[dict]:
 
 
 def working(root: Path) -> int:
-    """Helpers that count: live sessions that hold a slot plus one-turn runs alive (helpers_alive)."""
-    return len(runs_live.helpers_alive(root))
+    """Helpers that count: live sessions that hold a slot plus one-turn runs alive (helpers_alive), except a
+    session long quiet at its prompt (runs_live.quiet_long, ORCH-4530): it does no work, and counted it kept
+    the dispatcher from starting anything until it closed an hour later."""
+    return sum(1 for r in runs_live.helpers_alive(root) if not runs_live.quiet_long(root, r))
 
 
 NOT_STARTED = "The dispatcher could not start a helper here:"

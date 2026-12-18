@@ -610,6 +610,7 @@ ACT_ARGS = {
     "space.notes": {"space": "s_abc123", "text": "Two need gluten-free food."},
     "space.finish": {"space": "s_abc123"},
     "space.reopen": {"space": "s_abc123"},
+    "space.lead": {"space": "s_abc123", "cmd": "start"},
     "inbox.new": {"items": ["b_0123456789abcdef"]},
     "inbox.delete": {"items": ["m_0123456789abcdef"]},
     "inbox.restore": {"items": ["m_0123456789abcdef"]},

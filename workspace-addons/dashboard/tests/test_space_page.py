@@ -313,3 +313,20 @@ def test_odd_addresses_in_a_note_never_break_the_space():
     )
     assert [x["url"] for x in got] == ["http://[x", "https://www.jobs.ch/a", "https://jobs.ch/b/"]
     assert got[0]["kind"] == "page"
+
+
+def test_space_links_reads_tickets_through_shown(monkeypatch, tmp_path):
+    """ORCH-4511: with root, every ticket goes through history.shown_ticket first (an unproven `by` never shows as the person)."""
+    seen = []
+
+    def fake_shown(root, t):
+        seen.append(t["id"])
+        return {**t, "refs": [{**r, "by": "sync"} for r in t.get("refs") or []]}
+
+    from orch import history
+
+    monkeypatch.setattr(history, "shown_ticket", fake_shown)
+    members = [{"id": "t_a", "refs": [{"kind": "url", "url": "https://x.ch/a", "by": "human:mallory"}]}]
+    (row,) = data.space_links(members, root=tmp_path)
+    assert seen == ["t_a"]
+    assert row["by"] == ""

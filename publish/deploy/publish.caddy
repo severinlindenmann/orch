@@ -40,6 +40,12 @@ __PUBLIC_ORIGIN__ {
 # 	}
 # 	reverse_proxy 127.0.0.1:8102
 # }
+# An app with reach private (ORCH-4443): the DNS record points at the private-network address, the site binds only
+# there and proxies to the private listener (ORCH_PUBLISH_PRIVATE_LISTEN), over https the phones trust.
+# travel.private.example.com {
+# 	bind <private-network address>
+# 	reverse_proxy <ORCH_PUBLISH_PRIVATE_LISTEN address and port>
+# }
 
 # The frame address for HTML pages (ORCH_PUBLISH_FRAME_URL in /etc/orch-publish/env, docs/publish.md "Frame address
 # for HTML pages"): its own host name (a sub-domain such as publish-view.example.com, or a domain kept for it), same backend. Caddy keeps the Host header, so
