@@ -703,7 +703,7 @@ phone or that the phones follow, with the ticket's full `ticket_view` as a quiet
 to that phone, which with §12 is the ticket's newest snapshot for all of the person's devices (Newest ticket snapshot
 only). The full page lists every file of the ticket. Only the files meant for the phone can go (proof with role `result`
 or `check`, artifacts the ticket's text names; the rule of every snapshot), as attachments when they pass the secret check
-(a PNG without its extra chunks, a plain JPEG photo without its Exif/XMP, text and html; uploaded once, cached 30 days;
+(a PNG or a plain JPEG photo as it is, with its metadata such as Exif, XMP and location, text and html; uploaded once, cached 30 days;
 proof and artifacts together at most 50 files and 20 MB). Every other file is only named in `away` (`{name, size?, at?,
 why}`; `why` = `local` not meant for the phone (never read or uploaded), `kind` PDF/Office/zip, `unreadable` the secret
 check cannot read it, `secret` (the name is kept so the person knows which file to open on the computer; no content goes),

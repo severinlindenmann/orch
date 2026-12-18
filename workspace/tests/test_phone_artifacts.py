@@ -1,6 +1,7 @@
 """Artifacts named by a ticket reach the phone through the safe file reader."""
 
 import hashlib
+import zlib
 
 import pytest
 from test_ticket_view import conn  # noqa: F401 (fixture)
@@ -335,12 +336,12 @@ def test_two_artifacts_with_the_same_content_are_sent_once(proj, run, new_ticket
 @pytest.mark.parametrize(
     "name,data,sent,said",
     [
-        # a real png that hides a key in a text chunk: its raw bytes are still scanned
+        # a real png that hides a key in a text chunk: its metadata is read (ORCH-3998), the key is found
         (
             "shot.png",
             png(_chunk(b"tEXt", b"Comment\x00password=hunter2hunter2")),
             False,
-            "can't be checked",  # tEXt is not on the PNG allowlist
+            "password or key",
         ),
         # png bytes under a .txt name: not an image, and not text either -> not sent
         ("notes.txt", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\xff\xfe\x00", False, "can't be checked"),
@@ -389,9 +390,10 @@ def test_pdf_zip_and_ole_files_are_never_sent_even_when_ascii(proj, run, new_tic
 @pytest.mark.parametrize(
     "name,data",
     [
-        ("z.png", png(_chunk(b"zTXt", b"Comment\x00\x00x\x9c+.N.J-\x01\x00\x07\xfb\x02\x9c"))),
-        ("i.png", png(_chunk(b"iTXt", b"Comment\x00\x01\x00\x00\x00x\x9c+.N.J-\x01\x00"))),
-        ("icc.png", png(_chunk(b"iCCP", b"icc\x00\x00x\x9c\x03\x00\x00\x00\x00\x01"))),
+        ("i.png", png(_chunk(b"iTXt", b"Comment\x00\x01\x00\x00\x00x\x9c+.N.J-\x01\x00"))),  # cut stream
+        ("z.png", png(_chunk(b"zTXt", b"Comment\x00\x00not zlib at all"))),
+        ("bomb.png", png(_chunk(b"zTXt", b"Comment\x00\x00" + zlib.compress(b"\x00" * (5 << 20))))),
+        ("odd.png", png(_chunk(b"prVt", b"x\x9c+.N.J-\x01\x00"))),  # an unknown chunk is never read
         ("tail.png", png(tail=b"password=hunter2 hidden after the end")),
         ("broken.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\xff\xfe\x00"),  # no IEND
         ("tail.jpg", b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\xff\xd9" + b"more after EOI"),
@@ -473,12 +475,15 @@ def test_the_png_chunk_walk_is_bounded(monkeypatch):
     "name,data,sent",
     [
         ("ok.png", png(_chunk(b"gAMA", b"\x00\x00\xb1\x8f"), _chunk(b"pHYs", b"\x00" * 9)), True),
-        ("text.png", png(_chunk(b"tEXt", b"Comment\x00hello")), False),
-        ("exif.png", png(_chunk(b"eXIf", b"MM\x00*")), False),
+        ("text.png", png(_chunk(b"tEXt", b"Comment\x00hello")), True),
+        ("exif.png", png(_chunk(b"eXIf", b"MM\x00*")), True),
+        ("icc.png", png(_chunk(b"iCCP", b"icc\x00\x00x\x9c\x03\x00\x00\x00\x00\x01")), True),
+        ("z.png", png(_chunk(b"zTXt", b"Comment\x00\x00" + zlib.compress(b"Screenshot"))), True),
+        ("bad.png", png(_chunk(b"zTXt", b"Comment\x00\x00x\x9c+.N.J-\x01\x00\x07\xfb\x02\x9c")), False),
         ("odd.png", png(_chunk(b"prVt", b"anything")), False),
     ],
 )
-def test_png_allows_only_known_harmless_chunks(proj, run, new_ticket, conn, name, data, sent):  # noqa: F811
+def test_png_metadata_chunks_are_read_and_unknown_ones_refused(proj, run, new_ticket, conn, name, data, sent):  # noqa: F811
     tid = new_ticket("Chunks")
     artifact(proj, tid, name, data)
     assert run("ask", tid, f"See artifacts/{name}")[0] == 0
@@ -516,7 +521,7 @@ def test_a_page_and_its_picture_are_one_entry(proj, run, new_ticket, conn):  # n
 
 def test_a_picture_that_was_not_sent_is_never_a_preview(proj, run, new_ticket, conn):  # noqa: F811
     tid = new_ticket("Report")
-    artifact(proj, tid, "report.png", png(_chunk(b"tEXt", b"key\x00hidden")))  # fails the PNG check
+    artifact(proj, tid, "report.png", png(_chunk(b"prVt", b"hidden")))  # fails the PNG check
     artifact(proj, tid, "report.html", b"<h1>Report</h1>")
     assert run("ask", tid, "See artifacts/report.png and artifacts/report.html")[0] == 0
     atts = phone_view.view_for(proj, tid)["attachments"]
@@ -580,8 +585,10 @@ def _done_before_the_write_scan(monkeypatch, run, *argv):
         ("x.jpg", b"PK\x03\x04 not a picture", False),  # an archive renamed to .jpg
         ("x.jpg", jpeg(APP0, tail=b" appended data"), False),  # data after the end
         ("x.jpg", jpeg(APP0, tail=b"PK\x03\x04zip\xff\xd9"), False),  # archive behind an extra EOI
-        ("x.jpg", jpeg(APP0, (0xFE, b"a comment segment")), False),  # COM can hide anything
-        ("x.jpg", jpeg(APP0, (0xE3, b"APP3 vendor blob")), False),
+        ("x.jpg", jpeg(APP0, (0xFE, b"a comment segment")), True),  # metadata is read, kept (ORCH-3998)
+        ("x.jpg", jpeg(APP0, (0xE3, b"APP3 vendor blob")), True),
+        ("x.jpg", jpeg(APP0, (0xFE, TOKEN.encode())), False),
+        ("x.jpg", jpeg(APP0, (0xED, b"Photoshop 3.0\x00" + TOKEN.encode("utf-16-le"))), False),
         ("x.jpg", jpeg(APP0, (0xE1, b"Exif\x00\x00" + TOKEN.encode("utf-16-le"))), False),
         ("x.jpg", jpeg(APP0, (0xE1, b"Exif\x00\x00x" + TOKEN.encode("utf-16-be"))), False),
         (
@@ -724,3 +731,51 @@ def test_a_failing_value_hider_refuses_only_that_file(proj, new_ticket, monkeypa
 
     monkeypatch.setattr(phone_view.phone_results, "value_hider", boom)
     assert phone_view._scan(proj, tid, b"nothing secret\n", "notes.txt", None) is False
+
+
+@pytest.mark.parametrize(
+    "kind,body",
+    [
+        ("zTXt", b"Comment\x00\x00" + zlib.compress(b"password=hunter2hunter2")),
+        (
+            "iTXt",
+            b"XML:com.adobe.xmp\x00\x01\x00\x00\x00"
+            + zlib.compress(b"<x>api_key=sk-test-ABCDEFGHIJKLMNOPQRSTUV</x>"),
+        ),
+        ("iCCP", b"icc\x00\x00" + zlib.compress(b"desc token = sk-test-ABCDEFGHIJKLMNOPQRSTUV")),
+        ("eXIf", b"MM\x00*" + "password=hunter2hunter2".encode("utf-16-le")),
+    ],
+)
+def test_a_key_in_packed_png_metadata_is_found(proj, run, new_ticket, conn, kind, body):  # noqa: F811
+    """ORCH-3998: metadata is kept, so the scan reads it: compressed text, XMP and profiles are unpacked."""
+    data = png(_chunk(kind.encode(), body))
+    assert phone_view._png_meta(data) is not None and phone_view._image_has_secret(data)
+    tid = new_ticket("Packed key")
+    artifact(proj, tid, "shot.png", data)
+    assert run("ask", tid, "See artifacts/shot.png")[0] == 0
+    assert phone_view.view_for(proj, tid)["attachments"] == [] and not conn.blobs
+    lines = [
+        h["text"] for h in tickets.load(proj, tid)["history"] if "was not sent to the phone" in h["text"]
+    ]
+    assert len(lines) == 1 and "password or key" in lines[0]
+
+
+def test_a_png_with_its_metadata_goes_byte_for_byte(proj, run, new_ticket, conn):  # noqa: F811
+    xmp = b"XML:com.adobe.xmp\x00\x00\x00\x00\x00<x:xmpmeta>Lucerne 47.05 8.31</x:xmpmeta>"
+    data = png(
+        _chunk(b"iCCP", b"Display P3\x00\x00" + zlib.compress(b"profile")),
+        _chunk(b"iTXt", xmp),
+        _chunk(b"zTXt", b"Software\x00\x00" + zlib.compress(b"Screenshot")),
+        _chunk(b"eXIf", b"MM\x00*GPS 47.05N 8.31E"),
+    )
+    tid = new_ticket("Shot")
+    artifact(proj, tid, "shot.png", data)
+    assert run("ask", tid, "See artifacts/shot.png")[0] == 0
+    (att,) = phone_view.view_for(proj, tid)["attachments"]
+    assert conn.blobs[att["blob_id"]] == data, "every chunk kept"
+
+
+def test_the_chat_check_reads_picture_metadata_as_utf16_too():
+    """The chat file check (chat_groups.has_secret) reads a plain JPEG's segments as UTF-16 as well."""
+    assert phone_view._image_has_secret(jpeg(APP0, (0xE1, b"Exif\x00\x00" + TOKEN.encode("utf-16-le"))))
+    assert not phone_view._image_has_secret(jpeg(APP0, (0xE1, b"Exif\x00\x00GPS 47.05N 8.31E")))
