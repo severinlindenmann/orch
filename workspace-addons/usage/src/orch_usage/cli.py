@@ -458,6 +458,7 @@ def gather(root: Path) -> dict:
             if f:
                 row["active"] = f.active
                 use = {name: asdict(w) for name, w in f.windows.items()}
+                row["model_use"] = {m: asdict(w) for m, w in f.models.items()}  # ORCH-4397: per model week
                 row["fetched_at"] = f.fetched_at
             else:
                 row["active"] = False

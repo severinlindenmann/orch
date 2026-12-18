@@ -118,3 +118,16 @@ def test_the_page_sets_and_removes_a_model_stop(cli, fake_switcher, ws):
     }
     code, _out, _ = cli("act", "stop", f"{a['id']}:fable:none", "--by", "human:o")
     assert code == 0 and "model_stops" not in store.find(store.load(ws)["accounts"], "first")["rule"]
+
+
+def test_the_page_model_shows_model_weeks_with_their_stops(cli, fake_switcher, ws):
+    from orch_usage import cli as usage_cli
+    from orch_usage import page
+
+    _two_accounts(cli, fake_switcher)
+    model = page.build(usage_cli.gather(ws), ws)
+    first = next(a for a in model["accounts"] if a["label"] == "first")
+    assert first["model_bars"] == [
+        {"model": "fable", "label": "Fable this week", "unit": "%", "used": 50.0,
+         "resets_at": "2026-11-19T17:00:00+00:00", "stop": 48},
+    ]  # fmt: skip

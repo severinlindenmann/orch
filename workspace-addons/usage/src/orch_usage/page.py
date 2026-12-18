@@ -208,6 +208,28 @@ def _bars(row: dict) -> list[dict]:
     return bars
 
 
+def _model_bars(row: dict) -> list[dict]:
+    """ORCH-4397: one bar per model week the switcher reports for a subscription, with its stop (rule
+    `model_stops`). A model the switcher does not report gets no bar: no stop can be judged for it."""
+    stops = row["rule"].get("model_stops") or {}
+    out = []
+    for m in store.MODEL_FAMILIES:
+        u = (row.get("model_use") or {}).get(m)
+        if u is None:
+            continue
+        out.append(
+            {
+                "model": m,
+                "label": m.capitalize() + " this week",
+                "unit": "%",
+                "used": u.get("pct"),
+                "resets_at": u.get("resets_at"),
+                "stop": stops.get(m),
+            }
+        )
+    return out
+
+
 def _full_until(row: dict) -> str | None:
     """When the 5-hour window of an account that has used all of it opens again (None when it is not full)."""
     u = row.get("use", {}).get("5h") or {}
@@ -388,6 +410,7 @@ def build(data: dict, root: Path) -> dict:
                 "state": _state(row),
                 "missing": bool(row.get("missing")),  # gone from the switcher, also while it is off
                 "bars": _bars(row),
+                "model_bars": _model_bars(row),
                 "limits": [dict(lim) for lim in rule["limits"]],
                 "periods": list(store.allowed_periods(row)),
                 "unit": store.default_unit(row),
