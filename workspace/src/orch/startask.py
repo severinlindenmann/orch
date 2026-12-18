@@ -113,7 +113,7 @@ def ask(
     agent_given: bool,
     credit: dict | None = None,
 ) -> tuple[dict, list[str]]:
-    """{"agent"?, "model"?, "account"?, "key"?, "why"?} to use for this start and the notes to show. Raises
+    """{"agent"?, "model"?, "account"?, "key"?, "why"?, "subscriptions"?} for this start, and notes. Raises
     Wait. "key": the key-store name of the credit the start runs on (an answer's `keyname`, with its account).
     credit: a start on an API key ({"account": label, ...}); the request names it, so an add-on can refuse
     it."""
@@ -164,6 +164,12 @@ def ask(
             if isinstance(key, str) and _KEY.fullmatch(key) and not req.get("credit"):
                 out["key"] = key  # start on this credit (keystart.py checks it; the value is never sent)
                 out["why"] = say
+            elif not req.get("credit"):
+                from orch import acctrun
+
+                subs = acctrun.clean(ans.get("subscriptions"))
+                if subs:  # ORCH-4396: this helper alone on a stored subscription (acctrun.pick)
+                    out["subscriptions"] = subs
         if say:
             notes.append(say)
     return out, notes

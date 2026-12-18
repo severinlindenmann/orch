@@ -69,6 +69,7 @@ MODELS = (
     "small",
     "first",
 )  # small: the small model only; first: small first, the big one when orch moves it up
+MODEL_FAMILIES = ("haiku", "sonnet", "opus", "fable")  # ORCH-2382: a stop per model (rule `model_stops`)
 MODEL_WORDS = {"small": "small model only", "first": "small model first", None: "any model"}
 MONEY_TYPES = (
     "api-key",
@@ -212,6 +213,15 @@ def _check_rule(rule) -> bool:
     if not isinstance(kinds, list) or not all(k in KINDS for k in kinds):
         return False
     if rule.get("model") is not None and rule["model"] not in MODELS:
+        return False
+    stops = rule.get("model_stops")
+    if stops is not None and (
+        not isinstance(stops, dict)
+        or not all(
+            m in MODEL_FAMILIES and isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= 100
+            for m, v in stops.items()
+        )
+    ):
         return False
     order = rule.get("order")
     if order is not None and (not isinstance(order, int) or isinstance(order, bool) or order < 1):
@@ -1007,6 +1017,34 @@ def set_period(
     _rule_change(a, rows, who, f"counts over {PERIOD_WORDS[new]}", rule, end)
 
 
+def set_model_stop(
+    a: dict, rows: list[dict], who: str, model: str, value: float | None, end: str | None
+) -> None:
+    """ORCH-2382: stop starting `model` on this subscription at `value` percent of the switcher's week window of
+    that model (None: no stop). Other models keep starting there."""
+    if a["type"] != "subscription":
+        raise Refused(f"{a['label']} is not a subscription. A model stop is for a subscription's model week.")
+    if model not in MODEL_FAMILIES:
+        raise Refused("Say which model: " + ", ".join(MODEL_FAMILIES) + ".")
+    if value is not None and not 0 < value <= 100:
+        raise Refused("A model stop is a percent above 0 and at most 100%. To take it away, write none.")
+    rule = copy.deepcopy(a["rule"])
+    stops = dict(rule.get("model_stops") or {})
+    if value is None:
+        if model not in stops:
+            raise Refused(f"{a['label']} has no {model.capitalize()} stop. Nothing changed.")
+        stops.pop(model)
+        what = f"{model.capitalize()} stop removed"
+    else:
+        stops[model] = value
+        what = f"{model.capitalize()} stops at {fmt_value(value, '%')}"
+    if stops:
+        rule["model_stops"] = {m: stops[m] for m in MODEL_FAMILIES if m in stops}
+    else:
+        rule.pop("model_stops", None)
+    _rule_change(a, rows, who, what, rule, end)
+
+
 def limits_words(rule: dict | None) -> str:
     """The limits of a rule in a few words: '90% per week, $100 per month', or 'no limits'."""
     parts = []
@@ -1017,6 +1055,8 @@ def limits_words(rule: dict | None) -> str:
             if lim["period"] == "until"
             else f"{v} per {PERIOD_WORDS[lim['period']]}"
         )
+    for m, v in ((rule or {}).get("model_stops") or {}).items():
+        parts.append(f"{m.capitalize()} {fmt_value(v, '%')} per week")
     return ", ".join(parts) or "no limits"
 
 
