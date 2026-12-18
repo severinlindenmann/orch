@@ -113,7 +113,8 @@ def _apply(ff, sysm, state_dir, ip="100.64.0.7"):
 def test_rules_ssh_first_private_port_and_kiri_denies_before_allow():
     rules = firewall.rules(_ff(), "eth0", "10.213.0.1", 51820)
     assert rules[0] == ["allow", "in", "on", "wt0", "to", "any", "port", "22", "proto", "tcp"]
-    assert ["allow", "22/tcp"] not in rules  # keep_public_ssh false in the sample
+    public_ssh = ["allow", "in", "on", "eth0", "to", "any", "port", "22", "proto", "tcp"]
+    assert public_ssh not in rules and ["allow", "22/tcp"] not in rules  # keep_public_ssh false in the sample
     assert ["allow", "51820/udp"] in rules
     assert ["allow", "in", "on", "wt0", "to", "any", "port", "8412", "proto", "tcp"] in rules
     assert [
@@ -135,7 +136,10 @@ def test_rules_ssh_first_private_port_and_kiri_denies_before_allow():
     assert deny < rules.index(
         ["route", "allow", "in", "on", "kiri0", "out", "on", "eth0", "from", "10.213.0.0/16"]
     )
-    assert ["allow", "22/tcp"] in firewall.rules(_ff(keep_public_ssh=True), "eth0", "10.213.0.1", 51820)
+    kept = firewall.rules(_ff(keep_public_ssh=True), "eth0", "10.213.0.1", 51820)
+    assert (
+        public_ssh in kept and ["allow", "22/tcp"] not in kept
+    )  # public interface only: apps never reach SSH
     with pytest.raises(Refused, match="kiri0 has no address"):
         firewall.rules(_ff(), "eth0", None, 51820)
 
@@ -218,7 +222,7 @@ def test_a_rule_set_that_would_cut_ssh_is_refused(fw, state_dir, ip, sshd, msg):
 
 def test_keep_public_ssh_allows_without_private_address(fw, state_dir):
     _apply(_ff(keep_public_ssh=True), fw, state_dir, ip=None)
-    assert ["allow", "22/tcp"] in fw.added
+    assert ["allow", "in", "on", "eth0", "to", "any", "port", "22", "proto", "tcp"] in fw.added
 
 
 def test_failed_rule_stops_with_rollback_armed(fw, state_dir):
@@ -235,7 +239,12 @@ def test_only_own_rules_that_left_the_file_are_removed(fw, state_dir):
     fw.foreign.append(["allow", "51820/udp"])
     _apply(_ff(keep_public_ssh=True), fw, state_dir)
     _apply(_ff(keep_public_ssh=False, private_udp_port=51821), fw, state_dir)
-    assert ["ufw", "--force", "delete", "allow", "22/tcp"] in fw.ran
+    assert [
+        "ufw",
+        "--force",
+        "delete",
+        *["allow", "in", "on", "eth0", "to", "any", "port", "22", "proto", "tcp"],
+    ] in fw.ran
     assert ["allow", "51820/udp"] in fw.added
 
 

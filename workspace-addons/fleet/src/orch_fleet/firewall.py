@@ -69,7 +69,10 @@ def rules(ff: FleetFile, public_if: str | None, kiri_gw: str | None, udp_port: i
     priv = ff.server["private_if"]
     out = [["allow", "in", "on", priv, "to", "any", "port", "22", "proto", "tcp"]]
     if settings(ff)["keep_public_ssh"]:
-        out.append(["allow", "22/tcp"])
+        # on the public interface only: a plain "allow 22/tcp" also lets apps on Kiri's networks reach the host's SSH
+        # (found by the isolation check on a harness VM, ORCH-4481)
+        out.append(["allow", "in", "on", public_if, "to", "any", "port", "22", "proto", "tcp"] if public_if
+                   else ["allow", "22/tcp"])  # fmt: skip
     out.append(["allow", f"{udp_port}/udp"])  # the private network's own port: without it the network drops
     if _roles(ff):
         out += [["allow", "80/tcp"], ["allow", "443/tcp"], ["allow", "443/udp"]]
