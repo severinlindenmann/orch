@@ -70,18 +70,26 @@ then starts wait until an API key has room again:
     orch usage only-keys on                        # never start helpers here on a subscription (off: as before)
     orch usage only-keys                           # how it is set now
 
-**A model gateway** (Databricks AI Gateway: helpers run through the person's Databricks workspace, billed there).
+**A model gateway** (helpers run through it, billed there). Kinds: `databricks` (the default: the Databricks AI
+Gateway), `anthropic` (any Anthropic-style address, like our own gateway), `foundry` (Microsoft Foundry; model names
+are its deployment names), `openai` (any OpenAI-style address ending in /v1; a tool that speaks it runs there).
 Only a person sets it up: the token goes into the workspace's key store, never on a command line, into a ticket or a
 chat. Ask them to run it (they paste the token when asked), or to use the Usage page:
 
     orch usage gateway "Databricks EU" --url https://adb-123.azuredatabricks.net   # asks for the token, hidden
     orch usage gateway "Databricks EU" --client-id <id>   # a service principal instead: asks for its secret, hidden
+    orch usage gateway "Team" --kind anthropic --url https://gateway.example.com   # any Anthropic-style gateway
+    orch usage gateway "Foundry" --kind foundry --url https://<resource>.services.ai.azure.com/anthropic --opus <deployment>
+    orch usage gateway-policy fallback             # a person's choice: direct, gateway (only), fallback, off
     orch usage check                               # does each gateway answer (one tiny message)
     orch usage gateway "Databricks EU" --models    # the models the gateway lists (picked and not allowed marked)
     orch usage gateway "Databricks EU" --opus <name> --allow <name> <name>   # pick models; only these may be used
 
 It is then an account like the others (order, kinds of work, limits, on/off); a start Usage picks it for runs one
-step at a time through the gateway and its spend counts here. Model names come from the gateway's own list
+step at a time through the gateway and its spend counts here. Right before such a start Usage asks the gateway
+whether it answers (no message). The gateway policy says what happens when it does not: not set or `gateway`: the
+start waits; `fallback`: it starts on the next account and the ticket says so; `direct`: gateways are never used. A
+run keeps the account it started on. Model names come from the gateway's own list
 (Databricks: `system.ai.<model>`); helpers get only the picked Opus, Sonnet and Haiku, and a pick outside
 `--allow` is refused (`--allow all` lifts it). On the Usage page: the card's Models button. A service principal
 signs in (OAuth) before each step; the helper gets only that short-lived token, never the secret.

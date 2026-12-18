@@ -27,6 +27,8 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 | text with `body.taken_back` | as text, plus the rules in "Question taken back" (a workspace tells the phones one of its questions was taken back; the relay checks `reply_to`, `to`, `ticket`, the fixed text and that no answer exists; never from a group, a phone or another workspace) |
 | text with `body.sorted` / `body.move` | as text, plus the rules in "Sorted for you on the phone" (`sorted`: a workspace tells the phone that wrote a General text where it went; the relay checks `to`, `reply_to` (a text of that phone to the sender) and the size. `move`: only a phone sends it, through `POST /v1/phone/send`, for one of its own General texts; a workspace message with it → `422 invalid`) |
 | text with `body.load` | only a phone sends it, through `POST /v1/phone/send`, with `ticket` and nothing else (rules in "Load on open"); a workspace message with it → `422 invalid` |
+| text with `body.drop` | only a phone sends it, through `POST /v1/phone/send`, with text, attachments or voice and optionally `ticket` (rules in "Share into the Inbox"); a workspace message with it → `422 invalid` |
+| text with `body.inbox` / `body.inbox_view` | rules in "The Inbox on the phone" (`inbox`: only a phone sends it, through `POST /v1/phone/send`, with general true and a client_id and nothing else; a workspace message with it → `422 invalid`. `inbox_view`: a workspace note to one phone, at most 16 KB, every thumb a blob of the sender with its size) |
 | question with `body.digest` / `card` / `card_files` | as question, plus the rules in "Review cards on the phone" (card size, file blobs uploaded by the sender, sizes and hashes, indexes) |
 | text (phone fields) | `body.client_id`, `attachments`, `voice`, `location` and `feedback` are set only by the relay on the texts it builds for `POST /v1/phone/send`; a workspace text with any of them → `422 invalid` |
 | text, question | to a workspace: pair rule `text` from → to. `to: "ph_…"`: that phone is paired (signed in) and the sender is on its list, else `403 not_allowed` naming the phone and why (`The phone "<name>" (ph_…) is not paired with <name>. In the relay admin, open Phones and tick <name> …`; signed out, removed or unknown: **Silent phones and workspaces**). A workspace unlinked for silence takes nothing: `403 not_allowed`. `to: "phones"` = every paired phone with the sender on its list (none = stored, reaches nobody). Only text and questions go to phones |
@@ -531,6 +533,13 @@ preview) and, for permission questions (options `Once` / `Always` / `No`), optio
 most 120 characters) and `task` (its id); the phone shows "About: <task>" on the card and groups its Review cards by
 ticket (the ticket whose oldest card waited longest first), then task, then oldest first, as the dashboard does. An
 older phone ignores both.
+A question of a ticket in a Space (ORCH-4413, Space Review 2) carries `space: {"id": "s_…", "name": "<the Space's
+name>"}` (the name one line, at most 80 characters, hidden and cut like the title). The phone shows the open questions
+of one Space as ONE row on the workspace screen ("World Trip 2027", "3 waiting") that opens the Space's questions, each
+opening its card in its ticket chat; the relay starts the push of such a question with the name ("World Trip 2027 ·
+WEB-12 · <the question>"). A name the relay finds not clean (empty, over 80 characters, a control character) is left
+out of the push. Absent when the ticket is in no Space; an older phone ignores it. ORCH-4228 (Spaces on the phone)
+replaces the row later.
 With `[workflow] decision_first` on in the sending workspace (ORCH-2187, Focused review F) a question to the phones
 also carries `decision_first: true` and, when the helper gave them (`orch ask --if-wait --fact`), `if_wait` (one line,
 at most 200 characters) and `facts` (1 to 4 lines of at most 200 characters). The phone then draws the card as the
@@ -703,7 +712,7 @@ phone or that the phones follow, with the ticket's full `ticket_view` as a quiet
 to that phone, which with §12 is the ticket's newest snapshot for all of the person's devices (Newest ticket snapshot
 only). The full page lists every file of the ticket. Only the files meant for the phone can go (proof with role `result`
 or `check`, artifacts the ticket's text names; the rule of every snapshot), as attachments when they pass the secret check
-(a PNG without its extra chunks, a plain JPEG photo without its Exif/XMP, text and html; uploaded once, cached 30 days;
+(a PNG or a plain JPEG photo as it is, with its metadata such as Exif, XMP and location, text and html; uploaded once, cached 30 days;
 proof and artifacts together at most 50 files and 20 MB). Every other file is only named in `away` (`{name, size?, at?,
 why}`; `why` = `local` not meant for the phone (never read or uploaded), `kind` PDF/Office/zip, `unreadable` the secret
 check cannot read it, `secret` (the name is kept so the person knows which file to open on the computer; no content goes),
@@ -711,6 +720,30 @@ check cannot read it, `secret` (the name is kept so the person knows which file 
 downloads it; attachments download only when tapped (`GET /v1/phone/blobs/<id>`). Any other ticket (or a phone it does not
 list) gets no answer; the phone shows "Loading…" without a page and "Computer not reachable" after 30
 seconds, and asks again at most once a minute per ticket.
+
+*Share into the Inbox (ORCH-4004; message.schema.json body `drop`, local-files.md The Inbox).* The phone's "Send to orch"
+share sheet saves what the person shared from another app (pictures, voice memos, files, words) on the phone; the app
+uploads each file as it is (`POST /v1/phone/blobs`, metadata kept) and then sends `POST /v1/phone/send` with `{to,
+client_id, drop: true}` plus `text`, `attachments` (at most 10) and/or `voice`, and `ticket` when the person picked one.
+Never with general, reply_to, move, load, join, feedback, team, human_review or location (`422 invalid`). The relay copies
+`{drop}` into the body, signed by the phone like every send. The workspace keeps the words and files in its Inbox (a picked
+ticket gets them at once) and answers with an `ack` (`reply_to` = the share): "In the Inbox: N items" or "On KEY: N items";
+then the phone deletes its own copy.
+
+*The Inbox on the phone (ORCH-4005; message.schema.json body `inbox`, `inbox_view`; vectors/inbox-phone-v1.json).* The
+phone's Inbox tab shows the workspace's Inbox grouped by drop and acts on its items. **Workspace → phone:** one text to one
+phone (`to` = `ph_…`), general true, update kind `note` (never pushed, never unread, never a bubble), no ticket, no
+reply_to, body only `{text, general, update, inbox_view}`. `inbox_view` holds the waiting drops (newest first, at most
+20), the drops put today (at most 5), each with its items (at most 12: id, kind, name, words, thumb, time / place /
+camera, where it is) and the workspace's proposal (ticket, sureness, one reason), plus `done`: the phone's last actions by
+client_id with ok or the reason. The relay refuses (`422`) a view over 16384 bytes as compact UTF-8 JSON and a thumb whose
+size does not match its upload; a thumb that is not a blob THIS sender uploaded answers `404 not_found`. Only the phone the
+view went to may read its thumbs (`GET /v1/phone/blobs/<id>`). The phone keeps the view with the newest `at`, then `rev`.
+**Phone → workspace:** `POST /v1/phone/send` with `{to, client_id, general: true, inbox: {do, items?, ticket?, title?}}`
+and nothing else; `do` = put (needs `ticket`), new (optional `title`), back, delete, restore or load (no items). The relay
+checks only the shape (items are the workspace's Inbox ids, not relay messages) and copies `{client_id, general, inbox}`,
+signed by the phone like every send. The workspace acts as the phone's person (the same check as for its texts), checks
+every item and ticket itself, and answers with a fresh `inbox_view` whose `done` names the client_id.
 
 *Relay rules* (`422 invalid` unless noted; every entry of vectors/sorted-phone-v1.json `relay` is replayed against the
 relay): `sorted`: the schema shape; `to` a `ph_…`; `reply_to` a `text` that phone (`to`) sent to THIS sender (`404

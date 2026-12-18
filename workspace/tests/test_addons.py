@@ -287,6 +287,8 @@ def test_add_needs_consent_then_installs_and_activates(proj, run, hello, uv_call
             "dashboard": {"label": "Hello", "icon": "star", "order": 20},
             "about": None,
             "ticket_view": [{"field": "greeting", "label": "Greeting", "format": "text"}],
+            "home_card": [],
+            "ticket_panel": [],
             "background": False,
             "recommended": False,
             "page": None,

@@ -88,6 +88,14 @@ def test_a_secret_is_refused_and_nothing_is_kept(cli, ws, helper):
     assert not list((ws / ".orch" / "addons" / "context").glob("cx_*.md"))
 
 
+def test_the_secret_refusal_names_the_part_and_its_own_line(cli, ws, helper):
+    key = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    code, out = jrun(cli, "add", "Keys", "--from", "Anna", "--source", "Mail app", "--text", f"token {key}")
+    assert code == 2 and "The text has" in out["error"] and "line 1" in out["error"], out
+    code, out = jrun(cli, "add", f"Keys {key}", "--text", "plain words")
+    assert code == 2 and "The title has" in out["error"] and "line 1" in out["error"], out
+
+
 @pytest.mark.parametrize(
     "argv, words",
     [
@@ -134,6 +142,8 @@ def test_list_find_and_show(cli, ws, helper):
         ITEM.validate(r)
     code, out = jrun(cli, "find", "anna FRIDAY")
     assert [r["id"] for r in out["items"]] == [a]
+    code, out = jrun(cli, "find", "anna", "FRIDAY")  # several words without quotes
+    assert code == 0 and [r["id"] for r in out["items"]] == [a]
     code, out = jrun(cli, "find", "nothing-like-this")
     assert out["items"] == []
     code, text, _ = cli("show", a)
@@ -212,8 +222,13 @@ def test_link_later_keeps_the_choice_and_unlink_keeps_one_ticket(cli, ws, t):
     jrun(cli, "choose", cid, "keep", *PERSON)
     code, out = jrun(cli, "link", cid, t.t1["key"], *PERSON)
     assert out["item"]["choice"] == "keep" and out["item"]["tickets"] == [t.t1["id"]]
+    code, text, _ = cli("show", cid)
+    assert "orch context propose" not in text and f"orch ticket show {t.t1['key']}" in text
     code, out = jrun(cli, "unlink", cid, t.t1["key"], *PERSON)
     assert code == 0 and out["item"]["tickets"] == []
+    assert "Context item removed: Re: Theobald escalation, next steps" in _history(ws, t.t1["id"])
+    code, out = jrun(cli, "unlink", cid, t.t1["key"], *PERSON)  # not linked: no second line
+    assert _history(ws, t.t1["id"]).count("Context item removed: Re: Theobald escalation, next steps") == 1
     other = _add(cli, title="Other")["item"]["id"]
     jrun(cli, "choose", other, "add", "--ticket", t.t1["key"], *PERSON)
     code, out = jrun(cli, "unlink", other, t.t1["key"], *PERSON)

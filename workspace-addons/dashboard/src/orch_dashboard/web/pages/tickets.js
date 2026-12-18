@@ -10,7 +10,7 @@ let ticketSearch = '', ticketMine = false, ticketPerson = '', ticketGroup = '';
 let ticketTop = false;
 // ORCH-4223 (Spaces 2, draft D2 the owner approved): tickets that live in an open Space are left out of the List, the
 // Board and the Calendar until the person ticks "Space tickets" in the Show menu; a Space ticket that needs the person
-// always shows. Kept per person in this browser like Top tickets only; on the address as spaces=1.
+// stays out too (ORCH-4412: the Space's Review is its place). Kept per person in this browser like Top tickets only; on the address as spaces=1.
 let ticketSpaces = false;
 // ORCH-2581 (owner picked draft B, 30 Nov): two places at the top of the page. Work (default) is every ticket that gets
 // finished; Ongoing holds the tickets that never finish: the ones that repeat by themselves and the ones a person marked
@@ -227,11 +227,12 @@ const topOnly = items => ticketTop ? topTickets(items) : items;
 let spaceRead = null, spaceById = new Map();
 function spaceOf(t) {
   const list = Array.isArray(state?.spaces) ? state.spaces : [];
-  if (spaceRead !== list) { spaceRead = list; spaceById = new Map(list.filter(s => s && s.id).map(s => [s.id, s])); }
+  if (spaceRead !== list) { spaceRead = list; spaceById = new Map(list.filter(s => s && s.id && !s.finished).map(s => [s.id, s])); }
   return t && typeof t.space === 'string' && t.space ? spaceById.get(t.space) || null : null;
 }
-// A Space ticket the Show menu leaves out: in an open Space and not needing the person (a question always shows).
-const spaceHides = t => !!spaceOf(t) && !inView(t, 'needs-you');
+// A Space ticket the Show menu leaves out: in an open Space, also when it needs the person (ORCH-4412: its questions
+// wait in that Space's own Review).
+const spaceHides = t => !!spaceOf(t);
 const spaceOnly = items => ticketSpaces ? items : items.filter(t => !spaceHides(t));
 // The small chip after a Space ticket's title: the Space's icon and name (kit .space-chip). `tight` (a month cell of
 // the Calendar): the icon alone when the Space has one, the name in its tooltip.
@@ -429,7 +430,7 @@ function showMenu() {
       h('p', {className:'eyebrow'}, 'Show'),
       spacesHere ? opt('spaces', 'Space tickets', ticketSpaces, spaceN) : null,
       subsHere ? opt('subs', 'Sub-tickets', !ticketTop, subN) : null,
-      spacesHere ? h('p', {className:'meta show-note', id:'show-note'}, 'A Space ticket that needs you always shows.') : null));
+      spacesHere ? h('p', {className:'meta show-note', id:'show-note'}, 'Their questions wait in their Space\u2019s Review.') : null));
 }
 // A tick in the Show menu: ticked = shown. The menu stays open, so both lines can be changed at once.
 function showOption(id, on) {

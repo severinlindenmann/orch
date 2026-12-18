@@ -373,6 +373,15 @@ fn insert_message_rows(
             }
         }
     }
+    // ORCH-4005: thumbs an inbox_view names: the phone it went to may read them.
+    if msg["type"] == "text" {
+        for (b, _) in crate::rules::inbox_view_thumbs(&msg["body"]["inbox_view"]) {
+            c.execute(
+                "INSERT OR IGNORE INTO view_blobs(blob_id,msg_id) VALUES(?1,?2)",
+                params![b, id],
+            )?;
+        }
+    }
     // Blobs a question's card_files name: phones the question went to may read them too.
     if msg["type"] == "question" {
         for f in msg["body"]["card_files"].as_array().into_iter().flatten() {

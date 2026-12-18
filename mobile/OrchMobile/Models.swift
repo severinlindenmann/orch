@@ -129,6 +129,15 @@ struct QuestionBody: Codable, Sendable, Equatable {
     var decisionFirst: Bool? = nil
     var ifWait: String? = nil
     var facts: [String]? = nil
+    /// ORCH-4413 (relay-api.md "Questions"): the Space the question's ticket is in. The workspace screen shows the open
+    /// questions of one Space as one row (`SpaceQuestionRules`). Until ORCH-4228 (Spaces on the phone) replaces it.
+    var space: SpaceRef? = nil
+}
+
+/// A Space as a question names it: its id and its name (hidden and cut by the workspace like the title).
+struct SpaceRef: Codable, Sendable, Equatable, Hashable {
+    let id: String
+    let name: String
 }
 
 extension QuestionBody {
@@ -158,6 +167,8 @@ extension QuestionBody {
         decisionFirst = try? c.decodeIfPresent(Bool.self, forKey: .decisionFirst)
         ifWait = try? c.decodeIfPresent(String.self, forKey: .ifWait)
         facts = try? c.decodeIfPresent([String].self, forKey: .facts)
+        // Forgiving too: a Space this phone cannot read leaves the question in its own row, never a lost one.
+        space = (try? c.decodeIfPresent(SpaceRef.self, forKey: .space)).flatMap(SpaceQuestionRules.usable)
     }
 }
 
@@ -352,7 +363,15 @@ struct TextBody: Codable, Sendable, Equatable {
     /// This phone's extra take of the new topic its reply_to started (`body.join`, ORCH-3546): shown in that topic.
     var join: Bool? = nil
     /// Workspace texts that only update a card and never show as a chat bubble.
-    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting || isLoad }
+    /// This phone's share into the workspace's Inbox (`body.drop`, ORCH-4004): never a bubble, never a new topic.
+    var isDrop: Bool = false
+    /// The workspace's Inbox for this phone's Inbox tab (`body.inbox_view`, ORCH-4005): never a bubble. nil when malformed.
+    var inboxView: InboxSnapshot? = nil
+    /// This phone's action in its Inbox tab (`body.inbox`, ORCH-4005): never a bubble.
+    var inbox: InboxAction? = nil
+    /// The text carried `inbox` or `inbox_view` at all (a malformed one is ignored, but still never a bubble).
+    var isInbox: Bool = false
+    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting || isLoad || isDrop || isInbox }
     /// Empty when the text only carries attachments, a voice memo, a location or feedback.
     var text: String = ""
     /// Work update about the message's ticket; nil on a plain text.
@@ -394,7 +413,7 @@ struct TextBody: Codable, Sendable, Equatable {
     }
     private enum CodingKeys: String, CodingKey {
         case text, update, clientId, general, speak, attachments, voice, location, feedback, ticketView, proposalResult, reviewResult, takenBack, toolAlert
-        case sorted, move, load, join
+        case sorted, move, load, join, drop, inbox, inboxView
         case group, groupEvent, by, via, phone, day, origin, echoOf, toPerson, task, sharedFiles
     }
     init(from d: Decoder) throws {
@@ -412,6 +431,10 @@ struct TextBody: Codable, Sendable, Equatable {
         sorted = try? c.decodeIfPresent(SortedLine.self, forKey: .sorted)
         move = try? c.decodeIfPresent(ItemMove.self, forKey: .move)
         isLoad = c.contains(.load)
+        isDrop = c.contains(.drop)
+        isInbox = c.contains(.inbox) || c.contains(.inboxView)
+        inboxView = try? c.decodeIfPresent(InboxSnapshot.self, forKey: .inboxView)
+        inbox = try? c.decodeIfPresent(InboxAction.self, forKey: .inbox)
         join = try? c.decodeIfPresent(Bool.self, forKey: .join)
         text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
         update = try? c.decodeIfPresent(TextUpdate.self, forKey: .update)
@@ -443,6 +466,8 @@ struct TextBody: Codable, Sendable, Equatable {
         try c.encodeIfPresent(toolAlert, forKey: .toolAlert)
         try c.encodeIfPresent(sorted, forKey: .sorted); try c.encodeIfPresent(move, forKey: .move)
         if isLoad { try c.encode(true, forKey: .load) }
+        if isDrop { try c.encode(true, forKey: .drop) }
+        try c.encodeIfPresent(inboxView, forKey: .inboxView); try c.encodeIfPresent(inbox, forKey: .inbox)
         try c.encodeIfPresent(join, forKey: .join)
         if !text.isEmpty { try c.encode(text, forKey: .text) }
         try c.encodeIfPresent(update, forKey: .update); try c.encodeIfPresent(clientId, forKey: .clientId)
@@ -618,6 +643,25 @@ struct TextMessage: Codable, Sendable, Equatable {
     /// The sender's signature (ORCH-1204), passed through by the relay unchanged; nil = unsigned.
     var envelope: SignedEnvelope? = nil
 }
+extension TextMessage {
+    // Keep this initializer in an extension to preserve the memberwise initializer.
+    /// ORCH-3550: the relay lists this phone's own texts with their envelope; one that carries a kept key (signed
+    /// `ext.keep_key`) loses it here, so the value never reaches the saved message list (LocalSnapshot).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        from = try c.decode(String.self, forKey: .from)
+        to = try c.decode(String.self, forKey: .to)
+        type = try c.decode(String.self, forKey: .type)
+        createdAt = try c.decode(String.self, forKey: .createdAt)
+        ticket = try c.decodeIfPresent(String.self, forKey: .ticket)
+        body = try c.decode(TextBody.self, forKey: .body)
+        key = try c.decodeIfPresent(String.self, forKey: .key)
+        replyTo = try c.decodeIfPresent(String.self, forKey: .replyTo)
+        envelope = KeyCarry.withoutKeptKey(try c.decodeIfPresent(SignedEnvelope.self, forKey: .envelope))
+    }
+}
+
 struct PhoneMessage: Codable, Sendable, Equatable, Identifiable {
     let message: TextMessage
     let workspaceName: String
@@ -772,6 +816,9 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
     var prepare: TicketPrepare? = nil
     /// What Prepare read (ORCH-740/742): the What I found row and sheet; full snapshots only.
     var found: TicketFound? = nil
+    /// ORCH-3550: the workspace keeps a key sent from this phone out of its files (`keeps_keys`); only then the phone
+    /// offers "Keep it as a key". Never encoded back: it only says what the workspace can.
+    var keepsKeys: Bool? = nil
     /// Files of the ticket that stay on the computer (ORCH-3541: a PDF, an Office file, one the secret check can't read);
     /// full snapshots only. Shown as On the computer only, never downloaded.
     var away: [AwayFile] = []
@@ -814,6 +861,7 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         due = try? c.decodeIfPresent(String.self, forKey: .due)
         prepare = try? c.decodeIfPresent(TicketPrepare.self, forKey: .prepare)
         found = try? c.decodeIfPresent(TicketFound.self, forKey: .found)
+        keepsKeys = try? c.decodeIfPresent(Bool.self, forKey: .keepsKeys)
         results = light == true ? [] : TicketResult.decodeList(c, forKey: .results)
         if light != true {   // one malformed row skips only itself
             away = ((try? c.decodeIfPresent([JSONValue].self, forKey: .away)) ?? []).prefix(50).compactMap { v in
@@ -823,7 +871,7 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
             filesTotal = (try? c.decodeIfPresent(Int.self, forKey: .filesTotal)).flatMap { $0 >= 0 ? $0 : nil }
         }
     }
-    enum CodingKeys: String, CodingKey { case title, status, agent, summary, checklist, done, total, wontDo, running, started, attachments, historyTail, refs, results, light, due, prepare, found, away, filesTotal }
+    enum CodingKeys: String, CodingKey { case title, status, agent, summary, checklist, done, total, wontDo, running, started, attachments, historyTail, refs, results, light, due, prepare, found, away, filesTotal, keepsKeys }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(title, forKey: .title)
@@ -1149,8 +1197,13 @@ struct SendRequest: Codable, Sendable, Equatable {
     var load: Bool? = nil
     /// An extra take of the new topic `replyTo` started, sent before its ack (ORCH-3546). Only with replyTo, no ticket, no general.
     var join: Bool? = nil
+    /// Send to orch (ORCH-4004): what the person shared from another app goes to the workspace's Inbox, never to a helper
+    /// until it is on a ticket. With text, files or voice and an optional picked ticket; nothing else.
+    var drop: Bool? = nil
+    /// The person's action in the phone's Inbox tab (ORCH-4005): general true, a client_id and nothing else.
+    var inbox: InboxAction? = nil
 
-    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove, badLoad, badJoin }
+    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove, badLoad, badJoin, badDrop, badInbox }
     static let maxBlobBytes = 25 * 1024 * 1024
     static func isClientId(_ s: String) -> Bool { s.range(of: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", options: .regularExpression) != nil }
 
@@ -1158,6 +1211,12 @@ struct SendRequest: Codable, Sendable, Equatable {
         guard Self.isClientId(clientId) else { throw Problem.badClientId }
         guard to.range(of: "^ws_[a-z0-9]{10}$", options: .regularExpression) != nil else { throw Problem.badTarget }
         if let l = location, !(-90...90).contains(l.lat) || !(-180...180).contains(l.lon) { throw Problem.badLocation }
+        if let a = inbox {   // the workspace checks every item and ticket again
+            guard a.isValid, general == true, ticket == nil, replyTo == nil, text == nil, attachments == nil, voice == nil,
+                  location == nil, feedback == nil, team == nil, humanReview == nil, move == nil, load == nil, join == nil,
+                  drop == nil else { throw Problem.badInbox }
+            return
+        }
         if let m = move {   // the relay checks the item's exact id
             guard general == true, ticket == nil, replyTo == nil, text == nil, attachments == nil, voice == nil, location == nil,
                   feedback == nil, team == nil, humanReview == nil, SortedRules.isMoveTarget(m.to),
@@ -1173,6 +1232,11 @@ struct SendRequest: Codable, Sendable, Equatable {
                   replyTo == nil, text == nil, attachments == nil, voice == nil, location == nil, feedback == nil, team == nil,
                   humanReview == nil, move == nil else { throw Problem.badLoad }
             return
+        }
+        if let d = drop {
+            guard d, general != true, replyTo == nil, move == nil, load == nil, join == nil, feedback == nil, team == nil,
+                  humanReview == nil, location == nil else { throw Problem.badDrop }
+            if let t = ticket, t.range(of: "^t_[a-z0-9]{6,16}$", options: .regularExpression) == nil { throw Problem.badDrop }
         }
         guard (text?.isEmpty == false) || !(attachments ?? []).isEmpty || voice != nil || location != nil || feedback != nil else { throw Problem.nothingToSend }
         if general == true, ticket != nil { throw Problem.generalWithTicket }
