@@ -24,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -31,12 +32,12 @@ import tempfile
 import time
 from pathlib import Path
 
-from orch import pictures, tickets
+from orch import adapters, pictures, tickets
 from orch.errors import Refused
 
 BY = "agent:evidence-challenger"
 MODES = ("off", "watch")
-SMALL, BIG = "claude-sonnet-5-5", "claude-opus-5-5"
+SMALL, BIG = adapters.EVIDENCE_MODELS
 DIFF_MAX = 120 * 1024  # all pull requests together
 FILE_MAX = 4096  # of each text file
 FILES_MAX = 5
@@ -166,6 +167,40 @@ def model_for(root: Path, ticket: dict, pics: dict, diff: str) -> str:
     return SMALL
 
 
+PICKS_MAX = 2
+_PICK = re.compile(r"Use (\S+?)(?: with \d+ changes?: (.*))?", re.S)
+
+
+def picked_drafts(root: Path, ticket: dict) -> list[dict]:
+    """The drafts the person picked (an answered choice card whose options show pictures: "Use 3", "Use 3
+    with 2 changes: ...") on this ticket or its parent, newest first: {key, title, path, changes}. Only
+    pictures inside that ticket's own folder (pictures._resolve)."""
+    from orch import ownerpick
+
+    found: list[dict] = []
+    chain = [ticket]
+    if ticket.get("parent"):
+        with contextlib.suppress(Exception):
+            chain.append(tickets.load(root, str(ticket["parent"])))
+    for t in chain:
+        for q in reversed(ownerpick.draft_questions(t)):
+            m = _PICK.fullmatch(" ".join(str(q.get("answer") or "").split()))
+            if not m:
+                continue
+            pv = (q.get("card") or {}).get("preview") or {}
+            for o in pv.get("options") or []:
+                if not isinstance(o, dict) or str(o.get("id")) != m.group(1):
+                    continue
+                img = o.get("preview") if isinstance(o.get("preview"), dict) else {}
+                path = pictures._resolve(root, t, str(img.get("src") or ""))
+                if path is not None and path.is_file() and path.suffix.lower() in pictures.IMAGES:
+                    key, title = str(t.get("key") or t.get("id")), str(o.get("title") or "")[:200]
+                    found.append(
+                        {"key": key, "title": title, "path": path, "changes": str(m.group(2) or "")[:600]}
+                    )
+    return found
+
+
 def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
     """{text (the prompt), pictures: [paths], model, parts, cut: bool, prs: [urls], missing: [what could not
     be read]}. Reads files and GitHub only; writes nothing."""
@@ -177,7 +212,8 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
     art: list[str] = []
     missing: list[str] = []
     paths: list[str] = []
-    for p in pics["results"][:PICTURES_MAX]:
+    picks = picked_drafts(root, ticket)[:PICKS_MAX]
+    for p in pics["results"][: PICTURES_MAX - len(picks)]:
         path = pictures._resolve(root, ticket, p["ref"])
         if path is not None and path.is_file() and path.suffix.lower() in pictures.IMAGES:
             if _picture_has_secret(path, root):
@@ -188,6 +224,16 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
                        f"{p.get('width') or '?'} px wide)")  # fmt: skip
         else:
             art.append(f"- result file (not attached): {p['name']} ({p.get('title') or 'no title'})")
+    for d in picks:  # the look the work must match (ORCH-4329 replay: "matches draft X" was never seen)
+        if _picture_has_secret(d["path"], root):
+            art.append(f"- picked draft held back (it looks like it shows a secret): {d['title']}")
+            continue
+        paths.append(str(d["path"]))
+        asked = f"; changes the person asked for: {d['changes']}" if d["changes"] else ""
+        art.append(
+            f"- picture {len(paths)}: the draft the person picked on {d['key']} ({d['title']}{asked}). "
+            "This is the look the work must match, NOT the result."
+        )
     if pics["before"]:
         art.append(
             "- before pictures (not the result, not attached): "
