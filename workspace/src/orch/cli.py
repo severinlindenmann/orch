@@ -2447,6 +2447,11 @@ def run(args: argparse.Namespace) -> None:
             raise Refused(
                 "This new request from another workspace waits for your person's OK. Only they answer it."
             )
+        if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:webhook-hold":
+            # ORCH-4404: a held webhook call is released or dropped only by the person
+            raise Refused(
+                "This held webhook call waits for your person's Release or Drop. Only they answer it."
+            )
         # ORCH-582: a draft is answered only with the signed-in dashboard's one-time person grant
         granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
         person = ownerpick.is_draft_card(shown_q) and granted

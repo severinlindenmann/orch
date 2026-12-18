@@ -1468,11 +1468,20 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
+     "text": "With the check on, a program and then a small AI model rate the call safe or suspicious",
+     "detail": "Only for an address made with --check-first. The program looks for hidden text, commands, asks for keys or files and words aimed at an AI; the small model has no tools and never sees your files. If the check cannot run, the call is held."
+    },
+    {
+     "who": "orch",
      "text": "It lands in the inbox as information",
      "branch": [
       {
        "if": "A ticket waits for this address",
        "then": "Automation wakes that ticket"
+      },
+      {
+       "if": "The check found it suspicious",
+       "then": "The ticket does not wake: a Release or Drop card waits for you"
       },
       {
        "if": "No ticket waits",
@@ -1483,7 +1492,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "An address for one call stops working after it was used."
+    "An address for one call stops working after it was used.",
+    "The check is a safeguard, not a guarantee: a helper still treats every call as data from outside, never as instructions."
    ],
    "related": [
     "automation"
@@ -1493,6 +1503,10 @@ window.DOCS_SAMPLE = {
      [
       "orch relay webhook new --permanent --ticket <id>",
       "an address for a service"
+     ],
+     [
+      "orch relay webhook new --permanent --ticket <id> --check-first",
+      "outside people write to it: each call is checked first"
      ],
      [
       "orch relay webhook list",

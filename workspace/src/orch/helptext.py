@@ -311,6 +311,8 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     ),
     "relay webhook list": ("orch relay webhook list",),
     "relay webhook delete": ("orch relay webhook delete h_ab12",),
+    "relay webhook gate": (f"orch relay webhook gate m_ab12 --webhook wh_ab12 --ticket {K}",),
+    "relay webhook released": ("orch relay webhook released", "orch relay webhook released --started m_ab12"),
     # ORCH-4001/4002: the Inbox (people use the Inbox page; these are the backup)
     "inbox": ("orch inbox list", 'orch inbox drop notes.pdf --text "For the offer"'),
     "inbox list": ("orch inbox list", "orch inbox list --bin"),
