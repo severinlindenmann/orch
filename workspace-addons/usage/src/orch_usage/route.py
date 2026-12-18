@@ -32,10 +32,11 @@ ROUTES = ("start", "switch")
 STARTS = "starts.json"  # the starts sent to each subscription lately (computer's Usage folder)
 INFLIGHT_MINUTES = 30  # a start older than this has shown in the switcher's numbers (or never will)
 START_PCT = 1.0  # what one start in flight counts for in the account's windows, until the switcher reads it
-PROBE_HOURS = 24  # how long a probe's answer is kept for the same switcher program
+PROBE_HOURS = 24  # how long a probe's yes is kept for the same switcher program
+PROBE_NO_HOURS = 1  # a no is asked again sooner (an update or a slow moment)
 PROBE_SECONDS = 3.0
 PROBE_FILE = "route-probe.json"
-_OPTION = "--require-session"
+_OPTIONS = ("--require-session", "--share-history")  # what the core's per-start run uses
 
 
 def setting(root: Path) -> str | None:
@@ -99,7 +100,8 @@ def probe(root: Path, at: datetime | None = None, run=subprocess.run) -> bool:
     kept = switching._read(p)
     if kept.get("program") == stamp and isinstance(kept.get("at"), str):
         try:
-            if at - store.to_time(kept["at"]) < timedelta(hours=PROBE_HOURS):
+            keep = PROBE_HOURS if kept.get("ok") is True else PROBE_NO_HOURS
+            if at - store.to_time(kept["at"]) < timedelta(hours=keep):
                 return kept.get("ok") is True
         except ValueError:
             pass
@@ -112,7 +114,7 @@ def probe(root: Path, at: datetime | None = None, run=subprocess.run) -> bool:
             check=False,
             stdin=subprocess.DEVNULL,
         )
-        ok = out.returncode == 0 and _OPTION in (out.stdout or "")
+        ok = out.returncode == 0 and all(o in (out.stdout or "") for o in _OPTIONS)
     except (OSError, subprocess.SubprocessError):
         return False  # not kept: the next start asks again
     try:
@@ -161,12 +163,11 @@ def note_start(root: Path, key: str, at: datetime) -> None:
 
 def inflight(found, starts: list[dict]):
     """`found` (SubscriptionUse) with START_PCT more use per start sent to it after the switcher read it."""
-    since = found.fetched_at
-    n = sum(
-        1
-        for r in starts
-        if r["key"] == found.key and (not since or not store.is_time(since) or r["at"] > since)
-    )
+    try:
+        since = datetime.fromisoformat(found.fetched_at).astimezone(UTC) if found.fetched_at else None
+    except (TypeError, ValueError):
+        since = None
+    n = sum(1 for r in starts if r["key"] == found.key and (since is None or store.to_time(r["at"]) > since))
     if not n:
         return found
     bump = n * START_PCT

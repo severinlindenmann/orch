@@ -18,7 +18,7 @@ from test_routing import req
 from orch_usage import route, routing, store, switching
 from orch_usage.readers import cswap
 
-HELP_WITH = "usage: cswap run [-h] [--require-session] [NUM|EMAIL]\n"
+HELP_WITH = "usage: cswap run [-h] [--share-history | --no-share-history] [--require-session] [NUM|EMAIL]\n"
 
 
 def _no_switch(slot):

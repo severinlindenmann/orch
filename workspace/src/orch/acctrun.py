@@ -17,12 +17,14 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 from orch import adapters
 
 PROBE_SECONDS = 4.0  # each account's probe; at most three are tried (the answer names at most three)
+PROBES_SECONDS = 8.0  # all probes of one start together: the start never waits longer for them
 _KEY = re.compile(r"[A-Za-z0-9_-]{4,64}")
 _LABEL_MAX = 64
 
@@ -109,9 +111,13 @@ def pick(
         return None, [f"{subs[0]['account']} has room, but this helper tool cannot run on it alone here."]
     if isinstance(previous, dict) and previous.get("key"):
         subs.sort(key=lambda s: s["key"] != previous["key"])  # stable: the rest keep the answer's order
-    probe = probe or (lambda rr, slot: _probe(rr, slot))
+    end = time.monotonic() + PROBES_SECONDS
+    probe = probe or (lambda rr, slot: _probe(rr, slot, min(PROBE_SECONDS, max(0.0, end - time.monotonic()))))
     notes: list[str] = []
     for s in subs:
+        if time.monotonic() >= end:
+            notes.append(f"Could not start on {s['account']}: no time was left to try it.")
+            continue
         ok, why = probe(r, s["slot"])
         if ok:
             return s, notes
