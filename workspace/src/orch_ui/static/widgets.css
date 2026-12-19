@@ -4496,7 +4496,6 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
    and opens its switches in place; the rows are ordinary .card-row lines. */
 .state-menu{flex:none}
 .state-menu>summary{gap:var(--s2);white-space:nowrap}
-.state-menu>summary:not([data-on]){color:var(--text-muted)}
 .state-menu>.menu-pop{position:absolute;top:calc(100% + var(--s2));left:auto;right:0;z-index:60;width:calc(var(--s9)*7);max-width:calc(100vw - var(--s6));padding:0;max-height:min(70vh,calc(var(--s9)*9));overflow:auto}
 .state-menu>.menu-pop>.card-row:last-child{border-bottom:0}
 @media (max-width:720px){.state-menu>.menu-pop{left:0;right:auto}}/* on a phone the button sits under the title, on the left */

@@ -370,6 +370,11 @@ test('Auto Review: one small button at the top right that opens the switches, wh
   assert.match(text(nodes(menu).find(n => n.attrs?.['data-key'] === 'review-auto-btn')), /Auto Review: On/);
   const sw = nodes(menu).filter(n => n.attrs?.role === 'switch');
   assert.deepEqual(sw.map(n => [n.attrs['data-action'], n.attrs['aria-checked']]), [['auto-reviewer-set', false], ['away-set', true], ['reviewer-mode-set', false]]);
+  // a switch click does not close it (the page's menu rule), and it is a group of switches, not a menu of commands
+  const pop = nodes(menu).find(n => n.attrs?.['data-key'] === 'review-auto-pop');
+  assert.equal(pop.attrs['data-keep-open'], '');
+  assert.equal(pop.attrs.role, 'group');
+  assert.equal(menu.attrs.open, null, 'closed when the page is drawn fresh (no open menu on the page)');
   // it sits in the page top, not in a card on the rail
   const page = nodes(c.reviewPage());
   const rail = page.find(n => n.attrs?.['data-key'] === 'review-rail');

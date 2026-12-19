@@ -891,16 +891,16 @@ function reviewAutoOn() {
 }
 // ORCH-4564 (owner, 19 Dec): the big card took a whole column; the Review page shows one small button at the top
 // right instead, "Auto Review: On" or "Off", always (so it can be turned on here too). A click opens the same rows.
-let reviewAutoOpen = false;  // the menu stays open while its switches save (each save draws the page again)
 function reviewAutoMenu() {
   if (snapshot || !state?.settings) return null;
   const on = reviewAutoOn(), word = on ? 'On' : 'Off';
-  const menu = h('details', {className:'menu state-menu', 'data-key':'review-auto', open:reviewAutoOpen ? '' : null},
+  // stays open while its switches save (each save draws the page again): read from the page as it is now, so it is
+  // closed again when the person comes back to Review; data-keep-open: a switch click does not close it
+  const open = typeof document === 'object' && document.querySelector?.('details[data-key="review-auto"]')?.open === true;
+  return h('details', {className:'menu state-menu', 'data-key':'review-auto', open:open ? '' : null},
     h('summary', {className:'btn outline', 'aria-label':'Auto Review: ' + word + '. Change it', 'data-on':on ? 'true' : null, 'data-key':'review-auto-btn'},
       h('span', {className:'dot' + (on ? ' ok' : ''), 'aria-hidden':'true'}), 'Auto Review: ' + word, h('span', {className:'chev', 'aria-hidden':'true'})),
-    h('div', {className:'menu-pop', 'aria-label':'Auto Review', 'data-key':'review-auto-pop'}, ...reviewAutoRows('review')));
-  menu.addEventListener?.('toggle', () => { reviewAutoOpen = menu.open; });
-  return menu;
+    h('div', {className:'menu-pop', role:'group', 'aria-label':'Auto Review', 'data-keep-open':'', 'data-key':'review-auto-pop'}, ...reviewAutoRows('review')));
 }
 async function reviewSwitch(key) {
   const sw = REVIEW_SWITCHES[key];
@@ -910,7 +910,7 @@ async function reviewSwitch(key) {
   reviewSwitchBusy.delete(key);
   if (!r.ok) window.orch.toast(String(r.text || 'Could not save it.').slice(0, 200), 'error');
   render();
-  if (typeof document === 'object') document?.querySelector?.('[data-key="review-switch-' + key + '"]')?.focus();  // the keyboard stays on the switch
+  if (typeof document === 'object') document.querySelector?.('[data-key="review-switch-' + key + '"]')?.focus();  // the keyboard stays on the switch
   return r;
 }
 // ORCH-1616 (owner's look stop: the badge said 4 above a page that listed 3): the Review page lists everything the
