@@ -2477,7 +2477,10 @@ def test_b13g_page_showed_no_tip_later_run_end_tip_is_not_approved(done_copy, ru
         tickets.set_status(root, tid, "review", "human:test")
         assert not worktrees._copy_authority(root, tid).get("review_tip")
     agent_commits(copy)
-    worktrees.on_run_ended(root, tid)
+    # a busy Windows VM can find the copies lock busy past 2 s (ORCH-4557)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(worktrees, "SWEEP_WAIT", 60.0)
+        worktrees.on_run_ended(root, tid)
     assert worktrees._copy_authority(root, tid).get("review_tip")
     head = git(root, "rev-parse", "HEAD")
     code, out, err = cli_done(run, root, tid, how, "--shown-tip=none")
