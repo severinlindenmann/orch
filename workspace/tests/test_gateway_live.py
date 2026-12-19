@@ -238,8 +238,10 @@ def _msg(mid, model, i, o):
 
 
 @pytest.fixture
-def meter_ws(proj, tmp_path):
-    home = tmp_path / "cfg"
+def meter_ws(proj, tmp_path, tmp_path_factory):
+    # the tool's home sits next to the test folder, not inside it: the folder name below repeats the whole
+    # test path, and nested twice it passes Windows' 260-character limit (WinError 206)
+    home = tmp_path_factory.mktemp("m")
     work = proj
     folder = home / "projects" / __import__("re").sub(r"[^A-Za-z0-9]", "-", str(work.resolve()))
     (folder / SID / "subagents").mkdir(parents=True)
