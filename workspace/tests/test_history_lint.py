@@ -241,6 +241,10 @@ SHOWN = {
         "workspace-addons/pull-requests/src/orch_pull_requests/runner.py",
         "approved_merges",
     ): "t = history.shown_ticket(root, raw) first: only a proven person's Merge counts (ORCH-1118)",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/data.py",
+        "space_links",
+    ): "history.shown_ticket(root, t) per member when root is given; evidence via evidence_author",
 }
 SHOWN_CALLS = ("shown_ticket", "shown_json", "shown_item")
 # The sync add-on is the merge authority: it reads and writes stored bytes by design (its readers of person
