@@ -739,7 +739,7 @@ def needs_rows(root: Path) -> list[dict]:
                 "tone": "bad",
                 "since": h.get("since") or api.iso(time.time()),
                 "cli": "orch monitor",
-                "phone": True,
+                # ORCH-4565 (owner): "new helpers wait" shows on this workspace's Home only, never on the phone
             }
         )
     for a in doc.get("alerts", []):
