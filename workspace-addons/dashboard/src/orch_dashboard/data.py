@@ -1209,7 +1209,146 @@ def load_space(root: Path, sid: str) -> dict | None:
                 "files": len(arts),
             }
         )
-    return {**view, "tickets": tickets_out, "files": files, "lead": _space_lead(root, sp)}
+    todo_notes = [(d["id"], str(d.get("note") or "")) for d in sp.get("todos") or [] if d.get("id")]
+    return {
+        **view,
+        "tickets": tickets_out,
+        "files": files,
+        "links": space_links(members, todo_notes, root),
+        "lead": _space_lead(root, sp),
+    }
+
+
+# ORCH-4511: a Space's Links tab: every web address of its tickets, one row per address
+_URL_RE = re.compile(r"https?://[^\s<>\"'`\]]+")
+_DOC_HOSTS = (
+    "docs.google.com",
+    "drive.google.com",
+    "sheets.google.com",
+    "onedrive.live.com",
+    "sharepoint.com",
+    "notion.so",
+    "dropbox.com",
+    "box.com",
+)
+SPACE_LINKS_MAX = 500
+
+
+def _link_kind(url: str, ref_kind: str = "") -> str:
+    """pr, document, published or page: the icon and the words the page shows for a link."""
+    try:
+        parts = urlsplit(url)
+        host, path = (parts.hostname or "").lower(), parts.path
+    except ValueError:  # "http://[x" in a note: a page, never a broken Space
+        return "page"
+    if ref_kind in ("github-pr", "pr") or re.search(r"/(pull|merge_requests)/\d+", path):
+        return "pr"
+    if host.startswith("publish.") or "/published/" in path:
+        return "published"
+    if any(host == h or host.endswith("." + h) for h in _DOC_HOSTS) or re.search(
+        r"\.(pdf|docx?|xlsx?|pptx?)$", path
+    ):
+        return "document"
+    return "page"
+
+
+def _link_by(who) -> str:
+    """'helper', a person's name, or '' when nobody is named."""
+    w = str(who or "")
+    if w.startswith("agent:"):
+        return "helper"
+    return w.split(":", 1)[1] if w.startswith("human:") and ":" in w else ""
+
+
+def space_links(
+    members: list[dict], todo_notes: list[tuple[str, str]] = (), root: Path | None = None
+) -> list[dict]:
+    """Every link of the space's tickets, newest first: links on a ticket (refs), evidence links on a step (evidence of
+    type url or pr) and web addresses written in a ticket's note or description or in a to-do's note. One row per
+    address: the first place it was seen keeps where it came from, the other tickets go to `also`. With `root`, each
+    ticket is read through shown(...) first, so a `by` this machine cannot prove is never shown as that person."""
+    try:
+        from orch import history
+    except ImportError:  # no core: nothing can be proven, every person field demoted (fail closed)
+        history = None
+    if root is not None:
+        members = [history.shown_ticket(root, t) if history else _demote_all(t) for t in members]
+
+    def step_by(t, c, e) -> str:
+        """'helper' for a helper's evidence; '' for a person's (history.evidence_author names no one)."""
+        if history is None:
+            return ""
+        return "helper" if history.evidence_author(t, c, e) == "agent" else ""
+
+    by_url: dict[str, dict] = {}
+
+    def add(url, tid, came, at, by="", title="", status="", step="", ref_kind=""):
+        url = str(url or "").strip().rstrip(".,;:*_")
+        if url.endswith(")") and url.count("(") < url.count(")"):
+            url = url[:-1]  # "(see https://x.ch/a)": the bracket is the sentence's
+        if not re.match(r"https?://", url, re.IGNORECASE) or len(url) > 2000:
+            return
+        same = re.sub(r"^(https?://[^/?#]+)", lambda m: m.group(1).lower(), url).rstrip(
+            "/"
+        )  # one row per address
+        row = by_url.get(same)
+        if row is None:
+            by_url[same] = {
+                "url": url,
+                "kind": _link_kind(url, ref_kind),
+                "title": str(title or ""),
+                "status": str(status or ""),
+                "from": came,
+                "step": step,
+                "by": by,
+                "at": at or "",
+                "ticket": tid,
+                "also": [],
+            }
+            return
+        if tid != row["ticket"] and tid not in row["also"]:
+            row["also"].append(tid)
+        if title and not row["title"]:
+            row["title"] = str(title)
+        if status and not row["status"]:
+            row["status"] = str(status)
+        if at and str(at) > str(row["at"]):
+            row["at"] = at
+
+    for t in members:
+        tid, born = t["id"], t.get("created_at") or ""
+        for r in t.get("refs") or []:
+            if isinstance(r, dict) and r.get("kind") != "ticket":
+                add(
+                    r.get("url"),
+                    tid,
+                    "ticket",
+                    r.get("at") or born,
+                    _link_by(r.get("by")),
+                    r.get("title"),
+                    r.get("status"),
+                    ref_kind=str(r.get("kind") or ""),
+                )
+        for c in t.get("checklist") or []:
+            for e in (c.get("evidence") or []) if isinstance(c, dict) else []:
+                if isinstance(e, dict) and e.get("type") in ("url", "pr"):
+                    add(
+                        e.get("ref"),
+                        tid,
+                        "step",
+                        e.get("at") or born,
+                        step_by(t, c, e),
+                        step=str(c.get("text") or ""),
+                        ref_kind=str(e.get("type")),
+                    )
+        for text in (t.get("note"), t.get("description")):
+            for u in _URL_RE.findall(str(text or "")):
+                add(u, tid, "note", born)
+    for item, note in todo_notes:
+        for u in _URL_RE.findall(note):
+            add(u, item, "todo", "")
+    out = sorted(by_url.values(), key=lambda x: str(x["at"]), reverse=True)
+    return out[:SPACE_LINKS_MAX]
 
 
 SPACE_LEAD_LINES = (

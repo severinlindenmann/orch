@@ -4667,6 +4667,71 @@ a.plan-ask:hover{text-decoration:underline}
 .space-file-name{min-width:0;line-height:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
 .space-file-size,.space-file-when{white-space:nowrap}
 .space-notes-box{display:block;width:calc(100% - var(--s4)*2);margin:var(--s3) var(--s4) var(--s4);min-height:calc(var(--s9)*2);resize:vertical;line-height:20px}
+/* Files and Links lists (18 Dec, ORCH-4511, owner picked draft C): .space-list-tools (count left; search and, on a
+   phone, the Sort menu .space-list-sort right), .space-list-sorted ("Sorted by … · Back to newest first", only when
+   the order is not newest first), .space-list a framed .plan-group with the column head .space-list-head (buttons with
+   aria-sort and the one .chev) and day headings .rlog-day (only newest first). A row .space-list-row on one grid with
+   the head (.space-list-grid; columns from --sl-cols): icon or picture, the name (.space-list-fname cut in the middle,
+   the ending stays) or a link (.space-list-main: bold .space-list-title with a state .badge, .space-list-addr), the
+   facts (.space-list-places: the ticket .space-list-ticket, for a link .space-list-from "where · who" and
+   .space-list-also), size, time, then Download or Copy link (.space-list-act; Copy shows on hover or focus at a desk).
+   Space notes fold to one line with their first words (.space-notes-fold). */
+.space-list-tools{margin:0;gap:var(--s3)}
+.space-list-count{white-space:nowrap;font-variant-numeric:tabular-nums}
+.space-list-find{display:flex;align-items:center;gap:var(--s2);margin-left:auto;min-width:0}
+.space-list-find .input[type=search]{width:calc(var(--s9)*4)}
+.space-list-find>:is(.space-list-sort,.ui-select){display:none}
+.space-list-sorted{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:0}
+.space-list{--sl-cols:var(--s6) minmax(0,1.2fr) minmax(0,1fr) calc(var(--s9) + var(--s2)) calc(var(--s9) + var(--s5)) var(--s7)}
+.space-list[data-tab=links]{--sl-cols:var(--s6) minmax(0,1.2fr) minmax(0,1fr) calc(var(--s9) + var(--s5)) var(--s7)}
+.space-list-grid,.space-file.space-list-grid{display:grid;grid-template-columns:var(--sl-cols);column-gap:var(--s4);align-items:center;padding:0 var(--s2) 0 var(--s4)}
+.space-list-head{border-top:0}
+.space-list-head button{display:inline-flex;align-items:center;justify-self:start;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+.space-list-head button:is([aria-sort=ascending],[aria-sort=descending]){color:var(--text)}
+.space-list-head button .chev{margin-left:var(--s1);opacity:.35}
+.space-list-head button:is([aria-sort=ascending],[aria-sort=descending]) .chev{opacity:1}
+.space-list-head button[aria-sort=ascending] .chev{transform:rotate(180deg)}
+.space-list .rlog-day{padding-top:var(--s5);border-bottom:1px solid var(--border);color:var(--text)}
+.space-list .space-list-head+.rlog-day{padding-top:var(--s4)}
+.space-list-row{min-height:var(--s7);padding-block:var(--s1)}
+.space-list-row:hover{background:var(--surface-2)}
+.space-list-row>:first-child{justify-self:center}
+.space-list-facts{display:contents}
+.space-list-places{display:grid;min-width:0}
+.space-list-ticket{display:block;line-height:var(--s5)}
+.space-list-ticket .key{font-size:var(--fs-meta)}
+.space-list-ticket a{color:var(--text);text-decoration:none;padding-block:var(--s1)} /* 16 px text, a 24 px target (WCAG 2.5.8) */
+.space-list-ticket a:hover{text-decoration:underline}
+.space-list-ticket .task-kind{vertical-align:-2px}
+.space-list-from{display:flex;gap:var(--s1);min-width:0;line-height:var(--s4)}
+.space-list-also{flex:none;white-space:nowrap}
+.space-list-from a{color:inherit}
+.space-list-from a:hover{color:var(--text)}
+.space-list-main{display:grid;min-width:0}
+.space-list-main-top{display:flex;align-items:center;gap:var(--s2);min-width:0}
+.space-list-main-top .badge{flex:none}
+.space-list-title{color:var(--text);font-weight:600;line-height:var(--s5);text-decoration:none}
+.space-list-title:hover{text-decoration:underline}
+.space-list-addr{display:block;line-height:var(--s4)}
+.space-list-when,.space-list-size{white-space:nowrap;font-variant-numeric:tabular-nums}
+.space-list-fname{display:flex;text-decoration:none}
+.space-list-fname-a{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.space-list-fname-b{flex:none;white-space:pre}
+.space-list-fname:hover span{text-decoration:underline}
+.space-list-pic{width:var(--s6);height:var(--s5)}
+.space-list-act{color:var(--text-muted)}
+@media(hover:hover) and (min-width:721px){
+  .space-list-copy{opacity:0}
+  .space-list-row:is(:hover,:focus-within) .space-list-copy{opacity:1}
+}
+.space-notes-fold>summary{list-style:none;cursor:pointer;border-bottom:0}
+.space-notes-fold>summary::-webkit-details-marker{display:none}
+.space-notes-fold>summary h2{flex:none;white-space:nowrap}
+.space-notes-fold>summary .meta{flex:1;min-width:0}
+.space-notes-fold>summary .chev{margin-left:auto}
+.space-notes-fold[open]>summary{border-bottom:1px solid var(--border)}
+.space-notes-fold[open]>summary .meta{visibility:hidden}
+.space-notes-reads{margin:0;padding:0 var(--s4) var(--s4)}
 @media(min-width:1600px){.space-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:720px){
   .space-grid{grid-template-columns:minmax(0,1fr)}
@@ -4707,6 +4772,19 @@ a.plan-ask:hover{text-decoration:underline}
   .space-file-size{grid-column:2;grid-row:2}
   .space-file-when{display:none}
   .space-file .btn{grid-row:1 / span 2;grid-column:3;min-height:var(--s7)}
+  .space-list-find{flex:1 1 100%;margin-left:0}
+  .space-list-find .input[type=search]{flex:1 1 0;width:auto;min-width:0}
+  .space-list-find>.space-list-sort{display:block;flex:0 0 auto;width:auto;max-width:55%}
+  .space-list-find>.ui-select{display:inline-flex;flex:0 0 auto;max-width:55%}
+  .space-list-head{display:none}
+  .space-list-grid,.space-file.space-list-grid{grid-template-columns:var(--s6) minmax(0,1fr) auto;column-gap:var(--s3);row-gap:0;padding:var(--s2) var(--s1) var(--s2) var(--s3)}
+  .space-list-row>:first-child{grid-row:1;align-self:center}
+  .space-list-row>.space-list-act{grid-column:3;grid-row:1 / span 2;align-self:start;min-width:var(--touch);min-height:var(--touch)}
+  .space-list-row>:is(.space-list-main,.space-file-name){grid-column:2}
+  .space-list-facts{display:flex;flex-wrap:wrap;align-items:center;column-gap:var(--s3);grid-column:2;grid-row:2;min-width:0;line-height:var(--s5)}
+  .space-list-facts>.space-list-places{order:-1;flex:1 1 100%;min-width:0}
+  .space-list-from{flex-wrap:wrap}
+  .space-list-from .truncate{white-space:normal}
 }
 
 /* Workspace contact cards (16 Dec, ORCH-4229, owner picked draft B on ORCH-4219): the Relay page's "Workspaces you can

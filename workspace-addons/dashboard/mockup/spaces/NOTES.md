@@ -19,3 +19,10 @@ Not here yet (later Spaces tickets): the lead helper card and its first plan, "+
 - `review-in-spaces.html`: the main Review with only the questions outside Spaces and the "In Spaces" block under
   the Needs you list (a phone: right under the answers).
 - `space-review.js` and `space-review-data.js` draw the cards with the master's review deck; nothing is saved.
+
+## Files and Links (ORCH-4511, owner picked draft C on ORCH-4511, 18 Dec 2026)
+- `files.html` and `links.html`: the Files tab and the new Links tab as the dashboard draws them (captured from the real
+  page on a seeded workspace): count and search, newest first under Today / Yesterday / This week / Earlier, a click on
+  a column head orders by it ("Sorted by … · Back to newest first"), a phone has a Sort menu; Links: every link of the
+  space's tickets (on a ticket, evidence of a step, in a note), one row per address with "also on"; Copy link per row.
+  Space notes fold to one line with their first words. The drafts A, B and C of that round are deleted.
