@@ -910,7 +910,7 @@ async function reviewSwitch(key) {
   reviewSwitchBusy.delete(key);
   if (!r.ok) window.orch.toast(String(r.text || 'Could not save it.').slice(0, 200), 'error');
   render();
-  if (typeof document === 'object') document?.querySelector?.('[data-key="review-switch-' + key + '"]')?.focus?.();  // the keyboard stays on the switch
+  if (typeof document === 'object') document?.querySelector?.('[data-key="review-switch-' + key + '"]')?.focus();  // the keyboard stays on the switch
   return r;
 }
 // ORCH-1616 (owner's look stop: the badge said 4 above a page that listed 3): the Review page lists everything the
