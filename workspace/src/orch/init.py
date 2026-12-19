@@ -49,6 +49,10 @@ def init(root: Path, code: str | None = None, new: bool | None = None) -> list[s
     if diag_src.is_dir():  # how an agent reads a problem report (read-only)
         skills.install_skill(root, "orch-diagnose", diag_src)
         skills.set_block(root, "orch-diagnose", skills.read_block(diag_src, "orch-diagnose"))
+    maker_src = skills.packaged_skills_dir() / "orch-addon-maker"
+    if maker_src.is_dir():  # how a helper makes an add-on in this workspace (ORCH-4321)
+        skills.install_skill(root, "orch-addon-maker", maker_src)
+        skills.set_block(root, "orch-addon-maker", skills.read_block(maker_src, "orch-addon-maker"))
     from orch import skillrender
 
     skillrender.sync_github(root)  # orch-github only where the fact holds (github.com remote and gh)
