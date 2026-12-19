@@ -229,11 +229,13 @@ def test_member_stays_quiet_unless_named_and_tells_the_host_when_its_helper_read
     monkeypatch.setenv("CLAUDECODE", "1")  # the helper reads its inbox
     code, out, _ = run("relay", "inbox")
     assert code == 0 and "Pilatus, the letter?" in out
-    (ack,) = [m for m in rel.sent if m["to"] == FIN]
+    # the timed "Seen" receipt (every SEEN_EVERY s) may also go to the host on a slow computer: not counted
+    told = lambda: [m for m in rel.sent if m["to"] == FIN and "seen" not in m["body"]]  # noqa: E731
+    (ack,) = told()
     assert ack["body"]["update"]["kind"] == "note" and "mentions" not in ack["body"]
     assert ack["reply_to"] == mine["id"]
     run("relay", "inbox")  # shown again: told only once
-    assert len([m for m in rel.sent if m["to"] == FIN]) == 1
+    assert len(told()) == 1
 
 
 def test_member_reply_carries_the_picked_names(proj, run, rel, member):
