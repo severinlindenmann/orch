@@ -2683,12 +2683,19 @@ def set_status(
             _note_agent_finish(ticket, actor)
         if target in ("review", "done") and old not in ("review", "done"):
             moved["finished"] = True
+            if actor.startswith("agent:") and isinstance(ticket.get("proof_check"), dict):
+                moved["challenge"] = True  # ORCH-4329: checked by the program, so the challenger looks too
         note_results(root, ticket, _result_by(by))
 
     moved: dict = {}
     t = apply_op(root, tid, op, by=by)[0]  # apply_op takes the copy away of a done/closed ticket
     if moved:
         space_report(root, t, "finished")
+    if moved.get("challenge"):
+        from orch import challenger
+
+        with contextlib.suppress(Exception):  # its own process; a start problem never holds the move
+            challenger.start(root, t["id"])
     return t
 
 

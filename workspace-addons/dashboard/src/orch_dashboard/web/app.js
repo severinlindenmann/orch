@@ -552,7 +552,7 @@ function pageRoute() {
   if (hash === '#spaces' && !snapshot && typeof spacesPage === 'function') return {kind:'spaces', hash:'#spaces'};
   // Rules (ORCH-4334, pages/rules.js): one timeline of who changed what helpers may do
   if (hash === '#rules' && !snapshot && typeof rulesPage === 'function') return {kind:'rules', hash:'#rules'};
-  const spaceAt = /^#space\/(s_[a-z0-9]{6,16})(?:\/(files|review))?$/.exec(hash);
+  const spaceAt = /^#space\/(s_[a-z0-9]{6,16})(?:\/(files|review|chat))?$/.exec(hash);  // Chat: ORCH-4227, pages/spacechat.js
   if (spaceAt && !snapshot && typeof spacePage === 'function') {
     const rest = spaceAt[2] === 'review' ? (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term)=/.test(p)).join('&') : '';
     return {kind:'space', id:spaceAt[1], tab:spaceAt[2] || 'work', hash:'#space/' + spaceAt[1] + (spaceAt[2] === 'review' ? '/review' + (rest ? '?' + rest : '') : '')};
@@ -819,6 +819,7 @@ function render(arrived = new Set()) {
   if (r.kind === 'review' || (r.kind === 'space' && r.tab === 'review')) mountReview(main);
   if (r.kind === 'docs') mountDocs(main, r);
   if (r.kind === 'chat' && typeof mountChatBoxes === 'function') mountChatBoxes(main);
+  if (r.kind === 'space' && typeof mountSpaceChat === 'function') mountSpaceChat(main);  // the Chat tab's panes (pages/spacechat.js, ORCH-4227)
   if (r.kind === 'ticket' && typeof mountTicketDrops === 'function') mountTicketDrops(main);  // the drop place (pages/ticket.js, ORCH-4281)  // the Chat message box (pages/chat.js)
   if (typeof mountLiveBrowse === 'function') mountLiveBrowse(main);
   if (r.kind === 'new') mountNewTicket(main);

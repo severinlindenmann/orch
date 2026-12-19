@@ -21,7 +21,8 @@ commit keeps a 'pending' status that says "host full, try later", gets no re-run
 picks nothing for WINVM_HOST_FULL_PAUSE seconds (default 30 min); then the commit runs again. A clone stopped mid-run
 (exit 77) is read from 'winvm ls', which the tested code could cause itself (a shutdown inside Windows): after
 WINVM_HOST_FULL_MAX such results (default 4) the same commit counts as failed. A refused start (76) is never counted;
-a real failure followed by host full on the re-run stays a failure.
+a real failure followed by host full on the re-run stays a failure. Tests still moving at run.sh's time limit (exit 78,
+a busy host runs the clone at background priority) are "host busy, try later" too, counted like 77 (ORCH-4532).
 
     dispatch.py [--once] [--dry-run]       env: ORCH_REPO_DIR (git clone to fetch into), WINVM_OUT (results)
 """
@@ -46,9 +47,12 @@ VARIABLE = "WINDOWS_RUNNER"
 NIGHTLY_HOUR_UTC = 1
 HOST_FULL_RC = 76  # run.sh: the host guard refused to start the clone (the tested code cannot cause that)
 HOST_STOPPED_RC = 77  # run.sh: the clone was found paused or stopped after a failed step (counted, see main)
+HOST_SLOW_RC = 78  # run.sh: the tests were still moving at the time limit (counted like 77: slow code looks the same)
 HOST_FULL = "host full"
 HOST_STOPPED = "host stopped"
-TRY_LATER = (HOST_FULL, HOST_STOPPED)
+HOST_SLOW = "host slow"
+TRY_LATER = (HOST_FULL, HOST_STOPPED, HOST_SLOW)
+COUNTED = (HOST_STOPPED, HOST_SLOW)
 HERE = Path(__file__).resolve().parent
 TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 
@@ -202,6 +206,8 @@ def outcome_of(rc: int, why: str, mins: int) -> tuple[str, str]:
         return HOST_FULL, f"{why}: host full, try later (the host guard refused to start the Windows VM)"
     if rc == HOST_STOPPED_RC:
         return HOST_STOPPED, f"{why}: host full, try later (the host guard paused or stopped the Windows VM)"
+    if rc == HOST_SLOW_RC:
+        return HOST_SLOW, f"{why}: host busy, try later (the tests were still running at the time limit)"
     if rc == 0:
         return "success", f"{why}: passed in {mins} min on a fresh Windows VM"
     return "failure", f"{why}: failed (exit {rc}) in {mins} min on a fresh Windows VM"
@@ -297,7 +303,7 @@ def main() -> int:
                 else:
                     text += " (after one re-run)"
             stops = st.setdefault("host_stopped", {})  # per commit, kept until that commit has a final result
-            if outcome == HOST_STOPPED:
+            if outcome in COUNTED:
                 stops[sha] = stops.pop(sha, 0) + 1
                 for old in list(stops)[:-20]:  # commits skipped since: keep the newest 20
                     del stops[old]

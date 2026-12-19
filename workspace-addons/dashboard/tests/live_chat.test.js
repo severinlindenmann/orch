@@ -450,6 +450,17 @@ test('ORCH-3977: while text in the chat is selected a redraw waits, so copy work
   assert.equal(page.liveChatSelecting({contains: () => false}), false);
 });
 
+// ORCH-4227: a space lead's report line (orch.spacelead) is a report card row (pages/spacechat.js draws it)
+test('a lead report line is a report row in the Live chat, never a plain event', () => {
+  const rows = C.liveChatModel({id:'t_lead01', history:[
+    {at:'2026-12-16T10:40:00Z', by:'orch', text:'Report: FM-15 asks: Which payment provider first?', report:{id:'r1', event:'asked', ticket:'t_aaa111', question:'q1'}},
+    {at:'2026-12-16T10:41:00Z', by:'human:Severin', text:'Can you also make it work offline?', chat_message:true},
+  ]});
+  assert.equal(rows.map(r => r.w).join(','), 'r,y');
+  assert.equal(rows[0].report.id, 'r1');
+  assert.equal(rows[0].text, 'FM-15 asks: Which payment provider first?');
+});
+
 // ORCH-4307 (draft A of ORCH-4303): Run here under a command in a helper's message
 test('a command the helper offers only as a fallback is marked, the next step is not', () => {
   const parts = C.liveCmdParts('To unblock it, type this here:\n`xattr -d com.apple.quarantine /opt/x`\n'
