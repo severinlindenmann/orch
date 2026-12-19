@@ -922,9 +922,9 @@ def build(root: Path, now: datetime | None = None) -> dict:
                 "title": "When a script fails",
                 "items": [
                     {
-                        "title": "Let a helper find out why",
-                        "subtitle": "It reads what the script printed and proposes a fix. You choose: Fix now, "
-                        "Try again or Leave it.",
+                        "title": "Helper check",
+                        "subtitle": "A helper reads what the failed script printed and proposes a fix. You choose: "
+                        "Fix now, Try again or Leave it.",
                         "toggle": {
                             "on": on,
                             "label": "When a script fails, let a helper find out why",
