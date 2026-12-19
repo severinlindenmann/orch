@@ -49,23 +49,8 @@ LOOKING = "A helper is looking for the cause; this card gets its answer."
 PERSON_ONLY = "Fix now counts only when a person chooses it."
 # Fix now runs the script again at once only when every changed file is plain data: these endings, and not one of
 # the files tools read to decide what runs (RUNS). Anything else takes the script's allow back (fail closed).
-DATA = frozenset(
-    {
-        ".txt",
-        ".csv",
-        ".tsv",
-        ".md",
-        ".json",
-        ".yaml",
-        ".yml",
-        ".toml",
-        ".ini",
-        ".cfg",
-        ".conf",
-        ".xml",
-        ".log",
-    }
-)
+DATA = frozenset({".txt", ".csv", ".tsv", ".md", ".log"})
+RUNS_PREFIX = ("requirements", "constraints", "cmakelists")  # .txt files tools read to install or build
 RUNS = frozenset(
     {
         *("package.json", "package-lock.json", "pnpm-workspace.yaml", "deno.json", "tsconfig.json"),
@@ -231,10 +216,30 @@ def snapshot(root: Path, name: str) -> dict[str, str]:
             snap[p.relative_to(base).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
         except OSError:
             continue
-    p = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".", ":(exclude).orch")
-    if p is not None and p.returncode == 0:
-        snap[GIT_STATUS] = hashlib.sha256(p.stdout).hexdigest()
+    g = _git_state(root)
+    if g is not None:
+        snap[GIT_STATUS] = g
     return snap
+
+
+def _git_state(root: Path) -> str | None:
+    """One hash of what differs from the last commit outside .orch: the diff itself and every untracked file's
+    content (at most MAX_SNAPSHOT files), so a helper's edit of a file that was changed already is seen too."""
+    where = ("--", ".", ":(exclude).orch")
+    st = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", *where)
+    if st is None or st.returncode != 0:
+        return None
+    h = hashlib.sha256(st.stdout)
+    d = _git(root, "diff", "HEAD", "--binary", *where)
+    h.update(d.stdout if d is not None and d.returncode == 0 else b"?")
+    base = root.resolve()
+    rows = [r for r in st.stdout.decode("utf-8", "replace").split("\0") if r.startswith("?? ")]
+    for r in rows[:MAX_SNAPSHOT]:
+        try:
+            h.update(r.encode() + hashlib.sha256((base / r[3:]).read_bytes()).digest())
+        except OSError:
+            h.update(r.encode())
+    return h.hexdigest()
 
 
 def changed_since(root: Path, before: dict) -> list[str]:
@@ -251,10 +256,7 @@ def snapshot_like(root: Path, before: dict) -> dict[str, str | None]:
     out: dict[str, str | None] = {}
     for rel in before or {}:
         if rel == GIT_STATUS:
-            p = _git(
-                root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".", ":(exclude).orch"
-            )
-            out[rel] = hashlib.sha256(p.stdout).hexdigest() if p is not None and p.returncode == 0 else None
+            out[rel] = _git_state(root)
             continue
         try:
             out[rel] = hashlib.sha256((base / rel).read_bytes()).hexdigest()
@@ -284,6 +286,28 @@ def start_or_card(root: Path, t: dict, name: str, text: str, now: datetime) -> N
     from .loop import ask_failure
 
     tid = t["id"]
+    snap = snapshot(root, name) if on_for(root, t) else {}  # git can take a while: never under the lock
+    try:
+        why_not = _claim(root, t, name, text, now, snap)
+    except RuntimeError:  # the lock is busy: the failure still gets its card
+        why_not = ""
+    if why_not is None:
+        _start(root, tid, name, text)
+        return
+    try:
+        if on_for(root, t):
+            clear_after_fix(root, tid, name)
+    except RuntimeError:
+        pass
+    if why_not:
+        ask_card(root, tid, text, [why_not])
+    else:
+        ask_failure(root, tid, text)
+
+
+def _claim(root: Path, t: dict, name: str, text: str, now: datetime, snap: dict) -> str | None:
+    """may_check and the claim of the check (its record and count) in one step under the lock."""
+    tid = t["id"]
     with _locked(root):
         why_not = may_check(root, orchcli.ticket(root, tid) or t, name, now)
         if why_not is None:
@@ -293,20 +317,9 @@ def start_or_card(root: Path, t: dict, name: str, text: str, now: datetime) -> N
             update_state(
                 root,
                 tid,
-                **{
-                    STATE: {"script": name, "at": _fmt(now), "text": text, "snap": snapshot(root, name)},
-                    COUNTS: counts,
-                },
+                **{STATE: {"script": name, "at": _fmt(now), "text": text, "snap": snap}, COUNTS: counts},
             )
-    if why_not is None:
-        _start(root, tid, name, text)
-        return
-    if on_for(root, t):
-        clear_after_fix(root, tid, name)
-    if why_not:
-        ask_card(root, tid, text, [why_not])
-    else:
-        ask_failure(root, tid, text)
+    return why_not
 
 
 def _start(root: Path, tid: str, name: str, text: str) -> None:
@@ -405,15 +418,15 @@ def _bad_path(root: Path, rel: str) -> str | None:
     return None
 
 
-def diff_files(root: Path, patch: Path) -> dict[str, list[int]]:
+def diff_files(root: Path, raw: bytes) -> dict[str, list[int]]:
     """{path: [added, removed]} as git reads the diff (git apply --numstat -z); FixError for anything orch will not
     apply. The list git gives is the one every check uses, so the card, the checks and the apply see the same files."""
     try:
-        text = patch.read_bytes().decode("utf-8")
-    except (OSError, UnicodeDecodeError):
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
         raise FixError("The diff is not plain UTF-8 text.") from None
     _refuse_text(text)
-    p = _git(root, "apply", "-p1", "--numstat", "-z", str(patch))
+    p = _git(root, "apply", "-p1", "--numstat", "-z", data=raw)
     if p is None or p.returncode != 0:
         raise FixError("git cannot read the diff. Write it as git diff does: a/<path> and b/<path>.")
     files: dict[str, list[int]] = {}
@@ -477,9 +490,9 @@ def propose(root: Path, tid: str, name: str, cause: str, fix: str | None, diff_p
             raise FixError("The diff is too big for one card (64 KB at most).")
         stored = _stored(root, tid, name)
         stored.write_bytes(raw)
-        files = diff_files(root, stored)
+        files = diff_files(root, raw)
         changed = changed_since(root, cur.get("snap") or {})
-        ok = (q := _git(root, "apply", "-p1", "--check", str(stored))) is not None and q.returncode == 0
+        ok = (q := _git(root, "apply", "-p1", "--check", data=raw)) is not None and q.returncode == 0
         if changed:
             facts.append(
                 "The helper changed "
@@ -556,6 +569,7 @@ def runs_something(root: Path, rel: str, argv: list[str]) -> bool:
         rel.casefold() in named
         or path.suffix.casefold() not in DATA
         or path.name.casefold() in RUNS
+        or path.name.casefold().startswith(RUNS_PREFIX)
         or any(p.startswith(".") for p in path.parts)
         or (full.is_file() and os.name != "nt" and os.access(full, os.X_OK))
     )
@@ -580,7 +594,10 @@ def fix_now(root: Path, t: dict, q: dict, start_script) -> str:
         )
         return "person"
     with _locked(root):
-        update_state(root, tid, **{STATE: {**_fix(root, tid), "offer": False}})
+        now_fix = _fix(root, tid)
+        if not now_fix.get("offer") or now_fix.get("sha") != cur.get("sha"):
+            return "gone"  # another pass took this Fix now already
+        update_state(root, tid, **{STATE: {**now_fix, "offer": False}})
     stored = _stored(root, tid, name)
     try:
         raw = stored.read_bytes()
@@ -590,12 +607,12 @@ def fix_now(root: Path, t: dict, q: dict, start_script) -> str:
         _ask(root, tid, f"The proposed fix for {name} is gone, so nothing was changed.", [])
         return "gone"
     try:
-        files = diff_files(root, stored)
+        files = diff_files(root, raw)
     except FixError:
         files = None
-    p = _git(root, "apply", "-p1", "--check", str(stored)) if files else None
+    p = _git(root, "apply", "-p1", "--check", data=raw) if files else None
     if p is not None and p.returncode == 0:
-        p = _git(root, "apply", "-p1", "--whitespace=nowarn", str(stored))
+        p = _git(root, "apply", "-p1", "--whitespace=nowarn", data=raw)
     if files is None or p is None or p.returncode != 0:
         _ask(
             root,

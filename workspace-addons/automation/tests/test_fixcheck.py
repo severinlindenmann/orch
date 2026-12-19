@@ -297,20 +297,19 @@ def test_at_most_three_checks_a_day(ws):
     ],
 )
 def test_diffs_orch_will_not_apply_are_refused(ws, diff, words):
-    p = ws / "p.diff"
-    p.write_text(diff)
     with pytest.raises(fixcheck.FixError, match=words):
-        fixcheck.diff_files(ws, p)
+        fixcheck.diff_files(ws, diff.encode())
 
 
 def test_a_path_with_spaces_and_a_comment_line_are_read_as_git_reads_them(ws):
     (ws / "my notes.sql").write_text("-- old\nselect 1;\n")
-    p = ws / "p.diff"
-    p.write_text(
+    diff = (
         "diff --git a/my notes.sql b/my notes.sql\n--- a/my notes.sql\n+++ b/my notes.sql\n"
         "@@ -1,2 +1,2 @@\n--- old\n+-- new\n select 1;\n"
     )
-    assert fixcheck.diff_files(ws, p) == {"my notes.sql": [1, 1]}
+    assert fixcheck.diff_files(ws, diff.encode()) == {"my notes.sql": [1, 1]}
+    assert fixcheck.runs_something(ws, "requirements.txt", []) and fixcheck.runs_something(ws, "app.json", [])
+    assert not fixcheck.runs_something(ws, "data/setting.txt", [])
     assert fixcheck.runs_something(ws, "my notes.sql", [])  # .sql is not plain data: the allow is asked again
 
 
@@ -382,3 +381,22 @@ def test_the_page_shows_the_switch_only_with_a_script_repeat_and_it_flips(ws):
     assert actions.act(ws, "fix-failed", "workspace", "human:sam")["on"] is False
     with pytest.raises(actions.Bad):
         actions.act(ws, "fix-failed", "t_fix00001", "human:sam")
+
+
+def test_a_helper_edit_of_a_file_changed_already_is_seen(ws):
+    import subprocess
+
+    git = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+    subprocess.run([*git, "init", "-q"], cwd=ws, check=True, capture_output=True)
+    (ws / "notes.txt").write_text("one\n")
+    subprocess.run([*git, "add", "notes.txt"], cwd=ws, check=True, capture_output=True)
+    subprocess.run([*git, "commit", "-qm", "x"], cwd=ws, check=True, capture_output=True)
+    switch_on(ws)
+    (ws / "notes.txt").write_text("two\n")  # changed already before the check
+    tid = setup(ws)
+    run_script(ws, tid)
+    (ws / "notes.txt").write_text("three\n")  # the helper changed it again: git status looks the same
+    propose(ws, tid)
+    (q,) = open_q(ws, tid)
+    assert "Fix now" not in q["options"]
+    assert any("files of this workspace" in f for f in q["facts"])
