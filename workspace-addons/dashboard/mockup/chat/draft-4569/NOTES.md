@@ -1,4 +1,4 @@
-# ORCH-4569: Chat with your helpers like ChatGPT (five drafts, nothing picked yet)
+# ORCH-4569: Chat with your helpers like ChatGPT (five drafts; the owner picked E, round 4 makes E the full chat)
 
 Owner's words (19 Dec 2026): "add a chat function like any other provider has in web like chatgpt etc.. a similar
 interface. maybe combined with live, make me some visuell drafts, the idea is a user can easly direcltx chat with his
@@ -11,7 +11,7 @@ Start at `index.html`. Each draft has the same four screens: `x-start.html` (emp
 `x-space.html` (bigger work becomes a space with tickets, or one epic with sub-tickets). E also has `e-error.html`
 (the helper did not answer, Try again) and `e-offline.html`.
 
-- **E · The mix (recommended mix)**: A's start and list of chats, C's card in the chat with B's list of steps, a
+- **E · The mix (PICKED; round 4 below)**: A's start and list of chats, C's card in the chat with B's list of steps, a
   "Make a ticket" button always in the message box (it opens that same card), one slim line above the box while a
   helper works ("Helper is working on ORCH-612 · Step 2 of 3 · Stop", with a thin bar), a "Needs you" card in the
   chat that one click answers. On the phone the card shows its title and buttons together (no intro line, short
@@ -30,6 +30,67 @@ Start at `index.html`. Each draft has the same four screens: `x-start.html` (emp
   page keeps its size under the scrim, nothing is scaled); on the phone it is the whole screen. While it lies over
   the page the page is inert, Tab stays in the chat, Escape closes it and focus goes back to the Chat button. It is
   not the browser's own modal dialog, because that would also lock the draft bar on top (draft chrome, not product).
+
+## Round 4: E is the full chat (A to D stay as the record)
+
+New screens, all in E: `e-files.html` (5 · Files), `e-answer.html` (6 · Long answer), `e-command.html`
+(7 · A command), `e-terminal.html` (8 · Terminal). The six older E screens got the same message box, rich text
+and message actions.
+
+- **Files.** Drag files over the chat: "Drop files to add them". Added files are chips above the box (small picture
+  or kind, size, ×, a bar while it uploads); a pasted picture becomes a chip too. The helper hands files back in
+  the chat: picture, sound with player, video with poster, PDF with its first page, a document (rendered, folded
+  after about twelve lines, "Show all"), a table, a text file. One click opens any of them big; Escape closes and
+  focus goes back to the file. A preview that is new shows the loading look first.
+- **Rich answers.** Headings, lists, bold, links, a table, a quote, code with its language and Copy. An older long
+  answer is folded ("Show the whole answer · 1 min to read"); the newest never is. Copy copies the text as written.
+- **A command the helper needs.** The OK card: "Helper asks to run a command", why, the command, Allow once /
+  Don't allow / Open terminal. Allow once: what it prints comes line by line in a dark block in the chat (last 8
+  lines, "Show all 12 lines", "Open terminal"), ending "Done in 3 s" or a red "Failed, exit 1" with Try again.
+  Don't allow: "Not allowed. The helper goes on without it." A sign-in only you can do is the master's command card
+  (Copy, Run in terminal: it types the command into your terminal, you press Enter).
+- **A command you run.** "+" in the box: Add files, Make a ticket, Run a command. Command mode: "$", mono, the
+  button says Run, Escape (or "Back to the chat") leaves. What it printed shows in the same block. No typed words.
+- **Terminal beside the chat.** Opens from the three dots, the OK card and under any command block. A split with
+  a line you can drag (or move with the arrow keys), × closes, the chat stays usable. Under 1520 px the list of
+  chats folds away (one button brings it back; the terminal keeps its width and the chat's top line drops the
+  title). On a phone it is the whole screen with "Back to chat".
+- **Actions on a message.** On hover or focus (three dots on a phone): yours Copy and "Edit and send again" (the
+  text goes back into the box; sending replaces the message and what came after), the helper's Copy and Try again.
+  The newest answer keeps its actions in view.
+- **The box.** Grows to eight lines, then scrolls; Shift+Enter is a new line; Send turns into Stop while the helper
+  writes or a command runs; a soft glow while you type; it floats over the chat with a fade.
+- **Feel.** One reading column (744 px) in the middle, more air between messages, the top line gets a hairline
+  once you scroll. Motion: previews fade in, the command block and the terminal come by transform and opacity only
+  (the terminal slides in from the right with `--ease-move`), reduce motion shows the end states.
+- Round-3 nits fixed: "Keep chatting" stays on the buttons' line at 1280; the phone card shows the ticket icon once.
+
+Master parts used as they are (no copies): `UI.result` and its big overlay (results.js), `FileViewer.renderMd`,
+`UI.composer` (layout box: chips, progress, paste, drop), `UI.runCard`, the OK card look (`.live-ask`, `.live-ok-t`,
+`.live-ok-cmd`), the `.term` block, `UI.term` with xterm, `UI.paneSplit`, `.msg-fold`, `UI.statusIcon`, overlay.js.
+
+Looks built in `draft.css` because the master has no such state yet (for the build ticket to move into the master):
+- the row of actions under a message (hover, focus, three dots on a phone);
+- a code block's top line with the language and Copy; a table that scrolls sideways inside an answer;
+- the foot of a command block in the chat (state, Try again, Show all, Open terminal) and its "last 8 lines" height;
+- the "+" menu in the box, command mode ("$", the hint line, Run), the "changing your message" line;
+- the terminal as a full-screen sheet on a phone; the terminal pane's head and the slide-in;
+- the box floating with a fade and the focus glow; the chat list folded beside the terminal;
+- the OK card inside a chat (the master styles it only inside a Live pane, so the draft wraps it in that pane's body);
+- an uploading chip: the master drops the size under the small picture, here it stays under the name.
+
+Different from the brief, and why:
+- The big preview is the master's result overlay, not `FileViewer.open`: the file viewer reads from the server
+  (`/api/file`) and a static draft has none. The overlay shows the same kinds; the build should decide which one.
+- The upload bar is acted (a slowed file read); `?files=1` holds one chip at 61 %.
+- The terminal shows a fixed picture of a session (52 columns), it does not run anything.
+
+More addresses for pictures: `?files=1`, `?drop=1`, `?viewer=<picture|video|audio|pdf|csv|txt|md>`, `?open=1`,
+`?mode=command`, `?typed=<command>`, `?term=1`, `?term=own`, `e-command.html?done=running|done|failed|denied`.
+
+Open for the build ticket: which commands may run from the chat and who may allow them; whether "Allow once" can
+become "always for this ticket"; where a command you run yourself runs (which folder, which rights); size limits and
+a file that fails to upload; whether Try again keeps the old answer.
 
 The same in every draft (round 3, after the third challenge):
 - One way to make a ticket: every entry opens the same filled-in card, and only the card's buttons make or start
