@@ -208,6 +208,28 @@ def _bars(row: dict) -> list[dict]:
     return bars
 
 
+def _model_bars(row: dict) -> list[dict]:
+    """ORCH-4397: one bar per model week the switcher reports for a subscription, with its stop (rule
+    `model_stops`). A model the switcher does not report gets no bar: no stop can be judged for it."""
+    stops = row["rule"].get("model_stops") or {}
+    out = []
+    for m in store.MODEL_FAMILIES:
+        u = (row.get("model_use") or {}).get(m)
+        if u is None:
+            continue
+        out.append(
+            {
+                "model": m,
+                "label": m.capitalize() + " this week",
+                "unit": "%",
+                "used": u.get("pct"),
+                "resets_at": u.get("resets_at"),
+                "stop": stops.get(m),
+            }
+        )
+    return out
+
+
 def others_view(rows: list[dict], root: Path) -> dict:
     """The shown-only subscriptions (others.py) as page tiles, and the ones a person can still turn on."""
     from . import others
@@ -420,6 +442,7 @@ def build(data: dict, root: Path) -> dict:
                 "state": _state(row),
                 "missing": bool(row.get("missing")),  # gone from the switcher, also while it is off
                 "bars": _bars(row),
+                "model_bars": _model_bars(row),
                 "limits": [dict(lim) for lim in rule["limits"]],
                 "periods": list(store.allowed_periods(row)),
                 "unit": store.default_unit(row),
@@ -514,3 +537,45 @@ def build(data: dict, root: Path) -> dict:
         "others": others_view(data.get("others") or [], root),
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)
     }
+
+
+def stops(data: dict, root: Path) -> dict:
+    """ORCH-4397: what Settings > Your helper shows under Subscriptions: every account in its order; a subscription
+    with one row per window (5 hours, week) and per model week the switcher reports, each with how far it is, when
+    it starts again and its stop (None: no stop); an API credit or helper tool as one line. Labels, numbers and
+    times only (R5.2)."""
+    view = build(data, root)
+    out = []
+    for a in sorted(view["accounts"], key=lambda x: x["order"]):
+        row = {"id": a["id"], "label": a["label"], "type": a["type"], "on": a["on"], "state": a["state"]}
+        if a["type"] == "subscription" and not a.get("gateway"):
+            row["rows"] = [
+                {
+                    "window": b["period"],
+                    "label": b["label"],
+                    "used": b.get("used"),
+                    "resets_at": b.get("resets_at"),
+                    "stop": b.get("limit"),
+                }
+                for b in a["bars"]
+                if b.get("unit") == "%" and b["period"] in ("5h", "week")
+            ]
+            row["rows"] += [
+                {
+                    "model": m["model"],
+                    "label": m["model"].capitalize(),
+                    "used": m.get("used"),
+                    "resets_at": m.get("resets_at"),
+                    "stop": m.get("stop"),
+                }
+                for m in a.get("model_bars") or []
+            ]
+        else:
+            c = a.get("credit") or {}
+            row["spent_month"] = c.get("spent_month")
+            row["limits"] = [
+                {"value": lim["value"], "unit": lim.get("unit"), "period": lim["period"]}
+                for lim in a["limits"]
+            ]
+        out.append(row)
+    return {"accounts": out}
