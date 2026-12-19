@@ -1,0 +1,120 @@
+/* ORCH-4575 drafts of the Webhooks page. Draft looks only (design system rule 3): tokens only, every rule under a
+   draft's own body class. When the owner picks, the chosen looks move into widgets.css with a gallery entry and this
+   folder is deleted. */
+
+/* Shared by the three drafts */
+/* the small square that says which way a webhook goes (coming in: neutral, going out: blue) */
+:is(body.dr-4575-a,body.dr-4575-b,body.dr-4575-c,body.dr-4575-d,body.dr-4575-e) .wh-dir{display:grid;place-items:center;flex:none;width:var(--s6);height:var(--s6);border-radius:var(--r1);background:var(--surface-3);color:var(--text-muted)}
+:is(body.dr-4575-a,body.dr-4575-b,body.dr-4575-c,body.dr-4575-d,body.dr-4575-e) .wh-dir[data-dir=out]{background:var(--info-soft);color:var(--info)}
+/* what a call sent: text from outside, quoted, never a link */
+:is(body.dr-4575-a,body.dr-4575-b,body.dr-4575-c,body.dr-4575-d,body.dr-4575-e) .wh-quote{display:grid;gap:var(--s1);width:100%;min-width:0;margin:0}
+:is(body.dr-4575-a,body.dr-4575-b,body.dr-4575-c,body.dr-4575-d,body.dr-4575-e) .wh-quote-box{min-width:0;padding:var(--s2) var(--s3);border-left:var(--space-0) solid var(--border-strong);border-radius:0 var(--r1) var(--r1) 0;background:var(--bg)}
+:is(body.dr-4575-a,body.dr-4575-b,body.dr-4575-c,body.dr-4575-d,body.dr-4575-e) .wh-quote blockquote{margin:0;color:var(--text-muted);font-family:var(--font-mono);font-size:var(--fs-meta);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+:is(body.dr-4575-a,body.dr-4575-b,body.dr-4575-c,body.dr-4575-d,body.dr-4575-e) .wh-quote blockquote.is-capped{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;line-clamp:6;overflow:hidden}
+:is(body.dr-4575-a,body.dr-4575-b,body.dr-4575-c,body.dr-4575-d,body.dr-4575-e) .wh-quote-more{justify-self:start}
+:is(body.dr-4575-a,body.dr-4575-b,body.dr-4575-c,body.dr-4575-d,body.dr-4575-e) .wh-nowrap{white-space:nowrap}
+:is(body.dr-4575-a,body.dr-4575-b,body.dr-4575-c,body.dr-4575-d,body.dr-4575-e) .wh-held h3{margin:0}
+
+/* Draft A: one list */
+body.dr-4575-a .wh-name{display:flex;align-items:center;gap:var(--s3);padding-block:var(--s1)}
+body.dr-4575-a .wh-name-t{display:grid;min-width:0;white-space:nowrap}
+body.dr-4575-a .wh-num{text-align:right;white-space:nowrap}
+body.dr-4575-a button.wh-short{width:100%;border-width:1px 0 0;border-style:solid;border-color:var(--border);background:none;font:inherit;text-align:left;cursor:pointer}
+body.dr-4575-a button.wh-short:first-child{border-top-width:0}
+body.dr-4575-a .wh-sec{margin-top:var(--s5)}
+body.dr-4575-a .wh-sec>h3{margin:0 0 var(--s2)}
+body.dr-4575-a .wh-call>summary{list-style:none;cursor:pointer}
+body.dr-4575-a .wh-call>summary::-webkit-details-marker{display:none}
+body.dr-4575-a .wh-call+.wh-call{border-top:1px solid var(--border)}
+body.dr-4575-a .wh-call[open]>summary .chev{transform:rotate(180deg)}
+body.dr-4575-a .wh-call>.rlog-more{margin-left:var(--s4)}
+body.dr-4575-a .wh-confirm{flex-basis:100%;margin:0}
+body.dr-4575-a .wh-target{overflow-wrap:anywhere}
+/* on a phone the held call stays short: three lines of what was sent, the rest behind Show all of it */
+@media(max-width:720px){body.dr-4575-a .wh-quote blockquote.is-capped{-webkit-line-clamp:3;line-clamp:3}}
+
+/* Draft B: activity first */
+body.dr-4575-b .wh-strip{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
+body.dr-4575-b .wh-chip{min-height:var(--s6);padding-inline:var(--s3);color:var(--text);font:inherit;font-size:var(--fs-meta);cursor:pointer}
+body.dr-4575-b .wh-chip:hover{background:var(--surface-3)}
+body.dr-4575-b .wh-chip[aria-pressed=true]{border-color:var(--brand);background:var(--brand-soft)}
+/* the held call stays short here so the timeline starts high on the page */
+body.dr-4575-b .wh-quote blockquote.is-capped{-webkit-line-clamp:3;line-clamp:3}
+body.dr-4575-b .wh-picked{display:grid;gap:var(--s2)}
+body.dr-4575-b .wh-picked p{margin:0}
+body.dr-4575-b .wh-did{font-weight:400}
+@media(max-width:720px){
+ body.dr-4575-b .wh-chip{min-height:var(--touch)}
+ /* a phone row of the timeline is two lines: who and what, then the time and the result */
+ :is(body.dr-4575-b,body.dr-4575-e) .rlog-item>summary{grid-template-columns:var(--s4) auto minmax(0,1fr) var(--s4)}
+ :is(body.dr-4575-b,body.dr-4575-e) .rlog-item>summary>.rlog-what{grid-column:2/4;grid-row:1}
+ :is(body.dr-4575-b,body.dr-4575-e) .rlog-item>summary>.meta{grid-column:2;grid-row:2}
+ :is(body.dr-4575-b,body.dr-4575-e) .rlog-item>summary>.badge{grid-column:3;grid-row:2}
+ :is(body.dr-4575-b,body.dr-4575-e) .rlog-item>summary>.chev{grid-column:4;grid-row:1}
+ :is(body.dr-4575-b,body.dr-4575-e) .rlog-item>summary>.rlog-who{display:none}
+}
+
+/* Draft C: two columns */
+body.dr-4575-c .wh-flow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:var(--s5);align-items:start}
+body.dr-4575-c .wh-col{display:grid;gap:var(--s3);min-width:0}
+body.dr-4575-c .wh-col-h{display:grid;gap:var(--s1)}
+body.dr-4575-c .wh-col-h h2,body.dr-4575-c .wh-col-h p{margin:0}
+:is(body.dr-4575-c,body.dr-4575-d) .wh-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(calc(var(--s9) * 4 + var(--s6)),1fr));gap:var(--s4);align-items:start}
+:is(body.dr-4575-c,body.dr-4575-d) .wh-card p{margin:0}
+:is(body.dr-4575-c,body.dr-4575-d) .wh-route{overflow-wrap:anywhere}
+:is(body.dr-4575-c,body.dr-4575-d) .wh-bad{padding:var(--s2) var(--s3);border-left:var(--space-0) solid var(--danger);border-radius:0 var(--r1) var(--r1) 0;background:var(--danger-soft)}
+:is(body.dr-4575-c,body.dr-4575-d) .wh-last{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;margin:0;padding:0;list-style:none}
+:is(body.dr-4575-c,body.dr-4575-d) .wh-last-t{flex:1 1 calc(var(--s9) * 2);min-width:0;overflow-wrap:anywhere}
+:is(body.dr-4575-c,body.dr-4575-d) .wh-last li>.badge{margin-left:auto}
+:is(body.dr-4575-c,body.dr-4575-d) .wh-last li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-0) var(--s2);min-height:var(--s6);padding-block:var(--s1);border-top:1px solid var(--border)}
+body.dr-4575-c .wh-more{align-self:flex-start}
+:is(body.dr-4575-c,body.dr-4575-d) .wh-foot-note{flex-basis:100%}
+:is(body.dr-4575-c,body.dr-4575-d) .wh-foot{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
+@media(max-width:899px){body.dr-4575-c .wh-flow{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:720px){
+ body.dr-4575-c .wh-flow[data-side=in]>[data-col=out],body.dr-4575-c .wh-flow[data-side=out]>[data-col=in]{display:none}
+ :is(body.dr-4575-c,body.dr-4575-d) .wh-cards{grid-template-columns:minmax(0,1fr)}
+}
+
+/* Draft D: trouble first */
+body.dr-4575-d .wh-group{display:grid;gap:var(--s3);min-width:0}
+body.dr-4575-d .wh-group>h2{margin:0}
+body.dr-4575-d .wh-cards{grid-template-columns:repeat(auto-fill,minmax(calc(var(--s9) * 6),1fr))}
+body.dr-4575-d .wh-calm{display:flex;align-items:center;gap:var(--s2);margin:0;color:var(--text-muted)}
+body.dr-4575-d .wh-row+.wh-row{border-top:1px solid var(--border)}
+body.dr-4575-d .wh-row>summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto var(--s4);align-items:center;gap:var(--s1) var(--s3);min-height:var(--touch);padding:var(--s2) var(--s4);cursor:pointer;list-style:none}
+body.dr-4575-d .wh-row>summary::-webkit-details-marker{display:none}
+body.dr-4575-d .wh-row>summary:hover,body.dr-4575-d .wh-row[open]>summary{background:var(--surface-2)}
+body.dr-4575-d .wh-row[open]>summary .chev{transform:rotate(180deg)}
+body.dr-4575-d .wh-row-st{white-space:nowrap}
+body.dr-4575-d .wh-row-more{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3);padding:var(--s3) var(--s4) var(--s4);border-top:1px solid var(--border)}
+body.dr-4575-d .wh-row-more p{margin:0}
+body.dr-4575-d .wh-row-more .wh-foot{padding:0;border-top:0}
+@media(max-width:720px){
+ body.dr-4575-d .wh-cards{grid-template-columns:minmax(0,1fr)}
+ body.dr-4575-d .wh-row>summary{grid-template-columns:auto minmax(0,1fr) var(--s4)}
+ body.dr-4575-d .wh-row>summary>.wh-row-main{white-space:normal}
+ body.dr-4575-d .wh-row>summary>.wh-row-st{grid-column:2;grid-row:2;white-space:normal}
+ body.dr-4575-d .wh-row>summary>.chev{grid-column:3;grid-row:1}
+}
+
+/* Draft E: list with drawers (A + B) */
+body.dr-4575-e .wh-list{display:grid;gap:var(--s3)}
+body.dr-4575-e .wh-tools-r{flex-wrap:nowrap;min-width:0}
+body.dr-4575-e .wh-tools-r>.btn{flex:none;white-space:nowrap}
+body.dr-4575-e .wh-order{white-space:nowrap}
+body.dr-4575-e .wh-head{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr) calc(var(--s9) * 2 + var(--s5)) calc(var(--s9) * 3);align-items:center;gap:var(--s2) var(--s4);padding:var(--s3) var(--s4);cursor:pointer}
+body.dr-4575-e .wh-head:hover{background:var(--surface-2)}
+body.dr-4575-e .wh-tog{display:flex;align-items:center;gap:var(--s3);min-width:0;min-height:var(--s7);padding:0;border:0;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+body.dr-4575-e .wh-tog-t,body.dr-4575-e .wh-goes{display:grid;gap:var(--space-0);min-width:0}
+body.dr-4575-e .wh-acts{display:flex;align-items:center;justify-content:flex-end;gap:var(--s2);min-width:0}
+body.dr-4575-e .wh-drawer{padding-bottom:var(--s2);border-top:1px solid var(--border)}
+body.dr-4575-e .wh-more-row{padding:var(--s1) var(--s4) 0}
+body.dr-4575-e .wh-none{margin:0;padding:var(--s3) var(--s4) var(--s1)}
+@media(max-width:720px){
+ body.dr-4575-e .wh-head{grid-template-columns:minmax(0,1fr)}
+ body.dr-4575-e .wh-acts{justify-content:flex-start;min-width:0}
+ body.dr-4575-e .wh-tools-r{flex-basis:100%;flex-wrap:wrap}
+ body.dr-4575-e .wh-order{flex:1}
+ body.dr-4575-e .wh-tools-r>.input{flex-basis:100%}
+}
