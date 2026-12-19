@@ -718,6 +718,8 @@ def _write_private(path: Path, text: str, *, private: bool = True) -> None:
 
 
 _LOCKS = threading.local()
+_THREAD_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_THREAD_LOCKS_GUARD = threading.Lock()
 
 
 def _lock_held(d: Path, name: str = "keys.lock") -> bool:
@@ -754,6 +756,26 @@ def _file_lock(d: Path, name: str):
         return
     lock = d / name
     end = time.monotonic() + 10
+    # threads of this process queue here first, so only one of them at a time races other processes for the
+    # file: many threads polling one file on Windows keep it "delete pending" and starve each other (ORCH CI)
+    with _THREAD_LOCKS_GUARD:
+        inner = _THREAD_LOCKS.setdefault(k, threading.Lock())
+    if not inner.acquire(timeout=max(0.0, end - time.monotonic())):
+        raise Refused("The key store is busy. Try again.")
+    try:
+        with _held_file(lock, end):
+            held[k] = 1
+            try:
+                yield
+            finally:
+                held.pop(k, None)
+    finally:
+        inner.release()
+
+
+@contextlib.contextmanager
+def _held_file(lock: Path, end: float):
+    """The O_EXCL lock file itself, waited for until `end` (monotonic)."""
     while True:
         try:
             os.close(os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
@@ -773,11 +795,9 @@ def _file_lock(d: Path, name: str):
             if time.monotonic() > end:
                 raise Refused("The key store is busy. Try again.") from None
             time.sleep(0.02)
-    held[k] = 1
     try:
         yield
     finally:
-        held.pop(k, None)
         with contextlib.suppress(OSError):
             lock.unlink()
 
