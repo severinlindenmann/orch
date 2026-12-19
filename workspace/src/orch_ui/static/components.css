@@ -272,6 +272,17 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 textarea.input{resize:vertical;min-height:96px}
 .input[aria-invalid=true]{border-color:var(--danger)}
 input[type=checkbox],input[type=radio]{width:16px;height:16px;accent-color:var(--brand)}
+/* ORCH-4568: the kit draws every tick box itself (as it draws .switch). Brave on macOS crashed the tab ("Aw, Snap!
+   Error code: 5") when a browser-painted checkbox in a menu was ticked (Triage, Show menu: ORCH-4510), so no page
+   uses the browser's own checkbox painter. :where() keeps it at zero weight: a page's size or margin still wins. */
+:where(input[type=checkbox]:not(.switch)){appearance:none;-webkit-appearance:none;box-sizing:border-box;display:inline-grid;place-content:center;flex:none;vertical-align:middle;border:1px solid var(--border-strong);border-radius:4px;background:var(--surface-3);cursor:pointer}
+:where(input[type=checkbox]:not(.switch))::before{content:'';width:10px;height:10px;background:var(--on-brand);clip-path:polygon(14% 44%,0 59%,40% 98%,100% 24%,85% 10%,39% 68%);transform:scale(0)}
+:where(input[type=checkbox]:not(.switch)):is(:checked,:indeterminate){background:var(--brand);border-color:var(--brand)}
+:where(input[type=checkbox]:not(.switch)):checked::before{transform:scale(1)}
+:where(input[type=checkbox]:not(.switch)):indeterminate::before{height:2px;clip-path:none;transform:scale(1)}
+:where(input[type=checkbox]:not(.switch)):hover:not(:disabled,:checked,:indeterminate){border-color:var(--text-muted)}
+:where(input[type=checkbox]:not(.switch)):disabled{opacity:.45;cursor:not-allowed}
+@media (forced-colors:active){:where(input[type=checkbox]:not(.switch)){border-color:CanvasText}:where(input[type=checkbox]:not(.switch))::before{forced-color-adjust:none;background:CanvasText}}
 .check-label{display:flex;align-items:center;gap:8px;min-height:32px}
 .switch{appearance:none;position:relative;display:inline-block;width:36px;height:24px;padding:0;border:1px solid var(--border-strong);border-radius:99px;background:var(--surface-3);flex:none;cursor:pointer;margin:0}
 .switch:after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--text-muted)}
