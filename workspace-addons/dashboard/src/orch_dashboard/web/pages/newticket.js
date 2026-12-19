@@ -116,6 +116,8 @@ function ticketHelpers(settings) {
 // ORCH-1037: New ticket is its own page (#new), not a window over another page. Every New ticket button goes there;
 // Cancel goes back to the page it came from.
 let newTicketFrom = '';
+// ORCH-4500: the ticket orch just put in a space by itself ({id, space, name, icon}); its page says so once, with Undo
+let ticketSpaceAdded = null;
 function openNewTicket() {
   if (typeof snapshot !== 'undefined' && snapshot) return;
   const here = (location.hash || '#home').split('?')[0];
@@ -216,7 +218,7 @@ function ticketForm(t, {host = null} = {}) {
   const form = el('form', t ? '' : 'new-ticket-form'), fields = el('div', t ? 'form-fields' : 'form-fields new-ticket-main'), more = t ? fields : el('section', 'form-fields new-ticket-more'), inputs = {};
   if (!t) { if (!onPage) d.className = (d.className ? d.className + ' ' : '') + 'new-ticket ui-bottom-close'; d.querySelector?.(onPage ? 'h1' : 'h2')?.after?.(el('p', 'meta new-ticket-sub', 'One sentence is enough. Everything else is optional.')); }
   // The window closes with its Close button, Esc and a click on the backdrop (kit/overlay.js); dialog() puts the cursor back where it was.
-  let helpers = [], helperBox = null, sayWhat = () => {};
+  let helpers = [], helperBox = null, sayWhat = () => {}, spaceBox = null, spacePick = null;
   const helperRadios = [];
   const helperChoice = () => helperRadios.find(r => r.checked)?.value || helpers[0]?.name || '';
   let planBox = null, planLabel = null, reviewBox = null;
@@ -399,6 +401,23 @@ function ticketForm(t, {host = null} = {}) {
         helperBox.append(list);
       } else helperBox.append(el('p', 'new-ticket-helper-fixed', helpers[0].label));
     }
+    // ORCH-4500 (owner picked F, 18 Dec): a Space card on top of the right column, shown only while the workspace has
+    // an open space. Automatic: orch puts the ticket in the one space it clearly fits and the ticket says so, with Undo.
+    const openSpaces = (typeof state !== 'undefined' && Array.isArray(state?.spaces) ? state.spaces : []).filter(sp => sp && /^s_[a-z0-9]{6,16}$/.test(sp.id) && !sp.finished);
+    if (openSpaces.length) {
+      spaceBox = el('section', 'form-fields new-ticket-helper new-ticket-space');
+      spacePick = el('select', 'input'); spacePick.name = 'space'; spacePick.id = 'field-' + serial + '-space';
+      for (const [value, label] of [['auto', 'Automatic'], ['', 'No space'], ...openSpaces.map(sp => [sp.id, (sp.icon ? sp.icon + ' ' : '') + sp.name])]) {
+        const o = el('option', '', label); o.value = value; spacePick.append(o);
+      }
+      const newTicketSpace = (/^#space\/(s_[a-z0-9]{6,16})/.exec(newTicketFrom || '') || [])[1];
+      if (newTicketSpace && openSpaces.some(sp => sp.id === newTicketSpace)) spacePick.value = newTicketSpace;  // opened from a Space
+      const spaceLabel = el('label', 'new-ticket-space-row'); spaceLabel.htmlFor = spacePick.id; spaceLabel.append(el('span', 'new-ticket-side-title', 'Space'), spacePick);
+      const spaceHint = el('p', 'meta', 'orch adds it when one space clearly fits.');
+      spacePick.addEventListener('change', () => { spaceHint.hidden = spacePick.value !== 'auto'; });
+      spaceHint.hidden = spacePick.value !== 'auto';
+      spaceBox.append(spaceLabel, spaceHint);
+    }
     if (!noHelper) startWhen = ticketStartWhen(fileBar, hint, () => sayWhat(), () => 'your helper');
     const dueInput = el('input'); dueInput.type = 'hidden'; dueInput.name = 'due'; dueInput.id = 'field-' + serial + '-due-value'; inputs.due = dueInput;
     const dueToggle = el('button', 'btn outline new-ticket-date-toggle', 'No date'); dueToggle.type = 'button'; dueToggle.id = 'field-' + serial + '-due';
@@ -516,7 +535,8 @@ function ticketForm(t, {host = null} = {}) {
   };
   if (t) form.append(fields, error, reload, actions);
   else {
-    form.append(fields, ...(helperBox ? [helperBox] : []), go, more, reload);
+    form.append(fields, ...(spaceBox ? [spaceBox] : []), ...(helperBox ? [helperBox] : []), go, more, reload);
+    if (spaceBox) { form.className += ' has-space'; window.UI?.select?.enhance?.(spacePick); }
     if (!helperBox) form.className += ' no-helper';  // the optional settings take the whole right column
   }
   d.append(form);
@@ -631,7 +651,7 @@ function ticketForm(t, {host = null} = {}) {
         const previous = new Set(tickets().map(t => t.id));
         const planFirst = (startAfter || !startBtn) && !!planBox?.checked;
         const epic = epicMade = steps.some(step => ticketStepArgs(step.input.value, step.files, 'x'));
-        const args = {...base, ...(keepName ? {keep_key:keepName} : {}), ...(planFirst ? {plan_first:true} : {}), ...(epic ? {epic:true} : {}), ...(reviewBox && reviewBox.checked !== reviewDefault ? {human_review:reviewBox.checked} : {}), ...(sw && !sw.now ? {start_when:{ref:sw.ref, on:sw.on}} : {}), ...Object.fromEntries(['owner', 'due', 'done_when'].filter(k => values[k]).map(k => [k, values[k]]))};
+        const args = {...base, ...(keepName ? {keep_key:keepName} : {}), ...(planFirst ? {plan_first:true} : {}), ...(epic ? {epic:true} : {}), ...(reviewBox && reviewBox.checked !== reviewDefault ? {human_review:reviewBox.checked} : {}), ...(sw && !sw.now ? {start_when:{ref:sw.ref, on:sw.on}} : {}), ...Object.fromEntries(['owner', 'due', 'done_when'].filter(k => values[k]).map(k => [k, values[k]])), ...(spacePick?.value ? {space:spacePick.value} : {})};
         // ORCH-185: the epic and its tickets go in ONE request (all checked before anything is made) when they fit; a
         // bigger set (many pictures) still goes one ticket at a time, as before.
         const filled = epic ? steps.filter(step => ticketStepArgs(step.input.value, step.files, 'x')) : [];
@@ -685,6 +705,10 @@ function ticketForm(t, {host = null} = {}) {
       }
       if (result.ok && created) {
         sent = true;
+        // ORCH-4500: orch put it in a space by itself; the ticket page says so once, with Undo
+        const byOrch = !Array.isArray(created.history) || created.history.some(x => /^Added to the space .* by orch$/.test(x?.text || ''));
+        const sp = spacePick?.value === 'auto' && created.space && byOrch ? array(state?.spaces).find(x => x && x.id === created.space) : null;
+        ticketSpaceAdded = sp ? {id:created.id, space:sp.id, name:sp.name, icon:sp.icon || ''} : null;
         if (onPage) { await launchInto(created); return; }
         window.orch.toast(waitSent ? 'Saved. It starts by itself when ' + waitSent.label + '.' : startAfter ? (epicMade ? 'Ticket and its parts created' : 'Ticket created') : 'Saved. The ' + (epicMade ? 'ticket and its parts are' : 'ticket is') + ' open; start it when you are ready.', 'ok');
         window.orch.close(d);

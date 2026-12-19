@@ -817,7 +817,10 @@ def _ticket_parsers(sub, common):
     )
     x.add_argument("--parent", metavar="ID", help="make it a sub-ticket of this ticket")
     x.add_argument(
-        "--space", metavar="SPACE", help="put it in this space (name or id); a sub-ticket is in its parent's"
+        "--space",
+        metavar="SPACE",
+        help="put it in this space (name or id), or auto: the one space it clearly fits; "
+        "a sub-ticket is in its parent's",
     )
     x.add_argument("--owner", help="who owns it (a name)")
     x.add_argument(
@@ -3034,6 +3037,10 @@ def _main(argv: list[str] | None, watchdog) -> int:
             if argv[0] in addons.active(root) or argv[0] in addons.discover():
                 return addons.dispatch(root, argv[0], argv[1:])
             if argv[0] in addons.SHIPPED_ADDONS:  # a shipped add-on that is off here: say how to turn it on
+                raise Refused(addons.not_on_message(root, argv[0]))
+            from orch import addonown
+
+            if addonown.is_own(root, argv[0]):  # made here, not on (or changed): say how (ORCH-4321)
                 raise Refused(addons.not_on_message(root, argv[0]))
         args = parser.parse_args(argv)
         _resolve_keys(args, root)

@@ -2978,6 +2978,35 @@ def test_addon_link_runs_one_cli_call_per_click_and_checks_its_args(ws, act_orch
     assert len(seen) == n
 
 
+def test_addon_made_here_reads_its_card_and_turns_on_exactly_that(ws, act_orch, monkeypatch):
+    """Made here (ORCH-4321): Look at it reads the card, Turn on sends the card's content hash; nothing else."""
+    seen = []
+
+    class Done:
+        returncode, stdout, stderr = 0, '{"name": "printer", "hash": "' + "c" * 64 + '"}', ""
+
+    monkeypatch.setattr(actions, "_run", lambda argv, **kw: seen.append(argv) or Done())
+    digest = "c" * 64
+    code, _, _ = actions.addon_link(ws, str(act_orch), {"do": "own_read", "name": "printer"}, True)
+    assert code == 200 and seen[-1][-5:] == ["addon", "add", "printer", "--preview", "--json"]
+    code, _, _ = actions.addon_link(
+        ws, str(act_orch), {"do": "own_on", "name": "printer", "expect": digest}, True
+    )
+    assert code == 200 and seen[-1][-7:] == ["addon", "add", "printer", "--yes", "--expect", digest, "--json"]
+    n = len(seen)
+    for args in (
+        {"do": "own_on", "name": "printer"},
+        {"do": "own_on", "name": "printer", "expect": "short"},
+        {"do": "own_read", "name": "../x"},
+        {"do": "own_read"},
+    ):
+        with pytest.raises(actions.BadRequest):
+            actions.addon_link(ws, str(act_orch), args, True)
+    with pytest.raises(actions.NeedsPerson):
+        actions.addon_link(ws, str(act_orch), {"do": "own_read", "name": "printer"}, False)
+    assert len(seen) == n
+
+
 def test_only_the_owner_adds_an_add_on_from_a_link(ws, act_orch, monkeypatch):
     """Outside code runs as the owner: another person's sign-in never adds, updates or takes one back."""
     monkeypatch.setattr(actions, "_run", lambda *a, **k: pytest.fail("ran orch for another person"))
@@ -2988,3 +3017,19 @@ def test_only_the_owner_adds_an_add_on_from_a_link(ws, act_orch, monkeypatch):
                 actions.run_op(ws, str(act_orch), "addon.link", args, session=True)
     finally:
         actions.REQUEST_PERSON.reset(tok)
+
+
+# ORCH-4500: the New ticket page's Space: a space id, "auto" (the one it clearly fits), or nothing
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [("auto", "--space=auto"), ("s_abc123", "--space=s_abc123"), ("", None), (None, None)],
+)
+def test_ticket_new_space(value, want):
+    _, flags, _ = actions._ticket_new({"title": "Fix the form", "space": value})
+    assert [f for f in flags if f.startswith("--space")] == ([want] if want else [])
+
+
+@pytest.mark.parametrize("value", ["Website", "s_", "auto ", 3, ["s_abc123"]])
+def test_ticket_new_space_refuses_others(value):
+    with pytest.raises(actions.BadRequest):
+        actions._ticket_new({"title": "Fix the form", "space": value})

@@ -470,3 +470,11 @@ the page is new work, not a move, and was not built here.
 
 - `settings-inbox.html`: Settings > Inbox, one switch and level per source, locked until 30 decisions, with the
   accepted count. Made from the running dashboard on sample data.
+
+## Made here (ORCH-4321)
+
+- `settings.html`: Settings > Add-ons gets the group "Made here" (an add-on a helper made in this workspace,
+  `.orch/own-addons/<name>/`) between "From your sources" and "Get more", and a banner "<Name> is ready to turn on.
+  A helper made it here." with Look at it. Its open row is the card of the owner's pick B (ORCH-3575): made in this
+  workspace by whom, what it adds, what it may touch, Turn on / Not now. A changed one shows "Changed", what changed
+  (files and the diff) and Turn on again. The "Make your own" box of draft B is Later (concept section 9).

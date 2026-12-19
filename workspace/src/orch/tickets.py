@@ -1561,7 +1561,14 @@ def create(
     if parent is not None:
         # the parent must exist (a new ticket has no children, so no loop; set_parent checks loops later)
         parent_ticket = load(root, parent)
-    space_id = None
+    space_id, space_fit = None, None
+    if space is not None and str(space).strip().lower() == "auto":  # ORCH-4500: the one space it clearly fits
+        from orch import spacefit
+
+        space = None
+        if parent is None:
+            space_fit = spacefit.fitting(root, title + " " + str((fields or {}).get("note") or "")[:4000])
+            space = space_fit["id"] if space_fit else None
     if space is not None or (parent_ticket or {}).get("space"):
         from orch import spaces
 
@@ -1595,6 +1602,8 @@ def create(
         ticket["parent"] = parent
     if space_id:
         ticket["space"] = space_id
+    if space_fit:
+        add_history(ticket, by, f"Added to the space {space_fit['name']} by orch", at=t)
     if title_auto:
         ticket["title_auto"] = True
     if plan_first:  # "Show plan first": the agent plans, asks "Plan ready", waits (set at creation only)
