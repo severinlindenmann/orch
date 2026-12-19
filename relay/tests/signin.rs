@@ -1201,18 +1201,39 @@ async fn admin_people_setup_reset_and_remove() {
     assert_eq!(anna.recovery.len(), 10);
     sign_in(&t, &w, &anna).await;
 
-    // phones belong to a person; removing the person logs their phones out
-    let phone = t.pair_phone(&[&w]).await;
+    // phones belong to a person; removing the person removes their phones and logs them out
+    // ORCH-4504: the phone is made for the person (it cannot be moved to another person afterwards)
     let (s, v) = t
+        .admin_json(
+            "POST",
+            "/admin/api/phones",
+            Some(json!({"name": "Anna's phone", "person": id})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
+    let r = t
+        .http
+        .post(format!("{}/v1/phone/pair", t.base))
+        .json(&json!({"code": code, "name": "Test iPhone"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let v: Value = r.json().await.unwrap();
+    let phone = (
+        v["phone_id"].as_str().unwrap().to_string(),
+        v["token"].as_str().unwrap().to_string(),
+    );
+    let other = t.add_person_on(&[]).await;
+    let (s, _) = t
         .admin_json(
             "PUT",
             &format!("/admin/api/phones/{}/person", phone.0),
-            Some(json!({"person": id})),
+            Some(json!({"person": other})),
         )
         .await;
-    assert_eq!(s, 200, "{v}");
-    assert_eq!(v["person"], id.as_str());
-    assert_eq!(v["paired"], true);
+    assert_eq!(s, 422, "a phone with a person cannot move to another");
     let (s, _) = t
         .admin_json(
             "PUT",
@@ -1231,8 +1252,15 @@ async fn admin_people_setup_reset_and_remove() {
     assert_eq!(s, 404);
     let (_, v) = t.admin_json("GET", "/admin/api/phones", None).await;
     assert_eq!(v["items"][0]["person"], id.as_str());
+    assert_eq!(v["items"][0]["paired"], true);
     let (_, v) = t.admin_json("GET", "/admin/api/people", None).await;
-    assert_eq!(v[0]["phones"], json!([phone.0]));
+    let anna = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(anna["phones"], json!([phone.0]));
     assert_eq!(
         t.phone(&phone, "GET", "/v1/phone/workspaces", None).await.0,
         200
@@ -1247,8 +1275,21 @@ async fn admin_people_setup_reset_and_remove() {
         "signed out"
     );
     let (_, v) = t.admin_json("GET", "/admin/api/phones", None).await;
-    assert_eq!(v["items"][0]["paired"], false);
-    assert_eq!(v["items"][0]["person"], Value::Null);
+    assert_eq!(
+        v["items"],
+        json!([]),
+        "the person's phone is removed with them"
+    );
+    let (_, v) = t.admin_json("GET", "/admin/api/people", None).await;
+    assert_eq!(
+        v.as_array().unwrap().len(),
+        1,
+        "only the other person is left"
+    );
+    let (s, _) = t
+        .admin_json("DELETE", &format!("/admin/api/people/{other}"), None)
+        .await;
+    assert_eq!(s, 204);
     let (_, v) = t.admin_json("GET", "/admin/api/people", None).await;
     assert_eq!(v, json!([]));
     assert_eq!(

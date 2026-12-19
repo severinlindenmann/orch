@@ -2100,7 +2100,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|spaces|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -3114,6 +3114,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 "keep_key"
             ):  # Keep it as a key (ORCH-3022): the name offered, never a value
                 hdr = {"X-Orch-Keep-Key": str(extra["keep_key"])}
+                if isinstance(extra.get("keep_part"), int):  # ORCH-4312: which part of an epic holds it
+                    hdr["X-Orch-Keep-Part"] = str(extra["keep_part"])
             return self._send(code, text.encode(), "text/plain; charset=utf-8", hdr)
         tid = (body.get("args") or {}).get("ticket") if isinstance(body.get("args"), dict) else None
         if isinstance(extra, dict) and body.get("op") in ("ticket.new", "ticket.paste"):

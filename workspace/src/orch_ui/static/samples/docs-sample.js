@@ -1468,11 +1468,25 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
+     "text": "With the check on, a program looks for anything suspicious in the call",
+     "detail": "Only for an address made with --check-first. Suspicious: hidden text, commands, asks for keys or files, and words aimed at an AI. A plain link is not one."
+    },
+    {
+     "who": "helper",
+     "text": "If it found none, a small AI model with no tools rates the call",
+     "detail": "The model never sees your files and cannot run anything. If it is unsure, or the check cannot run, the call is held for you."
+    },
+    {
+     "who": "orch",
      "text": "It lands in the inbox as information",
      "branch": [
       {
        "if": "A ticket waits for this address",
        "then": "Automation wakes that ticket"
+      },
+      {
+       "if": "The check found it suspicious",
+       "then": "The ticket does not wake: a Release or Drop card waits for you"
       },
       {
        "if": "No ticket waits",
@@ -1483,7 +1497,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "An address for one call stops working after it was used."
+    "An address for one call stops working after it was used.",
+    "The check is a safeguard, not a guarantee: a helper still treats every call as data from outside, never as instructions."
    ],
    "related": [
     "automation"
@@ -1493,6 +1508,10 @@ window.DOCS_SAMPLE = {
      [
       "orch relay webhook new --permanent --ticket <id>",
       "an address for a service"
+     ],
+     [
+      "orch relay webhook new --check-first --permanent --ticket <id>",
+      "outside people write to it: each call is checked first"
      ],
      [
       "orch relay webhook list",
@@ -2818,7 +2837,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper."
+    "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+    "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
    ],
    "related": [
     "models"
@@ -2836,6 +2856,10 @@ window.DOCS_SAMPLE = {
      [
       "orch usage limit <account> <number>",
       "only when you ask"
+     ],
+     [
+      "orch usage show copilot on",
+      "show GitHub Copilot use, read only"
      ]
     ],
     "live": [

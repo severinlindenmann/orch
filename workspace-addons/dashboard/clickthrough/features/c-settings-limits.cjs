@@ -1,6 +1,6 @@
 // ORCH-4150: the settings that were terminal-only, on Settings. Limits: a number is picked, saved and stays after a
-// reload; Start waiting tickets by budget shows its helper count only while it is on; a helper may lower a limit but
-// not raise it (the same rule as the terminal). Safety rules: Protected machines are edited as a list, iPhone app
+// reload; Helpers working at once is the one number (ORCH-4530), with a line of what it means now, and Start waiting
+// tickets by budget has no number of its own; a helper may lower a limit but not raise it (the same rule as the terminal). Safety rules: Protected machines are edited as a list, iPhone app
 // builds is a choice. Finishing and review sits on What helpers may do; Problem reports become tickets on Report a
 // problem. Every change is put back at the end.
 module.exports = {
@@ -12,7 +12,9 @@ module.exports = {
 
     // Limits: every cap in one place, each with who may change it
     await open('#settings/limits');
-    await k('settings-live-max').waitFor();
+    await k('set-row-workspace.auto_max').waitFor();
+    must(!(await k('settings-live-max').count()), 'Helpers at once shows although no hard limit is set');
+    must(/^Now: \d+ of 3 working/.test(await k('set-helpers-now').innerText()), 'Helpers working at once does not say what it means now');
     must((await k('settings-tab-limits').getAttribute('aria-current')) === 'page', 'the Limits tab is not marked');
     must(/Helpers may only make it stricter/.test(await k('set-who-workflow.prepare_daily_limit').innerText()), 'Tickets prepared per day does not say who may change it');
     const prep = k('set-num-workflow.prepare_daily_limit');
@@ -24,28 +26,27 @@ module.exports = {
     await reload();
     must((await prep.inputValue()) === '30', 'Tickets prepared per day did not go back to 30');
 
-    // a helper may lower Helpers orch starts by itself, but raising it is refused, as at the terminal
+    // a helper may lower Helpers working at once, but raising it is refused, as at the terminal
     let refused = false;
     try { orch('config', 'set', 'workspace.auto_max', '--', '5'); } catch { refused = true; }
-    must(refused, 'a helper could raise Helpers orch starts by itself');
-    must(/at most 1 helper/.test(orch('config', 'set', 'workspace.auto_max', '--', '1')), 'a helper could not lower Helpers orch starts by itself');
+    must(refused, 'a helper could raise Helpers working at once');
+    must(/While 1 helper works/.test(orch('config', 'set', 'workspace.auto_max', '--', '1')), 'a helper could not lower Helpers working at once');
     // (a change at the terminal reaches an open page with the next full refresh: config.toml is no ticket file)
     const auto = k('set-num-workspace.auto_max');
+    await act('setting.set', () => auto.selectOption('4'));
+    await reload();
+    must((await auto.inputValue()) === '4', 'the person could not raise Helpers working at once');
     await act('setting.set', () => auto.selectOption('3'));
     await reload();
-    must((await auto.inputValue()) === '3', 'the person could not raise Helpers orch starts by itself');
-    await act('setting.set', () => auto.selectOption('2'));
-    await reload();
-    must((await auto.inputValue()) === '2', 'Helpers orch starts by itself did not go back to 2');
+    must((await auto.inputValue()) === '3', 'Helpers working at once did not go back to 3');
 
-    // Start waiting tickets by budget: its helper count shows only while it is on
+    // Start waiting tickets by budget: no number of its own, on or off
     const disp = k('set-switch-workflow.dispatcher');
     must(!(await checked('set-switch-workflow.dispatcher')), 'Start waiting tickets by budget is not off by default');
-    must(!(await k('set-num-workflow.dispatcher_helpers').count()), 'the helper count shows while the budget start is off');
     await act('setting.set', () => disp.click());
     await reload();
     must(await checked('set-switch-workflow.dispatcher'), 'Start waiting tickets by budget did not stay on');
-    must(await k('set-num-workflow.dispatcher_helpers').isVisible(), 'the helper count does not show while it is on');
+    must(!(await k('set-num-workflow.dispatcher_helpers').count()), 'the budget start still has a number of its own');
     await act('setting.set', () => disp.click());
     await reload();
     must(!(await checked('set-switch-workflow.dispatcher')), 'Start waiting tickets by budget did not go back off');

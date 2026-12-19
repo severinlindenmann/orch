@@ -27,6 +27,7 @@ def sleeper(proj, monkeypatch, subprocess_home, child_trust):
     cmd = f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(120)' {{prompt}}"
     config.add_agent(proj, "sleeper", cmd, approve=True)
     config.set_key(proj, "workspace", "agent", "sleeper")
+    config.set_auto_max(proj, "2")  # these tests count to 2 (the default is 3 since ORCH-4530)
     monkeypatch.setattr(runs_live, "available", lambda adapter: False)
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
@@ -72,14 +73,14 @@ def test_resume_with_20_due_tickets_starts_at_most_the_cap(sleeper, new_ticket, 
         runs.start(proj, tids[0], AUTO, mode="oneshot")
     brake.resume(proj)
     started, waiting = _start_all(proj, tids)
-    assert started == tids[:2] and waiting == tids[2:]  # the default: 2 at once
+    assert started == tids[:2] and waiting == tids[2:]  # the fixture: 2 at once
     assert _alive(proj) == sorted(tids[:2])
     assert [t for t, _ in runs_live.waiting_line(proj)] == tids[2:]  # nothing due is lost: it waits in line
     assert runs_live.start_waiting(proj) == [] and len(_alive(proj)) == 2  # the line starts none over the cap
     out = run("run", "status", tids[5])[1]  # the person reads why it waits
     assert "waits in line for a free helper place (number 4 of 18)" in out
-    assert "2 helpers that orch started by itself are working at once" in out
-    assert "that orch started by itself" in runs_live.line_status(proj)["why"]
+    assert "2 helpers are working at once, the most orch starts by itself" in out
+    assert "the most orch starts by itself" in runs_live.line_status(proj)["why"]
     # a second pass asks again for everything still due: still two, and one place each in the line
     assert _start_all(proj, tids[2:]) == ([], tids[2:])
     assert len(runs_live.waiting_line(proj)) == 18
@@ -89,15 +90,16 @@ def test_resume_with_20_due_tickets_starts_at_most_the_cap(sleeper, new_ticket, 
     assert _alive(proj) == sorted([tids[1], tids[2]])
     # the person's own start is never held by orch's limit (R8.6)
     runs.start(proj, tids[19], "human:tester", mode="oneshot")
-    assert runs.read(proj, tids[19])["by"] == "human:tester" and len(_alive(proj)) == 2
+    assert runs.read(proj, tids[19])["by"] == "human:tester"
+    assert len(_alive(proj)) == 3  # ORCH-4530: it counts, so orch makes room for it before the next
 
 
 def test_the_cap_is_a_setting_and_doctor_names_it_with_the_count(sleeper, new_ticket, run, monkeypatch):
     proj = sleeper
     monkeypatch.setattr(runs_live, "AUTO_PACE_SECONDS", 0)
-    assert config.auto_max(proj) == 2 == config.AUTO_MAX_DEFAULT
+    assert config.AUTO_MAX_DEFAULT == 3 and config.auto_max(proj) == 2  # the fixture's number
     code, out, _ = run("config", "set", "workspace.auto_max", "3")
-    assert code == 0 and "at most 3 helpers by itself" in out
+    assert code == 0 and "While 3 helpers work here, yours counted too" in out
     assert run("config", "get", "workspace.auto_max")[1].strip() == "3"
     assert run("config", "set", "workspace.auto_max", "0")[0] != 0  # never "no limit"
     assert run("config", "set", "workspace.auto_max", "11")[0] != 0
@@ -105,10 +107,10 @@ def test_the_cap_is_a_setting_and_doctor_names_it_with_the_count(sleeper, new_ti
     started, waiting = _start_all(proj, tids)
     assert len(started) == 3 and len(waiting) == 2
     words = procs.power_words(proj)
-    assert "It starts at most 3 helpers by itself at once (3 work now)" in words
+    assert "It starts no more helpers by itself while 3 work, yours counted too (3 work now)" in words
     assert "orch config set workspace.auto_max" in words
     code, out, _ = run("doctor")  # `orch doctor` names the cap and the current count
-    assert "It starts at most 3 helpers by itself at once (3 work now)" in out
+    assert "It starts no more helpers by itself while 3 work, yours counted too (3 work now)" in out
 
 
 def test_under_high_load_no_helper_starts_and_all_start_later(sleeper, new_ticket, monkeypatch):
@@ -197,7 +199,7 @@ def test_more_input_for_a_helper_at_work_and_the_chat_are_not_held(sleeper, new_
         runs.start(proj, a, AUTO, mode="oneshot", text="more for you")
     assert "held" not in e.value.extra and runs_live.waiting_line(proj) == []
     assert runs_live.auto_hold(proj, a, AUTO) is None  # never held by itself
-    assert "1 helper that orch started by itself is working at once" in runs_live.auto_hold(proj, b, AUTO)
+    assert "1 helper is working at once, the most orch starts by itself" in runs_live.auto_hold(proj, b, AUTO)
     assert runs_live.auto_hold(proj, b, "human:tester") is None
 
 

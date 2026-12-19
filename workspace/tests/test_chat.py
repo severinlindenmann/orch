@@ -1283,8 +1283,12 @@ def test_general_ticket_addressed_phone_text_is_chat(proj, run, subprocess_home,
     import shutil
 
     monkeypatch.syspath_prepend(str(CONTRACTS.parent / "workspace-addons" / "dashboard" / "src"))
+    from orch_dashboard import data
     from orch_dashboard.data import load_chat_day, load_chat_days, load_state
 
+    # the page gives each read 5 s; a loaded Windows test computer needs longer to start orch (ORCH-4550)
+    slow_ok = data._run_orch
+    monkeypatch.setattr(data, "_run_orch", lambda b, a, r, timeout: slow_ok(b, a, r, max(timeout, 60.0)))
     orch_bin = shutil.which("orch")
     assert orch_bin
     gid = tickets.ensure_general(proj, "human:test")

@@ -178,7 +178,9 @@ tests use a fake.
 Sender `POST /v1/messages` → relay checks the schema and the pair rule → stores (body encrypted with the master key)
 → receiver gets it on the next `GET /v1/inbox` and acks → receiver stores the id as seen. Offline = it waits on the relay.
 Questions and texts to `phones` or to one phone (`ph_…`) also trigger an APNs push.
-Phones: pairing a phone with workspaces (admin "Add phone" → pick workspaces → QR) is the rule both ways, no pair rule needed.
+Phones: every phone belongs to a person (ORCH-4504). The admin gives the person access to workspaces on People; their
+phones (admin "New phone code" → pick the person → QR) and browsers reach exactly those, while the person's "Phones and
+browsers" switch is on (on by default). That is the rule both ways, no pair rule needed.
 Those workspaces can send the phone text and questions (`orch relay send ph_… "…"`, `orch ask --phone`), the phone reads texts with
 `GET /v1/phone/messages`, and `orch relay refresh` lists the phone under `phones` in `workspaces.json`.
 

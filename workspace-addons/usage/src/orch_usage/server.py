@@ -65,11 +65,12 @@ class PageData:
         self._data: dict | None = None
 
     def get(self, fresh: bool = False) -> dict:
-        from . import cli, page
+        from . import cli, others, page
 
         with self._lock:
             if fresh or self._data is None or time.monotonic() - self._at > FRESH_SECONDS:
                 self._data = (self._gather or cli.gather)(self.root)
+                self._data["others"] = others.read_all(self.root)  # shown only (ORCH-4398)
                 self._at = time.monotonic()
             data = self._data
         return page.build(data, self.root)

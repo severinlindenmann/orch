@@ -22,6 +22,7 @@ the rules, refusals and history lines are the CLI's own:
                dashboard's Save sends the token on stdin only, never in the argv, a log or an answer
     left       <account>:<value>                                   value: $74, 0 or none (what is left now)
     switching  on | off
+    show       <tool>:on | <tool>:off | copilot:on | copilot:off   (a subscription shown only, ORCH-4398)
     switcher   follow | take-over   (another workspace switches the accounts: follow it, or switch from here)
     seen       all-at-limit|switch-failed|runs-out:<since>   (Got it on a warning card; since = its start time)
     share      preset:<save|even|sub> | week:<10-100>:<weekday> | api:<none|kind,kind> | tool:<0-20>
@@ -56,6 +57,7 @@ VERBS = (
     "left",
     "restore",
     "check",
+    "show",
 )
 _ACC = r"a_[a-z0-9]{6}"
 _PERIOD = r"5h|week|month|until"
@@ -88,6 +90,7 @@ PATTERNS = {
     "restore": re.compile(rf"({_ACC})"),
     "check": re.compile(rf"({_ACC})"),
     "switcher": re.compile(r"(follow|take-over)"),
+    "show": re.compile(r"([a-z][a-z0-9-]{0,31}):(on|off)"),  # a name of others.readers()
     "seen": re.compile(r"(all-at-limit|switch-failed|runs-out):(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"),
     "share": re.compile(
         r"(preset):(save|even|sub)|(week):(\d{2,3}):(monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
@@ -152,6 +155,12 @@ def argv_for(root: Path, verb: str, target: str, by: str | None) -> list[str]:
         return ["share", *_share_words([x for x in g if x is not None]), *who]
     if verb == "switcher":
         return [g[0], *who]
+    if verb == "show":
+        from . import others
+
+        if g[0] not in others.readers():  # the names come from the adapters, not from a fixed pattern
+            raise Refused(NOT_THIS)
+        return ["show", g[0], g[1], *who]
     return ["switching", g[0], *who]
 
 

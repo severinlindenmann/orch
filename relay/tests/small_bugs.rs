@@ -79,13 +79,7 @@ async fn a_bad_phone_cursor_is_refused() {
 async fn a_pairing_that_fails_leaves_the_code_usable() {
     let t = start().await;
     let a = t.add_ws("A").await;
-    let (s, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "P", "workspaces": [a.id]})),
-        )
-        .await;
+    let (s, v) = t.phone_code(&[&a.id], json!({"name": "P"})).await;
     assert_eq!(s, 201, "{v}");
     let code = v["link"]
         .as_str()

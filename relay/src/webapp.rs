@@ -146,9 +146,39 @@ pub fn history_json(c: &Connection, limit: i64) -> rusqlite::Result<Value> {
 
 /// The workspaces a person may open in the web app: a right, the switch on, no veto. Sorted by name.
 pub fn web_reach(c: &Connection, person: &str) -> rusqlite::Result<Vec<String>> {
+    if !devices_on(c, person)? {
+        return Ok(vec![]);
+    }
     let mut st = c.prepare(
         "SELECT w.id FROM person_rights r JOIN workspaces w ON w.id=r.workspace
          WHERE r.person=?1 AND w.web_app=1 AND w.web_app_veto=0 ORDER BY w.name COLLATE NOCASE, w.id",
+    )?;
+    let out = st
+        .query_map([person], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(out)
+}
+
+/// The person's "Phones and browsers" switch (ORCH-4504, on by default). A person that is gone counts as off.
+pub fn devices_on(c: &Connection, person: &str) -> rusqlite::Result<bool> {
+    Ok(
+        c.query_row("SELECT devices<>0 FROM people WHERE id=?1", [person], |r| {
+            r.get::<_, bool>(0)
+        })
+        .optional()?
+        .unwrap_or(false),
+    )
+}
+
+/// The workspaces a person's phones reach (ORCH-4504): every right of the person while their switch is on. The
+/// workspace's Web app switch and veto are for browsers only. Sorted by name.
+pub fn phone_reach(c: &Connection, person: &str) -> rusqlite::Result<Vec<String>> {
+    if !devices_on(c, person)? {
+        return Ok(vec![]);
+    }
+    let mut st = c.prepare(
+        "SELECT w.id FROM person_rights r JOIN workspaces w ON w.id=r.workspace
+         WHERE r.person=?1 ORDER BY w.name COLLATE NOCASE, w.id",
     )?;
     let out = st
         .query_map([person], |r| r.get(0))?
@@ -169,8 +199,22 @@ pub fn web_app_open(c: &Connection, ws: &str) -> bool {
     .unwrap_or(false)
 }
 
-/// The reach of a device as it is now. `None`: a phone (its list is the admin's, unchanged here).
+/// The reach of a device as it is now. Every phone belongs to a person (ORCH-4504); one without reaches nothing
+/// (the relay removes such phones at start, `drop_phones_without_person`).
 pub fn reach_of(c: &Connection, pid: &str) -> rusqlite::Result<Option<Vec<String>>> {
+    let Some(mut list) = reach_raw(c, pid)? else {
+        return Ok(None);
+    };
+    // ORCH-4504: what the device dropped, or what dropped it, stays off
+    let dropped: Vec<String> = c
+        .prepare("SELECT ws FROM phone_drops WHERE phone=?1")?
+        .query_map([pid], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    list.retain(|w| !dropped.contains(w));
+    Ok(Some(list))
+}
+
+fn reach_raw(c: &Connection, pid: &str) -> rusqlite::Result<Option<Vec<String>>> {
     let row: Option<(String, Option<String>, Option<String>)> = c
         .query_row(
             "SELECT kind, person_id, grant_ws FROM phones WHERE id=?1",
@@ -190,6 +234,12 @@ pub fn reach_of(c: &Connection, pid: &str) -> rusqlite::Result<Option<Vec<String
             if old_links_ended(c) {
                 return Ok(Some(vec![]));
             }
+            // ORCH-4504: an old link tied to a person also stops when the person's switch is off
+            if let Some(p) = person.as_deref() {
+                if !devices_on(c, p)? {
+                    return Ok(Some(vec![]));
+                }
+            }
             let mut out = vec![];
             for w in store::parse_ws_list(grant.as_deref().unwrap_or("[]")) {
                 let right = match person.as_deref() {
@@ -202,19 +252,56 @@ pub fn reach_of(c: &Connection, pid: &str) -> rusqlite::Result<Option<Vec<String
             }
             Ok(Some(out))
         }
-        _ => Ok(None),
+        _ => match person {
+            Some(p) => phone_reach(c, &p).map(Some),
+            None => Ok(Some(vec![])),
+        },
     }
 }
 
-/// Rewrite the stored list of every web device and old browser link from `reach_of`; the workspaces whose device
-/// list changed get a hint (as after a pairing). Call after a switch, a veto, a right or a person changed.
-pub fn sync(c: &Connection, key: &crate::crypto::Key) -> rusqlite::Result<()> {
+/// ORCH-4504 (owner 18 Dec: no old path): a phone paired before phones belonged to a person is removed once at
+/// relay start; it is paired again with a new phone code for its person. Its workspaces get the hint.
+pub fn drop_phones_without_person(
+    c: &Connection,
+    key: &crate::crypto::Key,
+) -> rusqlite::Result<()> {
     let ids: Vec<(String, String)> = c
-        .prepare("SELECT id, workspaces FROM phones WHERE kind IN ('web','browser')")?
+        .prepare("SELECT id, name FROM phones WHERE kind='phone' AND person_id IS NULL")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
+    let mut touched: Vec<String> = vec![];
+    for (id, name) in ids {
+        crate::idle::remember_removed(c, &id, "admin", None);
+        touched.extend(crate::idle::remove_phone(c, &id)?);
+        history(
+            c,
+            "phone_removed",
+            &name,
+            &format!(
+                "{name} removed: it belonged to no person. Make a new phone code for its person."
+            ),
+        );
+    }
+    touched.sort();
+    touched.dedup();
+    if !touched.is_empty() {
+        store::bump_and_hint(c, key, &touched)?;
+    }
+    Ok(())
+}
+
+/// Rewrite the stored list of every web device, old browser link and phone from `reach_of`; the workspaces whose device
+/// list changed get a hint (as after a pairing). Call after a switch, a veto, a right or a person changed.
+pub fn sync(c: &Connection, key: &crate::crypto::Key) -> rusqlite::Result<()> {
+    type Row = (String, String, String, String, bool);
+    let ids: Vec<Row> = c
+        .prepare("SELECT id, workspaces, kind, name, token_hash IS NOT NULL FROM phones")?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<Result<_, _>>()?;
     let mut changed: Vec<String> = vec![];
-    for (id, stored) in ids {
+    for (id, stored, kind, dname, set_up) in ids {
         let Some(now_list) = reach_of(c, &id)? else {
             continue;
         };
@@ -224,6 +311,31 @@ pub fn sync(c: &Connection, key: &crate::crypto::Key) -> rusqlite::Result<()> {
                 "UPDATE phones SET workspaces=?2 WHERE id=?1",
                 params![id, serde_json::to_string(&now_list).unwrap()],
             )?;
+            if kind != "web" && kind != "browser" {
+                // a phone that lost a workspace forgets its mutes there (as the admin's edit did)
+                for w in old.iter().filter(|w| !now_list.contains(w)) {
+                    store::forget_group_mutes_of(c, &id, w);
+                    // a mute of a workspace it lost does not come back with a new right
+                    c.execute(
+                        "DELETE FROM phone_mutes WHERE phone=?1 AND ws=?2",
+                        params![id, w],
+                    )?;
+                }
+                // a code not scanned yet is no phone yet: no history line for it
+                if set_up {
+                    history(
+                        c,
+                        "phone_reach",
+                        &dname,
+                        &format!(
+                            "{dname} now reaches {} workspace{} (was {})",
+                            now_list.len(),
+                            if now_list.len() == 1 { "" } else { "s" },
+                            old.len()
+                        ),
+                    );
+                }
+            }
             for w in old.iter().chain(now_list.iter()) {
                 if !(old.contains(w) && now_list.contains(w)) && !changed.contains(w) {
                     changed.push(w.clone());
@@ -1054,6 +1166,13 @@ async fn finish(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<R
         let Some((gen, pname)) = gen else {
             return Err(invalid_grant());
         };
+        // ORCH-4504: the person's "Phones and browsers" switch is off: no browser of theirs signs in
+        if !devices_on(&c, &person)? {
+            return Err(forbidden_code(
+                "devices_off",
+                "Phones and browsers are off for you. Ask your relay admin.",
+            ));
+        }
         let t = now();
         let pid = rand_id("ph_", 10);
         let name = device_name(&h);

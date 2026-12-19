@@ -24,6 +24,7 @@ HUMAN_ONLY = {
     "tools update",  # a person updates a tool (Settings > About & updates; agents are refused)
     "look shared-pages",  # a person's switch in the dashboard (agents are refused)
     "review answer",  # a person decides a card (agents are refused: needs_person)
+    "review challenge",  # a person replays the evidence challenger (spends their credit; agents refused)
     *(f"relay contacts {x}" for x in ("accept", "withdraw", "unsigned")),  # a person's Contacts page clicks
     "relay signin",  # a person pins the relay door (ORCH-3033; helpers are refused)
     "relay group add",  # a person adds a workspace to a chat (helpers are refused: they use ask-add)
@@ -40,6 +41,8 @@ HUMAN_ONLY = {
     "run here",  # ORCH-4307: Run here on a command in a helper's chat message (the person's click only)
     "run here-window",  # ORCH-4307: only the terminal window Run here opened runs it
     "run here-stop",  # ORCH-4307: Stop in a Run here terminal's header (the person's click only)
+    "mcp ok",  # ORCH-4405: a person's OK for a new workspace MCP server (helpers are refused)
+    "mcp signout",  # ORCH-4406: a person's sign-out of an MCP server (helpers are refused)
     "inbox back",  # ORCH-4002: Undo of a put on the Inbox page (helpers are refused)
     "inbox sort",  # ORCH-4002: Settings > Inbox switch per source (helpers are refused)
     "relay always",  # a person's Always list: give and Take back are refused for helpers (ORCH-2536)

@@ -1438,4 +1438,52 @@ UI.msgMedia=(items,o)=>{o=o||{};items=(items||[]).filter(x=>x&&typeof x.name==='
    const words=el('span','msg-file-words'),size=typeof f.size==='number'?UI.sizeWords(f.size):String(f.size||'');
    words.append(el('span','msg-file-name',f.name));if(size)words.append(el('span','meta',size));a.append(ic,words);list.append(a)});box.append(list)}
  return box};
+/* Pane split (ORCH-4227, Spaces Chat tab, owner approved draft D2): panes side by side with a line between each two.
+   UI.paneSplit({panes:[{el, head?, label}], sizes:[n..], label, onResize(sizes), onMove(from, to)}) -> {el, sizes()}.
+   Each pane is a <section class="pane"> with its head (the host's own row: picker, Chat | Terminal, Close) and its
+   body; the line (.pane-divider, role=separator) moves by drag, by the arrow keys (5 % a press, Home / End to the
+   least and most) and goes back to equal sides on a double click; each side keeps at least PANE_MIN of the two.
+   A side moves by its top: drag .pane-grip onto another pane (onMove). How many fit: UI.paneSplit.most(width):
+   1 under 721 px (a phone shows one pane), 2 on a laptop, 3 from 1600 px. Pure helpers for tests: resize, equal. */
+const PANE_MIN=0.2,PANE_STEP=0.05;
+const paneShares=z=>{const s=z.reduce((a,b)=>a+b,0)||1;return z.map(v=>v/s)};
+const paneResize=(sizes,i,share)=>{const z=paneShares(sizes),pair=z[i]+z[i+1],lo=pair*PANE_MIN;let a=Math.min(Math.max(share,lo),pair-lo);
+ const out=z.slice();out[i]=a;out[i+1]=pair-a;return out};
+UI.paneSplit=o=>{o=o||{};const panes=(o.panes||[]).filter(p=>p&&p.el);let sizes=(o.sizes||[]).slice(0,panes.length);
+ while(sizes.length<panes.length)sizes.push(1);sizes=paneShares(sizes.map(v=>Number(v)>0?Number(v):1));
+ const root=el('div','pane-area');root.setAttribute('role','group');root.setAttribute('aria-label',o.label||'Panes');
+ const cols=()=>root.style.setProperty('--pane-cols',sizes.map(v=>'minmax(0,'+(v*100).toFixed(2)+'fr)').join(' var(--pane-line) '));
+ const told=()=>{if(o.onResize)o.onResize(sizes.slice())};
+ const lines=[],sayNow=()=>lines.forEach((d,i)=>{const pair=sizes[i]+sizes[i+1];d.setAttribute('aria-valuenow',String(Math.round(sizes[i]/pair*100)))});
+ const set=(i,share,tell)=>{sizes=paneResize(sizes,i,share);cols();sayNow();if(tell)told()};
+ let dragFrom=-1;
+ panes.forEach((p,i)=>{
+  if(i){const d=el('div','pane-divider');d.tabIndex=0;d.setAttribute('role','separator');d.setAttribute('aria-orientation','vertical');
+   d.setAttribute('aria-label','Make the sides wider or narrower');d.setAttribute('aria-valuemin',String(PANE_MIN*100));d.setAttribute('aria-valuemax',String(100-PANE_MIN*100));
+   d.dataset.line=String(i-1);d.title='Drag to make the sides wider or narrower. Double click: the same width.';const k=i-1;
+   d.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();const a=root.children[2*k],b=root.children[2*k+2];if(!a||!b)return;
+    const ra=a.getBoundingClientRect(),rb=b.getBoundingClientRect(),w=rb.right-ra.left,pair=sizes[k]+sizes[k+1];d.dataset.drag='';d.setPointerCapture?.(e.pointerId);
+    const move=ev=>{if(w>0)set(k,(ev.clientX-ra.left)/w*pair,false)},up=()=>{delete d.dataset.drag;d.removeEventListener('pointermove',move);d.removeEventListener('pointerup',up);d.removeEventListener('pointercancel',up);told()};
+    d.addEventListener('pointermove',move);d.addEventListener('pointerup',up);d.addEventListener('pointercancel',up)});
+   d.addEventListener('keydown',e=>{const pair=sizes[k]+sizes[k+1],key=e.key;let to=null;
+    if(key==='ArrowLeft')to=sizes[k]-PANE_STEP*pair;else if(key==='ArrowRight')to=sizes[k]+PANE_STEP*pair;else if(key==='Home')to=0;else if(key==='End')to=pair;
+    if(to==null)return;e.preventDefault();set(k,to,true)});
+   d.addEventListener('dblclick',()=>set(k,(sizes[k]+sizes[k+1])/2,true));
+   lines.push(d);root.append(d)}
+  const sec=el('section','pane');sec.dataset.pane=String(i);sec.setAttribute('aria-label',p.label||('Pane '+(i+1)));
+  if(p.head){const grip=el('span','pane-grip');grip.setAttribute('aria-hidden','true');grip.title='Drag this side to another place';
+   if(o.onMove&&panes.length>1){grip.draggable=true;grip.addEventListener('dragstart',e=>{dragFrom=i;sec.dataset.moving='';e.dataTransfer?.setData('text/x-orch-pane',String(i));if(e.dataTransfer)e.dataTransfer.effectAllowed='move'});
+    grip.addEventListener('dragend',()=>{dragFrom=-1;delete sec.dataset.moving;root.querySelectorAll('[data-drop-here]').forEach(x=>delete x.dataset.dropHere)})}
+   const head=el('div','pane-h');head.append(grip,p.head);sec.append(head)}
+  sec.append(p.el);
+  if(o.onMove){sec.addEventListener('dragover',e=>{if(dragFrom<0||dragFrom===i)return;e.preventDefault();sec.dataset.dropHere=''});
+   sec.addEventListener('dragleave',e=>{if(!sec.contains(e.relatedTarget))delete sec.dataset.dropHere});
+   sec.addEventListener('drop',e=>{if(dragFrom<0||dragFrom===i)return;e.preventDefault();delete sec.dataset.dropHere;const from=dragFrom;dragFrom=-1;o.onMove(from,i)})}
+  root.append(sec)});
+ root.dataset.n=String(panes.length);cols();sayNow();
+ return {el:root,sizes:()=>sizes.slice()}};
+UI.paneSplit.most=w=>w<721?1:w>=1600?3:2;
+UI.paneSplit.resize=paneResize;
+UI.paneSplit.equal=n=>Array.from({length:n},()=>1/n);
+UI.paneSplit.MIN=PANE_MIN;
 })();

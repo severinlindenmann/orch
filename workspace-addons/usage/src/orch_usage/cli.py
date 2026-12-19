@@ -14,7 +14,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import apikey, batch, gateway, left, near, page, picker, routing, store, switching, when
+from . import apikey, batch, gateway, left, near, others, page, picker, routing, store, switching, when
 from . import share as share_mod
 from .readers import cswap
 from .store import PERIOD_WORDS, Refused
@@ -437,6 +437,7 @@ def gather(root: Path, recent: bool = False) -> dict:
         warnings.append(str(e))
     if found is None and not warnings:
         warnings.append(NO_SWITCHER)
+    gateway.from_admin(root)  # ORCH-4377: a gateway the relay admin shares with this workspace, or took back
     at = _now()
     apikey.from_admin(root)  # ORCH-4315: a key the relay admin gives this workspace becomes a credit
     with store.change(root) as (accounts, rows):
@@ -567,6 +568,39 @@ def _propose_cmd(args, root: Path) -> int:
     return _emit(args, out, text)
 
 
+def others_text(o: dict) -> str:
+    """One shown-only subscription (ORCH-4398) for `orch usage list`."""
+    head = f"- {o['label']} (shown only, not used for helper starts)"
+    if o["status"] != "ok":
+        return f"{head}: not readable. {o.get('note') or ''}".rstrip()
+    bits = [
+        f"{PERIOD_WORDS.get(k, k)} {u['pct']:g}% used"
+        for k, u in o["use"].items()
+        if u.get("pct") is not None
+    ]
+    when_ = f", as of {_local(o['fetched_at'])}" if o.get("fetched_at") else ""
+    note = f" {o['note']}" if o.get("note") else ""
+    return f"{head}: {', '.join(bits) or 'no limits read'}{when_}.{note}"
+
+
+def _show_cmd(args, root: Path) -> int:
+    """`orch usage show <tool>|copilot on|off`: list that subscription's use on the Usage page, or stop."""
+    if args.state not in ("on", "off"):
+        raise Refused(f"'{args.state}' is not on or off. Write: orch usage show {args.name} on, or off.")
+    on = args.state == "on"
+    changed = others.set_shown(root, args.name, on, _actor(args.by))
+    label = others.readers()[args.name]["label"]
+    row = others.read_one(args.name) if on else None
+    text = (
+        f"{label} is shown on the Usage page now (read only; helpers never start on it)."
+        if on
+        else f"{label} is no longer shown."
+    )
+    if row:
+        text += "\n" + others_text(row)
+    return _emit(args, {"name": args.name, "shown": on, "changed": changed, "row": row}, text)
+
+
 def _emit(args, data: dict, text: str) -> int:
     print(json.dumps(data, ensure_ascii=False) if args.json else text)
     return 0
@@ -627,6 +661,7 @@ def run(args) -> int:
     cmd = args.cmd
     if cmd == "list":
         data = gather(root)
+        data["others"] = others.read_all(root)  # shown only, never a start's account (ORCH-4398)
         if args.json:
             print(json.dumps(data, ensure_ascii=False))
             return 0
@@ -669,6 +704,7 @@ def run(args) -> int:
                 f"{t['label']} ({', '.join(t['accounts']) or 'none listed'}): {spent}limit "
                 f"{store.fmt_value(lim['value'], '$')} per {PERIOD_WORDS[lim['period']]}"
             )
+        lines += [others_text(o) for o in data["others"]]
         lines.append(prepare_text(data["prepare"]))
         if data["near"]:
             lines.append(f"Warning: {data['near']}")
@@ -678,6 +714,8 @@ def run(args) -> int:
         )
         print("\n".join(lines))
         return 0
+    if cmd == "show":
+        return _show_cmd(args, root)
     if cmd in ("follow", "take-over"):
         return _switcher_cmd(args, root)
     if cmd == "stops":  # ORCH-4397: Settings > Your helper, Subscriptions
@@ -1684,6 +1722,13 @@ def main(argv=None) -> int:
         s.add_argument("start", help="the start's id")
         if name == "finished":
             s.add_argument("--spent", help="what the helper really spent, in dollars, or unknown")
+    s = p(
+        "show",
+        "Show a ChatGPT plan or GitHub Copilot subscription's use on the Usage page (read only), or stop",
+    )
+    s.add_argument("name", help="the helper tool on a ChatGPT plan, or copilot (orch usage list names them)")
+    s.add_argument("state", help="on or off")
+    s.add_argument("--by", help=BY)
     s = p("switching", "Turn switching accounts by itself on or off")
     s.add_argument("state", help="on or off")
     s.add_argument("--by", help=BY)

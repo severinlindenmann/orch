@@ -32,6 +32,9 @@
    meeting_service:{url:'http://transcription.example:8104'}};
   state.shared.assign.ws_demo_c.credentials.push('orch-transcription');
   state.voice={deepgram:{set:true,last4:'4f2a'},tts_enabled:true};
+  // Model gateways (ORCH-4377): address and who has a key; never a key
+  state.gateways=[{name:'team-gateway',credential:'gateway-team-gateway',kind:'anthropic',url:'https://ai.example.com',models:{opus:'claude-opus',sonnet:'claude-sonnet',haiku:'claude-haiku'},headers:[],updated_at:0,keys:[{ws:'ws_demo_a',set_at:0},{ws:'ws_demo_c',set_at:0}]},
+   {name:'foundry-eu',credential:'gateway-foundry-eu',kind:'foundry',url:'https://acme-eu.services.ai.azure.com/anthropic',models:{sonnet:'sonnet-eu'},headers:[],updated_at:0,keys:[]}];
  };
  if(options.has('tools'))state.seedTools();
  // ?many: 48 workspaces for the Workspaces table's filters and pages (ORCH-3439, layout A of ORCH-3440).
@@ -65,11 +68,14 @@
    else if(path==='/problems')value={items:state.problems,readers:state.readers};
    else if(path==='/problems/pb_demo')value=state.problems[0];
    else if(path==='/shared')value=state.shared;
+   else if(path==='/gateways')value={items:state.gateways||[],kinds:['anthropic','databricks','foundry','openai']};
    else if(path==='/idle-limits')value=state.idle;
    else if(path==='/voice')value={...state.voice,service:serviceNow()};
    else if(path==='/voice/service')value=serviceNow();
    else if(path==='/signing-keys')value={workspaces:state.signatures,require_signed:state.require_signed};
   }else if(method==='POST'&&path.includes('/profile/')){const w=state.workspaces.find(w=>w.id===path.split('/')[2]);if(w?.pending){if(path.endsWith('/approve'))Object.assign(w,{description:w.pending.description,tags:w.pending.tags});w.pending=null;value={}}}
+  // ORCH-4504: a phone code is made for a person and reaches what the person may
+  else if(method==='POST'&&path==='/phones'){const who=state.people.find(x=>x.id===body.person);if(!who){status=422;value={message:'Pick the person this phone belongs to.'}}else{const id='ph_demo'+state.phones.length;state.phones.push({id,name:body.name,kind:'phone',paired:false,online:false,workspaces:who.devices===false?[]:Object.keys(who.workspaces||{}),person:who.id});who.phones=[...(who.phones||[]),id];value={phone_id:id,kind:'phone',link:'orch://pair?relay=https%3A%2F%2Frelay.example&code=pc_demo',qr_svg:'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="white"/><rect x="20" y="20" width="60" height="60"/><rect x="120" y="20" width="60" height="60"/><rect x="20" y="120" width="60" height="60"/></svg>'}}}
   else if(method==='PATCH'&&path.startsWith('/phones/')){value=state.phones.find(p=>p.id===path.split('/').pop());if(value)Object.assign(value,body)}
   else if(method==='PATCH'&&path.startsWith('/workspaces/')){value=state.workspaces.find(w=>w.id===path.split('/').pop());if(value)Object.assign(value,body)}
   else if(method==='PATCH'&&path.startsWith('/groups/')){value=state.groups.find(g=>g.id===path.split('/').pop());if(value){const before={...value.defaults};Object.assign(value,body,{defaults:{...value.defaults,...body.defaults}});for(const [k,on] of Object.entries(body.defaults||{}))if(on&&!before[k])for(const w of state.workspaces.filter(w=>w.group===value.id)){const a=state.shared.assign[w.id]??={credentials:[],mcp:[],skills:[]};a[k]=[...new Set([...(a[k]||[]),...state.shared[k].map(i=>i.name||i).filter(n=>n!=='orch-transcription')])]}}}
@@ -90,11 +96,19 @@
    else if(!/^ort_[A-Za-z0-9_-]{43}$/.test(token)){status=422;value={message:'`token` must be the service token (ort_ and 43 characters) from orch-transcription token add.'}}
    else{state.shared.meeting_service={url};if(!state.shared.credentials.includes('orch-transcription'))state.shared.credentials.push('orch-transcription');value=serviceNow()}}
   else if(method==='DELETE'&&path==='/voice/service'){state.shared.credentials=state.shared.credentials.filter(n=>n!=='orch-transcription');for(const a of Object.values(state.shared.assign))a.credentials=(a.credentials||[]).filter(x=>x!=='orch-transcription');state.shared.meeting_service=null;value={}}
+  // Model gateways (ORCH-4377): the same address rules as PUT /admin/api/gateways/<name> (contracts/relay-api.md), else 422
+  else if(method==='PUT'&&/^\/gateways\/[^/]+$/.test(path)){const n=decodeURIComponent(path.split('/')[2]),url=String(body.url||'').trim().replace(/\/+$/,'');state.gateways??=[];
+   if(!/^https:\/\/[^/?#@\s]+\.[^/?#@\s]+(\/[^?#\s]*)?$/.test(url)||/^https:\/\/(localhost|127\.|10\.|192\.168\.|169\.254\.)/.test(url)){status=422;value={message:'`url` must be the gateway\'s https address, such as https://gateway.example.com.'}}
+   else if(body.kind!=='openai'&&!Object.keys(body.models||{}).length){status=422;value={message:'Name at least one model the gateway has: `models.sonnet` for example.'}}
+   else{const g=state.gateways.find(g=>g.name===n);if(g)Object.assign(g,{kind:body.kind,url,models:body.models||{}});else state.gateways.push({name:n,credential:'gateway-'+n,kind:body.kind||'anthropic',url,models:body.models||{},headers:[],updated_at:0,keys:[]});value={items:state.gateways}}}
+  else if(method==='DELETE'&&/^\/gateways\/[^/]+$/.test(path)){const n=decodeURIComponent(path.split('/')[2]);state.gateways=(state.gateways||[]).filter(g=>g.name!==n);value={}}
+  else if((method==='PUT'||method==='DELETE')&&/^\/gateways\/[^/]+\/keys\/[^/]+$/.test(path)){const [,,raw,,ws]=path.split('/'),g=(state.gateways||[]).find(g=>g.name===decodeURIComponent(raw));
+   if(!g){status=404;value={message:'No such gateway.'}}else{g.keys=g.keys.filter(k=>k.ws!==ws);if(method==='PUT')g.keys.push({ws,set_at:0});value={items:state.gateways}}}
   else if(method==='POST'&&path==='/people'){value={id:'rp_demo'+state.people.length,name:body.name,email:body.email,created:stamp,set_up:false,workspaces:body.workspaces||{},links:[],phones:[],setup_url:'https://relay.example/signin/setup#demo-setup-link'};state.people.push(value)}
   else if(method==='POST'&&/^\/people\/[^/]+\/reset$/.test(path)){const p=state.people.find(p=>p.id===path.split('/')[2]);if(p){p.set_up=false;value={...p,setup_url:'https://relay.example/signin/setup#demo-setup-link'}}}
   else if(method==='PUT'&&/^\/workspaces\/[^/]+\/web-app$/.test(path)){const w=state.workspaces.find(w=>w.id===path.split('/')[2]);if(w){w.web_app={...w.web_app,on:!!body.on,by:'admin',at:stamp};value=w.web_app}}
   else if(method==='POST'&&/^\/browsers\/[^/]+\/signout$/.test(path)){const id=path.split('/')[2];state.people.forEach(p=>{p.browsers=(p.browsers||[]).filter(b=>b.id!==id)});value={}}
-  else if(method==='PATCH'&&path.startsWith('/people/')){value=state.people.find(p=>p.id===path.split('/').pop());if(value)Object.assign(value,body)}
+  else if(method==='PATCH'&&path.startsWith('/people/')){value=state.people.find(p=>p.id===path.split('/').pop());if(value){Object.assign(value,body);for(const ph of state.phones)if(ph.person===value.id&&ph.kind==='phone')ph.workspaces=value.devices===false?[]:Object.keys(value.workspaces||{})}}
   else if(method==='DELETE'&&path.startsWith('/people/')){state.people=state.people.filter(p=>p.id!==path.split('/').pop());value={}}
   else if(method==='PUT'&&/^\/phones\/[^/]+\/person$/.test(path)){value=state.phones.find(p=>p.id===path.split('/')[2]);if(value)value.person=body.person}
   else if(method==='PUT'&&/^\/workspaces\/[^/]+\/dashboard$/.test(path)){value=state.workspaces.find(w=>w.id===path.split('/')[2]);if(value)value.dashboard_url=body.url}
