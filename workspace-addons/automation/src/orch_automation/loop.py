@@ -528,7 +528,7 @@ class Scheduler:
                 if q["answer"] == fixcheck.FIX_NOW and t["status"] in OPEN:
                     # ORCH-4566: orch applies the proposed change itself, then the script runs once
                     res = fixcheck.fix_now(
-                        self.root, t, lambda tid=t["id"]: self.start_due(tid, "you chose Fix now", now)
+                        self.root, t, q, lambda tid=t["id"]: self.start_due(tid, "you chose Fix now", now)
                     )
                     if res == "started":
                         started.append(t["id"])

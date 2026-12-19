@@ -601,16 +601,8 @@ def _on_fail(root: Path, t: dict, name: str):
 
     def fail(why: str, ran: bool = False) -> None:
         text = f"The script did not work: {why}"
-        now = datetime.now(UTC)
-        fresh = orchcli.ticket(root, t["id"]) or t
-        why_not = fixcheck.may_check(root, fresh, name, now) if ran else ""
-        if why_not is None:
-            fixcheck.start(root, fresh, name, text, now)
-            return
-        if ran and fixcheck.on_for(root, fresh):
-            fixcheck.clear_after_fix(root, t["id"], name)
-        if why_not:
-            fixcheck.ask_card(root, t["id"], text, [why_not])
+        if ran:
+            fixcheck.start_or_card(root, t, name, text, datetime.now(UTC))
         else:
             ask_failure(root, t["id"], text)
 

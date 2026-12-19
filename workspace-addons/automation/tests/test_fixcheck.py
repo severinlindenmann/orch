@@ -89,12 +89,12 @@ def open_q(ws, tid):
     return [q for q in tk(ws, tid).get("questions", []) if q["answer"] is None]
 
 
-def answer(ws, tid, text):
+def answer(ws, tid, text, by="human:sam"):
     p = ws / f".orch/tickets/{tid}.json"
     t = json.loads(p.read_text())
     for q in t["questions"]:
         if q["answer"] is None:
-            q["answer"] = text
+            q["answer"], q["answered_by"] = text, by
     t["revision"] += 1
     p.write_text(json.dumps(t))
 
@@ -289,15 +289,72 @@ def test_at_most_three_checks_a_day(ws):
     "diff,words",
     [
         (GOOD_DIFF.replace("setting.txt", ".orch/config.toml"), "orch's own files"),
+        (GOOD_DIFF.replace("setting.txt", ".GIT/hooks/pre-commit"), "orch's own files"),
         (GOOD_DIFF.replace("setting.txt", "../outside.txt"), "inside the workspace"),
-        (GOOD_DIFF.replace("a/setting.txt", "setting.txt"), "a/<path>"),
-        ("nothing here\n", "names no file"),
+        ("nothing here\n", "names no file|cannot read"),
         ("diff --git a/x b/x\nGIT binary patch\n", "binary"),
+        ("diff --git a/job.sh b/job.sh\nold mode 100644\nnew mode 100755\n", "file modes"),
     ],
 )
-def test_diffs_orch_will_not_apply_are_refused(diff, words):
+def test_diffs_orch_will_not_apply_are_refused(ws, diff, words):
+    p = ws / "p.diff"
+    p.write_text(diff)
     with pytest.raises(fixcheck.FixError, match=words):
-        fixcheck.diff_files(diff)
+        fixcheck.diff_files(ws, p)
+
+
+def test_a_path_with_spaces_and_a_comment_line_are_read_as_git_reads_them(ws):
+    (ws / "my notes.sql").write_text("-- old\nselect 1;\n")
+    p = ws / "p.diff"
+    p.write_text(
+        "diff --git a/my notes.sql b/my notes.sql\n--- a/my notes.sql\n+++ b/my notes.sql\n"
+        "@@ -1,2 +1,2 @@\n--- old\n+-- new\n select 1;\n"
+    )
+    assert fixcheck.diff_files(ws, p) == {"my notes.sql": [1, 1]}
+    assert fixcheck.runs_something(ws, "my notes.sql", [])  # .sql is not plain data: the allow is asked again
+
+
+def test_fix_now_chosen_by_a_helper_changes_nothing_and_asks_the_person(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    run_script(ws, tid)
+    propose(ws, tid)
+    answer(ws, tid, "Fix now", by="agent:helper")
+    Scheduler(ws).tick(datetime.now(UTC))
+    assert (ws / "setting.txt").read_text() == "bad\n"
+    (q,) = open_q(ws, tid)
+    assert q["options"] == ["Fix now", "Try again", "Leave it"] and q["facts"][0] == fixcheck.PERSON_ONLY
+    answer(ws, tid, "Fix now")
+    Scheduler(ws).tick(datetime.now(UTC))
+    assert (ws / "setting.txt").read_text() == "good\n"
+
+
+def test_a_settings_file_tools_read_needs_the_allow_again(ws):
+    switch_on(ws)
+    (ws / "package.json").write_text('{"scripts": {"x": "false"}}\n')
+    tid = setup(ws)
+    run_script(ws, tid)
+    diff = (
+        "diff --git a/package.json b/package.json\n--- a/package.json\n+++ b/package.json\n"
+        '@@ -1 +1 @@\n-{"scripts": {"x": "false"}}\n+{"scripts": {"x": "true"}}\n'
+    )
+    propose(ws, tid, diff)
+    answer(ws, tid, "Fix now")
+    Scheduler(ws).tick(datetime.now(UTC))
+    assert scripts.command(ws, "copy") is None
+    (q,) = open_q(ws, tid)
+    assert "allow it again" in q["text"]
+
+
+def test_a_proposal_after_the_person_answered_is_not_used(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    run_script(ws, tid)
+    answer(ws, tid, "Leave it")
+    assert propose(ws, tid) == 2
+    assert open_q(ws, tid) == []
+    fixcheck.timeouts(ws, datetime.now(UTC) + timedelta(minutes=31))
+    assert open_q(ws, tid) == []  # no late card on a card the person dealt with
 
 
 def test_only_a_person_turns_it_on(ws, monkeypatch, capsys):
