@@ -107,9 +107,11 @@ module.exports = {
     const title = (await card.locator('h3, .swipe-lead').first().innerText()).trim();
     await page.evaluate(() => window.scrollTo(0, 60));
     const y0 = await page.evaluate(() => window.scrollY);
-    const link = card.getByRole('link', {name:/^Open ticket/});
-    if (!(await link.isVisible())) await card.locator('.swipe-more summary').click();
-    await link.click();
+    // the focused review (on by default since ORCH-2408) folds Open ticket into the card's More menu as a menuitem
+    if (await card.locator('.swipe-more > summary').count()) {
+      await card.locator('.swipe-more > summary').click();
+      await card.getByRole('menuitem', {name:/^Open ticket/}).click();
+    } else await card.getByRole('link', {name:/^Open ticket/}).click();
     await page.locator('.review-ticket').waitFor();
     await page.waitForTimeout(700);
     must(Math.abs(await page.evaluate(() => window.scrollY) - y0) <= 2, 'opening the ticket scrolled the page');
