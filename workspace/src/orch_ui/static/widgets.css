@@ -4841,7 +4841,7 @@ a.plan-ask:hover{text-decoration:underline}
 .wsc-both .ic{color:var(--success);flex:none}
 .wsc-both.is-not .ic{color:var(--text-muted)}
 .wsc-rights2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2)}
-.wsc-rights{display:flex;flex-direction:column;gap:var(--s2);padding:var(--s3) var(--s2);border-radius:var(--radius);background:var(--surface-2)}
+.wsc-rights{display:flex;flex-direction:column;gap:var(--s2);min-width:0;padding:var(--s3);border-radius:var(--radius);background:var(--surface-2)}
 .wsc-rights h4{margin:0;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wsc-rights ul{display:grid;gap:var(--s3);margin:0;padding:0;list-style:none}
 .wsc-right{display:flex;flex-direction:column;gap:var(--s1)}
@@ -4849,7 +4849,7 @@ a.plan-ask:hover{text-decoration:underline}
 .wsc-right-l .ic{width:16px;height:16px;flex:none;color:var(--text-muted)}
 .wsc-rights .wsc-st{padding-inline:6px;gap:var(--space-0)}
 .wsc-admin{margin:0;color:var(--text-muted)}
-@container (min-width:440px){
+@container (min-width:660px){
   .wsc-rights .wsc-st{padding-inline:var(--s2);gap:var(--s1)}
   .wsc-rights{padding:var(--s3)}
   .wsc-right{flex-direction:row;align-items:center;justify-content:space-between;gap:var(--s2)}
