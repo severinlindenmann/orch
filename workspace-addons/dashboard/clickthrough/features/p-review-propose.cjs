@@ -18,13 +18,14 @@ module.exports = {
     must(mode() === 'propose', `the workspace is not on propose: ${mode()}`);
 
     await open('#review');
+    await page.locator('[data-key="review-auto-btn"]').click();  // ORCH-4564: the switches open from the small button
     const sw = page.locator('[data-key="review-switch-propose"]');
     await sw.waitFor();
     must((await sw.getAttribute('aria-checked')) === 'true', 'the Review card does not show Nothing closes by itself on');
     await act('reviewer_mode.set', () => sw.click());
     await act('auto_reviewer.set', () => page.locator('[data-key="review-switch-auto"]').click());
     await reload();
-    must((await page.locator('[data-key="review-auto"]').count()) === 0, 'the Auto Reviewer card still shows with every switch off');
+    must((await page.locator('[data-key="review-auto-btn"]').innerText()).includes('Auto Review: Off'), 'the Auto Review button does not say Off with every switch off');
     must(mode() === 'accept', `the workspace is not back on accept: ${mode()}`);
   },
 };
