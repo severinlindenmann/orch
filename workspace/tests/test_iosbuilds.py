@@ -202,6 +202,50 @@ def test_every_helper_is_told_the_rule_at_its_start_only_with_the_setting_on(flo
         assert ".github/workflows/mobile.yml" in text
 
 
+def test_a_workspace_without_an_iphone_app_gets_no_line_but_keeps_the_refusal(proj):
+    # ORCH-4576: the setting on in a workspace with no iPhone app (no Xcode project, no CI that builds one)
+    d = proj / ".github" / "workflows"
+    d.mkdir(parents=True)
+    (d / "ci.yml").write_text("on: [push]\njobs:\n  t:\n    steps:\n      - run: pytest\n")
+    (proj / "node_modules" / "x" / "App.xcodeproj").mkdir(parents=True)  # a tool's folder is not an app
+    config.set_ios_builds(proj, "ci")
+    assert iosbuilds.ios_app(proj) == (False, None)
+    assert iosbuilds.prompt_lines(proj) == []
+    t = tickets.create(proj, "Write the letter", "human:t")
+    assert "iOS" not in runs.fresh_prompt(t, [], proj)
+    assert "iOS" not in runs.resume_prompt(t, [], None, "claude", proj)
+    assert iosbuilds.verdict(proj, "xcodebuild test", proj) is not None  # the guard stays on
+
+
+def test_an_xcode_project_below_the_workspace_is_an_iphone_app(proj):
+    config.set_ios_builds(proj, "ci")
+    (proj / "app" / "ios" / "App.xcodeproj").mkdir(parents=True)
+    has_app, flow = iosbuilds.ios_app(proj)
+    assert has_app and flow is None
+    [line] = iosbuilds.prompt_lines(proj)
+    assert "never start an iOS Simulator or an Xcode build" in line and "orch ask" in line
+
+
+def test_a_git_project_in_the_workspace_with_an_ios_workflow_is_found(proj):
+    # a workspace of several git projects: the app's CI sits in a project folder, not at the workspace
+    d = proj / "mono" / ".github" / "workflows"
+    d.mkdir(parents=True)
+    (d / "mobile.yml").write_text("on:\n  workflow_dispatch:\njobs:\n  i:\n    run: xcodebuild test\n")
+    config.set_ios_builds(proj, "ci")
+    assert iosbuilds.ios_app(proj) == (True, (".github/workflows/mobile.yml", True))
+    [line] = iosbuilds.prompt_lines(proj)
+    assert ".github/workflows/mobile.yml" in line
+
+
+def test_a_look_cut_short_keeps_the_line(proj, monkeypatch):
+    monkeypatch.setattr(iosbuilds, "MAX_ENTRIES", 3)
+    for n in range(5):
+        (proj / f"f{n}.txt").write_text("x")
+    config.set_ios_builds(proj, "ci")
+    assert iosbuilds.ios_app(proj) == (True, None)
+    assert len(iosbuilds.prompt_lines(proj)) == 1
+
+
 def test_the_skill_names_the_rule():
     from pathlib import Path
 
