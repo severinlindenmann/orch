@@ -11,7 +11,7 @@ from croniter import croniter
 
 from . import listen, needs, orchcli, scripts, service
 from .cron import fmt, next_after, parse, valid
-from .loop import scheduled
+from .loop import group_of, scheduled, script_of
 from .plain import new_repeat_zone, repeat_zone, workspace_tz, zone
 from .runner import load_state
 from .syncapproval import allowed
@@ -910,6 +910,32 @@ def build(root: Path, now: datetime | None = None) -> dict:
                     "text": soon + "Use Start now to run one sooner.",
                     "mark": "repeat",
                 },
+            }
+        )
+    if any(script_of(t) or group_of(t) for t in tickets if scheduled(t)):
+        from . import fixcheck
+
+        on = fixcheck.turned_on(root)
+        blocks.append(
+            {
+                "type": "list",
+                "title": "When a script fails",
+                "items": [
+                    {
+                        "title": "Let a helper find out why",
+                        "subtitle": "It reads what the script printed and proposes a fix. You choose: Fix now, "
+                        "Try again or Leave it.",
+                        "toggle": {
+                            "on": on,
+                            "label": "When a script fails, let a helper find out why",
+                            "text": "Helper check",
+                            "action": {
+                                "op": "addon.act",
+                                "args": {"verb": "fix-failed", "target": "workspace"},
+                            },
+                        },
+                    }
+                ],
             }
         )
     if relay:

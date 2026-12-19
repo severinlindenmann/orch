@@ -15,7 +15,19 @@ from .cron import fmt, parse
 from .loop import group_of, record_last_run, script_of, start_group, start_script
 from .runner import update_state
 
-VERBS = ("on", "off", "toggle", "run", "delete", "repeat", "copy", "allow-script", "limit", "quick")
+VERBS = (
+    "on",
+    "off",
+    "toggle",
+    "run",
+    "delete",
+    "repeat",
+    "copy",
+    "allow-script",
+    "limit",
+    "quick",
+    "fix-failed",
+)
 KEY = re.compile(r"[0-9a-f]{64}")
 TID = re.compile(r"t_[a-z0-9]{6,16}")
 
@@ -77,6 +89,21 @@ def _write_fresh(root: Path, t: dict, write, tries: int = 3) -> bool:
 def act(root: Path, verb: str, target: str, by: str | None = None, value: str | None = None) -> dict:
     if verb not in VERBS:
         raise Bad("That is not something automation can do.")
+    if verb == "fix-failed":  # ORCH-4566: the page's switch "When a script fails, a helper finds out why"
+        from . import fixcheck
+        from .scripts import an_agent
+
+        if target != "workspace" or value is not None:
+            raise Bad("This switch is for the whole workspace.")
+        on = not fixcheck.turned_on(root)
+        if on and an_agent(by):
+            raise Bad("Only a person turns this on: it starts helpers when scripts fail.")
+        fixcheck.set_switch(root, on)
+        return {
+            "ok": True,
+            "on": on,
+            "text": "When a script fails, a helper finds out why: " + ("on." if on else "off."),
+        }
     if not isinstance(target, str) or not TID.fullmatch(target):
         raise Bad("That is not a ticket id.")
     if value is not None and verb not in ("repeat", "allow-script", "limit", "quick"):

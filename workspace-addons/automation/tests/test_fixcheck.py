@@ -1,0 +1,327 @@
+"""ORCH-4566: a failed script gets a helper check, and the card offers Fix now."""
+
+import json
+import sys
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from conftest import add_ticket, calls, runs_started
+
+from orch_automation import cli, fixcheck, scripts
+from orch_automation.loop import Scheduler
+from orch_automation.runner import load_state
+
+GOOD_DIFF = """diff --git a/setting.txt b/setting.txt
+--- a/setting.txt
++++ b/setting.txt
+@@ -1 +1 @@
+-bad
++good
+"""
+CHECK = "import sys; sys.exit(0 if open('setting.txt').read().strip() == 'good' else 1)"
+
+
+@pytest.fixture(autouse=True)
+def allowed_list_here(tmp_path, monkeypatch):
+    monkeypatch.setattr(scripts, "_allowed_path", lambda: tmp_path / "allowed.json")
+
+
+@pytest.fixture(autouse=True)
+def runner_in_a_thread(ws, monkeypatch):
+    threads = []
+
+    def start(root, tid, member=None):
+        extra = ["--name", member] if member else []
+        th = threading.Thread(
+            target=cli.main, args=(["--dir", str(root), "script", "run", tid, *extra],), daemon=True
+        )
+        th.start()
+        threads.append(th)
+
+    monkeypatch.setattr(scripts, "_start_runner", start)
+    yield
+    for th in threads:
+        th.join(timeout=30)
+
+
+@pytest.fixture(autouse=True)
+def person(monkeypatch):
+    monkeypatch.setattr(scripts, "an_agent", lambda by=None: None)
+
+
+def tk(ws, tid):
+    return json.loads((ws / f".orch/tickets/{tid}.json").read_text())
+
+
+def wait_for(cond, secs=20):
+    end = time.time() + secs
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def switch_on(ws):
+    p = ws / ".orch" / "config.toml"
+    text = p.read_text() if p.exists() else ""
+    p.write_text(text + "\n[automation]\nfix_failed_scripts = true\n")
+
+
+def setup(ws, tid="t_fix00001", code=CHECK, **ext):
+    (ws / "setting.txt").write_text("bad\n")
+    scripts.add(ws, "copy", [sys.executable, "-c", code])
+    add_ticket(
+        ws,
+        tid,
+        ext={"automation": {"recurring": True, "cron": "*/5 * * * *", "script": "copy", **ext}},
+    )
+    return tid
+
+
+def run_script(ws, tid):
+    return cli.main(["--dir", str(ws), "script", "run", tid])
+
+
+def open_q(ws, tid):
+    return [q for q in tk(ws, tid).get("questions", []) if q["answer"] is None]
+
+
+def answer(ws, tid, text):
+    p = ws / f".orch/tickets/{tid}.json"
+    t = json.loads(p.read_text())
+    for q in t["questions"]:
+        if q["answer"] is None:
+            q["answer"] = text
+    t["revision"] += 1
+    p.write_text(json.dumps(t))
+
+
+def propose(ws, tid, diff=GOOD_DIFF, fix="Set the setting to good"):
+    f = ws / "proposal.diff"
+    f.write_text(diff)
+    return cli.main(
+        [
+            "--dir",
+            str(ws),
+            "fix",
+            "propose",
+            tid,
+            "--script",
+            "copy",
+            "--cause",
+            "The setting says bad",
+            "--fix",
+            fix,
+            "--diff",
+            str(f),
+        ]
+    )
+
+
+def test_switch_off_keeps_todays_card_and_starts_no_helper(ws):
+    tid = setup(ws)
+    assert run_script(ws, tid) == 1
+    (q,) = open_q(ws, tid)
+    assert q["options"] == ["Try again", "Leave it"] and not q["facts"]
+    assert runs_started(ws) == []
+
+
+def test_a_failure_gets_the_card_at_once_and_one_helper_check(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    run_script(ws, tid)
+    (q,) = open_q(ws, tid)
+    assert q["options"] == ["Try again", "Leave it"] and q["facts"] == [fixcheck.LOOKING]
+    assert runs_started(ws) == [tid]
+    (start,) = [c for c in calls(ws) if c["args"][:2] == ["run", "start"]]
+    brief = start["args"][start["args"].index("--text") + 1]
+    assert "change nothing" in brief and f"orch automation fix propose {tid} --script copy" in brief
+    # a second failure while the card is open: no second card, no second helper
+    run_script(ws, tid)
+    assert len(open_q(ws, tid)) == 1 and runs_started(ws) == [tid]
+
+
+def test_the_repeat_waits_while_the_card_is_open(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    run_script(ws, tid)
+    before = len(calls(ws))
+    Scheduler(ws).tick(datetime.now(UTC) + timedelta(minutes=10))
+    time.sleep(0.5)
+    assert not scripts.busy(ws, tid)
+    assert not [c for c in calls(ws)[before:] if c["args"][:2] == ["run", "start"]]
+
+
+def test_a_repeat_kept_off_gets_no_check(ws):
+    switch_on(ws)
+    tid = setup(ws, check_failures=False)
+    run_script(ws, tid)
+    (q,) = open_q(ws, tid)
+    assert not q["facts"] and runs_started(ws) == []
+
+
+def test_the_proposal_replaces_the_card_with_fix_now(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    run_script(ws, tid)
+    assert propose(ws, tid) == 0
+    t = tk(ws, tid)
+    assert t["questions"][0]["answer"].startswith("Taken back")
+    (q,) = open_q(ws, tid)
+    assert q["options"] == ["Fix now", "Try again", "Leave it"]
+    assert "Cause: The setting says bad" in q["facts"]
+    assert any(
+        f.startswith("Changes: setting.txt (+1 \u22121). All of it: copy-fix.diff") for f in q["facts"]
+    )
+    assert len(q["facts"]) <= 4 and all(len(f) <= 200 for f in q["facts"])
+    assert (ws / "setting.txt").read_text() == "bad\n"  # nothing changed before the click
+    # a second proposal for the same check is refused
+    assert propose(ws, tid) == 2
+
+
+def test_fix_now_applies_the_change_and_runs_the_script_once(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    run_script(ws, tid)
+    propose(ws, tid)
+    answer(ws, tid, "Fix now")
+    Scheduler(ws).tick(datetime.now(UTC))
+    assert (ws / "setting.txt").read_text() == "good\n"
+    assert wait_for(lambda: not scripts.busy(ws, tid) and load_state(ws)[tid]["fix"].get("after_fix") is None)
+    assert open_q(ws, tid) == []
+
+
+def test_fix_now_that_fails_again_gets_todays_card_without_a_new_check(ws):
+    switch_on(ws)
+    tid = setup(ws, code="import sys; sys.exit(1)")
+    run_script(ws, tid)
+    propose(ws, tid)
+    answer(ws, tid, "Fix now")
+    Scheduler(ws).tick(datetime.now(UTC))
+    assert wait_for(lambda: open_q(ws, tid))
+    (q,) = open_q(ws, tid)
+    assert q["options"] == ["Try again", "Leave it"] and not q["facts"]
+    assert runs_started(ws) == [tid]  # only the first check
+
+
+def test_a_change_to_what_the_script_runs_needs_the_allow_again(ws):
+    switch_on(ws)
+    (ws / "job.sh").write_text("exit 1\n")
+    tid = setup(ws)
+    run_script(ws, tid)
+    diff = "diff --git a/job.sh b/job.sh\n--- a/job.sh\n+++ b/job.sh\n@@ -1 +1 @@\n-exit 1\n+exit 0\n"
+    propose(ws, tid, diff)
+    answer(ws, tid, "Fix now")
+    Scheduler(ws).tick(datetime.now(UTC))
+    assert (ws / "job.sh").read_text() == "exit 0\n"
+    assert scripts.command(ws, "copy") is None  # allow taken back
+    (q,) = open_q(ws, tid)
+    assert "allow it again" in q["text"]
+    time.sleep(0.3)
+    assert not scripts.busy(ws, tid)
+
+
+def test_a_change_that_no_longer_fits_changes_nothing(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    run_script(ws, tid)
+    propose(ws, tid)
+    (ws / "setting.txt").write_text("other\n")
+    answer(ws, tid, "Fix now")
+    Scheduler(ws).tick(datetime.now(UTC))
+    assert (ws / "setting.txt").read_text() == "other\n"
+    (q,) = open_q(ws, tid)
+    assert "no longer fits" in q["text"]
+
+
+def test_a_helper_that_changed_the_scripts_files_gets_no_fix_now(ws):
+    switch_on(ws)
+    (ws / "tools").mkdir()
+    (ws / "tools" / "job.py").write_text("raise SystemExit(1)\n")
+    (ws / "setting.txt").write_text("bad\n")
+    scripts.add(ws, "copy", [sys.executable, "tools/job.py"])
+    tid = "t_fix00009"
+    add_ticket(ws, tid, ext={"automation": {"recurring": True, "cron": "*/5 * * * *", "script": "copy"}})
+    run_script(ws, tid)
+    (ws / "tools" / "job.py").write_text("raise SystemExit(0)\n")  # the helper "fixed" it itself
+    propose(ws, tid)
+    (q,) = open_q(ws, tid)
+    assert "Fix now" not in q["options"]
+    assert any("changed tools/job.py" in f for f in q["facts"])
+
+
+def test_no_proposal_in_time_says_so(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    run_script(ws, tid)
+    fixcheck.timeouts(ws, datetime.now(UTC) + timedelta(minutes=31))
+    (q,) = open_q(ws, tid)
+    assert q["options"] == ["Try again", "Leave it"]
+    assert q["facts"] == ["A helper looked for 30 minutes and found no cause."]
+    assert propose(ws, tid) == 2  # too late: the check is over
+
+
+def test_a_helper_that_cannot_start_leaves_todays_card_with_why(ws):
+    switch_on(ws)
+    (ws / "noagent").write_text("")
+    tid = setup(ws)
+    run_script(ws, tid)
+    (q,) = open_q(ws, tid)
+    assert q["facts"][0].startswith("No helper could start")
+
+
+def test_at_most_three_checks_a_day(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    for _ in range(3):
+        run_script(ws, tid)
+        answer(ws, tid, "Leave it")
+    run_script(ws, tid)
+    (q,) = open_q(ws, tid)
+    assert "already looked 3 times" in q["facts"][0]
+    assert len(runs_started(ws)) == 3
+
+
+@pytest.mark.parametrize(
+    "diff,words",
+    [
+        (GOOD_DIFF.replace("setting.txt", ".orch/config.toml"), "orch's own files"),
+        (GOOD_DIFF.replace("setting.txt", "../outside.txt"), "inside the workspace"),
+        (GOOD_DIFF.replace("a/setting.txt", "setting.txt"), "a/<path>"),
+        ("nothing here\n", "names no file"),
+        ("diff --git a/x b/x\nGIT binary patch\n", "binary"),
+    ],
+)
+def test_diffs_orch_will_not_apply_are_refused(diff, words):
+    with pytest.raises(fixcheck.FixError, match=words):
+        fixcheck.diff_files(diff)
+
+
+def test_only_a_person_turns_it_on(ws, monkeypatch, capsys):
+    monkeypatch.setattr(scripts, "an_agent", lambda by=None: "helper")
+    assert cli.main(["--dir", str(ws), "fix-failed", "on"]) == 2
+    assert not fixcheck.turned_on(ws)
+    monkeypatch.setattr(scripts, "an_agent", lambda by=None: None)
+    assert cli.main(["--dir", str(ws), "fix-failed", "on"]) == 0
+    assert fixcheck.turned_on(ws)
+    assert cli.main(["--dir", str(ws), "fix-failed", "off"]) == 0
+    assert not fixcheck.turned_on(ws)
+
+
+def test_the_page_shows_the_switch_only_with_a_script_repeat_and_it_flips(ws):
+    from orch_automation import actions, view
+
+    assert not [b for b in view.build(ws)["blocks"] if b.get("title") == "When a script fails"]
+    setup(ws)
+    (b,) = [b for b in view.build(ws)["blocks"] if b.get("title") == "When a script fails"]
+    (row,) = b["items"]
+    assert row["toggle"]["on"] is False
+    assert row["toggle"]["action"]["args"] == {"verb": "fix-failed", "target": "workspace"}
+    assert actions.act(ws, "fix-failed", "workspace", "human:sam")["on"] is True
+    assert fixcheck.turned_on(ws)
+    assert actions.act(ws, "fix-failed", "workspace", "human:sam")["on"] is False
+    with pytest.raises(actions.Bad):
+        actions.act(ws, "fix-failed", "t_fix00001", "human:sam")

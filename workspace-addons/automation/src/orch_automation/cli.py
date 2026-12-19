@@ -352,6 +352,24 @@ def main(argv: list[str] | None = None) -> int:
     )
     sx.add_argument("ticket")
     sx.add_argument("--name", help="one script of the ticket's group")
+    ff = sub.add_parser(
+        "fix-failed",
+        parents=[common],
+        help="when a script fails, let a helper find out why (on, off, status)",
+    )
+    ff.add_argument("state", choices=("on", "off", "status"))
+    ff.add_argument(
+        "--ticket", help="only this repeat (off keeps it off for this repeat, on follows the switch)"
+    )
+    ff.add_argument("--by", help="who changes it (recorded); a person turns it on")
+    fx = sub.add_parser("fix", parents=[common], help="the helper that looked at a failed script")
+    fxs = fx.add_subparsers(dest="fix_cmd", required=True)
+    fp = fxs.add_parser("propose", parents=[common], help="the cause, and the fix as a diff, for the card")
+    fp.add_argument("ticket")
+    fp.add_argument("--script", required=True)
+    fp.add_argument("--cause", required=True, help="the cause in one or two plain lines")
+    fp.add_argument("--fix", help="what the change does, one line")
+    fp.add_argument("--diff", help="a unified diff (a/ b/ paths relative to the workspace folder)")
     rs = sub.add_parser("result", parents=[common], help="a role's helper writes the result of its run")
     rs.add_argument("ticket")
     rs.add_argument("text", help="what the run found, one line")
@@ -527,6 +545,8 @@ def _run(args, root: Path) -> int:
         out(res, f"Allowed on this computer. The repeat of {res['key'] or res['ticket']} runs again.")
     elif args.cmd == "script":
         return _script(args, root, out)
+    elif args.cmd in ("fix-failed", "fix"):
+        return _fix_cmd(args, root, out)
     elif args.cmd in ("result", "finding", "role"):
         return _role_cmd(args, root, out)
     elif args.cmd == "repeat":
@@ -574,8 +594,31 @@ def _run(args, root: Path) -> int:
     return 0
 
 
+def _on_fail(root: Path, t: dict, name: str):
+    """The card for a failed script run; ran=True (the script ran and failed) may start a helper check (ORCH-4566)."""
+    from . import fixcheck
+    from .loop import ask_failure
+
+    def fail(why: str, ran: bool = False) -> None:
+        text = f"The script did not work: {why}"
+        now = datetime.now(UTC)
+        fresh = orchcli.ticket(root, t["id"]) or t
+        why_not = fixcheck.may_check(root, fresh, name, now) if ran else ""
+        if why_not is None:
+            fixcheck.start(root, fresh, name, text, now)
+            return
+        if ran and fixcheck.on_for(root, fresh):
+            fixcheck.clear_after_fix(root, t["id"], name)
+        if why_not:
+            fixcheck.ask_card(root, t["id"], text, [why_not])
+        else:
+            ask_failure(root, t["id"], text)
+
+    return fail
+
+
 def _script(args, root: Path, out) -> int:
-    from .loop import ask_failure, script_of
+    from .loop import script_of
 
     if args.script_cmd == "add":
         cmd = list(args.command)
@@ -669,10 +712,14 @@ def _script(args, root: Path, out) -> int:
                 t["id"],
                 name,
                 fmt(datetime.now(UTC)),
-                lambda why: ask_failure(root, t["id"], f"The script did not work: {why}"),
+                _on_fail(root, t, name),
                 member=member,
             )
             results.append((name, code))
+            if code == 0:
+                from . import fixcheck
+
+                fixcheck.clear_after_fix(root, t["id"], name)
             if code not in (0, 75) and worst == 0:
                 worst = code
         if len(results) == 1:
@@ -701,6 +748,50 @@ def _role_ticket(root: Path, ref: str) -> dict:
     if not t:
         raise Refused(f"There is no ticket {ref}.")
     return t
+
+
+def _fix_cmd(args, root: Path, out) -> int:
+    """ORCH-4566: the switch (fix-failed on|off|status) and the checking helper's proposal (fix propose)."""
+    from . import fixcheck
+
+    if args.cmd == "fix":
+        t = _role_ticket(root, args.ticket)
+        try:
+            res = fixcheck.propose(root, t["id"], args.script, args.cause, args.fix, args.diff)
+        except fixcheck.FixError as e:
+            raise Refused(str(e)) from None
+        out(
+            res,
+            "The card now has the cause"
+            + (" and Fix now." if res["fix_now"] else ".")
+            + " Stop here: the person answers it.",
+        )
+        return 0
+    if args.ticket:
+        t = _role_ticket(root, args.ticket)
+        if args.state == "status":
+            on = fixcheck.on_for(root, t)
+        else:
+            if not orchcli.set_ext(root, t, by=args.by, **{fixcheck.EXT_OFF: args.state == "on"}):
+                raise Refused("The ticket changed or the change was not accepted. Try again.")
+            on = args.state == "on" and fixcheck.turned_on(root)
+        out(
+            {"ticket": t["id"], "on": on},
+            f"{t.get('key') or t['id']}: a failed script gets a helper check: {'on' if on else 'off'}.",
+        )
+        return 0
+    if args.state == "on":
+        if scripts.an_agent(args.by):
+            raise Refused("Only a person turns this on: it starts helpers when scripts fail.")
+        fixcheck.set_switch(root, True)
+    elif args.state == "off":
+        fixcheck.set_switch(root, False)
+    on = fixcheck.turned_on(root)
+    out(
+        {"on": on},
+        "When a script fails, a helper finds out why: " + ("on." if on else "off."),
+    )
+    return 0
 
 
 def _role_cmd(args, root: Path, out) -> int:
