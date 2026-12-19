@@ -203,7 +203,7 @@ def _git(root: Path, *args: str, data: bytes | None = None) -> subprocess.Comple
         return None
 
 
-MAX_HASHED = 4 * 1024 * 1024  # a bigger file is compared by size and change time, never read whole
+MAX_HASHED = 64 * 1024 * 1024  # read in chunks up to this; a bigger file is compared by its file system marks
 
 
 def file_hash(p: Path) -> str:
@@ -216,10 +216,13 @@ def file_hash(p: Path) -> str:
         return "link:" + os.readlink(p)
     if not stat.S_ISREG(st.st_mode):
         return f"other:{stat.S_IFMT(st.st_mode)}"
-    if st.st_size > MAX_HASHED:
-        return f"big:{st.st_size}:{st.st_mtime_ns}"
+    if st.st_size > MAX_HASHED:  # never read past the cap; ctime and inode cannot be set back by a program
+        return f"big:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}:{st.st_ino}:{st.st_dev}"
+    h = hashlib.sha256()
     with open(p, "rb") as f:
-        return hashlib.sha256(f.read(MAX_HASHED + 1)).hexdigest()
+        while chunk := f.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 GIT_STATUS = (
