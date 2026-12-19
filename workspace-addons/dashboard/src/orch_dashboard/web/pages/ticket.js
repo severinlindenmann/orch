@@ -2891,10 +2891,34 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
       h('div', {className:'grow ticket-strip-text'}, ticketBack(),
         h('div', {className:'t-meta strip-kicker', 'data-key':'ticket-state-line'}, head),
         h('h1', {className:'t-title title-clamp'}, inlineField(t, 'title')),
-        h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), cost, railFacts(t),
+        h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), ticketSpaceLine(t), cost, railFacts(t),
         ticketBar(t, run, main, menu, filled), ticketDropPlace(t))),
     tabs);
 }
+// ORCH-4500 (owner, 18 Dec: C's line, F's place on New ticket): a ticket orch just put in a space by itself says so
+// once under its title, with Undo. Undo takes it out of the space (it stays on Tickets); leaving the page ends the line.
+function ticketSpaceLine(t) {
+  const a = typeof ticketSpaceAdded === 'object' ? ticketSpaceAdded : null;
+  if (!a || snapshot) return null;
+  if (a.id !== t.id) { ticketSpaceAdded = null; return null; }
+  a.seen = a.seen || (location.hash || '').split('?')[0];
+  if (a.state === 'undone') return h('p', {className:'t-meta', role:'status', 'data-key':'space-added'}, 'Taken out of the space.');
+  const undo = h('button', {type:'button', className:'btn outline sm', 'data-key':'space-undo', disabled:a.state === 'busy'}, 'Undo');
+  undo.onclick = async () => {
+    if (a.state === 'busy') return;
+    a.state = 'busy'; undo.disabled = true;
+    const result = await act('space.remove', {space:a.space, item:t.id});
+    a.state = result.ok ? 'undone' : null;
+    if (!result.ok) { undo.disabled = false; window.orch.toast(result.text, 'error'); }
+    render();
+  };
+  return h('p', {className:'t-meta', role:'status', 'data-key':'space-added'}, ...(a.icon ? [h('span', {'aria-hidden':'true'}, a.icon), ' '] : []),
+    'Added to the space ', h('a', {href:'#space/' + a.space}, a.name), '. ', undo);
+}
+if (typeof window === 'object' && window.addEventListener) window.addEventListener('hashchange', () => {
+  const a = typeof ticketSpaceAdded === 'object' ? ticketSpaceAdded : null;
+  if (a?.seen && (location.hash || '').split('?')[0] !== a.seen) ticketSpaceAdded = null;
+});
 // W-028: "Your turn: look at the result." in the header is a link that jumps to Looks good / Send back under the result.
 const YOUR_TURN = 'Your turn: look at the result.';
 function ticketTurnSentence(t, m) {

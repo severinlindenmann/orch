@@ -817,7 +817,10 @@ def _ticket_parsers(sub, common):
     )
     x.add_argument("--parent", metavar="ID", help="make it a sub-ticket of this ticket")
     x.add_argument(
-        "--space", metavar="SPACE", help="put it in this space (name or id); a sub-ticket is in its parent's"
+        "--space",
+        metavar="SPACE",
+        help="put it in this space (name or id), or auto: the one space it clearly fits; "
+        "a sub-ticket is in its parent's",
     )
     x.add_argument("--owner", help="who owns it (a name)")
     x.add_argument(
