@@ -19,7 +19,7 @@ function ctx(state, extra = {}) {
   const acts = [];
   const c = {h, window:{DashHelpers:helpers, UI:kit.UI, orch:{toast(){}}}, document:{addEventListener(){}, getElementById:() => null}, addEventListener(){}, locks:new Set(), localStorage:{getItem:() => null, setItem(){}}, setTimeout, clearTimeout,
     name:v => String(v || '').replace(/^(human|agent):/, ''), capitalise:v => v, iconEl:n => n, card:(key, title, suffix, kids) => h('section', {'data-key':key}, title, suffix, kids), emptyRow:t => h('p', {}, t), button:(label, cls, fn) => h('button', {className:'btn ' + cls}, label), render(){}, time:v => kit.UI.stamp(v), parse:v => new Date(v), now:() => new Date('2026-11-15T12:00:00Z'), array:v => Array.isArray(v) ? v : [], clean:String, state, mounts:new Map(), snapshot:false,
-    fragment:(...k) => h('fragment', {}, k), heading:(t, s) => h('header', {}, t, s), el:(tag, cls, t) => h(tag, {className:cls}, t),
+    fragment:(...k) => h('fragment', {}, k), heading:(t, s, o = {}) => h('header', {}, t, s, o.actions || null), el:(tag, cls, t) => h(tag, {className:cls}, t),
     act:async (op, args) => { acts.push([op, args]); return {ok:true, status:200}; }, ...extra};
   c.acts = acts; vm.createContext(c); vm.runInContext(read('pages/review.js'), c); return c;
 }
@@ -362,28 +362,34 @@ test('ORCH-422: Add note and Send back on Review carry screenshots, files and vo
   // empty: no words and no files is refused before anything is sent
   assert.equal((await api.note({ticket:'t_abcdef', text:' ', files:[]})).ok, false);
 });
-test('Auto Reviewer card: two switches on the rail that save at once (ORCH-425)', async () => {
+test('Auto Review: one small button at the top right that opens the switches, which save at once (ORCH-425, ORCH-4564)', async () => {
   const c = ctx({review:{cards:[], accepted:[]}, settings:{auto_reviewer_on:false, away_on:true}});
-  const cardNode = c.reviewAutoCard();
-  assert.match(text(cardNode), /^Auto Reviewer/);
-  const sw = nodes(cardNode).filter(n => n.attrs?.role === 'switch');
+  const menu = c.reviewAutoMenu();
+  assert.equal(menu.tag, 'details');
+  assert.equal(menu.attrs['data-key'], 'review-auto');
+  assert.match(text(nodes(menu).find(n => n.attrs?.['data-key'] === 'review-auto-btn')), /Auto Review: On/);
+  const sw = nodes(menu).filter(n => n.attrs?.role === 'switch');
   assert.deepEqual(sw.map(n => [n.attrs['data-action'], n.attrs['aria-checked']]), [['auto-reviewer-set', false], ['away-set', true], ['reviewer-mode-set', false]]);
-  const rail = nodes(c.reviewPage()).find(n => n.attrs?.['data-key'] === 'review-rail');
-  assert.ok(nodes(rail).some(n => n.attrs?.['data-key'] === 'review-auto'));
+  // it sits in the page top, not in a card on the rail
+  const page = nodes(c.reviewPage());
+  const rail = page.find(n => n.attrs?.['data-key'] === 'review-rail');
+  assert.ok(!nodes(rail).some(n => n.attrs?.['data-key'] === 'review-auto'), 'no Auto Reviewer card on the rail');
+  assert.ok(page.some(n => n.attrs?.['data-key'] === 'review-auto'), 'the button is on the page');
   await c.reviewSwitch('auto');
   await c.reviewSwitch('away');
   await c.reviewSwitch('propose');
   assert.deepEqual(JSON.parse(JSON.stringify(c.acts)), [['auto_reviewer.set', {on:true}], ['away.set', {on:false}], ['reviewer_mode.set', {on:true}]]);
-  assert.equal(ctx({review:{cards:[]}}).reviewAutoCard(), null, 'no settings (a read-only copy): no switches');
+  assert.equal(ctx({review:{cards:[]}}).reviewAutoMenu(), null, 'no settings: no button');
   const snap = ctx({settings:{away_on:true}}, {snapshot:true});
-  assert.ok(nodes(snap.reviewAutoCard()).filter(n => n.attrs?.role === 'switch').every(n => n.attrs.disabled));
+  assert.equal(snap.reviewAutoMenu(), null, 'a read-only copy: no button');
   assert.equal(await snap.reviewSwitch('auto'), null);
 });
-test('Auto Reviewer: hidden on Review until a switch is on in Settings; plain words; verdicts in the history (ORCH-1798)', () => {
+test('Auto Review: says Off while every switch is off, still on Review to turn on; Settings draws the same rows (ORCH-1798, ORCH-4564)', () => {
   const off = ctx({review:{cards:[], accepted:[]}, settings:{auto_reviewer_on:false, away_on:false}});
-  assert.equal(off.reviewAutoCard(), null, 'both off: no card on Review');
-  const rail = nodes(off.reviewPage()).find(n => n.attrs?.['data-key'] === 'review-rail');
-  assert.ok(!nodes(rail).some(n => n.attrs?.['data-key'] === 'review-auto'));
+  const menu = off.reviewAutoMenu();
+  const btn = nodes(menu).find(n => n.attrs?.['data-key'] === 'review-auto-btn');
+  assert.match(text(btn), /Auto Review: Off/);
+  assert.equal(btn.attrs['data-on'], null);
   // Settings > General draws the same rows (its own keys), with both switches off
   const src = read('pages/settings.js');
   vm.runInContext(src.slice(src.indexOf('function autoReviewerCard'), src.indexOf('// Accept small finished work for me')), off);
@@ -394,9 +400,8 @@ test('Auto Reviewer: hidden on Review until a switch is on in Settings; plain wo
   const words = text(set);
   assert.match(words, /shows in the ticket\u2019s history, and you can undo it/);
   for (const w of ['Words, names', 'deploy', 'recommendation']) assert.ok(!words.includes(w), 'no orch-only word: ' + w);
-  // turned on: the card shows on Review, with the same note
   const on = ctx({review:{cards:[], accepted:[]}, settings:{auto_reviewer_on:true, away_on:false}});
-  assert.match(text(on.reviewAutoCard()), /ticket\u2019s history/);
+  assert.match(text(on.reviewAutoMenu()), /ticket\u2019s history/);
 });
 test('What the Reviewer did: each decision says who and what, and Undo takes it back in one click (ORCH-425)', async () => {
   const rows = [
