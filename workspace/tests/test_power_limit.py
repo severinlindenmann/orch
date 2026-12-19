@@ -281,6 +281,10 @@ def test_the_asked_add_ons_never_outnumber_the_cores(ws, monkeypatch):
     cores["n"] = 64
     assert procs.ask_pool(ws) == procs.BG_MAX_DEFAULT * procs.BG_ASK_TIMES  # the power cap still bounds it
     cores["n"] = 2
+    # the seven add-ons wait for one of the two slots for at most PULL_TIMEOUT (2 s) from the same start: on
+    # the busy Windows VM (develop 410ed327, ORCH-4562) the last ones gave up and only 2 of 7 were asked. The
+    # pool bound is the point here, not the 2 s, so they may wait longer; a fast machine still takes ~0.4 s.
+    monkeypatch.setattr(needs_mod, "PULL_TIMEOUT", 20)
     f = _Fakes(monkeypatch, pull_seconds=0.1)
     names = [f"a{i}" for i in range(7)]
     manifests = {n: {"name": n, "run": f"orch_{n}", "needs": True} for n in names}
