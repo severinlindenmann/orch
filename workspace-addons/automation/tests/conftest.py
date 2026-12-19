@@ -159,7 +159,8 @@ elif args[0] == "ask" and "--take-back" in args:  # like core: the question is s
 elif args[0] == "ask":
     t = load(args[1]); qs = t.setdefault("questions", [])
     q = {{"id": "q%d" % (len(qs) + 1), "text": args[2], "answer": None,
-         "kind": args[args.index("--kind") + 1], "options": [args[i + 1] for i, a in enumerate(args) if a == "--option"]}}
+         "kind": args[args.index("--kind") + 1], "options": [args[i + 1] for i, a in enumerate(args) if a == "--option"],
+         "facts": [args[i + 1] for i, a in enumerate(args) if a == "--fact"]}}
     qs.append(q); t["status"] = "waiting"; save(t); print(json.dumps(q))
 elif args[0] == "log":
     t = load(args[1]); t.setdefault("history", []).append({{"by": by, "text": args[2]}}); save(t); print("{{}}")

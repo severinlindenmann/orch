@@ -113,6 +113,10 @@ window.SWIPE_ITEMS=[
  {id:'s4',kind:'question',kindLabel:'Question',icon:'comment',ticket:'DT-47',ticketId:'DT-47',ticketTitle:'Friday newsletter',when:'today 10:31',need:'Sends Friday 08:00',title:'Send the newsletter on Friday?',
   text:'The text was checked yesterday. It goes to 312 people at 08:00.',preview:{type:'doc'},
   answers:[{label:'No',picked:'No'},{label:'Yes',picked:'Yes'}]},
+ /* ORCH-4566: a failed script after the helper check: cause, change and Fix now (only a person's click counts) */
+ {id:'f1',kind:'question',kindLabel:'Question',icon:'comment',ticket:'MGMT-79',ticketId:'MGMT-79',ticketTitle:'Offsite copy',when:'today 10:01',need:'The offsite copy stopped',title:'The script offsite-copy did not work. Fix it now?',
+  facts:['Cause: the backup folder on the other disk was renamed, so the copy found no place to write to.','Fix: use the new folder name in the copy settings.','Changes: offsite-target.txt (+1 \u22121). All of it: offsite-copy-fix.diff under the ticket\'s files.'],preview:{type:'doc'},
+  answers:[{label:'Fix now',picked:'Fix now'},{label:'Try again',picked:'Try again'},{label:'Leave it',picked:'Leave it'}]},
  /* ORCH-477 round 2 (owner sent it back, 18 Nov): cards that stress sizes and text lengths, so the owner sees they fit:
     a 2-word title with a one-line summary and no files, a 114-character title, an unbroken web address in a title and a
     summary, 15 paragraphs, 1, 2 and 12 files (a very wide banner, a very tall phone screenshot, a tiny icon, a PDF), a
