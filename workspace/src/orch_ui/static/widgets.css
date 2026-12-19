@@ -4639,7 +4639,7 @@ a.plan-ask:hover{text-decoration:underline}
 .space-list-places{display:grid;min-width:0}
 .space-list-ticket{display:block;line-height:var(--s5)}
 .space-list-ticket .key{font-size:var(--fs-meta)}
-.space-list-ticket a{color:var(--text);text-decoration:none}
+.space-list-ticket a{color:var(--text);text-decoration:none;padding-block:var(--s1)} /* 16 px text, a 24 px target (WCAG 2.5.8) */
 .space-list-ticket a:hover{text-decoration:underline}
 .space-list-ticket .task-kind{vertical-align:-2px}
 .space-list-from{display:flex;gap:var(--s1);min-width:0;line-height:var(--s4)}
