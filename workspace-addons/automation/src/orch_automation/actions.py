@@ -15,6 +15,7 @@ from .cron import fmt, parse
 from .loop import group_of, record_last_run, script_of, start_group, start_script
 from .runner import update_state
 
+WORKSPACE_TARGET = "w_workspace"  # ORCH-4566: the Helper check switch (the page takes item ids)
 VERBS = (
     "on",
     "off",
@@ -93,7 +94,7 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
         from . import fixcheck
         from .scripts import an_agent
 
-        if target != "workspace" or value is not None:
+        if target != WORKSPACE_TARGET or value is not None:
             raise Bad("This switch is for the whole workspace.")
         on = not fixcheck.turned_on(root)
         if on and an_agent(by):

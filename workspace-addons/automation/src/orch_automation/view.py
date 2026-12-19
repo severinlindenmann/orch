@@ -931,7 +931,7 @@ def build(root: Path, now: datetime | None = None) -> dict:
                             "text": "Helper check",
                             "action": {
                                 "op": "addon.act",
-                                "args": {"verb": "fix-failed", "target": "workspace"},
+                                "args": {"verb": "fix-failed", "target": "w_workspace"},
                             },
                         },
                     }

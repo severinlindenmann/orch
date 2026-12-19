@@ -218,10 +218,19 @@ def file_hash(p: Path) -> str:
         return f"other:{stat.S_IFMT(st.st_mode)}"
     if st.st_size > MAX_HASHED:  # never read past the cap; ctime and inode cannot be set back by a program
         return f"big:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}:{st.st_ino}:{st.st_dev}"
-    h = hashlib.sha256()
-    with open(p, "rb") as f:
-        while chunk := f.read(1024 * 1024):
+    fd = os.open(
+        p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    )  # the file checked above, never a link put there now
+    with os.fdopen(fd, "rb") as f:
+        now = os.fstat(f.fileno())
+        if not stat.S_ISREG(now.st_mode) or (now.st_ino, now.st_dev) != (st.st_ino, st.st_dev):
+            return "changed:while-read"
+        h, read = hashlib.sha256(), 0
+        while read <= MAX_HASHED and (chunk := f.read(1024 * 1024)):
             h.update(chunk)
+            read += len(chunk)
+    if read > MAX_HASHED:  # it grew past the cap while read
+        return f"big:{read}:{now.st_ctime_ns}:{now.st_ino}"
     return h.hexdigest()
 
 

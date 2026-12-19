@@ -375,10 +375,10 @@ def test_the_page_shows_the_switch_only_with_a_script_repeat_and_it_flips(ws):
     (b,) = [b for b in view.build(ws)["blocks"] if b.get("title") == "When a script fails"]
     (row,) = b["items"]
     assert row["toggle"]["on"] is False
-    assert row["toggle"]["action"]["args"] == {"verb": "fix-failed", "target": "workspace"}
-    assert actions.act(ws, "fix-failed", "workspace", "human:sam")["on"] is True
+    assert row["toggle"]["action"]["args"] == {"verb": "fix-failed", "target": "w_workspace"}
+    assert actions.act(ws, "fix-failed", "w_workspace", "human:sam")["on"] is True
     assert fixcheck.turned_on(ws)
-    assert actions.act(ws, "fix-failed", "workspace", "human:sam")["on"] is False
+    assert actions.act(ws, "fix-failed", "w_workspace", "human:sam")["on"] is False
     with pytest.raises(actions.Bad):
         actions.act(ws, "fix-failed", "t_fix00001", "human:sam")
 
