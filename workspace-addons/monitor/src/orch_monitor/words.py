@@ -254,7 +254,7 @@ def needs_rows(status: dict[str, Any]) -> list[dict[str, Any]]:
                     "bad",
                     hold.get("since") or since,
                     actions=[_act(stop)] if stop else None,
-                    phone=True,
+                    # ORCH-4565 (owner): helpers that wait are Home-only news, never a phone message
                 )
             )
             continue
