@@ -298,8 +298,10 @@
 .d4569-e .composer-box .staged-files { max-height: calc(var(--s9) * 3); }
 .d4569-e .chat-main { container: d4569-main / inline-size; }
 @container d4569-main (max-width: 560px) { .d4569-e .composer-keys { display: none; } }
-/* a narrow chat (the list and the terminal both open): the name of the chat is in the list, the top line keeps who answers and the ticket */
-@container d4569-main (max-width: 420px) { .d4569-e .d4569-head > h2 { display: none; } }
+/* the key hint is there only while you are in the empty box; it keeps its place, so nothing jumps */
+.d4569-e .composer-box .composer-keys { visibility: hidden; }
+.d4569-e .composer-box:has(.composer-field:focus:placeholder-shown) .composer-keys { visibility: visible; }
+.d4569 [data-mode=command] .composer-keys { display: none; }   /* a command has its one hint in the line above */
 @media (min-width: 721px) { .d4569-e .d4569-head > :is(details, .chip, .btn) { flex: none; } }
 .d4569-e .d4569-hero .composer-box { box-shadow: none; }
 .d4569-e .d4569-hero .composer-box:focus-within { box-shadow: 0 0 0 var(--s1) var(--brand-soft); }
@@ -313,6 +315,7 @@
 .d4569-e .d4569-md .fv-md :is(ul, ol) { padding-left: var(--s5); }
 .d4569-e .d4569-md .fv-md li + li { margin-top: var(--s1); }
 .d4569-e .d4569-md .fv-md :is(h2, h3, h4) { margin: var(--s5) 0 var(--s2); font-weight: 600; }
+.d4569-e .d4569-md .fv-md h3 { font-size: var(--fs-4); line-height: calc(var(--s5) + var(--s2)); }   /* the title of an answer stands above its parts */
 .d4569-e .d4569-md .fv-md > :first-child { margin-top: 0; }
 .d4569-e .d4569-md a { color: var(--brand); text-underline-offset: var(--space-0); min-height: 0; }
 .d4569 .d4569-tablewrap { overflow-x: auto; margin: 0 0 var(--s4); }
@@ -325,10 +328,7 @@
 .d4569 .d4569-code pre { margin: 0; border-radius: 0; background: none; white-space: pre; overflow-x: auto; overflow-wrap: normal; }
 .d4569 .d4569-code .btn { min-height: var(--s6); gap: var(--s1); }
 .d4569 .d4569-code .btn .ic { width: var(--s3); height: var(--s3); }
-.d4569 .d4569-off { display: none !important; }
-.d4569-e .d4569-md.msg-fold { max-height: calc(var(--s9) * 5); }
-.d4569-e .d4569-md.msg-fold.open { max-height: none; }
-.d4569 .msg-fold-more { min-height: var(--control-height); }
+.d4569 .d4569-off { opacity: 0; }   /* laid out from the first frame, shown piece by piece: nothing moves */
 
 /* what you can do with a message: on hover or focus, always under the newest answer, behind three dots on a phone */
 .d4569 .d4569-col-r { justify-items: end; margin-left: auto; }
@@ -350,15 +350,23 @@
 .d4569 .d4569-previews > .d4569-span { grid-column: 1 / -1; }
 .d4569 .d4569-previews .result[data-size=lg] { min-height: 0; }
 .d4569 .d4569-previews .result .btn { min-height: var(--s6); }
-.d4569 .d4569-previews .result-body.msg-fold { max-height: calc(var(--s5) * 10); }
-.d4569 .d4569-previews .result-body.msg-fold.open { max-height: none; }
+.d4569 .d4569-showall { justify-self: start; gap: var(--s2); color: var(--brand); }
+.d4569 .d4569-vrow { display: flex; align-items: center; gap: var(--s2); padding-top: var(--s2); }
+.d4569 .d4569-vrow .btn { flex: none; }
+.d4569 .d4569-vseek { flex: 1; min-width: 0; accent-color: var(--brand); }
+.d4569 .result video[data-own] { cursor: pointer; }
+/* the big preview covers the page: a dim backdrop, the picture or video at its own size in the middle */
+.d4569 dialog.result-overlay::backdrop { background: var(--scrim); }
+.d4569 dialog.result-overlay:has(> .result-ov-body:is([data-type=picture], [data-type=video], [data-type=audio])) { height: fit-content; max-height: calc(100dvh - var(--s6)); }
+.d4569 .result-ov-body:is([data-type=picture], [data-type=video]) > * { width: auto; max-width: min(100%, calc(var(--s9) * 15)); }
+.d4569 .result-ov-body[data-type=picture] .result-pic.fit:not(.full) img, .d4569 .result-ov-body[data-type=video] .result-media { width: auto; max-width: 100%; margin-inline: auto; }
+.d4569 .result-ov-body[data-type=video] > .d4569-vrow { width: min(100%, calc(var(--s9) * 15)); }
 
 /* the message box: the + menu opens upwards, a line says what the box does, a command is typed after a "$" */
 .d4569 .d4569-plus .menu-pop { left: 0; right: auto; top: auto; bottom: calc(100% + var(--s1)); width: max-content; }
 .d4569 .d4569-plus .menu-item { gap: var(--s2); }
 .d4569 .d4569-plus > summary, .d4569 .d4569-headmore > summary { list-style: none; }
 .d4569 .d4569-headmore .menu-item { gap: var(--s2); }
-.d4569 .d4569-tbtn { color: var(--text); white-space: nowrap; flex: none; }
 .d4569 .d4569-fieldwrap { position: relative; }
 .d4569 .d4569-prompt { display: none; position: absolute; left: var(--s1); top: var(--s2); font-family: var(--font-mono); line-height: calc(var(--s4) + var(--s1)); color: var(--brand); pointer-events: none; }
 .d4569 [data-mode=command] .d4569-prompt { display: block; }
@@ -366,10 +374,19 @@
 .d4569 [data-mode=command].composer-box { background: var(--sidebar); }
 .d4569 .d4569-boxline { display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s1); }
 .d4569 .d4569-boxline .btn { min-height: var(--s5); flex: none; }
+/* a file that could not be added: the chip says so in the warning colour, Try again sits under its name */
+.d4569 .d4569-failed small { grid-column: 2; color: var(--danger); }
+.d4569 .d4569-retry { grid-column: 2; justify-self: start; min-height: var(--s6); margin-top: var(--s1); }
 
 /* a command: the master OK card and command card sit in the answer; what it printed is the master's terminal block */
 .d4569 .d4569-ok { flex: none; width: 100%; padding: 0; overflow: visible; }
+.d4569 .d4569-ok .live-ask { background: var(--surface); border-color: var(--needs-you); }
 .d4569 .d4569-ok .live-ask-opts .btn { min-height: var(--control-height); }
+.d4569 .d4569-askpill { position: absolute; inset: auto 0 calc(100% + var(--s2)) 0; z-index: 2; width: max-content; margin-inline: auto; gap: var(--s2); background: var(--surface); box-shadow: var(--lift-shadow); }
+.d4569 .d4569-signin-b { gap: var(--s2); }
+.d4569 .d4569-details > summary { width: max-content; color: var(--text-muted); font-size: var(--fs-meta); cursor: pointer; }
+.d4569 .d4569-details[open] > summary { margin-bottom: var(--s2); }
+.d4569 .d4569-details pre { margin: var(--s1) 0 0; }
 .d4569 .d4569-said { display: flex; align-items: center; gap: var(--s2); }
 .d4569 .d4569-said > .ic { flex: none; width: var(--s4); height: var(--s4); }
 .d4569 .d4569-said[data-cmd~=done] > .ic { color: var(--success); }
@@ -389,7 +406,6 @@
 .d4569 .d4569-out[data-state=failed] .d4569-out-state, .d4569 .d4569-out .d4569-bad { color: var(--danger); }
 .d4569 .d4569-out .run-right { display: inline-flex; align-items: center; gap: var(--s2); }
 .d4569 .d4569-out .run-right .spinner { width: var(--s3); height: var(--s3); }
-.d4569 .d4569-signin .run-card { gap: var(--s3); }
 
 /* the terminal beside the chat: the master's pane split; the chat keeps its own look, the terminal is the pane */
 .d4569 .d4569-unfold { display: none; }
@@ -404,13 +420,17 @@
 .d4569 .d4569-term-h > .ic { flex: none; color: var(--text-muted); }
 .d4569 .d4569-term-b { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: var(--s2); }
 .d4569 .d4569-term-b > .term { min-height: 0; }
-.d4569-e[data-term=open] :is(.live-ask, .d4569-out) [data-term-open] { display: none; }
+.d4569-e[data-term=open] .live-ask [data-term-open] { display: none; }
 @keyframes d4569-panel { from { opacity: 0; transform: translateX(var(--s5)); } }
 .d4569 .d4569-panel-in { animation: d4569-panel var(--dur-slow) var(--ease-move) both; }
-@media (max-width: 1519px) {   /* a laptop: the list of chats folds to make room, one button brings it back */
-  .d4569-e[data-term=open]:not([data-list=shown]) .chat-page { grid-template-columns: minmax(0, 1fr); }
+.d4569 .d4569-listclose, .d4569 .d4569-nochats[hidden] { display: none; }
+.d4569 .d4569-nochats { margin: 0; padding: var(--s3) var(--s2); }
+@media (min-width: 721px) and (max-width: 1519px) {   /* a laptop: the list of chats makes room; one button lays it over the chat */
+  .d4569-e[data-term=open] .chat-page { position: relative; grid-template-columns: minmax(0, 1fr); }
   .d4569-e[data-term=open]:not([data-list=shown]) .chat-list { display: none; }
-  .d4569-e[data-term=open]:not([data-list=shown]) .d4569-unfold { display: inline-flex; }
+  .d4569-e[data-term=open] .d4569-unfold { display: inline-flex; }
+  .d4569-e[data-term=open][data-list=shown] .chat-list { position: absolute; inset: 0 auto 0 0; z-index: 6; width: calc(var(--s9) * 4.5); max-width: 80%; background: var(--bg); border-right: 1px solid var(--border); box-shadow: var(--lift-shadow); }
+  .d4569-e[data-term=open][data-list=shown] .d4569-listclose { display: inline-flex; }
 }
 .d4569 .d4569-sheet { position: fixed; inset: 0; width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; background: var(--bg); color: var(--text); }
 .d4569 .d4569-sheet[open] { display: flex; flex-direction: column; }
@@ -422,6 +442,8 @@
   .d4569 .d4569-mact-more { display: inline-flex; min-height: var(--touch); width: var(--touch); }
   .d4569 .d4569-mact-b { display: none; opacity: 1; }
   .d4569 .d4569-mact-more[aria-expanded=true] + .d4569-mact-b { display: inline-flex; }
+  .d4569 [data-latest] .d4569-mact-more { display: none; }   /* the newest answer: Copy is simply there */
+  .d4569 [data-latest] .d4569-mact-b { display: inline-flex; }
   .d4569 .d4569-mact .btn { min-height: var(--touch); }
   .d4569-e .composer-box .composer-foot > .btn, .d4569-e .composer-box .composer-foot summary { min-height: var(--touch); }
   .d4569-e .composer-box .composer-foot summary { width: var(--touch); }
@@ -429,9 +451,14 @@
 }
 @media (max-width: 720px) {
   .d4569 .d4569-previews { grid-template-columns: minmax(0, 1fr); }
-  .d4569 .d4569-previews-r { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .d4569 .d4569-previews-r { width: 100%; }   /* a file is a row as wide as the chat: its name and its table fit */
   .d4569-e .d4569-suggest .d4569-preview-t > .ic { display: none; }   /* the card's heading already shows the ticket icon */
   .d4569-e .chat-log { padding-bottom: var(--s5); }
-  .d4569 .d4569-ok .live-ask-opts .btn { flex: 1 1 auto; }
+  .d4569 .d4569-ok .live-ask-opts .btn { flex: 1 1 0; }
+  .d4569 .d4569-ok .live-ask-opts [data-ok-allow] { flex: 1 1 100%; }   /* the main answer first, as wide as the card */
+  .d4569-e .composer-box .composer-field { min-height: calc(var(--s5) + var(--s4)); }   /* an empty box is one line high */
+  .d4569 .d4569-sheet .term { font-size: var(--fs-body); }
+  .d4569 .d4569-sheet-h > strong { flex: none; white-space: nowrap; }
+  .d4569-e .staged-files { max-height: calc(var(--s9) * 3.5); }   /* a file that failed stays in view with its Try again */
 }
 /* ==================== end of E, round 4 ==================== */

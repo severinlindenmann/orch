@@ -137,3 +137,79 @@ Things to know:
   how long it is kept, a helper that is busy, a file that fails to attach, notifications.
 - `scripts/check_style.py` names `draft.css` as a new file until it is on the list in
   `brand/tests/style_allowlist.json` (0 hex colours, 0 style blocks); that list is for the build pull request.
+
+## Round 5: E after the two challenges (only E changed)
+
+Where this differs from the round 4 notes above, this section counts.
+
+1. **One place to say yes.** The card in the chat is the only place to answer (Allow once / Don't allow). The bar
+   above the box is gone; when the card is scrolled out of view one pill, "Go to the question", leads back to it
+   with the focus on Allow once. The terminal says "Waiting for your OK in the chat" and has no answer keys.
+   Every fold says "Show all" / "Show less".
+2. **A command and its terminal belong together.** Every command is its own run (who asked, where, what it printed,
+   how far it is). "Open terminal" under a block opens the terminal of that run and shows its state: waiting,
+   running, done, failed, stopped, not allowed. The helper's terminal is for looking ("You watch · you answer in
+   the chat"); a command you ran and the sign-in open "Your terminal". Lines break between words at the width the
+   terminal has; the phone sheet uses the body text size. Escape closes the terminal beside the chat (not while you
+   write) and the focus goes back to where you opened it.
+3. **Sign-in.** One card: "One step needs you", one main button "Sign in to GitHub" (opens the sign-in in your
+   terminal), "Not now", the command under "Details". When it is through, the card and the terminal both say so.
+   A failed command says why in plain words ("No message arrived within 30 seconds") with "Send another test"; the
+   helper's answer explains it.
+4. **Answers in full.** No answer is folded, ever. Only a very long file (40 lines or more: `export-check.txt`, 45
+   lines) shows its first 12 whole lines with "Show all"; what is not shown is not in the page. A long answer that
+   is being written starts at its top and stays there.
+5. **Command mode keeps its own text.** The chat text and the command text are two drafts; switching never turns
+   one into the other. The line above the field says "Runs in ~/work/website · Enter runs it"; the box's own key
+   hint is hidden in command mode.
+6. **Less on screen.** Actions on hover or focus, always on the newest answer; on a phone Copy is simply there on
+   the newest answer. No Try again on a waiting question. The key hint shows only in the focused, empty box.
+   "Make a ticket" is in one place, the + menu. The empty box is one line high on a phone. The OK card has a calm
+   surface with the accent on its border.
+7. **Previews.** The big preview lies over the whole page with a dim backdrop, a picture or video at its own size;
+   a click beside it closes it. A video shows its poster with Play, a slider and the time under the frame. On a
+   phone a file is a row as wide as the chat. Download hands over exactly the shown text (a table, a text, a
+   document) under the shown name. Files you send become the same previews and open big. `?files=1` has one file
+   that could not be added, with Try again and × (Remove). The loading look shows only while a picture is really
+   on its way. Fixed: "Here is the picture…", the line count said once, a document wears the file icon.
+8. **1280 with the terminal.** The chat keeps about 560 px (the line cannot be dragged past it); the list of
+   chats lies over the chat (button in the top line; ×, Escape or a click beside it puts it away).
+9. **Correctness.** "Edit and send again" replaces the message and the answers after it; a ticket that was made
+   and a command with what it printed stay. Every run that can be stopped is its own: Stop in the box stops what is
+   written or run now (a stopped command says "Stopped" with "Send the test again", the page state follows), a
+   ticket's Stop and Undo stop only what the ticket started; nothing stays busy. Progress is one short status line
+   for a reader (`[data-progress]`), the chat itself is no longer marked busy in E. Escape closes the three dots of
+   a message. An answer is laid out whole from the first frame and only becomes visible piece by piece, so nothing
+   moves. Reduce motion skips the upload and preview waits.
+10. **Sample.** "Tuesday or Thursday" now compares the two days (61 of 100 against 48 of 100).
+11. **Empty states.** `e-start.html?first=1`: no chats yet, one first step ("What can you do for me?" fills the
+    box). Search in the list of chats filters by name; "No chats found for …" with "Show all chats".
+
+New addresses for pictures: `e-start.html?first=1`, `e-quick.html?q=<words>`, `e-command.html?done=stopped`,
+`e-terminal.html?done=failed|denied`, `e-terminal.html?list=1`. `?open=1` is gone.
+
+New looks in `draft.css` (for the build ticket to move into the master): the "Go to the question" pill; the sign-in
+card's Details; "Show all" under a long file; a video's own row of controls; the big preview's backdrop and
+natural size; the failed chip's Try again; the list of chats as an overlay; the smallest width of the chat pane.
+
+Worked around in the draft because the master has no such option yet (the build should add it to the master
+instead): the pane split has no smallest width and no way to set its sizes (the draft lays the split again at the
+real widths); the big preview does not close on a click beside it; the result widget's download cannot hand over
+its own text; the composer's "Try again" on a failed file is an unstyled button; the terminal's watch-only line
+names a setting ("typing is off in Settings") where here the answer is given in the chat.
+
+Challenge points not done, and why:
+- Moving the draft's looks into the master now; hiding command mode behind a setting; a table of who may allow
+  which command: dismissed by the lead (the first is for the build ticket, the other two are product decisions).
+- The height of the draft bar on top and the sample ticket numbers: the bar is draft chrome and goes away in the
+  product; the numbers are sample data.
+- "No Stop, no edit, no jump to the newest message": all three are there since rounds 3 and 4.
+- An empty state for "no helper set up": not in the round 5 brief; left for the build ticket.
+- The sign-in in the browser instead of the terminal: the brief asks for the terminal.
+- One shared builder for the command block and the master's command card: the master does not export its output
+  block; a point for the build ticket.
+
+Left open: in the real product a terminal shows what the program prints, so "Waiting for your OK in the chat" needs
+the helper tool to hold its own question back (or orch to answer it from the card); the own terminal here only
+shows what you type; a video's slider and time are the draft's own controls (keyboard works, no captions menu); the
+uploading chip can scroll out of view on a phone when four files are added.
