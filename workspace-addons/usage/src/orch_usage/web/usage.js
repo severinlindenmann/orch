@@ -27,7 +27,10 @@
   const nameOf = target => model?.accounts.find(a => a.id === target.split(':')[0])?.label || 'Account';
   const WHAT = {limit: t => nameOf(t) + ': limit', switching: () => 'Switching by itself', remove: t => nameOf(t) + ' removed',
     add: t => t.split(':').slice(6).join(':') + ' added', check: t => nameOf(t) + ': checked', restore: t => removedName(t) + ' is back',
-    seen: () => 'Warning', switcher: t => t === 'follow' ? 'Follow' : 'Take over'};
+    seen: () => 'Warning', switcher: t => t === 'follow' ? 'Follow' : 'Take over',
+    show: t => otherName(t) + (t.endsWith(':on') ? ' shown' : ' no longer shown')};
+  let OTHER_WORDS = {};  // id -> label, from the page's others.can_show and tiles
+  const otherName = t => OTHER_WORDS[t.split(':')[0]] || 'Subscription';
   const removedName = id => model?.removed?.find(r => r.id === id)?.label || 'It';
 
   function h(tag, props, ...kids) {
@@ -501,7 +504,7 @@
     if (a.state === 'full') text = a.full_until ? 'Full until ' + stamp(a.full_until) : 'Full';
     if (a.gateway) {
       const g = a.gateway, c = g.check;
-      if (!g.here) [text, cls] = ['Not set up here', 'pill attn'];
+      if (!g.here) [text, cls] = g.admin ? ['Taken back', 'pill attn'] : ['Not set up here', 'pill attn'];
       else if (c && !c.ok) [text, cls] = ['Does not answer', 'pill needs'];
       else if (a.on && c && c.ok) [text, cls] = ['Works', 'pill'];
     } else if (a.type === 'api-key') {
@@ -545,12 +548,13 @@
         : h('p', {className: 'meta', text: useText(a)}));
     } else if (g) {
       kids.push(h('span', {className: 'meta', text: (a.provider_label ? a.provider_label + ' ' : '') + 'AI Gateway'}));
-      const check = !g.here ? 'Set up in another workspace on this computer.' : g.check ? (g.check.ok ? 'Checked ' : 'Does not work, checked ') + stamp(g.check.at) : 'Not checked yet.';
+      if (g.admin) kids.push(h('span', {className: 'meta', text: 'Shared by your admin: the address and key are theirs.'}));  // ORCH-4377
+      const check = !g.here ? (g.admin ? 'Your admin took it back.' : 'Set up in another workspace on this computer.') : g.check ? (g.check.ok ? 'Checked ' : 'Does not work, checked ') + stamp(g.check.at) : 'Not checked yet.';
       kids.push(h('span', {className: 'meta', text: check}));
       if (g.here) { const ml = modelsLine(g); if (ml) kids.push(ml); }
       kids.push(h('span', {className: 'meta'}, 'Today ', h('strong', {className: 'usage-money', text: usd(c.spent_today || 0)}), ' · this month ', h('strong', {className: 'usage-money', text: usd(c.spent_month || 0)})));
       const close = () => { host.className = ''; host.replaceChildren(); };
-      if (!g.here) kids.push(h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn outline sm', onclick: () => openForm(host, gatewayForm(model, a, close))}, 'Set up here')));
+      if (!g.here && !g.admin) kids.push(h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn outline sm', onclick: () => openForm(host, gatewayForm(model, a, close))}, 'Set up here')));
     } else if (a.type === 'api-key') {
       kids.push(c.left != null ? h('span', {}, h('strong', {text: 'Left ' + usd(c.left)}))
         : h('span', {className: 'meta', text: a.key && a.key.set ? 'On its own API key' : 'Left: not set yet'}));
@@ -564,6 +568,18 @@
     const modelWord = a.model && a.model !== 'any' ? ' · ' + MODEL_WORD[a.model] : '';
     kids.push(h('span', {className: 'meta', text: a.type === 'subscription' && !g ? kindsLong(a.for || []) + modelWord + end : limitWords(a) + ' · ' + kindsShort(a.for || []) + modelWord + end}));
     return h('article', {className: 'card usage-tile' + (a.on ? '' : ' is-dim'), 'data-acc': a.id}, kids);
+  }
+  // ORCH-4398: a ChatGPT plan and GitHub Copilot, shown only: their use, read only; helpers never start on them
+  function otherTile(o) {
+    const unread = o.status !== 'ok';
+    const kids = [h('div', {className: 'usage-tile-h'}, h('strong', {text: o.label}),
+      unread ? h('span', {className: 'pill attn', text: 'Not readable'}) : null)];
+    const pct = o.bars.filter(b => typeof b.used === 'number').sort((x, y) => y.used - x.used)[0];
+    if (!unread && o.bars.length) kids.push(h('div', {className: 'usage-tile-m'}, pct ? ring(pct.used, 100) : null, h('div', {className: 'usage-tl'}, o.bars.flatMap(barLines))));
+    if (o.note) kids.push(h('p', {className: 'meta', text: o.note}));
+    if (!unread && o.fetched_at) kids.push(h('span', {className: 'meta', text: 'Read ' + stamp(o.fetched_at)}));
+    kids.push(h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn ghost sm', onclick: e => act('show', o.id + ':off', e.currentTarget)}, 'Stop showing')));
+    return h('article', {className: 'card usage-tile', 'data-other': o.id}, kids);
   }
   function openForm(host, nodes) {
     host.className = 'card pad stack';
@@ -915,6 +931,10 @@
       parts.push(group('Model gateways', 'Helpers run here by the order, for the kinds of work you pick, up to the limit.',
         G.gw.map((a, i) => tile(a, G.gw.length > 1 ? i + 1 : 0, gwHost)), [gwHost, gw ? h('div', {className: 'usage-adds'}, gw.button) : null, gw ? gw.host : null]));
     } else later(gw);
+    const oth = m.others || {tiles: [], can_show: []};
+    for (const c of [...(oth.can_show || []), ...(oth.tiles || [])]) if (c.id && c.label) OTHER_WORDS[c.id] = c.label;
+    if (oth.tiles.length) parts.push(group('Other subscriptions', 'Shown only: helpers never start on these.', oth.tiles.map(otherTile)));
+    for (const c of oth.can_show || []) adds.push({button: h('button', {type: 'button', className: 'btn outline sm', 'data-show': c.id, onclick: e => act('show', c.id + ':on', e.currentTarget)}, ic('plus', 14), ' Show ' + c.label), host: null});
     const under = [];
     const kinds = m.forecast ? kindsCard(m.forecast) : null;
     if (kinds) under.push(kinds);
@@ -924,7 +944,7 @@
     // today's helper starts per source and the Prepare line follow the short summary
     if (m.spread && m.spread.sources.length && window.UI?.spark) parts.push(today(m.spread));
     if (m.prepare) parts.push(prepareLine(m.prepare));
-    if (adds.length) parts.push(group('Add an account', '', [], [h('div', {className: 'usage-adds'}, adds.map(a => a.button)), ...adds.map(a => a.host)]));
+    if (adds.length) parts.push(group('Add an account', '', [], [h('div', {className: 'usage-adds'}, adds.map(a => a.button)), ...adds.map(a => a.host).filter(Boolean)]));
     return parts;
   }
 
@@ -963,8 +983,8 @@
     const own = [];
     if (a.gateway) {
       if (a.gateway.here) own.push(h('button', {type: 'button', className: 'btn outline sm', onclick: e => act('check', a.id, e.currentTarget)}, 'Check'));
-      if (a.gateway.here && (a.gateway.listed || []).length) own.push(h('button', {type: 'button', className: 'btn ghost sm', onclick: () => formIn(modelsForm(model, a, formOut))}, 'Models'));
-      own.push(h('button', {type: 'button', className: 'btn ghost sm', onclick: () => formIn(gatewayForm(model, a, formOut))}, a.gateway.here ? 'New token' : 'Set up here'));
+      if (a.gateway.here && !a.gateway.admin && (a.gateway.listed || []).length) own.push(h('button', {type: 'button', className: 'btn ghost sm', onclick: () => formIn(modelsForm(model, a, formOut))}, 'Models'));
+      if (!a.gateway.admin) own.push(h('button', {type: 'button', className: 'btn ghost sm', onclick: () => formIn(gatewayForm(model, a, formOut))}, a.gateway.here ? 'New token' : 'Set up here'));
     }
     if (a.key && a.key.can) {
       const ks = a.key;

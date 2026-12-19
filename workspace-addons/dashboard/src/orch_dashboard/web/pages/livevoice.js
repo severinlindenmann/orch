@@ -38,6 +38,7 @@ const liveVoiceClock = n => Math.floor(Math.max(0, n) / 60) + ':' + String(Math.
 if (typeof window === 'object' && typeof document === 'object' && !(typeof module === 'object' && module.exports)) {
   // one recording at a time, in one pane: {id, phase:'ask'|'rec'|'busy', ctl}; notes per pane: {kind:'done'|'err', text}
   let liveVoiceAt = null, liveVoiceRec = null, liveVoiceTimer = null;
+  let fieldAt = null;  // a text box outside Focus that listens now (voiceField below): {rec, ctl}
   const liveVoiceNote = new Map();
   const liveVoiceCan = () => !!(window.MediaRecorder && navigator.mediaDevices?.getUserMedia && window.UI?.voiceRecorder);
   const liveVoiceShown = () => liveVoiceOn(state, snapshot) && liveVoiceCan();
@@ -127,7 +128,7 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
   }
 
   function liveVoiceStart(id) {
-    if (liveVoiceAt || !liveVoiceShown()) return;
+    if (liveVoiceAt || fieldAt || !liveVoiceShown()) return;
     liveVoiceNote.delete(id);
     const rec = window.UI.voiceRecorder({words:false, maxSecs:LIVE_VOICE_MAX_SECS,
       onState(on, how) {
@@ -162,11 +163,117 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
     liveVoiceRec?.cancel();  // onState(false, {cancelled}) ends it
   }
 
+  // A text box you can speak into outside Focus (ORCH-4503, owner approved look round 2): the New ticket box. Speak
+  // sits in the box's bottom right corner; while listening the frame turns brand and the strip (level, Listening with
+  // the time, Stop, Cancel) sits inside the box, so nothing below moves. The words go after what is typed; nothing
+  // is saved by itself. Returns {wrap, hint}: the box inside its wrap, and the line to put under it. Relay off, a
+  // snapshot or a browser that cannot record: the box alone, no microphone, no hint (R1.1).
+  window.voiceField = (input, {done = 'From your voice. Check the words, change what is wrong, then save or start.'} = {}) => {
+    const wrap = h('div', {}), hint = h('p', {className:'meta live-vhint voice-field-hint', hidden:true, 'data-key':'voice-field-hint'});
+    wrap.append(input);
+    if (!liveVoiceShown()) return {wrap, hint};
+    wrap.className = 'voice-field';
+    const mic = h('button', {type:'button', className:'btn outline sm voice-field-mic', 'data-key':'voice-field-mic', title:'Speak instead of typing'});
+    mic.innerHTML = icon('mic', 16);
+    mic.append(h('span', {}, 'Speak'));
+    const strip = h('div', {className:'live-voice', role:'status', hidden:true, 'data-key':'voice-field-strip'});
+    wrap.append(mic, strip);
+    let timer = null;
+    const say = (text, err) => {
+      hint.hidden = !text; hint.replaceChildren();
+      if (!text) return;
+      if (err) hint.setAttribute('role', 'alert'); else hint.removeAttribute('role');
+      const ic = h('span', {'aria-hidden':'true'}); ic.innerHTML = err ? '' : icon('mic', 14);
+      hint.append(...(err ? [] : [ic]), h('span', {}, text));
+    };
+    const wave = () => h('span', {className:'live-voice-wave', 'aria-hidden':'true'}, ...Array.from({length:8}, () => h('i', {})));
+    const show = (phase, secs = 0) => {
+      strip.hidden = !phase; mic.hidden = !!phase;
+      if (phase) wrap.setAttribute('data-listening', ''); else wrap.removeAttribute('data-listening');
+      if (phase === 'rec') strip.setAttribute('data-rec', ''); else strip.removeAttribute('data-rec');
+      if (!phase) { strip.replaceChildren(); return; }
+      const cancel = h('button', {type:'button', className:'btn sm ghost', 'data-key':'voice-field-cancel'}, 'Cancel');
+      cancel.onclick = () => stopAll();
+      // writing down can take a while: Cancel stays, and takes the focus Stop had
+      if (phase === 'busy') { strip.replaceChildren(wave(), h('span', {}, 'Writing down your words…'), h('span', {className:'grow'}), cancel); cancel.focus(); return; }
+      const stop = h('button', {type:'button', className:'btn outline sm', 'data-key':'voice-field-stop', disabled:phase !== 'rec'});
+      stop.innerHTML = icon('stop', 16);
+      stop.append(h('span', {}, 'Stop'));
+      stop.onclick = () => fieldAt?.rec?.stop();
+      strip.replaceChildren(wave(), h('span', {}, phase === 'rec' ? 'Listening ' : 'Asking for the microphone… ',
+        phase === 'rec' ? h('span', {className:'live-voice-t', 'aria-hidden':'true'}, liveVoiceClock(secs)) : null), h('span', {className:'grow'}), stop, cancel);
+    };
+    const end = (note, err, focusMic) => {
+      clearInterval(timer); timer = null; fieldAt = null; show('');
+      say(note, err);
+      // back to the box or Speak, unless the person went on to something else meanwhile
+      const here = !document.activeElement || document.activeElement === document.body || wrap.contains(document.activeElement);
+      if (here) requestAnimationFrame(() => (focusMic || !note || err ? mic : input).focus({preventScroll:true}));
+    };
+    // cancel: the recording is dropped, or the words that are being written down are not used
+    const stopAll = () => {
+      if (!fieldAt) return;
+      if (fieldAt.ctl) { fieldAt.ctl.abort(); end('', false, true); return; }
+      const rec = fieldAt.rec;
+      end('', false, true);  // at once, also while the browser still asks: the recorder's late calls are ignored
+      rec?.cancel();
+    };
+    const words = async file => {
+      const ctl = new AbortController(), mine = fieldAt;
+      if (!mine) return;
+      mine.ctl = ctl; mine.rec = null; show('busy');
+      let text = '', fail = '';
+      try {
+        const r = await fetch('/api/voice/words', {method:'POST', body:file, headers:{'Content-Type':file.type || 'audio/webm'}, signal:ctl.signal});
+        if (r.ok) text = String((await r.json())?.text || '').trim();
+        else fail = window.DashHelpers.answerText(r.status, await r.text(), LIVE_VOICE_SAY.failed).split('\n')[0].slice(0, 200);
+      } catch (e) {
+        if (e?.name === 'AbortError') return;
+        fail = LIVE_VOICE_SAY.failed;
+      }
+      if (fieldAt !== mine) return;  // cancelled meanwhile
+      if (!text) { end(fail || LIVE_VOICE_SAY.empty, true); return; }
+      input.value = liveVoiceJoin(input.value, text, input.maxLength);
+      input.dispatchEvent(new Event('input', {bubbles:true}));  // the form keeps it as typing (validity, height, draft)
+      end(done, false);
+      if (document.activeElement === input || wrap.contains(document.activeElement) || document.activeElement === document.body) requestAnimationFrame(() => input.setSelectionRange(input.value.length, input.value.length));
+    };
+    mic.onclick = () => {
+      if (fieldAt) return;
+      if (liveVoiceAt) { window.orch?.toast?.('A helper pane is listening. Stop or cancel it there, then press Speak here.', 'ok'); return; }
+      say('');
+      const rec = window.UI.voiceRecorder({words:false, maxSecs:LIVE_VOICE_MAX_SECS,
+        onState(on, how) {
+          if (fieldAt?.rec !== rec) return;
+          if (on) { show('rec', 0); requestAnimationFrame(() => strip.querySelector('[data-key="voice-field-stop"]')?.focus()); return; }
+          if (how?.cancelled) end('', false, true);
+          else if (how?.empty) end(LIVE_VOICE_SAY.empty, true);
+        },
+        onDone(file) { if (fieldAt?.rec === rec) words(file); },
+        onError(_msg, code) { if (fieldAt?.rec === rec) end(LIVE_VOICE_SAY[code] || LIVE_VOICE_SAY.none, true); }});
+      if (!rec) return;
+      fieldAt = {rec};
+      show('ask');
+      timer = setInterval(() => {
+        if (!wrap.isConnected || !wrap.getClientRects().length) { stopAll(); return; }  // the page or window closed: release the microphone
+        const t = strip.querySelector('.live-voice-t');
+        if (t && fieldAt?.rec) t.textContent = liveVoiceClock(fieldAt.rec.secs());
+      }, 500);
+      rec.start();
+    };
+    // Esc while this box listens cancels the voice only, not the window around it
+    wrap.addEventListener('keydown', e => { if (e.key === 'Escape' && fieldAt) { e.preventDefault(); e.stopPropagation(); stopAll(); } });
+    // typing after the words landed: the line under the box has done its job
+    input.addEventListener('input', e => { if (e.isTrusted && !hint.hidden && !hint.hasAttribute('role')) say(''); });
+    return {wrap, hint};
+  };
+
   document.addEventListener('click', e => {
     const b = e.target.closest?.('#live-dock [data-live-voice]');
     if (!b || b.disabled) return;
     const id = b.dataset.session, what = b.dataset.liveVoice;
     if (what === 'start' && liveVoiceAt && liveVoiceAt.id !== id) window.orch?.toast?.(LIVE_VOICE_ELSEWHERE, 'ok');
+    else if (what === 'start' && fieldAt) window.orch?.toast?.('Another box is listening. Stop or cancel it there, then press Speak here.', 'ok');
     else if (what === 'start') liveVoiceStart(id);
     else if (what === 'stop' && live(id) === 'rec') liveVoiceRec?.stop();
     else if (what === 'cancel' && liveVoiceAt?.id === id) liveVoiceCancel();

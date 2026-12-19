@@ -18,13 +18,7 @@ fn keys() -> (String, String, String) {
 }
 
 async fn new_code(t: &T, ws: &Ws) -> String {
-    let (s, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "P", "workspaces": [ws.id]})),
-        )
-        .await;
+    let (s, v) = t.phone_code(&[&ws.id], json!({"name": "P"})).await;
     assert!(s == 200 || s == 201, "{v}");
     v["link"]
         .as_str()

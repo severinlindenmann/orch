@@ -8,6 +8,7 @@ pub mod fanout;
 pub mod fed;
 pub mod fedwire;
 pub mod feed;
+pub mod gateways;
 pub mod groups;
 pub mod idle;
 pub mod listen;

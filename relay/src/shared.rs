@@ -110,6 +110,8 @@ pub fn snapshot(c: &Connection, key: &Key, me: &str) -> rusqlite::Result<Value> 
         let v = dec(key, "credentials", &n, &b);
         creds.insert(n, v);
     }
+    // model gateways (ORCH-4377): only this workspace's own key, as `gateway-<name>`; none = not sent (revoked)
+    creds.extend(crate::gateways::for_ws(c, key, me)?);
     Ok(
         json!({"version": store::version(c), "skills": skills, "mcp": mcp, "credentials": creds,
         "workspaces": store::directory(c, me)?, "serves": crate::feed::serves(c)?}),

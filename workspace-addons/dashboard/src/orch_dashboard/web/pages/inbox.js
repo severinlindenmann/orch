@@ -3,17 +3,18 @@
 // until a person puts it on a ticket. The owner's look M on ORCH-3997 (11 Dec): one card per drop with big tiles, the
 // proposal line (ticket, how sure, one reason), ONE main button that names the ticket, Other ticket and New ticket
 // beside it, Delete in the … menu with Undo; tap a tile to pick it ("3 of 4 selected"); a slim "4 put by themselves
-// today · See · Undo" strip; Waiting / Put by themselves / Bin. Only pictures show on the page; every other file is a
-// download (server: /api/inbox/file). Nothing here is read by a helper until it is on a ticket.
+// today · See · Undo" strip; Waiting / Put on tickets / Bin (ORCH-4548, owner picked A: every item put on a ticket in
+// the last 7 days, by you or by itself, with its ticket; before, items put by hand showed nowhere). Only pictures
+// show on the page; every other file is a download (server: /api/inbox/file). Nothing here is read by a helper until it is on a ticket.
 // Data: /api/inbox?view=waiting|put|bin (`orch inbox list --json`); clicks: ops inbox.put/new/delete/restore/back/drop.
 // Settings › Inbox (inboxSettingsPanel, drawn by pages/settings.js): one switch and level per source (op inbox.sort).
-const INBOX_VIEWS = [['waiting', 'Waiting'], ['mine', 'Put by themselves'], ['bin', 'Bin']];
+const INBOX_VIEWS = [['waiting', 'Waiting'], ['mine', 'Put on tickets'], ['bin', 'Bin']];
 const INBOX_DROP_MAX = 20 * 1024 * 1024;  // one dropped file; the server allows 25 MB (sent as base64)
 const inboxUi = {view:'waiting', data:new Map(), loading:new Set(), failed:new Set(), q:'', picked:new Set(), busy:new Set(), seen:-1, dragging:false, again:new Set()};
 const INBOX_ITEM = /^m_[a-z0-9]{16}$/, INBOX_GROUP = /^b_[a-z0-9]{6,32}$/;
 
 const inboxArr = v => Array.isArray(v) ? v : [];
-// the view's data from the server: 'mine' (put by themselves) is the put list, filtered here
+// the view's data from the server: 'mine' (put on tickets, by you or by itself) is the put list
 const inboxServerView = view => view === 'mine' ? 'put' : view;
 async function inboxLoad(view, force = false) {
   const v = inboxServerView(view);
@@ -106,7 +107,6 @@ const inboxFileUrl = (it, f, download) => '/api/inbox/file/' + encodeURIComponen
 function inboxGroups(view) {
   const d = inboxUi.data.get(inboxServerView(view));
   let groups = inboxArr(d?.groups).map(g => ({...g, items:inboxArr(g.items)}));
-  if (view === 'mine') groups = groups.map(g => ({...g, items:g.items.filter(it => it.reason === 'guess')})).filter(g => g.items.length);
   const q = inboxUi.q.trim().toLowerCase();
   if (q) groups = groups.filter(g => [inboxGroupTitle(g), inboxFrom(g)[0], ...g.items.flatMap(it => [it.summary, it.text, ...inboxArr(it.files).map(f => f.name)])].join(' ').toLowerCase().includes(q));
   return groups;
@@ -139,7 +139,7 @@ function inboxPage(at) {
   inboxLoad(view);
   if (view !== 'waiting') inboxLoad('waiting');
   const counts = (waiting || d)?.counts || {};
-  if ((counts.put_by_itself_today || 0) > 0) inboxLoad('put');
+  inboxLoad('put');  // the tab's number and the strip's Undo
   const tabs = h('nav', {className:'segmented', 'aria-label':'Show', 'data-key':'inbox-views'},
     INBOX_VIEWS.map(([id, label]) => {
       const n = id === 'waiting' ? counts.waiting : id === 'bin' ? counts.bin : id === 'mine' ? inboxGroups('mine').reduce((a, g) => a + g.items.length, 0) : null;
@@ -165,7 +165,7 @@ function inboxEmpty(view) {
   const q = inboxUi.q.trim();
   const words = q ? ['Nothing matches “' + clean(q) + '”.', 'Try another word.']
     : view === 'bin' ? ['The bin is empty.', 'Deleted drops stay here for 7 days.']
-    : view === 'mine' ? ['Nothing was put on a ticket by itself.', 'Turn it on per source in Settings › Inbox.']
+    : view === 'mine' ? ['Nothing was put on a ticket lately.', 'What goes on a ticket shows here for 7 days, with its ticket.']
     : ['Nothing waits in the Inbox.', 'Share from your phone, or drop files on this page.'];
   return h('section', {className:'card pad empty-state stack-sm', 'data-key':'inbox-empty-' + view}, h('strong', {}, words[0]), h('p', {className:'muted'}, words[1]));
 }
@@ -241,14 +241,17 @@ function inboxMeter(value, label) {
   bar.style.setProperty('--value', Math.max(0, Math.min(100, Number(value) || 0)) + '%');
   return bar;
 }
+// put by a person (Put, Other ticket, New ticket, on the phone too) or by itself (a guess, a helper, the rules on
+// arrival); an old line without `by` counts as a person's when its reason is a put by hand
+const inboxPutByYou = it => { const by = String(it?.by || ''); return by ? by.startsWith('human:') : it?.reason === 'put'; };
 function inboxPutLine(g, busy) {
-  const t = g.items[0]?.ticket || {}, tk = ticketOf(t.id), score = g.items[0]?.guess?.score;
+  const first = g.items[0], t = first?.ticket || {}, tk = ticketOf(t.id), mine = inboxPutByYou(first), score = mine ? null : first?.guess?.score;
   const ids = g.items.map(it => it.id).join(' ');
   return h('div', {className:'drop-decide'},
     h('div', {className:'drop-proposal'}, h('div', {className:'drop-proposal-line'}, h('span', {className:'eyebrow'}, 'On'),
       h('a', {className:'drop-target', href:'#ticket/' + encodeURIComponent(t.id || '')}, h('span', {className:'mono'}, clean(t.key || tk?.key || '')), clean(tk?.title || '')),
       typeof score === 'number' ? h('span', {className:'drop-sure'}, inboxMeter(score, score + '% sure'), score + '% sure') : null),
-    h('p', {className:'drop-why'}, 'Put there by itself ' + clean(time(g.items[0]?.at)) + (g.items[0]?.guess?.why ? ' · ' + clean(g.items[0].guess.why) : ''))),
+    h('p', {className:'drop-why'}, 'Put there by ' + (mine ? 'you ' : 'itself ') + clean(time(first?.at)) + (!mine && first?.guess?.why ? ' · ' + clean(first.guess.why) : ''))),
     h('div', {className:'drop-actions'}, h('button', {type:'button', className:'btn outline sm', 'data-inbox-act':'back', 'data-items':ids, disabled:busy, 'data-key':'back-' + g.batch}, 'Take back into the Inbox')));
 }
 function inboxBinLine(g, busy) {
