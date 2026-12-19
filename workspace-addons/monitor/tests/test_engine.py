@@ -70,7 +70,7 @@ def test_memory_pressure_holds_new_helpers_and_lifts_by_itself(env, monkeypatch)
     assert cli.before_start(root)["go"] is False
     assert "Monitor:" in cli.before_start(root)["why"]
     rows = cli.needs_rows(root)
-    assert rows[0]["kind"] == "monitor:hold" and rows[0]["phone"] is True and rows[0]["tone"] == "bad"
+    assert rows[0]["kind"] == "monitor:hold" and "phone" not in rows[0] and rows[0]["tone"] == "bad"
     doc = tick(env, T0 + 7 * 60, mem_avail=4.0)  # 75%: under the clear level
     assert doc["holding"] == []
     monkeypatch.setattr("time.time", lambda: T0 + 7 * 60 + 1)
