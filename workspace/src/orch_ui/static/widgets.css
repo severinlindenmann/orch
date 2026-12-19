@@ -4492,6 +4492,13 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .show-menu>summary[data-hiding]>.ic-wrap .ic,.show-menu>summary[data-hiding]>.ic{color:var(--brand)}
 .show-menu>.show-pop{left:auto;right:0;z-index:60;gap:var(--s1);width:calc(var(--s9)*5);max-width:calc(100vw - var(--s6));padding:var(--s3)}
 .show-pop .eyebrow,.show-pop .show-note{margin:0}
+/* State menu (ORCH-4564): a quiet button that says whether a feature runs ("Auto Review: On", a dot that is green while on)
+   and opens its switches in place; the rows are ordinary .card-row lines. */
+.state-menu{flex:none}
+.state-menu>summary{gap:var(--s2);white-space:nowrap}
+.state-menu>.menu-pop{position:absolute;top:calc(100% + var(--s2));left:auto;right:0;z-index:60;width:calc(var(--s9)*7);max-width:calc(100vw - var(--s6));padding:0;max-height:min(70vh,calc(var(--s9)*9));overflow:auto}
+.state-menu>.menu-pop>.card-row:last-child{border-bottom:0}
+@media (max-width:720px){.state-menu>.menu-pop{left:0;right:auto}}/* on a phone the button sits under the title, on the left */
 .show-opt{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--s3);min-height:var(--touch);cursor:pointer}
 .show-opt input[type=checkbox]{width:18px;height:18px;margin:0}
 .show-opt .meta{margin-left:var(--s1)}
