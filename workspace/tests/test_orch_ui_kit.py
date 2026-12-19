@@ -99,6 +99,21 @@ def test_an_unsized_icon_sizes_itself():
     assert ":where(svg.ic,svg.ico,.ico>svg){width:20px;height:20px}" in css
 
 
+def test_the_kit_draws_every_tick_box():
+    # ORCH-4568: ticking a browser-painted checkbox in a menu crashed Brave's tab (Triage, Show; ORCH-4510).
+    # The kit draws every checkbox itself, and no style anywhere hands one back to the browser's painter.
+    css = (STATIC / "components.css").read_text(encoding="utf-8")
+    rule = re.search(r":where\(input\[type=checkbox\]:not\(\.switch\)\)\{([^}]*)\}", css)
+    assert rule and "appearance:none" in rule.group(1) and "-webkit-appearance:none" in rule.group(1)
+    assert ":where(input[type=checkbox]:not(.switch)):checked::before{transform:scale(1)}" in css
+    native = re.compile(r"appearance\s*:\s*(?:auto|checkbox|revert|menulist-button)\b")
+    for folder in (STATIC, ADDONS):
+        for path in folder.rglob("*.css"):
+            if "node_modules" in path.parts:
+                continue
+            assert not native.search(path.read_text(encoding="utf-8")), path
+
+
 def test_shared_date_picker_offers_today_and_tomorrow():
     js = (STATIC / "date.js").read_text(encoding="utf-8")
     assert "data-today" in js and "data-tomorrow" in js and "data-clear" in js
