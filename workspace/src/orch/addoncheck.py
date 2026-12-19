@@ -183,8 +183,47 @@ def resolve(target: str) -> tuple[Path, str | None]:
     )
 
 
+def check_light(folder: Path) -> dict:
+    """An add-on made in a workspace (the light kind, ORCH-4321): manifest, one main.py, skill, ext schema."""
+    from orch import addonown, addonsnap
+
+    problems: list[str] = []
+    m = None
+    try:
+        addonsnap.read_tree(folder)  # no links or special files
+        m = addons.parse_manifest(folder / addons.MANIFEST)
+        addonown.check_light(m, folder.name, folder)
+    except Refused as e:
+        problems.append(str(e).removeprefix("Refused: "))
+    if m is not None and not problems:
+        _check_skill(m, problems)
+        _check_ext(m, problems)
+        try:
+            compile((folder / addonown.RUN_FILE).read_text(encoding="utf-8"), addonown.RUN_FILE, "exec")
+        except (SyntaxError, UnicodeDecodeError, ValueError) as e:
+            problems.append(f"{addonown.RUN_FILE} is not valid Python ({type(e).__name__}): fix it.")
+    return {
+        "name": (m or {}).get("name") or folder.name,
+        "folder": str(folder),
+        "ok": not problems,
+        "problems": problems,
+    }
+
+
+def _is_light(target: str) -> Path | None:
+    if not addons._is_path(target):
+        return None
+    folder = Path(target).expanduser().resolve()
+    made_here = folder.parent.name == "own-addons" and folder.parent.parent.name == ".orch"
+    light = (folder / addons.MANIFEST).is_file() and (made_here or not (folder / "pyproject.toml").exists())
+    return folder if light else None
+
+
 def check(target: str) -> dict:
     """{"name", "folder", "ok", "problems": [plain sentences]}."""
+    light = _is_light(target)
+    if light is not None:
+        return check_light(light)
     folder, installed = resolve(target)
     problems: list[str] = []
     name = module = None
