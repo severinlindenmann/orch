@@ -4,6 +4,7 @@ snapshots only, trimmed, value-hidden and checked; a result that fails any check
 import base64
 import copy
 import json
+import statistics
 import urllib.parse
 from pathlib import Path
 
@@ -1199,8 +1200,9 @@ def test_r3_m1_jwt_pattern_is_linear():
 
     # Growth, not wall time (ORCH-4338: a slow Windows runner took 0.06 s against a fixed 0.05 s limit), so
     # the speed of the machine drops out. 16x the input, both under the ~20000-character cut of
-    # clean_untrusted: the linear scan takes about 15x the time, the old quadratic one about 105x. The best
-    # of five, taken in turns, so a busy moment slows both sizes alike.
+    # clean_untrusted: the linear scan takes about 15x the time, the old quadratic one about 105x. The median
+    # of five, taken in turns, so a busy moment slows both sizes alike (ORCH-4557: the best of five let one
+    # lucky 0.0015 s small run against a 0.009 s median read as 63x on a busy Windows VM).
     small, large = "eyJ-" * 300, "eyJ-" * 4800
     took = {small: [], large: []}
     for _ in range(5):
@@ -1208,7 +1210,7 @@ def test_r3_m1_jwt_pattern_is_linear():
             t0 = time.perf_counter()
             phone_view.redact(text)
             took[text].append(time.perf_counter() - t0)
-    growth = min(took[large]) / max(min(took[small]), 1e-6)
+    growth = statistics.median(took[large]) / max(statistics.median(took[small]), 1e-6)
     assert growth < 40, (round(growth, 1), took[small], took[large])
     jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig12345"
     for shown in (f"jwt {jwt} ok", f"t={jwt}", f"({jwt})"):
