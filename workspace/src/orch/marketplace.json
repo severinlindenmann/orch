@@ -23,6 +23,10 @@
   "tier": "orch",
   "why": "Preview: not finished yet"
  },
+ "fleet": {
+  "tier": "orch",
+  "why": "Preview: sets up a Linux server and its workspaces from one file; not finished yet"
+ },
  "focus": {
   "tier": "built-in",
   "why": "Watching and answering helpers is the main loop of orch"

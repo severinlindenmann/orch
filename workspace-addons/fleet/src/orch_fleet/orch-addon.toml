@@ -1,0 +1,15 @@
+# Fleet: set up a whole orch installation on a Linux server from one file (relay, publish, workspaces).
+# A server tool: off by default, no page, no background job. Linux only, run as root (DEVIATIONS.md).
+schema = "orch.addon/1"
+orch_api = 1
+name = "fleet"
+version = "0.1.0"
+description = "Set up a whole orch installation on a Linux server from one fleet file."
+run = "orch_fleet"
+skill = "skills/orch-fleet"
+agents_block = "skills/orch-fleet/AGENTS-block.md"
+
+[about]
+group = "computer"
+can = "Set up servers and customer workspaces from one fleet file"
+until = "Servers are set up by hand"
