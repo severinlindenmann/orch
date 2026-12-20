@@ -423,11 +423,11 @@ if (typeof module === 'object' && module.exports) {
       if (window.LiveLayer?.open) window.LiveLayer.open(cwTid(), true);
       else window.orch?.toast?.('Live is not on in this workspace.', 'error');
     } else if (what === 'term') {
+      cwUi.termFrom = b.closest('[data-key]')?.dataset.key || '';
       cwUi.term = true; render();
       requestAnimationFrame(() => [...document.querySelectorAll('.chat-term [data-cw="term-close"]')].find(b => b.offsetParent)?.focus());
     } else if (what === 'term-close') {
-      cwUi.term = false; render();
-      document.querySelector('.chat-page [data-cw="term"], .chat-page [data-key="hc-chat-menu"] summary')?.focus();
+      cwTermClose();
     } else if (what === 'stop') {
       cwUi.stopping = true; render();
       const r = await window.orchAct('run.interrupt', {ticket:cwTid()}, {quiet:true});
@@ -447,9 +447,15 @@ if (typeof module === 'object' && module.exports) {
       if (typeof window.liveJobsLoad === 'function') window.liveJobsLoad(cwTid(), true);
     }
   }
+  // the terminal closes and the keyboard goes back to where it was opened (else the box)
+  function cwTermClose() {
+    cwUi.term = false; render();
+    const from = cwUi.termFrom && document.querySelector('.chat-page [data-key="' + CSS.escape(cwUi.termFrom) + '"] [data-cw="term"]');
+    (from || document.querySelector('.chat-page [data-chat-box="chat"] textarea'))?.focus({preventScroll:true});
+  }
   function cwKey(event) {
     if (event.key === 'Escape' && cwUi.mode === 'command' && event.target.closest?.('[data-chat-box="chat"]')) { event.preventDefault(); cwSetMode('chat'); return; }
-    if (event.key === 'Escape' && cwUi.term && event.target.closest?.('.chat-term') && !event.target.closest?.('.chat-term-b')) { event.preventDefault(); cwUi.term = false; render(); return; }
+    if (event.key === 'Escape' && cwUi.term && event.target.closest?.('.chat-term') && !event.target.closest?.('.chat-term-b')) { event.preventDefault(); cwTermClose(); return; }
     const grip = event.target.closest?.('[data-cw="grip"]');
     if (grip && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
       event.preventDefault();
