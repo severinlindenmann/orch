@@ -301,11 +301,18 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
     const panel = h('div', {className:'voice-box', hidden:true, 'data-key':'voice-box'});
     form.prepend(panel);
     const hint = h('p', {className:'meta voice-box-hint', hidden:true, 'data-key':'voice-box-hint'});
-    form.append(hint);  // inside the box: the page's redraw keeps what the composer holds
-    let local = false, way = '', mine = null, timer = null, gone = false, kept = null, before = '';
+    const told = h('span', {className:'sr-only', role:'status'});  // always in the page, so a screen reader reads each change
+    form.append(hint, told);
+    const tell = text => { told.textContent = ''; if (text) requestAnimationFrame(() => { told.textContent = text; }); };  // inside the box: the page's redraw keeps what the composer holds
+    let local = false, ready = false, way = '', mine = null, timer = null, gone = false, kept = null, before = '';
     const relay = () => liveVoiceShown();
-    const refresh = () => { way = voiceBoxWay(relay(), local); mic.hidden = !way || !!mine; };
-    window.UI.voiceRecorder.localWords?.(lang).then(ok => { local = !!ok; if (!gone) refresh(); });
+    // the microphone shows only once it is known whether the words can stay on this computer, so a quick click never
+    // sends the sound away when they could have; a way that went away meanwhile (the relay turned off) ends the try
+    const refresh = () => {
+      way = voiceBoxWay(relay(), local); mic.hidden = !ready || !way || !!mine;
+      if (mine && !way) end('');
+    };
+    Promise.resolve(window.UI.voiceRecorder.localWords?.(lang)).then(ok => { local = !!ok; ready = true; if (!gone) refresh(); }, () => { ready = true; if (!gone) refresh(); });
     refresh();
     const btn = (cls, ic, word, run, key) => {
       const b = h('button', {type:'button', className:'btn ' + cls, 'data-key':key});
@@ -334,24 +341,27 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
         before = field.value;
         field.value = liveVoiceJoin(field.value, words, field.maxLength);
         field.dispatchEvent(new Event('input', {bubbles:true}));  // the composer keeps it as typing (draft, Send, height)
+        tell(LIVE_VOICE_DONE);
         say(LIVE_VOICE_DONE, () => { field.value = before; field.dispatchEvent(new Event('input', {bubbles:true})); say(''); field.focus(); });
       }
       if (!gone) requestAnimationFrame(() => { field.focus({preventScroll:true}); field.setSelectionRange(field.value.length, field.value.length); });
     };
     const show = (phase, extra = {}) => {
       host.dataset.voice = phase; panel.hidden = false; mic.hidden = true;
+      if (phase !== 'rec') stopTimers();  // the clock and the sound run only while recording
+      tell(phase === 'ask' ? VOICE_BOX_SAY.ask : phase === 'busy' ? 'Writing down your words…' : phase === 'problem' ? extra.text : 'Listening');
       const cancel = btn('ghost sm', '', 'Cancel', () => end(''), 'voice-box-cancel');
       if (phase === 'ask') {
-        panel.replaceChildren(row(ic('mic'), h('span', {className:'grow', role:'status'}, VOICE_BOX_SAY.ask), cancel));
+        panel.replaceChildren(row(ic('mic'), h('span', {className:'grow'}, VOICE_BOX_SAY.ask), cancel));
         cancel.focus({preventScroll:true});
       } else if (phase === 'busy') {
-        panel.replaceChildren(row(h('span', {className:'spinner', 'aria-hidden':'true'}), h('span', {className:'grow', role:'status'}, 'Writing down your words…'), cancel));
+        panel.replaceChildren(row(h('span', {className:'spinner', 'aria-hidden':'true'}), h('span', {className:'grow'}, 'Writing down your words…'), cancel));
         cancel.focus({preventScroll:true});
       } else if (phase === 'problem') {
         // a recording that could not be written down is kept (in this page only) until the person decides
         const again = btn('outline sm', 'refresh', 'Try again', extra.retry, 'voice-box-again');
         cancel.lastChild.textContent = extra.file ? 'Drop it' : 'Type instead';
-        panel.replaceChildren(row(ic(extra.file ? 'wave' : 'mic'), h('span', {className:'grow', role:'alert'}, extra.text), again, cancel));
+        panel.replaceChildren(row(ic(extra.file ? 'wave' : 'mic'), h('span', {className:'grow'}, extra.text), again, cancel));
         again.focus({preventScroll:true});
       } else {  // rec: the words, then the sound, the time, Cancel and Done
         const N = 48, bars = Array.from({length:N}, () => h('i', {})), levels = Array(N).fill(0.08);
@@ -395,6 +405,7 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
     const write = async file => {
       const me = mine;
       if (!me) return;
+      if (!relay()) { end(''); return; }  // the relay went off meanwhile: the sound stays here and is dropped
       kept = file;
       me.ctl = new AbortController(); me.rec = null;
       show('busy');
