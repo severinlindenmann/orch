@@ -45,24 +45,27 @@ let macKeyCodes: [String: CGKeyCode] = [
     "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
     "return": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53, "forwarddelete": 117, "home": 115, "end": 119,
     "pageup": 116, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
-    "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f12": 111,
+    "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
 ]
 
-/// Keys never sent (§3): Spotlight and input switching, force quit, Go to Folder, screenshots, lock, the macro
-/// editor, fn/globe. ⌘Tab is refused too: switching apps is the person's (a step acts in the front app only).
-func macKeyRefused(_ k: MacKey) -> Bool {
+/// Keys a helper may press (an allowlist, never a block list): plain keys and Shift; with ⌘ only the editing and
+/// app-internal shortcuts below; ⌥ only with arrows and delete; no Control, no ⌘⌥, no function keys (Mission Control,
+/// Launchpad, Spotlight, force quit, Go to Folder, screenshots, lock, hide, quit and the macro editor all stay out).
+let macCmdKeys: Set<String> = ["a", "c", "v", "x", "z", "s", "f", "g", "b", "i", "u", "n", "t", "w", "l", "k", "e", "d", "r",
+                               "left", "right", "up", "down", "delete", "return", "[", "]", "=", "-"]
+let macCmdShiftKeys: Set<String> = ["z", "g", "t", "left", "right", "up", "down", "[", "]"]
+let macOptKeys: Set<String> = ["left", "right", "up", "down", "delete", "forwarddelete"]
+
+func macKeyAllowed(_ k: MacKey) -> Bool {
+    if k.name.hasPrefix("f"), k.name.count > 1, k.name.dropFirst().allSatisfy(\.isNumber) { return false }
     let cmd = k.flags.contains(.maskCommand), ctrl = k.flags.contains(.maskControl)
     let opt = k.flags.contains(.maskAlternate), shift = k.flags.contains(.maskShift)
-    switch k.name {
-    case "space": return cmd || ctrl
-    case "escape": return (cmd && opt) || (ctrl && opt)
-    case "g": return cmd && shift
-    case "3", "4", "5", "6": return cmd && shift
-    case "q": return cmd && ctrl
-    case "f11": return true
-    case "tab": return cmd
-    default: return false
-    }
+    if ctrl { return false }
+    if cmd && opt { return false }
+    if cmd && shift { return macCmdShiftKeys.contains(k.name) && k.name != "g" }  // ⌘⇧G is Go to Folder
+    if cmd { return macCmdKeys.contains(k.name) }
+    if opt { return macOptKeys.contains(k.name) }
+    return true  // a plain key or with Shift
 }
 
 /// "cmd+shift+s" -> the key, or nil (unknown key or modifier, or refused).
@@ -79,10 +82,9 @@ func macParseKey(_ s: String) -> MacKey? {
         default: return nil
         }
     }
-    if last == "f11" { return nil }
     guard let code = macKeyCodes[last] else { return nil }
     let k = MacKey(code: code, flags: flags, name: last)
-    return macKeyRefused(k) ? nil : k
+    return macKeyAllowed(k) ? k : nil
 }
 
 func macParsePoint(_ v: MS.JSON?) -> MacPoint? {
@@ -133,24 +135,57 @@ func macParseSteps(_ args: [String: MS.JSON]) -> [MacStep]? {
 let macSecretWords = ["password", "passwort", "passcode", "pin", "code", "one-time", "otp", "token", "key", "secret", "card",
                       "cvc", "cvv", "iban", "security", "2fa", "verification"]
 
-/// True when a field named like a secret, or a value that looks like one (long random-looking text), is shown.
+/// True when a field is named or labelled like a secret (its whole value is hidden).
 func macLooksSecret(label: String, value: String) -> Bool {
     let l = label.lowercased()
-    if macSecretWords.contains(where: { w in l.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "-" }).contains { $0 == w || $0.hasPrefix(w) } }) {
+    if macSecretWords.contains(where: { w in l.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "-" }).contains { $0 == w || $0.hasPrefix(w) && w.count >= 4 } }) {
         return true
     }
-    let v = value.trimmingCharacters(in: .whitespaces)
-    // patterns of the secret scan: provider prefixes and long high-entropy words
-    for p in ["sk-", "sk_live_", "ghp_", "gho_", "github_pat_", "xoxb-", "xoxp-", "AKIA", "AIza", "-----BEGIN"] where v.contains(p) { return true }
-    for w in v.split(separator: " ") where w.count >= 24 {
-        let s = String(w)
-        let kinds = [s.contains(where: \.isUppercase), s.contains(where: \.isLowercase), s.contains(where: \.isNumber)].filter { $0 }.count
-        if kinds >= 3 && !s.contains("/") && !s.contains(".") { return true }
-    }
     // card numbers (13 to 19 digits, spaces or dashes allowed)
+    let v = value.trimmingCharacters(in: .whitespaces)
     let digits = v.filter(\.isNumber)
     if (13...19).contains(digits.count), v.allSatisfy({ $0.isNumber || $0 == " " || $0 == "-" }) { return true }
     return false
+}
+
+/// One word that looks like a token: a provider prefix, a JWT, a long hex or base64 run, or a long word of three kinds
+/// of characters, whatever separators it holds.
+func macTokenLike(_ w: Substring) -> Bool {
+    let s = String(w)
+    for p in ["sk-", "sk_live_", "sk_test_", "ghp_", "gho_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "AKIA", "AIza", "glpat-", "-----BEGIN"]
+    where s.contains(p) { return true }
+    if s.hasPrefix("eyJ"), s.split(separator: ".").count >= 3 { return true }  // JWT
+    var run = 0, best = 0
+    for c in s.unicodeScalars {
+        if CharacterSet.alphanumerics.contains(c) || c == "+" || c == "/" || c == "=" || c == "_" || c == "-" { run += 1; best = max(best, run) } else { run = 0 }
+    }
+    if s.count >= 32, s.allSatisfy(\.isHexDigit) { return true }
+    if best >= 40 { return true }
+    // random-looking: long, three kinds of characters, and they change kind often (words and dates do not),
+    // whatever separators sit between the parts
+    let alnum = s.filter { $0.isLetter || $0.isNumber }
+    if alnum.count >= 20 {
+        func kind(_ c: Character) -> Int { c.isNumber ? 0 : (c.isUppercase ? 1 : 2) }
+        let kinds = Set(alnum.map(kind)).count
+        var changes = 0
+        var last = -1
+        for c in alnum { let k = kind(c); if last >= 0 && k != last { changes += 1 }; last = k }
+        if kinds >= 3 && changes * 3 >= alnum.count { return true }
+    }
+    return false
+}
+
+/// Text that leaves the Mac in a screen read: token-like words become [hidden].
+func macRedact(_ text: String) -> String {
+    guard text.contains(where: { !$0.isWhitespace }) else { return text }
+    return text.split(separator: " ", omittingEmptySubsequences: false).map { macTokenLike($0) ? "[hidden]" : String($0) }.joined(separator: " ")
+}
+
+/// An address as it leaves the Mac: scheme, host and path only (no query, fragment or sign-in part), redacted.
+func macCleanAddress(_ u: String) -> String {
+    guard var c = URLComponents(string: u) else { return "" }
+    c.query = nil; c.fragment = nil; c.user = nil; c.password = nil
+    return macRedact(String((c.string ?? "").prefix(2048)))
 }
 
 // MARK: - the Mac (glue)
@@ -260,7 +295,7 @@ final class MacControl: MacControlHandler {
     }
 
     /// Before every posted event: running, calm, front app.
-    @MainActor private func eventCheck(_ s: MacSession, core: MacSessionCore, frontPid: inout pid_t?) -> String? {
+    @MainActor private func eventCheck(_ s: MacSession, core: MacSessionCore, frontPid: inout pid_t?, site: Bool = true) -> String? {
         // the tap may be behind by a few ms: let it run once before the calm check
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
         guard core.running?.sid == s.sid else { return "stopped" }
@@ -270,6 +305,13 @@ final class MacControl: MacControlHandler {
               s.apps.contains(b), !macIsNeverListed(b) else { return "app_not_allowed" }
         if let p = frontPid, p != front.processIdentifier { return "app_changed" }
         frontPid = front.processIdentifier
+        // a browser's front tab, before every click, key and scroll (and every 20 typed characters and each new line)
+        if site, macBrowsers.contains(b) {
+            guard let u = macFrontTab(front.bundleIdentifier ?? "")?["url"], let h = URL(string: u)?.host, macHostAllowed(h, s.sites) else {
+                core.setOutside(true)
+                return "site_not_allowed"
+            }
+        }
         return nil
     }
 
@@ -319,8 +361,8 @@ final class MacControl: MacControlHandler {
             if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
             let (start, why0) = focusCheck(pid: pid!)
             guard let field = start else { return why0 }
-            for ch in text {
-                if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
+            for (n, ch) in text.enumerated() {
+                if let why = eventCheck(s, core: core, frontPid: &pid, site: n % 20 == 0 || ch == "\n") { return why }
                 let (now, why) = focusCheck(pid: pid!)
                 guard let f = now else { return why }
                 guard CFEqual(f, field) else { return "focus_changed" }
@@ -410,8 +452,8 @@ final class MacControl: MacControlHandler {
         guard let wv = ax(app, kAXFocusedWindowAttribute) else { out["items"] = []; return out }
         let win = wv as! AXUIElement
         let wf = axFrame(win) ?? .zero
-        out["window"] = String((axString(win, kAXTitleAttribute) ?? "").prefix(300))
-        if let b = front.bundleIdentifier, macBrowsers.contains(b.lowercased()), let u = macFrontTab(b)?["url"] { out["address"] = String(u.prefix(2048)) }
+        out["window"] = macRedact(String((axString(win, kAXTitleAttribute) ?? "").prefix(300)))
+        if let b = front.bundleIdentifier, macBrowsers.contains(b.lowercased()), let u = macFrontTab(b)?["url"] { out["address"] = macCleanAddress(u) }
         var items: [[String: Any]] = []
         var size = 0
         func walk(_ e: AXUIElement, _ d: Int, _ label: String) {
@@ -419,12 +461,12 @@ final class MacControl: MacControlHandler {
             let role = axString(e, kAXRoleAttribute) ?? ""
             let title = axString(e, kAXTitleAttribute) ?? axString(e, kAXDescriptionAttribute) ?? ""
             var item: [String: Any] = ["role": role.replacingOccurrences(of: "AX", with: "")]
-            if !title.isEmpty { item["title"] = String(title.prefix(300)) }
+            if !title.isEmpty { item["title"] = macRedact(String(title.prefix(300))) }
             if let v = ax(e, kAXValueAttribute) {
                 let str = (v as? String) ?? (v as? NSNumber)?.stringValue ?? ""
                 let name = [title, label, axString(e, kAXPlaceholderValueAttribute) ?? "", axString(e, "AXIdentifier") ?? ""].joined(separator: " ")
                 if axIsSecure(e) || macLooksSecret(label: name, value: str) { item["value"] = "[hidden]" }
-                else if !str.isEmpty { item["value"] = String(str.prefix(2000)) }
+                else if !str.isEmpty { item["value"] = macRedact(String(str.prefix(2000))) }
             }
             if let f = axFrame(e), f.width > 0, f.height > 0 {
                 let id = "e\(elements.count + 1)"
@@ -467,16 +509,24 @@ func macControlSelftest(_ check: (Bool, String) -> Void) {
     check(steps([.object(["scroll": .object(["el": .string("e3"), "dy": .int(-5)])])]) == [.scroll(target: .el("e3"), dx: 0, dy: -5)], "steps: scroll")
     check(macParseKey("cmd+s")?.code == 1 && macParseKey("cmd+s")?.flags == .maskCommand, "keys: cmd+s")
     for bad in ["cmd+space", "ctrl+space", "cmd+opt+escape", "ctrl+opt+escape", "cmd+shift+g", "cmd+shift+3", "cmd+shift+4",
-                "cmd+shift+5", "ctrl+cmd+q", "opt+f11", "f11", "cmd+tab", "hyper+s", "cmd+unknownkey"] {
+                "cmd+shift+5", "ctrl+cmd+q", "opt+f11", "f11", "f3", "cmd+tab", "hyper+s", "cmd+unknownkey", "cmd+shift+q",
+                "cmd+opt+shift+q", "ctrl+left", "ctrl+up", "cmd+h", "cmd+opt+h", "cmd+opt+d", "cmd+q", "cmd+p", "cmd+m", "cmd+,"] {
         check(macParseKey(bad) == nil, "keys: \(bad) never sent")
     }
-    check(macParseKey("shift+tab") != nil && macParseKey("return") != nil && macParseKey("cmd+v") != nil, "keys: ordinary keys pass")
+    check(macParseKey("shift+tab") != nil && macParseKey("return") != nil && macParseKey("cmd+v") != nil
+          && macParseKey("cmd+shift+z") != nil && macParseKey("opt+left") != nil && macParseKey("shift+a") != nil, "keys: ordinary keys pass")
     check(macLooksSecret(label: "Password", value: "x"), "secret: password label")
     check(macLooksSecret(label: "API key", value: "x"), "secret: key label")
-    check(macLooksSecret(label: "Note", value: "ghp_abcdefghijklmnopqrstuvwxyz0123456789"), "secret: token value")
+    check(macRedact("token ghp_abcdefghijklmnopqrstuvwxyz0123456789 here") == "token [hidden] here", "redact: token value")
     check(macLooksSecret(label: "Note", value: "4111 1111 1111 1111"), "secret: card number")
-    check(macLooksSecret(label: "", value: "Zq8vL2mN4pR7sT1uW3xY6aB9cD"), "secret: long random word")
-    check(!macLooksSecret(label: "Price 2027", value: "1'250.00 CHF"), "secret: a price is shown")
-    check(!macLooksSecret(label: "Title", value: "Offer for Helvetia insurance 2027"), "secret: plain text is shown")
+    check(macRedact("Zq8vL2mN4pR7sT1uW3xY6aB9cD") == "[hidden]", "redact: long random word")
+    check(macRedact("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.abc_DEF-123") == "[hidden]", "redact: a JWT")
+    check(macRedact("id 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08") == "id [hidden]", "redact: long hex")
+    check(macRedact("key=Zq8v/L2mN.4pR7sT1uW3xY6aB9cD") == "[hidden]", "redact: separators do not hide a token")
+    check(macRedact("Offer for Helvetia insurance 2027, 1'250.00 CHF") == "Offer for Helvetia insurance 2027, 1'250.00 CHF", "redact: plain text stays")
+    check(macRedact("github.com/keller-partner/offers/pull/41") == "github.com/keller-partner/offers/pull/41", "redact: a plain path stays")
+    check(macRedact("Offer2027-Helvetia-Insurance-Final") == "Offer2027-Helvetia-Insurance-Final", "redact: a long file name stays")
+    check(macCleanAddress("https://u:p@helvetia.ch/offer?token=abc#x") == "https://helvetia.ch/offer", "address: no query, fragment or sign-in")
     check(!macLooksSecret(label: "Keyboard", value: "Swiss German"), "secret: a word starting like key is not a key")
+    check(!macLooksSecret(label: "Price 2027", value: "1'250.00 CHF"), "secret: a price is shown")
 }

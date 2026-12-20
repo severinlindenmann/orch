@@ -1290,8 +1290,12 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         l.closeCard = { [weak self] id in DispatchQueue.main.async { self?.macCards.close(id) } }
         // the pause after 5 No answers shows under Needs you in the menu (no notification: Companion asks for none)
         l.notify = { [weak self] _ in DispatchQueue.main.async { self?.refreshMac() } }
+        // wave 2 (ORCH-4580): the steps of a watched session; one Activity line per batch
+        macControl.activity = { [weak l] a in l?.files.log(a); l?.onChange() }
+        l.control = macControl
         return l
     }()
+    let macControl = MacControl()
     @MainActor lazy var macCards: MacCards = {
         let c = MacCards()
         c.onChangeRule = { [weak self] in self?.thisMac.show(.rules) }
