@@ -395,3 +395,16 @@ def test_a_program_replaced_but_not_restarted_fails(world, st, monkeypatch):
     bad = [x for x in _inside(world, st) if x["ok"] is False]
     assert {x["check"] for x in bad} == {"relay answers with 0.9.3", "publish answers with 0.7.1"}
     assert "ok b3b88f76" in bad[0]["line"] and "(c0ffee12)" in bad[0]["line"]
+
+
+def test_a_message_id_of_another_form_is_never_passed_on(world, st, monkeypatch):
+    real = FakeUser.orch_json
+
+    def odd(self, folder, *args):
+        got = real(self, folder, *args)
+        return {**got, "id": "--all"} if args[:2] == ("relay", "send") else got
+
+    monkeypatch.setattr(FakeUser, "orch_json", odd)
+    by = {x["check"]: x for x in _inside(world, st)}
+    assert by["message round trip"]["ok"] is False
+    assert not any("--all" in a for _, a in world.ran if a[1:3] == ["relay", "done"])

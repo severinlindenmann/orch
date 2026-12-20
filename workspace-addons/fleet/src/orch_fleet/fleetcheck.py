@@ -122,11 +122,11 @@ def round_trip(ff: FleetFile, users: dict, rid: str, cleanup: list) -> dict:
     me = users[a["name"]]
     sent = me.orch_json(a["folder"], "relay", "send", b["name"], f"fleet check {rid}: please ignore")
     mid = sent.get("id")
-    if not isinstance(mid, str) or not mid:
+    # the id goes into a file name and into a command run as the other workspace's user: only the form orch
+    # gives its messages (orch's own outbox reads only this form too), so it can never pass as an option or a path
+    if not (isinstance(mid, str) and MSG_RE.fullmatch(mid)):
         return _line("message round trip", False, f"{a['name']} could not send: {_said(sent)}")
     if not sent.get("sent"):
-        if not MSG_RE.fullmatch(mid):  # it names a file below: only the form orch gives its messages
-            return _line("message round trip", False, f"{a['name']} could not send: {_said(sent)}")
         # not taken by the relay: it waits in the sender's outbox and would go out once the relay is back
         box = f"{a['folder']}/.orch/outbox/{mid}.json"
         cleanup.append(lambda: me.run(["rm", "-f", box], check=False))
