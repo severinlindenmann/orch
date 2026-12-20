@@ -141,5 +141,20 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
   again, Drop it). Relay off: no microphone. The sound is never kept. Not built from the draft: words while you speak
   and hiding them (the draft assumed live words).
 
-Not built from the draft (later tickets): Memory, Fast replies, Auto chose, Watch live and Files and links in the header
-(approved words, no core behind them yet), and the terminal view.
+- `chat-files.html` (ORCH-4589, draft E round 6 point 16, `e-files.html` / `e-work.html`): Files and links of a chat.
+  "Files and links" with its count in the chat's top line (on a phone only the folder and the count) opens the panel:
+  Key files (what the helper changed or made first, then what it read and the files of the chat's messages; a plain
+  name from the file name, the folder in grey with "Changed · +1 −1", "Made · 9 lines" or "Read"; See change on a
+  changed file), Pages (a page it wrote, shown as itself in a frame that runs no script and loads nothing from
+  outside; a page on another address of this computer is a card with Open in a new tab, the dashboard frames only its
+  own pages) and Links (the pages it read first, then its pull requests, links orch made and the links of its answers;
+  title, the real site, one line). Each opens big: See change and files in the master result overlay or the file
+  viewer, a link in a small dialog with Copy link and Open in a new tab. Over the chat below 1600 px, beside it from
+  1600 px, a sheet from below on a phone; it and the terminal take turns; Escape closes only the top layer. Empty: "No
+  files or links yet. What the helper reads, makes or opens in this chat shows up here." `chat-files-page.html` is the
+  sample page. Other states pictured by the click-through `f-chat-files.cjs` (--out): See change, page big, link big,
+  the phone sheet. Not built from the draft: hand-written titles ("Sign-up form"; the helper records only the path)
+  and results on a file ("2 tests").
+
+Not built from the draft (later tickets): Memory, Fast replies, Auto chose and Watch live in the header (approved words,
+no core behind them yet), and the terminal view.

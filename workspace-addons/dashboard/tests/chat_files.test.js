@@ -38,8 +38,9 @@ test('a chat lists what its helper changed, made and read, then the files of its
   assert.ok(!names.includes('config.json'), 'a file outside the workspace it only read is left out');
   assert.ok(!names.includes('broken.js'), 'a failed step changed nothing');
   const form = d.files.find(f => f.name === 'signup.js');
-  assert.equal(form.how, 'changed'); assert.equal(form.lines, 4); assert.deepEqual(form.changes, ['s2', 's3']);
-  assert.equal(m.chfMeta(form), 'forms/signup.js · Changed · 4 lines');
+  assert.equal(form.how, 'changed'); assert.equal(form.plus, 3); assert.equal(form.minus, 1); assert.deepEqual(form.changes, ['s2', 's3']);
+  assert.equal(m.chfMeta(form), 'forms/signup.js · Changed · +3 −1');
+  assert.equal(d.links[0].kind, 'read', 'the pages it read come first');
   assert.equal(form.plain, 'Signup');
   const shot = d.files.find(f => f.name === 'shot.png');
   assert.deepEqual(shot.ticket, {tid:'t_abcdef', kind:'artifacts', name:'shot.png'}); assert.equal(shot.how, 'added');

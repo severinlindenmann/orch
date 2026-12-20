@@ -3,10 +3,10 @@
 // shows the count and opens the panel with Key files (plain name, folder in grey, See change), Pages (a frame that
 // runs no script) and Links (title, real site, one line). See change, a file, the page and a link each open big;
 // Escape closes the top layer and focus goes back. No helper runs here: the helper's conversation (GET /api/talk)
-// and the gated file view (GET /api/chat-file) are stand-ins; the answer is written with `orch chat reply`.
+// and the checked file view (GET /api/chat-file) are stand-ins; the answer is written with `orch chat reply`.
 module.exports = {
   name: 'Chat: Files and links panel with See change, a live page and link cards',
-  covers: [],
+  covers: ['page:chat'],
   async run({ page, open, reload, act, must, orch, until, shot }) {
     const words = 'Is the sign-up form ready for Thursday?';
     await open('#chat');
@@ -33,7 +33,7 @@ module.exports = {
     await page.route('**/api/chat-file/**', route => {
       const q = new URL(route.request().url()).searchParams;
       if (q.get('s') === 's2') { changeRead++; return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ found: true, name: 'forms/signup.js', text: "- to: 'office@example.org',\n+ to: 'support@example.org',", cut: false }) }); }
-      if (q.get('raw') === '1' && q.get('p') === 'site/thank-you.html') return route.fulfill({ status: 200, contentType: 'text/html', body: '<h1 style="font:600 20px sans-serif;text-align:center">Thank you for signing up.</h1><p style="text-align:center;font:14px sans-serif">The first newsletter arrives on Thursday.</p>' });
+      if (q.get('raw') === '1' && q.get('p') === 'site/thank-you.html') return route.fulfill({ status: 200, contentType: 'text/html', body: '<h1 style="font:600 20px sans-serif;text-align:center">Thanks for joining the newsletter.</h1><p style="text-align:center;font:14px sans-serif">The first newsletter arrives on Thursday.</p>' });
       const f = files[q.get('p')];
       return route.fulfill({ status: f ? 200 : 404, contentType: 'application/json', body: JSON.stringify(f ? { found: true, name: q.get('p').split('/').pop(), cut: false, ...f } : { found: false }) });
     });
@@ -50,7 +50,7 @@ module.exports = {
     must(await page.locator('.chat-page [data-key="chf-close"]').evaluate(el => el === document.activeElement), 'focus is not on Close when the panel opens');
     const form = panel.locator('.chat-fl-file').filter({ has: page.locator('[data-key="chf-file-wf:k2"]') });
     const read = panel.locator('.chat-fl-file').filter({ has: page.locator('[data-key="chf-file-wf:k1"]') });
-    must((await form.innerText()).includes('forms/signup.js · Changed · 2 lines'), 'the changed file does not show its folder and what changed');
+    must((await form.innerText()).includes('forms/signup.js · Changed · +1 −1'), 'the changed file does not show its folder and what changed');
     must(await form.getByRole('button', { name: 'See change' }).isVisible(), 'the changed file has no See change');
     must(!(await read.getByRole('button', { name: 'See change' }).count()), 'a file it only read has See change');
     const frame = panel.locator('[data-key="chf-page-wf:k3"] iframe');
@@ -59,7 +59,8 @@ module.exports = {
     must(((await frame.getAttribute('src')) || '').includes('raw=1'), 'the page preview is not the locked page address');
     const links = panel.locator('.link-card');
     must((await links.count()) === 2, 'there are not two link cards');
-    must((await links.first().innerText()).includes('docs.example.org'), 'a link card does not show its site');
+    must((await links.first().innerText()).includes('The helper read this page.'), 'the page the helper read is not the first link');
+    must((await links.last().innerText()).includes('docs.example.org'), 'a link card does not show its site');
     await shot('panel', panel);
 
     // See change opens the change big; Escape closes it and leaves the panel open
@@ -89,7 +90,7 @@ module.exports = {
     await big.waitFor({ state: 'detached' }).catch(() => {});
 
     // a link opens big with Copy link and Open in a new tab; Escape gives focus back to the card
-    const card = links.filter({ hasText: 'example.org' }).last();
+    const card = links.first();
     await card.click();
     const ld = page.locator('dialog[data-key="chf-link-big"][open]');
     await ld.waitFor();

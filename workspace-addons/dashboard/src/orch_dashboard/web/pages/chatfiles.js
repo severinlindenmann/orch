@@ -16,6 +16,7 @@
 
 const CHF_READ_MAX = 12;   // files it only read, shown before "Show N more"
 const CHF_PAGES_MAX = 4;   // pages with a live preview
+const CHF_RANK = {read:0, pr:1, link:2, answer:3};  // the order of links: what it read, its pull requests, shared, linked
 
 // ---------------------------------------------------------------- the model (plain data, tests/chat_files.test.js)
 const chfMs = at => { const ms = Date.parse(at || ''); return Number.isFinite(ms) ? ms : NaN; };
@@ -72,7 +73,11 @@ function chfModel(messages, talk, chat, tid) {
     const key = chfUrlKey(url), x = chfHttp(url);
     if (!key || chfLoop(url)) return;
     const had = links.get(key);
-    if (had) { if (!had.title && title) had.title = title; return; }
+    if (had) {  // the same address again: the title it had in an answer stays, "it read this page" says more
+      if (!had.title && title) had.title = title;
+      if (CHF_RANK[kind] < CHF_RANK[had.kind]) { had.kind = kind; had.line = line; }
+      return;
+    }
     // no title: the plain name of the address's last part ("…/newsletter" -> "Newsletter"), else the site
     const last = decodeURIComponent(x.pathname.split('/').filter(Boolean).pop() || '').slice(0, 80);
     links.set(key, {key, url:x.href, site:x.hostname.replace(/^www\./, ''), title:String(title || '').trim(), name:last ? chfPlain(last) : '', line, kind});
@@ -100,10 +105,10 @@ function chfModel(messages, talk, chat, tid) {
       const tool = String(s.tool || ''), how = tool === 'Write' ? 'made' : /Edit$/.test(tool) ? 'changed' : 'read';
       const key = 'wf:' + (f.key || f.path), had = files.get(key);
       const item = had || {key, name:f.path.split('/').pop(), plain:chfPlain(f.path), dir:f.outside ? '' : f.path.split('/').slice(0, -1).join('/'),
-        path:f.path, outside:!!f.outside, how, lines:0, changes:[], at:s.at, kind:chfKindOf(f.path)};
+        path:f.path, outside:!!f.outside, how, lines:0, plus:0, minus:0, changes:[], at:s.at, kind:chfKindOf(f.path)};
       if (had && how !== 'read' && item.how === 'read') item.how = how;
       if (had && how === 'made' && item.how === 'changed') item.how = 'made';
-      if (how !== 'read') item.lines += Math.max(0, Number(s.plus) || 0) + (how === 'changed' ? Math.max(0, Number(s.minus) || 0) : 0);
+      if (how !== 'read') { item.plus += Math.max(0, Number(s.plus) || 0); item.minus += Math.max(0, Number(s.minus) || 0); item.lines = item.plus; }
       if (s.change && s.id) item.changes.push(s.id);
       item.at = s.at;
       files.set(key, item);
@@ -121,12 +126,15 @@ function chfModel(messages, talk, chat, tid) {
   const order = {made:0, changed:0, added:1, read:2};
   const list = [...files.values()].filter(f => !(f.outside && f.how === 'read'))
     .sort((a, b) => (order[a.how] - order[b.how]) || (chfMs(b.at) - chfMs(a.at)));
-  return {files:list, pages:[...pages.values()].sort((a, b) => chfMs(b.at) - chfMs(a.at)), links:[...links.values()]};
+  // links: the pages the helper read first, then its pull requests, links orch made, and the links of its answers
+  return {files:list, pages:[...pages.values()].sort((a, b) => chfMs(b.at) - chfMs(a.at)), links:[...links.values()].sort((a, b) => CHF_RANK[a.kind] - CHF_RANK[b.kind])};
 }
 // The grey line under a file's name: folder · what happened · lines.
 function chfMeta(f) {
   const how = {made:'Made', changed:'Changed', read:'Read', added:'Added by you', serves:'Shown on this computer'}[f.how] || '';
-  const lines = f.lines ? f.lines + (f.lines === 1 ? ' line' : ' lines') : '';
+  // a change says what it added and removed (as See change does), a new file how long it is
+  const lines = f.how === 'changed' && (f.plus || f.minus) ? '+' + (f.plus || 0) + ' −' + (f.minus || 0)
+    : f.lines ? f.lines + (f.lines === 1 ? ' line' : ' lines') : '';
   return [f.outside ? 'Outside this workspace' : f.dir ? f.dir + '/' + f.name : f.name, how, lines].filter(Boolean).join(' · ');
 }
 const chfCount = m => m.files.length + m.pages.length + m.links.length;

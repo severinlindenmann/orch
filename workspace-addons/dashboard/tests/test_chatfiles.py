@@ -1,4 +1,4 @@
-"""ORCH-4589: the Chat's Files and links: the paths, changes and pages a helper used, and the gated file view."""
+"""ORCH-4589: the Chat's Files and links: the paths, changes and pages a helper used, and the checked file view."""
 
 import json
 import os

@@ -5,7 +5,7 @@ opens one big. A file of a ticket's own folder goes through the dashboard's file
 serves the rest: a file of the workspace that the session of THAT ticket read or wrote, and the change of one of
 its edit steps ("See change"). Read only.
 
-The gate, every part must hold (one plain 404 for every refusal, so it says nothing about which files exist):
+The rule, every part must hold (one plain 404 for every refusal, so it says nothing about which files exist):
 - the path is one a Read, Write or Edit step of the ticket's session in use named, exactly;
 - it lies inside the workspace, with no link on the way (the file nor any folder above it up to the workspace);
 - no part of it is hidden (starts with a dot: .orch, .git, .env, .ssh ...) and its name does not look like a key,
@@ -122,7 +122,7 @@ PAGE_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data
 
 
 def file(root: Path, tid: str, rel: str, hide, raw: bool = False) -> tuple[int, bytes, str, dict]:
-    """(code, body, content type, headers) of one workspace file the ticket's session touched (see the gate).
+    """(code, body, content type, headers) of one workspace file the ticket's session touched (see the rule above).
     raw: a web page as itself (text/html, scrubbed), for a frame that runs no script and loads nothing (PAGE_CSP)."""
     if not isinstance(rel, str) or not 0 < len(rel) <= 1024 or not allowed(rel) or kind(rel) is None:
         return NOT_FOUND
@@ -179,7 +179,7 @@ def change(root: Path, tid: str, step: str, hide) -> tuple[int, bytes, str, dict
         return NOT_FOUND
     s = next((it for it in items if it["t"] == "step" and it.get("id") == step), None)
     where = shown(root, str(s.get("path") or "")) if s is not None else {}
-    # the same gate as a file: inside the workspace, every part of its path allowed
+    # the same rule as a file: inside the workspace, every part of its path allowed
     if s is None or not s.get("change") or where.get("outside") or not allowed(where.get("path", "")):
         return NOT_FOUND
     lines = hide(str(s["change"])).split("\n")

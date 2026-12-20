@@ -992,7 +992,7 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
 .chat-fl-tab{justify-self:start;margin-top:var(--s1)}
 .chat-fl-none{margin:0;padding:var(--s3) var(--s1)}
 .chat-fl-linkh{display:flex;align-items:flex-start;gap:var(--s2)}
-.chat-fl-linkh h2{margin:0;font-size:var(--fs-title);line-height:1.25}
+.chat-fl-linkh h2{margin:0}
 .chat-fl-linkh>.ic{flex:none;margin-top:var(--s1);color:var(--text-muted)}
 .chat-fl-linkd{display:grid;gap:var(--s3);width:min(480px,calc(100vw - var(--s6)))}
 .chat-fl-linkd p{margin:0}
