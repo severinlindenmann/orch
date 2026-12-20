@@ -226,6 +226,8 @@ fn reach_raw(c: &Connection, pid: &str) -> rusqlite::Result<Option<Vec<String>>>
         return Ok(Some(vec![]));
     };
     match kind.as_str() {
+        // a Mac reaches no chat feed (ORCH-4450): its reach is the Mac rules in mac.rs, never this list
+        "computer" => Ok(Some(vec![])),
         "web" => match person {
             Some(p) => web_reach(c, &p).map(Some),
             None => Ok(Some(vec![])),

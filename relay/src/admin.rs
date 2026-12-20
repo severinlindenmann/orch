@@ -81,6 +81,7 @@ pub fn router(app: AppState) -> Router {
         .merge(crate::subs::admin_router())
         .merge(crate::problems::admin_router())
         .merge(crate::signin::admin_router())
+        .merge(crate::mac::admin_router())
         .route("/admin/api/workspaces", get(list_ws).post(add_ws))
         .route(
             "/admin/api/workspaces/:id",
@@ -243,6 +244,7 @@ async fn list_ws(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> 
         w["phone_outdated"] = store::phone_outdated(&c, w["id"].as_str().unwrap()).into();
         crate::signin::add_dashboard(&c, w);
         w["web_app"] = crate::webapp::switch_json(&c, w["id"].as_str().unwrap());
+        w["mac"] = crate::mac::switch_json(&c, w["id"].as_str().unwrap());
         w["web_app"]["url"] = web_app_url(&app).into();
         w["people_with_right"] = c
             .query_row(
