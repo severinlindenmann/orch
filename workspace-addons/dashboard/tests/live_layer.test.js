@@ -12,7 +12,7 @@ const model = source.slice(0, source.indexOf('// --- the page ---'));
 function load() {
   const ctx = {};
   vm.createContext(ctx);
-  vm.runInContext(model + '\nthis.api = {liveBesideNote, liveBesideHidden, liveLayerFresh, liveLayerRead, liveLayerWrite, liveLayerWhere, liveLayerStep, liveLayerNarrow, liveLayerTight, liveLayerCompact, liveLayerCrowded, liveLayerSort, liveAskModel, liveLayerHelper, liveFoldRead, LIVE_FOLD_KEY, LIVE_LAYER_KEY, LIVE_MAX, liveLayerFit, liveLayerRightMax, liveLayerFirstPlace, liveAskWhy, liveLayerBottomCap, liveTreeLeaves, liveTreeSplit, liveTreeDrop, liveTreeSize, liveTreeEqual, liveTreeOk, liveTreeAt, liveLayerRailWanted};', ctx);
+  vm.runInContext(model + '\nthis.api = {liveBesideNote, liveBesideHidden, liveLayerFresh, liveLayerRead, liveLayerWrite, liveLayerWhere, liveLayerStep, liveLayerNarrow, liveLayerTight, liveLayerCompact, liveLayerCrowded, liveLayerSort, liveAskModel, liveLayerHelper, liveFoldRead, LIVE_FOLD_KEY, LIVE_LAYER_KEY, LIVE_MAX, liveLayerFit, liveLayerRightMax, liveLayerFirstPlace, liveAskWhy, liveLayerBottomCap, liveTreeLeaves, liveTreeSplit, liveTreeDrop, liveTreeSize, liveTreeEqual, liveTreeOk, liveTreeAt, liveLayerRailWanted, liveLayerHoldStep, LIVE_LAYER_HOLD};', ctx);
   return ctx.api;
 }
 const L = load();
@@ -789,4 +789,23 @@ test('W-048: five named choices remain visible and unavailable placements explai
   ctx.liveLayerPhone=()=>true;
   assert.equal(choices().length,5);
   assert.equal(text(choices()[1]),'Right panel · Use a wider window');
+});
+
+test('ORCH-4607: a selection in a pane holds a repaint the person did not cause, once, at most LIVE_LAYER_HOLD', () => {
+  const step = L.liveLayerHoldStep;
+  // another helper ended while text is selected: the panel waits
+  let r = step(null, {changed:true, mine:true, selecting:true, now:1000});
+  assert.equal(r.hold, true);
+  r = step(r.held, {changed:true, mine:true, selecting:true, now:1000 + L.LIVE_LAYER_HOLD - 1});
+  assert.equal(r.hold, true, 'still within the hold');
+  r = step(r.held, {changed:true, mine:true, selecting:true, now:1000 + L.LIVE_LAYER_HOLD});
+  assert.equal(r.hold, false, 'the hold ends after LIVE_LAYER_HOLD');
+  assert.equal(step(r.held, {changed:true, mine:true, selecting:true, now:99999}).hold, false, 'once per selection: a highlight left in place does not hold again');
+  // the selection ended: the next one may hold again
+  r = step(r.held, {changed:false, mine:true, selecting:false, now:100000});
+  assert.equal(step(r.held, {changed:true, mine:true, selecting:true, now:100001}).hold, true);
+  // what the person did always paints; no selection or no change never holds
+  assert.equal(step(null, {changed:true, mine:false, selecting:true, now:1}).hold, false, 'a pane opened, closed or moved paints');
+  assert.equal(step(null, {changed:true, mine:true, selecting:false, now:1}).hold, false);
+  assert.equal(step(null, {changed:false, mine:true, selecting:true, now:1}).hold, false);
 });
