@@ -167,7 +167,9 @@ def test_ticket_chats_are_wired_after_the_chat_page():
     index = (webjs.WEB / "index.html").read_text(encoding="utf-8")
     assert '<script src="pages/chat.js"></script>\n<script src="pages/ticketchat.js"></script>' in index
     # ORCH-4585: the helper's chats build on both (they wrap the list, the header and Send)
-    assert '<script src="pages/ticketchat.js"></script>\n<script src="pages/helperchats.js"></script>' in index
+    assert (
+        '<script src="pages/ticketchat.js"></script>\n<script src="pages/helperchats.js"></script>' in index
+    )
     assert "ticketchat" in (webjs.WEB.parent / "server.py").read_text(encoding="utf-8")
     tc = (webjs.WEB / "pages" / "ticketchat.js").read_text(encoding="utf-8")
     assert "innerHTML" not in tc and "insertAdjacentHTML" not in tc

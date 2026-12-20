@@ -508,8 +508,7 @@ def make(
                     actor = chat.relay._by_relay(m["by"])
                 else:
                     continue  # orch's own lines (sorted items, the daily card) are not the talk
-                tickets.add_history(ticket, actor, _kept(root, text), "chat")
-                ticket["history"][-1]["at"] = m.get("at", ticket["history"][-1]["at"])
+                tickets.add_history(ticket, actor, _kept(root, text), "chat", at=m.get("at") or None)
             ticket.setdefault("ext", {}).setdefault("chat", {})["made_from_chat"] = cid
 
         tickets.apply_op(root, t["id"], copy_history, by=tickets.SYSTEM)

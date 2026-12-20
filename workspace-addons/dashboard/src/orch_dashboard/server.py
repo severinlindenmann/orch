@@ -3291,7 +3291,7 @@ def act_reply(body: dict, extra) -> dict:
         reply["term_result"] = {"terminal": extra["terminal"], "job": extra["job"]}
     if body.get("op") == "chat.card" and isinstance(extra, dict):
         # ORCH-4585: what the card that makes a ticket from a chat shows (filled in from the chat)
-        text = lambda v, n: v[:n] if isinstance(v, str) else ""  # noqa: E731
+        text = lambda v, n: v[:n] if isinstance(v, str) else ""
         reply["chat_card"] = {
             "chat": text(extra.get("chat"), 80),
             "title": text(extra.get("title"), 200),
@@ -3303,7 +3303,9 @@ def act_reply(body: dict, extra) -> dict:
         }
     if body.get("op") == "chat.make" and isinstance(extra, dict) and isinstance(extra.get("id"), str):
         reply["chat_made"] = {
-            k: extra[k][:200] for k in ("kind", "id", "key", "title", "space") if isinstance(extra.get(k), str)
+            k: extra[k][:200]
+            for k in ("kind", "id", "key", "title", "space")
+            if isinstance(extra.get(k), str)
         }
     if (
         body.get("op") in ("run.local", "card.once")
