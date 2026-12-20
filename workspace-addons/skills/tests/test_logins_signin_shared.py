@@ -204,7 +204,8 @@ def test_check_sign_in_without_claude_is_refused(ws, tmp_path, monkeypatch, caps
 def test_check_sign_in_keeps_account_services_and_a_failed_check_keeps_them(ws, tmp_path, monkeypatch, capsys):
     """ORCH-1819: names Claude lists that no file has become read-only account rows, from the cache only."""
     _conns(monkeypatch, "playwright", "ctx")
-    assert not [i for i in model.build(ws)["services"] if i["where"] == "account"]
+    # ORCH-4407: the account connectors switch is always there; no account service before a check
+    assert not [i for i in model.build(ws)["services"] if i["where"] == "account" and i["switch"] != "setting"]
     _fake_claude(tmp_path, monkeypatch, LIST + "plugin:ctx:ctx: https://mcp.ctx.example (HTTP) - ✔ Connected\n")
     assert (
         cli.main(["--dir", str(ws), "act", "check", "--by", "human:Anna", "--json", "--", "service:workspace:linear"])

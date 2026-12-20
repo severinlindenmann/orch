@@ -44,6 +44,7 @@ KEYS = (
     "workspace.protected_machines",
     "workspace.ios_builds",
     "workspace.tool_mcp",
+    "workspace.account_connectors",
     "workspace.permissions",
     "workspace.live_idle_minutes",
     "workspace.live_max",
@@ -468,6 +469,7 @@ def _config_rest(args, root: Path) -> None:
             "workspace.protected_machines": lambda: config.protected_machines(root),
             "workspace.ios_builds": lambda: config.ios_builds(root),
             "workspace.tool_mcp": lambda: mcplist.tool_mcp(root),
+            "workspace.account_connectors": lambda: mcplist.account_connectors(root),
             "workspace.permissions": lambda: config.permissions(root),
             "workspace.live_idle_minutes": lambda: config.live_idle_minutes(root),
             "workspace.live_max": lambda: config.live_max(root) or "none",
@@ -1054,6 +1056,16 @@ def _config_rest(args, root: Path) -> None:
             "Saved: helpers get the workspace's MCP servers and the tools' own servers too."
             if v == "on"
             else "Saved: helpers get only the workspace's MCP servers and the ones the relay admin shared."
+        )
+        _out(args, {args.key: v}, text)
+    elif args.sub == "set" and args.key == "workspace.account_connectors":
+        if _actor(args).startswith("agent:"):
+            raise Refused("Only a person turns the tools' account connectors on or off here.")
+        v = mcplist.set_account_connectors(root, args.value)
+        text = (
+            "Saved: helpers here get the connectors of the tool's account too."
+            if v == "on"
+            else "Saved: helpers here get no connectors of the tool's account."
         )
         _out(args, {args.key: v}, text)
     elif args.sub == "set" and args.key == "workspace.code":
