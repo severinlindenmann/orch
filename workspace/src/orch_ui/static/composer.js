@@ -89,7 +89,9 @@ recorder:voice,destroy(){voice?.destroy();target.removeEventListener('dragenter'
    access, or an http address that is not this computer). One click starts, one stops; it stops by itself after maxSecs
    (5 minutes). Words only from speech recognition that runs on this computer; words:false skips it (a page that gets
    the words elsewhere, the new Focus message box through the relay: ORCH-696). A page may draw its own controls and
-   call start()/stop()/cancel(): cancel() drops the recording (no onDone). onError's code: 'blocked' or 'none'. */
+   call start()/stop()/cancel(): cancel() drops the recording (no onDone). onError's code: 'blocked' or 'none'.
+   level() (ORCH-4587) is the sound now (0 to 1, read from the microphone on this computer, nothing kept; 0 when not
+   recording or the browser cannot measure), for a page that draws the sound; level:true turns it on. */
 const VOICE_TYPES=[['audio/webm;codecs=opus','webm'],['audio/webm','webm'],['audio/ogg;codecs=opus','ogg'],['audio/mp4','m4a']];
 UI.voiceRecorder=(o={})=>{
  const MR=window.MediaRecorder,md=navigator.mediaDevices;if(!MR||!md||!md.getUserMedia)return null;
@@ -100,7 +102,10 @@ UI.voiceRecorder=(o={})=>{
  let rec=null,stream=null,chunks=[],t0=0,timer=null,speech=null,words=[],gone=false,dropped=false,asking=false,reqs=0;
  const secs=()=>Math.max(1,Math.round((Date.now()-t0)/1000)),clock=n=>Math.floor(n/60)+':'+String(n%60).padStart(2,'0');
  const tick=()=>{const n=secs();button.lastChild.textContent='Stop · '+clock(n);if(n>=maxSecs)stop()};
- const release=()=>{clearInterval(timer);timer=null;stream?.getTracks().forEach(t=>t.stop());stream=null;try{speech?.stop()}catch(_){/* already ended */}speech=null};
+ const release=()=>{clearInterval(timer);timer=null;stream?.getTracks().forEach(t=>t.stop());stream=null;try{speech?.stop()}catch(_){/* already ended */}speech=null;try{audio?.close()}catch(_){/* closed */}audio=null;meter=null};
+ let audio=null,meter=null,samples=null;  /* the sound level for level(): read on this computer, nothing is kept */
+ const listenLevel=()=>{const AC=window.AudioContext||window.webkitAudioContext;if(!o.level||!AC||!stream)return;try{audio=new AC();meter=audio.createAnalyser();meter.fftSize=512;samples=new Uint8Array(meter.fftSize);audio.createMediaStreamSource(stream).connect(meter)}catch(_){audio=null;meter=null}};
+ const level=()=>{if(!meter||!rec)return 0;meter.getByteTimeDomainData(samples);let sum=0;for(const v of samples){const d=(v-128)/128;sum+=d*d}return Math.min(1,Math.sqrt(sum/samples.length)*4)};
  async function listen(){  /* speech to words, only on this computer (Chrome's on-device recognition); else none */
   if(o.words===false)return;
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR||!('processLocally' in SR.prototype)||typeof SR.available!=='function')return;
@@ -120,12 +125,12 @@ UI.voiceRecorder=(o={})=>{
   rec.onstop=()=>{const n=secs(),type=rec.mimeType||kind[0];rec=null;release();idle();if(!gone)o.onState?.(false,{cancelled:dropped,empty:!chunks.length});if(gone||dropped||!chunks.length)return;
    const ext=/mp4/.test(type)?'m4a':/ogg/.test(type)?'ogg':'webm',d=new Date(),name='voice-note-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0')+'.'+ext;
    const file=new File(chunks,name,{type:type.split(';')[0]});o.onDone?.(file,words.join(' ').trim(),n)};
-  rec.start(1000);t0=Date.now();button.disabled=false;button.classList.add('rec');button.setAttribute('aria-pressed','true');button.title='Stop recording';button.setAttribute('aria-label','Stop recording');
+  rec.start(1000);t0=Date.now();listenLevel();button.disabled=false;button.classList.add('rec');button.setAttribute('aria-pressed','true');button.title='Stop recording';button.setAttribute('aria-label','Stop recording');
   button.innerHTML=icon('stop')+'<span></span>';tick();timer=setInterval(tick,500);o.onState?.(true,{});listen()}
  function stop(){if(rec&&rec.state!=='inactive'){try{speech?.stop()}catch(_){/* ended */}setTimeout(()=>{if(rec&&rec.state!=='inactive')rec.stop()},speech?400:0)}}
  function cancel(){dropped=true;if(rec&&rec.state!=='inactive'){rec.stop();return}
   if(asking){asking=false;reqs++;idle();if(!gone)o.onState?.(false,{cancelled:true,empty:true})}}  /* still asking: at once; a microphone granted later is released */
  button.onclick=()=>rec?stop():start();
- return {button,start,stop,cancel,secs:()=>rec?secs():0,get recording(){return !!rec},destroy(){gone=true;asking=false;reqs++;if(rec&&rec.state!=='inactive')rec.stop();release()}};
+ return {button,start,stop,cancel,level,secs:()=>rec?secs():0,get recording(){return !!rec},destroy(){gone=true;asking=false;reqs++;if(rec&&rec.state!=='inactive')rec.stop();release()}};
 };
 document.addEventListener('DOMContentLoaded',()=>document.querySelectorAll('[data-composer-demo]').forEach(root=>UI.composer(root,root.dataset.composerDemo==='voice'?{voice:true,accept:[...DEMO_EXT,'webm','ogg','m4a'],attachLabel:'Add file'}:root.dataset.composerDemo==='box'?{layout:'box',interrupt:false,enterSends:true,sendLabel:'Send',placeholder:'Message your helper',hint:'Enter to send'}:root.dataset.composerDemo==='strip'?{layout:'box',voice:true,interrupt:false,sendStyle:'outline',sendLabel:'Add to ticket',attachLabel:'Choose files',placeholder:'Drop a mail, a link or a file, or paste',hint:''}:root.dataset.composerDemo==='row'?{layout:'row',interrupt:false,attachLabel:'Add files',sendLabel:'Send',placeholder:'Message the helper',hint:'Paste a screenshot or drop files here · up to 10 files, 25 MB each'}:{})));})();
