@@ -1148,34 +1148,57 @@ class Scheduler:
             # ORCH-4404: the relay itself writes `from` (webhook:<id>); the ticket match and the check both go
             # by that one id, so a body naming another webhook can never pick an unchecked ticket
             checked_id = frm.split(":", 1)[1] if frm.startswith("webhook:") else str(wid)
-            for t in read_tickets(self.root):
-                w = t.get("waiting_on") or {}
-                if (
-                    t["status"] == "waiting"
-                    and w.get("kind") == "external"
-                    and w.get("ref") in (checked_id, m.get("from"))
-                ):
-                    # ORCH-4404: a webhook made with --check-first is checked before it wakes the ticket;
-                    # a suspicious call waits as a Release or Drop card (core keeps it, per message id)
-                    rated = orchcli.call(
-                        self.root, "relay", "webhook", "check", mid, "--webhook", checked_id, "--ticket", t["id"],
-                        by=False, stdin=str(body.get("payload", "")),
-                    )  # fmt: skip
-                    if not isinstance(rated, dict):
-                        return None  # could not check: the message stays, the next pass tries again
-                    done = orchcli.call(self.root, "relay", "done", mid, by=False)
-                    if not isinstance(done, dict):
-                        return None
-                    if rated.get("checked") and rated.get("verdict") != "safe":
-                        return None  # held for the person's Release or Drop
-                    note = outside_prompt("webhook", str(body.get("payload", "")))
-                    if rated.get("checked"):
-                        note += "\n" + str(rated.get("line") or "")
-                    return (
-                        t["id"]
-                        if self.start_run(t["id"], f"relay webhook {mid}", now, note) == "started"
-                        else None
-                    )
+            t = self._webhook_ticket(m, checked_id)
+            if t is None or t.get("status") not in OPEN or not self.may_start(t):
+                return None  # a finished or switched-off ticket: the call stays in the inbox
+            # ORCH-4404: a webhook made with --check-first is checked before it wakes the ticket;
+            # a suspicious call waits as a Release or Drop card (core keeps it, per message id)
+            rated = orchcli.call(
+                self.root, "relay", "webhook", "check", mid, "--webhook", checked_id, "--ticket", t["id"],
+                by=False, stdin=str(body.get("payload", "")),
+            )  # fmt: skip
+            if not isinstance(rated, dict):
+                return None  # could not check: the message stays, the next pass tries again
+            done = orchcli.call(self.root, "relay", "done", mid, by=False)
+            if not isinstance(done, dict):
+                return None
+            if rated.get("checked") and rated.get("verdict") != "safe":
+                return None  # held for the person's Release or Drop
+            note = outside_prompt("webhook", str(body.get("payload", "")))
+            if rated.get("checked"):
+                note += "\n" + str(rated.get("line") or "")
+            # ORCH-4626: whatever else the ticket waits on (a time, a question) stays; a live run gets the
+            # call as new input (core answers "pending" and queues it), never a second helper
+            return (
+                t["id"] if self.start_run(t["id"], f"relay webhook {mid}", now, note) == "started" else None
+            )
+        return None
+
+    def _webhook_ticket(self, m: dict, checked_id: str) -> dict | None:
+        """ORCH-4626: the ticket a webhook call wakes. The one it was made for (`orch relay webhook new --ticket`;
+        the relay writes it on the message from its own record, by id or key as the person typed it) comes first,
+        whatever the ticket waits on. Only a webhook made without --ticket falls back to a ticket that waits on
+        it (`orch wait <id> --on external:<webhook id>`)."""
+        if not str(m.get("from") or "").startswith("webhook:"):
+            return None  # only the relay writes `from` webhook:<id> and the ticket beside it (relay-api.md)
+        all_ = read_tickets(self.root)
+        bound = m.get("ticket")
+        if isinstance(bound, str) and bound.strip():
+            want = bound.strip()
+            for t in all_:  # the id exactly first, then a key in any case
+                if t.get("id") == want:
+                    return t
+            for t in all_:
+                if str(t.get("key") or "").lower() == want.lower():
+                    return t
+        for t in all_:
+            w = t.get("waiting_on") or {}
+            if (
+                t.get("status") == "waiting"
+                and w.get("kind") == "external"
+                and w.get("ref") in (checked_id, m.get("from"))
+            ):
+                return t
         return None
 
     # -- loop ---------------------------------------------------------------

@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, unquote, unquote_plus
 from . import (
     actids,
     actions,
+    chatfiles,
     copychanges,
     diagapi,
     framepass,
@@ -1903,6 +1904,52 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 json.dumps(sessionlist.listing(self.root, self.orch_bin, m.group(1))).encode(),
                 "application/json",
             )
+        m = re.fullmatch(r"/api/chat-file/(t_[a-z0-9]{6,16})", path)
+        if m:  # ORCH-4589: a workspace file the ticket's session touched, or the change of one of its steps
+            q = parse_qs(query, keep_blank_values=True)
+            one = lambda k: (q.get(k) or [""])[0]
+            hide = sessiontalk.scrubber(self.root)
+            if hide is None:
+                code, body, ctype, extra = chatfiles.NOT_FOUND
+            elif one("s"):
+                code, body, ctype, extra = chatfiles.change(self.root, m.group(1), one("s"), hide)
+            else:
+                code, body, ctype, extra = chatfiles.file(
+                    self.root, m.group(1), one("p"), hide, one("raw") == "1"
+                )
+            extra = {**extra, "Cache-Control": "no-store"}
+            if ctype.startswith("text/html"):
+                csp = chatfiles.PAGE_CSP
+            elif ctype == "application/pdf":
+                csp = chatfiles.PDF_CSP
+            elif ctype.startswith(("image/", "audio/", "video/")):
+                csp = chatfiles.MEDIA_CSP
+            else:
+                csp = "default-src 'none'; sandbox"
+            rng = re.fullmatch(r"bytes=(\d{0,15})-(\d{0,15})", self.headers.get("Range") or "")
+            if (
+                code == 200
+                and rng
+                and ctype.startswith(("audio/", "video/"))
+                and body
+                and (rng.group(1) or rng.group(2))
+            ):
+                size = len(body)  # Safari plays sound and video only with byte ranges (as /api/file)
+                if rng.group(1):
+                    a = int(rng.group(1))
+                    b = min(int(rng.group(2)), size - 1) if rng.group(2) else size - 1
+                else:
+                    a, b = max(0, size - int(rng.group(2))), size - 1
+                if a >= size or a > b:
+                    return self._send(416, b"", "text/plain", {"Content-Range": f"bytes */{size}"})
+                return self._send(
+                    206,
+                    body[a : b + 1],
+                    ctype,
+                    {**extra, "Content-Range": f"bytes {a}-{b}/{size}", "Accept-Ranges": "bytes"},
+                    csp=csp,
+                )
+            return self._send(code, body, ctype, extra, csp=csp)
         m = re.fullmatch(r"/api/talk/(t_[a-z0-9]{6,16})", path)
         if m:  # the newest turns of the helper's real conversation for the pane's Chat (ORCH-2204), read only
             turn = (parse_qs(query).get("turn") or [""])[0]
@@ -2126,7 +2173,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|chatwork|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2645,6 +2692,43 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             code, text = termbridge.resize(body["ticket"], body["cols"], body["rows"], body.get("page"), may)
         self._send(code, text.encode(), "application/json" if code == 200 else "text/plain; charset=utf-8")
 
+    def _chat_key(self):
+        """POST /api/chat/key (ORCH-4590): Show or Copy on a connection or key card in Chat. The owner's own
+        session only (the sign-in link's or the owner's own sign-in, never an add-on page's pass or another
+        person's token login); the answer is never stored or cached and nothing logs the value."""
+        why = self._fence()
+        if why:
+            return self._send(403, why.encode(), "text/plain; charset=utf-8")
+        if not self._owner_session():
+            return self._send(
+                403,
+                b"Only the workspace owner sees a kept password, signed in here.",
+                "text/plain; charset=utf-8",
+            )
+        try:
+            n = int(self.headers.get("Content-Length") or "")
+            if not 0 < n <= 1024:
+                raise ValueError
+            args = json.loads(self.rfile.read(n))
+        except (ValueError, OSError):
+            return self._send(400, b"That request could not be read.", "text/plain; charset=utf-8")
+        try:
+            code, text, out = actions.chat_key(self.root, self.orch_bin, args, session=True)
+        except actions.BadRequest as e:
+            return self._send(400, str(e).encode(), "text/plain; charset=utf-8")
+        except actions.NeedsPerson as e:
+            return self._send(403, str(e).encode(), "text/plain; charset=utf-8")
+        except actions.Unavailable as e:
+            return self._send(503, str(e).encode(), "text/plain; charset=utf-8")
+        if code != 200:
+            return self._send(code, text.encode(), "text/plain; charset=utf-8")
+        return self._send(
+            200,
+            json.dumps(out).encode(),
+            "application/json",
+            {"Cache-Control": "no-store", "Pragma": "no-cache"},
+        )
+
     def _voice_words(self):
         """POST /api/voice/words (ORCH-696): the sound of the message box's microphone in, its words out, through
         the connected speech service (voice.py). The person's own dashboard session only, as typing; nothing is sent on."""
@@ -2884,6 +2968,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._term_post(path)
         if path == "/api/voice/words":
             return self._voice_words()
+        if path == "/api/chat/key":
+            return self._chat_key()
         if path in ("/api/diag", "/api/diag/report", "/api/diag/open", "/api/diag/share"):
             return self._diag_post(path)
         px = PROXY.fullmatch(path)

@@ -455,6 +455,8 @@ When the ticket reaches Review, orch sends its summary and files to the person b
 
 To tell the person something on the ticket (it shows in the ticket's history): `orch chat reply --ticket <id> "<one or two sentences>"`. Longer than 200 characters needs `--summary "<what the person must know or do, at most 200 characters>"` (orch refuses it without one): the chat shows your line first and opens the whole text under Details.
 
+A password or key you made for the person (a remote screen, a sign-in, a service key) never goes in a chat text or a note: keep it in the key store with the value on stdin, `printf '%s' "$PW" | orch chat keep "<what it is>" --kind screen|login|key --row "Address=<address>" --row "User=<user>" [--until 18:00] [--used-by "<who uses it>"]`, then answer in Chat with `--ref connection:<id>`: the person sees a card with Copy on each row and Show (30 seconds) and Copy for the hidden value. When the connection stops working: `orch chat kept <id> end`. Show, Copy and Delete are the person's own clicks on the card.
+
 Limits of `orch chat reply`:
 - A helper's text longer than 200 characters needs --summary: one or two lines of at most 200 characters, no table or code.
 
