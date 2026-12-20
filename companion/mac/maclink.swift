@@ -489,8 +489,8 @@ final class MacLink {
 
     private func take(_ r: MacRequest) async {
         // every text a card or Activity shows must be plain: refused otherwise, never shown in another form
-        let texts = [r.ticketTitle] + r.args.values.compactMap(\.string)
-        if texts.contains(where: { macCleanArg($0) == nil }) {
+        let idOK = { (s: String, p: String) in s.isEmpty || (s.hasPrefix(p) && s.count <= 40 && s.dropFirst(p.count).allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }) }
+        if macCleanArg(r.ticketTitle) == nil || !idOK(r.ticket, "t_") || !idOK(r.run, "r_") || !macArgsPlain(.object(r.args)) {
             let line = MacActivity(at: now(), ws: r.ws, wsName: r.wsName, ticket: r.ticket, ticketTitle: "", action: r.action,
                                    what: "", outcome: "refused", decided: "rule", reason: "bad_args")
             await answer(r, status: "refused", decided: "rule", reason: "bad_args", line: line)

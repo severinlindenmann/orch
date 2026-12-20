@@ -219,11 +219,24 @@ func macActionWords(_ action: String) -> String {
 func macCleanArg(_ s: String) -> String? {
     guard s.count <= 1024 else { return nil }
     for u in s.unicodeScalars {
-        if CharacterSet.controlCharacters.contains(u) { return nil }
+        if CharacterSet.controlCharacters.contains(u) || CharacterSet.newlines.contains(u) { return nil }
         if (0x200B...0x200F).contains(u.value) || (0x202A...0x202E).contains(u.value) || (0x2066...0x2069).contains(u.value)
             || u.value == 0x061C || u.value == 0xFEFF { return nil }
     }
     return s
+}
+
+/// Every string inside a request's args (nested too) is plain; anything but strings, whole numbers, true/false,
+/// lists and objects is refused.
+func macArgsPlain(_ v: MS.JSON, depth: Int = 0) -> Bool {
+    guard depth < 8 else { return false }
+    switch v {
+    case let .string(s): return macCleanArg(s) != nil
+    case .int, .bool: return true
+    case .null: return false
+    case let .array(a): return a.count <= 50 && a.allSatisfy { macArgsPlain($0, depth: depth + 1) }
+    case let .object(o): return o.count <= 50 && o.allSatisfy { macCleanArg($0.key) != nil && macArgsPlain($0.value, depth: depth + 1) }
+    }
 }
 
 /// Files kept by the Mac part, in Companion's folder (0700) under mac/ (each file 0600).
@@ -314,6 +327,7 @@ func macLogicSelftest() -> Int {
     check(macCleanArg("Clients/Helvetia/Offer 2027.pdf") != nil, "plain path")
     check(macCleanArg("a\u{202E}fdp.exe") == nil && macCleanArg("a\nb") == nil && macCleanArg(String(repeating: "a", count: 1100)) == nil,
           "control, direction and long text refused")
+    check(macCleanArg("a\u{2028}b") == nil, "line separator refused")
     var h = s; h.hosts = ["github.com"]
     check(d("mac.open_url", h, host: "github.com") == .allow(decided: "rule"), "allowed host")
     check(d("mac.open_url", h, host: "evil.example") == .ask, "other host asks")
