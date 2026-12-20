@@ -15,7 +15,10 @@ def test_new_ticket_has_one_large_paste_box_and_optional_metadata():
     # ORCH-2162 (option A): request with its files and parts, the helper, Save ticket and Start now side by side,
     # then one plain "Optional" box
     assert "el('h2', 'new-ticket-side-title', 'Optional')" in js
-    assert "form.append(fields, ...(helperBox ? [helperBox] : []), go, more, reload)" in js
+    assert (
+        "form.append(fields, ...(spaceBox ? [spaceBox] : []), ...(helperBox ? [helperBox] : []), go, more, reload)"
+        in js
+    )  # ORCH-4500: the Space card sits before the helper
     assert (
         "startCell.append(startBtn, startLine, startFix, planLabel)" in js
     )  # ORCH-3732: Sign in next to the greyed Start now

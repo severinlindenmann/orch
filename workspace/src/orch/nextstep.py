@@ -403,6 +403,9 @@ def _addon_add(d, args) -> str:
 
 
 def _addon_check(data, args) -> str:
+    made_here = "own-addons" in str(args.name).replace("\\", "/").split("/")
+    if isinstance(data, dict) and data.get("ok") and made_here:  # only a person turns it on (ORCH-4321)
+        return "try every command with orch addon try, then ask the person to turn it on: orch ask"
     if isinstance(data, dict) and data.get("ok"):
         return f"turn it on with: orch addon add {args.name}"
     return f"fix what is listed, then run orch addon check {args.name} again"
@@ -546,6 +549,11 @@ HINTS = {
     "addon update": "check it still works: orch addon list",
     "addon back": "orch addon list",
     "addon check": _addon_check,
+    # an add-on made in this workspace (ORCH-4321): write it, try each command, then ask the person
+    "addon new": lambda data, args: (
+        f"write its commands in main.py, then: orch addon check ./.orch/own-addons/{args.name}"
+    ),
+    "addon try": "try every command, then ask the person to turn it on: orch ask",
     "manager start": "talk to it in Focus, or join it: orch manager status",
     "manager stop": "start it again any time: orch manager start",
     "manager status": "orch manager start",
@@ -573,14 +581,7 @@ HINTS = {
     "agents test": "choose it for this folder: orch config agent <name>",
     "config get": lambda d, a: None if a.key else "change one: orch config set <key> <value>",  # a bare value
     "config set": "keep working: orch ticket list",
-    # ORCH-4405/4406: one MCP server list per workspace, one sign-in per server
-    "mcp list": "a new server needs a person's OK: orch mcp ok <name> --seen <version>; "
-    "sign in once: orch mcp signin <name>",
-    "mcp add": "see what helpers get: orch mcp list",
-    "mcp remove": "see what helpers get: orch mcp list",
-    "mcp ok": "sign in once if it needs it: orch mcp signin <name>",
-    "mcp signin": "the tools that can take it get it at their next start: orch mcp list",
-    "mcp signout": "orch mcp list",
+    "config changes": "change a rule on its own page or with its own command; keep working: orch ticket list",
     "config ask-when": "helpers read this list before they ask; keep working: orch ticket list",
     "config propose": "a person accepts or edits it in Settings; keep working: orch ticket list",
     "config agent": "start it on a ticket: orch run start <ticket>",
@@ -691,6 +692,7 @@ HINTS = {
     "review security": "orch github release --dry-run  (what the release still waits for)",
     "review accepted": "orch needs",
     "review undo": "orch review accepted  (what is still accepted for you today)",
+    "review challenge": "orch ticket show <ticket>  (the points are in its history)",
     "github expert": _expert,
     "github release": _release,
     "github unblock": "orch needs  (a workflow-file pull request asks the owner)",
@@ -790,7 +792,10 @@ HINTS = {
     "relay group *": "orch relay group list",
     "relay webhook new": "give the address to the sender now; it is shown only once.",
     "relay webhook list": "orch relay webhook new",
+    "relay webhook view": "orch relay webhook list",
     "relay webhook delete": "orch relay webhook list",
+    "relay webhook check": "orch relay webhook released",
+    "relay webhook released": "orch relay webhook list",
     "relay problem share": "carry on with your ticket: orch ticket list",
     "relay problem list": lambda d, a: (
         "take one: orch relay problem get <id>" if d else "nothing to pick up; carry on with your ticket."
@@ -802,6 +807,12 @@ HINTS = {
     ),
     "relay problem done": "orch relay problem list",
     "relay problem back": "orch relay problem list",
+    "mcp list": "add a server once for every helper tool: orch mcp add <name> -- <program> [args]",
+    "mcp add": "see it and whether it waits for a person's OK: orch mcp list",
+    "mcp remove": "orch mcp list",
+    "mcp ok": "helpers get it from their next start: orch mcp list",
+    "mcp signin": "every helper tool gets the sign-in from its next start: orch mcp list",
+    "mcp signout": "helpers get no sign-in for it from their next start: orch mcp list",
     "skill check": "after you change a skill, run it again: orch skill check",
     "skill list": "orch skill show <name>",
     "skill show": "orch skill check <name>",

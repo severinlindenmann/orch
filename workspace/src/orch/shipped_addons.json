@@ -22,7 +22,8 @@
   "docs_pages": [
    {
     "good": [
-     "A script a helper adds runs only after you press Allow this script."
+     "A script a helper adds runs only after you press Allow this script.",
+     "Fix now changes only the lines shown on the card; a change to what the script runs waits for your Allow again."
     ],
     "icon": "clock",
     "id": "automation",
@@ -64,10 +65,14 @@
        {
         "if": "Yes",
         "then": "Asks you: Try again or Leave it"
+       },
+       {
+        "if": "A script failed and Helper check is on",
+        "then": "A helper finds the cause; you choose Fix now, Try again or Leave it"
        }
       ],
       "end": true,
-      "text": "Stopped within 10 seconds?",
+      "text": "Stopped within 10 seconds, or a script failed?",
       "who": "orch"
      }
     ],
@@ -84,6 +89,10 @@
       [
        "orch automation script add <name> -- <command>",
        "a repeat with no AI"
+      ],
+      [
+       "orch automation fix-failed on",
+       "a failed script gets a helper check (off by default)"
       ]
      ],
      "live": [
@@ -274,6 +283,21 @@
   "orch_api": 1,
   "recommended": false,
   "requires": [],
+  "rule_area": {
+   "id": "web",
+   "label": "Web pages helpers may read",
+   "now": [
+    "rules",
+    "now"
+   ],
+   "page": "#addon/browse",
+   "page_label": "Change on Browser page",
+   "past": [
+    "rules",
+    "past"
+   ],
+   "who": "Only a person"
+  },
   "run": "orch_browse",
   "run_card": [],
   "runs_agents": false,
@@ -1233,6 +1257,21 @@
   },
   "recommended": true,
   "requires": [],
+  "rule_area": {
+   "id": "computer",
+   "label": "Computer limits",
+   "now": [
+    "rules",
+    "now"
+   ],
+   "page": "#addon/monitor",
+   "page_label": "Change on Monitor page",
+   "past": [
+    "rules",
+    "past"
+   ],
+   "who": "A person; a helper only for its own run"
+  },
   "run": "orch_monitor",
   "run_card": [],
   "runs_agents": false,
@@ -1981,6 +2020,21 @@
   },
   "recommended": false,
   "requires": [],
+  "rule_area": {
+   "id": "skills",
+   "label": "Skills and logins",
+   "now": [
+    "rules",
+    "now"
+   ],
+   "page": "#addon/skills",
+   "page_label": "Change on Skills page",
+   "past": [
+    "rules",
+    "past"
+   ],
+   "who": "Only a person"
+  },
   "run": "orch_skills",
   "run_card": [],
   "runs_agents": false,
@@ -2172,6 +2226,11 @@
     "who": "people",
     "writes": []
    },
+   "show": {
+    "summary": "Show a ChatGPT plan or GitHub Copilot subscription's use on the page, or stop",
+    "who": "people",
+    "writes": []
+   },
    "switcher": {
     "summary": "Follow the workspace that switches the accounts, or switch from here",
     "who": "people",
@@ -2212,7 +2271,8 @@
   "docs_pages": [
    {
     "good": [
-     "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper."
+     "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+     "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
     ],
     "icon": "bolt",
     "id": "usage",
@@ -2266,6 +2326,10 @@
       [
        "orch usage limit <account> <number>",
        "only when you ask"
+      ],
+      [
+       "orch usage show copilot on",
+       "show GitHub Copilot use, read only"
       ]
      ],
      "live": [
@@ -2289,6 +2353,21 @@
   },
   "recommended": false,
   "requires": [],
+  "rule_area": {
+   "id": "spending",
+   "label": "Spending limits",
+   "now": [
+    "rules",
+    "now"
+   ],
+   "page": "#addon/usage",
+   "page_label": "Change on Usage page",
+   "past": [
+    "rules",
+    "past"
+   ],
+   "who": "Only a person (Usage switches accounts by itself within them)"
+  },
   "run": "orch_usage",
   "run_card": [],
   "runs_agents": false,

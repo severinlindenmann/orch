@@ -36,6 +36,9 @@ ALLOW = {
         "history",
     ): "CLI JSON (shown); Factory's one reader of history",
     ("workspace-addons/automation/src/orch_automation/needs.py", "rows"): "CLI JSON (shown); orchcli.person",
+    ("workspace-addons/automation/src/orch_automation/fixcheck.py", "fix_now"): (
+        "CLI JSON (shown): Fix now only for answered_by human:; unproven shows as synced (ORCH-4566)"
+    ),
     # the dashboard: data.shown is the one entry (core rule, fail closed without the core)
     (
         "workspace-addons/dashboard/src/orch_dashboard/data.py",
@@ -181,6 +184,10 @@ PERSON_OK = {
 # shown_item, checked below) and read person fields of THAT: the reason says which.
 SHOWN = {
     (
+        "workspace/src/orch/webhookcheck.py",
+        "settle",
+    ): "t = history.shown_ticket(root, tickets.load(...)) before a held call's answered_by is read",
+    (
         "workspace/src/orch/reviewer.py",
         "accepted",
     ): "shown = history.shown_ticket(root, t) before a question's answered_by is read",
@@ -237,6 +244,10 @@ SHOWN = {
         "workspace-addons/pull-requests/src/orch_pull_requests/runner.py",
         "approved_merges",
     ): "t = history.shown_ticket(root, raw) first: only a proven person's Merge counts (ORCH-1118)",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/data.py",
+        "space_links",
+    ): "history.shown_ticket(root, t) per member when root is given; evidence via evidence_author",
 }
 SHOWN_CALLS = ("shown_ticket", "shown_json", "shown_item")
 # The sync add-on is the merge authority: it reads and writes stored bytes by design (its readers of person

@@ -870,7 +870,7 @@ fn is_awake(st: &State, a: &AppRow) -> bool {
 
 /// The address of an app on the listener it is served on (its own host name when the operator gave it one).
 fn app_url(st: &State, reach: &str, name: &str, workspace: &str) -> String {
-    if reach == "public" {
+    if reach == "public" || (reach == "private" && st.cfg.private_url.is_some()) {
         if let Some(h) = st.cfg.host_of(name, workspace) {
             return format!("{}://{h}", host_scheme(st));
         }
@@ -889,6 +889,10 @@ fn stable_url(st: &State, a: &AppRow) -> Option<String> {
         return None;
     }
     let base = st.cfg.private_url.as_ref()?;
+    // on its own private host name (ORCH-4443) the app has its own origin: that address is the stable one
+    if let Some(h) = st.cfg.host_of(&a.name, &a.workspace) {
+        return Some(format!("{}://{h}/", host_scheme(st)));
+    }
     Some(format!("{base}/a/{}/~{}/", a.name, app_cap(st, a)?))
 }
 
@@ -1655,7 +1659,9 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
 /// Cookie that holds a private app's capability on its own host (host-only, never sent to the app).
 const HOST_COOKIE: &str = "orch_app";
 
-/// `https` unless the server itself runs on plain http (tests, a local try-out).
+/// `https` unless the server itself runs on plain http (tests, a local try-out). Also for a host name on the
+/// private listener (ORCH-4443): a service worker needs https, so the operator puts one in front of it even
+/// when the private address itself is plain http.
 fn host_scheme(st: &State) -> &'static str {
     if st.cfg.public_url.starts_with("http://") {
         "http"
@@ -1671,7 +1677,8 @@ fn moved_to_own_host(st: &State, name: &str, req: &Request) -> Option<Response> 
         db::get_app(&st.db.lock().unwrap(), name).ok().flatten(),
         req,
     )?;
-    if app.reach != "public" {
+    // `visible` keeps the app to the listener it belongs to, so its host name is on that listener too
+    if app.reach != "public" && app.reach != "private" {
         return None;
     }
     let host = st.cfg.host_of(&app.name, &app.workspace)?;
@@ -1681,6 +1688,12 @@ fn moved_to_own_host(st: &State, name: &str, req: &Request) -> Option<Response> 
         .strip_prefix("/a/")
         .and_then(|r| r.find('/').map(|i| &r[i + 1..]))
         .unwrap_or("");
+    // an open app needs no secret address on its own host: an old `~<cap>` address moves to the plain path
+    let after = if app.public && after.starts_with('~') {
+        after.find('/').map_or("", |i| &after[i + 1..])
+    } else {
+        after
+    };
     let q = req
         .uri()
         .query()
@@ -1800,13 +1813,24 @@ pub(crate) fn not_here() -> Response {
 }
 
 /// A request on an app's own host name: the whole path belongs to the app. Its own origin, so no
-/// sandbox and no CORS answer from here; cookies and storage work. Only apps with reach public, owned by
-/// the workspace the operator named.
-pub async fn serve_host(st: State, ah: crate::config::AppHost, req: Request) -> Response {
+/// sandbox and no CORS answer from here; cookies and storage work. Only apps owned by the workspace the
+/// operator named, and only on their own listener: reach public on the public one, reach private on the
+/// private-network one (ORCH-4443). The link check of a private app is the same on both.
+pub async fn serve_host(
+    st: State,
+    ah: crate::config::AppHost,
+    listener: crate::Listener,
+    req: Request,
+) -> Response {
+    // the caller names its listener: nothing is guessed from a missing request mark
+    let reach = match listener {
+        crate::Listener::Private => "private",
+        crate::Listener::Public => "public",
+    };
     let app = db::get_app(&st.db.lock().unwrap(), &ah.app)
         .ok()
         .flatten()
-        .filter(|a| a.workspace == ah.workspace && a.reach == "public");
+        .filter(|a| a.workspace == ah.workspace && a.reach == reach);
     let Some(app) = app else {
         return not_here();
     };
@@ -1842,6 +1866,14 @@ async fn host_inner(
         );
     }
     let mut rest = rest;
+    // an open app on the private network: on /a/ its secret address keeps writes of outside pages out; on its own
+    // host name the browser's Origin does (ORCH-4443), so a page on the internet cannot write to it
+    if app.public
+        && app.reach == "private"
+        && !same_origin_write(&req, &format!("{}://{host}", host_scheme(st)))
+    {
+        return private_page();
+    }
     if !app.public {
         let Some(cap) = app_cap(st, app) else {
             return private_page();

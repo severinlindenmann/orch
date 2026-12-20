@@ -672,6 +672,16 @@ async fn settings_defaults_patch_and_monthly_usage() {
     assert_eq!(r.status(), 401);
 }
 
+/// ORCH-4504: a phone code for an existing person.
+async fn code_for(t: &T, person: &str, name: &str) -> (u16, Value) {
+    t.admin_json(
+        "POST",
+        "/admin/api/phones",
+        Some(json!({"name": name, "person": person})),
+    )
+    .await
+}
+
 #[tokio::test]
 async fn invitation_redeem_adds_workspaces_once() {
     let t = start().await;
@@ -681,14 +691,11 @@ async fn invitation_redeem_adds_workspaces_once() {
         t.add_ws("C").await,
     );
     let p = t.pair_phone(&[&a]).await;
-    let (s, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "invite", "workspaces": [a.id, b.id, c.id]})),
-        )
-        .await;
-    assert_eq!(s, 201);
+    // ORCH-4504: a phone reaches what its person may; a code for the same person adds nothing, a code for
+    // another person is refused
+    let person = t.person_of(&p.0);
+    let (s, v) = code_for(&t, &person, "invite").await;
+    assert_eq!(s, 201, "{v}");
     let inv_id = v["phone_id"].as_str().unwrap().to_string();
     let code = v["link"]
         .as_str()
@@ -718,12 +725,12 @@ async fn invitation_redeem_adds_workspaces_once() {
         .iter()
         .map(|w| w["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["A", "B", "C"]);
+    assert_eq!(names, ["A"], "the same person's code adds nothing");
     let (_, l) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
     assert_eq!(
         l["items"].as_array().unwrap().len(),
-        3,
-        "A stayed, B and C added"
+        1,
+        "B and C are not on the list"
     );
     // the invitation's phone entry is gone, the code works once
     let (_, phones) = t.admin_json("GET", "/admin/api/phones", None).await;
@@ -733,22 +740,25 @@ async fn invitation_redeem_adds_workspaces_once() {
         .iter()
         .all(|x| x["id"] != inv_id.as_str()));
     assert_eq!(redeem(code).await.0, 410);
-    // added workspaces get a refresh-hint
-    assert!(t
-        .inbox(&b)
-        .await
-        .iter()
-        .any(|m| m["type"] == "refresh-hint"));
+    // a code for another person (with rights on B and C) is refused and adds nothing
+    let (s, v) = t
+        .phone_code(&[&b.id, &c.id], json!({"name": "other"}))
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let other = v["link"]
+        .as_str()
+        .unwrap()
+        .split("code=")
+        .nth(1)
+        .unwrap()
+        .to_string();
+    assert_eq!(redeem(other).await.0, 403);
+    let (_, l) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
+    assert_eq!(l["items"].as_array().unwrap().len(), 1);
     // unknown / badly shaped codes, expired code
     assert_eq!(redeem("pc_AAAAAAAAAAAAAAAAAAAAAA".into()).await.0, 404);
     assert_eq!(redeem("nope".into()).await.0, 422);
-    let (_, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "old", "workspaces": [a.id]})),
-        )
-        .await;
+    let (_, v) = t.phone_code(&[&a.id], json!({"name": "old"})).await;
     let old = v["link"]
         .as_str()
         .unwrap()
@@ -910,6 +920,8 @@ async fn mute_skips_push_and_remove_drops_the_workspace() {
     // remove: gone from the list, the workspace gets a refresh-hint, the phone can no longer send to it
     t.inbox(&a).await;
     assert_eq!(t.phone(&p, "DELETE", &wsp, None).await.0, 204);
+    // ORCH-4504: a phone reaches what its person may, so a drop only sticks when the person loses the right
+    t.set_rights(&t.person_of(&p.0), &[&b.id]).await;
     let items = list(&t).await;
     assert_eq!(items.as_array().unwrap().len(), 1);
     assert_eq!(t.phone(&p, "DELETE", &wsp, None).await.0, 404);
@@ -1079,6 +1091,8 @@ async fn blob_downloads_are_attachments_with_nosniff() {
     }
 }
 
+// ORCH-4504: a phone that loses a workspace (its person's right) forgets its mutes there, so a right that comes back
+// does not bring an old mute back.
 #[tokio::test]
 async fn redeem_clears_old_mutes_of_added_workspaces() {
     let t = start().await;
@@ -1091,41 +1105,10 @@ async fn redeem_clears_old_mutes_of_added_workspaces() {
         Some(json!({"muted_until": "forever"})),
     )
     .await;
-    // remove B by hand (keeps the row) and re-add through an invitation
-    t.app
-        .db
-        .lock()
-        .unwrap()
-        .execute(
-            "UPDATE phones SET workspaces=?2 WHERE id=?1",
-            rusqlite::params![p.0, json!([a.id]).to_string()],
-        )
-        .unwrap();
-    let (_, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "i", "workspaces": [b.id]})),
-        )
-        .await;
-    let code = v["link"]
-        .as_str()
-        .unwrap()
-        .split("code=")
-        .nth(1)
-        .unwrap()
-        .to_string();
-    assert_eq!(
-        t.phone(
-            &p,
-            "POST",
-            "/v1/phone/invitations/redeem",
-            Some(json!({"code": code}))
-        )
-        .await
-        .0,
-        200
-    );
+    // ORCH-4504: the person loses B and gets it back: the phone starts without the old mute
+    // (the rights change takes the place of the old invitation that added B)
+    t.set_rights(&t.person_of(&p.0), &[&a.id]).await;
+    t.set_rights(&t.person_of(&p.0), &[&a.id, &b.id]).await;
     let (_, l) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
     let bw = l["items"]
         .as_array()

@@ -323,7 +323,7 @@ def cmd_rule(args, root: Path) -> int:
                 f"Rule {r['id']} waits for the person (they turned it off, or it acted too often). {WHO_PERSON}"
             )
         store.remove_rule(root, r["id"])
-        store.audit(root, {"rule": r["id"], "do": "removed", "by": who})
+        store.audit(root, {"rule": r["id"], "do": "removed", "by": who, "title": r.get("title")})
         return emit(args, {"removed": r["id"]}, f"Removed rule {r['id']}. Next: orch monitor rules")
     if sub == "off":
         if not is_person(who) and (r.get("builtin") or not helpers_own(r)):
@@ -739,7 +739,7 @@ def needs_rows(root: Path) -> list[dict]:
                 "tone": "bad",
                 "since": h.get("since") or api.iso(time.time()),
                 "cli": "orch monitor",
-                "phone": True,
+                # ORCH-4565 (owner): "new helpers wait" shows on this workspace's Home only, never on the phone
             }
         )
     for a in doc.get("alerts", []):
@@ -1031,7 +1031,8 @@ def parser() -> argparse.ArgumentParser:
         return x
 
     s("now", "one screen: the sentence, the four numbers, disks, helpers, what needs a look")
-    s("rules", "every rule, its state and what it does")
+    ru = s("rules", "every rule, its state and what it does")
+    ru.add_argument("view", nargs="?", choices=["now", "past"], help=argparse.SUPPRESS)  # ORCH-4334
     r = s("rule", "show, add, switch on/off, allow wider or remove a rule")
     r.add_argument("sub", choices=["list", "show", "add", "on", "off", "wide", "remove"])
     r.add_argument("id", nargs="?")
@@ -1109,6 +1110,16 @@ def main(argv: list[str] | None = None) -> int:
             doc = api.status(root)
             return emit(args, doc, now_text(doc))
         if args.cmd == "rules":
+            if args.view:  # the rules page's two reads (hidden)
+                from . import rulelines
+
+                print(
+                    json.dumps(
+                        {"line": rulelines.now_line(root)} if args.view == "now" else rulelines.past(root),
+                        ensure_ascii=False,
+                    )
+                )
+                return 0
             return cmd_rules(args, root)
         if args.cmd == "rule":
             if args.sub not in ("list", "add") and not args.id:

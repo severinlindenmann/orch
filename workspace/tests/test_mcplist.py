@@ -1,6 +1,7 @@
 """ORCH-4405: one MCP server list per workspace (workspace file + admin-shared), handed to every helper."""
 
 import json
+import sys
 import tomllib
 
 import pytest
@@ -207,7 +208,7 @@ def test_claude_gets_a_per_run_file_and_only_the_orch_list(proj):
             "docs": {"type": "sse", "url": "https://d.example/sse"},
         }
     }
-    assert f.stat().st_mode & 0o077 == 0
+    assert sys.platform == "win32" or f.stat().st_mode & 0o077 == 0  # Windows has no mode bits
     runs._drop_run_files(proj, "r_1")
     assert not f.exists()
 
@@ -247,7 +248,8 @@ def test_codex_gets_one_table_and_its_own_servers_are_off(proj, monkeypatch):
         proj, monkeypatch, '[mcp_servers.rogue]\ncommand = "rogue"\n[mcp_servers."a.b"]\ncommand = "x"\n'
     )
     argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
-    assert note is None and argv[:4] == CODEX[:4] and argv[-2:] == ["--", "the prompt"]
+    assert "a.b, rogue" in note and "tool_mcp on" in note  # ORCH-4563: said, not silent
+    assert argv[:4] == CODEX[:4] and argv[-2:] == ["--", "the prompt"]
     assert _table(argv) == {
         "crm": {"command": "npx", "args": ["crm-mcp", "--ro"], "enabled": True},
         "docs": {"url": "https://d.example/sse", "enabled": True},
@@ -414,3 +416,82 @@ def test_the_switches_are_kept_per_machine_outside_the_folder(proj):
     ws = config.read(proj).get("workspace") or {}
     assert "account_connectors" not in ws and "tool_mcp" not in ws
     assert mcplist.account_connectors(proj) == "on" and mcplist.tool_mcp(proj) == "on"
+
+
+# ---------------------------------------------------------- ORCH-4563: own servers left out are named
+
+
+def _claude_own(proj, servers, project=None):
+    import os
+
+    home = proj.parent / f"{proj.name}_home"  # CLAUDE_CONFIG_DIR of the proj fixture
+    assert os.environ["CLAUDE_CONFIG_DIR"] == str(home)
+    doc = {"mcpServers": servers}
+    if project:
+        doc["projects"] = {str(proj): {"mcpServers": project}}
+    (home / ".claude.json").write_text(json.dumps(doc))
+
+
+def test_claude_names_its_own_servers_an_empty_list_leaves_out(proj):
+    _claude_own(proj, {"gmail": {"url": "https://g.example/mcp"}, "calendar": {"command": "cal"}})
+    argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert "--strict-mcp-config" in argv  # the setting stays as the owner chose it
+    assert "Claude does not get its own MCP servers in helper runs (calendar, gmail)" in note
+    assert "orch config set workspace.tool_mcp on" in note and "orch mcp add" in note
+
+
+def test_claude_project_and_folder_servers_count_and_orch_list_names_do_not(proj):
+    _claude_own(proj, {}, project={"here": {"command": "x"}})
+    (proj / ".mcp.json").write_text(json.dumps({"mcpServers": {"shared": {"command": "y"}, "crm": {}}}))
+    _two(proj)  # crm is on orch's list: it is handed over, not left out
+    assert mcplist.left_out(proj, "claude") == ["here", "shared"]
+
+
+def test_no_note_when_the_setting_is_on_or_the_tool_has_none(proj):
+    argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert note is None
+    _claude_own(proj, {"gmail": {"url": "https://g.example/mcp"}})
+    mcplist.set_tool_mcp(proj, "on")
+    argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert note is None and mcplist.left_out(proj, "claude") == []
+
+
+def test_many_left_out_servers_are_cut_short(proj):
+    _claude_own(proj, {f"s{i}": {"command": "x"} for i in range(8)})
+    note = mcplist.left_out_note("Claude", mcplist.left_out(proj, "claude"))
+    assert "(s0, s1, s2, s3, s4 and 3 more)" in note
+
+
+def test_copilot_counts_only_when_it_can_turn_its_own_off(proj, monkeypatch):
+    home = proj.parent / "cophome2"
+    home.mkdir()
+    (home / "mcp-config.json").write_text(json.dumps({"mcpServers": {"own1": {"command": "x"}}}))
+    monkeypatch.setenv("COPILOT_HOME", str(home))
+    monkeypatch.setattr(adapters, "_help_text", lambda b: "--additional-mcp-config")
+    assert mcplist.left_out(proj, "copilot") == []
+    monkeypatch.setattr(adapters, "_help_text", lambda b: "--additional-mcp-config --disable-mcp-server")
+    assert mcplist.left_out(proj, "copilot") == ["own1"]
+    assert mcplist.left_out(proj, "copilot", ask_tool=False) == []  # doctor runs no tool
+
+
+def test_doctor_says_which_own_servers_helpers_do_not_get(proj, monkeypatch):
+    from orch import cli_leave
+
+    _claude_own(proj, {"gmail": {"url": "https://g.example/mcp"}})
+    monkeypatch.setattr(adapters, "find_binary", lambda b: f"/bin/{b}" if b == "claude" else None)
+    rows = cli_leave.mcp_checks(proj)
+    assert [r["name"] for r in rows] == ["mcp claude"]
+    assert not rows[0]["ok"] and "(gmail)" in rows[0]["fact"]
+    assert rows[0]["next"] == mcplist.LEFT_OUT_FIX
+    mcplist.set_tool_mcp(proj, "on")
+    assert cli_leave.mcp_checks(proj) == []
+
+
+def test_default_place_without_the_variable_and_odd_names_are_cleaned(proj, monkeypatch):
+    home = proj.parent / f"{proj.name}_home"
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")  # the default: <home>/.claude.json
+    (home / ".claude.json").write_text(json.dumps({"mcpServers": {"gm\nail" + "x" * 80: {"command": "x"}}}))
+    names = mcplist.left_out(proj, "claude", account_home=home)
+    assert len(names) == 1
+    note = mcplist.left_out_note("Claude", names)
+    assert "\n" not in note and "gmail" + "x" * 59 + ")" in note

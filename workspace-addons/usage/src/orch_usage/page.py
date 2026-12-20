@@ -208,6 +208,60 @@ def _bars(row: dict) -> list[dict]:
     return bars
 
 
+def _model_bars(row: dict) -> list[dict]:
+    """ORCH-4397: one bar per model week the switcher reports for a subscription, with its stop (rule
+    `model_stops`). A model the switcher does not report gets no bar: no stop can be judged for it."""
+    stops = row["rule"].get("model_stops") or {}
+    out = []
+    for m in store.MODEL_FAMILIES:
+        u = (row.get("model_use") or {}).get(m)
+        if u is None:
+            continue
+        out.append(
+            {
+                "model": m,
+                "label": m.capitalize() + " this week",
+                "unit": "%",
+                "used": u.get("pct"),
+                "resets_at": u.get("resets_at"),
+                "stop": stops.get(m),
+            }
+        )
+    return out
+
+
+def others_view(rows: list[dict], root: Path) -> dict:
+    """The shown-only subscriptions (others.py) as page tiles, and the ones a person can still turn on."""
+    from . import others
+
+    tiles = []
+    for o in rows:
+        bars = []
+        for name, u in (o.get("use") or {}).items():
+            bars.append(
+                {
+                    "period": name,
+                    "label": WINDOW_WORDS.get(name, PERIOD_WORDS.get(name, name)),
+                    "unit": "%",
+                    "used": u.get("pct"),
+                    "resets_at": u.get("resets_at"),
+                }
+            )
+        tiles.append(
+            {
+                "id": o["id"],
+                "label": o["label"],
+                "status": o["status"],
+                "note": o.get("note"),
+                "fetched_at": o.get("fetched_at"),
+                "bars": bars,
+            }
+        )
+    on = others.shown(root)
+    can = [{"id": n, "label": r["label"]} for n, r in others.readers().items() if not on[n]]
+    return {"tiles": tiles, "can_show": can}
+
+
 def _full_until(row: dict) -> str | None:
     """When the 5-hour window of an account that has used all of it opens again (None when it is not full)."""
     u = row.get("use", {}).get("5h") or {}
@@ -388,6 +442,7 @@ def build(data: dict, root: Path) -> dict:
                 "state": _state(row),
                 "missing": bool(row.get("missing")),  # gone from the switcher, also while it is off
                 "bars": _bars(row),
+                "model_bars": _model_bars(row),
                 "limits": [dict(lim) for lim in rule["limits"]],
                 "periods": list(store.allowed_periods(row)),
                 "unit": store.default_unit(row),
@@ -417,7 +472,9 @@ def build(data: dict, root: Path) -> dict:
                 "set": bool(row.get("keyname")),
                 "here": apikey.has_key(root, row),
                 "item": apikey.item(row["id"]),
-                "can": bool(row.get("keyname")) or bool(apikey.tool_for(root, row.get("provider") or "")),
+                "can": not row.get("admin")  # ORCH-4315: the admin's key is never set here
+                and (bool(row.get("keyname")) or bool(apikey.tool_for(root, row.get("provider") or ""))),
+                "admin": bool(row.get("admin")),
             }
         acc = accounts[-1]
         # ORCH-1468: one state per account across the page: a ready account Today skips for its limit says so here too
@@ -476,5 +533,49 @@ def build(data: dict, root: Path) -> dict:
         "runs_out": _runs_out(root, fc),
         "history": history_rows(root),
         "share": share.view(root, data["accounts"]),
+        # ORCH-4398: a ChatGPT plan and GitHub Copilot shown only (never a start's account), and the ones that can be turned on
+        "others": others_view(data.get("others") or [], root),
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)
     }
+
+
+def stops(data: dict, root: Path) -> dict:
+    """ORCH-4397: what Settings > Your helper shows under Subscriptions: every account in its order; a subscription
+    with one row per window (5 hours, week) and per model week the switcher reports, each with how far it is, when
+    it starts again and its stop (None: no stop); an API credit or helper tool as one line. Labels, numbers and
+    times only (R5.2)."""
+    view = build(data, root)
+    out = []
+    for a in sorted(view["accounts"], key=lambda x: x["order"]):
+        row = {"id": a["id"], "label": a["label"], "type": a["type"], "on": a["on"], "state": a["state"]}
+        if a["type"] == "subscription" and not a.get("gateway"):
+            row["rows"] = [
+                {
+                    "window": b["period"],
+                    "label": b["label"],
+                    "used": b.get("used"),
+                    "resets_at": b.get("resets_at"),
+                    "stop": b.get("limit"),
+                }
+                for b in a["bars"]
+                if b.get("unit") == "%" and b["period"] in ("5h", "week")
+            ]
+            row["rows"] += [
+                {
+                    "model": m["model"],
+                    "label": m["model"].capitalize(),
+                    "used": m.get("used"),
+                    "resets_at": m.get("resets_at"),
+                    "stop": m.get("stop"),
+                }
+                for m in a.get("model_bars") or []
+            ]
+        else:
+            c = a.get("credit") or {}
+            row["spent_month"] = c.get("spent_month")
+            row["limits"] = [
+                {"value": lim["value"], "unit": lim.get("unit"), "period": lim["period"]}
+                for lim in a["limits"]
+            ]
+        out.append(row)
+    return {"accounts": out}

@@ -296,7 +296,8 @@ final class RealRelayE2ETests: XCTestCase {
         let r = host("""
         from lib import http
         import time
-        a = e.rel.admin.call('POST','/admin/api/phones',{'name':'Second phone','workspaces':[info['ws']]}).json()
+        p = e.rel.admin.call('POST', '/admin/api/people', {'name': 'Second phone ' + __import__('uuid').uuid4().hex[:6], 'workspaces': {w: 'member' for w in [info['ws']]}}).json()  # ORCH-4504: a phone belongs to a person
+        a = e.rel.admin.call('POST','/admin/api/phones',{'name':'Second phone','person':p['id']}).json()
         code = a['link'].split('code=')[1]
         pj = http('POST', e.rel.url + '/v1/phone/pair', None, {'code': code, 'name': 'Second phone'}).json()
         h = {'X-Orch-Phone': pj['phone_id'], 'Authorization': 'Bearer ' + pj['token']}
@@ -385,7 +386,8 @@ final class RealRelayE2ETests: XCTestCase {
     // MARK: 10 mute, add by invitation, remove
     func test10MuteAddAndRemoveWorkspace() {
         let link = host("""
-        a = e.rel.admin.call('POST','/admin/api/phones',{'name':'Home invitation','workspaces':[ids['Home']]}).json()
+        p = e.rel.admin.call('POST', '/admin/api/people', {'name': 'Home invitation ' + __import__('uuid').uuid4().hex[:6], 'workspaces': {w: 'member' for w in [ids['Home']]}}).json()  # ORCH-4504: a phone belongs to a person
+        a = e.rel.admin.call('POST','/admin/api/phones',{'name':'Home invitation','person':p['id']}).json()
         out = a['link']
         """)
         let app = launch()

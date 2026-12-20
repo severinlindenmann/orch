@@ -1,0 +1,3 @@
+{"login": "sample-free", "access_type_sku": "free_limited_copilot", "copilot_plan": "free", "chat_enabled": true,
+ "limited_user_quotas": {"chat": 40, "completions": 1500}, "monthly_quotas": {"chat": 50, "completions": 2000},
+ "limited_user_reset_date": "2027-01-05"}

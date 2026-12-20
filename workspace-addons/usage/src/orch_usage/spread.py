@@ -19,7 +19,9 @@ from . import store
 STARTS = "starts.json"
 SCHEMA = "orch.usage-starts/1"
 COUNTED = ("held", "started", "done")
+ROUTED = "routed"  # ORCH-4397: a helper start for Started today only, never counted (see picker.COUNTED)
 DAYS = 7
+TODAY_MAX = 30  # starts listed per account on the page; the count stays exact
 KIND_WORDS = {
     "lead": "Lead",
     "code": "Code",
@@ -46,7 +48,9 @@ def _starts(root: Path) -> list[dict]:
         return []
     if not isinstance(data, dict) or data.get("schema") != SCHEMA or not isinstance(data.get("starts"), dict):
         return []
-    return [e for e in data["starts"].values() if isinstance(e, dict) and e.get("state") in COUNTED]
+    return [
+        e for e in data["starts"].values() if isinstance(e, dict) and e.get("state") in (*COUNTED, ROUTED)
+    ]
 
 
 def _money(e: dict) -> float:
@@ -109,6 +113,10 @@ def build(root: Path, accounts: list[dict], at: datetime | None = None) -> dict:
         p = per.setdefault(
             src, {"starts": [0] * DAYS, "dollars": [0.0] * DAYS, "kinds": {}, "label": e.get("label")}
         )
+        if e.get("state") == ROUTED:  # a helper start: listed today, never counted as a start or money
+            if i == DAYS - 1:
+                p.setdefault("today", []).append(_started(e))
+            continue
         p["starts"][i] += 1
         p["dollars"][i] = round(p["dollars"][i] + _money(e), 4)
         if i == DAYS - 1:
@@ -118,7 +126,7 @@ def build(root: Path, accounts: list[dict], at: datetime | None = None) -> dict:
     # ORCH-943: every workspace on this computer counts toward the same limits; the split shows who used what today
     split: dict[str, dict] = {}
     for e in _starts(root):
-        if e.get("day") != days[-1]:
+        if e.get("day") != days[-1] or e.get("state") == ROUTED:
             continue
         w = split.setdefault(str(e.get("workspace") or "This workspace"), {"starts": 0, "dollars": 0.0})
         w["starts"] += 1
@@ -167,4 +175,19 @@ def _row(sid: str, label: str, kind: str, p: dict | None, total: int, skip: str 
         "week_starts": sum(starts),
         "week_dollars": round(sum(dollars), 2) if paid else None,
         "skipped": skip,
+        # ORCH-4397: the helpers started on it today, newest first, with why they went here
+        "today": sorted((p or {}).get("today", []), key=lambda x: x["at"], reverse=True)[:TODAY_MAX],
+        "helpers": len((p or {}).get("today", [])),
+    }
+
+
+def _started(e: dict) -> dict:
+    """One helper start of today for the page: time, ticket key and title, model and why. Labels and words only."""
+    return {
+        "at": str(e.get("at") or ""),
+        "ticket": e.get("ticket") if isinstance(e.get("ticket"), str) else None,
+        "key": e.get("key") if isinstance(e.get("key"), str) else None,
+        "title": str(e.get("title") or "")[:80] or None,
+        "model": e.get("model") if isinstance(e.get("model"), str) else None,
+        "why": str(e.get("why") or "")[:200],
     }

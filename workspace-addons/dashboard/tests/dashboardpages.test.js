@@ -192,7 +192,7 @@ test('Helpers at once (Settings > Limits): No limit by default, then 2 to 10, a 
   assert.match(text(four), /When 4 helpers are working, the next one waits in line/);
   assert.equal(all(vm.runInContext('helpersAtOnceCard', c)({live_max:99}), n => n.tag === 'select')[0].value, 'none');
   const limits = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-limits.js'), 'utf8');
-  assert.ok(limits.includes('helpersAtOnceCard(settings),'), 'sits on Limits with every other cap (ORCH-4150)');
+  assert.ok(limits.includes('? helpersAtOnceCard(settings) : null'), 'on Limits only while a hard limit is set (ORCH-4530)');
   assert.ok(src.includes("h('a', {href:'#settings/limits'}, 'Limits')"), 'Your helper points to Limits');
 });
 

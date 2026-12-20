@@ -71,12 +71,6 @@ _warned: set[str] = set()
 # hooks and MCP folders and its instruction files. Bringing back work that touches one needs a person's
 # review (worktrees._control_paths); the tool names live here, not in the copies code.
 AGENT_CONTROL_NAMES = frozenset({".claude", ".codex", "claude.md", "claude.local.md"})
-# environment names that steer a helper tool or a provider's client: an MCP server's key never travels
-# under one (mcpsignin.check_env, ORCH-4406)
-TOOL_ENV_PREFIXES = (
-    "ANTHROPIC", "OPENAI", "CLAUDE", "CODEX", "COPILOT", "AZURE_OPENAI", "AWS_", "GOOGLE_APPLICATION", "GH_",
-    "GITHUB_TOKEN", "GEMINI", "MCP_",
-)  # fmt: skip
 # The guide files agents read in a project, in the order a profile proposal reads them (profile_propose.py).
 GUIDE_FILES = ("AGENTS.md", "CLAUDE.md")
 
@@ -1087,6 +1081,9 @@ def folder_switches() -> dict[str, dict]:
 # start so the Usage add-on cannot move it to another tool.
 SECURITY_REVIEW_AGENT = "claude"
 SECURITY_REVIEW_MODEL = "opus"
+# The evidence challenger's two models (ORCH-4329), as the person's call gets them in {model}: the small one
+# for most work, the big one for visual, security, relay and publish work.
+EVIDENCE_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5")
 
 
 def security_review_agent(root: Path | None = None) -> str | None:

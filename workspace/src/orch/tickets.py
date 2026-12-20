@@ -1561,7 +1561,14 @@ def create(
     if parent is not None:
         # the parent must exist (a new ticket has no children, so no loop; set_parent checks loops later)
         parent_ticket = load(root, parent)
-    space_id = None
+    space_id, space_fit = None, None
+    if space is not None and str(space).strip().lower() == "auto":  # ORCH-4500: the one space it clearly fits
+        from orch import spacefit
+
+        space = None
+        if parent is None:
+            space_fit = spacefit.fitting(root, title + " " + str((fields or {}).get("note") or "")[:4000])
+            space = space_fit["id"] if space_fit else None
     if space is not None or (parent_ticket or {}).get("space"):
         from orch import spaces
 
@@ -1595,6 +1602,8 @@ def create(
         ticket["parent"] = parent
     if space_id:
         ticket["space"] = space_id
+    if space_fit:
+        add_history(ticket, by, f"Added to the space {space_fit['name']} by orch", at=t)
     if title_auto:
         ticket["title_auto"] = True
     if plan_first:  # "Show plan first": the agent plans, asks "Plan ready", waits (set at creation only)
@@ -2683,12 +2692,19 @@ def set_status(
             _note_agent_finish(ticket, actor)
         if target in ("review", "done") and old not in ("review", "done"):
             moved["finished"] = True
+            if actor.startswith("agent:") and isinstance(ticket.get("proof_check"), dict):
+                moved["challenge"] = True  # ORCH-4329: checked by the program, so the challenger looks too
         note_results(root, ticket, _result_by(by))
 
     moved: dict = {}
     t = apply_op(root, tid, op, by=by)[0]  # apply_op takes the copy away of a done/closed ticket
     if moved:
         space_report(root, t, "finished")
+    if moved.get("challenge"):
+        from orch import challenger
+
+        with contextlib.suppress(Exception):  # its own process; a start problem never holds the move
+            challenger.start(root, t["id"])
     return t
 
 
@@ -6949,6 +6965,9 @@ ATTACH_ORIGINALS = {
 ATTACH_MAX = 25 * 1024 * 1024  # one attached file: the one limit (dashboard and Focus use it too)
 LONG_TEXT = 1500  # a text longer than this is kept as a file (note.md); the Note stays short
 PASTED_NAME = "note.md"
+LONG_TEXT_MAX = 500_000  # characters of a long text a new ticket keeps as note.md (ORCH-4312)
+# its name in a refusal, as the page's chip says: "in its pasted text on line 34"
+LONG_TEXT_FIELD = "pasted text"
 
 
 def attach_name(hint, originals: bool = False) -> str:

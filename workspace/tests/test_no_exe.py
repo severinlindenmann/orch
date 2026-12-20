@@ -138,6 +138,7 @@ def test_view_service_and_needs_start_without_orch_on_the_path(proj, run, tmp_pa
 
     assert run("hello", "view", "--json")[0] == 0  # the add-on's view, through dispatch
     assert services._call(proj, "hello", addons.discover()["hello"], "start")["running"] is True
+    monkeypatch.setattr(needs_mod, "PULL_TIMEOUT", 60)  # a busy Windows VM took over 2 s (ORCH-4557)
     pull = needs_mod._Pull(proj, "hello", addons.discover()["hello"])
     pull.run()
     assert pull.rows == []

@@ -41,6 +41,7 @@ from .data import (
     load_addons,
     load_chat_day,
     load_chat_days,
+    load_chat_one,
     load_links,
     load_services,
     load_state,
@@ -1814,11 +1815,29 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if (
+            path == "/api/rules"
+        ):  # ORCH-4334: the Rules page (every recorded rule change, the areas and their "now" line)
+            from .data import load_rule_changes
+
+            d = load_rule_changes(
+                self.root, self.orch_bin, (parse_qs(query).get("before") or [""])[0] or None
+            )
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
         if path == "/api/inbox":  # ORCH-4001: the Inbox grouped by drop (view waiting, put, bin or all)
             from .data import load_inbox
 
             view = (parse_qs(query).get("view") or ["waiting"])[0]
             d = load_inbox(self.root, self.orch_bin, view)
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
+        if path == "/api/webhooks":  # ORCH-4577: the Webhooks page (coming in, going out, calls, held calls)
+            from .mobile import load_webhooks
+
+            d = load_webhooks(self.root, self.orch_bin, (parse_qs(query).get("fresh") or [""])[0] == "1")
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
@@ -1846,6 +1865,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/chat/days":  # History: the days that have texts, newest first
             d = load_chat_days(self.root, self.orch_bin)
             return self._send(200, json.dumps(d if d is not None else []).encode(), "application/json")
+        m = re.fullmatch(r"/api/chat/one/(m_[a-z0-9]{10,64})", path)
+        if m:  # ORCH-4585: one chat of the list, read only
+            d = load_chat_one(self.root, self.orch_bin, m.group(1))
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
         m = re.fullmatch(r"/api/chat/day/(\d{4}-\d{2}-\d{2})", path)
         if m:  # one day, read only
             d = load_chat_day(self.root, self.orch_bin, m.group(1))
@@ -2089,7 +2114,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|spaces|pulse|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2501,7 +2526,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/browse/open":
             code, text = browseview.open_own(self.root, body["address"])
         else:
-            code, text = browseview.sites_change(self.root, body)
+            code, text = browseview.sites_change(self.root, body, self.orch_bin)
         self._send(
             code,
             text.encode(),
@@ -3103,6 +3128,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 "keep_key"
             ):  # Keep it as a key (ORCH-3022): the name offered, never a value
                 hdr = {"X-Orch-Keep-Key": str(extra["keep_key"])}
+                if isinstance(extra.get("keep_part"), int):  # ORCH-4312: which part of an epic holds it
+                    hdr["X-Orch-Keep-Part"] = str(extra["keep_part"])
             return self._send(code, text.encode(), "text/plain; charset=utf-8", hdr)
         tid = (body.get("args") or {}).get("ticket") if isinstance(body.get("args"), dict) else None
         if isinstance(extra, dict) and body.get("op") in ("ticket.new", "ticket.paste"):
@@ -3269,6 +3296,24 @@ def act_reply(body: dict, extra) -> dict:
         and re.fullmatch(r"j_[a-z0-9]{10}", extra["job"])
     ):  # ORCH-4307: Run here's window (the chat mounts its terminal under the command) and its job
         reply["term_result"] = {"terminal": extra["terminal"], "job": extra["job"]}
+    if body.get("op") == "chat.card" and isinstance(extra, dict):
+        # ORCH-4585: what the card that makes a ticket from a chat shows (filled in from the chat)
+        text = lambda v, n: v[:n] if isinstance(v, str) else ""
+        reply["chat_card"] = {
+            "chat": text(extra.get("chat"), 80),
+            "title": text(extra.get("title"), 200),
+            "about": text(extra.get("about"), 400),
+            "done_when": text(extra.get("done_when"), 300),
+            "files": [text(f, 255) for f in (extra.get("files") or [])[:10] if isinstance(f, str)],
+            "steps": [text(x, 200) for x in (extra.get("steps") or [])[:8] if isinstance(x, str)],
+            "from_helper": extra.get("from_helper") is True,
+        }
+    if body.get("op") == "chat.make" and isinstance(extra, dict) and isinstance(extra.get("id"), str):
+        reply["chat_made"] = {
+            k: extra[k][:200]
+            for k in ("kind", "id", "key", "title", "space")
+            if isinstance(extra.get(k), str)
+        }
     if (
         body.get("op") in ("run.local", "card.once")
         and isinstance(extra, dict)

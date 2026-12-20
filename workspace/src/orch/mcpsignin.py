@@ -17,7 +17,7 @@ Two kinds:
   under a per-server lock; a refused refresh marks the sign-in "sign in again" and the start says so.
 
 How a helper gets it: `refs()` tells the handover (mcplist.hand_over) which servers carry a sign-in and under
-which environment name; the per-run file and the TOML table hold only that name. `helper_env()` puts the
+which environment name; the per-run file and the config table hold only that name. `helper_env()` puts the
 values into the helper process's environment at start.
 """
 
@@ -217,7 +217,11 @@ def env_name(name: str) -> str:
 
 # a program server's key variable: an ordinary secret name, never one that steers a helper tool or the system
 ENV_SUFFIX = ("_KEY", "_TOKEN", "_SECRET", "_PAT", "_PASSWORD")
-ENV_TOOL_PREFIX = adapters.TOOL_ENV_PREFIXES
+ENV_TOOL_PREFIX = (
+    "ANTHROPIC", "OPENAI", "COPILOT", "AZURE_OPENAI", "AWS_", "GOOGLE_APPLICATION", "GH_",
+    "GITHUB_TOKEN", "GEMINI", "MCP_",
+    *(n.upper() for n in adapters.builtin_names() if n != "generic"),  # every helper tool's own variables
+)  # fmt: skip
 
 
 def require_person(root: Path, by: str | None = None) -> None:

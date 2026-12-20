@@ -116,6 +116,8 @@ function ticketHelpers(settings) {
 // ORCH-1037: New ticket is its own page (#new), not a window over another page. Every New ticket button goes there;
 // Cancel goes back to the page it came from.
 let newTicketFrom = '';
+// ORCH-4500: the ticket orch just put in a space by itself ({id, space, name, icon}); its page says so once, with Undo
+let ticketSpaceAdded = null;
 function openNewTicket() {
   if (typeof snapshot !== 'undefined' && snapshot) return;
   const here = (location.hash || '#home').split('?')[0];
@@ -216,7 +218,7 @@ function ticketForm(t, {host = null} = {}) {
   const form = el('form', t ? '' : 'new-ticket-form'), fields = el('div', t ? 'form-fields' : 'form-fields new-ticket-main'), more = t ? fields : el('section', 'form-fields new-ticket-more'), inputs = {};
   if (!t) { if (!onPage) d.className = (d.className ? d.className + ' ' : '') + 'new-ticket ui-bottom-close'; d.querySelector?.(onPage ? 'h1' : 'h2')?.after?.(el('p', 'meta new-ticket-sub', 'One sentence is enough. Everything else is optional.')); }
   // The window closes with its Close button, Esc and a click on the backdrop (kit/overlay.js); dialog() puts the cursor back where it was.
-  let helpers = [], helperBox = null, sayWhat = () => {};
+  let helpers = [], helperBox = null, sayWhat = () => {}, spaceBox = null, spacePick = null;
   const helperRadios = [];
   const helperChoice = () => helperRadios.find(r => r.checked)?.value || helpers[0]?.name || '';
   let planBox = null, planLabel = null, reviewBox = null;
@@ -253,9 +255,11 @@ function ticketForm(t, {host = null} = {}) {
     // Grows with the text (about 4 lines at first); CSSOM height, no style attribute.
     grow = () => { if (!input.style) return; input.style.height = 'auto'; if (input.scrollHeight) input.style.height = Math.min(input.scrollHeight + 2, 480) + 'px'; };
     input.addEventListener('input', updateValidity); input.addEventListener('input', grow);
-    label.htmlFor = input.id; label.append(input); inputs.text = input;
+    label.htmlFor = input.id; inputs.text = input;
+    // ORCH-4503: Speak in the box's corner when the relay can write down words (livevoice.js); else the box alone
+    const voice = typeof window.voiceField === 'function' ? window.voiceField(input) : {wrap:input, hint:null};
     offer = el('div', 'stack-sm new-ticket-key-offer'); offer.setAttribute('aria-live', 'polite');
-    fields.append(label, offer);
+    fields.append(label, voice.wrap, ...(voice.hint ? [voice.hint] : []), offer);
     // ORCH-2162 (owner chose option A): the files sit in a row right under the request, with Add files and Split
     // into parts as two plain buttons beside them; drops anywhere on the form land here.
     const picker = el('input'); picker.type = 'file'; picker.multiple = true; picker.hidden = true;
@@ -364,7 +368,9 @@ function ticketForm(t, {host = null} = {}) {
         const pasted = window.UI?.pastedFiles?.(event) || [];
         if (pasted.length) { event.preventDefault(); add(pasted); }
       });
-      box.append(top, stepPicker, stepError, stepChips);
+      step.offer = el('div', 'stack-sm new-ticket-key-offer'); step.offer.setAttribute('aria-live', 'polite');
+      text.addEventListener('input', () => { step.keepName = ''; step.offer.replaceChildren(); });  // ORCH-4312: a changed part is checked again
+      box.append(top, stepPicker, stepError, step.offer, stepChips);
       Object.assign(step, {box, input:text});
       steps.push(step); stepList.append(box); renumber(); text.focus();
       return step;
@@ -394,6 +400,23 @@ function ticketForm(t, {host = null} = {}) {
         }
         helperBox.append(list);
       } else helperBox.append(el('p', 'new-ticket-helper-fixed', helpers[0].label));
+    }
+    // ORCH-4500 (owner picked F, 18 Dec): a Space card on top of the right column, shown only while the workspace has
+    // an open space. Automatic: orch puts the ticket in the one space it clearly fits and the ticket says so, with Undo.
+    const openSpaces = (typeof state !== 'undefined' && Array.isArray(state?.spaces) ? state.spaces : []).filter(sp => sp && /^s_[a-z0-9]{6,16}$/.test(sp.id) && !sp.finished);
+    if (openSpaces.length) {
+      spaceBox = el('section', 'form-fields new-ticket-helper new-ticket-space');
+      spacePick = el('select', 'input'); spacePick.name = 'space'; spacePick.id = 'field-' + serial + '-space';
+      for (const [value, label] of [['auto', 'Automatic'], ['', 'No space'], ...openSpaces.map(sp => [sp.id, (sp.icon ? sp.icon + ' ' : '') + sp.name])]) {
+        const o = el('option', '', label); o.value = value; spacePick.append(o);
+      }
+      const newTicketSpace = (/^#space\/(s_[a-z0-9]{6,16})/.exec(newTicketFrom || '') || [])[1];
+      if (newTicketSpace && openSpaces.some(sp => sp.id === newTicketSpace)) spacePick.value = newTicketSpace;  // opened from a Space
+      const spaceLabel = el('label', 'new-ticket-space-row'); spaceLabel.htmlFor = spacePick.id; spaceLabel.append(el('span', 'new-ticket-side-title', 'Space'), spacePick);
+      const spaceHint = el('p', 'meta', 'orch adds it when one space clearly fits.');
+      spacePick.addEventListener('change', () => { spaceHint.hidden = spacePick.value !== 'auto'; });
+      spaceHint.hidden = spacePick.value !== 'auto';
+      spaceBox.append(spaceLabel, spaceHint);
     }
     if (!noHelper) startWhen = ticketStartWhen(fileBar, hint, () => sayWhat(), () => 'your helper');
     const dueInput = el('input'); dueInput.type = 'hidden'; dueInput.name = 'due'; dueInput.id = 'field-' + serial + '-due-value'; inputs.due = dueInput;
@@ -512,7 +535,8 @@ function ticketForm(t, {host = null} = {}) {
   };
   if (t) form.append(fields, error, reload, actions);
   else {
-    form.append(fields, ...(helperBox ? [helperBox] : []), go, more, reload);
+    form.append(fields, ...(spaceBox ? [spaceBox] : []), ...(helperBox ? [helperBox] : []), go, more, reload);
+    if (spaceBox) { form.className += ' has-space'; window.UI?.select?.enhance?.(spacePick); }
     if (!helperBox) form.className += ' no-helper';  // the optional settings take the whole right column
   }
   d.append(form);
@@ -542,22 +566,28 @@ function ticketForm(t, {host = null} = {}) {
     newTicketFrom = '';
     if (typeof href === 'function') location.hash = href(made.id);
   };
-  let created = null, newActIdOnce = null, creationUnresolved = false, epicMade = false, epicProblems = [], togetherDone = false;
+  let created = null, newActIdOnce = null, creationUnresolved = false, epicMade = false, epicProblems = [], togetherDone = false, sentParts = [];
   // Draft A: the refusal itself carries the button, which says what it does (save, or start after Start now). One
   // press keeps the value as a key for this ticket under the name orch picked, puts [key name] in the text and
   // saves. Change name is there for those who want it; Remove it myself selects the line so it can be deleted.
-  const keepOffer = (refusal, picked) => {
+  // ORCH-4312: the same offer for one part of an epic (`part`: under that part; the press keeps it for that part's
+  // ticket) and for a long text kept as note.md (Remove it myself puts the text back in the box first).
+  const keepOffer = (refusal, picked, part = null) => {
     let name = picked;
+    const where = part ? part.offer : offer, field = part ? part.input : inputs.text;
     const box = el('div', 'banner attn new-ticket-key'), body = el('div', 'grow'), buttons = el('div', 'actions');
     const why = el('p', ''), say = () => { why.textContent = 'It stays out of tickets, records and chats. The text says [key ' + name + '] instead, and this ticket’s helper can use it.'; };
     say();
     body.append(el('strong', '', window.DashHelpers.scrubText(refusal)), why);
-    const keep = button('Keep it as a key and ' + (startAfter ? 'start' : 'save'), 'primary sm', () => { keepName = name; offer.replaceChildren(); form.requestSubmit(); });
+    const keep = button('Keep it as a key and ' + (startAfter ? 'start' : 'save'), 'primary sm', () => { if (part) part.keepName = name; else keepName = name; where.replaceChildren(); form.requestSubmit(); });
     const self = button('Remove it myself', 'ghost sm', () => {
-      offer.replaceChildren();
-      const n = Number((/line (\d+)/.exec(refusal) || [])[1]) || 1, lines = inputs.text.value.split('\n');
+      where.replaceChildren();
+      if (!part && / pasted text /.test(refusal) && pastedText) {  // the long text sits in the note.md chip: back into the box
+        inputs.text.value = pastedText + (inputs.text.value ? '\n\n' + inputs.text.value : ''); pastedText = ''; updateAttachments(); grow();
+      }
+      const n = Number((/line (\d+)/.exec(refusal) || [])[1]) || 1, lines = field.value.split('\n');
       const from = lines.slice(0, n - 1).reduce((a, l) => a + l.length + 1, 0);
-      inputs.text.focus(); inputs.text.setSelectionRange?.(from, from + (lines[n - 1] || '').length);
+      field.focus(); field.setSelectionRange?.(from, from + (lines[n - 1] || '').length);
     });
     const rename = button('Change name', 'ghost sm', () => {
       const field = el('label', 'field new-ticket-key-name'), input = el('input', 'input');
@@ -566,7 +596,7 @@ function ticketForm(t, {host = null} = {}) {
       field.append(el('span', '', 'Name'), input, el('span', 'meta', 'Shown in the text instead of the value.'));
       rename.remove(); body.append(field); input.focus(); input.select?.();
     });
-    buttons.append(keep, self, rename); box.append(body, buttons); offer.replaceChildren(box);
+    buttons.append(keep, self, rename); box.append(body, buttons); where.replaceChildren(box);
     box.scrollIntoView?.({block:'nearest'}); keep.focus();
   };
   // Cmd+Enter (Ctrl+Enter) saves from any field, like the Save button.
@@ -621,11 +651,12 @@ function ticketForm(t, {host = null} = {}) {
         const previous = new Set(tickets().map(t => t.id));
         const planFirst = (startAfter || !startBtn) && !!planBox?.checked;
         const epic = epicMade = steps.some(step => ticketStepArgs(step.input.value, step.files, 'x'));
-        const args = {...base, ...(keepName ? {keep_key:keepName} : {}), ...(planFirst ? {plan_first:true} : {}), ...(epic ? {epic:true} : {}), ...(reviewBox && reviewBox.checked !== reviewDefault ? {human_review:reviewBox.checked} : {}), ...(sw && !sw.now ? {start_when:{ref:sw.ref, on:sw.on}} : {}), ...Object.fromEntries(['owner', 'due', 'done_when'].filter(k => values[k]).map(k => [k, values[k]]))};
+        const args = {...base, ...(keepName ? {keep_key:keepName} : {}), ...(planFirst ? {plan_first:true} : {}), ...(epic ? {epic:true} : {}), ...(reviewBox && reviewBox.checked !== reviewDefault ? {human_review:reviewBox.checked} : {}), ...(sw && !sw.now ? {start_when:{ref:sw.ref, on:sw.on}} : {}), ...Object.fromEntries(['owner', 'due', 'done_when'].filter(k => values[k]).map(k => [k, values[k]])), ...(spacePick?.value ? {space:spacePick.value} : {})};
         // ORCH-185: the epic and its tickets go in ONE request (all checked before anything is made) when they fit; a
         // bigger set (many pictures) still goes one ticket at a time, as before.
         const filled = epic ? steps.filter(step => ticketStepArgs(step.input.value, step.files, 'x')) : [];
-        const bodies = filled.map(step => { const {parent, ...body} = ticketStepArgs(step.input.value, step.files, 'x', values.owner); return body; });
+        const bodies = filled.map(step => { const {parent, ...body} = ticketStepArgs(step.input.value, step.files, 'x', values.owner); return {...body, ...(step.keepName ? {keep_key:step.keepName} : {})}; });
+        sentParts = filled;  // ORCH-4312: a refused part is named by its place among these
         if (epic && !ticketTooBig({...args, steps:bodies})) args.steps = bodies;
         if (ticketTooBig(args)) {
           error.textContent = 'This is too big to send at once (over 139 MB). Remove a file or shorten the text.' + (longText ? ' The long text is kept as the note.md chip.' : '');
@@ -661,6 +692,7 @@ function ticketForm(t, {host = null} = {}) {
         for (const step of togetherDone ? [] : [...steps]) {
           const args = ticketStepArgs(step.input.value, step.files, created.id, values.owner);
           if (!args) continue;
+          if (step.keepName) args.keep_key = step.keepName;
           if (reviewBox && reviewBox.checked !== reviewDefault) args.human_review = reviewBox.checked;  // ORCH-424: like the epic above
           step.actId = step.actId || window.orchActId?.();  // the same id when the button is pressed again
           const made = await act('ticket.new', args, {id:step.actId});
@@ -673,6 +705,10 @@ function ticketForm(t, {host = null} = {}) {
       }
       if (result.ok && created) {
         sent = true;
+        // ORCH-4500: orch put it in a space by itself; the ticket page says so once, with Undo
+        const byOrch = !Array.isArray(created.history) || created.history.some(x => /^Added to the space .* by orch$/.test(x?.text || ''));
+        const sp = spacePick?.value === 'auto' && created.space && byOrch ? array(state?.spaces).find(x => x && x.id === created.space) : null;
+        ticketSpaceAdded = sp ? {id:created.id, space:sp.id, name:sp.name, icon:sp.icon || ''} : null;
         if (onPage) { await launchInto(created); return; }
         window.orch.toast(waitSent ? 'Saved. It starts by itself when ' + waitSent.label + '.' : startAfter ? (epicMade ? 'Ticket and its parts created' : 'Ticket created') : 'Saved. The ' + (epicMade ? 'ticket and its parts are' : 'ticket is') + ' open; start it when you are ready.', 'ok');
         window.orch.close(d);
@@ -682,11 +718,12 @@ function ticketForm(t, {host = null} = {}) {
       }
     }
     submit.disabled = creationUnresolved; idle();
-    offer?.replaceChildren();
+    offer?.replaceChildren(); for (const step of steps) step.offer?.replaceChildren();
     if (!result.ok) {
       if (!t && !created && result.status === 422 && /nothing was saved/.test(result.text || '')) secretSeen = secretSeen || !!result.keepKey || /password|token|key|secret/i.test(result.text);
-      keepName = '';
-      if (!t && !created && result.keepKey && !steps_().length) { error.textContent = ''; keepOffer(result.text, result.keepKey); return; }
+      const part = result.keepPart >= 0 ? sentParts[result.keepPart] : null;  // ORCH-4312: one part of the epic holds it
+      if (!part) keepName = '';  // a part's refusal keeps what was chosen for the epic's own text
+      if (!t && !created && result.keepKey && (part || result.keepPart === undefined)) { error.textContent = ''; keepOffer(result.text, result.keepKey, part); return; }
       error.textContent = window.DashHelpers.scrubText(result.text);
       reload.hidden = !(t && result.status === 409);
       if (created) { inputs.text.disabled = true; submit.textContent = steps.length ? 'Send the rest' : 'Save details'; if (startBtn) { startBtn.hidden = true; startCell.hidden = true; } }

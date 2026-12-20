@@ -60,6 +60,9 @@ ul.new-ticket-files { display: contents; list-style: none; margin: 0; padding: 0
 .new-ticket .new-ticket-helper-list label:first-child { border-top: 0; }
 .new-ticket .new-ticket-helper-list label:has(:checked) { background: var(--surface-2); }
 .new-ticket-helper-list .chip { margin-left: auto; }
+/* ORCH-4500 (owner picked F): the Space card, its title and choice on one row, the hint under them */
+.new-ticket-space-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
+.new-ticket-space > .meta { margin: 0; }
 .new-ticket-due { display: grid; gap: 6px; align-content: start; }
 
 /* Save ticket and Start now side by side, each with its line; Cancel last. */
@@ -130,6 +133,12 @@ body[data-live-narrow] .new-ticket-step-row > :last-child { grid-area: remove; }
   :where(body:not([data-live-narrow])) .new-ticket-form > .new-ticket-more { grid-area: more; align-self: start; }
   :where(body:not([data-live-narrow])) .new-ticket-form:not(.no-helper) > .new-ticket-more { margin-top: var(--s5); }
   :where(body:not([data-live-narrow])) .new-ticket-form.no-helper > .new-ticket-more { margin-top: 0; }
+  /* ORCH-4500: the Space card sits on top of the right column, above the helper */
+  :where(body:not([data-live-narrow])) .new-ticket-form.has-space { grid-template-rows: auto auto auto 1fr; grid-template-areas: "main space" "main helper" "main more" "go more"; }
+  :where(body:not([data-live-narrow])) .new-ticket-form.has-space.no-helper { grid-template-rows: auto auto 1fr; grid-template-areas: "main space" "main more" "go more"; }
+  :where(body:not([data-live-narrow])) .new-ticket-form > .new-ticket-space { grid-area: space; }
+  :where(body:not([data-live-narrow])) .new-ticket-form.has-space > .new-ticket-helper:not(.new-ticket-space) { margin-top: var(--s5); }
+  :where(body:not([data-live-narrow])) .new-ticket-form.has-space.no-helper > .new-ticket-more { margin-top: var(--s5); }
   :where(body:not([data-live-narrow])) .new-ticket-buttons { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
   :where(body:not([data-live-narrow])) .new-ticket .new-ticket-buttons > .new-ticket-cancel { grid-column: auto; }
 }

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from lib import check, http, scenario
+from lib import add_phone, check, http, scenario
 from scenarios_pub import share, link_parts
 
 
@@ -35,7 +35,7 @@ def look3(e):
     bad = http("PATCH", e.rel.url + "/v1/me", ws_hdr(wid, tok), {"icon": "unicorn"})
     check(bad.status == 422, f"unknown icon {bad.status}")
     # phone list
-    pr = e.rel.admin.call("POST", "/admin/api/phones", {"name": "Look phone", "workspaces": [wid]})
+    pr = add_phone(e.rel.admin, "Look phone", [wid])
     check(pr.status == 201, f"phone: {pr}")
     code = pr.json()["link"].split("code=")[1]
     pair = http("POST", e.rel.url + "/v1/phone/pair", None, {"code": code, "name": "Look phone"})
@@ -98,6 +98,18 @@ def find_node(extra_path=""):
     return str(next((_real_home() / ".nvm/versions/node").glob("*/bin/node"), "")) or ""
 
 
+def _half_errors(out: str) -> str:
+    """The errors a failed half wrote in its JSON line, first in the message: its last 400 characters are often a
+    page dump and cut the reason off (V2-F5, ORCH-4474)."""
+    import json
+    try:
+        got = json.loads((out.strip().splitlines() or [""])[-1])
+    except ValueError:
+        return ""
+    errs = got.get("errors") if isinstance(got, dict) else None
+    return f"errors {json.dumps(errs)[:600]}; steps {got.get('steps')}; " if errs else ""
+
+
 def browser_half(e, script: str, *args: str, timeout=240) -> list | dict:
     """Run a Playwright half (a .cjs next to this file) and return the JSON of its last line; Skip without a browser.
     Used by P10 and R18 (the relay and publish pages like a person, ORCH-895)."""
@@ -112,7 +124,7 @@ def browser_half(e, script: str, *args: str, timeout=240) -> list | dict:
     cache = next((str(c) for c in (real / "Library/Caches/ms-playwright", real / ".cache/ms-playwright") if c.is_dir()), "")
     env = {**e.env, "PW_DIR": pw, **({"PLAYWRIGHT_BROWSERS_PATH": cache} if cache else {})}
     rc, out, err = e.sh([node, str(Path(__file__).parent / script), *args], env=env, timeout=timeout)
-    check(rc == 0 and out.strip(), f"browser half {script} failed: {(err or out)[-400:]}")
+    check(rc == 0 and out.strip(), f"browser half {script} failed: {_half_errors(out)}{(err or out)[-400:]}")
     return json.loads(out.strip().splitlines()[-1])
 
 

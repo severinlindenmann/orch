@@ -98,13 +98,14 @@ def test_on_pace_keeps_the_set_number(proj, calm):
     assert "on pace" in t["why"]
 
 
-def test_behind_pace_aims_higher_but_at_most_twice(proj, calm):
+def test_behind_pace_never_goes_over_helpers_working_at_once(proj, calm):
+    """ORCH-4530 (owner pick A): the one number is the most; behind pace no longer aims at twice it."""
     _on(proj, 3)
     _budget(proj, [_week(20, 84)])  # 80 left over half a week: ratio 1.6
-    assert dispatcher.target(proj, NOW)["target"] == 5
+    assert dispatcher.target(proj, NOW)["target"] == 3
     _budget(proj, [_week(10, 10)])  # nearly all left near the reset
     t = dispatcher.target(proj, NOW)
-    assert t["target"] == 6 and "behind pace" in t["why"]
+    assert t["target"] == 3 and "behind pace" in t["why"]
 
 
 def test_cap_and_active_account_only_ahead_of_a_96_pace_falls(proj, calm):
@@ -121,7 +122,7 @@ def test_cap_and_active_account_only_ahead_of_a_96_pace_falls(proj, calm):
     want = 96 * 48 / 168
     assert t["pace"] == round(13 / want, 2) and t["pace"] < 0.9
     assert t["target"] == 2 and "ahead of pace" in t["why"] and t["used"] == 83
-    # the old count (every account, 100 %) would have aimed above the set number
+    # the old count (every account, 100 %) would have said behind pace
     assert dispatcher.pace([active, parked], NOW)["ratio"] > 1.1
     # at the cap the week counts as used up for the dispatcher
     _budget(proj, [dict(_week(96, 48), active=True), parked])
@@ -129,7 +130,7 @@ def test_cap_and_active_account_only_ahead_of_a_96_pace_falls(proj, calm):
     assert t["target"] == 0 and "used up" in t["why"]
     # no row marked active (an older add-on): every row counts, as before
     _budget(proj, [_week(83, 48), _week(37, 48)])
-    assert dispatcher.target(proj, NOW)["target"] == round(4 * (13 + 59) / (2 * want))
+    assert dispatcher.target(proj, NOW)["target"] == min(4, round(4 * (13 + 59) / (2 * want)))
 
 
 def test_budget_cap_setting_default_and_bounds(proj):
@@ -164,9 +165,9 @@ def test_two_accounts_and_a_lower_week_limit_count_together(proj, calm):
 def test_one_full_5_hour_window_is_not_all_and_a_past_reset_aims_high(proj, calm):
     _on(proj, 2)
     _budget(proj, [_week(20, 84, short=100), _week(20, 84)])  # the second reports no 5-hour number
-    assert dispatcher.target(proj, NOW)["target"] == 3
+    assert dispatcher.target(proj, NOW)["target"] == 2  # behind pace: still at most the number
     _budget(proj, [_week(50, -1)])  # the reset just passed: whatever is left is free
-    assert dispatcher.target(proj, NOW)["target"] == 4
+    assert dispatcher.target(proj, NOW)["target"] == 2
 
 
 def test_one_account_at_its_week_and_the_other_at_its_5_hours_starts_nothing(proj, calm):
@@ -287,17 +288,25 @@ def test_tickets_that_must_not_start_are_skipped(proj, calm, monkeypatch):
     assert [c["ticket"] for c in dispatcher.candidates(proj)] == [keep]
 
 
-def test_the_target_is_never_over_orchs_own_limit(proj, calm, starts):
-    """ORCH-2502: the dispatcher's helpers are helpers orch starts by itself: workspace.auto_max (default 2)
-    bounds its target, whatever the budget pace says."""
-    _on(proj, 5, auto=None)
-    _budget(proj, [_week(10, 84)])  # far behind pace: the target would rise to 10
+def test_the_budget_start_follows_the_one_number(proj, calm, starts):
+    """ORCH-4530: Helpers working at once (workspace.auto_max, default 3) is the budget start's number too. A
+    workspace that had the budget start's own number keeps it until the person saves the one number."""
+    config.set_dispatcher(proj, True)
+    _budget(proj, [_week(10, 84)])  # far behind pace
+    assert dispatcher.target(proj, NOW)["target"] == 3 == config.auto_max(proj)
+    config.set_key(proj, "workspace", "auto_max", 2)  # as before: orch's own limit at 2 ...
+    config.set_key(proj, "workflow", "dispatcher_helpers", 5)  # ... and "about 5 at once" by budget
+    assert config.auto_max(proj) == 5 and dispatcher.target(proj, NOW)["target"] == 5
+    config.set_dispatcher(proj, False)
+    assert config.auto_max(proj) == 2  # the budget start off: the number orch started by itself
+    config.set_dispatcher(proj, True)
     for i in range(4):
         _ticket(proj, f"Ready {i}", "ready")
     res = dispatcher.run(proj, now=NOW)
-    assert res["most"] == 2 and res["target"] == 2 and len(starts) == 2
-    config.set_auto_max(proj, "4")
-    assert dispatcher.target(proj, NOW)["target"] == 4
+    assert res["most"] == 5 and len(starts) == 2  # MAX_STARTS a pass
+    config.set_auto_max(proj, "4")  # saving the one number takes the old one away
+    assert "dispatcher_helpers" not in (config.read(proj).get("workflow") or {})
+    assert config.auto_max(proj) == 4 == dispatcher.target(proj, NOW)["target"]
 
 
 def test_starts_up_to_the_target_and_logs_why(proj, calm, starts):
@@ -358,7 +367,7 @@ def test_config_keys(proj, run):
     code, _, err = run("config", "set", "workflow.dispatcher", "on", "--by", "agent:helper")
     assert code == 2 and "Only the owner" in err
     code, out, _ = run("config", "set", "workflow.dispatcher", "on", "--by", "human:owner")
-    assert code == 0 and "dispatcher keeps about 3 helpers" in out
+    assert code == 0 and "dispatcher keeps up to 3 helpers" in out
     assert config.dispatcher_on(proj)
     code, _, err = run("config", "set", "workflow.dispatcher_helpers", "12")
     assert code == 2

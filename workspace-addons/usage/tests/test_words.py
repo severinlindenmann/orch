@@ -93,9 +93,14 @@ def test_the_on_label_follows_the_switch():
 
 
 def test_today_says_the_same_word_as_the_account():
-    """ORCH-1468: TEAMCO said 'Over its limit' under Subscriptions and 'Skipped' under Today: one word per account."""
+    """ORCH-1468: TEAMCO said 'Over its limit' under Subscriptions and 'Skipped' under Today: one word per account.
+    ORCH-4397: Started today replaced the Today tiles; it names each account by its label and colour only, so the
+    account's word stays on its own tile (a subscription at its stop: 'At its stop', the word Settings uses)."""
     js = (Path(__file__).resolve().parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
-    assert "STATE[model.accounts.find(a => a.id === s.id)?.state]" in js
+    at = js.index("  function startedToday(sp) {")
+    started = js[at : js.index("\n  }\n", at)]
+    assert "STATE[" not in started and "acc-chip" in started
+    assert "text = 'At its stop'" in js
     assert "h('span', {className: 'pill', text: 'Skipped'})" not in js
 
 
@@ -111,7 +116,7 @@ def test_accounts_come_first_and_the_spread_says_it_is_not_applied_yet():
         view.index("group('Model gateways'"),
         view.index("under.push(history("),
         view.index("under.push(spreadCard(m.share))"),
-        view.index("parts.push(today(m.spread))"),
+        view.index("parts.push(startedToday(m.spread))"),
     ]
     assert order == sorted(order)
     assert "if (m.share) under.push(spreadCard(m.share));" in view  # still drawn whenever the page has it
@@ -204,4 +209,4 @@ def test_the_page_opens_with_the_status_line_and_no_unread_pills():
     assert "Nothing to do for you" not in js
     assert "Switching needs the account switcher on this computer" not in js
     assert "r.state === 'unknown' ? null" in js
-    assert view.index("parts.push(today(m.spread))") < view.index("group('Add an account'")
+    assert view.index("parts.push(startedToday(m.spread))") < view.index("group('Add an account'")

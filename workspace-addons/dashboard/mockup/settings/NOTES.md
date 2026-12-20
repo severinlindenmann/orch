@@ -34,6 +34,15 @@
 - Every page here is the product as it renders (click-through demo, 15 Dec) put into the mockup shell, with the
   workspace called Demo; the drafts that led here are in `draft-4146/`.
 
+## Helpers working at once (ORCH-4530, the owner's pick A)
+
+- Limits starts with one card after the budget: **Helpers working at once** (1 to 10, default 3: everything orch
+  starts by itself stops while this many work, the person's own counted; their own Start always goes) with the line
+  "Now: 2 of 3 working, 1 in line: <why>", and under it **Start waiting tickets by budget** (no number of its own: up
+  to the number above, fewer while the week runs ahead of pace).
+- Helpers at once (a hard limit on every start) shows only while one is set, so it can be taken off; the demo has
+  none. "Helpers orch starts by itself" and "Helpers while on pace" are gone (one number now).
+
 ## Terminal-only settings on the page (ORCH-4150)
 
 - Two new tabs after What helpers may do: **Limits** (`settings-limits.html`: Helpers at once, moved here from Your
@@ -461,3 +470,11 @@ the page is new work, not a move, and was not built here.
 
 - `settings-inbox.html`: Settings > Inbox, one switch and level per source, locked until 30 decisions, with the
   accepted count. Made from the running dashboard on sample data.
+
+## Made here (ORCH-4321)
+
+- `settings.html`: Settings > Add-ons gets the group "Made here" (an add-on a helper made in this workspace,
+  `.orch/own-addons/<name>/`) between "From your sources" and "Get more", and a banner "<Name> is ready to turn on.
+  A helper made it here." with Look at it. Its open row is the card of the owner's pick B (ORCH-3575): made in this
+  workspace by whom, what it adds, what it may touch, Turn on / Not now. A changed one shows "Changed", what changed
+  (files and the diff) and Turn on again. The "Make your own" box of draft B is Later (concept section 9).

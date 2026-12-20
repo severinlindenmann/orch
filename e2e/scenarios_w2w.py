@@ -17,7 +17,7 @@ import shutil
 from pathlib import Path
 
 import lib
-from lib import check, scenario, wait_for
+from lib import add_phone, check, scenario, wait_for
 
 M, F, P = "Management", "Fernscout", "Personal"
 AGENT = Path(__file__).parent / "fixtures" / "w2w-agent" / "agent.py"
@@ -867,7 +867,7 @@ def sim(e):
     ctl = Path(os.environ.get("E2E_SIM_CTL") or e.tmp / "ctl")
     ctl.mkdir(parents=True, exist_ok=True)
     n = net(e)
-    r = e.rel.admin.call("POST", "/admin/api/phones", {"name": "Simulator phone", "workspaces": [n.ids[M]]})
+    r = add_phone(e.rel.admin, "Simulator phone", [n.ids[M]])
     check(r.status == 201, f"add phone: {r}")
     info = {"link": r.json()["link"], "relay": e.rel.url, "ws": n.ids[M], "ids": n.ids, "tmp": str(e.tmp),
             "pid": os.getpid()}

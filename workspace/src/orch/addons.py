@@ -58,7 +58,7 @@ TOP_KEYS = frozenset(
     "ticket_view recommended gitignore runs_agents requires needs leave page "
     "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
-    "ticket_panel".split()
+    "ticket_panel rule_area".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -721,7 +721,7 @@ def registry_path() -> Path:
     return home() / "addons.json"
 
 
-_ENTRY_KEYS = ("name", "source", "version", "approved", "hash", "folder", "git", "env", "previous")
+_ENTRY_KEYS = ("name", "source", "version", "approved", "hash", "folder", "git", "env", "previous", "own")
 
 
 def _skip_note(name: object, why: str) -> None:
@@ -976,8 +976,8 @@ def _tool_args(entries: list[dict]) -> list[str]:
         spec("workspace"),
     ]
     for e in entries:
-        if e.get("env") is not None:  # an add-on from a link has its own environment (ORCH-4320)
-            continue
+        if e.get("env") is not None or e.get("own") is not None:
+            continue  # from a link: its own environment (ORCH-4320); made here: orch's Python (ORCH-4321)
         why = _missing_source(e)
         if why:
             n = e["name"]
@@ -1644,6 +1644,30 @@ def _check_about(m: dict) -> None:
         raise _bad("about turn_on is helpers or person")
 
 
+def _check_rule_area(m: dict) -> None:
+    """[rule_area] (ORCH-4334): the add-on's place on the page of who changed what helpers may do.
+    id, label, who (who can change it), page (a dashboard link, '#...'), page_label, and the optional
+    commands after
+    `orch <name>`: now (prints {"line": "<the rule now>"}) and past (prints its older changes as JSON
+    rows)."""
+    a = m.get("rule_area")
+    if a is None:
+        return
+    keys = {"id", "label", "who", "page", "page_label", "now", "past"}
+    if not isinstance(a, dict) or set(a) - keys or not {"id", "label"} <= set(a):
+        raise _bad("[rule_area] has id, label, who, page, page_label, now and past (id and label needed)")
+    if not isinstance(a["id"], str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,31}", a["id"]):
+        raise _bad("rule_area id is a short lowercase name")
+    for key, n in (("label", 40), ("who", 90), ("page_label", 40)):
+        if key in a and not _text_ok(a[key], n):
+            raise _bad(f"rule_area {key} is at most {n} plain characters")
+    if "page" in a and not (isinstance(a["page"], str) and re.fullmatch(r"#[a-z0-9/_-]{1,80}", a["page"])):
+        raise _bad("rule_area page is a dashboard link such as #skills")
+    for key in ("now", "past"):
+        if key in a and not _args_ok(a[key]):
+            raise _bad(f'rule_area {key} is the command after orch <name>, e.g. ["rules", "now"]')
+
+
 def parse_manifest(file: Path, core: bool = False) -> dict:
     """Validate orch-addon.toml (addon-manifest.schema.json) and the paths it names. Never runs add-on code.
     Returns the manifest plus `dir` (its folder). Refused when anything is off."""
@@ -1726,6 +1750,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
             raise _bad("dashboard order is 0 to 99")
         d["order"] = order
     _check_about(m)
+    _check_rule_area(m)
     _check_permissions(m)
     _check_places(m)
     if "min_orch" in m and not (isinstance(m["min_orch"], str) and MIN_ORCH_RE.fullmatch(m["min_orch"])):
@@ -1911,7 +1936,21 @@ def discover() -> dict[str, dict]:
             gm = addongit.manifest_of(e)
             if gm is not None:
                 out[e["name"]] = gm
+        elif e.get("own") is not None and e["name"] not in out and names.count(e["name"]) == 0:
+            from orch import addonown  # made in a workspace: its copy, run by orch's Python (ORCH-4321)
+
+            om = addonown.manifest_of(e)
+            if om is not None:
+                out[e["name"]] = om
     return {**out, **core_manifests()}
+
+
+def command(m: dict, *args: str) -> list[str]:
+    """How an add-on's command starts: `python -P -m <run> <args>`; an add-on made in a workspace runs its one
+    file, the copy the person said yes to, isolated (`-I`: no folder, no user packages; ORCH-4321)."""
+    if m.get("script"):
+        return [sys.executable, "-I", m["script"], *args]
+    return [python_of(m), "-P", "-m", m["run"], *args]
 
 
 def python_of(m: dict | None) -> str:
@@ -1922,7 +1961,7 @@ def python_of(m: dict | None) -> str:
 def addon_env(m: dict | None, env: dict[str, str]) -> dict[str, str]:
     """The environment an add-on's process gets: an add-on from a link only the cleaned one (no keys, tokens
     or dashboard login), every other one `env` as it is."""
-    if (m or {}).get("outside"):
+    if (m or {}).get("outside") or (m or {}).get("own"):
         from orch import addongit
 
         return addongit.clean_env(env)
@@ -2246,10 +2285,21 @@ def consented(root: Path, name: str) -> bool:
             continue
         try:
             if rec == _record_for(root, rec["name"], wid):
-                return True
+                return _own_unchanged(root, name)
         except OSError:
             return False
     return False
+
+
+def _own_unchanged(root: Path, name: str) -> bool:
+    """An add-on made in a workspace counts only while its folder there is exactly what the person said yes to
+    (a teammate's or a helper's change turns it off here until a new yes; ORCH-4321)."""
+    e = next((x for x in registry(ships_check=False) if x["name"] == name), None)
+    if e is None or e.get("own") is None:
+        return True
+    from orch import addonown
+
+    return addonown.live_ok(root, e)
 
 
 def listed(root: Path) -> dict[str, dict]:
@@ -2283,6 +2333,16 @@ def active_manifests(root: Path) -> dict[str, dict]:
 
 
 def not_on_message(root: Path, name: str) -> str:
+    from orch import addonown
+
+    changed = addonown.changed_message(root, name)
+    if changed:
+        return changed
+    if addonown.is_own(root, name) and name not in listed(root):
+        return (
+            f"{name} was made in this workspace and is not turned on here yet. A person turns it on: "
+            "Settings, Add-ons, Made here, Turn on."
+        )
     if name in listed(root):
         return (
             f"Add-on {name} is listed for this workspace but not turned on here. "
@@ -2348,7 +2408,7 @@ def run_setup(root: Path, names) -> list[str]:
         env = _child_env(root, name)
         try:
             r = subprocess.run(  # noqa: S603 - our own interpreter and the add-on's module
-                [python_of(m), "-P", "-m", m["run"], *args],
+                command(m, *args),
                 cwd=root,
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -2541,8 +2601,52 @@ def listing(root: Path, *, catalog: bool = False) -> list[dict]:
     for r in out:  # an add-on from a link keeps the version before its last update (ORCH-4320)
         if r.get("source") == "git":
             r["can_go_back"] = isinstance(reg.get(r["name"], {}).get("previous"), dict)
+    out = _own_rows(root, out, reg, act)
     for name, m in sorted(shipped_available(fetch=False).items()):
         out.append(_row(name, m, "built-in", False, False, False))
+    return out
+
+
+def _own_rows(root: Path, out: list[dict], reg: dict, act: dict) -> list[dict]:
+    """Add-ons made in a workspace (ORCH-4321): only this workspace's, each with `source: own` and `own`
+    {state: on | off | new | changed | broken, made, hash, problem}. One that was never turned on here is
+    listed from its folder's manifest (read, never run)."""
+    from orch import addonown
+
+    mine = set(addonown.names(root))
+
+    def foreign(r: dict) -> bool:
+        own = (reg.get(r["name"]) or {}).get("own")
+        return isinstance(own, dict) and not addonown._same_ws(own.get("workspace"), root)
+
+    out = [r for r in out if not foreign(r)]
+    have = {r["name"]: r for r in out}
+    for name in sorted(mine):
+        r = have.get(name)
+        e = reg.get(name) or {}
+        if r is not None and not isinstance(e.get("own"), dict):
+            continue  # the name is taken by another add-on on this computer: that one is listed
+        info: dict = {"state": addonown.state(root, name), "made": addonown.made_by(root, name)}
+        try:
+            m, _files, h = addonown.read_folder(root, name)
+            info["hash"] = h
+        except Refused as x:
+            m = None
+            info.update(state="broken", problem=str(x).removeprefix("Refused: ")[:300])
+        taken = addonown.clash(root, name)
+        if taken and info["state"] != "broken":  # shown before anyone clicks Turn on
+            info.update(state="broken", problem=taken)
+        if r is None:
+            if m is None:
+                continue
+            r = _row(name, m, "own", True, False, False)
+            out.append(r)
+        r["source"] = "own"
+        r["tier"] = None
+        r["permissions"] = {
+            k: list(((m or {}).get("permissions") or {}).get(k, [])) for k in PERMISSION_KINDS
+        }
+        r["own"] = info
     return out
 
 
@@ -2601,7 +2705,10 @@ def _child_env(root: Path, name: str) -> dict[str, str]:
 
 
 def _outside(name: str) -> bool:
-    return any(e["name"] == name and e.get("env") is not None for e in registry(ships_check=False))
+    return any(
+        e["name"] == name and (e.get("env") is not None or e.get("own") is not None)
+        for e in registry(ships_check=False)
+    )
 
 
 def dispatch(root: Path, name: str, argv: list[str]) -> int:
@@ -2616,7 +2723,7 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
         raise Refused(f"The {name} add-on is turned on here but is not installed. Run: orch addon add {name}")
     env = _child_env(root, name)
     # -P: the folder we run in is never put on the import path (a planted module there cannot take over)
-    cmd = [python_of(m), "-P", "-m", m["run"], *argv]
+    cmd = command(m, *argv)
     if argv[:1] in (["start"], ["restart"]):
         return _start_detached(root, name, cmd, env)
     verb = argv[1] if argv[:1] == ["act"] and len(argv) > 1 else None
@@ -3197,7 +3304,7 @@ def _run_leave(root: Path, name: str, m: dict) -> tuple[int, str] | None:
     env = addon_env(m, {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()})
     try:
         r = subprocess.run(
-            [python_of(m), "-P", "-m", m["run"], "leave", "--json"],
+            command(m, "leave", "--json"),
             cwd=root,
             env=env,
             capture_output=True,
@@ -3248,9 +3355,7 @@ def remove(root: Path, name: str, purge: bool = False) -> None:
     if m is not None and m["background"]:
         env = addon_env(m, {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()})
         # its own "stopped" / "was not running" line is not for the person: the caller prints the summary
-        r = subprocess.run(
-            [python_of(m), "-P", "-m", m["run"], "stop"], cwd=root, env=env, stdout=subprocess.DEVNULL
-        )
+        r = subprocess.run(command(m, "stop"), cwd=root, env=env, stdout=subprocess.DEVNULL)
         if r.returncode != 0:
             print(f"Note: '{name} stop' did not finish cleanly; the process ends by itself.", file=sys.stderr)
     _remove_skill_folders(root, name)
@@ -3378,6 +3483,14 @@ def uninstall(root: Path, name: str) -> None:
         raise Refused(f"The {name} add-on is turned on here. Turn it off first: orch addon remove {name}")
     if not installed_here(name):
         raise Refused(f"The add-on '{name}' is not installed.")
+    own = next(
+        (e for e in registry(ships_check=False) if e["name"] == name and e.get("own") is not None), None
+    )
+    if own is not None:  # made in a workspace: nothing of orch is reinstalled (ORCH-4321)
+        from orch import addonown
+
+        addonown.uninstall(root, name)
+        return
     if _outside(name):  # its own environment: nothing of orch is reinstalled (ORCH-4320)
         from orch import addongit
 

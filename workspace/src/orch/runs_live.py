@@ -285,6 +285,22 @@ def _status(root: Path, tid: str) -> str | None:
         return None
 
 
+# waits that start the ticket by themselves once over (tend._wakes, the time wake); an outside wait has no
+# wake of its own, so a ticket waiting on one keeps its place in line
+LATER_WAITS = ("ticket", "time", "pr")
+
+
+def _waits_for_later(root: Path, tid: str) -> bool:
+    """ORCH-4530: the ticket is Waiting on another ticket, a time or a pull request: its own wake starts it
+    then (a wake that finds no free place clears the wait and queues it again). A place in line it got before
+    (a start that waited) must not start it early."""
+    with contextlib.suppress(Exception):
+        t = tickets.load(root, tid)
+        w = t.get("waiting_on") or {}
+        return t.get("status") == "waiting" and w.get("kind") in LATER_WAITS and not w.get("start")
+    return False
+
+
 def _finished(root: Path, tid: str) -> bool:
     """True when the ticket is in Review, Done or Dropped: its session no longer needs a slot."""
     with contextlib.suppress(Exception):
@@ -551,19 +567,41 @@ def _held(root: Path, by: str = "agent:tend") -> str | None:
     return "other helpers are just starting" if _too_soon(root) else None
 
 
+AUTO_WHERE = "Settings > Limits > Helpers working at once"
 AUTO_PACE_SECONDS = 30  # between two helpers orch starts by itself: due work starts one after the other
+# ORCH-4530: a live session idle at its prompt this long (the pages say Blocked then, runwatch.STUCK_MINUTES)
+# no longer holds one of the places orch fills by itself: two such sessions kept the line still for an hour
+QUIET_FREE_SECONDS = 20 * 60
+
+
+def quiet_long(root: Path, rec: dict, now: float | None = None) -> bool:
+    """A live session idle at its prompt for QUIET_FREE_SECONDS or more, with nothing of its own still running
+    in the background and no person typing to it: it does no work, so it does not count against orch's own
+    limits for the starts it makes by itself (auto_max, the dispatcher). It still counts against the helper
+    limit a person set (workspace.live_max) and closes after workspace.live_idle_minutes as before."""
+    live = rec.get("live") or {}
+    if rec.get("mode") != "live" or live.get("state") != "idle":
+        return False
+    now = time.time() if now is None else now
+    try:
+        if now - runs._parse(live.get("since")) < QUIET_FREE_SECONDS:
+            return False
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return not _keeps_busy(root, rec)
 
 
 def auto_alive(root: Path) -> list[dict]:
-    """The helpers at work that no person started (a repeat, a wait that was over, a role of orch's own, a
-    problem report): the ones `workspace.auto_max` counts."""
-    return [r for r in helpers_alive(root) if not str(r.get("by") or "").startswith("human:")]
+    """The helpers at work that `workspace.auto_max` (Helpers working at once) counts: every helper that holds
+    a place, a person's own too, so orch makes room for them (ORCH-4530; before, only the ones no person
+    started). A session long quiet at its prompt is not at work (quiet_long)."""
+    return [r for r in helpers_alive(root) if not quiet_long(root, r)]
 
 
 def auto_hold(root: Path, tid: str, by: str) -> str | None:
     """ORCH-2502: why a start no person made must wait in line right now, else None. orch never overloads
     the computer it runs on, so of the helpers it starts by itself
-      - at most `workspace.auto_max` (default 2) work at once,
+      - none while `workspace.auto_max` (default 3) helpers work at once, a person's own counted too,
       - none starts while the 5-minute load per processor core is high (procs.helpers_busy),
       - and one starts at a time, AUTO_PACE_SECONDS apart: after `orch resume` (or a night's worth of due
         repeats) the work that became due starts one after the other, never all at once.
@@ -588,12 +626,13 @@ def auto_hold(root: Path, tid: str, by: str) -> str | None:
     most = config.auto_max(root)
     if len(mine) >= most:
         return (
-            f"{most} helper{'' if most == 1 else 's'} that orch started by itself "
-            f"{'is' if most == 1 else 'are'} working at once, the most it starts "
-            "(orch config set workspace.auto_max)"
+            f"{most} helper{'' if most == 1 else 's'} {'is' if most == 1 else 'are'} working at once, "
+            f"the most orch starts by itself ({AUTO_WHERE})"
         )
     now = time.time()
     for r in mine:
+        if str(r.get("by") or "").startswith("human:"):
+            continue  # the pace is between orch's own starts
         with contextlib.suppress(ValueError, TypeError, AttributeError):
             if 0 <= now - runs._parse(r.get("started_at")) < AUTO_PACE_SECONDS:
                 return "another helper that orch started by itself is just starting"
@@ -727,7 +766,12 @@ def start_live(
     start: dict | None = None,
     start_opts: dict | None = None,
     retry_of: str | None = None,
+    credit: dict | None = None,
+    subscription: dict | None = None,
 ) -> dict:
+    """credit: a model gateway the session runs through (keystart.live_refusal said it can, ORCH-4376): kept
+    on the run record (names and words only) before the pane starts; the pane's wrapper reads the key and
+    hands it to the tool's process alone, never to tmux."""
     cur = runs.read(root, tid)
     mine = cur is not None and runs.state(cur) == "alive"
     # the Manager and an urgent start (red develop, ORCH-699) never wait in line
@@ -756,6 +800,7 @@ def start_live(
             **({"retry_of": retry_of} if retry_of else {}),  # ORCH-3992: a live retry is the only one too
         )  # fmt: skip
     run = rec["run"]
+    runs.keep_subscription(root, tid, run, subscription, by)  # ORCH-4396: before plan() builds the command
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
     # never blocks a start: a screen the tool still shows is explained by check_starting
     with contextlib.suppress(Exception):
@@ -781,6 +826,12 @@ def start_live(
         # It travels in a private file (never in argv, where `ps` shows it); the wrapper reads and removes it.
         env_file = runs.run_dir(root) / f"env-{run}.json"
         runs._atomic(env_file, json.dumps(runs._agent_environ(root)), 0o600)
+        if credit is not None:  # on the record before the wrapper reads it: names and words only
+            from orch import keystart
+
+            runs.set_process_fields(root, tid, run, credit=credit, spend_session=p["session"])
+            with contextlib.suppress(Exception):
+                tickets.log(root, tid, keystart.start_line(credit), by)
         cmd += ["--env-file", str(env_file), "--"] + p["argv"]
         r = tmux(
             root, "new-session", "-d", "-P", "-F", "#{pane_pid}", "-x", "200", "-y", "50",
@@ -2871,6 +2922,8 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
             if closed is not None:
                 closed.append(tid)
             continue
+        if _waits_for_later(root, tid):
+            continue  # ORCH-4530: it starts when its wait is over, not when a place is free
         rank = _line_rank(root, tid, items)
         with contextlib.suppress(OSError):
             waiting.append(

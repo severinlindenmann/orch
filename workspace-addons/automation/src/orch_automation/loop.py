@@ -15,7 +15,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import orchcli, roles, scripts, service, startwaits
+from . import fixcheck, orchcli, roles, scripts, service, startwaits
 from .cron import fmt, is_due, last_due, next_after, parse, valid
 from .orchcli import tickets as read_tickets
 from .plain import daily_or_slower, workspace_tz, zone
@@ -525,6 +525,14 @@ class Scheduler:
                 if not orchcli.set_ext(self.root, t, acted=acted):
                     break  # the ticket changed: look again next pass
                 t["revision"] = (t.get("revision") or 0) + 1
+                if q["answer"] == fixcheck.FIX_NOW and t["status"] in OPEN:
+                    # ORCH-4566: orch applies the proposed change itself, then the script runs once
+                    res = fixcheck.fix_now(
+                        self.root, t, q, lambda tid=t["id"]: self.start_due(tid, "you chose Fix now", now)
+                    )
+                    if res == "started":
+                        started.append(t["id"])
+                    continue
                 if (
                     q["answer"] == TRY_AGAIN
                     and t["status"] in OPEN
@@ -784,6 +792,7 @@ class Scheduler:
         self.close_held(now)
         started += self.held_starts(now, started)
         started += [t for t in self.act_on_answers(now) if t not in started]
+        fixcheck.timeouts(self.root, now)  # ORCH-4566: a helper check that brought nothing in time
         self.limit_waits(now)
         started += self.phone_tickets(now)
         started += self.queued_input(now, skip=started)
@@ -807,6 +816,7 @@ class Scheduler:
             # a new phone text made its ticket in this inbox pass: start it now, not one interval later (fb6)
             started += [t for t in self.phone_tickets(now) if t not in started]
             started += self.peer_pickups(now, skip=started)
+            started += self.released_webhooks(now, skip=started)
             self.sort_guesses()
         started += self.report_tickets(now, skip=started)
         return started
@@ -873,6 +883,8 @@ class Scheduler:
             return
         sched = (t.get("ext") or {}).get("automation") or {}
         cron = sched.get("cron")
+        if (sched.get("script") or "group" in sched) and fixcheck.holds_repeat(self.root, t):
+            return  # ORCH-4566: a failed script's repeat waits while its card is open (switch on)
         if sched.get("recurring") is True and sched.get("paused") is not True and "group" in sched:
             # a group repeat never starts an agent, even when none of its entries can be read
             if self.group_due(t, now):
@@ -1051,6 +1063,28 @@ class Scheduler:
                 self._picked(mid, why=str(self.last_start.get("reason") or "the helper could not be started"))
         return started
 
+    def released_webhooks(self, now: datetime, skip: list[str] | None = None) -> list[str]:
+        """ORCH-4404: a held webhook call the person released starts a helper on its ticket with exactly the text
+        that was checked, framed as outside data. Core settles the answers (only a person's count) and keeps
+        the call until a start was tried; a ticket whose helper runs right now gets it on a later pass."""
+        rows = orchcli.call(self.root, "relay", "webhook", "released", by=False)
+        started: list[str] = []
+        for r in rows if isinstance(rows, list) else []:
+            if not isinstance(r, dict):
+                continue
+            mid, tid = r.get("message"), r.get("ticket")
+            if not (isinstance(mid, str) and isinstance(tid, str) and orchcli.ID_RE.match(tid)):
+                continue
+            if tid in (skip or []) or tid in started or orchcli.run_running(self.root, tid) is not False:
+                continue
+            note = outside_prompt("webhook", str(r.get("text") or "")) + "\n" + str(r.get("line") or "")
+            res = self.start_run(tid, f"relay webhook {mid} released", now, note)
+            # the note is on the ticket now: the next helper there reads it, so it is never logged twice
+            orchcli.call(self.root, "relay", "webhook", "released", "--started", mid, by=False)
+            if res == "started":
+                started.append(tid)
+        return started
+
     def sort_guesses(self) -> None:
         """ORCH-3059: once per inbox pass core guesses the ticket for a few items it could not place (`orch chat
         sort`). Suggest only: nothing moves and nothing starts. Off until a person turns workflow.sort on; core
@@ -1110,17 +1144,33 @@ class Scheduler:
             kind == "webhook" and body.get("inbox") is not True
         ):  # an Inbox address call waits there (ORCH-4006)
             wid = body.get("webhook_id")
+            frm = str(m.get("from") or "")
+            # ORCH-4404: the relay itself writes `from` (webhook:<id>); the ticket match and the check both go
+            # by that one id, so a body naming another webhook can never pick an unchecked ticket
+            checked_id = frm.split(":", 1)[1] if frm.startswith("webhook:") else str(wid)
             for t in read_tickets(self.root):
                 w = t.get("waiting_on") or {}
                 if (
                     t["status"] == "waiting"
                     and w.get("kind") == "external"
-                    and w.get("ref") in (wid, m.get("from"))
+                    and w.get("ref") in (checked_id, m.get("from"))
                 ):
+                    # ORCH-4404: a webhook made with --check-first is checked before it wakes the ticket;
+                    # a suspicious call waits as a Release or Drop card (core keeps it, per message id)
+                    rated = orchcli.call(
+                        self.root, "relay", "webhook", "check", mid, "--webhook", checked_id, "--ticket", t["id"],
+                        by=False, stdin=str(body.get("payload", "")),
+                    )  # fmt: skip
+                    if not isinstance(rated, dict):
+                        return None  # could not check: the message stays, the next pass tries again
                     done = orchcli.call(self.root, "relay", "done", mid, by=False)
                     if not isinstance(done, dict):
                         return None
+                    if rated.get("checked") and rated.get("verdict") != "safe":
+                        return None  # held for the person's Release or Drop
                     note = outside_prompt("webhook", str(body.get("payload", "")))
+                    if rated.get("checked"):
+                        note += "\n" + str(rated.get("line") or "")
                     return (
                         t["id"]
                         if self.start_run(t["id"], f"relay webhook {mid}", now, note) == "started"

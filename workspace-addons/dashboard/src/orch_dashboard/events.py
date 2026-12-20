@@ -101,6 +101,11 @@ class Revisions:
             except OSError:
                 pass
         rows.append(("running", repr(self.running_mark()), 0))
+        # add-ons made in this workspace (ORCH-4321): a helper makes or changes one while the page is open, and
+        # its Made here row, banner and changed card show at once, not with the 120 s safety rebuild
+        from .data import _own_files_mark
+
+        rows.append(("own-addons", repr(_own_files_mark(self.root)), 0))
         return hashlib.sha256(repr(sorted(rows)).encode()).hexdigest()
 
     def running_mark(self):

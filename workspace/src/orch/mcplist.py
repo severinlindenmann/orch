@@ -10,7 +10,7 @@ refresh`, and the key-store record inventory.py reads) and the workspace's own `
 - Only the server's shape is handed over (a program with its arguments, or an https address). An entry that
   carries a key itself (env, headers, a key profile) is not handed over: keys come only from orch's sign-in
   (ORCH-4406, mcpsignin.py), bound to the server's source, name and address, and reach the run as env; the
-  per-run file and the TOML table name the variable, never the value.
+  per-run file and the tool's config table name the variable, never the value.
 
 How each tool gets the list is data (`mcp_handover` in agents/base.json); `hand_over` changes only the argv of
 one start and writes one per-run file without any key in it (`.orch/run/mcp-<run>.json`, removed with the
@@ -503,6 +503,7 @@ def own_servers(
         except (OSError, ValueError, UnicodeDecodeError):
             continue
         for key in loc.get("path") or []:
+            key = _fill(key, home, folder, tool_home)  # a folder key: a tool's per-project servers
             doc = doc.get(key) if isinstance(doc, dict) else None
         for name, server in (doc if isinstance(doc, dict) else {}).items():
             if isinstance(name, str) and isinstance(server, dict):
@@ -510,9 +511,71 @@ def own_servers(
     return out
 
 
+def left_out(
+    root: Path | None,
+    name: str,
+    *,
+    folder: Path | None = None,
+    account_home: Path | None = None,
+    environ: dict | None = None,
+    ask_tool: bool = True,
+) -> list[str]:
+    """ORCH-4563: the names of the tool's own MCP servers a helper run of it does not get, because
+    workspace.tool_mcp is off and they are not on orch's list. Read only, never raises. ask_tool False: a tool
+    whose behaviour depends on its --help is not asked (orch doctor runs no tool), so it counts as none."""
+    from orch import adapters
+
+    if root is None or tool_mcp(root) != "off":
+        return []
+    try:
+        a = adapters.load(name, root)
+        spec = a.get("mcp_handover")
+        if not spec or not spec.get("own"):
+            return []
+        binary = (a.get("detect") or {}).get("binary")
+
+        def has(word: str | None) -> bool:
+            return not word or (ask_tool and _has_help(binary, word))
+
+        if not has(spec.get("if_help_has")):
+            return []  # nothing is handed over: the tool keeps its own servers
+        fmt = spec.get("format")
+        if fmt in ("servers-json/1", "local-json/1"):
+            off = spec.get("own_off")
+            if not spec.get("strict_args") and not (off and has(off.get("if_help_has"))):
+                return []
+        elif fmt != "toml-table/1":
+            return []
+        servers = handed(root)
+        own = own_servers(spec, Path(folder or root), account_home, environ)
+        return sorted(n for n in own if n not in servers)
+    except Exception:  # noqa: BLE001 - only a warning: nothing readable, nothing to say
+        return []
+
+
+LEFT_OUT_FIX = "Keep them: orch config set workspace.tool_mcp on, or add them with orch mcp add."
+
+
+def left_out_fact(label: str, names: list[str]) -> str | None:
+    """ORCH-4563: which own servers a helper run leaves out, in plain words (run note and orch doctor)."""
+    if not names:
+        return None
+    clean = ["".join(c for c in n if c.isprintable())[:64] for n in names[:5]]  # names from a folder file
+    shown = ", ".join(clean) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+    return (
+        f"{label} does not get its own MCP servers in helper runs ({shown}): "
+        "the workspace gives helpers only its own list."
+    )
+
+
+def left_out_note(label: str, names: list[str]) -> str | None:
+    fact = left_out_fact(label, names)
+    return f"{fact} {LEFT_OUT_FIX}" if fact else None
+
+
 def servers_json_doc(servers: dict[str, dict], auth: dict[str, dict] | None = None) -> dict:
-    """The servers-json/1 per-run file. A signed-in server names its variable as ${VAR:-} (the tool fills it
-    from the run's environment), never the value."""
+    """The --mcp-config file of a tool that reads one JSON file. A signed-in server names its variable as
+    ${VAR:-} (the tool fills it from the run's environment), never the value."""
     out = {}
     auth = auth or {}
     for name, s in servers.items():
@@ -568,7 +631,7 @@ def toml_table(
         if "url" in s:
             entry: dict = {"url": s["url"], "enabled": True}
             if a and a.get("header", "").lower() == "authorization" and a.get("prefix") == "Bearer ":
-                entry["bearer_token_env_var"] = a["var"]  # by name: the tool reads it from the run's env
+                entry["bearer_token_env_var"] = a["var"]  # by name: read from the run's env
             elif a and a.get("header"):
                 entry["env_http_headers"] = {a["header"]: a["var"]}
         else:
@@ -690,7 +753,12 @@ def hand_over(
         else:
             return argv, None
         out = _insert(argv, extra)
-        note = f"{label} did not get these MCP servers: {', '.join(skipped)}." if skipped else None
-        return out, note
+        notes = [f"{label} did not get these MCP servers: {', '.join(skipped)}." if skipped else None]
+        notes.append(
+            left_out_note(
+                label, left_out(root, name, folder=folder, account_home=account_home, environ=environ)
+            )
+        )
+        return out, " ".join(n for n in notes if n) or None
     except Exception as e:  # noqa: BLE001 - a start is never blocked by the server list
         return argv, f"The workspace's MCP servers were not handed over: {str(e)[:200]}"
