@@ -30,6 +30,7 @@ final class MacAgent {
                              frontBundle: { [weak self] in self?.front ?? "" }, beginWatch: { _ in true }, endWatch: { _ in },
                              keepClipboard: { _ in }, putBackClipboard: { _ in }, opensWeb: { $0.hasPrefix("org.test.browser") })
         link.control = control
+        link.signReady = true  // the agent prints the sign as {"session": sid} lines
         control.front = { [weak self] in self?.front ?? "" }
         link.showSession = { [weak self] s in self?.out(s.map { ["session": $0.sid] } ?? ["session_over": true]) }
         link.showStopped = { [weak self] _, why in self?.out(["stopped": why.rawValue]) }

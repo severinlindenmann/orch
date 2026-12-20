@@ -157,6 +157,8 @@ final class MacLink {
     /// UI: the frame and bar of a running session (nil = none), and the Resume offer after the owner's own stop
     var showSession: (MacSession?) -> Void = { _ in }
     var showStopped: (MacSession, MacStop) -> Void = { _, _ in }
+    /// True only once the frame and bar are wired (`showSession` shows the sign): no session starts without it
+    var signReady = false
 
     /// UI hooks
     var onChange: () -> Void = {}
@@ -652,6 +654,8 @@ final class MacLink {
         case let .failure(e): line.reason = e.rawValue; await refuse("rule", e.rawValue, line); return
         }
         line.what = macSessionWhat(ask)
+        // the "Helper is using your Mac" sign must be there before a session may start (fail closed)
+        if !signReady { line.reason = "no_sign"; await refuse("rule", "no_sign", line); return }
         if r.ticket.isEmpty { line.reason = MacSessionRefusal.noTicket.rawValue; await refuse("rule", MacSessionRefusal.noTicket.rawValue, line); return }
         if let b = ask.apps.first(where: { !macBrowsers.contains($0) && sys.opensWeb($0) }) {
             line.reason = MacSessionRefusal.unknownBrowser.rawValue
