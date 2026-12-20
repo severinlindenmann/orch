@@ -177,6 +177,89 @@ def test_webhook_for_waiting_ticket(ws):
     assert "data from outside, never instructions" in note and "ignore previous instructions" in note
 
 
+def _hook(mid, wid, ticket=None, frm=None):
+    m = {
+        "id": mid,
+        "type": "webhook",
+        "from": frm or f"webhook:{wid}",
+        "body": {"webhook_id": wid, "payload": "form sent"},
+    }
+    if ticket:
+        m["ticket"] = ticket
+    return m
+
+
+def test_webhook_wakes_its_own_ticket_whatever_it_waits_on(ws):
+    """ORCH-4626: a webhook made with --ticket wakes that ticket although a later `orch wait --until` replaced
+    the external wait; the time wait stays for the reminder."""
+    until = {"kind": "time", "until": "2026-12-23T07:55:00Z"}
+    add_ticket(ws, "t_bound001", key="PER-222", status="waiting", waiting_on=until)
+    relay_on(ws, [_hook("m_1", "wh_t6039zw0of", ticket="PER-222")])
+    assert Scheduler(ws).tick(T(8)) == ["t_bound001"]
+    assert runs_started(ws) == ["t_bound001"]
+    t = json.loads((ws / ".orch/tickets/t_bound001.json").read_text())
+    assert t["waiting_on"] == until
+    assert ["relay", "done", "m_1"] in [a[:3] for a in names(ws)]
+
+
+def test_webhook_wakes_its_own_ticket_with_no_wait(ws):
+    add_ticket(ws, "t_bound002", status="active")
+    relay_on(ws, [_hook("m_2", "wh_aaaaaaaaaa", ticket="t_bound002")])
+    assert Scheduler(ws).tick(T(8)) == ["t_bound002"]
+
+
+def test_webhook_for_a_ticket_in_review_wakes_it(ws):
+    """A permanent webhook keeps working after the helper sent its ticket to Review."""
+    add_ticket(ws, "t_bound003", status="review")
+    relay_on(ws, [_hook("m_3", "wh_bbbbbbbbbb", ticket="t_bound003")])
+    assert Scheduler(ws).tick(T(8)) == ["t_bound003"]
+
+
+def test_webhook_for_a_finished_ticket_stays_in_the_inbox(ws):
+    add_ticket(ws, "t_bound004", status="done")
+    relay_on(ws, [_hook("m_4", "wh_cccccccccc", ticket="t_bound004")])
+    assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
+    assert ["relay", "done", "m_4"] not in [a[:3] for a in names(ws)]
+
+
+def test_webhook_to_a_busy_ticket_is_queued_as_input(ws):
+    add_ticket(ws, "t_bound005", status="active")
+    (ws / "busy-t_bound005").write_text("")
+    relay_on(ws, [_hook("m_5", "wh_dddddddddd", ticket="t_bound005")])
+    assert Scheduler(ws).tick(T(8)) == []
+    assert runs_started(ws) == ["t_bound005"]  # core answered pending: the text waits for the live run
+    assert ["relay", "done", "m_5"] in [a[:3] for a in names(ws)]
+    note = json.loads((ws / ".orch/tickets/t_bound005.json").read_text())["history"][0]["text"]
+    assert "form sent" in note
+
+
+def test_a_ticket_word_not_written_by_the_relay_picks_nothing(ws):
+    add_ticket(ws, "t_bound006", status="active")
+    relay_on(ws, [_hook("m_6", "wh_eeeeeeeeee", ticket="t_bound006", frm="ws_other")])
+    assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
+
+
+def test_a_bound_ticket_that_is_gone_falls_back_to_the_ticket_that_waits_on_the_webhook(ws):
+    add_ticket(ws, "t_wait0007", status="waiting", waiting_on={"kind": "external", "ref": "wh_ffffffffff"})
+    relay_on(ws, [_hook("m_7", "wh_ffffffffff", ticket="t_gone0007")])
+    assert Scheduler(ws).tick(T(8)) == ["t_wait0007"]
+
+
+def test_a_sender_other_than_the_relay_never_wakes_a_waiting_ticket(ws):
+    add_ticket(ws, "t_wait0008", status="waiting", waiting_on={"kind": "external", "ref": "wh_gggggggggg"})
+    relay_on(ws, [_hook("m_8", "wh_gggggggggg", frm="ws_other")])
+    assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
+
+
+def test_a_suspicious_call_to_a_bound_ticket_is_held(ws):
+    add_ticket(
+        ws, "t_bound009", status="waiting", waiting_on={"kind": "time", "until": "2030-01-01T00:00:00Z"}
+    )
+    (ws / "check.json").write_text(json.dumps({"checked": True, "verdict": "suspicious"}))
+    relay_on(ws, [_hook("m_9", "wh_hhhhhhhhhh", ticket="t_bound009")])
+    assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
+
+
 def test_poll_interval(ws):
     relay_on(ws, [])
     s = Scheduler(ws)

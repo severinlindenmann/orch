@@ -187,8 +187,8 @@ ticket then shows `agent:<name> (system)`. Treat that answer like any answer: it
 
 **Let an outside service notify this workspace (webhook)**
 
-    orch relay webhook new --permanent --ticket <id>   # or --once: works for one call only
-    orch wait <id> --on external:<webhook id>          # optional: the ticket waits for that call
+    orch relay webhook new --permanent --ticket <id>   # each call wakes that ticket, whatever it waits on (--once: one call)
+    orch wait <id> --on external:<webhook id>          # only for a webhook made without --ticket
     orch relay webhook new --inbox --permanent [--ticket <id>]   # an Inbox address: one file per call, 25 MB
     orch relay webhook new --permanent --ticket <id> --check-first   # outside people write to it: check each call
 
