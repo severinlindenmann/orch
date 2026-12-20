@@ -1210,9 +1210,16 @@ def _log(a):
 def _chat_say(a):
     """The person writes in Chat (history by "you", via dashboard; the background host starts the helper).
     With `ticket`: in that ticket's chat on the Chats page (a chat line on the ticket, handed to its helper)."""
-    _only(a, ("text", "new", "ticket", "files", "chat", "id"))
+    _only(a, ("text", "new", "ticket", "files", "chat", "id", "mentions", "on", "model", "fresh"))
     if a.get("ticket") is not None:
-        if _flag(a.get("new")) or a.get("files") or a.get("chat") or a.get("id"):
+        if (
+            _flag(a.get("new"))
+            or a.get("files")
+            or a.get("chat")
+            or a.get("id")
+            or a.get("mentions")
+            or a.get("on")
+        ):
             raise BadRequest("A ticket chat has no new conversation and no files here.")
         return ["chat", "say"], ["--ticket", _tid(a.get("ticket"))], [_text(a.get("text"))]
     # files: names already attached to the Chat ticket (ticket.attach first, as the ticket page does)
@@ -1230,7 +1237,62 @@ def _chat_say(a):
     for name in files:
         # one argv item, even for a name that starts with "-"
         flags.append("--file=" + _text(name, "file name", limit=255))
+    # ORCH-4588: picks from the @ list; what a new chat works on and the model it answers on
+    mentions = a.get("mentions") or []
+    if not isinstance(mentions, list) or len(mentions) > 8:
+        raise BadRequest("A Chat message takes up to 8 mentions.")
+    for m in mentions:
+        flags.append("--mention=" + _pick(m, MENTION_KINDS))
+    on = a.get("on")
+    if on is not None:
+        if not isinstance(on, dict):
+            raise BadRequest("That is not a ticket or a space.")
+        flags.append("--on=" + _pick(on, ("ticket", "space")))
+        if _flag(on.get("anyway")):
+            flags.append("--anyway")
+    if a.get("model") is not None:
+        flags.append("--model=" + _chat_model_word(a.get("model")))
+    if a.get("fresh") is not None:  # Start a fresh chat: from this chat, with a new helper session
+        if "--new" not in flags:
+            raise BadRequest("A fresh chat is a new chat.")
+        flags.append("--fresh=" + _mid(a.get("fresh"), "chat"))
     return ["chat", "say"], flags, [_text(a.get("text"), empty=bool(files))]
+
+
+MENTION_KINDS = ("ticket", "space", "workspace", "person", "helper")
+_PICK_ID = re.compile(r"(t|s|ws|pr)_[a-z0-9]{4,32}")
+CHAT_MODELS = ("auto", "fast", "best", "haiku", "sonnet", "opus")
+
+
+def _pick(m, kinds) -> str:
+    """kind:id of a pick from the @ list (core checks it again)."""
+    if not isinstance(m, dict) or m.get("kind") not in kinds or not isinstance(m.get("id"), str):
+        raise BadRequest("That is not something to mention.")
+    if not _PICK_ID.fullmatch(m["id"]):
+        raise BadRequest("That is not something to mention.")
+    return m["kind"] + ":" + m["id"]
+
+
+def _chat_model_word(v) -> str:
+    if v not in CHAT_MODELS:
+        raise BadRequest("Pick auto, fast, best, haiku, sonnet or opus.")
+    return v
+
+
+def _chat_on(a):
+    """ORCH-4588: a chat works on a ticket or a space ({kind, id, anyway}), or on nothing (leave)."""
+    _only(a, ("chat", "kind", "id", "anyway", "leave"))
+    cid = _mid(a.get("chat"), "chat")
+    if _flag(a.get("leave")):
+        return ["chat", "on", cid], ["--leave"], []
+    target = _pick({"kind": a.get("kind"), "id": a.get("id")}, ("ticket", "space"))
+    ref = target.split(":", 1)[1] if a.get("kind") == "ticket" else target
+    return ["chat", "on", cid], ["--anyway"] if _flag(a.get("anyway")) else [], [ref]
+
+
+def _chat_model(a):
+    _only(a, ("chat", "model"))
+    return ["chat", "model", _mid(a.get("chat"), "chat")], [], [_chat_model_word(a.get("model"))]
 
 
 TICKET_CHAT_READER = "dashboard"  # data.DASHBOARD_READER: one read mark for this computer's dashboard
@@ -2564,6 +2626,8 @@ OPS = {
     "chat.make_ticket": _chat_make_ticket,
     "chat.name": _chat_name,
     "chat.pin": _chat_pin,
+    "chat.on": _chat_on,
+    "chat.model": _chat_model,
     "chat.delete": _chat_delete,
     "chat.seen": _chat_seen,
     "chat.rate": _chat_rate,

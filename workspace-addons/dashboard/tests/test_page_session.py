@@ -600,6 +600,8 @@ ACT_ARGS = {
     "chat.make_ticket": {"id": "m_abcdefghijkl"},
     "chat.name": {"chat": "m_abcdefghijkl", "title": "Price list"},  # ORCH-4585: the list of chats
     "chat.pin": {"chat": "m_abcdefghijkl"},
+    "chat.on": {"chat": "m_abcdefghijkl", "kind": "ticket", "id": TID},  # ORCH-4588: work on a ticket
+    "chat.model": {"chat": "m_abcdefghijkl", "model": "fast"},
     "chat.delete": {"chat": "m_abcdefghijkl"},
     "chat.seen": {"chat": "m_abcdefghijkl"},
     "chat.rate": {"id": "m_abcdefghijkl", "value": "good"},

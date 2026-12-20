@@ -156,5 +156,23 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
   the phone sheet. Not built from the draft: hand-written titles ("Sign-up form"; the helper records only the path)
   and results on a file ("2 tests").
 
-Not built from the draft (later tickets): Memory, Fast replies, Auto chose and Watch live in the header (approved words,
-no core behind them yet), and the terminal view.
+Not built from the draft (later tickets): Watch live in the header (an approved word, no core behind it yet), and the
+terminal view.
+
+## Mentions, working on a ticket, model per chat and Memory (ORCH-4588, 20 Dec)
+
+The second part of draft E (round 6) of ORCH-4569, as the product now draws it (markup of the running dashboard on
+sample data, no scripts; the looks are in the master, `components.css` "ORCH-4588", gallery entry `#chat-work`).
+
+- `chat-mention.html`: @ in the box opens one list of tickets, spaces, workspaces, people and helpers; the footer
+  says what a pick does.
+- `chat-ask-owner.html`: someone else's ticket picked with # (or Work on a ticket in the + menu or the chat's menu)
+  asks once: "This is Anna's ticket. Work on it anyway?" with Work on it and Not now. The sent message above shows its
+  mention chip and "The helper got the context of PIL-3".
+- `chat-on-ticket.html`: the chat works on the ticket: the tinted line in the box with Leave, the chip in the header
+  (hidden at phone width, the line says it), "Now working on ..." in the chat, the box asks what to do on it.
+- `chat-model.html`: the model of this chat: Auto, Fast, Best and, under More, Haiku, Sonnet and Opus.
+- `chat-meter.html`, `chat-meter-full.html`: the Memory meter: how full, fast replies (for N more min / ran out),
+  the cost so far, Details; near full the warning with Start a fresh chat.
+
+The numbers come from the helper tool's own conversation file (no meter without one); costs are list prices.
