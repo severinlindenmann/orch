@@ -1,0 +1,177 @@
+"""Chats (ORCH-4585): the one Chat record split into chats, the list and what the person does to a chat."""
+
+import json
+
+import pytest
+
+from orch import chat, chatlist, runs, spaces, tickets
+from orch.errors import Refused
+
+ME = "human:marco"
+
+
+def _say(run, text, *extra):
+    code, out, err = run("chat", "say", "--by", ME, "--json", *extra, "--", text)
+    assert code == 0, err
+    return json.loads(out)
+
+
+def _answer(proj, text, reply_to=None, follow=None, mid=None):
+    mid = mid or chat.relay.new_id()
+    return chat.record(proj, mid, "helper", "helper", text, reply_to=reply_to, follow=follow)
+
+
+def test_group_keeps_named_chats_and_splits_old_ones_at_new_conversation():
+    msgs = [
+        {"id": "m_1", "by": "you", "text": "a"},
+        {"id": "m_2", "by": "helper", "text": "b"},
+        {"id": "m_3", "by": "you", "text": "c", "convo_start": True},
+        {"id": "m_4", "by": "you", "text": "back", "chat": "m_1"},  # resumed: it never splits the old chat
+        {"id": "m_5", "by": "helper", "text": "d"},
+    ]
+    assert [m["chat"] for m in chatlist.group(msgs)] == ["m_1", "m_1", "m_3", "m_1", "m_3"]
+
+
+def test_new_chat_answers_and_list(proj, run):
+    first = _say(run, "When is the newsletter due?", "--new")
+    assert first["chat"] == first["id"]
+    a = _answer(proj, "On Tuesday.", reply_to=first["id"], follow=["Who checks it?", " ", "x" * 200])
+    assert a["chat"] == first["id"] and a["follow"] == ["Who checks it?", "x" * 120]
+    second = _say(run, "Plan the website relaunch", "--new")
+    assert second["chat"] == second["id"] != first["id"]
+    rows = chatlist.chats(proj)
+    assert [r["title"] for r in rows] == ["Plan the website relaunch", "When is the newsletter due?"]
+    assert rows[1]["unread"] is True and rows[0]["unread"] is False
+    status = chat.status(proj)
+    assert [c["id"] for c in status["chats"]] == [second["id"], first["id"]]
+
+
+def test_an_answer_without_reply_to_goes_where_the_person_wrote_last(proj, run):
+    one = _say(run, "first", "--new")
+    two = _say(run, "second", "--new")
+    _say(run, "back to the first", "--chat", one["id"])
+    assert _answer(proj, "ok")["chat"] == one["id"]
+    assert chatlist.chats(proj)[0]["id"] == one["id"]  # the chat you write in moves to the top
+    assert two["chat"] in [c["id"] for c in chatlist.chats(proj)]
+
+
+def test_going_back_to_an_older_chat_tells_the_helper_its_last_lines(proj, run):
+    one = _say(run, "Price list for the partners", "--new")
+    _answer(proj, "The list has 12 items.", reply_to=one["id"])
+    _say(run, "Something else", "--new")
+    _say(run, "Add one more item", "--chat", one["id"])
+    gid = tickets.general_id(proj)
+    told = runs.human_waiting(proj, gid)[-1]["text"]
+    assert 'earlier chat, "Price list for the partners"' in told
+    assert "You: The list has 12 items." in told and told.endswith("Add one more item")
+
+
+def test_a_send_with_its_own_id_is_kept_once(proj, run):
+    mid = "m_" + "a" * 16
+    _say(run, "hello", "--new", "--id", mid)
+    again = _say(run, "hello", "--new", "--id", mid)
+    assert again["id"] == mid
+    assert [m["id"] for m in chat.read_day(proj, chat.day_key(proj))["messages"]].count(mid) == 1
+    code, _, err = run("chat", "say", "--by", ME, "--id", "nope", "--", "x")
+    assert code == 2 and "not valid" in err
+
+
+def test_rename_pin_delete_and_undo(proj, run):
+    one = _say(run, "first", "--new")["chat"]
+    assert run("chat", "name", one, "Price list", "--by", ME)[0] == 0
+    assert run("chat", "pin", one, "--by", ME)[0] == 0
+    row = chatlist.chats(proj)[0]
+    assert (row["title"], row["named"], row["pinned"]) == ("Price list", True, True)
+    assert run("chat", "name", one, "", "--by", ME)[0] == 0
+    assert chatlist.chats(proj)[0]["title"] == "first"
+    assert run("chat", "delete", one, "--by", ME)[0] == 0
+    assert chatlist.chats(proj) == []
+    with pytest.raises(Refused):
+        chatlist.messages(proj, one)
+    assert run("chat", "delete", one, "--undo", "--by", ME)[0] == 0
+    assert [c["id"] for c in chatlist.chats(proj)] == [one]
+    assert run("chat", "pin", "m_nothere", "--by", ME)[0] == 2
+
+
+def test_seen_clears_unread(proj, run):
+    one = _say(run, "q", "--new")
+    _answer(proj, "a", reply_to=one["id"])
+    assert chatlist.chats(proj)[0]["unread"] is True
+    chatlist.seen(proj, one["chat"], ME)
+    assert chatlist.chats(proj)[0]["unread"] is False
+
+
+def test_good_not_good_on_answers_only(proj, run):
+    one = _say(run, "q", "--new")
+    a = _answer(proj, "a", reply_to=one["id"])
+    assert run("chat", "rate", a["id"], "good", "--by", ME)[0] == 0
+    assert chatlist.messages(proj, one["chat"])["messages"][-1]["feedback"] == "good"
+    assert run("chat", "rate", a["id"], "none", "--by", ME)[0] == 0
+    assert "feedback" not in chatlist.messages(proj, one["chat"])["messages"][-1]
+    assert run("chat", "rate", one["id"], "bad", "--by", ME)[0] == 2
+
+
+def test_try_again_asks_the_helper_and_marks_the_new_version(proj, run):
+    one = _say(run, "Tuesday or Thursday?", "--new")
+    a = _answer(proj, "Tuesday.", reply_to=one["id"])
+    assert run("chat", "again", a["id"], "--by", ME)[0] == 0
+    told = runs.human_waiting(proj, tickets.general_id(proj))[-1]["text"]
+    assert "try again" in told and f"--reply-to {one['id']}" in told
+    b = _answer(proj, "Thursday: 61 of 100 against 48.")
+    assert b["again_of"] == a["id"] and b["chat"] == one["chat"]
+    assert "again_of" not in _answer(proj, "and one more line")  # only the next answer is the second try
+
+
+def test_only_a_person_changes_chats(proj, run, monkeypatch):
+    one = _say(run, "q", "--new")["chat"]
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert run("chat", "pin", one)[0] == 2
+    assert run("chat", "make", one)[0] == 2
+
+
+def test_card_is_filled_from_the_chat_or_the_helpers_proposal(proj, run):
+    one = _say(run, "The contact form fails on the pricing page", "--new")
+    card = chatlist.proposal(proj, one["chat"])
+    assert card["title"] == "The contact form fails on the pricing page" and card["from_helper"] is False
+    chat.record(
+        proj,
+        chat.relay.new_id(),
+        "helper",
+        "helper",
+        "Ready. Shall I make this a ticket?",
+        refs=[{"kind": "proposal", "title": "Fix the contact form"}],
+    )
+    card = chatlist.proposal(proj, one["chat"])
+    assert card["title"] == "Fix the contact form" and card["from_helper"] is True
+
+
+def test_make_a_ticket_from_a_chat_once_and_undo(proj, run):
+    one = _say(run, "The contact form fails", "--new")
+    _answer(proj, "The address no longer exists.", reply_to=one["id"])
+    code, out, err = run("chat", "make", one["chat"], "--title", "Fix the contact form", "--by", ME, "--json")
+    assert code == 0, err
+    made = json.loads(out)
+    t = tickets.load(proj, made["id"])
+    assert t["title"] == "Fix the contact form" and "You: The contact form fails" in t["note"]
+    texts = [h.get("text") for h in t["history"]]
+    assert "The address no longer exists." in texts
+    again = chatlist.make(proj, one["chat"], by=ME)
+    assert again["id"] == made["id"] and again["again"] is True
+    assert chatlist.chats(proj)[0]["made"]["key"] == t["key"]
+    chatlist.unmake(proj, one["chat"], ME)
+    assert tickets.load(proj, made["id"])["status"] == "dropped"
+    assert chatlist.chats(proj)[0]["made"] is None
+
+
+def test_make_a_space_and_an_epic(proj, run):
+    one = _say(run, "Plan the website relaunch", "--new")["chat"]
+    made = chatlist.make(proj, one, "space", by=ME)
+    sp = spaces.load(proj, made["space"])
+    assert sp["name"] == "Plan the website relaunch"
+    assert tickets.load(proj, made["id"]).get("space") == made["space"]
+    two = _say(run, "Move the shop", "--new")["chat"]
+    epic = chatlist.make(proj, two, "epic", steps=["Pick a host", "Move the data"], by=ME)
+    assert tickets.load(proj, epic["id"]).get("epic") is True
+    kids = [tickets.load(proj, c) for c in epic["children"]]
+    assert [k["title"] for k in kids] == ["Pick a host", "Move the data"]
+    assert all(k["parent"] == epic["id"] for k in kids)

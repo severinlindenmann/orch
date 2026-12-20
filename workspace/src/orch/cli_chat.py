@@ -36,6 +36,10 @@ def add_parsers(sub, common) -> None:
     x = s.add_parser("say", parents=[common], help="a person writes in Chat from the dashboard")
     x.add_argument("text", nargs="?", default="", help="the words (may be empty when --file is given)")
     x.add_argument("--new", action="store_true", help="start a new conversation")
+    x.add_argument("--chat", help="write in this chat (its id, from orch chat chats)")
+    x.add_argument(
+        "--id", dest="mid", help="the message's own id (m_ and 16 letters): a second send is kept once"
+    )
     x.add_argument("--ticket", help="write in this ticket's chat (and tell its helper)")
     x.add_argument("--name", help="the name the person typed (shown as typed, not signed in)")
     x.add_argument(
@@ -55,6 +59,41 @@ def add_parsers(sub, common) -> None:
         metavar="LINE",
         help="with a long answer: one short line that says it (shown first; the answer opens in full)",
     )
+    x.add_argument(
+        "--follow",
+        action="append",
+        default=[],
+        metavar="QUESTION",
+        help="a short follow-up question (up to 3)",
+    )
+    x = s.add_parser("chats", parents=[common], help="the list of chats, newest first")
+    x = s.add_parser("show", parents=[common], help="one chat's messages")
+    x.add_argument("chat")
+    x = s.add_parser("name", parents=[common], help="rename a chat (empty: its first words again)")
+    x.add_argument("chat")
+    x.add_argument("title", nargs="?", default="")
+    x = s.add_parser("pin", parents=[common], help="pin a chat on top of the list")
+    x.add_argument("chat")
+    x.add_argument("--off", action="store_true", help="unpin it")
+    x = s.add_parser("delete", parents=[common], help="take a chat off the list (Undo: --undo)")
+    x.add_argument("chat")
+    x.add_argument("--undo", action="store_true", help="put it back")
+    x = s.add_parser("seen", parents=[common], help="mark a chat as read")
+    x.add_argument("chat")
+    x = s.add_parser("rate", parents=[common], help="Good or Not good on an answer")
+    x.add_argument("message_id")
+    x.add_argument("value", choices=("good", "bad", "none"))
+    x = s.add_parser("again", parents=[common], help="ask the helper to try an answer again")
+    x.add_argument("message_id")
+    x = s.add_parser("card", parents=[common], help="what a ticket made from a chat would say")
+    x.add_argument("chat")
+    x = s.add_parser("make", parents=[common], help="make a chat a ticket, a space or an epic")
+    x.add_argument("chat")
+    x.add_argument("--kind", choices=("ticket", "space", "epic"), default="ticket")
+    x.add_argument("--title")
+    x.add_argument("--step", action="append", default=[], help="a ticket inside the epic (repeat)")
+    x = s.add_parser("unmake", parents=[common], help="undo making a ticket from a chat")
+    x.add_argument("chat")
     x = s.add_parser("make-ticket", parents=[common], help="make a ticket from a Chat proposal")
     x.add_argument("message_id")
     x.add_argument("--title")
@@ -216,7 +255,9 @@ def dispatch(args, root: Path) -> bool:
             r = chat.reply_ticket(root, args.ticket, args.text, args.summary)
             _out(args, r, f"Saved in the chat of {r['key']}.")
             return True
-        r = chat.reply(root, args.text, args.ticket or gid or "", args.reply_to, refs, args.summary)
+        r = chat.reply(
+            root, args.text, args.ticket or gid or "", args.reply_to, refs, args.summary, args.follow
+        )
         _out(args, r, "Sent." if r["sent"] else "Saved in the chat.")
     elif args.sub == "say":
         who = tickets.acting_by(args)
@@ -235,13 +276,65 @@ def dispatch(args, root: Path) -> bool:
             return True
         if args.name:
             raise Refused("--name goes with --ticket.")
-        r = chat.say(root, args.text, who, new=args.new, files=args.file)
+        r = chat.say(root, args.text, who, new=args.new, files=args.file, chat=args.chat, mid=args.mid)
         _out(
             args, r, "Sent." if r["sent"] else "Saved. It reaches your phone once the workspace is connected."
         )
+    elif args.sub in CHAT_LIST_SUBS:
+        _dispatch_chats(args, root)
     else:
         return _dispatch_dm(args, root)
     return True
+
+
+CHAT_LIST_SUBS = ("chats", "show", "name", "pin", "delete", "seen", "rate", "again", "card", "make", "unmake")
+
+
+def _dispatch_chats(args, root: Path) -> None:
+    """The list of chats (ORCH-4585): what the Chat page does to a chat."""
+    from orch import chatlist
+
+    who = tickets.acting_by(args) if args.sub not in ("chats", "show", "card") else None
+    s = args.sub
+    if s == "chats":
+        d = chatlist.chats(root)
+        _out(
+            args,
+            d,
+            "\n".join(f"{'* ' if c['pinned'] else ''}{c['title']}  ({c['id']})" for c in d)
+            or "No chats yet.",
+        )
+    elif s == "show":
+        d = chatlist.messages(root, args.chat)
+        _out(args, d, "\n".join(f"{m['by']}: {m.get('text', '')}" for m in d["messages"]))
+    elif s == "name":
+        d = chatlist.rename(root, args.chat, args.title, who)
+        _out(
+            args,
+            d,
+            f"Renamed to {d['title']}." if d["title"] else "The chat is named by its first words again.",
+        )
+    elif s == "pin":
+        d = chatlist.pin(root, args.chat, not args.off, who)
+        _out(args, d, "Pinned." if d["pinned"] else "Unpinned.")
+    elif s == "delete":
+        d = chatlist.delete(root, args.chat, args.undo, who)
+        _out(args, d, "Chat deleted." if d["deleted"] else "Chat is back.")
+    elif s == "seen":
+        _out(args, chatlist.seen(root, args.chat, who), "Marked as read.")
+    elif s == "rate":
+        d = chatlist.feedback(root, args.message_id, args.value, who)
+        _out(args, d, "Thanks, noted." if d["feedback"] else "Taken back.")
+    elif s == "again":
+        _out(args, chatlist.again(root, args.message_id, who), "Asked the helper to try again.")
+    elif s == "card":
+        d = chatlist.proposal(root, args.chat)
+        _out(args, d, d["title"])
+    elif s == "make":
+        d = chatlist.make(root, args.chat, args.kind, args.title, args.step, who)
+        _out(args, d, f"{d['key']} made.")
+    elif s == "unmake":
+        _out(args, chatlist.unmake(root, args.chat, who), "Undone.")
 
 
 def _sorted(args, root: Path) -> None:
