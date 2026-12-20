@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import checks, firewall, pinned, runstate
-from .fleetfile import FleetFile, Refused
+from .fleetfile import FleetFile, Refused, workspace_addons
 
 SUPPORTED = {("ubuntu", "24.04"), ("debian", "12"), ("debian", "13")}
 SERVICE_PORT = {"relay": 8103, "publish": 8102}
@@ -383,8 +383,9 @@ def status(d: Path | None = None) -> dict:
 
 
 def tool_addons(ff: FleetFile) -> list[str]:
-    """The add-ons of the shared orch: the workspaces' ones, and fleet itself (its checks run from there)."""
-    return sorted({"fleet", *(a for w in ff.data.get("workspaces", []) for a in w.get("addons", []))})
+    """The add-ons of the shared orch: the workspaces' ones (relay and publish too when they connect), and fleet
+    itself (its checks run from there)."""
+    return sorted({"fleet", *(a for w in ff.data.get("workspaces", []) for a in workspace_addons(w))})
 
 
 def setup(ff: FleetFile, sysm, store, paths: Paths | None = None, steps: Steps | None = None,

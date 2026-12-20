@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 
 from . import pinned, runstate
-from .fleetfile import FleetFile, Refused
+from .fleetfile import FleetFile, Refused, workspace_addons
 
 ORCH = pinned.TOOL_BASE / "current" / "venv" / "bin" / "orch"
 
@@ -132,11 +132,12 @@ def addons(w: dict, me: AsUser, paths, steps) -> str:
     listed = data.get("active", {}) if isinstance(data, dict) else None
     if not isinstance(listed, dict):  # a broken file stops only this workspace
         raise unreadable
-    missing = [a for a in w.get("addons", []) if a not in listed]
+    want = workspace_addons(w)
+    missing = [a for a in want if a not in listed]
     for a in missing:
         me.orch_cmd(w["folder"], "addon", "add", a, "--yes")
     if not missing:
-        return steps(f"{w['name']}: add-ons", "ok", ", ".join(w.get("addons", [])) or "none")
+        return steps(f"{w['name']}: add-ons", "ok", ", ".join(want) or "none")
     return steps(f"{w['name']}: add-ons", "changed", "turned on: " + ", ".join(missing))
 
 

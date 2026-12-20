@@ -438,6 +438,16 @@ def parse(text: str, path: Path | str = "fleet.yaml", secret_check=None) -> Flee
     return FleetFile(Path(path), _check(data, lines), lines)
 
 
+def workspace_addons(w: dict) -> list[str]:
+    """The add-ons a workspace needs: its own list, and relay and publish when it is connected to them
+    (relay: true, a publish block); without them it cannot connect (harness VM, ORCH-4483)."""
+    out = list(w.get("addons", []))
+    for name, on in (("relay", w.get("relay")), ("publish", w.get("publish"))):
+        if on and name not in out:
+            out.append(name)
+    return out
+
+
 def load(path: Path | str, secret_check=None) -> FleetFile:
     p = Path(path)
     try:

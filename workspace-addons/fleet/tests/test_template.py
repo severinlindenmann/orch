@@ -54,7 +54,7 @@ def test_bootstrap_needs_root_and_a_file(capsys):
 def test_shared_orch_always_has_fleet():
     from test_apply import _ff
 
-    assert serversetup.tool_addons(_ff()) == ["dashboard", "fleet", "services", "usage"]
+    assert serversetup.tool_addons(_ff()) == ["dashboard", "fleet", "publish", "relay", "services", "usage"]
 
 
 @pytest.mark.parametrize("writes_own", [False, True])

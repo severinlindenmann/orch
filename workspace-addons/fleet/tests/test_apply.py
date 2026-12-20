@@ -150,7 +150,7 @@ def test_two_workspaces_then_nothing_to_change(srv, st, state_dir):
     assert acc["rule"]["limits"] == [{"value": 100, "unit": "$", "period": "month"}]
     assert srv.only_keys == {"kunde-a": True, "kunde-b": True}
     added = json.loads((srv.p("/home/kunde-b/workspace") / ".orch/addons.json").read_text())["active"]
-    assert set(added) == {"dashboard", "usage"}
+    assert set(added) == {"dashboard", "usage", "relay", "publish"}  # relay: true and publish turn theirs on
     assert not any("sk-test" in " ".join(a) for a in srv.ran)  # the key only ever on stdin
     assert "sk-test" not in json.dumps(lines) and "sk-test" not in (state_dir / "state.json").read_text()
 
@@ -298,5 +298,14 @@ def test_apply_brings_the_shared_orch_to_the_files_addons(monkeypatch):
     )
     commit = ff.data["releases"]["orch"]["commit"]
     assert got == [(commit, serversetup.tool_addons(ff))]
-    assert {"fleet", "usage", "dashboard"} <= set(got[0][1])
+    assert {"fleet", "usage", "dashboard", "relay", "publish"} <= set(got[0][1])
     assert lines == [("orch", "ok", commit[:12])]
+
+
+def test_workspace_addons_adds_relay_and_publish_only_when_connected():
+    """A workspace with relay: true or a publish block gets those add-ons, else connecting is refused
+    ("The relay add-on is not turned on in this workspace", Debian 13 harness VM, ORCH-4483)."""
+    w = {"addons": ["dashboard"], "relay": True, "publish": {"files": True}}
+    assert fleetfile.workspace_addons(w) == ["dashboard", "relay", "publish"]
+    assert fleetfile.workspace_addons({"addons": ["relay"], "relay": True, "publish": False}) == ["relay"]
+    assert fleetfile.workspace_addons({"relay": False}) == []
