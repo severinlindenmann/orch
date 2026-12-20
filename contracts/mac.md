@@ -174,14 +174,26 @@ Allowed). **The workspace** checks its own second lock before it sends. A helper
 | `mac.tell` | Allowed | `{text, options?}`: `text` up to 500 characters, `options` 2 to 4 | `{answer?}` |
 | `mac.cancel` | always | `{request}` | none: ends an open ask card |
 | `mac.check` | always | `{round: "kr_…", nw: "<32 bytes, base64url>"}`: the workspace's nonce of the key check (§2.6) | none |
+| `mac.session` | Off (Mouse and keyboard; Off or Ask only) | `{minutes: 1-15, apps: [bundle id] 1-5, sites: [host] 0-5, why ≤ 200}`; a browser needs sites | `{sid, ends_ms, apps, sites}` (sid starts with `ms_`) |
+| `mac.control` | inside the running session of this workspace and ticket | `{sid, steps: [step] 1-20, read_after?}` (steps: design note ORCH-4660 §3) | `{done, stopped?, failed?: {step, why}, screen?}` |
+| `mac.screen_read` | inside the session | `{sid, depth?: 1-30}` | `{app, window, address?, items: [{el, role, title?, value?, x, y, w, h}]}`, at most 1500 items, 64 KB |
+| `mac.session_end` | always | `{sid}` | `{ended: true}` |
 
-`mac.cancel` and `mac.check` are **not counted** in the relay's request limits (they have their own limit of 20 a minute per pair). `mac.check` needs reach rules 1 to 3 but not the
+`mac.cancel`, `mac.check` and `mac.session_end` are **not counted** in the relay's request limits (they have their own limit of 20 a minute per pair). `mac.control` and `mac.screen_read` count in their own bucket per pair (`ctl_per_minute`, `ctl_per_day`), not in the day count of the other actions. `mac.check` needs reach rules 1 to 3 but not the
 tick (the key check comes before it); every other action needs all four. The relay checks that the action is on this
 list and counts, it never reads args or results. The wave 1 rules for what each action may touch (folders by `f_…` id and
 never a typed path, no aliases, the block list, plain documents only for `open_file`, the ask card with no default
 button and a 1 s delay, `tell` in a labelled frame, "always for this ticket" as a 7-day grant bound to the workspace's sign key, the
 ticket, the action and the exact folder or host; a run that read something from the Mac asks again) are in the design
 note §3.2 and are built by ORCH-4451 and ORCH-4452.
+
+**Wave 2: the watched session (ORCH-4580, design note ORCH-4660).** Mouse and keyboard act only inside a session the
+person allowed on the Mac's own card (no "Always") or started in Companion's menu: at most 15 minutes, 1 to 5 apps by
+bundle id (a fixed never-list: terminals, code editors, System Settings, password managers, Companion, the system's
+sign-in windows), sites for a browser. It ends on Stop, on any key, click or scroll of the person or a mouse move of 4
+points, on lock, sleep or screen saver, on a never-listed app in front, when Companion cannot watch the input, after 60 s
+of secure input, or when the minutes are over; only the person may Resume within 30 s. A request for a session that is
+not running is refused `no_session`, one for a session that ended `stopped_<why>`.
 
 ### 2.4 Life of a request
 
