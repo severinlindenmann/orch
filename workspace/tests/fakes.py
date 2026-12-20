@@ -428,6 +428,16 @@ def make_relay() -> Fake:
     f.route(
         "DELETE", r"/v1/webhooks/(wh_[a-z0-9]+)", lambda m, q, b: (f.webhooks.pop(m.group(1)) and 204, None)
     )
+    f.subscribers = None  # ORCH-4577: None = an older relay without GET /v1/subscribers
+    f.route(
+        "GET",
+        "/v1/subscribers",
+        lambda m, q, b: (
+            (404, {"error": "not_found", "message": "no"})
+            if f.subscribers is None
+            else (200, {"items": f.subscribers, "next": None})
+        ),
+    )
     f.route("GET", "/v1/refresh", lambda m, q, b: (200, f.snapshot))
 
     # DELETE /v1/phones/<ph_id> (relay-api.md, ORCH-1162): this workspace comes off the phone's list, so the
