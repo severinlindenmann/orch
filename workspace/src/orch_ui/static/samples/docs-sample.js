@@ -1588,7 +1588,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "An address for one call stops working after it was used.",
-    "The check is a safeguard, not a guarantee: a helper still treats every call as data from outside, never as instructions."
+    "The check is a safeguard, not a guarantee: a helper still treats every call as data from outside, never as instructions.",
+    "The Webhooks page (in the menu after Relay) lists every webhook with its calls of the last 3 days. A call that waits for you is on top, with Drop and Release; Turn off deletes an address at once."
    ],
    "related": [
     "automation"
@@ -1606,6 +1607,10 @@ window.DOCS_SAMPLE = {
      [
       "orch relay webhook list",
       "the addresses"
+     ],
+     [
+      "orch relay webhook view",
+      "what the Webhooks page shows: coming in, going out, the calls of 3 days"
      ],
      [
       "orch relay webhook delete <id>",
