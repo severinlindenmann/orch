@@ -21,6 +21,7 @@ workspace/tests/ci_times_windows.json  # measured seconds per existing test, key
 # Signed messages (owner request 20 Nov 2026, ORCH-1027; design choices taken 21 Nov, ORCH-1198): R4.1 lists signing
 # as an owner-only concept and he asked for this one. Only the files that are about it:
 contracts/msgsig.md
+contracts/mac.md                     # a person's Mac: sealing, key check, signed mac messages (ORCH-4450)
 contracts/vectors/msgsig-v1.json
 mobile/OrchMobileTests/Fixtures/msgsig-v1.json
 mobile/OrchMobile/MessageSignature.swift

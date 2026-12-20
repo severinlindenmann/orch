@@ -1137,7 +1137,7 @@ orch Companion on a person's Mac can be asked by the helpers of the workspaces t
 screenshot, read a file, open a link. The relay is the post office between the two. It checks who may reach whom and
 how often, and it carries sealed messages; it never opens them. Design: ORCH-4449 (`companion-mac-design-note`),
 code: `relay/src/mac.rs`, `relay/src/macsig.rs`. The other contracts that belong to it: `msgsig.md` "Version 2",
-`relay-signin.md` "A Mac signs in", `message-standard.md` §13 (the `mac` messages), `crypto.md` §4 (sealing and key
+`relay-signin.md` "A Mac signs in", `mac.md` §2 (the `mac` messages), `mac.md` §1 (sealing and key
 check). Test examples: `vectors/msgsig-v2-p256.json`, `vectors/mac-seal-v1.json`, `vectors/mac-check-v1.json`
 (made by `scripts/gen_mac_vectors.py`).
 
@@ -1204,7 +1204,7 @@ step, callback `orch-companion://signin/back`) is in `relay-signin.md` "A Mac si
 | PUT | `/v1/computer/workspaces` | `{items: ["ws_…", …]}` (at most 50): the whole list of ticked workspaces | `200 {items}` (duplicates dropped). A workspace that does not pass rules 1-3 → `403 not_reachable` and nothing changes. `422 invalid` for a bad list |
 | GET | `/v1/computer/live` | `Last-Event-ID` (optional) | An event stream (`text/event-stream`), see below |
 | POST | `/v1/computer/ack` | `{id: "mq_…"}` | `200 {id, status: "taken"}` (also when called again). `404 not_found` (no such request for this Mac), `410 gone` (it ran out before the Mac took it: the workspace was told `not_delivered`), `403 not_reachable` |
-| POST | `/v1/computer/results` | `{envelope}`: a `mac_result` or a `mac_check`, `sig_v` 2, purpose `msg`, signed with the Mac's sign key (fields: message-standard.md §13) | `201 {id, status: "stored"}`; `200 {id, status: "duplicate"}` for the same bytes again; `409 replayed` for the same id with other bytes; `409 no_request` (a `mac_result` whose `reply_to` is no open request from that workspace to this Mac, or one that was answered already); `403 not_reachable`; `422` with the msgsig codes (`bad_envelope`, `missing_signature`, `unknown_key`, `bad_signature`, `bad_json`, `bad_field`), `403 wrong_sender` (`from` is not this Mac) |
+| POST | `/v1/computer/results` | `{envelope}`: a `mac_result` or a `mac_check`, `sig_v` 2, purpose `msg`, signed with the Mac's sign key (fields: `mac.md` §2) | `201 {id, status: "stored"}`; `200 {id, status: "duplicate"}` for the same bytes again; `409 replayed` for the same id with other bytes; `409 no_request` (a `mac_result` whose `reply_to` is no open request from that workspace to this Mac, or one that was answered already); `403 not_reachable`; `422` with the msgsig codes (`bad_envelope`, `missing_signature`, `unknown_key`, `bad_signature`, `bad_json`, `bad_field`), `403 wrong_sender` (`from` is not this Mac) |
 | POST | `/v1/computer/signout` | – | `204`. The token ends, the keys stay for a new sign-in, every request still waiting gets `not_delivered` |
 | POST | `/v1/computer/blobs` | the sealed file (`OMS1…`, raw bytes), `Content-Length` | `201 {blob_id: "b_…", size, sha256}`. The signature covers the SHA-256 of these bytes (the token is checked first, the signature when the body is in) |
 | GET | `/v1/computer/blobs/<id>` | – | the sealed file, only for the addressee of a stored message that names it (else `404`) |
@@ -1230,7 +1230,7 @@ once.
 | PUT | `/v1/mac/on` | `{on: bool}` | `200 {on, by, at, workspace_on, workspace_at}`: This Mac on or off for this workspace (Personal sets it; off by default). `on`, `by`, `at` are the admin's switch (read only here) |
 | PUT | `/v1/mac/seal-key` | `{envelope}`: the workspace's seal key, `sig_v` 1 (Ed25519), purpose `seal-key`, signed by the workspace's registered key, signed bytes `{"v":1,"ws":"ws_…","name":"…","seal":"<65 bytes SEC1 uncompressed, base64url>","created_ms":<int > 0, at most 5 minutes ahead of the relay's clock>}` (exactly these five fields; `name` 1-80 characters, no control characters) | as the Mac's `PUT /v1/computer/seal-key`: `201`, `200`, `409 stale`, `422`, `403 wrong_sender` (`ws` is another workspace). The workspace sends a new one every 24 h |
 | GET | `/v1/mac/devices` | – | `{on, by, at, workspace_on, workspace_at, items: [{id: "ph_…", name, kind: "computer", person: {id, name}, online, last_seen, ticked, sign_key: {alg: "p256", public_key, key_id}, seal}]}`: the signed-in Macs of the workspace's owners that pass rules 1-3 (`ticked` says rule 4). `online` = the Mac has a stream open now. `seal` = the Mac's signed statement or `null` |
-| POST | `/v1/mac/requests` | `{envelope}`: a `mac` request, `sig_v` 1, purpose `msg`, signed with the workspace's key (fields: message-standard.md §13) | `201 {id, status: "queued"}`; `200 {id, status: "duplicate"}` for the same bytes again; see the checks below |
+| POST | `/v1/mac/requests` | `{envelope}`: a `mac` request, `sig_v` 1, purpose `msg`, signed with the workspace's key (fields: `mac.md` §2) | `201 {id, status: "queued"}`; `200 {id, status: "duplicate"}` for the same bytes again; see the checks below |
 | GET | `/v1/mac/results?wait=0..30` | – | `{items: [item]}`, oldest first, at most 50, until acked. Long-polls up to `wait` seconds (default 0) when nothing waits. `422 invalid` for a bad `wait` |
 | POST | `/v1/mac/results/ack` | `{ids: ["mr_…"\|"ma_…"\|"mk_…", …]}` (1-100) | `200 {acked: n}`. The rows and their files go now; an id that is not this workspace's is skipped |
 | POST | `/v1/mac/blobs` | the sealed file (`OMS1…`, raw bytes) | `201 {blob_id, size, sha256}` (checks as for a Mac's upload) |
@@ -1250,7 +1250,7 @@ A result item is `{seq, id, kind, from, to, envelope, action?, reply_to?, status
 |---|---|
 | `401 unauthorized` | workspace token |
 | `422` msgsig codes | the workspace's key: no usable key `unknown_key`, `key_withdrawn`, `key_blocked` (as `POST /v1/messages`); then envelope, key id, signature, strict reading: `bad_envelope`, `missing_signature`, `unknown_key`, `bad_signature`, `bad_json` |
-| `422 bad_field` | the signed bytes must hold exactly `v` 1, `id`, `from`, `to`, `type` `"mac"`, `action`, `created_ms`, `expires_ms`, `sealed`, nothing else; `id` = `mq_` + 26 Crockford base32 characters (capital letters, no I L O U); `to` = `ph_` + 10; `action` from the list in message-standard.md §13; `expires_ms` > `created_ms` and at most `created_ms` + 120000; `created_ms` at most 60 s ahead of the relay's clock and `expires_ms` at most 3 minutes from now (no request made for later); `sealed` as in §13 |
+| `422 bad_field` | the signed bytes must hold exactly `v` 1, `id`, `from`, `to`, `type` `"mac"`, `action`, `created_ms`, `expires_ms`, `sealed`, nothing else; `id` = `mq_` + 26 Crockford base32 characters (capital letters, no I L O U); `to` = `ph_` + 10; `action` from the list in `mac.md` §2; `expires_ms` > `created_ms` and at most `created_ms` + 120000; `created_ms` at most 60 s ahead of the relay's clock and `expires_ms` at most 3 minutes from now (no request made for later); `sealed` as in `mac.md` §2.2 |
 | `403 wrong_sender` | `from` is not the calling workspace |
 | `200 duplicate` / `409 replayed` | the id is known: the same signed bytes → `duplicate`, other bytes → `replayed` (msgsig.md step 6) |
 | `422 expired` | `expires_ms` has passed |
@@ -1284,7 +1284,7 @@ header; the Mac and the workspace count again on their side):
 `mac.cancel` and `mac.check` are not counted in the request limits; they have their own fixed limit of 20 a minute per
 workspace and Mac pair. The first three are an admin setting (below).
 
-**Files** are sealed by the sender before upload (`crypto.md` §4): the relay checks only the size (at most 25 MB of
+**Files** are sealed by the sender before upload (`mac.md` §1): the relay checks only the size (at most 25 MB of
 plaintext, so at most 25 MiB + 89 bytes sealed) and the start `OMS1`, seals the bytes again with its own master key (AAD
 `mac:<blob_id>`) and keeps them as files in the folder `mac-blobs/` of its data folder, not in the database, so a
 backup can leave the folder out. A workspace uploads only while both switches (rules 2 and 3) are on, else
@@ -1323,7 +1323,7 @@ Fields added to older objects:
 **What the relay sees, and what it does not.** It sees which workspace uses which Mac, the action name, the times,
 the sizes and the result status. It never sees arguments, results or files: they are sealed (HPKE) before they reach
 it, and it cannot make the Mac act, because the Mac checks the workspace's signature and the key check the person
-did (`crypto.md` §4). A relay that lies about keys is the one thing sealing cannot stop alone; the key check exists
+did (`mac.md` §1). A relay that lies about keys is the one thing sealing cannot stop alone; the key check exists
 for that.
 
 ## Sign in with the relay (Login 3, ORCH-3033)
