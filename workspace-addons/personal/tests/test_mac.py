@@ -484,3 +484,65 @@ def test_a_helper_cannot_change_the_second_lock_through_the_page(ws, rig, monkey
         server._act(ws, "mac_feature", {"feature": "clipboard", "on": False})
     with pytest.raises(mac.Refused, match="Only the person"):
         server._act(ws, "mac_code_b", {"code": "123456"})
+
+
+def test_a_checked_mac_with_another_key_needs_a_new_check_on_the_page_and_home(ws, rig):
+    """ORCH-4453: the page and Home say which Mac changed, and a new check clears it."""
+    from orch_personal import server
+
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    mid = relay.mac.id
+    was = mac.load(ws)["macs"][mid]["fingerprint"]
+    with mac.locked(ws) as st:  # the Mac shows another key than the one the person checked
+        st["macs"][mid]["sign_key"] = "AAAA"
+    m = server._mac_page(ws)["macs"][0]
+    assert m["checked"] is False and m["changed_ms"] and m["was"] == was and m["was_checked_at"]
+    home = api.today(ws, api.Who(helper=False, by="human:anna"))
+    tile = next(t for t in home["parts"] if t["part"] == "mac")
+    assert tile["state"] == "stopped" and tile["status"] == "1 of 1 stopped"
+    assert any(
+        n["part"] == "mac" and n["tone"] == "bad" and "needs a new check" in n["title"]
+        for n in home["needs_you"]
+    )
+    import hashlib
+
+    with mac.locked(ws) as st:  # a new round for the Mac as it is now (the Mac side is covered by _check)
+        now = mac._now_ms()
+        st["rounds"]["mr_again"] = {
+            "state": "codes",
+            "mac": mid,
+            "at_ms": now,
+            "codes_ms": now,
+            "code_a": "111111",
+            "code_b": hashlib.sha256(b"orch-mac-b222222").hexdigest(),
+            "sign_key": st["macs"][mid]["sign_key"],
+        }
+    assert server._mac_page(ws)["code"]["until_ms"] == now + mac.ROUND_MS
+    server._act(ws, "mac_code_b", {"code": "222 222"})
+    m = server._mac_page(ws)["macs"][0]
+    assert m["checked"] is True and not m.get("changed_ms") and not m.get("was")
+
+
+def test_the_page_lists_what_helpers_asked_the_mac_and_home_shows_the_macs(ws, rig, monkeypatch):
+    from orch_personal import server
+
+    relay, pub, _ = rig
+    home = api.today(ws, api.Who(helper=False, by="human:anna"))
+    tile = next(t for t in home["parts"] if t["part"] == "mac")
+    assert tile["state"] == "attn"  # no Mac checked yet
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    r = mac.send(ws, who, "mac.screenshot", {"target": "window"})
+    relay.mac_answers(pub)
+    mac.wait_for(ws, r["id"], 5)
+    monkeypatch.delenv("ORCH_RUN")
+    page = server._mac_page(ws)
+    assert page["workspace"] == "Pilatus" and page["code"] is None
+    row = page["lately"][0]
+    assert row["what"] == "Screenshot" and row["ended"] == "done" and row["ticket"] == "t_abc123"
+    assert not any(x.get("action") for x in page["lately"])  # never the raw request
+    store.update_settings(ws, lambda d: d["parts"]["mac"].setdefault("features", {}).update(files_put=False))
+    home = api.today(ws, api.Who(helper=False, by="human:anna"))
+    tile = next(t for t in home["parts"] if t["part"] == "mac")
+    assert tile["macs"][0]["name"] and tile["uses"].endswith("off here: Put a file")

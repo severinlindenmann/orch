@@ -347,6 +347,12 @@ def refresh_devices(root: Path, st: dict) -> list[dict]:
             continue
         m = st["macs"].setdefault(mid, {})
         if m.get("sign_key") != sk:
+            if m.get("checked") or m.get(
+                "changed_ms"
+            ):  # a checked Mac now shows another key: the page says so
+                m["was"] = m.get("was") or m.get("fingerprint")
+                m["was_checked_at"] = m.get("was_checked_at") or m.get("checked_at")
+                m["changed_ms"] = _now_ms()
             m.update({"sign_key": sk, "checked": False, "checked_at": None, "seal": None, "seal_ms": 0})
         m.update(
             {
@@ -457,7 +463,13 @@ def pending_code(st: dict) -> dict | None:
     for rid, r in sorted(st["rounds"].items(), key=lambda kv: -kv[1].get("at_ms", 0)):
         if r.get("state") == "codes" and now - r.get("codes_ms", 0) < ROUND_MS:
             m = st["macs"].get(r["mac"]) or {}
-            return {"round": rid, "mac": r["mac"], "name": m.get("name"), "code_a": r["code_a"]}
+            return {
+                "round": rid,
+                "mac": r["mac"],
+                "name": m.get("name"),
+                "code_a": r["code_a"],
+                "until_ms": r.get("codes_ms", 0) + ROUND_MS,
+            }
     return None
 
 
@@ -486,6 +498,8 @@ def check_code_b(root: Path, code: str) -> dict:
             else:
                 r["state"] = "done"
                 m.update({"checked": True, "checked_at": _now_ms()})
+                for k in ("was", "was_checked_at", "changed_ms"):
+                    m.pop(k, None)
                 out = {
                     "mac": r["mac"],
                     "name": m.get("name"),
@@ -925,7 +939,22 @@ def status(root: Path) -> dict:
         "relay_switch": bool(sw.get("on")),
         "workspace_on": bool(sw.get("workspace_on")),
         "macs": [
-            {k: m.get(k) for k in ("id", "name", "online", "ticked", "checked", "fingerprint", "last_seen")}
+            {
+                k: m.get(k)
+                for k in (
+                    "id",
+                    "name",
+                    "online",
+                    "ticked",
+                    "checked",
+                    "fingerprint",
+                    "last_seen",
+                    "checked_at",
+                    "was",
+                    "was_checked_at",
+                    "changed_ms",
+                )
+            }
             for m in macs
         ],
         "code": code,

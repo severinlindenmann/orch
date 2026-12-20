@@ -97,6 +97,8 @@ OPS = (
     "wa_finish",
     "wa_helpers",
     "wa_delete",
+    "mac_feature",
+    "mac_code_b",
 )
 INBOX = ("mail", "messages")
 
@@ -504,9 +506,57 @@ def _mac_page(root: Path, fresh: bool = True) -> dict:
     if not fresh:
         return {**out, "on": True}
     try:
-        return {**out, **mac_mod.status(root)}
+        got = mac_mod.status(root)
     except Refused as e:  # the relay is not reachable or not set up: show the part, say why
-        return {**out, "on": True, "macs": [], "code": None, "problem": str(e)}
+        got = {"on": True, "macs": [], "code": None, "problem": str(e)}
+    return {**out, **got, "workspace": mac_mod._ws_name(root), "lately": mac_lately(root)}
+
+
+# how a request to the Mac ended, in the person's words (the Activity list of This Mac)
+_ENDED = {
+    "done": "done",
+    "refused": "you said no on the Mac",
+    "failed": "allowed, but it did not work on the Mac",
+    "expired": "you did not answer on the Mac in time",
+    "cancelled": "cancelled",
+    "not_delivered": "your Mac did not answer",
+    "no_answer": "your Mac did not answer",
+    "unreadable": "the answer could not be opened here",
+    "refused_relay": "the relay refused it",
+    "open": "waiting for your Mac",
+}
+
+
+def mac_lately(root: Path, days: int = 7, limit: int = 20) -> list[dict]:
+    """What helpers asked the Mac in the last days, newest first: the feature, which Mac, how it ended, the ticket."""
+    from . import mac as mac_mod
+
+    since = mac_mod._now_ms() - days * 86_400_000
+    st = mac_mod.load(root)
+    rows = []
+    for rec in sorted(st["requests"].values(), key=lambda r: -int(r.get("at_ms") or 0)):
+        at = int(rec.get("at_ms") or 0)
+        if at < since or rec.get("action") in ("mac.cancel", "mac.check"):
+            continue
+        label = mac_mod.ACTIONS.get(rec.get("action"), (None,))[0]
+        if not label:
+            continue
+        ended = _ENDED.get(rec.get("state"), "waiting for your Mac")
+        if rec.get("state") == "refused" and rec.get("decided") in ("rule", "off"):
+            ended = "the rule on your Mac said no"
+        m = st["macs"].get(rec.get("mac")) or {}
+        rows.append(
+            {
+                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at / 1000)),
+                "what": label,
+                "mac": m.get("name") or "Your Mac",
+                "ended": ended,
+                "ticket": rec.get("ticket") or None,
+            }
+        )
+        if len(rows) >= limit:
+            break
+    return api._with_keys(root, rows)
 
 
 def _upload_start(size) -> dict:

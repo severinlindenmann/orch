@@ -5041,3 +5041,21 @@ a.plan-ask:hover{text-decoration:underline}
   .wh-list .rlog-item>summary>.chev{grid-column:4;grid-row:1}
   .wh-list .rlog-item>summary>.rlog-who{display:none}
 }
+/* Code check (ORCH-4453, owner pick A): a short code shown here to type elsewhere, and a field for the code that
+   comes back, side by side; stacked on a phone. .code-show.is-spent = the code is used up. .list-group-h names a
+   group of rows inside one card. */
+.code-check{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.code-check>*{display:grid;gap:var(--s2);align-content:start;padding:var(--s4);min-width:0}
+.code-check>*+*{border-left:1px solid var(--border)}
+.code-show{margin:0;font-family:var(--font-mono);font-size:var(--fs-5);line-height:var(--s7);font-weight:600;letter-spacing:.12em;color:var(--text);font-variant-numeric:tabular-nums}
+.code-show.is-spent{color:var(--text-faint);text-decoration:line-through}
+.code-check .door-code{max-width:calc(var(--s9) * 3 + var(--s6))}
+.code-check-foot{padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
+.code-check-foot p{max-width:var(--reading-width)}
+.code-check-foot code{display:block;width:fit-content;max-width:100%;margin-top:var(--s2);overflow-wrap:anywhere}
+.list-group-h{padding:var(--s3) var(--s4) var(--s1);border-top:1px solid var(--border);color:var(--text-muted)}
+.list-group-h+.list-row{border-top:0}
+@media (max-width:720px){
+  .code-check{grid-template-columns:minmax(0,1fr)}
+  .code-check>*+*{border-left:0;border-top:1px solid var(--border)}
+}
