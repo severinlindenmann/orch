@@ -129,7 +129,7 @@ test('the card shows what the helper filled in and offers the three ways, then t
   assert.deepEqual(acts, ['card-make', 'card-make', 'card-kind:ticket', 'card-kind:space', 'card-kind:epic', 'card-close']);
   assert.match(card.textContent, /Make ticket and start/);
   c.hcUi.card.kind = 'epic';
-  assert.match(c.chatThreadEnd().textContent, /This sounds like work for an epic\..*The tickets inside \(2 steps\).*Make epic and start/s);
+  assert.match(c.chatThreadEnd().textContent, /This sounds like work for an epic\..*The tickets inside \(2 steps\).*Only make it.*Make epic and start/s);
   c.hcUi.card = {chat:'m_form000000000000a', status:'made', made:{kind:'ticket', id:'t_abcdef', key:'ORCH-612'}, started:true};
   const made = c.chatThreadEnd();
   assert.match(made.textContent, /Ticket ORCH-612 made\. Its helper starts now\. The chat goes on in the ticket\./);

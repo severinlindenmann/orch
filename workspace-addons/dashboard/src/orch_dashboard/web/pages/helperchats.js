@@ -243,9 +243,11 @@ function hcCard() {
     array(d.steps).length ? h('details', {className:'chat-make-steps', open:true}, h('summary', {}, (kind === 'epic' ? 'The tickets inside (' : 'The helper will (') + d.steps.length + (d.steps.length === 1 ? ' step)' : ' steps)')),
       h('ul', {}, d.steps.map(s => chatText('li', '', s)))) : null,
     c.error ? h('p', {className:'error', role:'alert'}, clean(c.error)) : null,
+    // starting a helper costs its time: never the easiest click (owner rule); the line says what Start does
+    chatText('p', 'meta', 'Only make it puts it in your tickets. And start lets your helper work on it now.'),
     h('div', {className:'row chat-make-actions'},
-      h('button', {type:'button', className:'btn primary sm', 'data-hc':'card-make', 'data-start':'1', disabled:busy, 'data-key':'hc-card-make-start'}, busy ? 'Making…' : 'Make ' + word + ' and start'),
-      h('button', {type:'button', className:'btn outline sm', 'data-hc':'card-make', disabled:busy, 'data-key':'hc-card-make'}, 'Only make it'),
+      h('button', {type:'button', className:'btn primary sm', 'data-hc':'card-make', disabled:busy, 'data-key':'hc-card-make'}, busy ? 'Making…' : 'Only make it'),
+      h('button', {type:'button', className:'btn outline sm', 'data-hc':'card-make', 'data-start':'1', disabled:busy, 'data-key':'hc-card-make-start'}, 'Make ' + word + ' and start'),
       h('details', {className:'menu menu-up', 'data-key':'hc-card-bigger'}, h('summary', {className:'btn outline sm'}, 'Make it bigger', iconEl('chevron-down')),
         h('div', {className:'menu-pop', role:'menu'},
           h('button', {type:'button', className:'menu-item', role:'menuitemradio', 'aria-checked':String(kind === 'ticket'), 'data-hc':'card-kind', 'data-kind':'ticket'}, h('span', {className:'grow'}, 'One ticket'), chatText('span', 'meta', 'one piece of work')),
@@ -415,6 +417,9 @@ chatPage = function () {
   }
   const out = hcPageWithoutChats();
   if (hcOn()) {
+    // one reading column on wide screens (components.css): the page's own section, wherever chatPage put it
+    const sec = out?.classList?.contains?.('chat-page') ? out : out?.querySelector?.('.chat-page');
+    sec?.classList?.add?.('chat-hc');
     const cid = hcSelected();
     if (cid !== 'new') hcLoad(cid);
     hcMarkSeen(cid);
