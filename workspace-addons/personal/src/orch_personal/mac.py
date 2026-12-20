@@ -460,7 +460,10 @@ def _on_check(root: Path, st: dict, item: dict) -> None:
 def pending_code(st: dict) -> dict | None:
     """The round that waits for the person: code A to type on the Mac, then code B here."""
     now = _now_ms()
-    for rid, r in sorted(st["rounds"].items(), key=lambda kv: -kv[1].get("at_ms", 0)):
+    rounds = [(k, v) for k, v in st["rounds"].items() if isinstance(v, dict)]
+    for rid, r in sorted(rounds, key=lambda kv: -(kv[1].get("at_ms") or 0)):
+        if not isinstance(r, dict) or not r.get("mac") or not r.get("code_a"):
+            continue
         if r.get("state") == "codes" and now - r.get("codes_ms", 0) < ROUND_MS:
             m = st["macs"].get(r["mac"]) or {}
             return {

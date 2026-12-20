@@ -509,7 +509,11 @@ def _mac_page(root: Path, fresh: bool = True) -> dict:
         got = mac_mod.status(root)
     except Refused as e:  # the relay is not reachable or not set up: show the part, say why
         got = {"on": True, "macs": [], "code": None, "problem": str(e)}
-    return {**out, **got, "workspace": mac_mod._ws_name(root), "lately": mac_lately(root)}
+    try:
+        lately = mac_lately(root)
+    except Exception:  # noqa: BLE001 - odd saved requests never hide the page
+        lately = []
+    return {**out, **got, "workspace": mac_mod._ws_name(root), "lately": lately}
 
 
 # how a request to the Mac ended, in the person's words (the Activity list of This Mac)
@@ -534,7 +538,8 @@ def mac_lately(root: Path, days: int = 7, limit: int = 20) -> list[dict]:
     since = mac_mod._now_ms() - days * 86_400_000
     st = mac_mod.load(root)
     rows = []
-    for rec in sorted(st["requests"].values(), key=lambda r: -int(r.get("at_ms") or 0)):
+    recs = [r for r in st["requests"].values() if isinstance(r, dict)]
+    for rec in sorted(recs, key=lambda r: -int(r.get("at_ms") or 0)):
         at = int(rec.get("at_ms") or 0)
         if at < since or rec.get("action") in ("mac.cancel", "mac.check"):
             continue

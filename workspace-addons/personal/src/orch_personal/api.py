@@ -77,7 +77,12 @@ def today(root: Path, who: Who) -> dict:
         elif name == "meetings":
             tile.update(_meetings_tile(root, p, needs, who))
         elif name == "mac":
-            tile.update(_mac_tile(root, needs))
+            try:
+                tile.update(_mac_tile(root, needs))
+            except Exception:  # noqa: BLE001 - odd saved state never breaks Home; the This Mac page says more
+                tile.update(
+                    {"state": "attn", "status": "Open to see", "line": "Open This Mac to see your Macs."}
+                )
         elif name in store.INBOX_PARTS:
             tile.update(_inbox_tile(root, name, p, needs, who))
             if name == "messages":

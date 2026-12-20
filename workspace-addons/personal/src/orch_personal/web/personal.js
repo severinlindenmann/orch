@@ -1171,7 +1171,7 @@
       ['files_put', 'Puts a file from a ticket into “From orch” in your Downloads.']]],
     ['Talks to you', [['tell', 'Shows a note or a question on the Mac. You answer there.'], ['clipboard', 'Puts text on your clipboard so you can paste it, or reads it.']]],
   ];
-  let macFail = null, macTimer = null;
+  let macFail = null, macTimer = null, macRender = 0;
   const macShort = m => m.fingerprint ? String(m.fingerprint).split(' ')[0] : '';
   const msDay = ms => ms ? new Date(ms).toLocaleDateString([], {day: 'numeric', month: 'short'}) : '';
   function macDot(kind) { const d = el('span', 'dot ' + kind); d.setAttribute('aria-hidden', 'true'); return d; }
@@ -1248,13 +1248,16 @@
       const code = input.value.replace(/\s/g, '');
       const bad = t => { err.textContent = t; err.hidden = false; input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', 'mac-code-err'); input.focus(); };
       if (!/^\d{6}$/.test(code)) return bad('Your Mac’s code has six digits. Type the code your Mac shows.');
+      if (go.disabled) return;  // one check at a time: a second press must not spend the next round
+      go.disabled = true; input.readOnly = true;
       try {
         const r = await act('mac_code_b', {code});
         macFail = null; today = null;
         say((r.name || 'Your Mac') + ' is checked. Helpers can use it now, as your switches here and your rules on the Mac allow.');
         route();
       } catch (e) {
-        if (/match|changed during/.test(e.message)) { macFail = {code_a: a, typed: input.value, msg: e.message, name: c.name}; route(); }
+        go.disabled = false; input.readOnly = false;
+        if (/match|changed during/.test(e.message)) { macFail = {code_a: a, typed: input.value, msg: e.message, name: c.name, mac: c.mac}; route(); }
         else bad(e.message);
       }
     });
@@ -1337,14 +1340,18 @@
   }
   async function macScreen() {
     clearTimeout(macTimer);
+    const mine = ++macRender;
     const partOn = today.parts.some(p => p.part === 'mac');
     let d;
     try { d = await read('/api/mac'); }
     catch (e) { return [state('error', 'This Mac can’t be shown right now', e.message)]; }
+    if (mine !== macRender) return null;  // a newer render runs; it draws the page
     if (!partOn || !d.on) return [macOffCard(), mayCard(d, false, false)];
     d.workspace = d.workspace || 'this workspace';
     $('page-sub').textContent = MAC_SUB(d.workspace);
     const macs = d.macs || [];
+    // the wrong-code card stays only while no new round waits and its Mac is still unchecked
+    if (macFail && ((d.code && d.code.code_a !== macFail.code_a) || macs.some(m => m.id === macFail.mac && m.checked))) macFail = null;
     const ready = macs.some(m => m.checked) && d.relay_switch;
     const out = [];
     const changed = macs.filter(macChanged);
@@ -1361,10 +1368,13 @@
     // while something waits on the Mac (sign-in, the admin, the codes), look again every 10 seconds; never while
     // the person types a code
     if (!ready || d.code || changed.length) {
-      macTimer = setTimeout(() => {
-        const typing = document.activeElement && document.activeElement.id === 'mac-code' && document.activeElement.value;
-        if ((location.hash === '#mac' || (!location.hash && location.pathname.endsWith('/mac'))) && !typing && !macFail) route();
-      }, 10000);
+      const look = () => {
+        if (mine !== macRender || !(location.hash === '#mac' || (!location.hash && location.pathname.endsWith('/mac')))) return;
+        const typing = document.activeElement && document.activeElement.id === 'mac-code';
+        if (typing || macFail) { macTimer = setTimeout(look, 10000); return; }
+        route();
+      };
+      macTimer = setTimeout(look, 10000);
     }
     return out;
   }
@@ -1522,6 +1532,7 @@
     else if (INBOX[screen]) { head(INBOX[screen].label, INBOX[screen].sub); out = await inboxScreen(screen, rest.join('/') || null); }
     else if (screen === 'parts') { head('Add a part', 'One click adds it. You choose what helpers may do before anything is read.'); out = addScreen(); }
     else { head('Personal', 'What needs you, then each part at a glance. You see everything; helpers use only what you turned on.'); out = home(); }
+    if (out === null) return;  // This Mac: an older read finished after a newer one
     // ORCH-1697: on Home with parts the grid's own Add a part tile is the one; with nothing added the header link stays
     $('add-link').hidden = !canAddPart() || screen === 'parts' || (!screen && !!(today && today.parts && today.parts.length));
     nav(screen === 'parts' ? null : (screen || ''));
