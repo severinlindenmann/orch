@@ -9,6 +9,7 @@ after the create) gets a fresh token and connects; a second run with nothing to 
 from __future__ import annotations
 
 import json
+import subprocess
 import tomllib
 
 from .fleetfile import FleetFile, Refused
@@ -122,9 +123,17 @@ def refresh_lists(done: list, steps) -> str:
     """Each relay workspace takes the relay's list of who it may write to (no admin call). A workspace connected
     before its group's others has an old list until it refreshes (harness VM: walk-a could not write to walk-b).
     Only after a run that registered, connected or moved a relay workspace; a failed refresh is said, not fatal."""
-    late = [
-        w["name"] for w, me in done if me.orch_cmd(w["folder"], "relay", "refresh", check=False).returncode
-    ]
+    late = []
+    for w, me in done:
+        try:
+            if me.orch_cmd(w["folder"], "relay", "refresh", check=False).returncode:
+                late.append(w["name"])
+        except (
+            OSError,
+            subprocess.SubprocessError,
+            Refused,
+        ):  # one that cannot refresh never stops the others
+            late.append(w["name"])
     if late:
         return steps("relay lists", "failed", "not refreshed: " + ", ".join(late) + "; run again")
     return steps("relay lists", "changed", "refreshed for " + ", ".join(w["name"] for w, _ in done))

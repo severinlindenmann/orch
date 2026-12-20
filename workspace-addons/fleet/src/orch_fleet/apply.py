@@ -109,7 +109,7 @@ def linux_user(w: dict, sysm, paths, steps, state: dict) -> str:
         sysm.run(["loginctl", "enable-linger", u])
         sysm.run(["systemctl", "start", unit])  # its user services can start now
         changed.append("services keep running after logout")
-    elif sysm.run(["systemctl", "is-active", unit], check=False).stdout.strip() != "active":
+    elif sysm.run(["systemctl", "is-active", unit], check=False).stdout.strip() in ("failed", "inactive"):
         # its service manager failed to start (seen on a busy harness VM: a timeout), and every user service
         # (the dashboard) fails until it runs: start it again
         sysm.run(["systemctl", "start", unit])
@@ -210,7 +210,7 @@ def workspaces(ff: FleetFile, sysm, store, paths, steps, d: Path | None = None, 
     pub = register.Admin(sysm, paths, "publish", private_ip) if private_ip and "publish" in roles else None
     gids = register.groups(ff, relay, steps) if relay else {}
     state["install"] = ff.install
-    relay_done, relay_changed = [], False
+    relay_done = []
     for w in ff.data.get("workspaces", []):
         try:
             linux_user(w, sysm, paths, steps, state)
@@ -219,7 +219,10 @@ def workspaces(ff: FleetFile, sysm, store, paths, steps, d: Path | None = None, 
             addons(w, me, paths, steps)
             model(ff, w, me, store, state, steps, d)
             if relay and w.get("relay"):
-                relay_changed |= register.relay_workspace(ff, w, relay, gids, me, paths, steps) == "changed"
+                if register.relay_workspace(ff, w, relay, gids, me, paths, steps) == "changed":
+                    state["relay_refresh_due"] = (
+                        True  # saved now (finally): a run that dies later still refreshes
+                    )
                 relay_done.append((w, me))
             if pub and w.get("publish"):
                 register.publish_workspace(ff, w, pub, me, paths, steps)
@@ -230,7 +233,7 @@ def workspaces(ff: FleetFile, sysm, store, paths, steps, d: Path | None = None, 
             failed.append(w["name"])
         finally:
             runstate.write_state(state, d)
-    if relay_done and (relay_changed or state.get("relay_refresh_due")):  # a failed refresh is tried next run
+    if relay_done and state.get("relay_refresh_due"):  # cleared only by a refresh that worked for all of them
         state["relay_refresh_due"] = register.refresh_lists(relay_done, steps) == "failed"
         runstate.write_state(state, d)
     writes = sum(a.writes for a in (relay, pub) if a)

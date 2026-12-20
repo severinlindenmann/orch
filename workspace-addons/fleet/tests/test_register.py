@@ -145,8 +145,10 @@ def test_both_registered_and_connected_then_no_admin_write(srv, st, state_dir):
     unit_b = srv.p(f"/home/kunde-b/.config/systemd/user/{register.DASH_UNIT}").read_text()
     assert "dashboard serve --port 8422\n" in unit_b  # each its own local port, never the shared default
     ran = [" ".join(a) for a in srv.ran]
-    stop = next(i for i, a in enumerate(ran) if a.endswith("orch dashboard stop"))
-    assert stop < next(i for i, a in enumerate(ran) if "restart orch-dashboard.service" in a)
+    for u in ("kunde-a", "kunde-b"):  # each user's background dashboard stopped before its service starts
+        mine = [a for a in ran if f" {u} " in a]
+        stop = next(i for i, a in enumerate(mine) if a.endswith("orch dashboard stop"))
+        assert stop < next(i for i, a in enumerate(mine) if "restart orch-dashboard.service" in a)
     assert next(x for x in lines if x["step"] == "admin writes")["outcome"] == "changed"
 
     srv.calls.clear()
@@ -155,6 +157,7 @@ def test_both_registered_and_connected_then_no_admin_write(srv, st, state_dir):
     assert failed == [] and _writes(srv) == []
     assert [x["step"] for x in again if x["outcome"] == "changed"] == []
     assert next(x for x in again if x["step"] == "admin writes")["line"] == "0 on relay and publish"
+    assert not any(a[-2:] == ["dashboard", "stop"] or "restart" in a for a in srv.ran)  # nothing to restart
 
 
 def test_a_run_stopped_after_create_recovers(srv, st, state_dir):
@@ -183,6 +186,34 @@ def test_relay_lists_refreshed_after_a_change_only(srv, st, state_dir):
     srv.ran.clear()
     _, again = _run(srv, st, state_dir)
     assert _refreshed(srv) == [] and not any(x["step"] == "relay lists" for x in again)
+
+
+def test_a_refresh_that_raises_does_not_stop_the_others(srv, st, state_dir, monkeypatch):
+    real = srv._as_user
+
+    def boom(u, cmd, cwd, stdin):
+        if u == "kunde-a" and cmd[-2:] == ["relay", "refresh"]:
+            raise OSError("user bus refused")
+        return real(u, cmd, cwd, stdin)
+
+    monkeypatch.setattr(srv, "_as_user", boom)
+    failed, lines = _run(srv, st, state_dir)
+    assert failed == [] and "kunde-b" in _refreshed(srv)
+    step = next(x for x in lines if x["step"] == "relay lists")
+    assert step["outcome"] == "failed" and "kunde-a" in step["line"]
+    assert any(x["step"] == "admin writes" for x in lines)
+
+
+def test_a_run_that_dies_before_the_refresh_still_refreshes_next_time(srv, st, state_dir, monkeypatch):
+    monkeypatch.setattr(
+        register, "refresh_lists", lambda done, steps: (_ for _ in ()).throw(KeyboardInterrupt)
+    )
+    with pytest.raises(KeyboardInterrupt):
+        _run(srv, st, state_dir)
+    monkeypatch.undo()
+    srv.ran.clear()
+    _run(srv, st, state_dir)
+    assert sorted(_refreshed(srv)) == ["kunde-a", "kunde-b"]
 
 
 def test_a_failed_refresh_is_tried_again_next_run(srv, st, state_dir):
