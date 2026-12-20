@@ -267,6 +267,9 @@ def test_two_loads_within_30_s_build_the_page_once(proj, new_ticket, conn, monke
     t0 = time.time()
     phone_view.queue_load(proj, tid, PHONE, "m_1")
     assert phone_view.sync_loads(proj, now=t0) == [tid]
+    # the cooldown runs from when the page went (now + the build time, which is seconds on a slow Windows
+    # runner): the later pulls count from that stamp, not from t0
+    t0 = phone_view.load_state(proj)["load_sent"][f"{tid} {PHONE}"][0]
     phone_view.queue_load(proj, tid, PHONE, "m_2")
     assert phone_view.sync_loads(proj, now=t0 + 10) == []
     assert builds == [tid], "built once"
