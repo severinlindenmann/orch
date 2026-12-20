@@ -116,3 +116,27 @@ def test_crlf_bytes_kept_with_autocrlf(machines, safecrlf):  # noqa: F811 - the 
     success(b)
     assert (b / ".orch" / TICKET).read_bytes() == CRLF_TICKET
     assert (b / ".orch" / ART).read_bytes() == MIXED
+
+
+def test_crlf_file_edited_on_the_other_machine_applies_with_autocrlf(machines):  # noqa: F811 - the fixture
+    """ORCH-3837: with core.autocrlf=true a CRLF artifact was stored as LF, so when B edited it, A compared its live
+    CRLF bytes with the LF blob, never matched and said "busy" on every pass. Both machines run Git for Windows."""
+    a, b, _bare = machines
+    save(a)
+    success(a)
+    autocrlf_on(a, "false")  # the shared test HOME: B's git reads the same config
+    note = "tickets/t_abc123/artifacts/notes.txt"
+    first = b"first line\r\nsecond line\r\n"
+    save(a, note, first)
+    success(a)
+    success(b)
+    assert (b / ".orch" / note).read_bytes() == first
+    edited = b"first line\r\nsecond line, edited on B\r\n"
+    save(b, note, edited)
+    success(b)
+    state = run(a)
+    assert state["last_error"] is None, state["last_error"]
+    assert (a / ".orch" / note).read_bytes() == edited
+    before = head(a)
+    assert run(a)["last_error"] is None
+    assert head(a) == before, "a second pass with nothing changed made a commit"
