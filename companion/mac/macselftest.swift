@@ -154,6 +154,7 @@ func macSelftest(vectors: String) -> Int32 {
     failed += macLogicSelftest()
     macSessionSelftest(check)
     macControlSelftest(check)
+    macSignSelftest(check)
     print(failed == 0 ? "mac selftest passed (\(count) checks)" : "mac selftest FAILED: \(failed)")
     return failed == 0 ? 0 : 1
 }

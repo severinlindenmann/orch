@@ -1291,11 +1291,43 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         // the pause after 5 No answers shows under Needs you in the menu (no notification: Companion asks for none)
         l.notify = { [weak self] _ in DispatchQueue.main.async { self?.refreshMac() } }
         // wave 2 (ORCH-4580): the steps of a watched session; one Activity line per batch
-        macControl.activity = { [weak l] a in l?.files.log(a); l?.onChange() }
+        macControl.activity = { [weak l, weak self] a in
+            l?.files.log(a); l?.onChange()
+            DispatchQueue.main.async { if let sid = l?.session.running?.sid { self?.macSign.noteStep(sid: sid, line: a.what) } }
+        }
         l.control = macControl
         macControl.stillAllowed = { [weak l] s in l?.sessionStillAllowed(s) ?? "off" }
+        // the "Helper is using your Mac" sign (ORCH-4661, draft B): frame and corner panel; no session starts without it
+        l.showSession = { [weak self] s in self?.macSign.show(s) }
+        l.showStopped = { [weak self] s, _ in self?.macSign.showStopped(s) }
+        l.signReady = true
         return l
     }()
+    @MainActor lazy var macSign: MacSign = {
+        let g = MacSign()
+        g.running = { [weak self] in self.flatMap { m in m.mac.session.running.map { ($0, m.mac.session.outside) } } }
+        g.stoppedNow = { [weak self] in self?.mac.session.stopped }
+        g.lastStop = { [weak self] in self?.mac.session.lastStop }
+        g.frontApp = {
+            let a = NSWorkspace.shared.frontmostApplication
+            return (a?.localizedName ?? "", a?.bundleIdentifier ?? "")
+        }
+        g.onStop = { [weak self] in self?.mac.endSession(.stopButton) }
+        g.onResume = { [weak self] in self?.mac.resumeSession() ?? false }
+        g.onActivity = { [weak self] in self?.menuActivity() }
+        g.onChange = { [weak self] in self?.refreshHelperItems() }
+        return g
+    }()
+    let helperItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let stopHelperItem = NSMenuItem(title: "Stop helper", action: #selector(menuStopHelper), keyEquivalent: "")
+    @MainActor @objc func menuStopHelper() { mac.endSession(.stopButton) }
+    /// The menu while a session runs or may be resumed: its state line and Stop helper on top.
+    @MainActor func refreshHelperItems() {
+        let line = macSign.menuLine()
+        helperItem.title = line ?? ""
+        helperItem.isHidden = line == nil
+        stopHelperItem.isHidden = mac.session.running == nil
+    }
     let macControl = MacControl()
     @MainActor lazy var macCards: MacCards = {
         let c = MacCards()
@@ -1532,6 +1564,14 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         menu.minimumWidth = 320
         status.isEnabled = false
         menu.addItem(status)
+        helperItem.isEnabled = false
+        helperItem.isHidden = true
+        stopHelperItem.target = self
+        stopHelperItem.isHidden = true
+        stopHelperItem.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [.systemRed]))
+        menu.addItem(helperItem)
+        menu.addItem(stopHelperItem)
         menu.addItem(.separator())
         recordNowItem.attributedTitle = menuRow("Record Now", "In-person meeting · this Mac's microphone")
         recordNowItem.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
@@ -1624,6 +1664,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
 let args = CommandLine.arguments
 if args.contains("--selftest") { exit(selftest()) }
 if let i = args.firstIndex(of: "--mac-selftest"), i + 1 < args.count { exit(macSelftest(vectors: args[i + 1])) }
+if let i = args.firstIndex(of: "--mac-sign-shots"), i + 1 < args.count { exit(MainActor.assumeIsolated { macSignShots(args[i + 1]) }) }
 if let i = args.firstIndex(of: "--mac-agent"), i + 1 < args.count { runMacAgent(home: args[i + 1]) }
 if let i = args.firstIndex(of: "--print-workspace-menu") { exit(printWorkspaceMenu(Array(args[(i + 1)...]))) }
 if let i = args.firstIndex(of: "--diagnose") {
