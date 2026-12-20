@@ -408,3 +408,12 @@ def test_a_message_id_of_another_form_is_never_passed_on(world, st, monkeypatch)
     by = {x["check"]: x for x in _inside(world, st)}
     assert by["message round trip"]["ok"] is False
     assert not any("--all" in a for _, a in world.ran if a[1:3] == ["relay", "done"])
+
+
+def test_a_dashboard_still_starting_gets_a_moment(world, st):
+    url = f"http://{PRIV}:8421/"
+    answers = iter([(None, "refused"), (None, "refused"), (200, "page")])
+    real = world.get
+    world.get = lambda u, follow=False: next(answers) if u == url else real(u, follow)
+    by = {x["check"]: x for x in _inside(world, st)}
+    assert by["kunde-a: dashboard opens"]["ok"] is True

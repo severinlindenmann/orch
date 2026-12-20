@@ -193,6 +193,11 @@ def dashboard(w: dict, sysm, private_ip: str | None) -> dict | None:
     if not port:
         return None
     status, _ = sysm.get(f"http://{private_ip}:{port}/")
+    for _ in range(3):  # a dashboard still starting (seen right after apply) gets 15 s
+        if status is not None:
+            break
+        sysm.sleep(5)
+        status, _ = sysm.get(f"http://{private_ip}:{port}/")
     return _line(
         f"{w['name']}: dashboard opens", status is not None and status < 500, f"{private_ip}:{port} {status}"
     )
