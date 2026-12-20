@@ -178,6 +178,51 @@ def test_ids_and_text_are_checked(act_server, act_orch):
     assert acts(act_orch) == []
 
 
+def test_chat_work_ops_argv():
+    """ORCH-4588: mentions, a chat on a ticket and its model become plain argv; nothing else gets through."""
+    m = "m_abcdefghijkl"
+    flags = actions.OPS["chat.say"](
+        {
+            "text": "hi",
+            "new": True,
+            "mentions": [{"kind": "ticket", "id": "t_abcdef"}, {"kind": "person", "id": "pr_abcdefghij"}],
+            "on": {"kind": "ticket", "id": "t_abcdef", "anyway": True},
+            "model": "best",
+        }
+    )[1]
+    assert flags == [
+        "--new",
+        "--mention=ticket:t_abcdef",
+        "--mention=person:pr_abcdefghij",
+        "--on=ticket:t_abcdef",
+        "--anyway",
+        "--model=best",
+    ]
+    assert actions.OPS["chat.on"]({"chat": m, "kind": "ticket", "id": "t_abcdef"}) == (
+        ["chat", "on", m],
+        [],
+        ["t_abcdef"],
+    )
+    assert actions.OPS["chat.on"]({"chat": m, "kind": "space", "id": "s_abc123", "anyway": True}) == (
+        ["chat", "on", m],
+        ["--anyway"],
+        ["space:s_abc123"],
+    )
+    assert actions.OPS["chat.on"]({"chat": m, "leave": True}) == (["chat", "on", m], ["--leave"], [])
+    assert actions.OPS["chat.model"]({"chat": m, "model": "opus"}) == (["chat", "model", m], [], ["opus"])
+    for op, args in (
+        ("chat.say", {"text": "x", "mentions": [{"kind": "file", "id": "t_abcdef"}]}),
+        ("chat.say", {"text": "x", "mentions": [{"kind": "ticket", "id": "--help"}]}),
+        ("chat.say", {"text": "x", "mentions": [{"kind": "ticket", "id": "t_abcdef"}] * 9}),
+        ("chat.say", {"text": "x", "model": "gpt"}),
+        ("chat.say", {"text": "x", "ticket": "t_abcdef", "mentions": [{"kind": "ticket", "id": "t_abcdef"}]}),
+        ("chat.on", {"chat": m, "kind": "workspace", "id": "ws_abcdefghij"}),
+        ("chat.model", {"chat": m, "model": "--help"}),
+    ):
+        with pytest.raises(actions.BadRequest):
+            actions.OPS[op](args)
+
+
 def test_chat_list_ops_argv():
     """ORCH-4585: the list of chats and its card build plain argv (no flag from a value)."""
     m = "m_abcdefghijkl"

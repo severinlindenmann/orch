@@ -962,3 +962,80 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
   .chat-main:has(.composer-field:focus) .chat-follow{display:none}
 }
 @media (prefers-reduced-motion:reduce){.msg-actions{transition:none}}
+/* ---- Chat, draft E part two (ORCH-4588): one "@" list in the box (tickets, spaces, workspaces, people, helpers;
+   "#" for Work on a ticket), the picks as chips with what they do, the tinted line while a chat works on a ticket,
+   the question before someone else's ticket, the model menu and the Memory meter in the box's bottom line. */
+.chat-box-host{position:relative}
+.chat-pick{position:absolute;inset:auto auto calc(100% + var(--s2)) 0;z-index:45;display:flex;flex-direction:column;gap:var(--s1);width:min(100%,calc(var(--s9) * 7));max-height:min(calc(var(--s9) * 8),64dvh);overflow:hidden}
+.chat-pick[hidden]{display:none}
+.chat-pick-l{display:grid;flex:1 1 auto;min-height:0;overflow-y:auto}
+.chat-pick .eyebrow{margin:0;padding:var(--s1) var(--s3) 0;color:var(--text-muted);font-size:var(--fs-meta)}
+.chat-opt{gap:var(--s3);flex:none;min-height:var(--s6);padding-block:0}
+.chat-opt[aria-selected=true]{background:var(--surface-3)}
+.chat-opt .ic{flex:none;width:var(--s4);height:var(--s4);color:var(--text-muted)}
+.chat-opt>.chip{flex:none;margin-left:auto}
+.chat-opt-t{display:flex;align-items:baseline;gap:var(--s2);flex:1;min-width:0;text-align:left}
+.chat-opt-t>:first-child{flex:none;max-width:60%}
+.chat-pick-q{flex:none;width:auto;margin:var(--s1)}
+.chat-pick-f,.chat-pick-none{flex:none;margin:0;padding:var(--s2) var(--s3)}
+.chat-pick-f{border-top:1px solid var(--border)}
+.chat-ask-own{display:grid;gap:var(--s2);padding:var(--s3);overflow:visible}
+.chat-ask-own p{margin:0}
+.chat-ask-own .row{gap:var(--s2)}
+.chat-ment{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);padding:var(--s2) var(--s3) 0}
+.chat-ment[hidden]{display:none}
+.chat-ment-i{display:inline-flex;align-items:center;gap:var(--s2);min-width:0}
+.chat-mchip{gap:var(--s1);min-height:0;vertical-align:baseline}
+.chat-mchip .ic{width:var(--s3);height:var(--s3)}
+.msg-bubble .chat-mchip{background:var(--surface)}
+.chat-told{margin:0;text-align:right}
+.chat-onbar{display:flex;align-items:center;gap:var(--s2);min-height:var(--s6);margin:var(--s2) var(--s2) 0;padding:0 var(--s1) 0 var(--s3);border-radius:var(--radius);background:var(--brand-soft);color:var(--text);font-size:var(--fs-meta)}
+.chat-onbar[hidden]{display:none}
+.chat-onbar .ic{flex:none;width:var(--s4);height:var(--s4);color:var(--brand)}
+.chat-onbar .grow{flex:1;min-width:0}
+.chat-onbar .btn{flex:none;min-height:var(--s6)}
+.chat-now{display:flex;align-items:center;gap:var(--s2);max-width:744px;margin:var(--s2) 0;color:var(--text-muted);font-size:var(--fs-meta)}
+.chat-now .ic{flex:none;width:var(--s4);height:var(--s4);color:var(--brand)}
+.chat-slot{display:contents}
+.chat-up>summary{display:inline-flex;align-items:center;gap:var(--s1);list-style:none;color:var(--text-muted)}
+.chat-up>summary::-webkit-details-marker{display:none}
+.chat-up>summary .ic{width:var(--s3);height:var(--s3)}
+.chat-up[open]>summary,.chat-up>summary:hover{color:var(--text)}
+.chat-up>.menu-pop{left:0;right:auto;width:max-content;max-width:calc(100vw - var(--s6))}
+.chat-model .menu-item{align-items:flex-start;gap:var(--s3)}
+.chat-model .menu-item>.grow{display:grid;flex:1}
+.chat-model [aria-checked=false]>.ic-wrap{visibility:hidden}
+.chat-model [aria-checked=true]>.ic-wrap{color:var(--brand)}
+.chat-model-cost{flex:none;align-self:center;white-space:nowrap}
+.chat-model-more{color:var(--text-muted);border-top:1px solid var(--border);border-radius:0}
+.chat-ring{flex:none;width:var(--s3);height:var(--s3);border-radius:50%;background:conic-gradient(var(--brand) calc(var(--f,0) * 360deg),var(--surface-3) 0)}
+.chat-meter>summary{font-variant-numeric:tabular-nums;white-space:nowrap}
+.chat-meter>.menu-pop{display:grid;gap:var(--s2);width:min(calc(var(--s9) * 5),calc(100vw - var(--s6)));padding:var(--s3)}
+.chat-meter .menu-pop p{margin:0}
+.chat-meter.full>summary{color:var(--warning)}
+.chat-meter.full .progress>span{background:var(--warning)}
+.chat-meter.full .chat-ring{background:conic-gradient(var(--warning) calc(var(--f,0) * 360deg),var(--surface-3) 0)}
+.chat-meter-warn{display:flex;align-items:flex-start;gap:var(--s2)}
+.chat-meter-warn .ic{flex:none;color:var(--warning)}
+.chat-meter-warn .grow{display:grid;flex:1;min-width:0}
+.chat-warm{display:flex;align-items:center;gap:var(--s2)}
+.chat-warm .ic{flex:none;width:var(--s4);height:var(--s4);color:var(--success)}
+.chat-warm.cold .ic{color:var(--warning)}
+.chat-stat-row{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);min-height:var(--s6)}
+.chat-stat-row>.meta{min-width:0}
+.chat-stat-row>:last-child{flex:none;font-variant-numeric:tabular-nums}
+.chat-meter details>summary{width:max-content;color:var(--text-muted);font-size:var(--fs-meta);cursor:pointer}
+.chat-picked{margin-left:var(--s2);white-space:nowrap}
+@media (max-width:640px){
+  .chat-pick{width:100%}
+  .chat-onbar .btn,.chat-opt{min-height:var(--touch)}
+  .chat-onbar{align-items:flex-start;padding-block:var(--s1)}
+  .chat-onbar .ic{margin-top:var(--s2)}
+  .chat-onbar .grow{align-self:center;white-space:normal}
+  .composer-foot .chat-up{position:static}
+  .composer-foot .chat-up>.menu-pop{left:0;right:0;max-width:100%}
+  .chat-on-chip{display:none}
+  .chat-hc .composer-foot>[data-attach]{display:none}
+  .chat-meter>.menu-pop{width:auto}
+}
+
