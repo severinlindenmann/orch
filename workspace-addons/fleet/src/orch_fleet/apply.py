@@ -104,10 +104,16 @@ def linux_user(w: dict, sysm, paths, steps, state: dict) -> str:
     if home.exists() and home.stat().st_mode & 0o077:
         home.chmod(0o700)
         changed.append("home closed to others")
+    unit = f"user@{sysm.uid_of(u)}.service"
     if not paths(f"/var/lib/systemd/linger/{u}").exists():
         sysm.run(["loginctl", "enable-linger", u])
-        sysm.run(["systemctl", "start", f"user@{sysm.uid_of(u)}.service"])  # its user services can start now
+        sysm.run(["systemctl", "start", unit])  # its user services can start now
         changed.append("services keep running after logout")
+    elif sysm.run(["systemctl", "is-active", unit], check=False).stdout.strip() != "active":
+        # its service manager failed to start (seen on a busy harness VM: a timeout), and every user service
+        # (the dashboard) fails until it runs: start it again
+        sysm.run(["systemctl", "start", unit])
+        changed.append("its service manager started again")
     return steps(f"{w['name']}: user {u}", "changed" if changed else "ok", ", ".join(changed))
 
 

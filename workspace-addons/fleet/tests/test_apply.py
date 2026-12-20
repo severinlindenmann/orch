@@ -22,6 +22,7 @@ class FakeServer:
         self.root = root
         self.users: set[str] = set()
         self.ran: list[list[str]] = []
+        self.user_managers_down: set[str] = set()
         self.stdin: list[str | None] = []
         self.accounts: dict[str, list[dict]] = {}  # user -> usage accounts
         self.only_keys: dict[str, bool] = {}
@@ -50,6 +51,10 @@ class FakeServer:
             home = self.p(f"/home/{u}")
             home.mkdir(parents=True)
             home.chmod(0o755)
+        elif argv[:2] == ["systemctl", "is-active"] and argv[2].startswith("user@"):
+            out = "failed" if argv[2] in self.user_managers_down else "active"
+        elif argv[:2] == ["systemctl", "start"] and argv[2].startswith("user@"):
+            self.user_managers_down.discard(argv[2])
         elif argv[:2] == ["loginctl", "enable-linger"]:
             f = self.p(f"/var/lib/systemd/linger/{argv[2]}")
             f.parent.mkdir(parents=True, exist_ok=True)
@@ -166,6 +171,21 @@ def test_two_workspaces_then_nothing_to_change(srv, st, state_dir):
         and a[4:6] != ["sh", "-c"]
     ]  # reads (sh -c ... head) change nothing
     assert all(a[5:7] in (["usage", "only-keys"],) for a in writes) or writes == []
+
+
+def test_a_user_manager_that_failed_to_start_is_started_again(srv, st, state_dir):
+    """Busy harness VM: user@<uid> timed out once; with linger already on, every later run failed at the
+    dashboard (user bus refused) until the manager was started again."""
+    _run(_ff(), srv, st, state_dir)
+    unit = f"user@{srv.uid_of('kunde-b')}.service"
+    srv.user_managers_down = {unit}
+    srv.ran.clear()
+    failed, lines = _run(_ff(), srv, st, state_dir)
+    assert failed == [] and ["systemctl", "start", unit] in srv.ran
+    assert next(x for x in lines if x["step"] == "kunde-b: user kunde-b")["outcome"] == "changed"
+    srv.ran.clear()
+    _run(_ff(), srv, st, state_dir)
+    assert not any(a[:2] == ["systemctl", "start"] for a in srv.ran)
 
 
 def test_one_changed_budget_is_exactly_one_change(srv, st, state_dir):
