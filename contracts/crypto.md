@@ -86,6 +86,7 @@ index  = {"v": 1, "entry": "index.html", "files": [{"path": "index.html", "type"
 
 Ed25519 over the exact message bytes with a purpose tag: `msgsig.md` (vectors: `vectors/msgsig-v1.json`, Python,
 Rust and the phone; includes the Wycheproof Ed25519 cases).
+A Mac signs with ECDSA P-256 (`sig_v` 2): msgsig.md "Version 2", vectors `vectors/msgsig-v2-p256.json`.
 
 ## 2. Relay: TLS + encrypted at rest + admin can read
 
@@ -112,9 +113,99 @@ Not end to end, on purpose: the admin must be able to read agent communication.
 | app view token | `apv_` + 22 chars (16 bytes) | publish, per private app | SHA-256 hash only |
 | webhook token | `whk_` + 22 chars | relay | SHA-256 hash only |
 | allow token | `ora_` + 22 chars | the receiving workspace | not on the server; in both workspaces' `.orch/secrets/allows.json` |
+| Mac token (ORCH-4450) | `mc_` + 43 chars (32 random bytes) | relay, at a Mac's sign-in | SHA-256 hash only |
 | phone pairing code | `pc_` + 22 chars, 24 h, one use | relay admin | SHA-256 hash only |
 | admin token | 43 chars | install script | file `/etc/orch-{publish,relay}/admin-token`, 0600 |
 
 - Tokens are compared in constant time. A token shown once is never shown again; lost → the admin makes a new one.
 - On the workspace, tokens live only in `.orch/secrets/` (gitignored, see local-files.md). On the phone, in the iOS Keychain.
 - Tokens never go into tickets, messages (except `allow_token`), logs or URLs, except the public `?token=` of private apps and webhooks.
+
+## 4. A person's Mac: sealing and the key check (ORCH-4450)
+
+Companion on a person's Mac and the workspaces that person owns talk through the relay (relay-api.md "A person's
+Mac"). The relay is not trusted with what is asked or answered: arguments, results and files are **sealed** to the
+receiver before they reach it. Standard pieces only: HPKE (RFC 9180), ECDSA P-256 and SHA-256, AES-256-GCM. Nothing is
+invented but the byte layout around them. The relay sees who, which action, when and how big; never the content.
+Design: ORCH-4449 (`companion-mac-design-note`, §2 and §4). Test examples: `vectors/mac-seal-v1.json` and
+`vectors/mac-check-v1.json`, made by `scripts/gen_mac_vectors.py` (never edited by hand; the expected result is written
+per case, independent of the relay and the apps). A library must pass them all.
+
+### 4.1 Sealing
+
+- **HPKE, RFC 9180, base mode (0x00)**, suite DHKEM(P-256, HKDF-SHA256) `0x0010`, HKDF-SHA256 `0x0001`,
+  AES-256-GCM `0x0002`. One message = one HPKE single shot with a fresh sender key, so there is no session to lose.
+  Sequence number 0, empty `aad`. The generator proves its own HPKE against the CFRG test vector for exactly this suite
+  (mode 0, kem 16, kdf 1, aead 2) before it writes a file; the vectors file repeats that vector (`rfc9180`).
+  CryptoKit (`HPKE.Ciphersuite.P256_SHA256_AES_GCM_256`, macOS 14 and later) and a library with RFC 9180 support in
+  the workspace do this; a library that is not tested against the CFRG vectors is not used.
+- **Receiver keys.** A request is sealed to the **Mac's seal key**, a result to the **workspace's current seal key**.
+  Both are P-256 key agreement keys, 65 bytes SEC1 uncompressed, each certified by its owner's sign key in a signed
+  statement (msgsig.md, purpose `seal-key`), so the relay cannot swap them. The workspace's seal key changes every
+  24 hours; the old private key is deleted when its last open request is done, so a server disk that leaks later
+  opens at most a day of traffic the relay may have kept. The Mac takes only a statement with a higher `created_ms` and
+  only one signed by the sign key it checked (§4.2).
+- **`info`** binds the seal to its message:
+  `"orch-mac-seal-v1" 0x00 <"req" or "res"> 0x00 <message id> 0x00 <from> 0x00 <to> 0x00 <action>` (UTF-8, joined by one
+  `0x00` byte). For a request the id is the `mq_…`, `from` the workspace, `to` the Mac. For a **result** it is the
+  result's own id `ma_…`, `from` the Mac, `to` the workspace, and `action` is the action of the request it answers. A sealed
+  body cut from one message and pasted into another does not open (vectors `wrong_info_other_*`).
+- **Sealed bytes (`OMS1`)** = `"OMS1"` (4 bytes ASCII) ‖ `enc` (65 bytes, the HPKE encapsulated key) ‖ ciphertext (the
+  AES-256-GCM output with its 16-byte tag at the end). At least 4 + 65 + 16 bytes. A reader checks the magic, then
+  opens; a wrong magic (`OMS2`), a flipped bit, a cut message or another recipient's key is "does not open"
+  (vectors `wrong_magic`, `flipped_ciphertext_*`, `truncated`, `wrong_recipient_key`).
+- **Plaintext framing** = a 4-byte big-endian length `N` ‖ `N` bytes of strict JSON (msgsig.md rules, compact, UTF-8) ‖
+  the file bytes, if any. A request's JSON is `{"v":1,"ticket":{…},"run":"…","args":{…}}`; a result's JSON describes the
+  answer (message-standard.md §13.3 and §13.5). The ids, sender, addressee and action are **not** repeated inside:
+  `info` and the outer signature hold them.
+- **Size.** Up to **64 KB** of plaintext goes inline (`sealed: {"inline": "<base64url of the sealed bytes>"}`); more
+  goes as a file (`sealed: {"blob_id", "size", "sha256"}` of the sealed bytes) up to **25 MB** of plaintext. The relay's
+  limit for the sealed form is the plaintext limit plus 89 bytes (4 magic, 65 enc, 16 tag, 4 length).
+- **Seal first, then sign.** The sender seals, then signs the outer message that carries `sealed` (msgsig.md; the
+  signature covers the inline bytes, or the blob's size and hash). Someone who strips the signature and signs the
+  sealed bytes as himself fails: `info` names the real sender, and the body does not open for another one.
+- **Files at the relay** are sealed bytes again encrypted with the relay's master key (§2, AAD `mac:<blob id>`), kept
+  outside the database, deleted when taken, after a day at the latest, and kept in a folder a backup can leave out. The relay never has
+  a key to the content.
+
+### 4.2 The key check (two 6-digit codes)
+
+A relay that lies about keys could read and forge everything. So the person checks **once per workspace and Mac**,
+with commit-then-reveal codes (the pattern of ZRTP and Bluetooth numeric comparison), so the relay cannot try many
+keys until a code fits. Only the two **sign keys** are checked; seal keys are certified by them, so the daily seal key
+change needs no new check. All hashes are SHA-256; `round id` is the ASCII text `kr_…`; the workspace's sign key is its
+raw 32-byte Ed25519 key, the Mac's its 33-byte compressed P-256 key.
+
+1. On the Mac the person ticks the workspace. Companion starts a round and sends the **commit** =
+   SHA-256(`"orch-mac-commit-v1"` ‖ round id ‖ Mac sign key ‖ SHA-256(workspace sign key it received) ‖ `Nm`), with `Nm` a
+   random 32-byte nonce (a `mac_check` message, step `commit`).
+2. The workspace answers with its own random 32-byte nonce `Nw` (a `mac.check` request).
+3. Companion reveals `Nm` (a `mac_check`, step `reveal`); the workspace checks it against the commit.
+4. Both compute the transcript `T` = SHA-256(`"orch-mac-check-v1"` ‖ round id ‖ workspace sign key ‖ Mac sign key ‖
+   `Nm` ‖ `Nw`). **Code A** = the first 8 bytes of SHA-256(`"A"` ‖ `T`) read as a big-endian number, mod 10^6, written
+   with six digits and leading zeros. **Code B** the same with `"B"`.
+5. The Personal page shows code A. The person types it on the Mac. Companion compares it with its own A. Not equal:
+   "The code does not match. Nothing was changed", and the round is spent.
+6. Equal: the Mac accepts the workspace's sign key and shows code B. The person types B on the Personal page; the
+   workspace accepts the Mac's sign key only when B matches its own B for that round, within 10 minutes. A wrong B ends the
+   round on the workspace side too, and both sides list the failed round.
+
+The relay gets one guess per round (1 in a million) on each side. A Mac that shows "does not match" never shows a code B,
+so there is nothing to type into the workspace by mistake, and two Macs cannot be mixed up (each round has its id). A
+changed sign key on either side stops all requests between the two until the person checks again. The result is kept by
+fingerprint: on the Mac per workspace, on the workspace per Mac. Vectors (`mac-check-v1.json`): four rounds, with a
+leading zero in A, in B and in neither, and one with another Mac key; each gives the commit, `T`, code A and code B.
+
+### 4.3 What sealing protects, said plainly
+
+- **The Mac never acts for a key the person did not check.** A relay admin cannot make a Mac do anything, even with full
+  control of the relay.
+- **A relay admin cannot read** requests, results or files: not on the wire, not in the relay's database, not in its backups.
+- **What the relay still sees:** which workspace uses which Mac, the action name, the times, the sizes and the result
+  status. The action name stays visible because the relay's limits count it.
+- **Where it ends:** the workspace belongs to the person. Code B is typed into the workspace's Personal page. When the
+  dashboard signs in through the relay, a relay admin who signs in as that person could type a B of his own making.
+  That admin could then also read the ticket files on that dashboard, so the sealing cannot protect more than the
+  dashboard's sign-in does. With a dashboard that has its own password, or with B typed in the workspace's terminal,
+  this gap is closed. The Personal page says so in one line when the dashboard signs in through the relay.
+

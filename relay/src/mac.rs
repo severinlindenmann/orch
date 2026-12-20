@@ -262,10 +262,7 @@ pub fn purge(c: &Connection, at: i64) -> Vec<String> {
         "DELETE FROM computers WHERE id NOT IN (SELECT id FROM phones)",
         [],
     );
-    let _ = c.execute(
-        "DELETE FROM computer_blocks WHERE person NOT IN (SELECT id FROM people)",
-        [],
-    );
+
     let gone: Vec<String> = c
         .prepare(
             "DELETE FROM mac_blobs WHERE created_at<?1 OR (named_by IS NULL AND created_at<?2)
@@ -350,10 +347,11 @@ fn mac_row(c: &Connection, id: &str) -> rusqlite::Result<Option<Mac>> {
     }))
 }
 
-fn blocked(c: &Connection, person: &str, key_hex: &str) -> rusqlite::Result<bool> {
+/// A blocked key is refused for everyone, also after its person is gone, until the admin unblocks it.
+fn blocked(c: &Connection, _person: &str, key_hex: &str) -> rusqlite::Result<bool> {
     c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM computer_blocks WHERE person=?1 AND sign_key=?2)",
-        params![person, key_hex],
+        "SELECT EXISTS(SELECT 1 FROM computer_blocks WHERE sign_key=?1)",
+        params![key_hex],
         |r| r.get(0),
     )
 }
@@ -587,7 +585,6 @@ async fn signin_start(
     let c = app.db.lock().unwrap();
     let t = now();
     crate::signin::purge(&c, t);
-    purge(&c, t);
     if crate::signin::failures(&c, &k, 3600) >= SIGNINS_PER_HOUR {
         return Err(limited(
             "Too many sign-ins started from here. Try again in an hour.",
@@ -765,7 +762,8 @@ fn read_statement(signed: &[u8], who: (&str, &str)) -> Result<(Map<String, Value
     }
     let ms = m["created_ms"]
         .as_i64()
-        .filter(|n| *n > 0)
+        // never far ahead of the relay's clock, or a later statement could never replace it
+        .filter(|n| *n > 0 && *n <= now() * 1000 + 300_000)
         .ok_or_else(|| bad("created_ms"))?;
     Ok((m, ms))
 }
@@ -1228,6 +1226,29 @@ fn count_request(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
     Ok(())
 }
 
+/// The key check and cancel are outside the request limits, but have their own small one per pair and direction.
+pub const FREE_PER_MINUTE: i64 = 20;
+
+fn count_free(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
+    let t = now();
+    let (n, first): (i64, Option<i64>) = c.query_row(
+        "SELECT COALESCE(SUM(n),0), MIN(at) FROM mac_counts WHERE kind='free' AND ws=?1 AND mac=?2 AND at>?3",
+        params![ws, mac, t - 60],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if n >= FREE_PER_MINUTE {
+        return Err(MacErr::Limited(
+            first.map_or(60, |f| f + 60 - t),
+            "Too many key check steps.",
+        ));
+    }
+    c.execute(
+        "INSERT INTO mac_counts(at,kind,ws,mac,n) VALUES(?1,'free',?2,?3,1)",
+        params![t, ws, mac],
+    )?;
+    Ok(())
+}
+
 fn exact_keys(
     m: &Map<String, Value>,
     required: &[&str],
@@ -1331,7 +1352,12 @@ async fn ws_request(
         }
         return Err(sig_refused(SigError::Replayed).into());
     }
-    if expires <= now() * 1000 {
+    // the relay's clock bounds the 2 minutes: no request made for later, none that lives longer from now
+    let now_ms = now() * 1000;
+    if created > now_ms + SIG_SKEW * 1000 || expires > now_ms + REQ_LIFE_MS + SIG_SKEW * 1000 {
+        return Err(bad("created_ms"));
+    }
+    if expires <= now_ms {
         return Err(err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "expired",
@@ -1354,7 +1380,9 @@ async fn ws_request(
         .into());
     }
     let tx = c.unchecked_transaction()?;
-    if !FREE_ACTIONS.contains(&action) {
+    if FREE_ACTIONS.contains(&action) {
+        count_free(&c, &ws, to)?;
+    } else {
         count_request(&c, &ws, to)?;
     }
     let blob = claim_blob(&c, &sealed, &ws, id)?;
@@ -1566,22 +1594,26 @@ impl Drop for StreamSlot {
 /// The requests waiting for this Mac after `cursor`: still in their 2 minutes, from a workspace that still
 /// reaches it (ticked; the key check only needs rules 1-3).
 fn pending(c: &Connection, mac: &Mac, cursor: i64) -> rusqlite::Result<Vec<MsgRow>> {
-    let rows = msg_rows(
+    // the reach filter is part of the query, so requests of a workspace that lost its reach never hold up others
+    let reach = reach_before_tick(c, &mac.person)?;
+    let ticked: Vec<&String> = reach.iter().filter(|w| mac.ticked.contains(w)).collect();
+    msg_rows(
         c,
         &format!(
             "SELECT {COLS} FROM mac_msgs WHERE to_addr=?1 AND kind='req' AND status IS NULL AND taken_at IS NULL
-             AND expires_ms>?2 AND seq>?3 ORDER BY seq LIMIT 50"
+             AND answered=0 AND expires_ms>?2 AND seq>?3
+             AND (from_addr IN (SELECT value FROM json_each(?5))
+                  OR (action='mac.check' AND from_addr IN (SELECT value FROM json_each(?4))))
+             ORDER BY seq LIMIT 50"
         ),
-        &[&mac.id, &(now() * 1000), &cursor],
-    )?;
-    let reach = reach_before_tick(c, &mac.person)?;
-    Ok(rows
-        .into_iter()
-        .filter(|r| {
-            reach.contains(&r.from)
-                && (r.action.as_deref() == Some("mac.check") || mac.ticked.contains(&r.from))
-        })
-        .collect())
+        &[
+            &mac.id,
+            &(now() * 1000),
+            &cursor,
+            &serde_json::to_string(&reach).unwrap(),
+            &serde_json::to_string(&ticked).unwrap(),
+        ],
+    )
 }
 
 /// `GET /v1/computer/live` (signed): SSE. `event: mac` = a request (`id:` its cursor), `event: places` = the
@@ -1603,9 +1635,13 @@ async fn live(
         })
         .transpose()?
         .unwrap_or(0);
-    let id = {
+    let (id, tok) = {
         let c = app.db.lock().unwrap();
-        computer_auth(&app, &c, &h, &method, &uri, b"")?.id
+        let id = computer_auth(&app, &c, &h, &method, &uri, b"")?.id;
+        let tok: String = c.query_row("SELECT token_hash FROM phones WHERE id=?1", [&id], |r| {
+            r.get(0)
+        })?;
+        (id, tok)
     };
     let key = mac_stream_key(&id);
     {
@@ -1631,7 +1667,7 @@ async fn live(
             String::new(),
         ),
         move |(mut cursor, mut queue, mut places_sent)| {
-            let (app, id) = (app.clone(), id.clone());
+            let (app, id, tok) = (app.clone(), id.clone(), tok.clone());
             async move {
                 loop {
                     if let Some(e) = queue.pop_front() {
@@ -1646,6 +1682,20 @@ async fn live(
                         let Ok(Some(mac)) = mac_row(&c, &id) else {
                             return None; // signed out, blocked, removed, Reset
                         };
+                        // signed in again: the stream of the old token ends
+                        let cur: Option<String> = c
+                            .query_row("SELECT token_hash FROM phones WHERE id=?1", [&id], |r| {
+                                r.get(0)
+                            })
+                            .ok()
+                            .flatten();
+                        if cur.as_deref() != Some(tok.as_str()) {
+                            return None;
+                        }
+                        let _ = c.execute(
+                            "UPDATE phones SET last_seen=?2 WHERE id=?1",
+                            params![id, now()],
+                        );
                         if let Ok(p) = places_json(&c, &mac) {
                             let s = p.to_string();
                             if s != places_sent {
@@ -1902,6 +1952,13 @@ async fn mac_send(
              AND to_addr=?2 AND from_addr=?3 AND answered=0",
             params![reply, mac.id, to, now()],
         )?;
+        // the request's file goes with its answer (as when it is taken)
+        if n == 1 {
+            c.execute(
+                "DELETE FROM mac_blobs WHERE id=(SELECT blob_id FROM mac_msgs WHERE id=?1 AND blob_id IS NOT NULL)",
+                [reply],
+            )?;
+        }
         if n != 1 {
             return Err(err(
                 StatusCode::CONFLICT,
@@ -2003,7 +2060,12 @@ async fn upload(
     {
         let c = app.db.lock().unwrap();
         let (n, first) = bytes_today(&c, sender)?;
-        if n >= limits(&c).bytes_per_day {
+        let announced = h
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0);
+        if n + announced > limits(&c).bytes_per_day {
             return Err(MacErr::Limited(
                 first.map_or(86_400, |f| f + 86_400 - now()),
                 "The files for today are used up.",
@@ -2065,8 +2127,9 @@ async fn download(app: &AppState, me: &str, id: &str) -> Res<Response> {
         let c = app.db.lock().unwrap();
         let ok: bool = c.query_row(
             "SELECT EXISTS(SELECT 1 FROM mac_blobs b JOIN mac_msgs m ON m.id=b.named_by
-             WHERE b.id=?1 AND m.blob_id=?1 AND m.to_addr=?2 AND m.from_addr=b.uploader)",
-            params![id, me],
+             WHERE b.id=?1 AND m.blob_id=?1 AND m.to_addr=?2 AND m.from_addr=b.uploader
+               AND (m.kind!='req' OR (m.status IS NULL AND m.answered=0 AND m.taken_at IS NULL AND m.expires_ms>?3)))",
+            params![id, me, now() * 1000],
             |r| r.get(0),
         )?;
         if !ok {
@@ -2097,7 +2160,17 @@ async fn ws_upload(
 ) -> MRes<(StatusCode, Json<Value>)> {
     let ws = {
         let c = app.db.lock().unwrap();
-        auth::workspace(&c, &h)?
+        let ws = auth::workspace(&c, &h)?;
+        // only a workspace with the Mac part on (the admin's switch and its own) sends files to a Mac
+        let on: bool = c.query_row(
+            "SELECT mac_on=1 AND mac_ws_on=1 FROM workspaces WHERE id=?1",
+            [&ws],
+            |r| r.get(0),
+        )?;
+        if !on {
+            return Err(not_reachable().into());
+        }
+        ws
     };
     Ok((
         StatusCode::CREATED,
@@ -2337,7 +2410,9 @@ pub fn macs_of(
     let macs = rows
         .into_iter()
         .map(|(id, name, seen, on, key)| {
-            let online = app_streams.is_some_and(|a| mac_online(a, &id));
+            let online = on
+                && (app_streams.is_some_and(|a| mac_online(a, &id))
+                    || seen.is_some_and(|s| now() - s < 60));
             json!({"id": id, "name": name, "last_seen": seen.map(fmt_time), "online": online,
                 "signed_in": on, "fingerprint": macsig::fingerprint(&hex::decode(&key).unwrap_or_default())})
         })

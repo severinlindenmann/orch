@@ -1274,3 +1274,76 @@ async fn the_admin_switch_shows_on_the_workspace_and_in_the_history() {
         .clone();
     assert_eq!(item["mac"]["on"], true, "{item}");
 }
+
+#[tokio::test]
+async fn review_fixes_hold() {
+    let (t, w, k, p, mac) = setup().await;
+    // a file before the Mac part is on: refused
+    assert_eq!(upload(&t, &w, sealed_bytes(10)).await.0, 403);
+    open_reach(&t, &w, &mac).await;
+    // a request made "for later" (created far ahead of the relay's clock) is refused
+    let id = format!("mq_{}", mq());
+    let created = now() * 1000 + 3_600_000;
+    let signed = serde_json::to_vec(&json!({"v": 1, "id": id, "from": w.id, "to": mac.id, "type": "mac",
+        "action": "mac.status", "created_ms": created, "expires_ms": created + 60_000, "sealed": inline(1)}))
+    .unwrap();
+    assert_eq!(send(&t, &w, &ws_env(&k, "msg", &signed)).await.0, 422);
+    // the key check has its own small limit
+    let mut last = 0;
+    for _ in 0..21 {
+        last = send(
+            &t,
+            &w,
+            &request(&k, &w, &mac.id, "mac.check", inline(1), 60_000).1,
+        )
+        .await
+        .0;
+    }
+    assert_eq!(last, 429);
+    // a seal statement from the far future is refused
+    let (s, _) = mac
+        .call(
+            &t,
+            "PUT",
+            "/v1/computer/seal-key",
+            Some(json!({"envelope": mac.seal_statement(now() * 1000 + 3_600_000)})),
+        )
+        .await;
+    assert_eq!(s, 422);
+    // a blocked key is refused for another person too
+    let (s, _) = t
+        .admin_json(
+            "POST",
+            &format!("/admin/api/computers/{}/block", mac.id),
+            None,
+        )
+        .await;
+    assert_eq!(s, 204);
+    let other = person(&t, "Emil", json!({ w.id.clone(): "owner" })).await;
+    let (s, v2, _, verifier) = mac_start(&t, &mac, "again").await;
+    assert_eq!(s, 201);
+    let r = pages(&t, v2["url"].as_str().unwrap(), &other).await;
+    let to = r.headers()["location"].to_str().unwrap().to_string();
+    let (s, v3) = token(&t, &query(&to, "code").unwrap(), &verifier).await;
+    assert_eq!((s, v3["error"].as_str()), (403, Some("blocked")), "{v3}");
+    let _ = p;
+}
+
+#[tokio::test]
+async fn a_stream_of_an_old_token_ends_after_signing_in_again() {
+    let (t, _w, _k, p, mut mac) = setup().await;
+    let mut r = mac
+        .req(&t, "GET", "/v1/computer/live", b"")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), r.chunk()).await;
+    sign_in(&t, &mut mac, &p).await;
+    // the old stream ends within its next look (it wakes on the sign-in's change)
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while let Ok(Some(_)) = r.chunk().await {}
+    })
+    .await;
+    assert!(ended.is_ok(), "the old stream kept going");
+}

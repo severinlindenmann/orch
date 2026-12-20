@@ -910,7 +910,7 @@ pub fn person_json(c: &Connection, id: &str) -> Res<Value> {
     // the browsers the person is signed in with in the web app (ORCH-4140)
     let browsers = crate::webapp::browsers_of(c, id)?;
     // the person's Macs and the Macs the admin blocked (ORCH-4450)
-    let (macs, mac_blocks) = crate::mac::macs_of(None, c, id)?;
+    let (macs, mac_blocks) = crate::mac::macs_of(None, c, id)?; // online from the stream's last_seen
     Ok(
         json!({"id": id, "name": name, "email": email, "created": fmt_time(created), "set_up": set_up,
         "workspaces": ws, "links": links, "phones": phones, "browsers": browsers, "devices": devices,

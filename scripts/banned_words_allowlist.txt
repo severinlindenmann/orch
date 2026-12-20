@@ -31,6 +31,13 @@ relay/tests/msgsig_vectors.rs
 scripts/gen_msgsig_vectors.py
 workspace/src/orch/msgsig.py
 workspace/tests/test_msgsig_vectors.py
+relay/src/macsig.rs                  # message signatures version 2 (P-256, a person's Mac), the msgsig crypto (ORCH-4450)
+relay/src/mac.rs                     # a Mac's signed calls and signed results (ORCH-4450)
+relay/tests/mac.rs
+relay/tests/mac_vectors.rs
+scripts/gen_mac_vectors.py
+contracts/vectors/msgsig-v2-p256.json
+contracts/vectors/mac-check-v1.json
 # The phone's own key (ORCH-1204):
 mobile/OrchMobile/PhoneKey.swift
 mobile/OrchMobile/MessageSigner.swift
