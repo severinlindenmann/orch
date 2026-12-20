@@ -21,22 +21,35 @@ def _no_stored_keys(monkeypatch):
     from orch import addons, phone_results, session_steps
 
     monkeypatch.setattr(phone_results, "value_hider", lambda root: _NoKeys())
-    monkeypatch.setattr(addons, "discover", lambda: {})
+    monkeypatch.setattr(addons, "discover", dict)
     monkeypatch.setitem(session_steps._NOTES, "at", float("-inf"))
 
 
 def _use(cid, name, inp, at="2026-12-06T10:00:00Z"):
-    return {"type": "assistant", "timestamp": at,
-            "message": {"content": [{"type": "tool_use", "id": cid, "name": name, "input": inp}]}}
+    return {
+        "type": "assistant",
+        "timestamp": at,
+        "message": {"content": [{"type": "tool_use", "id": cid, "name": name, "input": inp}]},
+    }
 
 
 def _res(cid, text="ok", at="2026-12-06T10:00:01Z"):
-    return {"type": "user", "timestamp": at,
-            "message": {"content": [{"type": "tool_result", "tool_use_id": cid, "content": text, "is_error": False}]}}
+    return {
+        "type": "user",
+        "timestamp": at,
+        "message": {
+            "content": [{"type": "tool_result", "tool_use_id": cid, "content": text, "is_error": False}]
+        },
+    }
 
 
 def _say(text, at="2026-12-06T10:00:09Z"):
-    return {"type": "assistant", "timestamp": at, "uuid": "u-1", "message": {"content": [{"type": "text", "text": text}]}}
+    return {
+        "type": "assistant",
+        "timestamp": at,
+        "uuid": "u-1",
+        "message": {"content": [{"type": "text", "text": text}]},
+    }
 
 
 def _session(tmp_path, monkeypatch, rows):
@@ -48,7 +61,10 @@ def _session(tmp_path, monkeypatch, rows):
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{SID}.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
-    ticket = {"id": "t_abcdef", "sessions": [{"agent": "claude", "id": SID, "last_used": "2026-12-06T09:00:00Z"}]}
+    ticket = {
+        "id": "t_abcdef",
+        "sessions": [{"agent": "claude", "id": SID, "last_used": "2026-12-06T09:00:00Z"}],
+    }
     monkeypatch.setattr(tickets, "load", lambda root, tid: ticket)
 
 
@@ -71,23 +87,46 @@ def ws(tmp_path, monkeypatch):
     os.link(tmp_path / "out.md", root / "hard.md")
     w = str(root)
     rows = [
-        _use("e1", "Edit", {"file_path": w + "/forms/signup.js", "old_string": "to: 'office'", "new_string": "to: 'support'"}),
+        _use(
+            "e1",
+            "Edit",
+            {
+                "file_path": w + "/forms/signup.js",
+                "old_string": "to: 'office'",
+                "new_string": "to: 'support'",
+            },
+        ),
         _res("e1"),
-        _use("r1", "Read", {"file_path": w + "/notes.md"}), _res("r1"),
-        _use("r2", "Read", {"file_path": w + "/shot.png"}), _res("r2"),
-        _use("r10", "Read", {"file_path": w + "/clip.mp4"}), _res("r10"),
-        _use("w3", "Write", {"file_path": w + "/page.html", "content": "<h1>Thanks</h1>"}), _res("w3"),
-        _use("r3", "Read", {"file_path": w + "/.env"}), _res("r3"),
-        _use("r4", "Read", {"file_path": w + "/secret-plan.md"}), _res("r4"),
-        _use("r5", "Read", {"file_path": w + "/link.md"}), _res("r5"),
-        _use("r6", "Read", {"file_path": w + "/linked/out.md"}), _res("r6"),
-        _use("r7", "Read", {"file_path": w + "/bin.txt"}), _res("r7"),
-        _use("r9", "Read", {"file_path": w + "/hard.md"}), _res("r9"),
-        _use("r8", "Read", {"file_path": str(tmp_path / "out.md")}), _res("r8"),
-        _use("w1", "Write", {"file_path": w + "/.env", "content": "A=" + KEY}), _res("w1"),
-        _use("w2", "Write", {"file_path": str(tmp_path / "plain.md"), "content": "outside"}), _res("w2"),
-        _use("f1", "WebFetch", {"url": "https://docs.example.org/forms", "prompt": "read"}), _res("f1"),
-        _use("f2", "WebFetch", {"url": f"https://x.example.org/?t={KEY}", "prompt": "read"}), _res("f2"),
+        _use("r1", "Read", {"file_path": w + "/notes.md"}),
+        _res("r1"),
+        _use("r2", "Read", {"file_path": w + "/shot.png"}),
+        _res("r2"),
+        _use("r10", "Read", {"file_path": w + "/clip.mp4"}),
+        _res("r10"),
+        _use("w3", "Write", {"file_path": w + "/page.html", "content": "<h1>Thanks</h1>"}),
+        _res("w3"),
+        _use("r3", "Read", {"file_path": w + "/.env"}),
+        _res("r3"),
+        _use("r4", "Read", {"file_path": w + "/secret-plan.md"}),
+        _res("r4"),
+        _use("r5", "Read", {"file_path": w + "/link.md"}),
+        _res("r5"),
+        _use("r6", "Read", {"file_path": w + "/linked/out.md"}),
+        _res("r6"),
+        _use("r7", "Read", {"file_path": w + "/bin.txt"}),
+        _res("r7"),
+        _use("r9", "Read", {"file_path": w + "/hard.md"}),
+        _res("r9"),
+        _use("r8", "Read", {"file_path": str(tmp_path / "out.md")}),
+        _res("r8"),
+        _use("w1", "Write", {"file_path": w + "/.env", "content": "A=" + KEY}),
+        _res("w1"),
+        _use("w2", "Write", {"file_path": str(tmp_path / "plain.md"), "content": "outside"}),
+        _res("w2"),
+        _use("f1", "WebFetch", {"url": "https://docs.example.org/forms", "prompt": "read"}),
+        _res("f1"),
+        _use("f2", "WebFetch", {"url": f"https://x.example.org/?t={KEY}", "prompt": "read"}),
+        _res("f2"),
         _say("Changed the address."),
     ]
     _session(tmp_path, monkeypatch, rows)
@@ -111,7 +150,7 @@ def test_steps_carry_the_file_the_tool_and_the_page_it_read(ws):
     assert by["sw1"]["file"]["locked"] is True and "locked" not in edit["file"]
     assert by["sf1"]["url"] == "https://docs.example.org/forms"
     blob = json.dumps(d)
-    assert "change\": \"" not in blob  # the change itself is never in the talk (read on the click)
+    assert 'change": "' not in blob  # the change itself is never in the talk (read on the click)
 
 
 def test_a_touched_text_file_is_served_scrubbed(ws):
@@ -124,8 +163,21 @@ def test_a_touched_text_file_is_served_scrubbed(ws):
 
 @pytest.mark.parametrize(
     "rel",
-    ["untouched.md", ".env", "secret-plan.md", "link.md", "linked/out.md", "bin.txt", "hard.md", "../out.md",
-     "/etc/hosts", "forms/../notes.md", "", "nope.md", "forms\\signup.js"],
+    [
+        "untouched.md",
+        ".env",
+        "secret-plan.md",
+        "link.md",
+        "linked/out.md",
+        "bin.txt",
+        "hard.md",
+        "../out.md",
+        "/etc/hosts",
+        "forms/../notes.md",
+        "",
+        "nope.md",
+        "forms\\signup.js",
+    ],
 )
 def test_every_refusal_is_the_same_404(ws, rel):
     assert chatfiles.file(ws, "t_abcdef", rel, _hide) == chatfiles.NOT_FOUND
@@ -150,19 +202,42 @@ def test_see_change_reads_one_steps_change_scrubbed(ws):
 
 
 def test_names_that_are_never_shown():
-    for bad in [".env", "a/.git/config", "id_rsa", "x/server.pem", "my-secret.md", "Credentials.json", "a/.ssh/k",
-                "API_TOKEN.txt", "node_modules/x.js", "TERRAFORM.TFSTATE"]:
+    for bad in [
+        ".env",
+        "a/.git/config",
+        "id_rsa",
+        "x/server.pem",
+        "my-secret.md",
+        "Credentials.json",
+        "a/.ssh/k",
+        "API_TOKEN.txt",
+        "node_modules/x.js",
+        "TERRAFORM.TFSTATE",
+    ]:
         assert not chatfiles.allowed(bad), bad
     for ok in ["forms/signup.js", "README", "docs/plan.md"]:
         assert chatfiles.allowed(ok), ok
-    assert chatfiles.kind("a.svg") is None and chatfiles.kind("Makefile") == "text" and chatfiles.kind("a.mp4") == "media"
+    assert (
+        chatfiles.kind("a.svg") is None
+        and chatfiles.kind("Makefile") == "text"
+        and chatfiles.kind("a.mp4") == "media"
+    )
 
 
 def test_a_page_it_wrote_is_served_as_itself_scrubbed_only_raw_for_pages(ws):
     code, body, ctype, _ = chatfiles.file(ws, "t_abcdef", "page.html", _hide, raw=True)
-    assert code == 200 and ctype.startswith("text/html") and b"<h1>Thanks</h1>" in body and KEY.encode() not in body
+    assert (
+        code == 200
+        and ctype.startswith("text/html")
+        and b"<h1>Thanks</h1>" in body
+        and KEY.encode() not in body
+    )
     assert chatfiles.file(ws, "t_abcdef", "notes.md", _hide, raw=True) == chatfiles.NOT_FOUND
-    assert "sandbox" in chatfiles.PAGE_CSP and "default-src 'none'" in chatfiles.PAGE_CSP and "script" not in chatfiles.PAGE_CSP
+    assert (
+        "sandbox" in chatfiles.PAGE_CSP
+        and "default-src 'none'" in chatfiles.PAGE_CSP
+        and "script" not in chatfiles.PAGE_CSP
+    )
 
 
 def test_the_dashboard_serves_it_with_its_rules(ws, monkeypatch):

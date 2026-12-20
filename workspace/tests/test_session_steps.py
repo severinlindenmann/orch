@@ -605,8 +605,15 @@ def test_a_bad_chat_notes_entry_refuses_the_addon(row):
 
 def test_an_edit_keeps_what_it_changed_and_a_web_read_its_address(tmp_path):
     """ORCH-4589: the Chat's Files and links shows "See change" and the pages the helper read."""
-    edit = {"file_path": "/w/forms/signup.js", "old_string": "to: 'office'", "new_string": "to: 'support'\n// ok"}
-    multi = {"file_path": "/w/a.py", "edits": [{"old_string": "x", "new_string": "y"}, {"old_string": "", "new_string": "z"}]}
+    edit = {
+        "file_path": "/w/forms/signup.js",
+        "old_string": "to: 'office'",
+        "new_string": "to: 'support'\n// ok",
+    }
+    multi = {
+        "file_path": "/w/a.py",
+        "edits": [{"old_string": "x", "new_string": "y"}, {"old_string": "", "new_string": "z"}],
+    }
     h = _read(
         tmp_path,
         [

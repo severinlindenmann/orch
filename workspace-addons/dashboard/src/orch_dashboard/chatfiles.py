@@ -29,20 +29,72 @@ MAX_MEDIA = 25 * 1024 * 1024
 CHANGE_LINES = 400  # lines of a change shown ("Cut here" after them)
 
 TEXT = {
-    ".md": "md", ".markdown": "md", ".txt": "text", ".log": "text", ".csv": "table", ".tsv": "table",
-    ".json": "code", ".yaml": "code", ".yml": "code", ".toml": "code", ".html": "page", ".htm": "page",
-    ".css": "code", ".js": "code", ".mjs": "code", ".cjs": "code", ".ts": "code", ".tsx": "code", ".jsx": "code",
-    ".py": "code", ".rs": "code", ".go": "code", ".swift": "code", ".kt": "code", ".java": "code", ".rb": "code",
-    ".sh": "code", ".sql": "code", ".xml": "code", ".c": "code", ".h": "code", ".cpp": "code", ".php": "code",
+    ".md": "md",
+    ".markdown": "md",
+    ".txt": "text",
+    ".log": "text",
+    ".csv": "table",
+    ".tsv": "table",
+    ".json": "code",
+    ".yaml": "code",
+    ".yml": "code",
+    ".toml": "code",
+    ".html": "page",
+    ".htm": "page",
+    ".css": "code",
+    ".js": "code",
+    ".mjs": "code",
+    ".cjs": "code",
+    ".ts": "code",
+    ".tsx": "code",
+    ".jsx": "code",
+    ".py": "code",
+    ".rs": "code",
+    ".go": "code",
+    ".swift": "code",
+    ".kt": "code",
+    ".java": "code",
+    ".rb": "code",
+    ".sh": "code",
+    ".sql": "code",
+    ".xml": "code",
+    ".c": "code",
+    ".h": "code",
+    ".cpp": "code",
+    ".php": "code",
 }
 MEDIA = {
-    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
-    ".pdf": "application/pdf", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4",
-    ".mp4": "video/mp4", ".webm": "video/webm",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".pdf": "application/pdf",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
 }
-_BARE = {"makefile", "dockerfile", "readme", "license", "procfile"}  # names without a kind that are plain text
+_BARE = {
+    "makefile",
+    "dockerfile",
+    "readme",
+    "license",
+    "procfile",
+}  # names without a kind that are plain text
 _DENY_EXT = (".pem", ".key", ".p12", ".p8", ".pfx", ".keystore", ".jks", ".tfstate", ".kdbx", ".gpg", ".asc")
-_DENY_WORDS = ("secret", "credential", "password", "passwd", "token", "private", "kubeconfig", "id_rsa", "id_ed25519")
+_DENY_WORDS = (
+    "secret",
+    "credential",
+    "password",
+    "passwd",
+    "token",
+    "private",
+    "kubeconfig",
+    "id_rsa",
+    "id_ed25519",
+)
 _TOOLS = ("Read", "NotebookRead", "Write", "Edit", "MultiEdit", "NotebookEdit")
 
 
@@ -85,8 +137,9 @@ def shown(root: Path, path: str) -> dict:
 
 
 def _items(root: Path, tid: str) -> list[dict]:
-    from orch_dashboard import sessiontalk
     from orch import session_steps
+
+    from orch_dashboard import sessiontalk
 
     got = sessiontalk._read(root, tid)
     if got is None:

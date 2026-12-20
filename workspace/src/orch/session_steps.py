@@ -300,7 +300,11 @@ def _step_chat(cid: str, name: str, inp: dict, at) -> dict:
         )
         s["path"] = p
         s["change"] = _change(
-            [(str(e.get("old_string") or ""), str(e.get("new_string") or "")) for e in edits if isinstance(e, dict)]
+            [
+                (str(e.get("old_string") or ""), str(e.get("new_string") or ""))
+                for e in edits
+                if isinstance(e, dict)
+            ]
         )
     elif name in ("Grep", "Glob"):
         s["words"] = "Searched for " + cut_ws(str(inp.get("pattern") or ""), 80)
@@ -327,9 +331,9 @@ def _step_chat(cid: str, name: str, inp: dict, at) -> dict:
 
 
 def _change(edits: list[tuple[str, str]]) -> str:
-    """What an edit changed, for "See change" in the Chat's Files and links (ORCH-4589): per edit the old lines
-    with "- " and the new ones with "+ ", a line "@@" between edits. Cut at white space like every shown text (the
-    dashboard hides secrets on the whole text before it cuts it again for showing)."""
+    """What an edit changed, for "See change" in the Chat's Files and links (ORCH-4589): per edit the old
+    lines with "- " and the new ones with "+ ", a line "@@" between edits. Cut at white space like every
+    shown text (the dashboard hides secrets on the whole text before it cuts it again for showing)."""
     parts = []
     for old, new in edits:
         lines = ["- " + x for x in old.splitlines()] + ["+ " + x for x in new.splitlines()]
