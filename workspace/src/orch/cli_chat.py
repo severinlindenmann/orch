@@ -296,9 +296,9 @@ def dispatch(args, root: Path) -> bool:
         # ORCH-4590: the value on stdin only, never an argument (a list of running programs shows those)
         import sys
 
-        from orch import chatkeys
+        from orch import chatkeys, term
 
-        if sys.stdin.isatty():
+        if term.is_terminal(sys.stdin):
             raise Refused("Give the password or key on stdin, e.g. printf '%s' \"$PW\" | orch chat keep ...")
         value = sys.stdin.read(chatkeys.VALUE_MAX + 2)
         who = tickets.acting_by(args)
