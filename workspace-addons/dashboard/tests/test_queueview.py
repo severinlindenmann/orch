@@ -199,3 +199,18 @@ def test_gather_reads_a_real_workspace_and_changes_nothing(ws):
     assert out is not None and set(out) >= {"settings", "running", "line", "after", "timed", "needs", "wont"}
     assert out["settings"]["auto_max"] >= 1 and out["running"] == []
     assert {p: p.stat().st_mtime_ns for p in ws.rglob("*") if p.is_file()} == before
+
+
+def test_a_helper_on_a_ticket_in_review_still_holds_a_place_and_odd_priorities_count_as_normal():
+    tickets = [tk("t_rev1", status="review"), tk("t_line1", priority="normal")]
+    f = facts(
+        settings={"dispatcher": False, "auto_max": 3, "live_max": 1},
+        running=[{"id": "t_rev1", "state": "working"}],
+        line=[{"id": "t_line1", "priority": "urgent", "person": False}],
+        tickets=tickets,
+    )
+    out = queueview.build(f)
+    assert [r["id"] for r in out["running"]] == ["t_rev1"] and out["full"] is True
+    assert out["line"][0].get("at") is None  # the one place is taken: no time
+    gone = facts(running=[{"id": "t_gone1", "state": "working"}], tickets=[])
+    assert queueview.build(gone)["running"][0]["id"] == "t_gone1"

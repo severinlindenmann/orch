@@ -369,8 +369,8 @@ const ONGOING_GROUPS = [['repeating', 'Repeating'], ['kept', 'Kept open']];
 // there: what runs, what starts next and when, with the start settings; its number is the tickets in line.
 function shelfTabs() {
   const n = tickets().filter(t => ongoingOf(t)).length, q = typeof queueInLine === 'function' ? queueInLine() : null;
-  const tab = (id, label, count) => h('a', {href:ticketAddress({shelf:id}), 'aria-current':ticketShelf === id ? 'page' : null, 'data-key':'shelf-' + (id || 'work')},
-    label, count ? h('sup', {'aria-label':id === 'queue' ? count + ' in line' : null}, String(count)) : null);
+  const tab = (id, label, count) => h('a', {href:ticketAddress({shelf:id}), 'aria-current':ticketShelf === id ? 'page' : null, 'data-key':'shelf-' + (id || 'work'),
+    'aria-label':id === 'queue' && count ? 'Queue, ' + count + ' in line' : null}, label, count ? h('sup', {}, String(count)) : null);
   const more = [n || ticketShelf === 'ongoing' ? tab('ongoing', 'Ongoing', n) : null, typeof queuePage === 'function' ? tab('queue', 'Queue', q) : null].filter(Boolean);
   return more.length ? h('nav', {className:'tabs ticket-shelf', 'aria-label':'Work, ongoing tickets or the queue', 'data-key':'shelf-tabs'}, tab('', 'Work'), ...more) : null;
 }

@@ -251,10 +251,10 @@ function queueWait(id) {
   const a = qArr(d.after).find(y => y.id === id) || null, no = new Set([id, ...qBelow(d, id)]);
   const can = [...qArr(d.running), ...qArr(d.line), ...qArr(d.after)].filter(y => !no.has(y.id));
   const {d: sheet} = dialog('Change what it waits for', 'sheet');
-  const pick = (label, on, attrs) => h('button', {type:'button', className:'menu-item', role:'menuitemradio', 'aria-checked':String(!!on), disabled:snapshot, ...attrs}, label, h('span', {className:'grow'}), on ? iconEl('check') : null);
+  const pick = (label, on, attrs) => h('button', {type:'button', className:'menu-item', role:'radio', 'aria-checked':String(!!on), disabled:snapshot, ...attrs}, label, h('span', {className:'grow'}), on ? iconEl('check') : null);
   const body = h('div', {className:'queue-sheet'},
     h('p', {className:'muted'}, qQuote(x) + ' starts by itself after the ticket you pick here.'),
-    h('div', {className:'queue-wait', role:'group', 'aria-label':'Start after'},
+    h('div', {className:'queue-wait', role:'radiogroup', 'aria-label':'Start after'},
       pick('Nothing: it waits in line', !a, {'data-wait-to':''}),
       can.map(c => pick(qName(c), a && a.on === c.id, {'data-wait-to':c.key || c.id}))),
     a ? h('p', {}, h('strong', {}, 'Start when that ticket')) : null,
@@ -291,7 +291,8 @@ async function queueRowAct(act0, id, arg) {
     if (arg === 'after' || arg === 'timed') { const r = await act('ticket.wait', {ticket:id, clear:true}); if (!r.ok) { window.orch.toast(r.text || 'That did not work.', 'error'); return queueLoad(true); } }
     const r = await qPatch(id, {status:'open'});
     if (!r.ok) { window.orch.toast(r.text || 'That did not work.', 'error'); return queueLoad(true); }
-    window.orch.toast(qQuote(x) + ' will not start by itself. It is in Backlog now.', 'ok', () => { qPatch(id, {status:'ready'}).then(() => queueLoad(true)); });
+    // Undo: back in To do, and a ticket that waited for another one waits for it again
+    window.orch.toast(qQuote(x) + ' will not start by itself. It is in Backlog now.', 'ok', () => { qPatch(id, {status:'ready'}).then(() => x.on_key ? act('ticket.wait', {ticket:id, on:x.on_key, event:x.event || 'review'}) : null).then(() => queueLoad(true)); });
     return queueLoad(true);
   }
   return null;

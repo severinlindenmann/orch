@@ -128,7 +128,8 @@ def gather(root: Path, now: float | None = None) -> dict | None:
     shown = {r["id"] for r in running} | {x["id"] for x in line} | {x["id"] for x in picks}
     rows = []
     for t in core.list_all(root):
-        if not isinstance(t, dict) or t.get("status") not in OPEN:
+        # a helper still at work on a ticket in Review holds a place too: its ticket is listed so it is counted
+        if not isinstance(t, dict) or (t.get("status") not in OPEN and t.get("id") not in shown):
             continue
         why = None
         if t["id"] not in shown and t.get("status") in ("ready", "open"):
@@ -212,6 +213,11 @@ def schedule(running: list[dict], pend: list[dict], all_max: float, auto_max: fl
     return out
 
 
+def _rank(p: object) -> int:
+    """0 high, 1 normal, 2 low; anything else counts as normal."""
+    return PRIORITIES.index(p) if p in PRIORITIES else 1
+
+
 def _about(m: float) -> int:
     """Minutes rounded to STEP, at least STEP: every time is an estimate."""
     return max(STEP, int(math.ceil(m / STEP) * STEP))
@@ -236,8 +242,8 @@ def build(f: dict) -> dict:
     run_rows, left_of = [], {}
     for r in f.get("running") or []:
         t = by_id.get(r.get("id"))
-        if t is None:
-            continue
+        if t is None:  # an unreadable ticket still holds a helper place
+            t = {"id": r.get("id"), "key": r.get("id"), "title": r.get("id"), "estimate": None}
         left, quiet_min = None, None
         if r.get("state") == "quiet":
             since = _ts(r.get("since"))
@@ -312,11 +318,7 @@ def build(f: dict) -> dict:
         if x["source"] == "pick" and not aim:
             x["off"] = "auto_off" if not st_on else "held"
             continue
-        if (
-            first_auto_normal is None
-            and not x["person"]
-            and PRIORITIES.index(x.get("priority") or "normal") >= 1
-        ):
+        if first_auto_normal is None and not x["person"] and _rank(x.get("priority")) >= 1:
             first_auto_normal = i
         pend.append(
             {
