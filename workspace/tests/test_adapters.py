@@ -89,7 +89,9 @@ _REMINDER = {
     # ORCH-1760: at the end of a turn the work-check command again (questions left only in the reply)
     "Stop": [{"hooks": [{"type": "command", "command": _REMINDER_CMD, "timeout": 5}]}],
 }
-SETTINGS = ["--settings", json.dumps({"hooks": _REMINDER}, separators=(",", ":"))]
+# ORCH-4518: the account-connectors off value rides in the same blob (it outranks the folder's own settings)
+_OFF = {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+SETTINGS = ["--settings", json.dumps({"hooks": _REMINDER, "env": _OFF}, separators=(",", ":"))]
 
 
 @pytest.fixture(autouse=True)
@@ -742,7 +744,9 @@ def test_an_unsafe_windows_interpreter_path_gets_no_orch_hooks_at_all(monkeypatc
         reminder_settings.record_hook_command()
     assert adapters.reminder_doc("claude") is None  # neither set: the run goes on without them
     v = {"prompt": "p", "new_session": NEW}
-    assert "--settings" not in adapters.render("claude", "fresh", "oneshot", v, proj)
+    argv = adapters.render("claude", "fresh", "oneshot", v, proj)
+    # no hooks; only the account-connectors off value rides in the run's settings (ORCH-4518)
+    assert json.loads(argv[argv.index("--settings") + 1]) == {"env": {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}}
 
 
 def test_session_from_output_for_codex():

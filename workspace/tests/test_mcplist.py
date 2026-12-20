@@ -495,3 +495,20 @@ def test_default_place_without_the_variable_and_odd_names_are_cleaned(proj, monk
     assert len(names) == 1
     note = mcplist.left_out_note("Claude", names)
     assert "\n" not in note and "gmail" + "x" * 59 + ")" in note
+
+
+def _settings_blob(argv):
+    return json.loads(argv[argv.index("--settings") + 1])
+
+
+def test_the_off_setting_rides_in_the_runs_own_settings_too(proj):
+    """ORCH-4518: the folder's .claude/settings*.json could set the variable back; the run's --settings
+    outranks them, so the off value goes there as well (one-shot inline, live in the hooks file)."""
+    v = {"new_session": "s1", "prompt": "p", "orch_hooks_file": "/x"}
+    argv = adapters.render("claude", "fresh", "oneshot", v, proj)
+    assert _settings_blob(argv)["env"] == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+    assert adapters.hooks_doc("claude", "r_1", proj)["env"] == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+    mcplist.set_account_connectors(proj, "on")
+    argv = adapters.render("claude", "fresh", "oneshot", v, proj)
+    assert "env" not in (_settings_blob(argv) if "--settings" in argv else {})
+    assert "env" not in adapters.hooks_doc("claude", "r_1", proj)

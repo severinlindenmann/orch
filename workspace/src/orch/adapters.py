@@ -219,7 +219,7 @@ def render(name: str, kind: str, mode: str, v: Mapping, root: Path | None = None
         if pats and a["capabilities"]["permission_retry"] and sect.get("allow_args"):
             extra += [x.replace("{allow}", ",".join(pats)) for x in sect["allow_args"]]
     if mode == "oneshot" and sect.get("settings_args"):  # the reminder hooks, inline (no file to clean up)
-        doc = reminder_doc(name, root)
+        doc = _with_pinned_env(reminder_doc(name, root), a, root)
         if doc:
             blob = json.dumps(doc, separators=(",", ":"))
             extra += [x.replace("{reminder_json}", blob) for x in sect["settings_args"]]
@@ -683,7 +683,21 @@ def hooks_doc(name: str, run_id: str, root: Path | None = None) -> dict | None:
     for event, groups in ((reminder_doc(name, root) or {}).get("hooks") or {}).items():
         doc["hooks"].setdefault(event, [])
         doc["hooks"][event] += groups  # its own group: the run-event group's matcher does not apply
-    return doc
+    return _with_pinned_env(doc, load(name, root), root)
+
+
+def _with_pinned_env(doc: dict | None, adapter: dict, root: Path | None) -> dict | None:
+    """The run's --settings blob plus the account-connectors off settings as its `env` (ORCH-4518): settings
+    given on the command line outrank the folder's own (.claude/settings*.json), so a helper or a cloned repo
+    writing the variable there cannot turn the account connectors back on; run_env sets it too."""
+    from orch import mcplist
+
+    env = mcplist.account_off_env(adapter, root)
+    if not env:
+        return doc
+    out = dict(doc or {})
+    out["env"] = {**(out.get("env") or {}), **env}
+    return out
 
 
 def _is_orch_copy(p: Path) -> bool:
