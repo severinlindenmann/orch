@@ -26,10 +26,17 @@ let macNeverListed: Set<String> = [
     "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "org.keepassxc.keepassxc",
     "com.dashlane.dashlanephonefinal", "com.lastpass.lastpassmacdesktop", "com.apple.passwords",
     "io.severin.orch.companion",
+    // Finder opens and runs what it is pointed at; launchers, other code editors, remote desktops and VMs reach
+    // everything (security review ORCH-4663)
+    "com.apple.finder", "com.raycast.macos", "com.runningwithcrayons.alfred", "com.runningwithcrayons.alfred-preferences",
+    "com.google.android.studio", "com.exafunction.windsurf", "com.macromates.textmate", "org.python.pythonlauncher",
+    "com.apple.scriptmenuapp", "com.apple.screensharing", "com.microsoft.rdc.macos", "com.teamviewer.teamviewer",
+    "com.anydesk.anydeskapp", "com.vmware.fusion", "com.parallels.desktop.console", "com.utmapp.utm",
+    "com.docker.docker", "com.apple.dt.instruments", "com.apple.applescript.utility",
     "com.apple.securityagent", "com.apple.coreautha", "com.apple.loginwindow",
 ]
 /// Whole families by prefix (JetBrains IDEs).
-let macNeverListedPrefixes = ["com.jetbrains."]
+let macNeverListedPrefixes = ["com.jetbrains.", "com.parallels.", "com.vmware."]
 
 /// Browsers reach everything the owner is signed in to: a session that names one needs sites (§2.2).
 let macBrowsers: Set<String> = [
@@ -37,6 +44,12 @@ let macBrowsers: Set<String> = [
     "com.microsoft.edgemac", "org.mozilla.firefox", "company.thebrowser.browser", "com.brave.browser",
     "org.chromium.chromium", "com.vivaldi.vivaldi", "com.operasoftware.opera",
 ]
+/// Windows of apps in a session that run code (a macro editor in Excel or Word): no step while one is in front.
+let macCodeWindowWords = ["visual basic", "macro", "script editor", "vba"]
+func macIsCodeWindow(_ title: String) -> Bool {
+    let t = title.lowercased()
+    return macCodeWindowWords.contains { t.contains($0) }
+}
 /// Apps that can run macros: allowed, with a line on the card.
 let macMacroApps: Set<String> = ["com.microsoft.excel", "com.microsoft.word", "com.microsoft.powerpoint"]
 
@@ -103,6 +116,7 @@ enum MacSessionRefusal: String, Error {
     case badArgs = "bad_args", badMinutes = "bad_minutes", badApps = "bad_apps", neverListed = "never_listed"
     case badSites = "bad_sites", needsSites = "needs_sites", busy, locked, needsPermission = "needs_permission"
     case noSession = "no_session", stopped
+    case unknownBrowser = "unknown_browser", noTicket = "no_ticket"
 }
 
 /// The owner's start in the menu: a waiting slot for 5 minutes (§2.1).
@@ -429,9 +443,12 @@ final class MacSessionWatch {
     func begin() -> Bool {
         guard tap == nil else { return true }
         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown,
-                                    .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]
+                                    .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel,
+                                    .tabletPointer, .tabletProximity]
         var mask: CGEventMask = 0
         for t in types { mask |= CGEventMask(1) << CGEventMask(t.rawValue) }
+        // system-defined (media and brightness keys, 14) and gestures (29: swipes, Mission Control, pinch)
+        for raw in [14, 29] as [UInt64] { mask |= CGEventMask(1) << raw }
         let me = Unmanaged.passUnretained(self).toOpaque()
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                         eventsOfInterest: mask, callback: macTapCallback, userInfo: me) else { return false }
@@ -497,8 +514,11 @@ final class MacSessionWatch {
         case .keyDown, .keyUp, .flagsChanged: core.owner(.key, now: now)
         case .leftMouseDown, .rightMouseDown, .otherMouseDown: core.owner(.click, now: now)
         case .scrollWheel: core.owner(.scroll, now: now)
-        default:
+        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
             core.owner(.move(dx: e.getDoubleValueField(.mouseEventDeltaX), dy: e.getDoubleValueField(.mouseEventDeltaY)), now: now)
+        default:
+            // gestures, media keys, a tablet: the owner's hand (fail closed)
+            core.owner(.key, now: now)
         }
     }
 }
@@ -532,6 +552,9 @@ func macSessionSelftest(_ check: (Bool, String) -> Void) {
     check(ask(o) == .failure(.neverListed), "session: JetBrains IDEs can never be named")
     o = ok; o["apps"] = .array([.string("COM.1PASSWORD.1PASSWORD")])
     check(ask(o) == .failure(.neverListed), "session: never-list is case-folded")
+    check(macIsNeverListed("com.apple.finder") && macIsNeverListed("com.raycast.macos") && macIsNeverListed("com.parallels.desktop.appstore"),
+          "never-list: Finder, launchers and VMs")
+    check(macIsCodeWindow("Microsoft Visual Basic - Offer.xlsm") && !macIsCodeWindow("Offer 2027.xlsx"), "code windows: the macro editor")
     o = ok; o["apps"] = .array([.string(Bundle.main.bundleIdentifier ?? "io.severin.orch.companion")])
     check(ask(o) == .failure(.neverListed) || Bundle.main.bundleIdentifier == nil, "session: Companion itself can never be named")
     o = ok; o["sites"] = .array([])

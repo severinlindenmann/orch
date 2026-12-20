@@ -652,6 +652,13 @@ final class MacLink {
         case let .failure(e): line.reason = e.rawValue; await refuse("rule", e.rawValue, line); return
         }
         line.what = macSessionWhat(ask)
+        if r.ticket.isEmpty { line.reason = MacSessionRefusal.noTicket.rawValue; await refuse("rule", MacSessionRefusal.noTicket.rawValue, line); return }
+        if let b = ask.apps.first(where: { !macBrowsers.contains($0) && sys.opensWeb($0) }) {
+            line.reason = MacSessionRefusal.unknownBrowser.rawValue
+            line.what += " · " + b
+            await refuse("rule", MacSessionRefusal.unknownBrowser.rawValue, line)
+            return
+        }
         if sys.screenClosed() { await refuse("rule", MacSessionRefusal.locked.rawValue, line); return }
         if !sys.trusted() { await refuse("rule", MacSessionRefusal.needsPermission.rawValue, line); return }
         let (busy, fits) = await MainActor.run { (session.busy, session.slot?.fits(ws: r.ws, ask, now: macMono()) ?? false) }
@@ -727,7 +734,9 @@ final class MacLink {
 
     /// The core ended a session (main thread): stop listening, the owner's clipboard back, the bar away, Activity.
     private func sessionStopped(_ s: MacSession, _ reason: MacStop) {
-        sys.endWatch(self)
+        // after the owner's own stop the watch keeps going for the Resume time (a lock then ends the chance to
+        // resume); the heartbeat ends it when that time is over
+        if !reason.resumable { sys.endWatch(self) }
         sys.putBackClipboard(self)
         showSession(nil)
         if reason.resumable { showStopped(s, reason) }
@@ -738,10 +747,20 @@ final class MacLink {
 
     /// End the running session (Stop helper in the menu, sign out, untick, rule Off).
     func endSession(_ reason: MacStop) {
-        DispatchQueue.main.async { [weak self] in
+        let stop = { [weak self] in
             self?.session.stop(reason, now: macMono())
             if reason == .gone { self?.session.dropResume() }
         }
+        if Thread.isMainThread { stop() } else { DispatchQueue.main.async(execute: stop) }
+    }
+
+    /// Read before every posted event (main thread): the switch, the rule and the workspace as when the session started.
+    /// A running batch sees a rule Off, untick, key change or sign out at its next event even when the main queue waits.
+    @MainActor func sessionStillAllowed(_ s: MacSession) -> String? {
+        guard settings.on, signedIn else { return "off" }
+        guard let f = macFeature(for: "mac.session"), settings.rule(f) != .off else { return "off" }
+        guard usable(s.ws) else { return "workspace_gone" }
+        return nil
     }
 
     /// The owner's Resume on the bar (main thread): within 30 s of the owner's own stop, the Mac still open.
@@ -829,6 +848,8 @@ struct MacSystem {
     var endWatch: @MainActor (MacLink) -> Void
     var keepClipboard: @MainActor (MacLink) -> Void
     var putBackClipboard: @MainActor (MacLink) -> Void
+    /// The app opens web addresses (a browser that is not on the list, whose tab cannot be read: refused)
+    var opensWeb: @MainActor (String) -> Bool
 
     @MainActor static let real = MacSystem(
         screenClosed: { macScreenClosed() },
@@ -837,5 +858,14 @@ struct MacSystem {
         beginWatch: { $0.watch.begin() },
         endWatch: { $0.watch.end() },
         keepClipboard: { $0.clipboard.keep() },
-        putBackClipboard: { $0.clipboard.putBack() })
+        putBackClipboard: { $0.clipboard.putBack() },
+        opensWeb: { macOpensWeb($0) })
+
+}
+
+/// Apps Launch Services lists as openers of https addresses (bundle ids, lowercased).
+@MainActor func macOpensWeb(_ bundle: String) -> Bool {
+    guard let u = URL(string: "https://example.com") else { return true }
+    let ids = NSWorkspace.shared.urlsForApplications(toOpen: u).compactMap { Bundle(url: $0)?.bundleIdentifier?.lowercased() }
+    return ids.contains(bundle.lowercased())
 }

@@ -1005,7 +1005,11 @@ async fn session_steps_have_their_own_limit() {
     assert_eq!(v["ctl_per_day"], 1500);
     let go = |a: &'static str| {
         let (t, w, k, mac) = (&t, &w, &k, &mac);
-        async move { send(t, w, &request(k, w, &mac.id, a, inline(1), 60_000).1).await.0 }
+        async move {
+            send(t, w, &request(k, w, &mac.id, a, inline(1), 60_000).1)
+                .await
+                .0
+        }
     };
     assert_eq!(go("mac.session").await, 201);
     // the normal bucket is full now (1 a minute), steps still go
@@ -1013,14 +1017,26 @@ async fn session_steps_have_their_own_limit() {
     assert_eq!(go("mac.screen_read").await, 201);
     assert_eq!(go("mac.control").await, 429, "2 steps a minute");
     assert_eq!(go("mac.session_end").await, 201, "ending a session is free");
-    assert_eq!(go("mac.status").await, 429, "the normal bucket is still full");
+    assert_eq!(
+        go("mac.status").await,
+        429,
+        "the normal bucket is still full"
+    );
     let (s, _) = t
-        .admin_json("PUT", "/admin/api/mac-limits", Some(json!({"ctl_per_minute": 601})))
+        .admin_json(
+            "PUT",
+            "/admin/api/mac-limits",
+            Some(json!({"ctl_per_minute": 601})),
+        )
         .await;
     assert_eq!(s, 422);
     // the Mac as a whole: twice a pair's day
     let (s, _) = t
-        .admin_json("PUT", "/admin/api/mac-limits", Some(json!({"ctl_per_minute": 600, "ctl_per_day": 1})))
+        .admin_json(
+            "PUT",
+            "/admin/api/mac-limits",
+            Some(json!({"ctl_per_minute": 600, "ctl_per_day": 1})),
+        )
         .await;
     assert_eq!(s, 200);
     assert_eq!(go("mac.control").await, 429, "the pair's day (1) is used");

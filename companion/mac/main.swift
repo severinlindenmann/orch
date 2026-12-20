@@ -1293,6 +1293,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         // wave 2 (ORCH-4580): the steps of a watched session; one Activity line per batch
         macControl.activity = { [weak l] a in l?.files.log(a); l?.onChange() }
         l.control = macControl
+        macControl.stillAllowed = { [weak l] s in l?.sessionStillAllowed(s) ?? "off" }
         return l
     }()
     let macControl = MacControl()

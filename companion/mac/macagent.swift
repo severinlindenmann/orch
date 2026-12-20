@@ -28,7 +28,7 @@ final class MacAgent {
         link.notify = { [weak self] t in self?.out(["notice": t]) }
         link.sys = MacSystem(screenClosed: { [weak self] in self?.locked ?? true }, trusted: { true },
                              frontBundle: { [weak self] in self?.front ?? "" }, beginWatch: { _ in true }, endWatch: { _ in },
-                             keepClipboard: { _ in }, putBackClipboard: { _ in })
+                             keepClipboard: { _ in }, putBackClipboard: { _ in }, opensWeb: { $0.hasPrefix("org.test.browser") })
         link.control = control
         control.front = { [weak self] in self?.front ?? "" }
         link.showSession = { [weak self] s in self?.out(s.map { ["session": $0.sid] } ?? ["session_over": true]) }

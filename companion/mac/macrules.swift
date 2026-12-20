@@ -198,6 +198,8 @@ func macOutcomeWords(_ a: MacActivity) -> String {
         case "session_busy": return "Refused: a session is already running"
         case "never_listed": return "Refused: that app is never allowed"
         case "app_not_allowed": return "Refused: app or site outside the session"
+        case "unknown_browser": return "Refused: a browser orch cannot check"
+        case "no_ticket": return "Refused: no ticket"
         default: return a.reason.hasPrefix("stopped_") ? "Refused: the session had ended" : "Refused"
         }
     case ("expired", _): return "No answer in 5 minutes"

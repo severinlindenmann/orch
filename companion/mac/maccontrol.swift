@@ -56,6 +56,14 @@ let macCmdKeys: Set<String> = ["a", "c", "v", "x", "z", "s", "f", "g", "b", "i",
 let macCmdShiftKeys: Set<String> = ["z", "g", "t", "left", "right", "up", "down", "[", "]"]
 let macOptKeys: Set<String> = ["left", "right", "up", "down", "delete", "forwarddelete"]
 
+/// In a browser, keys that go to another address or tab are never sent (the site check reads the tab before a key,
+/// not where the key leads): ⌘L, ⌘T, ⌘N, ⌘K, ⌘[ ⌘], ⌘⇧T, ⌘⇧[ ⌘⇧], ⌘ with digits.
+func macBrowserKeyRefused(_ k: MacKey) -> Bool {
+    guard k.flags.contains(.maskCommand) else { return false }
+    return ["l", "t", "n", "k", "[", "]", "left", "right", "up", "down", "r"].contains(k.name)
+        || k.name.allSatisfy(\.isNumber)
+}
+
 func macKeyAllowed(_ k: MacKey) -> Bool {
     if k.name.hasPrefix("f"), k.name.count > 1, k.name.dropFirst().allSatisfy(\.isNumber) { return false }
     let cmd = k.flags.contains(.maskCommand), ctrl = k.flags.contains(.maskControl)
@@ -198,6 +206,18 @@ func macRedact(_ text: String) -> String {
     return out
 }
 
+/// One-time codes: 4 to 8 digit runs are hidden when the text or its label speaks of a code.
+let macCodeWords = ["code", "verification", "verify", "otp", "passcode", "pin", "2fa", "one-time", "einmal", "bestätigung", "token"]
+func macHideCodes(_ text: String, context: String) -> String {
+    let c = (context + " " + text).lowercased()
+    guard macCodeWords.contains(where: { c.contains($0) }) else { return text }
+    var out = "", run = ""
+    func flush() { out += (4...8).contains(run.count) ? "[hidden]" : run; run = "" }
+    for ch in text { if ch.isASCII && ch.isNumber { run.append(ch) } else { flush(); out.append(ch) } }
+    flush()
+    return out
+}
+
 /// An address as it leaves the Mac: scheme, host and path only (no query, fragment or sign-in part), redacted.
 func macCleanAddress(_ u: String) -> String {
     guard var c = URLComponents(string: u) else { return "" }
@@ -232,6 +252,9 @@ final class MacControl: MacControlHandler {
     private var elements: [String: AXUIElement] = [:]  // ids of the latest screen read of the session
     private var elementsSid = ""
     var activity: (MacActivity) -> Void = { _ in }
+    /// The link's own state, read before every event (rule, switch, workspace still ticked and its key unchanged):
+    /// a stop from the menu or the rule reaches a running batch at once (nil = still allowed).
+    var stillAllowed: @MainActor (MacSession) -> String? = { _ in nil }
     private let source = CGEventSource(stateID: .privateState)
 
     func run(_ r: MacRequest, _ s: MacSession, core: MacSessionCore) async -> MacActionResult {
@@ -245,7 +268,7 @@ final class MacControl: MacControlHandler {
             guard Set(r.args.keys).isSubset(of: ["sid", "depth"]), (1...30).contains(depth) else { return .failed("bad_args") }
             guard core.take(steps: 0, reads: 1) else { return .failed("session_limit") }
             if let why = frontCheck(s, core: core) { return .failed(why) }
-            return done(read(s, depth: depth))
+            return done(read(s, depth: depth, core: core))
         }
         guard let steps = macParseSteps(r.args) else { return .failed("bad_args") }
         let readAfter = r.args["read_after"].map { $0 == .bool(true) } ?? false
@@ -258,6 +281,9 @@ final class MacControl: MacControlHandler {
             if let why = perform(st, s, core: core, typed: &typed, what: &what) { failed = (i, why); break }
             doneN += 1
         }
+        // each step checks the front app and site first; after the last one too, so a click that left the session's
+        // site or app makes the helper wait at once (the bar says so) instead of at its next request
+        if failed == nil, core.running != nil { _ = frontCheck(s, core: core) }
         let front = NSWorkspace.shared.frontmostApplication
         var line = "\(doneN) of \(steps.count) steps"
         if !what.isEmpty { line += ": " + what.prefix(6).joined(separator: ", ") }
@@ -274,7 +300,7 @@ final class MacControl: MacControlHandler {
             if core.running == nil, let l = core.lastStop, l.sid == s.sid { out["stopped"] = l.reason.rawValue }
             else { out["failed"] = ["step": i, "why": why] }
         }
-        if readAfter, core.running != nil, frontCheck(s, core: core) == nil { out["screen"] = read(s, depth: 12) }
+        if readAfter, core.running != nil, frontCheck(s, core: core) == nil { out["screen"] = read(s, depth: 12, core: core) }
         return done(out)
     }
 
@@ -301,6 +327,7 @@ final class MacControl: MacControlHandler {
         guard let front = NSWorkspace.shared.frontmostApplication, let b = front.bundleIdentifier?.lowercased() else { return "app_not_allowed" }
         if macIsNeverListed(b) { core.front(bundle: b, now: macMono()); return "never_listed" }
         guard s.apps.contains(b) else { core.setOutside(true); return "app_not_allowed" }
+        if macIsCodeWindow(frontWindowTitle(front.processIdentifier)) { core.setOutside(true); return "code_window" }
         if macBrowsers.contains(b) {
             guard let u = macFrontTab(front.bundleIdentifier ?? "")?["url"], let h = URL(string: u)?.host, macHostAllowed(h, s.sites) else {
                 core.setOutside(true)
@@ -318,10 +345,13 @@ final class MacControl: MacControlHandler {
         guard core.running?.sid == s.sid else { return "stopped" }
         guard core.calm(now: macMono()) else { return "not_calm" }
         if macScreenClosed() { core.stop(.locked, now: macMono()); return "stopped" }
+        if macMono() >= s.ends { core.stop(.timeUp, now: macMono()); return "stopped" }
+        if let why = stillAllowed(s) { core.stop(.gone, now: macMono()); return why }
         guard let front = NSWorkspace.shared.frontmostApplication, let b = front.bundleIdentifier?.lowercased(),
               s.apps.contains(b), !macIsNeverListed(b) else { return "app_not_allowed" }
         if let p = frontPid, p != front.processIdentifier { return "app_changed" }
         frontPid = front.processIdentifier
+        if macIsCodeWindow(frontWindowTitle(front.processIdentifier)) { core.setOutside(true); return "code_window" }
         // a browser's front tab, before every click, key and scroll (and every 20 typed characters and each new line)
         if site, macBrowsers.contains(b) {
             guard let u = macFrontTab(front.bundleIdentifier ?? "")?["url"], let h = URL(string: u)?.host, macHostAllowed(h, s.sites) else {
@@ -337,8 +367,39 @@ final class MacControl: MacControlHandler {
         var el: AXUIElement?
         let sys = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(sys, 0.2)
-        guard AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success, let e = el else { return false }
-        return axPid(e) == pid
+        guard AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success, let e = el, axPid(e) == pid else { return false }
+        // never a menu (the menu bar, a context menu's Services, the Apple menu): menus reach other apps
+        var cur: AXUIElement? = e
+        for _ in 0..<30 {
+            guard let c = cur else { break }
+            if ["AXMenuBar", "AXMenuBarItem", "AXMenu", "AXMenuItem"].contains(axString(c, kAXRoleAttribute) ?? "") { return false }
+            cur = ax(c, kAXParentAttribute).map { $0 as! AXUIElement }
+        }
+        return true
+    }
+
+    /// The title of the front app's focused window ("" when it cannot be read).
+    private func frontWindowTitle(_ pid: pid_t) -> String {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        guard let w = ax(app, kAXFocusedWindowAttribute) else { return "" }
+        return axString(w as! AXUIElement, kAXTitleAttribute) ?? ""
+    }
+
+    /// In a browser keys go only into the page (an element inside the web area), never into the address bar or other
+    /// browser parts.
+    private func inWebPage(_ e: AXUIElement) -> Bool {
+        var cur: AXUIElement? = e
+        for _ in 0..<60 {
+            guard let c = cur else { return false }
+            if axString(c, kAXRoleAttribute) == "AXWebArea" { return true }
+            cur = ax(c, kAXParentAttribute).map { $0 as! AXUIElement }
+        }
+        return false
+    }
+
+    private func isBrowserFront() -> Bool {
+        macBrowsers.contains(NSWorkspace.shared.frontmostApplication?.bundleIdentifier?.lowercased() ?? "")
     }
 
     /// The focused element: readable, in the front app's process, not a password field, no secure input.
@@ -370,6 +431,7 @@ final class MacControl: MacControlHandler {
             guard pointOwned(p, pid: pid!) else { return "app_not_allowed" }
             for n in 1...count {
                 if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
+                guard pointOwned(p, pid: pid!) else { return "app_not_allowed" }
                 post(mouse: button == "right" ? .rightMouseDown : .leftMouseDown, at: p, clicks: n, s)
                 post(mouse: button == "right" ? .rightMouseUp : .leftMouseUp, at: p, clicks: n, s)
             }
@@ -378,6 +440,7 @@ final class MacControl: MacControlHandler {
             if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
             let (start, why0) = focusCheck(pid: pid!)
             guard let field = start else { return why0 }
+            if isBrowserFront(), !inWebPage(field) { return "not_in_page" }
             for (n, ch) in text.enumerated() {
                 if let why = eventCheck(s, core: core, frontPid: &pid, site: n % 20 == 0 || ch == "\n") { return why }
                 let (now, why) = focusCheck(pid: pid!)
@@ -394,7 +457,12 @@ final class MacControl: MacControlHandler {
             }
         case let .press(k):
             if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
-            if let why = focusCheck(pid: pid!).1 { return why }
+            let (focused, fwhy) = focusCheck(pid: pid!)
+            guard let fe = focused else { return fwhy }
+            if isBrowserFront() {
+                if macBrowserKeyRefused(k) { return "key_refused" }
+                if !inWebPage(fe) { return "not_in_page" }
+            }
             for down in [true, false] {
                 guard let e = CGEvent(keyboardEventSource: source, virtualKey: k.code, keyDown: down) else { return "post_failed" }
                 e.flags = k.flags
@@ -416,14 +484,18 @@ final class MacControl: MacControlHandler {
             if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
             guard pointOwned(a, pid: pid!), pointOwned(b, pid: pid!) else { return "app_not_allowed" }
             post(mouse: .leftMouseDown, at: a, clicks: 1, s)
+            var last = a
             for i in 1...10 {
                 if let why = eventCheck(s, core: core, frontPid: &pid) {
-                    post(mouse: .leftMouseUp, at: a, clicks: 1, s)  // never leave the button held
+                    post(mouse: .leftMouseUp, at: last, clicks: 1, s)  // never leave the button held
                     return why
                 }
                 let t = Double(i) / 10
-                post(mouse: .leftMouseDragged, at: CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), clicks: 1, s)
+                last = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+                post(mouse: .leftMouseDragged, at: last, clicks: 1, s)
             }
+            if let why = eventCheck(s, core: core, frontPid: &pid) { post(mouse: .leftMouseUp, at: last, clicks: 1, s); return why }
+            guard pointOwned(b, pid: pid!) else { post(mouse: .leftMouseUp, at: last, clicks: 1, s); return "app_not_allowed" }
             post(mouse: .leftMouseUp, at: b, clicks: 1, s)
             what.append("dragged")
         case .wait: break
@@ -460,11 +532,12 @@ final class MacControl: MacControlHandler {
 
     // MARK: the front window as text
 
-    @MainActor private func read(_ s: MacSession, depth: Int) -> [String: Any] {
+    @MainActor private func read(_ s: MacSession, depth: Int, core: MacSessionCore) -> [String: Any] {
         elements = [:]
+        let deadline = macMono() + 1.5  // a slow app never holds the main thread (and the owner's input) longer
         guard let front = NSWorkspace.shared.frontmostApplication else { return ["items": []] }
         let app = AXUIElementCreateApplication(front.processIdentifier)
-        AXUIElementSetMessagingTimeout(app, 0.5)
+        AXUIElementSetMessagingTimeout(app, 0.25)
         var out: [String: Any] = ["app": front.localizedName ?? ""]
         guard let wv = ax(app, kAXFocusedWindowAttribute) else { out["items"] = []; return out }
         let win = wv as! AXUIElement
@@ -474,16 +547,19 @@ final class MacControl: MacControlHandler {
         var items: [[String: Any]] = []
         var size = 0
         func walk(_ e: AXUIElement, _ d: Int, _ label: String) {
-            guard d <= depth, items.count < 1500, size < 56 * 1024 else { return }
+            guard d <= depth, items.count < 1500, size < 56 * 1024, macMono() < deadline, core.running?.sid == s.sid else {
+                if macMono() >= deadline { out["cut"] = "slow" }
+                return
+            }
             let role = axString(e, kAXRoleAttribute) ?? ""
             let title = axString(e, kAXTitleAttribute) ?? axString(e, kAXDescriptionAttribute) ?? ""
             var item: [String: Any] = ["role": role.replacingOccurrences(of: "AX", with: "")]
-            if !title.isEmpty { item["title"] = macRedact(String(title.prefix(300))) }
+            if !title.isEmpty { item["title"] = macHideCodes(macRedact(String(title.prefix(300))), context: label) }
             if let v = ax(e, kAXValueAttribute) {
                 let str = (v as? String) ?? (v as? NSNumber)?.stringValue ?? ""
                 let name = [title, label, axString(e, kAXPlaceholderValueAttribute) ?? "", axString(e, "AXIdentifier") ?? ""].joined(separator: " ")
                 if axIsSecure(e) || macLooksSecret(label: name, value: str) { item["value"] = "[hidden]" }
-                else if !str.isEmpty { item["value"] = macRedact(String(str.prefix(2000))) }
+                else if !str.isEmpty { item["value"] = macHideCodes(macRedact(String(str.prefix(2000))), context: name) }
             }
             if let f = axFrame(e), f.width > 0, f.height > 0 {
                 let id = "e\(elements.count + 1)"
@@ -543,6 +619,11 @@ func macControlSelftest(_ check: (Bool, String) -> Void) {
     check(macRedact("Offer for Helvetia insurance 2027, 1'250.00 CHF") == "Offer for Helvetia insurance 2027, 1'250.00 CHF", "redact: plain text stays")
     check(macRedact("github.com/keller-partner/offers/pull/41") == "github.com/keller-partner/offers/pull/41", "redact: a plain path stays")
     check(macRedact("Offer2027-Helvetia-Insurance-Final") == "Offer2027-Helvetia-Insurance-Final", "redact: a long file name stays")
+    check(macHideCodes("Your code is 482913", context: "") == "Your code is [hidden]", "codes: a one-time code in text")
+    check(macHideCodes("482913", context: "Verification") == "[hidden]", "codes: by its label")
+    check(macHideCodes("Total 2027: 1250 CHF", context: "Offer") == "Total 2027: 1250 CHF", "codes: numbers without a code word stay")
+    check(macBrowserKeyRefused(macParseKey("cmd+l")!) && macBrowserKeyRefused(macParseKey("cmd+t")!) && macBrowserKeyRefused(macParseKey("cmd+[")!)
+          && !macBrowserKeyRefused(macParseKey("cmd+c")!), "browser: keys that leave the page are refused")
     check(macCleanAddress("https://u:p@helvetia.ch/offer?token=abc#x") == "https://helvetia.ch/offer", "address: no query, fragment or sign-in")
     check(macRedact("a\tZq8vL2mN4pR7sT1uW3xY6aB9cD\nb") == "a\t[hidden]\nb", "redact: tabs and new lines split words too")
     check(macRedact("api_key:\"Zq8vL2mN4pR7sT1uW3xY6aB9cD\",") == "[hidden]", "redact: a token in quotes after a colon")

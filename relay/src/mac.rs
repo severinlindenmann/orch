@@ -1249,7 +1249,11 @@ fn count_session(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
     let t = now();
     for (span, max, why) in [
         (60, l.ctl_per_minute, "Too many steps to this Mac."),
-        (86_400, l.ctl_per_day, "This workspace sent its steps for today to this Mac."),
+        (
+            86_400,
+            l.ctl_per_day,
+            "This workspace sent its steps for today to this Mac.",
+        ),
     ] {
         let (n, first): (i64, Option<i64>) = c.query_row(
             "SELECT COALESCE(SUM(n),0), MIN(at) FROM mac_counts WHERE kind='ctl' AND ws=?1 AND mac=?2 AND at>?3",
@@ -1260,18 +1264,28 @@ fn count_session(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
             return Err(MacErr::Limited(first.map_or(span, |f| f + span - t), why));
         }
     }
-    // the Mac as a whole (all workspaces together): twice a pair's day; the Mac itself runs steps only inside its one
-    // running session
-    let (n, first): (i64, Option<i64>) = c.query_row(
-        "SELECT COALESCE(SUM(n),0), MIN(at) FROM mac_counts WHERE kind='ctl' AND mac=?1 AND at>?2",
-        params![mac, t - 86_400],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    if n >= l.ctl_per_day.saturating_mul(2) {
-        return Err(MacErr::Limited(
-            first.map_or(86_400, |f| f + 86_400 - t),
+    // the Mac as a whole (all workspaces together): twice a pair's minute and day; the Mac itself runs steps only
+    // inside its one running session, so more is only work for it (each request is opened and written down)
+    for (span, max, why) in [
+        (
+            60,
+            l.ctl_per_minute.saturating_mul(2),
+            "This Mac takes no more steps this minute.",
+        ),
+        (
+            86_400,
+            l.ctl_per_day.saturating_mul(2),
             "This Mac took all its steps for today.",
-        ));
+        ),
+    ] {
+        let (n, first): (i64, Option<i64>) = c.query_row(
+            "SELECT COALESCE(SUM(n),0), MIN(at) FROM mac_counts WHERE kind='ctl' AND mac=?1 AND at>?2",
+            params![mac, t - span],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if n >= max {
+            return Err(MacErr::Limited(first.map_or(span, |f| f + span - t), why));
+        }
     }
     c.execute(
         "INSERT INTO mac_counts(at,kind,ws,mac,n) VALUES(?1,'ctl',?2,?3,1)",

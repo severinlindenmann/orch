@@ -641,6 +641,9 @@ def send(root: Path, who, action: str, args: dict, *, file: bytes = b"", mac: st
             f"orch personal mac allow {feat} on"
         )
     ticket, run = _ticket_of(root, who)
+    if action == "mac.session" and not (ticket or {}).get("id"):
+        # a session belongs to one ticket: the Mac and this side find it by the ticket (security review ORCH-4663)
+        raise Refused("A session needs a ticket: run it from a helper's ticket or give --ticket.")
     from orch import secretscan
 
     secretscan.refuse_if_secret_in(root, args, "request")  # what leaves is scanned before it is sealed (R5.2)
@@ -802,7 +805,9 @@ def _keep(root: Path, rec: dict, obj: dict, file: bytes) -> dict:
             # the Mac hid what looked secret already; the workspace's scan runs as well before it is on the ticket
             if secretscan.find(data.decode("utf-8", "replace"), root):
                 # nothing of the screen is kept: for a screen read the whole answer is the screen
-                out["json"] = {} if act == "mac.screen_read" else {k: v for k, v in obj.items() if k != "screen"}
+                out["json"] = (
+                    {} if act == "mac.screen_read" else {k: v for k, v in obj.items() if k != "screen"}
+                )
                 out["note"] = "the screen text held something like a secret and was not kept"
             else:
                 name = _attach(root, rec, f"mac-screen-{stamp}.json", data)
