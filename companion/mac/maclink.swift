@@ -94,6 +94,11 @@ func macTarget(action: String, args: [String: MS.JSON], folders: [MacFolder]) ->
         return (f + "/" + p, shown, nil)
     case "mac.files_put":
         return ("", "Downloads › From orch › " + (args["name"]?.string ?? ""), nil)
+    case "mac.clipboard_set":
+        // challenge point 11: the card shows how much text, never only its first lines
+        let t = args["text"]?.string ?? ""
+        let lines = t.isEmpty ? 0 : t.split(separator: "\n", omittingEmptySubsequences: false).count
+        return ("", "\(lines) \(lines == 1 ? "line" : "lines"), \(t.count) characters", nil)
     case "mac.screenshot":
         let t = args["target"]?.string ?? "window"
         let app = args["app"]?.string
