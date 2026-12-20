@@ -427,11 +427,74 @@ def own_servers(
         except (OSError, ValueError, UnicodeDecodeError):
             continue
         for key in loc.get("path") or []:
+            key = _fill(key, home, folder, tool_home)  # a folder key: a tool's per-project servers
             doc = doc.get(key) if isinstance(doc, dict) else None
         for name, server in (doc if isinstance(doc, dict) else {}).items():
             if isinstance(name, str) and isinstance(server, dict):
                 out.setdefault(name, server)
     return out
+
+
+def left_out(
+    root: Path | None,
+    name: str,
+    *,
+    folder: Path | None = None,
+    account_home: Path | None = None,
+    environ: dict | None = None,
+    ask_tool: bool = True,
+) -> list[str]:
+    """ORCH-4563: the names of the tool's own MCP servers a helper run of it does not get, because
+    workspace.tool_mcp is off and they are not on orch's list. Read only, never raises. ask_tool False: a tool
+    whose behaviour depends on its --help is not asked (orch doctor runs no tool), so it counts as none."""
+    from orch import adapters
+
+    if root is None or tool_mcp(root) != "off":
+        return []
+    try:
+        a = adapters.load(name, root)
+        spec = a.get("mcp_handover")
+        if not spec or not spec.get("own"):
+            return []
+        binary = (a.get("detect") or {}).get("binary")
+
+        def has(word: str | None) -> bool:
+            return not word or (ask_tool and _has_help(binary, word))
+
+        if not has(spec.get("if_help_has")):
+            return []  # nothing is handed over: the tool keeps its own servers
+        fmt = spec.get("format")
+        if fmt in ("servers-json/1", "local-json/1"):
+            off = spec.get("own_off")
+            if not spec.get("strict_args") and not (off and has(off.get("if_help_has"))):
+                return []
+        elif fmt != "toml-table/1":
+            return []
+        servers = handed(root)
+        own = own_servers(spec, Path(folder or root), account_home, environ)
+        return sorted(n for n in own if n not in servers)
+    except Exception:  # noqa: BLE001 - only a warning: nothing readable, nothing to say
+        return []
+
+
+LEFT_OUT_FIX = "Keep them: orch config set workspace.tool_mcp on, or add them with orch mcp add."
+
+
+def left_out_fact(label: str, names: list[str]) -> str | None:
+    """ORCH-4563: which own servers a helper run leaves out, in plain words (run note and orch doctor)."""
+    if not names:
+        return None
+    clean = ["".join(c for c in n if c.isprintable())[:64] for n in names[:5]]  # names from a folder file
+    shown = ", ".join(clean) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+    return (
+        f"{label} does not get its own MCP servers in helper runs ({shown}): "
+        "the workspace gives helpers only its own list."
+    )
+
+
+def left_out_note(label: str, names: list[str]) -> str | None:
+    fact = left_out_fact(label, names)
+    return f"{fact} {LEFT_OUT_FIX}" if fact else None
 
 
 def servers_json_doc(servers: dict[str, dict], auth: dict[str, dict] | None = None) -> dict:
@@ -614,7 +677,12 @@ def hand_over(
         else:
             return argv, None
         out = _insert(argv, extra)
-        note = f"{label} did not get these MCP servers: {', '.join(skipped)}." if skipped else None
-        return out, note
+        notes = [f"{label} did not get these MCP servers: {', '.join(skipped)}." if skipped else None]
+        notes.append(
+            left_out_note(
+                label, left_out(root, name, folder=folder, account_home=account_home, environ=environ)
+            )
+        )
+        return out, " ".join(n for n in notes if n) or None
     except Exception as e:  # noqa: BLE001 - a start is never blocked by the server list
         return argv, f"The workspace's MCP servers were not handed over: {str(e)[:200]}"
