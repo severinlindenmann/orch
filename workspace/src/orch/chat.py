@@ -324,8 +324,8 @@ def record(
         entry["refs"] = uniq[:10]
     with tickets._locked(root, "chat"):
         d = _read_day(root, day)
-        if any(m.get("id") == mid for m in d["messages"]):
-            return next(m for m in d["messages"] if m.get("id") == mid)
+        if any(m.get("id") == mid for m in d["messages"]):  # kept once; the caller sees it was there
+            return {**next(m for m in d["messages"] if m.get("id") == mid), "existing": True}
         if by == "you" and not convo_start and not chat:
             latest = next(iter(days(root)), None)
             previous_messages = _read_day(root, latest["day"])["messages"] if latest else []
@@ -337,7 +337,9 @@ def record(
         entry["chat"] = chat or chatlist.chat_for_record(
             root, mid, by, via, bool(entry.get("convo_start")), reply_to
         )
-        if (by == "helper" or via == "helper") and (first := chatlist.take_again(root, entry["chat"])):
+        if (by == "helper" or via == "helper") and (
+            first := chatlist.take_again(root, entry["chat"], reply_to)
+        ):
             entry["again_of"] = first  # Try again: a second version of that answer
         d["messages"] = [*d["messages"], entry][-MAX_DAY_MESSAGES:]
         net.write_json(_day_path(root, day), d, True)
@@ -508,7 +510,12 @@ def say(
         if seen is not None:  # the same send again (the page tried twice): kept once
             return {"id": mid, "ticket": gid, "day": seen["day"], "sent": False, "chat": seen.get("chat")}
     mid = mid or relay.new_id()
+    waiting = _unanswered_elsewhere(root, chat, bool(new))
     entry = record(root, mid, "you", tickets.PERSON_VIA, text, convo_start=new, files=kept, chat=chat)
+    if entry.get(
+        "existing"
+    ):  # the same send at the same moment (two tabs, a retry): the first one tells the helper
+        return {"id": mid, "ticket": gid, "day": entry["day"], "sent": False, "chat": entry.get("chat")}
     tickets.apply_op(
         root, gid, lambda t: tickets.add_history(t, who, told, tickets.PERSON_VIA, chat=True, mid=mid), by=who
     )
@@ -518,7 +525,7 @@ def say(
         gid,
         who,
         "message",
-        "\n\n".join(x for x in (back, told) if x),
+        "\n\n".join(x for x in (back, _two_chats_line(waiting, mid), told) if x),
         tickets.PERSON_VIA,
         "p_" + mid[2:],
     )
@@ -537,6 +544,35 @@ def say(
             mid=mid,
         )
     return {"id": mid, "ticket": gid, "day": entry["day"], "sent": bool(sent), "chat": entry.get("chat")}
+
+
+def _unanswered_elsewhere(root: Path, chat: str | None, new: bool) -> dict | None:
+    """The person's last message when it is in another chat and has no answer yet (ORCH-4585): the helper then gets
+    both ids, so each answer finds its chat."""
+    from orch import chatlist
+
+    try:
+        msgs = chatlist.group(chatlist._all(root, 7))
+    except (OSError, ValueError, Refused):
+        return None
+    i = next((n for n in range(len(msgs) - 1, -1, -1) if chatlist.is_person(msgs[n])), None)
+    if not new and not chat:  # no chat named: the words join the newest chat (chatlist.chat_for_record)
+        chat = chatlist.newest_chat(root, msgs)
+    if i is None or msgs[i]["chat"] == chat:
+        return None
+    if any(chatlist.is_helper(m) and m["chat"] == msgs[i]["chat"] for m in msgs[i + 1 :]):
+        return None
+    return msgs[i]
+
+
+def _two_chats_line(waiting: dict | None, mid: str) -> str:
+    if not waiting:
+        return ""
+    return (
+        f"(orch: the person wrote this in another chat while their message {waiting['id']} still waits for your "
+        f"answer. Answer each with orch chat reply --reply-to: {waiting['id']} for the earlier one, {mid} for "
+        "this one.)"
+    )
 
 
 def _set_summary(root: Path, mid: str, summary: str | None, follow: list[str] | None = None) -> None:

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from orch import chat, chatlist, runs, spaces, tickets
+from orch import chat, chatlist, relay, runs, spaces, tickets
 from orch.errors import Refused
 
 ME = "human:marco"
@@ -119,9 +119,10 @@ def test_try_again_asks_the_helper_and_marks_the_new_version(proj, run):
     assert run("chat", "again", a["id"], "--by", ME)[0] == 0
     told = runs.human_waiting(proj, tickets.general_id(proj))[-1]["text"]
     assert "try again" in told and f"--reply-to {one['id']}" in told
-    b = _answer(proj, "Thursday: 61 of 100 against 48.")
+    assert "again_of" not in _answer(proj, "Looking at the numbers now.")  # a side note is not the second try
+    b = _answer(proj, "Thursday: 61 of 100 against 48.", reply_to=one["id"])
     assert b["again_of"] == a["id"] and b["chat"] == one["chat"]
-    assert "again_of" not in _answer(proj, "and one more line")  # only the next answer is the second try
+    assert "again_of" not in _answer(proj, "and one more line", reply_to=one["id"])  # once
 
 
 def test_only_a_person_changes_chats(proj, run, monkeypatch):
@@ -231,3 +232,29 @@ def test_words_for_a_gone_chat_start_a_new_chat(proj, run):
     missing = _say(run, "And now?", "--chat", "m_" + "z" * 16)
     assert missing["chat"] not in (one["chat"], "m_" + "z" * 16)
     assert [c["title"] for c in chatlist.chats(proj)][:2] == ["And now?", "Still there?"]
+
+
+def test_two_chats_at_once_give_the_helper_both_ids(proj, run):
+    a = _say(run, "First about the menu", "--new")
+    b = _say(run, "Now about the invoices", "--new")
+    told = runs.human_waiting(proj, tickets.general_id(proj))[-1]["text"]
+    assert f"--reply-to: {a['id']} for the earlier one, {b['id']} for this one" in told
+    assert _answer(proj, "The menu is ready.", reply_to=a["id"])["chat"] == a["chat"]
+    assert _answer(proj, "Invoices are paid.", reply_to=b["id"])["chat"] == b["chat"]
+    c = _say(run, "Thanks", "--chat", b["chat"])
+    assert "orch: the person wrote" not in runs.human_waiting(proj, tickets.general_id(proj))[-1]["text"]
+    assert c["chat"] == b["chat"]
+
+
+def test_undo_is_refused_once_the_ticket_started_and_secrets_stay_off_the_ticket(proj, run):
+    secret = "sk_" + "live_" + "4eC39HqLyjWDarjtT1zdp7dc"
+    one = _say(run, "Please fix the shop checkout", "--new")
+    chat.record(proj, relay.new_id(), "you", "phone", f"the key is {secret}")  # a phone line, never scanned
+    _answer(proj, "On it.")
+    made = chatlist.make(proj, one["chat"], by=ME)
+    t = tickets.load(proj, made["id"])
+    assert secret not in json.dumps(t) and chatlist.LEFT_OUT in json.dumps(t)
+    tickets.set_status(proj, made["id"], "active", ME)
+    with pytest.raises(Refused, match="started already"):
+        chatlist.unmake(proj, one["chat"], by=ME)
+    assert chatlist.chats(proj)[0]["made"]["id"] == made["id"]

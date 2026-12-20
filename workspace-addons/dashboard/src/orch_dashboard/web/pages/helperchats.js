@@ -309,6 +309,7 @@ chatBoxMounted = (id, composer, host) => {
   const field = composer.field;
   hcUi.box = {composer, host};
   field.value = hcDrafts[hcDraftKey()] ?? field.value;
+  hcBoxFor = hcDraftKey();
   field.addEventListener('input', () => {
     if (field.value === '/') { field.value = ''; hcOpenPlus(); }
     hcDrafts[hcDraftKey()] = field.value; hcSaveDrafts();
@@ -331,7 +332,7 @@ let hcBoxFor = null;
 function hcSwapDraft() {
   const key = hcDraftKey(), field = hcUi.box?.composer?.field;
   if (!field || hcBoxFor === key) return;
-  if (hcBoxFor !== null) { hcDrafts[hcBoxFor] = field.value; }
+  // each chat's words are saved under its own chat as they are typed (the input handler): nothing is copied here
   field.value = hcDrafts[key] || '';
   chatUi.drafts.chat = field.value;
   field.dispatchEvent(new Event('input', {bubbles:true}));
@@ -503,10 +504,11 @@ async function hcClick(event) {
     return;
   }
   if (a === 'ver') { hcUi.ver[b.dataset.base] = Number(b.dataset.to) || 0; render(); return; }
-  if (a === 'ask') {
-    chatUi.drafts.chat = b.dataset.text || '';
-    const r = await chatSend();
-    if (r?.ok === false) window.orch.toast('Not sent. Try again.', 'error');
+  if (a === 'ask') {  // a follow-up question goes out on its own: what is typed in the box stays there
+    const text = b.dataset.text || '', cid = hcSelected();
+    if (!text) return;
+    if (hcBusy()) { hcQueue.push({id:hcNewId(), chat:cid, text, at:new Date().toISOString()}); hcSaveQueue(); render(); return; }
+    await chatOperation('chat.say', chatSayArgs({text}), 'Not sent. Try again.');
     return;
   }
   if (a === 'card-close') { hcUi.card = null; render(); return; }

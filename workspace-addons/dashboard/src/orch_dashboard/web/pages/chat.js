@@ -814,7 +814,8 @@ async function chatSend() {
 // The helper chat's own send: the files go onto the Chat ticket first (ticket.attach, as on the ticket page), then the
 // words name them (chat.say files). Any failure is "Not sent" (no toast: the line under the message says it).
 async function chatSay(text, files) {
-  const args = {text, ...(chatUi.newConversation || chatConversation().at(-1)?.moved_to ? {new:true} : {})};
+  // the chat is the one shown when Send was pressed (ORCH-4585): read before the files go up
+  const args = chatSayArgs({text, ...(chatUi.newConversation || chatConversation().at(-1)?.moved_to ? {new:true} : {})});
   try {
     if (files.length) {
       const gid = state?.chat?.ticket;
@@ -823,7 +824,7 @@ async function chatSay(text, files) {
       if (!kept.ok) return false;
       args.files = kept.names;
     }
-    const r = await window.orchAct('chat.say', chatSayArgs(args));
+    const r = await window.orchAct('chat.say', args);
     return !!r?.ok;
   } catch { return false; }
 }
