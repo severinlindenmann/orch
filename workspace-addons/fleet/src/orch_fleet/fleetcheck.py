@@ -18,7 +18,7 @@ import secrets
 import time
 from pathlib import Path
 
-from . import checks, firewall, pinned, runstate
+from . import checks, firewall, runstate
 from .fleetfile import FleetFile, Refused
 
 HAIKU = "claude-haiku-5-5"
@@ -47,18 +47,32 @@ def check_run_id(rid: str) -> str:
 # --- on the server --------------------------------------------------------------------------------------------------
 
 
+def program(role: str, sysm) -> tuple[str | None, str | None]:
+    """(version, build id) the installed program says: `orch-relay 0.3.0 (ad28f56b)`; (None, None) when it does not
+    answer. A local build says "dev" as its build id and answers /health with a plain "ok"."""
+    r = sysm.run([f"/opt/orch/bin/orch-{role}", "--version"], check=False)
+    m = (
+        re.fullmatch(rf"orch-{role} (\S+) \(([A-Za-z0-9._-]+)\)", r.stdout.strip())
+        if r.returncode == 0
+        else None
+    )
+    return (m.group(1), m.group(2)) if m else (None, None)
+
+
 def health(ff: FleetFile, sysm) -> list[dict]:
     out = []
     for role, port in checks.PUBLIC_PORTS.items():
         if role not in ff.server["roles"]:
             continue
         want = ff.data["releases"][role]["version"]
-        # /health says "ok <build id>" (the commit), never the version: the version comes from the program itself
+        # /health says "ok <build id>", never the version: the version comes from the program, and the running
+        # server must answer the program's build id (a program replaced but never restarted runs the old code)
         status, text = sysm.get(f"http://127.0.0.1:{port}/health")
-        up = status == 200 and text.split()[:1] == ["ok"]
-        have = pinned.installed_version(role, sysm)
-        ok = up and have == want
-        said = f"health {status} {text.strip()[:40]}; program says {have or 'nothing'}"
+        words = text.split() if status == 200 else []
+        have, build = program(role, sysm)
+        running = words[1] if len(words) > 1 else None
+        ok = words[:1] == ["ok"] and have == want and running == (None if build == "dev" else build)
+        said = f"health {status} {text.strip()[:40]}; program says {have or 'nothing'} ({build or '-'})"
         out.append(_line(f"{role} answers with {want}", ok, said))
     return out
 
@@ -84,9 +98,10 @@ def _drift(sysm, want: list[list[str]]) -> str:
     verbose = sysm.run(["ufw", "status", "verbose"], check=False).stdout
     if not verbose.startswith("Status: active"):
         return "ufw is off"
-    if not firewall.defaults_ok(verbose):
+    if not firewall.defaults_ok(verbose, fwd := firewall.forward_policy(sysm)):
         now = next((x.strip() for x in verbose.splitlines() if x.startswith("Default:")), "none")
-        return f"default policies changed: {now}"
+        extra = f" (DEFAULT_FORWARD_POLICY={fwd or 'unset'})" if "disabled (routed)" in now else ""
+        return f"default policies changed: {now}{extra}"
     have = firewall.live_ours(sysm, want)
     missing = [r for r in want if r not in have]
     if missing:
@@ -94,7 +109,7 @@ def _drift(sysm, want: list[list[str]]) -> str:
             f"{len(missing)} of {len(want)} rules missing: "
             + "; ".join(" ".join(r) for r in missing[:3])[:200]
         )
-    return "rules moved out of their order"
+    return "rules moved out of their order or doubled"
 
 
 def round_trip(ff: FleetFile, users: dict, rid: str, cleanup: list) -> dict:
@@ -107,9 +122,11 @@ def round_trip(ff: FleetFile, users: dict, rid: str, cleanup: list) -> dict:
     me = users[a["name"]]
     sent = me.orch_json(a["folder"], "relay", "send", b["name"], f"fleet check {rid}: please ignore")
     mid = sent.get("id")
-    if not (isinstance(mid, str) and MSG_RE.fullmatch(mid)):
+    if not isinstance(mid, str) or not mid:
         return _line("message round trip", False, f"{a['name']} could not send: {_said(sent)}")
     if not sent.get("sent"):
+        if not MSG_RE.fullmatch(mid):  # it names a file below: only the form orch gives its messages
+            return _line("message round trip", False, f"{a['name']} could not send: {_said(sent)}")
         # not taken by the relay: it waits in the sender's outbox and would go out once the relay is back
         box = f"{a['folder']}/.orch/outbox/{mid}.json"
         cleanup.append(lambda: me.run(["rm", "-f", box], check=False))
@@ -121,6 +138,10 @@ def round_trip(ff: FleetFile, users: dict, rid: str, cleanup: list) -> dict:
                 break
             sent = {**sent, "problem": r.get("problem") or sent.get("problem")}
     if not sent.get("sent"):
+        # the relay may have kept it although its answer never came: marked done in case it arrived (best effort:
+        # a relay that is away cannot take it, so a failed "done" here is no test item left behind)
+        recv = users[b["name"]]
+        cleanup.append(lambda: [recv.orch_cmd(b["folder"], "relay", "done", mid, check=False), None][1])
         return _line("message round trip", False, f"{a['name']} could not send in 30 s: {_said(sent)}")
     # the receiver marks it done, whether it arrived in time or later
     cleanup.append(lambda: users[b["name"]].orch_cmd(b["folder"], "relay", "done", mid, check=False))

@@ -225,8 +225,15 @@ DEFAULTS = "Default: deny (incoming), allow (outgoing), deny (routed)"
 DEFAULTS_NO_FORWARDING = "Default: deny (incoming), allow (outgoing), disabled (routed)"
 
 
-def defaults_ok(verbose: str) -> bool:
-    return DEFAULTS in verbose or DEFAULTS_NO_FORWARDING in verbose
+def defaults_ok(verbose: str, forward_policy: str) -> bool:
+    """ufw's own defaults as fleet set them. "disabled (routed)" hides the routed policy, so it counts only with
+    DEFAULT_FORWARD_POLICY="DROP" in /etc/default/ufw (else forwarding, once on, would route)."""
+    return DEFAULTS in verbose or (DEFAULTS_NO_FORWARDING in verbose and forward_policy.strip() == '"DROP"')
+
+
+def forward_policy(sysm) -> str:
+    out = sysm.run(["grep", "-h", "^DEFAULT_FORWARD_POLICY=", "/etc/default/ufw"], check=False).stdout
+    return out.strip().partition("=")[2]
 
 
 def live_ours(sysm, known: list[list[str]]) -> list[list[str]]:
@@ -240,7 +247,7 @@ def live_matches(sysm, want: list[list[str]]) -> bool:
     """ufw is on with our default policies and our rules stand in the wanted order (a rule removed or moved by hand
     is drift)."""
     verbose = sysm.run(["ufw", "status", "verbose"], check=False).stdout
-    if not verbose.startswith("Status: active") or not defaults_ok(verbose):
+    if not verbose.startswith("Status: active") or not defaults_ok(verbose, forward_policy(sysm)):
         return False
     return live_ours(sysm, want) == want
 

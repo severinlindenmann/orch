@@ -105,7 +105,7 @@ def world(monkeypatch):
     w = World()
     # the version comes from the program (--version); /health only says ok and the build id
     monkeypatch.setattr(
-        fleetcheck.pinned, "installed_version", lambda role, sysm: w.release if role == "relay" else "0.7.1"
+        fleetcheck, "program", lambda role, sysm: (w.release if role == "relay" else "0.7.1", "b3b88f76")
     )
     monkeypatch.setattr(checks, "run", lambda *a, **k: [{"check": "isolation", "ok": True, "line": "x"}])
     monkeypatch.setattr(
@@ -274,7 +274,8 @@ def test_an_unsent_test_message_leaves_the_outbox(world, st):
     assert by["message round trip"]["ok"] is False
     assert by["test items removed"]["ok"] is True
     assert "/home/kunde-a/workspace/.orch/outbox/m_0123456789abcdef.json" in world.removed
-    assert not any(a[1:3] == ["relay", "done"] for _, a in world.ran)
+    # the relay may have kept it after all: a best-effort done on the receiver, never counted as left behind
+    assert ("kunde-b", ["orch", "relay", "done", "m_0123456789abcdef"]) in world.ran
     assert by["message round trip"]["line"] == "kunde-a could not send in 30 s: relay not reachable"
 
 
@@ -331,7 +332,7 @@ def test_the_ticket_gets_one_task_a_record_per_check_and_the_run_last(tmp_path):
         (
             "Status: active\nDefault: deny (incoming), allow (outgoing), deny (routed)\n",
             "BA",
-            "rules moved out of their order",
+            "rules moved out of their order or doubled",
         ),
     ],
 )
@@ -358,13 +359,39 @@ def test_firewall_drift_says_what_differs(tmp_path, monkeypatch, status, added, 
 def test_no_forwarding_yet_counts_as_the_right_defaults():
     from orch_fleet import firewall
 
+    off = "Status: active\nDefault: deny (incoming), allow (outgoing), disabled (routed)\n"
+    assert firewall.defaults_ok(off, '"DROP"')
+    assert not firewall.defaults_ok(off, '"ACCEPT"')  # forwarding once on would route
     assert firewall.defaults_ok(
-        "Status: active\nDefault: deny (incoming), allow (outgoing), disabled (routed)\n"
-    )
-    assert firewall.defaults_ok("Status: active\nDefault: deny (incoming), allow (outgoing), deny (routed)\n")
-    assert not firewall.defaults_ok(
-        "Status: active\nDefault: deny (incoming), allow (outgoing), allow (routed)\n"
+        "Status: active\nDefault: deny (incoming), allow (outgoing), deny (routed)\n", ""
     )
     assert not firewall.defaults_ok(
-        "Status: active\nDefault: allow (incoming), allow (outgoing), disabled (routed)\n"
+        "Status: active\nDefault: deny (incoming), allow (outgoing), allow (routed)\n", ""
     )
+    assert not firewall.defaults_ok(
+        "Status: active\nDefault: allow (incoming), allow (outgoing), disabled (routed)\n", '"DROP"'
+    )
+
+
+def test_the_program_says_version_and_build_id():
+    class Sys:
+        def __init__(self, out, rc=0):
+            self.out, self.rc = out, rc
+
+        def run(self, argv, check=True):
+            assert argv == ["/opt/orch/bin/orch-relay", "--version"]
+            return subprocess.CompletedProcess(argv, self.rc, self.out, "")
+
+    assert fleetcheck.program("relay", Sys("orch-relay 0.3.0 (ad28f56b)\n")) == ("0.3.0", "ad28f56b")
+    assert fleetcheck.program("relay", Sys("orch-relay 0.3.0 (dev)\n")) == ("0.3.0", "dev")
+    assert fleetcheck.program("relay", Sys("", 127)) == (None, None)
+    assert fleetcheck.program("relay", Sys("something else\n")) == (None, None)
+
+
+def test_a_program_replaced_but_not_restarted_fails(world, st, monkeypatch):
+    monkeypatch.setattr(
+        fleetcheck, "program", lambda role, sysm: ("0.9.3" if role == "relay" else "0.7.1", "c0ffee12")
+    )
+    bad = [x for x in _inside(world, st) if x["ok"] is False]
+    assert {x["check"] for x in bad} == {"relay answers with 0.9.3", "publish answers with 0.7.1"}
+    assert "ok b3b88f76" in bad[0]["line"] and "(c0ffee12)" in bad[0]["line"]
