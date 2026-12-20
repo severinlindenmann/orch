@@ -167,8 +167,13 @@ def dashboard(ff: FleetFile, w: dict, me, sysm, paths, steps, private_ip: str) -
                     "--name", w["name"])  # fmt: skip
         did.append(f"on {private_ip}:{port}")
     unit_path = f"/home/{w['user']}/.config/systemd/user/{DASH_UNIT}"
+    # The private listener opens only when the dashboard starts. orch addon add dashboard starts a background one
+    # at once (before remote on: 127.0.0.1 only, seen on a harness VM); serve then says "already runs" and ends.
+    # So the background one is stopped before the service starts (here and on every start of the service).
+    # Restart only on a failure: "already runs" ends with 0, and restarting that every few seconds piles up.
     text = (f"[Unit]\nDescription=orch dashboard of {w['name']} (orch fleet)\n\n[Service]\n"
-            f"WorkingDirectory={w['folder']}\nExecStart={me.orch} dashboard serve\nRestart=on-failure\n\n"
+            f"WorkingDirectory={w['folder']}\nExecStartPre=-{me.orch} dashboard stop\n"
+            f"ExecStart={me.orch} dashboard serve\nRestart=on-failure\nRestartSec=5\n\n"
             "[Install]\nWantedBy=default.target\n")  # fmt: skip
     if me.read(unit_path) != text:
         me.run(["mkdir", "-p", f"/home/{w['user']}/.config/systemd/user"])
@@ -178,6 +183,7 @@ def dashboard(ff: FleetFile, w: dict, me, sysm, paths, steps, private_ip: str) -
         did.append("service set up")
     active = me.run(["systemctl", "--user", "is-active", DASH_UNIT], check=False).stdout.strip() == "active"
     if did or not active:
+        me.orch_cmd(w["folder"], "dashboard", "stop", check=False)  # the background one addon add started
         me.run(["systemctl", "--user", "restart", DASH_UNIT])
         if not did:
             did.append("service started")

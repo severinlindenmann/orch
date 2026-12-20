@@ -83,6 +83,8 @@ class FakeAdmins(FakeServer):
                 f'[dashboard]\nlisten = "{PRIV}"\nlisten_port = {port}\nlisten_name = "{name}"\n'
             )
             return "", 0
+        if args and args[:2] == ["dashboard", "stop"]:  # the background dashboard orch addon add started
+            return "", 0
         if cmd[0] == "tee":
             f = self.p(cmd[1])
             f.parent.mkdir(parents=True, exist_ok=True)
@@ -135,6 +137,11 @@ def test_both_registered_and_connected_then_no_admin_write(srv, st, state_dir):
         "ExecStart=/opt/orch/bin/orch dashboard serve" in unit
         and "WorkingDirectory=/home/kunde-a/workspace" in unit
     )
+    # a background dashboard started earlier (no private listener) is stopped first; the service comes back
+    assert "ExecStartPre=-/opt/orch/bin/orch dashboard stop" in unit and "Restart=on-failure" in unit
+    ran = [" ".join(a) for a in srv.ran]
+    stop = next(i for i, a in enumerate(ran) if a.endswith("orch dashboard stop"))
+    assert stop < next(i for i, a in enumerate(ran) if "restart orch-dashboard.service" in a)
     assert next(x for x in lines if x["step"] == "admin writes")["outcome"] == "changed"
 
     srv.calls.clear()
