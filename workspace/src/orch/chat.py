@@ -131,7 +131,18 @@ def clean_refs(root: Path, refs) -> list[dict]:
         elif kind == "proposal":
             title = str(r.get("title") or "").strip()
             if title:
-                out.append({"kind": "proposal", "title": phone_view._clip(title, 120), "added_by": by})
+                card = {"kind": "proposal", "title": phone_view._clip(title, 120), "added_by": by}
+                # ORCH-4585: what the card says before the person makes it (the helper's own words)
+                if about := " ".join(str(r.get("about") or "").split()):
+                    card["about"] = phone_view._clip(about, 400)
+                if done := " ".join(str(r.get("done_when") or "").split()):
+                    card["done_when"] = phone_view._clip(done, 300)
+                steps = [
+                    " ".join(str(x).split())[:200] for x in (r.get("steps") or []) if str(x or "").strip()
+                ]
+                if steps:
+                    card["steps"] = steps[:8]
+                out.append(card)
         elif kind == "reference":
             url = phone_view.safe_url(str(r.get("url") or ""))
             if url:
@@ -558,8 +569,15 @@ def reply(
         raise Refused("A Chat text has 1 to 20000 characters.")
     short = tickets.clean_summary(summary) or msgsummary.require(text, None, "Chat answer")  # ORCH-2539
     follow = [" ".join(str(f).split())[:120] for f in (follow or []) if str(f or "").strip()][:3]
+    card = [
+        {k: r.get(k) for k in ("about", "done_when", "steps") if r.get(k)}
+        for r in refs or []
+        if isinstance(r, dict) and r.get("kind") == "proposal"
+    ]
     tickets.no_secret(
-        root, {"text": text, **({"summary": short} if short else {}), "follow": follow}, "Chat text"
+        root,
+        {"text": text, **({"summary": short} if short else {}), "follow": follow, "card": card},
+        "Chat text",
     )
     gid = tickets.general_id(root)
     if not gid or tickets.resolve(root, ticket) != gid:
@@ -940,7 +958,7 @@ def status(root: Path, now=None) -> dict:
     # ORCH-3060: each item that came in gets its "where it went and why" line (Sorted for you)
     from orch import inbox_chat
 
-    msgs = inbox_chat.attach(root, _read_day(root, today)["messages"][-200:])
+    msgs = inbox_chat.attach(root, _with_chats(root, _read_day(root, today)["messages"][-200:]))
     return {
         "helper": helper_name(root),
         "ticket": gid,
@@ -953,6 +971,19 @@ def status(root: Path, now=None) -> dict:
         "human_pending_ids": waiting,
         "chats": _chats(root),  # ORCH-4585: the list of chats (newest first)
     }
+
+
+def _with_chats(root: Path, msgs: list[dict]) -> list[dict]:
+    """Today's texts with the chat each belongs to (an older text has none written: ORCH-4585 groups it)."""
+    from orch import chatlist
+
+    if all(m.get("chat") for m in msgs):
+        return msgs
+    try:
+        of = {m["id"]: m["chat"] for m in chatlist.group(chatlist._all(root, 7))}
+    except (OSError, ValueError, Refused):
+        return msgs
+    return [m if m.get("chat") or m.get("id") not in of else {**m, "chat": of[m["id"]]} for m in msgs]
 
 
 def _chats(root: Path) -> list[dict]:
@@ -1014,7 +1045,9 @@ def helper_prompt(root: Path, ticket: dict, items: list[dict], news: str) -> str
         'Add up to three short follow-up questions the person may want to ask next with --follow "<question>" '
         "(repeat it; each at most 120 characters, in the person's words). They show as buttons under your answer.",
         "When the person has told you enough to make a ticket, ask 'Ready. Shall I make this a ticket?' "
-        "and add --ref proposal:<short ticket title>. Never make the ticket yourself in this talk: "
+        'and add --ref proposal:<short ticket title>, with --about "<what and why, one or two sentences>", '
+        '--done-when "<what is true when it is done>" and one --step "<step>" per step you would take '
+        "(they fill in the card the person sees). Never make the ticket yourself in this talk: "
         "the person clicks Make ticket on the dashboard. When the person writes from their phone (the message came via the phone), never tell them to tap or click Make ticket: the phone has no such card yet; say you can make a ticket for this and that it is one click in the dashboard, and still add the proposal card. You may write notes and answer questions. You never sign, approve, "
         "publish, close, drop or delete anything, and you never answer a permission question: those are for "
         "the person.",

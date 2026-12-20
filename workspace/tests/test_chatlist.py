@@ -177,3 +177,28 @@ def test_make_a_space_and_an_epic(proj, run):
     kids = [tickets.load(proj, c) for c in epic["children"]]
     assert [k["title"] for k in kids] == ["Pick a host", "Move the data"]
     assert all(k["parent"] == epic["id"] for k in kids)
+
+
+def test_a_proposal_carries_what_the_card_says(proj):
+    refs = chat.clean_refs(
+        proj,
+        [
+            {
+                "kind": "proposal",
+                "title": "Fix the form",
+                "about": " The  form fails. ",
+                "done_when": "It sends.",
+                "steps": ["a", " ", "b"] * 5,
+            }
+        ],
+    )
+    assert refs == [
+        {
+            "kind": "proposal",
+            "title": "Fix the form",
+            "added_by": "person",
+            "about": "The form fails.",
+            "done_when": "It sends.",
+            "steps": ["a", "b", "a", "b", "a", "b", "a", "b"],
+        }
+    ]

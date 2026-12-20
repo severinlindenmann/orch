@@ -66,6 +66,11 @@ def add_parsers(sub, common) -> None:
         metavar="QUESTION",
         help="a short follow-up question (up to 3)",
     )
+    x.add_argument("--about", help="with --ref proposal: what the ticket is about and why")
+    x.add_argument("--done-when", help="with --ref proposal: what is true when it is done")
+    x.add_argument(
+        "--step", action="append", default=[], help="with --ref proposal: one step (repeat, up to 8)"
+    )
     x = s.add_parser("chats", parents=[common], help="the list of chats, newest first")
     x = s.add_parser("show", parents=[common], help="one chat's messages")
     x.add_argument("chat")
@@ -248,6 +253,12 @@ def dispatch(args, root: Path) -> bool:
             {"kind": k, {"ticket": "key", "reference": "url", "proposal": "title"}.get(k, "path"): v}
             for k, _, v in (r.partition(":") for r in args.ref)
         ]
+        card = {"about": args.about, "done_when": args.done_when, "steps": args.step}
+        if any(card.values()):
+            props = [r for r in refs if r["kind"] == "proposal"]
+            if not props:
+                raise Refused("--about, --done-when and --step go with --ref proposal:<title>.")
+            props[0].update({k: v for k, v in card.items() if v})
         gid = tickets.general_id(root)
         if args.ticket and tickets.resolve(root, args.ticket) != gid:
             if args.reply_to or refs:

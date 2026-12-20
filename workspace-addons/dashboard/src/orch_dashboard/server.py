@@ -3289,6 +3289,22 @@ def act_reply(body: dict, extra) -> dict:
         and re.fullmatch(r"j_[a-z0-9]{10}", extra["job"])
     ):  # ORCH-4307: Run here's window (the chat mounts its terminal under the command) and its job
         reply["term_result"] = {"terminal": extra["terminal"], "job": extra["job"]}
+    if body.get("op") == "chat.card" and isinstance(extra, dict):
+        # ORCH-4585: what the card that makes a ticket from a chat shows (filled in from the chat)
+        text = lambda v, n: v[:n] if isinstance(v, str) else ""  # noqa: E731
+        reply["chat_card"] = {
+            "chat": text(extra.get("chat"), 80),
+            "title": text(extra.get("title"), 200),
+            "about": text(extra.get("about"), 400),
+            "done_when": text(extra.get("done_when"), 300),
+            "files": [text(f, 255) for f in (extra.get("files") or [])[:10] if isinstance(f, str)],
+            "steps": [text(x, 200) for x in (extra.get("steps") or [])[:8] if isinstance(x, str)],
+            "from_helper": extra.get("from_helper") is True,
+        }
+    if body.get("op") == "chat.make" and isinstance(extra, dict) and isinstance(extra.get("id"), str):
+        reply["chat_made"] = {
+            k: extra[k][:200] for k in ("kind", "id", "key", "title", "space") if isinstance(extra.get(k), str)
+        }
     if (
         body.get("op") in ("run.local", "card.once")
         and isinstance(extra, dict)
