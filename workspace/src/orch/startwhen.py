@@ -82,7 +82,7 @@ def check(root: Path, tid: str | None, ref: str, on: str) -> dict | None:
     if me is not None:
         seen, cur = {me["id"]}, other
         for _ in range(CHAIN_MAX):
-            w = cur.get("waiting_on") if cur.get("status") == "waiting" else None
+            w = next((x for x in tickets.active_waits(cur) if x.get("kind") == "ticket"), None)  # ORCH-4656
             if not isinstance(w, dict) or w.get("kind") != "ticket":
                 break
             nxt = _load(root, str(w.get("ref") or ""))
