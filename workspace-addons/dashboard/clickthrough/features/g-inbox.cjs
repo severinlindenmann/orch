@@ -36,6 +36,8 @@ module.exports = {
     await reload();  // the state the page had came before the seed
     await page.locator('[data-inbox-page]').waitFor();
     const count = page.locator('.sidebar a[href="#inbox"] .count');
+    // the first read of the state can come a moment before the seed shows in it; the menu takes the next one
+    await page.waitForFunction(() => document.querySelector('.sidebar a[href="#inbox"] .count')?.textContent.trim() === '5', null, { timeout: 5000 }).catch(() => {});
     must(Number((await count.innerText()).trim()) === 5, 'the menu does not show the 5 waiting items beside Inbox: ' + await count.innerText().catch(() => 'no number'));
     const card = page.locator(`article[data-drop="${seeded.group}"]`);
     await card.waitFor();
