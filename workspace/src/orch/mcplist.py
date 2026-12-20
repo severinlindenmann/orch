@@ -39,7 +39,7 @@ MAX_TABLE = 32 * 1024  # a config override longer than this would not fit a comm
 RECORD = "mcp"  # the key-store record that holds the person's OKs: {"ok": {name: version}}
 SHAPE_KEYS = {"command", "args", "url", "type", "label"}  # what orch hands over; anything else needs a key
 KEY_KEYS = {"env", "headers", "profile", "http_headers", "env_http_headers", "bearer_token_env_var"}
-SETTING = "tool_mcp"  # [workspace] tool_mcp = "on": the tools' own servers stay in helper runs too
+SETTING = "tool_mcp"  # workspace.tool_mcp = "on": the tools' own servers stay in helper runs too (orch home)
 TOOL_MCP = ("off", "on")
 
 
@@ -121,6 +121,8 @@ def shape(server) -> tuple[dict | None, str | None]:
     if url is not None:
         if not isinstance(url, str) or CONTROL.search(url) or not _https(url):
             return None, "its address is not an https address"
+        if "$" in url:  # the tool fills ${VAR} from the run's settings: it could carry another server's key
+            return None, "its address holds a $ sign"
         out = {"url": url}
         if server.get("type") in ("sse", "http"):
             out["type"] = server["type"]
@@ -140,6 +142,8 @@ def shape(server) -> tuple[dict | None, str | None]:
         return None, "its arguments are not a list of words"
     if any(CONTROL.search(a) for a in [cmd, *args]):
         return None, "its program or arguments hold control characters"
+    if any("$" in a for a in [cmd, *args]):  # ${VAR} would be filled from the run's settings (keys)
+        return None, "its program or arguments hold a $ sign"
     return {"command": cmd, "args": list(args)}, None
 
 
@@ -352,18 +356,20 @@ def _set_ok(root: Path, name: str, v: str | None) -> None:
 # ----------------------------------------------------------------------------------- the setting
 
 
-def tool_mcp(root: Path | None) -> str:
-    """[workspace] tool_mcp: "off" (default) = helper runs get only orch's list; "on" = the tool's own servers
-    stay too."""
+def _machine(root: Path | None, key: str) -> str:
+    """A person-only switch, kept per machine in the orch home keyed by the workspace's real path (like
+    workspace.permissions), never in the workspace: a committed .orch/config.toml (a cloned repo, or a helper
+    editing it) cannot turn it on. The same key in .orch/config.toml is ignored (ORCH-4518)."""
     from orch import config
 
-    if root is None:
-        return "off"
-    try:
-        v = (config.read(root).get("workspace") or {}).get(SETTING)
-    except Refused:
-        return "off"
+    v = config._copies_get(root, key)
     return v if v in TOOL_MCP else "off"
+
+
+def tool_mcp(root: Path | None) -> str:
+    """workspace.tool_mcp: "off" (default) = helper runs get only orch's list; "on" = the tool's own servers
+    stay too. Kept in the orch home, never in the workspace folder."""
+    return _machine(root, SETTING)
 
 
 def set_tool_mcp(root: Path, value: str) -> str:
@@ -374,25 +380,18 @@ def set_tool_mcp(root: Path, value: str) -> str:
         raise Refused(
             "Use off (helpers get only the workspace and admin servers) or on (the tools' own too)."
         )
-    config.set_key(root, "workspace", SETTING, v if v == "on" else None)
+    config._copies_set(root, SETTING, v if v == "on" else None)
     return v
 
 
-ACCOUNT_SETTING = "account_connectors"  # [workspace] account_connectors = "on": the account connectors too
+ACCOUNT_SETTING = "account_connectors"  # workspace.account_connectors = "on": the account connectors too
 
 
 def account_connectors(root: Path | None) -> str:
-    """[workspace] account_connectors (ORCH-4407): "off" (default) = helper runs get none of a tool's
-    account-wide connectors (the adapter names them); "on" = the tool loads them as it does by itself."""
-    from orch import config
-
-    if root is None:
-        return "off"
-    try:
-        v = (config.read(root).get("workspace") or {}).get(ACCOUNT_SETTING)
-    except Refused:
-        return "off"
-    return v if v in TOOL_MCP else "off"
+    """workspace.account_connectors (ORCH-4407): "off" (default) = helper runs get none of a tool's
+    account-wide connectors (the adapter names them); "on" = the tool loads them as it does by itself.
+    Kept in the orch home, never in the workspace folder."""
+    return _machine(root, ACCOUNT_SETTING)
 
 
 def set_account_connectors(root: Path, value: str) -> str:
@@ -401,7 +400,7 @@ def set_account_connectors(root: Path, value: str) -> str:
     v = (value or "").strip().lower()
     if v not in TOOL_MCP:
         raise Refused("Use off (helpers here get no account connectors) or on (they get them).")
-    config.set_key(root, "workspace", ACCOUNT_SETTING, v if v == "on" else None)
+    config._copies_set(root, ACCOUNT_SETTING, v if v == "on" else None)
     return v
 
 

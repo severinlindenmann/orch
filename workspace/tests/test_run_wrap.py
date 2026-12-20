@@ -521,11 +521,11 @@ CONNECTORS = "ENABLE_CLAUDEAI_MCP_SERVERS"
 @pytest.mark.parametrize("setting", [None, "on"])
 def test_a_claude_run_gets_no_account_connectors_unless_turned_on(proj, run, monkeypatch, setting):
     """ORCH-4407: claude.ai connectors are off in a workspace helper run; the workspace can turn them on."""
-    from orch import config
+    from orch import mcplist
 
     monkeypatch.setenv(CONNECTORS, "true")  # orch's own environment never decides it
     if setting:
-        config.set_key(proj, "workspace", "account_connectors", setting)
+        mcplist.set_account_connectors(proj, setting)
     tid = _ticket_with_check(proj, run)
     rec = runs.claim(proj, tid, "x", "claude")
     seen: list[dict] = []

@@ -115,6 +115,10 @@ def test_names_are_lower_case_letters_digits_dash_underscore(proj):
         {"command": "x", "args": ["a\x1b[2Jb"]},
         {"command": "x", "args": ["a\x7fb"]},
         {"url": "https://x.example/\x1b[0m"},
+        {"url": "https://x.example/${ORCH_MCP_OTHER_KEY}"},
+        {"command": "x", "args": ["--key=${ORCH_MCP_OTHER_KEY}"]},
+        {"command": "$HOME/bin/x"},
+        {"command": ["x", "$TOKEN"]},
     ],
 )
 def test_a_server_that_needs_a_key_or_has_an_odd_shape_waits(proj, server):
@@ -216,7 +220,7 @@ def test_with_no_servers_claude_still_gets_only_the_orch_list(proj):
 
 def test_the_setting_on_keeps_the_tools_own_servers(proj):
     _two(proj)
-    config.set_key(proj, "workspace", "tool_mcp", "on")
+    mcplist.set_tool_mcp(proj, "on")
     argv, _ = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
     assert "--mcp-config" in argv and "--strict-mcp-config" not in argv
     argv, _ = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
@@ -364,7 +368,7 @@ def test_claude_account_connectors_are_off_in_helper_runs_by_default(proj):
 
 
 def test_the_workspace_turns_account_connectors_on(proj):
-    config.set_key(proj, "workspace", "account_connectors", "on")
+    mcplist.set_account_connectors(proj, "on")
     env = adapters.run_env("claude", proj)
     assert "ENABLE_CLAUDEAI_MCP_SERVERS" not in env
     assert env["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"] == "1"
@@ -376,7 +380,7 @@ def test_a_tool_without_account_connectors_gets_nothing_new(proj):
 
 
 def test_an_odd_value_counts_as_off(proj):
-    config.set_key(proj, "workspace", "account_connectors", "yes")
+    config._copies_set(proj, "account_connectors", "yes")
     assert mcplist.account_connectors(proj) == "off"
     assert adapters.run_env("claude", proj)["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
 
@@ -390,3 +394,23 @@ def test_the_account_connectors_setting_is_a_persons(proj, run):
     assert run("config", "set", "workspace.account_connectors", "maybe", "--by", "human:t")[0] == 2
     assert run("config", "set", "workspace.account_connectors", "off", "--by", "human:t")[0] == 0
     assert "account_connectors" not in (config.read(proj).get("workspace") or {})
+
+
+def test_a_hand_written_switch_in_the_folder_file_is_ignored(proj):
+    """ORCH-4518: a helper or a cloned repo writing the switches into .orch/config.toml turns nothing on."""
+    config.set_key(proj, "workspace", "account_connectors", "on")  # the same as an edit of the file
+    config.set_key(proj, "workspace", "tool_mcp", "on")
+    ws = config.read(proj).get("workspace") or {}
+    assert ws.get("account_connectors") == "on" and ws.get("tool_mcp") == "on"  # written by hand
+    assert mcplist.account_connectors(proj) == "off" and mcplist.tool_mcp(proj) == "off"
+    assert adapters.run_env("claude", proj)["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
+    argv, _ = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert "--strict-mcp-config" in argv
+
+
+def test_the_switches_are_kept_per_machine_outside_the_folder(proj):
+    mcplist.set_account_connectors(proj, "on")
+    mcplist.set_tool_mcp(proj, "on")
+    ws = config.read(proj).get("workspace") or {}
+    assert "account_connectors" not in ws and "tool_mcp" not in ws
+    assert mcplist.account_connectors(proj) == "on" and mcplist.tool_mcp(proj) == "on"

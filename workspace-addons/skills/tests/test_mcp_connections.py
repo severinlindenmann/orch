@@ -62,9 +62,9 @@ def test_account_services_found_by_check_show_as_off_while_the_switch_is_off(ws,
     gmail = next(i for i in model.build(ws)["services"] if i["server"] == "claude.ai Gmail")
     assert gmail["on"] is False and gmail["note"].startswith("Off for helpers here")
     assert gmail["problems"] == []  # no "needs a sign-in" while helpers do not get it anyway
-    from orch import config
+    from orch import mcplist
 
-    config.set_key(ws, "workspace", "account_connectors", "on")
+    mcplist.set_account_connectors(ws, "on")
     gmail = next(i for i in model.build(ws)["services"] if i["server"] == "claude.ai Gmail")
     assert gmail["on"] is True and gmail["problems"]
 
