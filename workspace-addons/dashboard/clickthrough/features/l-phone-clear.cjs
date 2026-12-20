@@ -94,12 +94,12 @@ module.exports = {
     must(await fresh.isVisible(), 'the phone top bar has no New ticket');
     await fresh.click();
     await page.waitForFunction(() => location.hash === '#new', null, { timeout: 10000 });
-    // the empty Chat shows all three suggestions, the last one clear of the writing box
+    // the empty Chat shows all four starters (draft E, ORCH-4585), the last one clear of the writing box
     await open('#chat');
     await page.waitForTimeout(500);
-    const gap = await page.evaluate(() => { const ps = [...document.querySelectorAll('.chat-prompt')], area = document.querySelector('.chat-composer-area, .chat-compose'); const bars = ['live-bar', 'tabbar'].map(id => document.getElementById(id)).filter(b => b && b.getClientRects().length); const top = Math.min(...bars.map(b => b.getBoundingClientRect().top)); window.scrollTo(0, 1e6); return { n: ps.length, last: ps.length ? ps[ps.length - 1].getBoundingClientRect().bottom : 0, box: area ? area.getBoundingClientRect().top : 0, top }; });
-    must(gap.n === 3, 'the Chat page shows ' + gap.n + ' suggestions, not 3');
-    must(gap.last <= gap.box + 1, 'the third suggestion ends at ' + gap.last + ' under the writing box that starts at ' + gap.box);
+    const gap = await page.evaluate(() => { const ps = [...document.querySelectorAll('.chat-starter')], area = document.querySelector('.chat-composer-area, .chat-compose'); const bars = ['live-bar', 'tabbar'].map(id => document.getElementById(id)).filter(b => b && b.getClientRects().length); const top = Math.min(...bars.map(b => b.getBoundingClientRect().top)); window.scrollTo(0, 1e6); return { n: ps.length, last: ps.length ? ps[ps.length - 1].getBoundingClientRect().bottom : 0, box: area ? area.getBoundingClientRect().top : 0, top }; });
+    must(gap.n === 4, 'the Chat page shows ' + gap.n + ' starters, not 4');
+    must(gap.last <= gap.box + 1, 'the last starter ends at ' + gap.last + ' under the writing box that starts at ' + gap.box);
     must(gap.box < gap.top, 'the writing box sits under the bars');
   },
 };

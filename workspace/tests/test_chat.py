@@ -31,6 +31,9 @@ def test_real_pilatus_day_preserves_phone_messages_in_status_and_history(proj, r
     code, output, error = run("chat", "day", day["day"], "--json")
     assert code == 0, error
     history = json.loads(output)
+    # ORCH-4585: today's texts also say which chat they belong to (an older text is grouped, not rewritten)
+    assert all(m["chat"] for m in status["messages"])
+    status = {**status, "messages": [{k: v for k, v in m.items() if k != "chat"} for m in status["messages"]]}
     for result in (status, history):
         assert result["messages"] == day["messages"]
         phone, reply = result["messages"][-2:]

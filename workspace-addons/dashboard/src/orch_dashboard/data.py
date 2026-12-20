@@ -1751,6 +1751,14 @@ def load_chat_day(root: Path, orch_bin: str | None, day: str) -> dict | None:
     return d if isinstance(d, dict) else None
 
 
+def load_chat_one(root: Path, orch_bin: str | None, cid: str) -> dict | None:
+    """One chat of the list, read only (`orch chat show <chat> --json`, ORCH-4585)."""
+    if not re.fullmatch(r"m_[a-z0-9]{10,64}", cid):
+        return None
+    d = run_orch(orch_bin, ["chat", "show", cid, "--json"], root)
+    return d if isinstance(d, dict) else None
+
+
 # The native cards the page knows how to draw (addons.py checks the same set); browser = the Browser page, ORCH-1494
 PANELS = ("repeats", "links", "phone", "browser")
 
