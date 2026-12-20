@@ -86,3 +86,24 @@ def test_a_crashed_run_still_leaves_the_result_marker(state_dir, monkeypatch, tm
     assert d["run"] == ("own" if writes_own else "bootstrap")
     if not writes_own:
         assert d["failed"] == ["server setup"] and "orch fleet server setup" in d["again"]
+
+
+def test_a_refused_setup_says_not_ok_in_the_result_marker(state_dir, monkeypatch, tmp_path):
+    """End-to-end walk: Docker Hub was out of reach, setup was refused, yet result.json said ok (ORCH-4486)."""
+    import json
+
+    from test_apply import _ff
+
+    from orch_fleet import cli, runstate, serversetup, store
+    from orch_fleet.fleetfile import Refused
+
+    def refused(*a, **k):
+        raise Refused("kiri pull failed")
+
+    monkeypatch.setattr(cli, "load", lambda path, check: _ff())
+    monkeypatch.setattr(store, "open_store", lambda spec: object())
+    monkeypatch.setattr(serversetup, "setup", refused)
+    assert cli.main(["server", "setup", str(tmp_path / "fleet.yaml")]) == 2
+    d = json.loads((runstate.state_dir() / "result.json").read_text())
+    assert d["ok"] is False and d["failed"] == ["server setup"]
+    assert "orch fleet server setup" in d["again"]

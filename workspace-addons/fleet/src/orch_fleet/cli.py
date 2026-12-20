@@ -262,6 +262,8 @@ def _server(args) -> int:
             lines = serversetup.setup(ff, serversetup.RealSystem(), st, steps=steps)
             _after_run(st, steps, last="workspaces" not in ff.server["roles"])
         except (Refused, store.StoreError) as e:
+            # the refusal is the failed step: without it result.json said ok (end-to-end walk, ORCH-4486)
+            journal.step("server setup", "failed", str(e)[:300])
             journal.finish(f"Fix it, then run again: orch fleet server setup {args.file}")
             if args.json:
                 print(json.dumps({"ok": False, "refused": str(e), "steps": steps.lines}))
