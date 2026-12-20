@@ -542,7 +542,7 @@ class Scheduler:
                     w = t.get("waiting_on") or {}
                     until = parse(w.get("until")) if w.get("kind") == "time" else None
                     if until and until <= now:  # the time wait that stayed after the failed start is over
-                        orchcli.call(self.root, "wait", t["id"], "--clear")
+                        orchcli.call(self.root, "wait", t["id"], "--clear", "--until", w["until"])
                         if t["status"] != "active":
                             orchcli.call(self.root, "ticket", "status", t["id"], "active")
         return started
@@ -875,7 +875,8 @@ class Scheduler:
                 wake_tries=0 if fresh else mine.get("wake_tries", 0) + 1,
             )  # also after a failure: retried WAKE_RETRIES times, then only "Try again"
             if res != "failed":  # clear the wait only after core took the run (SA-15)
-                orchcli.call(self.root, "wait", tid, "--clear")
+                # ORCH-4656: only the time wait goes; other waits stay and count again after the run
+                orchcli.call(self.root, "wait", tid, "--clear", "--until", w["until"])
                 if t["status"] != "active" and not script_of(t):  # a script leaves the status alone
                     orchcli.call(self.root, "ticket", "status", tid, "active")
                 if res == "started":
@@ -1193,10 +1194,18 @@ class Scheduler:
                     return t
         for t in all_:
             w = t.get("waiting_on") or {}
+            ws = (t.get("waits") if isinstance(t.get("waits"), list) else None) or [
+                w
+            ]  # ORCH-4656: one of several
             if (
                 t.get("status") == "waiting"
-                and w.get("kind") == "external"
-                and w.get("ref") in (checked_id, m.get("from"))
+                and w.get("kind") != "question"
+                and any(
+                    isinstance(x, dict)
+                    and x.get("kind") == "external"
+                    and x.get("ref") in (checked_id, m.get("from"))
+                    for x in ws
+                )
             ):
                 return t
         return None

@@ -111,7 +111,7 @@ def test_a_wait_that_replaces_another_says_so(proj, run, new_ticket):
     assert run("wait", tid, "--on", "external:wh_t6039zw0of")[0] == 0
     code, out, _ = run("wait", tid, "--until", "2030-12-23T08:55:00+01:00")
     assert code == 0
-    assert "replaced the wait on external wh_t6039zw0of" in out and "keeps one wait" in out
+    assert "replaced the wait on external wh_t6039zw0of" in out and "--also" in out
     t = tickets.load(proj, tid)
     assert t["waiting_on"]["kind"] == "time"
     assert "it replaced the wait on external wh_t6039zw0of" in t["history"][-1]["text"]

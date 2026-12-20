@@ -43,27 +43,31 @@ def due(tickets: list[dict], now: datetime) -> list[str]:
     out = []
     for t in tickets:
         w = t.get("waiting_on")
-        if t.get("status") != "waiting" or not isinstance(w, dict) or w.get("workspace"):
+        if t.get("status") != "waiting" or not isinstance(w, dict) or w.get("kind") == "question":
             continue
-        ref = str(w.get("ref") or "")
-        if w.get("kind") == "pr":
-            low = ref.lower()
-            if low and any(
-                isinstance(x, dict)
-                and str(x.get("url") or "").strip().lower().startswith(low)
-                and x.get("status") in PR_FINAL
-                for x in t.get("refs") or []
-            ):
-                out.append(t["id"])
-            continue
-        if w.get("kind") != "ticket":
-            continue
-        other = by_ref.get(ref.upper())
-        if other is None:
-            age = _age(w.get("at"), now)
-            if age is not None and age >= UNKNOWN_AFTER:
-                out.append(t["id"])  # core asks once; then the ticket waits on that question
-            continue
-        if _hit(other.get("status"), w.get("on")):
+        ws = t.get("waits") if isinstance(t.get("waits"), list) and t.get("waits") else [w]  # ORCH-4656
+        if any(isinstance(x, dict) and _over(t, x, by_ref, now) for x in ws):
             out.append(t["id"])
     return out
+
+
+def _over(t: dict, w: dict, by_ref: dict[str, dict], now: datetime) -> bool:
+    """One ticket or pull request wait of t looks over now (another workspace's ticket: the relay says)."""
+    if w.get("workspace"):
+        return False
+    ref = str(w.get("ref") or "")
+    if w.get("kind") == "pr":
+        low = ref.lower()
+        return bool(low) and any(
+            isinstance(x, dict)
+            and str(x.get("url") or "").strip().lower().startswith(low)
+            and x.get("status") in PR_FINAL
+            for x in t.get("refs") or []
+        )
+    if w.get("kind") != "ticket":
+        return False
+    other = by_ref.get(ref.upper())
+    if other is None:
+        age = _age(w.get("at"), now)
+        return age is not None and age >= UNKNOWN_AFTER  # core asks once; then it waits on that question
+    return _hit(other.get("status"), w.get("on"))

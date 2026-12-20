@@ -333,15 +333,18 @@ def waiting_on(root: Path, rec: dict | None, ticket: dict | None, table: list | 
     if open_q:
         out.append({"kind": "person", "what": "an answer from the person", "ref": open_q[0]})
     w = t.get("waiting_on") if t.get("status") == "waiting" else None
-    if isinstance(w, dict) and w.get("kind") in ("time", "ticket", "pr", "external"):
-        ref = str((w.get("until") if w["kind"] == "time" else None) or w.get("ref") or "")  # time: "until"
-        if w["kind"] == "time":
+    ws = tickets.active_waits(t) if isinstance(w, dict) and w.get("kind") != "question" else []
+    if not ws and isinstance(w, dict) and w.get("kind") in ("time", "ticket", "pr", "external"):
+        ws = [w]  # a start core holds (sign-in, an add-on): shown as before
+    for x in ws:  # ORCH-4656: every wait, any one wakes it
+        ref = str((x.get("until") if x["kind"] == "time" else None) or x.get("ref") or "")  # time: "until"
+        if x["kind"] == "time":
             from orch import net
 
             out.append({"kind": "time", "what": f"until {net.when(ref)}", "ref": ref})
-        elif w["kind"] == "ticket":
+        elif x["kind"] == "ticket":
             out.append({"kind": "ticket", "what": f"ticket {runs_live.ref(root, ref)}", "ref": ref})
-        elif w["kind"] == "pr":
+        elif x["kind"] == "pr":
             out.append({"kind": "pr", "what": f"pull request #{ref.rsplit('/', 1)[-1]}", "ref": ref})
         elif not open_q or ref not in open_q:
             out.append({"kind": "external", "what": ref or "something outside", "ref": ref})
