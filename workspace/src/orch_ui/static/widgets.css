@@ -4943,7 +4943,7 @@ a.plan-ask:hover{text-decoration:underline}
 .conn-row dd.conn-shown{font-weight:600;user-select:all}
 .conn-left{grid-area:left;display:inline-grid;gap:var(--space-0);width:calc(var(--s9) + var(--s4));font-variant-numeric:tabular-nums}
 .conn-left .progress{height:var(--space-0)}
-.conn-left .progress>span{width:100%;transform-origin:left;transform:scaleX(var(--f,1));transition:transform 250ms linear}
+.conn-left .progress>span{width:100%;transform-origin:left;transform:scaleX(var(--f,1));transition:transform var(--dur-slow) linear}
 .conn-b{grid-area:acts;display:inline-flex;justify-self:end;gap:var(--s1)}
 .conn-b:empty{display:none}
 .conn-b .btn{min-height:var(--s6)}
