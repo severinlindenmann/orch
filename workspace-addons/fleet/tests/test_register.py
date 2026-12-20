@@ -137,11 +137,13 @@ def test_both_registered_and_connected_then_no_admin_write(srv, st, state_dir):
     assert "orn_" not in json.dumps(lines) and "orp_" not in json.dumps(lines)
     unit = srv.p(f"/home/kunde-a/.config/systemd/user/{register.DASH_UNIT}").read_text()
     assert (
-        "ExecStart=/opt/orch/bin/orch dashboard serve" in unit
+        "ExecStart=/opt/orch/bin/orch dashboard serve --port 8421\n" in unit
         and "WorkingDirectory=/home/kunde-a/workspace" in unit
     )
     # a background dashboard started earlier (no private listener) is stopped first; the service comes back
     assert "ExecStartPre" not in unit and "Restart=on-failure" in unit
+    unit_b = srv.p(f"/home/kunde-b/.config/systemd/user/{register.DASH_UNIT}").read_text()
+    assert "dashboard serve --port 8422\n" in unit_b  # each its own local port, never the shared default
     ran = [" ".join(a) for a in srv.ran]
     stop = next(i for i, a in enumerate(ran) if a.endswith("orch dashboard stop"))
     assert stop < next(i for i, a in enumerate(ran) if "restart orch-dashboard.service" in a)
