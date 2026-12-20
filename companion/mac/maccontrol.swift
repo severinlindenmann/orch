@@ -211,10 +211,20 @@ let macCodeWords = ["code", "verification", "verify", "otp", "passcode", "pin", 
 func macHideCodes(_ text: String, context: String) -> String {
     let c = (context + " " + text).lowercased()
     guard macCodeWords.contains(where: { c.contains($0) }) else { return text }
-    var out = "", run = ""
-    func flush() { out += (4...8).contains(run.count) ? "[hidden]" : run; run = "" }
-    for ch in text { if ch.isASCII && ch.isNumber { run.append(ch) } else { flush(); out.append(ch) } }
-    flush()
+    // a run is digits with single spaces, dashes or dots between them ("482 913", "48-29-13")
+    let chars = Array(text)
+    var out = "", i = 0
+    while i < chars.count {
+        guard chars[i].isASCII, chars[i].isNumber else { out.append(chars[i]); i += 1; continue }
+        var j = i, digits = 0
+        while j < chars.count {
+            if chars[j].isASCII, chars[j].isNumber { digits += 1; j += 1; continue }
+            if " -.".contains(chars[j]), j + 1 < chars.count, chars[j + 1].isASCII, chars[j + 1].isNumber { j += 1; continue }
+            break
+        }
+        out += (4...10).contains(digits) ? "[hidden]" : String(chars[i..<j])
+        i = j
+    }
     return out
 }
 
@@ -327,7 +337,8 @@ final class MacControl: MacControlHandler {
         guard let front = NSWorkspace.shared.frontmostApplication, let b = front.bundleIdentifier?.lowercased() else { return "app_not_allowed" }
         if macIsNeverListed(b) { core.front(bundle: b, now: macMono()); return "never_listed" }
         guard s.apps.contains(b) else { core.setOutside(true); return "app_not_allowed" }
-        if macIsCodeWindow(frontWindowTitle(front.processIdentifier)) { core.setOutside(true); return "code_window" }
+        guard let title = frontWindowTitle(front.processIdentifier) else { return "no_window" }
+        if macIsCodeWindow(title) { core.setOutside(true); return "code_window" }
         if macBrowsers.contains(b) {
             guard let u = macFrontTab(front.bundleIdentifier ?? "")?["url"], let h = URL(string: u)?.host, macHostAllowed(h, s.sites) else {
                 core.setOutside(true)
@@ -351,7 +362,8 @@ final class MacControl: MacControlHandler {
               s.apps.contains(b), !macIsNeverListed(b) else { return "app_not_allowed" }
         if let p = frontPid, p != front.processIdentifier { return "app_changed" }
         frontPid = front.processIdentifier
-        if macIsCodeWindow(frontWindowTitle(front.processIdentifier)) { core.setOutside(true); return "code_window" }
+        guard let title = frontWindowTitle(front.processIdentifier) else { return "no_window" }
+        if macIsCodeWindow(title) { core.setOutside(true); return "code_window" }
         // a browser's front tab, before every click, key and scroll (and every 20 typed characters and each new line)
         if site, macBrowsers.contains(b) {
             guard let u = macFrontTab(front.bundleIdentifier ?? "")?["url"], let h = URL(string: u)?.host, macHostAllowed(h, s.sites) else {
@@ -368,6 +380,8 @@ final class MacControl: MacControlHandler {
         let sys = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(sys, 0.2)
         guard AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success, let e = el, axPid(e) == pid else { return false }
+        // in a browser a click or drag lands only in the page, never on its own buttons (back, tabs, bookmarks)
+        if isBrowserFront(), !inWebPage(e) { return false }
         // never a menu (the menu bar, a context menu's Services, the Apple menu): menus reach other apps
         var cur: AXUIElement? = e
         for _ in 0..<30 {
@@ -379,10 +393,11 @@ final class MacControl: MacControlHandler {
     }
 
     /// The title of the front app's focused window ("" when it cannot be read).
-    private func frontWindowTitle(_ pid: pid_t) -> String {
+    /// nil when the focused window cannot be read: the step is refused then (fail closed).
+    private func frontWindowTitle(_ pid: pid_t) -> String? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
-        guard let w = ax(app, kAXFocusedWindowAttribute) else { return "" }
+        guard let w = ax(app, kAXFocusedWindowAttribute) else { return nil }
         return axString(w as! AXUIElement, kAXTitleAttribute) ?? ""
     }
 
@@ -621,6 +636,7 @@ func macControlSelftest(_ check: (Bool, String) -> Void) {
     check(macRedact("Offer2027-Helvetia-Insurance-Final") == "Offer2027-Helvetia-Insurance-Final", "redact: a long file name stays")
     check(macHideCodes("Your code is 482913", context: "") == "Your code is [hidden]", "codes: a one-time code in text")
     check(macHideCodes("482913", context: "Verification") == "[hidden]", "codes: by its label")
+    check(macHideCodes("Code: 482 913.", context: "") == "Code: [hidden].", "codes: spaced groups are one code")
     check(macHideCodes("Total 2027: 1250 CHF", context: "Offer") == "Total 2027: 1250 CHF", "codes: numbers without a code word stay")
     check(macBrowserKeyRefused(macParseKey("cmd+l")!) && macBrowserKeyRefused(macParseKey("cmd+t")!) && macBrowserKeyRefused(macParseKey("cmd+[")!)
           && !macBrowserKeyRefused(macParseKey("cmd+c")!), "browser: keys that leave the page are refused")
