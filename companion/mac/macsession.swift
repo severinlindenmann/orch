@@ -25,7 +25,7 @@ let macNeverListed: Set<String> = [
     "com.apple.diskutility", "com.apple.migrateassistant", "com.apple.directoryutility",
     "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "org.keepassxc.keepassxc",
     "com.dashlane.dashlanephonefinal", "com.lastpass.lastpassmacdesktop", "com.apple.passwords",
-    "ch.orch.companion",
+    "io.severin.orch.companion",
     "com.apple.securityagent", "com.apple.coreautha", "com.apple.loginwindow",
 ]
 /// Whole families by prefix (JetBrains IDEs).
@@ -526,6 +526,8 @@ func macSessionSelftest(_ check: (Bool, String) -> Void) {
     check(ask(o) == .failure(.neverListed), "session: JetBrains IDEs can never be named")
     o = ok; o["apps"] = .array([.string("COM.1PASSWORD.1PASSWORD")])
     check(ask(o) == .failure(.neverListed), "session: never-list is case-folded")
+    o = ok; o["apps"] = .array([.string(Bundle.main.bundleIdentifier ?? "io.severin.orch.companion")])
+    check(ask(o) == .failure(.neverListed) || Bundle.main.bundleIdentifier == nil, "session: Companion itself can never be named")
     o = ok; o["sites"] = .array([])
     check(ask(o) == .failure(.needsSites), "session: a browser needs sites")
     o = ok; o["sites"] = .array([.string("github.com/evil")])
