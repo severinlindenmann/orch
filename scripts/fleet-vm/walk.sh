@@ -318,8 +318,10 @@ yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
 tx sh -c "setsid $SERVERPY apply /etc/orch-fleet/fleet.yaml > /root/kill-run.log 2>&1 & echo \$! > /root/kill.pid"
 sleep 25
-tx sh -c 'kill -9 -- -$(cat /root/kill.pid)' 2>/dev/null
-R "kill: killed apply after 25 s; its last line: $(tx tail -1 /root/kill-run.log)"
+# /bin/kill: dash's own kill does not take "--" and its error was hidden, so nothing was killed (walk 20 Dec)
+tx sh -c '/bin/kill -s KILL -- -"$(cat /root/kill.pid)"'
+sleep 2
+R "kill: killed apply after 25 s: $(tx sh -c 'kill -0 "$(cat /root/kill.pid)" 2>/dev/null && echo "still running" || echo gone'); its last line: $(tx tail -1 /root/kill-run.log)"
 tx sh -c "$SERVERPY apply /etc/orch-fleet/fleet.yaml" > "$W/after-kill.log" 2>&1
 R "kill: apply again exit $?, last line: $(tail -1 "$W/after-kill.log"); walk-c user $(tx id -u walk-c >/dev/null 2>&1 && echo yes || echo no)"
 tx sh -c "$SERVERPY apply /etc/orch-fleet/fleet.yaml" > "$W/after-kill-2.log" 2>&1
