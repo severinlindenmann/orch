@@ -13,6 +13,8 @@ pub mod groups;
 pub mod idle;
 pub mod listen;
 pub mod look;
+pub mod mac;
+pub mod macsig;
 pub mod msgsig;
 pub mod msgv2;
 pub mod msgv2_api;
@@ -94,6 +96,10 @@ pub fn spawn_purge(app: state::AppState) {
                 let _ = feed::purge(&c);
                 signin::purge(&c, at);
                 places::purge(&c, at);
+                let gone = mac::purge(&c, at);
+                for id in gone {
+                    let _ = std::fs::remove_file(mac::blob_dir(&a).join(id));
+                }
             })
             .await;
             speech::purge(&app.cfg.data_dir, util::now(), store::RETENTION_SECS);

@@ -103,6 +103,7 @@ pub fn router(app: AppState) -> Router {
         )
         .merge(crate::subs::router())
         .merge(crate::signin::router())
+        .merge(crate::mac::router())
         .merge(icon_routes())
         .fallback(not_found_page)
         .layer(DefaultBodyLimit::max(MAX_JSON))

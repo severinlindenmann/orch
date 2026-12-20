@@ -582,7 +582,9 @@ pub fn finish(
             "This sign-in has ended. Go back to your workspace and choose Sign in again.".into(),
         ));
     }
-    if flow.workspace != crate::webapp::APP_FLOW && right_of(c, person, &flow.workspace)?.is_none()
+    if flow.workspace != crate::webapp::APP_FLOW
+        && flow.workspace != crate::mac::MAC_FLOW
+        && right_of(c, person, &flow.workspace)?.is_none()
     {
         let ws = store::ws_name(c, &flow.workspace).unwrap_or_else(|| "this workspace".into());
         return Ok(Err(format!(
@@ -901,15 +903,18 @@ pub fn person_json(c: &Connection, id: &str) -> Res<Value> {
         .collect::<Result<_, _>>()?;
     let phones: Vec<String> = c
         .prepare(
-            "SELECT id FROM phones WHERE person_id=?1 AND kind!='web' ORDER BY created_at, id",
+            "SELECT id FROM phones WHERE person_id=?1 AND kind NOT IN ('web','computer') ORDER BY created_at, id",
         )?
         .query_map([id], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     // the browsers the person is signed in with in the web app (ORCH-4140)
     let browsers = crate::webapp::browsers_of(c, id)?;
+    // the person's Macs and the Macs the admin blocked (ORCH-4450)
+    let (macs, mac_blocks) = crate::mac::macs_of(None, c, id)?;
     Ok(
         json!({"id": id, "name": name, "email": email, "created": fmt_time(created), "set_up": set_up,
-        "workspaces": ws, "links": links, "phones": phones, "browsers": browsers, "devices": devices}),
+        "workspaces": ws, "links": links, "phones": phones, "browsers": browsers, "devices": devices,
+        "macs": macs, "mac_blocks": mac_blocks}),
     )
 }
 
