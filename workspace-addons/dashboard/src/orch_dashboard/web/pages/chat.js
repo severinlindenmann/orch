@@ -674,7 +674,7 @@ function chatBox(id, o) {
 function mountChatBoxes(main) {
   for (const [host, m] of mounts) if (m?.chatBox && !host.isConnected) { m.destroy(); mounts.delete(host); }
   main.querySelectorAll('[data-chat-box]').forEach(host => {
-    if (mounts.has(host)) return;
+    if (mounts.has(host)) { mounts.get(host).update?.(); return; }  // the relay may have come or gone: the microphone follows
     const id = host.dataset.chatBox, attach = host.dataset.attach === 'yes', box = typeof FEEDBACK_BOX === 'object' ? FEEDBACK_BOX : {};
     host.id = 'chat-box-' + String(id).replace(/[^A-Za-z0-9_-]/g, '_');
     const composer = window.UI.composer(host, {...box, voice:false, layout:host.dataset.layout === 'row' ? 'row' : 'box', attach, interrupt:false, enterSends:true, sendLabel:'Send', hint:'Enter to send',
@@ -684,7 +684,9 @@ function mountChatBoxes(main) {
       lead:chatBoxLead(id), onSend:message => chatBoxSend(id, message)});
     chatBoxMounted(id, composer, host);
     if (host.dataset.blocked === 'yes') host.querySelector('[type=submit]')?.setAttribute('disabled', '');
-    mounts.set(host, {chatBox:true, update() {}, destroy() { composer.destroy?.(); }});
+    // ORCH-4587: speak instead of typing (livevoice.js); the words land in this box to check before Send
+    const voice = host.dataset.blocked !== 'yes' && typeof window.voiceBox === 'function' ? window.voiceBox(host) : null;
+    mounts.set(host, {chatBox:true, update() { voice?.refresh(); }, destroy() { voice?.destroy(); composer.destroy?.(); }});
   });
 }
 // The box hands its words and files to the one send of the open chat (helper, ticket, workspace or group).
