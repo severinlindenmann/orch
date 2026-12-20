@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-from orch import cardtext, msgsummary, net, publish, relay, templates, term, tickets, webhookcheck
+from orch import cardtext, msgsummary, net, publish, relay, templates, term, tickets, webhookcheck, webhooklog
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -396,6 +396,11 @@ def add_parsers(sub, common) -> None:
         help="check each call before it wakes the ticket; a suspicious one waits for your Release or Drop",
     )
     w.add_parser("list", parents=[common], help="list webhooks")
+    w.add_parser(
+        "view",
+        parents=[common],
+        help="the Webhooks page: webhooks coming in and going out, with their calls of the last 3 days",
+    )
     x = w.add_parser("delete", parents=[common], help="delete a webhook")
     x.add_argument("id")
     x = w.add_parser("check", parents=[common], help="for the automation: check a call (text on stdin)")
@@ -1104,7 +1109,7 @@ def _run_relay(args, root: Path, out) -> None:
     if (
         sub not in ("connect", "invite", "status", "outbox", "view", "needs", "key", "signin", "link", "move")
         and not dry
-        and not (sub == "webhook" and getattr(args, "wsub", None) in ("check", "released"))
+        and not (sub == "webhook" and getattr(args, "wsub", None) in ("check", "released", "view"))
     ):  # a preview sends nothing, not even the outbox; the webhook check is local only
         _resend_waiting(root)
         _key_once(root)
@@ -1433,6 +1438,15 @@ def _run_relay(args, root: Path, out) -> None:
                 for w in r
             ]
             out(args, r, "\n".join(lines) or "No webhooks.")
+        elif args.wsub == "view":
+            v = webhooklog.page(root)
+            n_in, n_out = len(v["incoming"]), len(v["outgoing"])
+            text = f"{n_in} coming in, {n_out} going out, {len(v['calls'])} calls in 3 days"
+            if v["held"]:
+                text += f", {len(v['held'])} waiting for you"
+            if v["relay"] == "offline":
+                text += " (relay not reached: last known lists)"
+            out(args, v, text + ".")
         elif args.wsub in ("check", "released") and (
             tickets._helper_tool() or (getattr(args, "by", None) or "").startswith("agent:")
         ):
@@ -1453,8 +1467,15 @@ def _run_relay(args, root: Path, out) -> None:
                 rows = webhookcheck.settle(root)
                 out(args, rows, "\n".join(f"{r['message']} -> {r['ticket']}" for r in rows) or "None.")
         else:
+            ticket = None
+            with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+                ticket = next(
+                    (w.get("ticket") for w in relay.webhook_list(root) if w.get("id") == args.id), None
+                )
             relay.webhook_delete(root, args.id)
             webhookcheck.unmark(root, args.id)
+            with contextlib.suppress(Refused, OSError, ValueError):  # the address is gone either way
+                webhooklog.forget(root, args.id, ticket)
             out(args, {"ok": True}, f"Deleted webhook {args.id}.")
 
 
