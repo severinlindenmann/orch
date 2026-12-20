@@ -202,3 +202,12 @@ def test_a_proposal_carries_what_the_card_says(proj):
             "steps": ["a", "b", "a", "b", "a", "b", "a", "b"],
         }
     ]
+
+
+def test_try_again_on_a_message_with_no_answer_asks_the_helper_again(proj, run):
+    one = _say(run, "Are you there?", "--new")
+    assert run("chat", "again", one["id"], "--by", ME)[0] == 0
+    told = runs.human_waiting(proj, tickets.general_id(proj))[-1]["text"]
+    assert "still waiting" in told and told.endswith("Are you there?")
+    assert len(chatlist.messages(proj, one["chat"])["messages"]) == 1  # nothing new in the chat
+    assert "again_of" not in _answer(proj, "Yes.")

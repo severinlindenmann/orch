@@ -193,6 +193,28 @@ chatAnswerTools = (m, ctx) => {
       h('button', {type:'button', className:'chip outline', 'data-hc':'ask', 'data-text':q, 'data-key':'hc-follow-' + i}, clean(q)))) : null);
 };
 
+// ---------------------------------------------------------------- a message (draft E): yours a bubble on the right,
+// the helper's answer plain text in the reading column with its tools under it. The parts are chat.js's own.
+const hcMessageWithoutChats = chatMessage;
+chatMessage = function (m, previous, g, index, readOnly, lastMine, after = null) {
+  if (g || !hcOn() || m?.group_event) return hcMessageWithoutChats(m, previous, g, index, readOnly, lastMine, after);
+  const key = 'message-' + (m.id || index);
+  if (m.by === 'you') return h('article', {className:'thread-line msg-row mine chat-message chat-out', 'data-key':key, 'data-message-id':m.id, tabindex:'-1'},
+    h('div', {className:'chat-mine'},
+      h('div', {className:'msg-bubble'}, m.text ? chatBody(m.text, {helper:false, key}) : null, chatFileCards(m.files, key),
+        chatText('span', 'msg-time', [chatWhen(m.at, true), m.via === 'phone' ? 'from your phone' : ''].filter(Boolean).join(' · '))),
+      after));
+  return h('article', {className:'chat-answer chat-message', 'data-key':key, 'data-message-id':m.id, tabindex:'-1'},
+    m.text ? chatBody(m.text, {helper:true, summary:m.summary, who:CHAT_HELPER, when:chatWhen(m.at, true), key}) : null,
+    chatRefs(m.refs, key, m.id, readOnly), chatFileCards(m.files, key),
+    m.sorted ? chatSorted(m, snapshot) : null,
+    readOnly ? null : chatAnswerTools(m, {key, index}), after);
+};
+// Your last message and no answer, nobody working on it: one line with Try again (the helper is asked again).
+chatStalled = last => !hcOn() || !last?.id ? null : h('div', {className:'chat-stalled', role:'status', 'data-key':'hc-stalled'},
+  h('span', {className:'dot bad', 'aria-hidden':'true'}), chatText('span', 'grow', 'The helper did not answer.'),
+  h('button', {type:'button', className:'btn outline sm', 'data-hc':'again', 'data-id':last.id}, iconEl('refresh'), 'Try again'));
+
 // ---------------------------------------------------------------- the card: a chat becomes a ticket, a space or an epic
 function hcCard() {
   const c = hcUi.card, cid = hcSelected();
@@ -219,7 +241,7 @@ function hcCard() {
     fact('Files', array(d.files).length ? h('span', {className:'row'}, array(d.files).map(f => chatText('span', 'chip outline', f))) : null),
     array(d.steps).length ? h('details', {className:'chat-make-steps', open:true}, h('summary', {}, (kind === 'epic' ? 'The tickets inside (' : 'The helper will (') + d.steps.length + (d.steps.length === 1 ? ' step)' : ' steps)')),
       h('ul', {}, d.steps.map(s => chatText('li', '', s)))) : null,
-    c.error ? h('p', {className:'error-text', role:'alert'}, clean(c.error)) : null,
+    c.error ? h('p', {className:'error', role:'alert'}, clean(c.error)) : null,
     h('div', {className:'row chat-make-actions'},
       h('button', {type:'button', className:'btn primary sm', 'data-hc':'card-make', 'data-start':'1', disabled:busy, 'data-key':'hc-card-make-start'}, busy ? 'Making…' : 'Make ' + word + ' and start'),
       h('button', {type:'button', className:'btn outline sm', 'data-hc':'card-make', disabled:busy, 'data-key':'hc-card-make'}, 'Only make it'),
@@ -318,9 +340,11 @@ function hcSwapDraft() {
 chatAboveBox = () => {
   if (!hcOn()) return null;
   const cid = hcSelected(), mine = hcQueue.filter(q => q.chat === cid);
-  if (!mine.length) return null;
-  const why = typeof navigator === 'object' && navigator.onLine === false ? 'Sends when you are back online' : 'Sends when the helper is free';
-  return h('div', {className:'chat-waiting', 'data-key':'hc-waiting', role:'status'}, mine.map(q =>
+  const offline = typeof navigator === 'object' && navigator.onLine === false;
+  const note = offline ? h('div', {className:'banner attn', role:'status', 'data-key':'hc-offline'}, iconEl('cloud'), h('p', {className:'grow'}, 'You are offline. Your message goes out by itself when you are back.')) : null;
+  if (!mine.length) return note;
+  const why = offline ? 'Not sent yet' : 'Sends when the helper is free';
+  return h('div', {className:'chat-waiting', 'data-key':'hc-waiting', role:'status'}, note, mine.map(q =>
     h('div', {className:'chat-waiting-row', 'data-key':'hc-wait-' + q.id},
       iconEl('clock'), h('span', {className:'grow truncate'}, clean(q.text)), chatText('span', 'meta', why),
       h('button', {type:'button', className:'btn ghost sm', 'data-hc':'wait-edit', 'data-id':q.id}, 'Edit'),

@@ -224,6 +224,7 @@ let chatAboveBox = g => null;            // above the helper's box: messages wai
 let chatSayArgs = args => args;          // what chat.say gets (the chat it goes to)
 let chatBoxLead = id => null;            // first in the box's bottom line (the + menu)
 let chatBoxMounted = (id, composer, host) => {};
+let chatStalled = m => null;             // the helper did not answer your last message: the line with Try again
 // The grouped list shows only when there is something besides the helper chat (a live group or a workspace chat); an open
 // group or workspace chat (a deep link) always keeps it, so nothing becomes unreachable.
 // let: pages/ticketchat.js adds the ticket chats
@@ -614,7 +615,7 @@ function chatThread(g) {
   // what happened to your last message, said once under it
   const said = g || lastMine !== messages.length - 1 || readOnly ? null : writing ? chatState('', 'Your helper is writing…')
     : stopped && waiting ? chatState('saved', 'Saved. Your helper reads it when it starts.')
-    : stalled ? chatState('saved', 'Your helper has not answered yet. It may be busy or still starting.') : null;
+    : stalled ? chatStalled(last) || chatState('saved', 'Your helper has not answered yet. It may be busy or still starting.') : null;
   const failed = g || readOnly ? [] : chatUi.failed;
   const pastDays = !g && !phoneOnly && !chatHelperChats() ? chatPastDays() : [];
   const logKey = 'log-' + (g?.id || 'chat');
