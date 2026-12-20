@@ -962,6 +962,80 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
   .chat-main:has(.composer-field:focus) .chat-follow{display:none}
 }
 @media (prefers-reduced-motion:reduce){.msg-actions{transition:none}}
+/* ---- Live work in the chat (ORCH-4586, draft E of ORCH-4569: e-work, e-command, e-terminal) ----
+   The helper's steps above its answer ("Working · 16 s" with Watch live, folded to "Worked for 42 s · 6 steps"),
+   a step that opens, the slim live line under the chat's name, what a command printed (the .term block with its
+   foot), command mode in the box, the OK card inside a chat and the terminal beside the chat. */
+.work{display:grid;gap:var(--s1);justify-items:start;width:100%}
+.work-top{display:flex;align-items:center;gap:var(--s2)}
+.chat-page .work-h{flex:none;gap:var(--s2);min-height:var(--s6);margin-left:calc(var(--s2) * -1);padding-inline:var(--s2);color:var(--text-muted);font-size:var(--fs-meta);font-variant-numeric:tabular-nums;white-space:nowrap}
+.chat-page .work-h[data-live]{color:var(--text);cursor:default;background:none;border-color:transparent}
+.work-h>.ic-wrap:last-child{margin-left:calc(var(--s1) * -1)}
+.work-h>.ic-wrap:last-child .ic{width:var(--s3);height:var(--s3);transition:transform var(--dur-fast) var(--ease-move)}
+.work-h[aria-expanded=true]>.ic-wrap:last-child .ic{transform:rotate(180deg)}
+.work-i{display:inline-grid;place-items:center;flex:none;width:var(--s4);height:var(--s4)}
+.work-i .ic{width:var(--s4);height:var(--s4);color:var(--success)}
+.work[data-state=stopped] .work-i .ic{color:var(--text-muted)}
+.work-i .spinner{width:var(--s3);height:var(--s3)}
+.chat-page .work-watch{min-height:var(--s6);gap:var(--s1);color:var(--text-muted)}
+.work-watch .ic,.chat-liveline .btn .ic{width:var(--s3);height:var(--s3)}
+.work-l{display:grid;width:100%;max-width:calc(var(--s9) * 7);margin:0;padding:0 0 0 var(--s3);border-left:1px solid var(--border);list-style:none}
+.work-step{display:grid;font-size:var(--fs-meta);color:var(--text-muted)}
+.work-step[data-s=done]{color:var(--text)}
+.work-step[data-s=now]{color:var(--text);font-weight:600}
+.chat-page .work-step-b{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:var(--s6);padding:0 var(--s1);border:0;border-radius:var(--radius);background:none;color:inherit;font:inherit;text-align:left}
+.chat-page button.work-step-b:hover{background:var(--surface-2)}
+.work-step-b .ic{flex:none;width:var(--s4);height:var(--s4)}
+.work-step[data-s=done] .work-step-b>.ic-wrap:first-child .ic{color:var(--success)}
+.work-step[data-s=failed] .work-step-b>.ic-wrap:first-child .ic{color:var(--danger)}
+.work-step-b>.ic-wrap:last-child .ic{width:var(--s3);height:var(--s3);color:var(--text-faint);transition:transform var(--dur-fast) var(--ease-move)}
+.work-step-b[aria-expanded=true]>.ic-wrap:last-child .ic{transform:rotate(180deg)}
+.work-step-w{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.work-step-t{flex:none;font-variant-numeric:tabular-nums}
+.work-step-d{display:grid;gap:var(--s1);margin:0 0 var(--s1) calc(var(--s4) + var(--s3));padding:var(--s2) var(--s3);border-radius:var(--radius);background:var(--surface-2);font-weight:400;animation:orch-fade var(--dur-base) var(--ease-enter)}
+.work-step-cmd,.work-step-out{margin:0;font-family:var(--font-mono);font-size:var(--fs-meta);white-space:pre-wrap;overflow-wrap:anywhere}
+.work-step-out{max-height:calc(var(--s9) * 3);overflow:auto;color:var(--text-muted)}
+.work-step.is-new{animation:orch-row var(--dur-settle) var(--ease-enter)}
+.work[data-state=live]{animation:orch-fade var(--dur-base) var(--ease-enter)}
+.pulse-once{animation:orch-pulse-once var(--dur-slow) var(--ease-move)}
+.chat-liveline{display:flex;align-items:center;gap:var(--s2);flex:none;min-height:var(--s6);padding:0 var(--s5);border-bottom:1px solid var(--border);color:var(--text-muted);font-size:var(--fs-meta);animation:orch-row var(--dur-base) var(--ease-enter)}
+.chat-liveline>:not(.truncate){flex:none}
+.chat-liveline .grow{flex:1}
+.chat-page .chat-liveline .btn{min-height:var(--s6);gap:var(--s1)}
+.term.chat-run{flex:none;min-height:0;width:100%;max-width:744px;animation:orch-page var(--dur-slow) var(--ease-enter)}
+.chat-run-b{max-height:calc(20px * 9 + var(--s5));overflow:auto}
+.chat-run-f{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);padding:var(--s1) var(--s3);border-top:1px solid var(--border);font-family:var(--font-ui);font-size:var(--fs-meta)}
+.chat-run-state{display:inline-flex;align-items:center;gap:var(--s1)}
+.chat-run-state .ic{width:var(--s3);height:var(--s3);color:var(--success)}
+.chat-run[data-state=failed] .chat-run-state{color:var(--danger)}
+.chat-page .chat-run-f .btn{min-height:var(--s6)}
+.live-ask.chat-ok{display:grid;gap:var(--s2);width:100%;max-width:744px;padding:var(--s3);border:1px solid var(--needs-you);border-radius:var(--radius-card);background:var(--surface);animation:orch-page var(--dur-slow) var(--ease-enter)}
+.chat-ok .live-ask-opts{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.composer-hint-line{display:flex;align-items:center;gap:var(--s2);margin:0 0 var(--s1)}
+.composer-dollar{font-family:var(--font-mono);font-weight:600;color:var(--brand)}
+.composer-command .composer-field{font-family:var(--font-mono)}
+.composer-command :is(.composer-keys,[data-attach],[data-voice-slot]){display:none}
+.chat-page.chat-term-open{grid-template-columns:var(--chat-list) minmax(560px,1fr) var(--chat-term-w,minmax(320px,40%))}
+.chat-term{position:relative;display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--border);background:var(--surface);animation:orch-sheet var(--dur-slow) var(--ease-move)}
+.chat-term-h{display:flex;align-items:center;gap:var(--s2);min-height:var(--s7);padding:0 var(--s2) 0 var(--s4);border-bottom:1px solid var(--border);font-size:var(--fs-meta)}
+.chat-term-b{display:flex;flex-direction:column;flex:1;min-height:0}
+.chat-term-b>*{flex:1;min-height:0;width:100%}
+.chat-term-b>.term{border:0;border-radius:0}
+.chat-term-back{display:none}
+.chat-term-t{flex:none;white-space:nowrap}
+.chat-page .chat-term-grip{position:absolute;inset:0 auto 0 calc(var(--s1) * -1);z-index:2;width:var(--s2);min-height:0;padding:0;border:0;background:none;cursor:col-resize}
+.chat-term-grip:hover,.chat-term-grip:focus-visible{background:var(--brand-soft)}
+@media (max-width:1519px){.chat-page.chat-term-open{grid-template-columns:minmax(560px,1fr) var(--chat-term-w,minmax(320px,40%))}.chat-page.chat-term-open>.chat-list{display:none}}
+@media (max-width:720px){
+  .chat-page.chat-term-open{grid-template-columns:minmax(0,1fr)}
+  .chat-term{position:fixed;inset:0;z-index:40;border:0;animation-name:orch-dialog}
+  .chat-page .chat-term-grip,.chat-term-x{display:none}
+  .chat-term-back{display:inline-flex}
+  .chat-term-t{display:none}
+  .chat-liveline{padding:0 var(--s3)}
+  .chat-page .work-step-b,.chat-page .chat-liveline .btn,.chat-page .chat-run-f .btn{min-height:var(--touch)}
+}
+@media (prefers-reduced-motion:reduce){.pulse-once,.work-step.is-new,.work[data-state=live],.chat-liveline,.term.chat-run,.live-ask.chat-ok,.chat-term,.work-step-d{animation:none}.work-h .ic,.work-step-b .ic{transition:none}}
 /* ---- Files and links of a chat (ORCH-4589, draft E of ORCH-4569, round 6 point 16) ----
    The button with its count in the chat's top line; the panel (Key files, Pages, Links) over the chat, beside it
    from 1600 px, a sheet from below on a phone (dialog.sheet-phone); a file row with See change; a link card; the
