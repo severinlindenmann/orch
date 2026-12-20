@@ -46,6 +46,7 @@ struct MacAsk {
     let what: String  // exact folder and path, or web host, or ""
     let canAlways: Bool
     let preview: [UInt8]?  // a screenshot to look at before it is sent (ORCH-4452 fills it)
+    var text: String = ""  // mac.clipboard_set: the whole text, shown on the card (plain, at most 1024 characters)
 }
 
 enum MacAnswer: Equatable { case once, always, no, expired, cancelled }
@@ -97,8 +98,9 @@ func macTarget(action: String, args: [String: MS.JSON], folders: [MacFolder]) ->
     case "mac.clipboard_set":
         // challenge point 11: the card shows how much text, never only its first lines
         let t = args["text"]?.string ?? ""
-        let lines = t.isEmpty ? 0 : t.split(separator: "\n", omittingEmptySubsequences: false).count
-        return ("", "\(lines) \(lines == 1 ? "line" : "lines"), \(t.count) characters", nil)
+        let lines = t.isEmpty ? 0 : t.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+        let n = t.unicodeScalars.count
+        return ("", "\(lines) \(lines == 1 ? "line" : "lines"), \(n) characters", nil)
     case "mac.screenshot":
         let t = args["target"]?.string ?? "window"
         let app = args["app"]?.string
@@ -326,6 +328,15 @@ final class MacLink {
         return await startCheck(place, key: key)
     }
 
+    /// A new key check for a workspace (Check Again, Start Again). The old check and the tick stay until the new
+    /// code A matches, so a typo changes nothing.
+    func recheck(_ ws: String) async -> String? {
+        rounds[ws] = nil
+        guard let place = places.first(where: { $0.id == ws }) else { return "This workspace is not offered now." }
+        guard let key = place.signKey else { return "This workspace has no key yet. Open orch there once and try again." }
+        return await startCheck(place, key: key)
+    }
+
     func untick(_ ws: String) async {
         _ = await setTicked(ticked.filter { $0 != ws })
     }
@@ -530,7 +541,8 @@ final class MacLink {
             let preview = r.action == "mac.screenshot" ? await actions?.preview(r) : nil
             let ask = MacAsk(request: r.id, ws: r.ws, wsName: c.name, wsShort: c.short, nameChanged: !c.nameNow.isEmpty, ticket: r.ticket,
                              ticketTitle: r.ticketTitle, action: r.action, what: t.what,
-                             canAlways: !r.ticket.isEmpty && r.action != "mac.clipboard_set", preview: preview)
+                             canAlways: !r.ticket.isEmpty && r.action != "mac.clipboard_set", preview: preview,
+                             text: r.action == "mac.clipboard_set" ? (r.args["text"]?.string ?? "") : "")
             let a = await withCheckedContinuation { (k: CheckedContinuation<MacAnswer, Never>) in
                 var finished = false
                 let done: (MacAnswer) -> Void = { [weak self] a in

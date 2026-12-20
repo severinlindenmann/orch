@@ -67,6 +67,7 @@ struct ThisMacActions {
     var setOn: (Bool) -> Void = { _ in }
     var tick: (String, @escaping (String?) -> Void) -> Void = { _, d in d(nil) }
     var untick: (String) -> Void = { _ in }
+    var recheck: (String, @escaping (String?) -> Void) -> Void = { _, d in d(nil) }
     var enterCode: (String, String, @escaping (Bool) -> Void) -> Void = { _, _, d in d(false) }
     var endRound: (String) -> Void = { _ in }
     var setRule: (String, MacRule) -> Void = { _, _ in }
@@ -91,7 +92,7 @@ func macPlaceWords(_ p: ThisMacState.Place, round: MacRound?) -> String {
     let net = p.online ? "Online" : "Offline"
     if let c = p.checked, c.keyChanged { return "\(net) · changed since its check: check it again" }
     if round != nil { return "\(net) · ticked · waiting for its check" }
-    if p.ticked, p.checked != nil { return "\(net) · checked" }
+    if p.ticked, let c = p.checked { return "\(net) · checked · \(c.short)" }
     if p.checked != nil { return "\(net) · checked before, not ticked" }
     return net
 }
@@ -191,7 +192,6 @@ private func mBox(_ rows: [NSView], width: CGFloat) -> NSView {
             line.boxType = .separator
             s.addArrangedSubview(line)
             line.widthAnchor.constraint(equalTo: s.widthAnchor, constant: -20).isActive = true
-            line.leadingAnchor.constraint(equalTo: s.leadingAnchor, constant: 10).isActive = true
         }
         s.addArrangedSubview(r)
         r.widthAnchor.constraint(equalTo: s.widthAnchor).isActive = true
@@ -330,8 +330,14 @@ final class ThisMacWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, ASWe
     /// Builds the whole content again from the state (cheap: a few dozen views).
     func refresh() {
         guard let w = window, let root = w.contentView else { return }
+        let keepCodeFor = codeField?.identifier?.rawValue
         let keepCode = codeField?.stringValue ?? ""
         let keepAddress = addressField?.stringValue
+        // the field being typed in, so a refresh while typing keeps the cursor there
+        let focused = ((w.firstResponder as? NSText)?.delegate as? NSTextField)?.identifier?.rawValue
+            ?? (w.firstResponder === addressField?.currentEditor() ? "address" : nil)
+        codeField = nil
+        addressField = nil
         root.subviews.forEach { $0.removeFromSuperview() }
         let s = state()
         if let sel = selected, !s.places.contains(where: { $0.id == sel }) { selected = nil }
@@ -387,7 +393,9 @@ final class ThisMacWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, ASWe
             cons.append(content.bottomAnchor.constraint(equalTo: root.bottomAnchor))
         }
         NSLayoutConstraint.activate(cons)
-        if let f = codeField, !keepCode.isEmpty { f.stringValue = keepCode }
+        if let f = codeField, !keepCode.isEmpty, f.identifier?.rawValue == keepCodeFor { f.stringValue = keepCode }
+        if focused == "address", let f = addressField { w.makeFirstResponder(f) }
+        if let id = focused, let f = codeField, f.identifier?.rawValue == id { w.makeFirstResponder(f) }
     }
 
     // MARK: bottom bar
@@ -434,6 +442,7 @@ final class ThisMacWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, ASWe
         let field = NSTextField(string: address ?? s.origin)
         field.placeholderString = "https://relay.example.com"
         field.delegate = self
+        field.identifier = NSUserInterfaceItemIdentifier("address")
         addressField = field
         mWidth(field, 300).heightAnchor.constraint(equalToConstant: 22).isActive = true
         let go = ClosureButton(signingIn ? "Signing In…" : "Sign In…") { [weak self] in self?.startSignIn() }
@@ -488,7 +497,7 @@ final class ThisMacWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, ASWe
             tick.target = self
             tick.action = #selector(tickClicked(_:))
             tick.identifier = NSUserInterfaceItemIdentifier(pid)
-            let name = mLabel(macWorkspaceLabel(p.name, p.ticked ? (p.checked?.short ?? "") : ""), size: 12, width: 180)
+            let name = mLabel(p.name, size: 12, width: 180)
             name.maximumNumberOfLines = 2
             let dot = NSView()
             dot.wantsLayer = true
@@ -558,7 +567,12 @@ final class ThisMacWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, ASWe
             let sw = ClosureSwitch(on: p.ticked) { [weak self] on in
                 guard let self else { return }
                 self.tickError = nil
-                if on { self.actions.tick(p.id) { [weak self] err in self?.tickError = err; self?.refresh() } } else { self.actions.untick(p.id) }
+                if on {
+                    self.actions.tick(p.id) { [weak self] err in self?.tickError = err; self?.refresh() }
+                } else {
+                    self.actions.endRound(p.id)
+                    self.actions.untick(p.id)
+                }
                 self.refresh()
             }
             sw.controlSize = .small
@@ -569,8 +583,7 @@ final class ThisMacWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, ASWe
                 f.dateFormat = "d MMM yyyy"
                 let again = ClosureButton("Check Again…") { [weak self] in
                     self?.tickError = nil
-                    self?.actions.untick(p.id)
-                    self?.actions.tick(p.id) { [weak self] err in self?.tickError = err; self?.refresh() }
+                    self?.actions.recheck(p.id) { [weak self] err in self?.tickError = err; self?.refresh() }
                 }
                 again.controlSize = .small
                 let note = c.keyChanged ? "Changed since the check. Nothing is taken from it until you check it again."
@@ -662,10 +675,7 @@ final class ThisMacWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, ASWe
                                 : "The relay did not answer. Nothing was changed.", size: 12, weight: .semibold, color: .systemRed, width: w))
             parts.append(mLabel("Start again to get a new code. If it happens twice, tell your relay admin.", size: 11, color: .secondaryLabelColor, width: w))
             let again = ClosureButton("Start Again") { [weak self] in
-                guard let self else { return }
-                self.actions.endRound(p.id)
-                self.actions.untick(p.id)
-                self.actions.tick(p.id) { [weak self] err in self?.tickError = err; self?.refresh() }
+                self?.actions.recheck(p.id) { [weak self] err in self?.tickError = err; self?.refresh() }
             }
             parts.append(again)
         }
@@ -995,7 +1005,7 @@ func thisMacSelftest() -> Int {
     check(macWorkspaceLabel("Pilatus", "") == "Pilatus", "workspace label before the check")
     let c = MacChecked(ws: "w1", key: "k", short: "7KQ2", name: "Pilatus", checked: now)
     var p = ThisMacState.Place(id: "w1", name: "Pilatus", online: true, ticked: true, checked: c, paused: nil)
-    check(macPlaceWords(p, round: nil) == "Online · checked", "a checked workspace")
+    check(macPlaceWords(p, round: nil) == "Online · checked · 7KQ2", "a checked workspace")
     p.checked?.keyChanged = true
     check(macPlaceWords(p, round: nil).contains("check it again"), "a workspace whose key changed asks for a new check")
     p.checked = nil

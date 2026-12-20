@@ -59,6 +59,7 @@ final class MacCardWindow: NSPanel {
 
 final class MacCards: NSObject {
     private var panels: [(id: String, panel: MacCardWindow)] = []
+    private var allowButtons: [String: [NSButton]] = [:]  // request id -> its Allow buttons
     /// Opens the Rules tab ("Change the rule…").
     var onChangeRule: (() -> Void)?
     static let width: CGFloat = 400
@@ -66,9 +67,12 @@ final class MacCards: NSObject {
     var delay: TimeInterval = 1
 
     func show(_ a: MacAsk, answer: @escaping (MacAnswer) -> Void) {
+        // a picture that cannot be shown is never offered to send
+        if let png = a.preview, NSImage(data: Data(png)) == nil { answer(.no); return }
         let p = make(a, answer: { [weak self] ans in self?.close(a.request); answer(ans) })
         panels.append((a.request, p))
         place()
+        arm(a.request)
         p.orderFrontRegardless()
     }
 
@@ -76,16 +80,34 @@ final class MacCards: NSObject {
         guard let i = panels.firstIndex(where: { $0.id == id }) else { return }
         panels[i].panel.close()
         panels.remove(at: i)
+        allowButtons[id] = nil
+        armGen[id] = nil
         place()
     }
 
+    /// Stacks the cards downwards. A card that moves (another one above it closed) greys its Allow again for the
+    /// full delay, so a click meant for the card that was there cannot land on Allow (security review, 20 Dec).
     private func place() {
         guard let screen = NSScreen.main else { return }
         let f = screen.visibleFrame
         var top = f.maxY - 8
-        for (_, p) in panels {
-            p.setFrameTopLeftPoint(NSPoint(x: f.maxX - p.frame.width - 12, y: top))
+        for (id, p) in panels {
+            let origin = NSPoint(x: f.maxX - p.frame.width - 12, y: top - p.frame.height)
+            if p.isVisible, p.frame.origin != origin { arm(id) }
+            p.setFrameOrigin(origin)
             top -= p.frame.height + 8
+        }
+    }
+
+    private var armGen: [String: Int] = [:]
+    private func arm(_ id: String) {
+        guard let buttons = allowButtons[id] else { return }
+        buttons.forEach { $0.isEnabled = false }
+        let g = (armGen[id] ?? 0) + 1
+        armGen[id] = g
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard self?.armGen[id] == g else { return }
+            buttons.forEach { $0.isEnabled = true }
         }
     }
 
@@ -167,6 +189,31 @@ final class MacCards: NSObject {
         gridBox.translatesAutoresizingMaskIntoConstraints = false
         gridBox.widthAnchor.constraint(equalToConstant: Self.width - 32).isActive = true
         parts.append(gridBox)
+        if !a.text.isEmpty {
+            // the whole text, never only its first lines (challenge point 11); the engine refuses control and
+            // invisible characters and more than 1024 characters before a card is shown
+            let tv = NSTextView()
+            tv.string = a.text
+            tv.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+            tv.isEditable = false
+            tv.isSelectable = false
+            tv.drawsBackground = false
+            tv.textContainerInset = NSSize(width: 6, height: 6)
+            tv.textContainer?.widthTracksTextView = true
+            let sc = NSScrollView()
+            sc.documentView = tv
+            sc.hasVerticalScroller = true
+            sc.drawsBackground = false
+            sc.borderType = .lineBorder
+            tv.autoresizingMask = [.width]
+            sc.translatesAutoresizingMaskIntoConstraints = false
+            sc.widthAnchor.constraint(equalToConstant: Self.width - 32).isActive = true
+            tv.frame = NSRect(x: 0, y: 0, width: Self.width - 34, height: 10)
+            tv.layoutManager?.ensureLayout(for: tv.textContainer!)
+            let h = (tv.layoutManager?.usedRect(for: tv.textContainer!).height ?? 40) + 14
+            sc.heightAnchor.constraint(equalToConstant: min(140, max(32, h))).isActive = true
+            parts.append(sc)
+        }
 
         // the answers: no default button, Allow grey for the first second
         var allow: [NSButton] = []
@@ -220,9 +267,7 @@ final class MacCards: NSObject {
                                      stack.widthAnchor.constraint(equalToConstant: Self.width)])
         bg.layoutSubtreeIfNeeded()
         p.setContentSize(NSSize(width: Self.width, height: stack.fittingSize.height))
-        if !armed {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { allow.forEach { $0.isEnabled = true } }
-        }
+        allowButtons[a.request] = allow  // show() greys them for the delay (arm), and again whenever the card moves
         return p
     }
 

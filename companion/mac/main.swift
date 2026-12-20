@@ -1308,6 +1308,10 @@ final class MenuApp: NSObject, NSApplicationDelegate {
             Task { let e = await self.mac.tick(ws); await MainActor.run { done(e) } }
         }
         a.untick = { [weak self] ws in guard let self else { return }; Task { await self.mac.untick(ws) } }
+        a.recheck = { [weak self] ws, done in
+            guard let self else { return }
+            Task { let e = await self.mac.recheck(ws); await MainActor.run { done(e) } }
+        }
         a.enterCode = { [weak self] ws, typed, done in
             guard let self else { return }
             Task { let ok = await self.mac.enterCodeA(ws, typed); await MainActor.run { done(ok) } }
@@ -1359,7 +1363,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    @MainActor func refreshMac() {
+    @MainActor func refreshMac(window: Bool = true) {
         let s = ThisMacState.from(mac)
         if s.signedIn {
             thisMacItem.attributedTitle = menuRow(thisMacMenu, macMenuDetail(s))
@@ -1376,7 +1380,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
             pauseItem.isHidden = true
         }
         needsHeader.isHidden = transcriptItem.isHidden && pickItem.isHidden && pauseItem.isHidden
-        thisMac.refresh()
+        if window { thisMac.refresh() }
     }
 
     func refreshWorkspaces() {
@@ -1591,7 +1595,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
                 Task { await self.mac.refreshPlaces() }
             }
         }
-        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshMac() } }  // a pause ends
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshMac(window: false) } }  // a pause ends
         updater.onStatus = { [weak self] _ in self?.settings.refresh() }
         updater.busy = { [weak self] in guard let w = self?.watcher else { return false }; return w.inCall || w.isRecording }
         updater.start()
@@ -1732,7 +1736,7 @@ if let i = args.firstIndex(of: "--render-mac-card"), i + 1 < args.count {
     let action = ["screenshot": "mac.screenshot", "preview": "mac.screenshot", "file": "mac.files_read", "link": "mac.open_url",
                   "clipboard": "mac.clipboard_set", "put": "mac.files_put"][kind] ?? "mac.screenshot"
     let what = ["screenshot": "the Safari window", "preview": "the Safari window", "file": "~/Clients/Helvetia › Offer 2027.pdf",
-                "link": "github.com", "clipboard": "1 line, 48 characters", "put": "Downloads › From orch › Export Q4.csv"][kind] ?? ""
+                "link": "github.com", "clipboard": "1 line, 53 characters", "put": "Downloads › From orch › Export Q4.csv"][kind] ?? ""
     var preview: [UInt8]? = nil
     if kind == "preview" {
         let img = NSImage(size: NSSize(width: 640, height: 400), flipped: false) { r in
@@ -1745,7 +1749,8 @@ if let i = args.firstIndex(of: "--render-mac-card"), i + 1 < args.count {
         if let t = img.tiffRepresentation, let rep = NSBitmapImageRep(data: t), let png = rep.representation(using: .png, properties: [:]) { preview = [UInt8](png) }
     }
     let a = MacAsk(request: "mq_1", ws: "w1", wsName: "Pilatus", wsShort: "7KQ2", nameChanged: false, ticket: "t_812", ticketTitle: "Offer Helvetia",
-                   action: action, what: what, canAlways: action != "mac.clipboard_set", preview: preview)
+                   action: action, what: what, canAlways: action != "mac.clipboard_set", preview: preview,
+                   text: kind == "clipboard" ? "Offer 2027 for Helvetia: 214 rows, 3 without a price" : "")
     exit(MacCards().render(a, armed: !args.contains("--first-second"), to: args[i + 1]) ? 0 : 1)
 }
 if let i = args.firstIndex(of: "--read-recording"), i + 1 < args.count {
