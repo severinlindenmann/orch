@@ -182,7 +182,8 @@ bootcmd:
     grep -q fleetwalk /etc/hosts || echo '127.0.0.1 relay.fleetwalk.internal publish.fleetwalk.internal' >> /etc/hosts
     printf '[Path]\\nPathExists=$CADDY_ROOT\\n[Install]\\nWantedBy=multi-user.target\\n' > /etc/systemd/system/walk-trust-caddy.path
     printf '[Service]\\nType=oneshot\\nExecStart=/bin/sh -c "cp $CADDY_ROOT /usr/local/share/ca-certificates/walk-caddy.crt && update-ca-certificates"\\n' > /etc/systemd/system/walk-trust-caddy.service
-    systemctl daemon-reload && systemctl enable --now walk-trust-caddy.path
+    systemctl daemon-reload || true  # this early in boot: never wait on a start (it would deadlock cloud-init)
+    systemctl enable walk-trust-caddy.path && systemctl --no-block start walk-trust-caddy.path
 write_files:
   - path: /usr/local/bin/orch-store-walk
     permissions: "0755"
