@@ -86,6 +86,7 @@ index  = {"v": 1, "entry": "index.html", "files": [{"path": "index.html", "type"
 
 Ed25519 over the exact message bytes with a purpose tag: `msgsig.md` (vectors: `vectors/msgsig-v1.json`, Python,
 Rust and the phone; includes the Wycheproof Ed25519 cases).
+A person's Mac uses ECDSA P-256 (`sig_v` 2): msgsig.md "Version 2", vectors `vectors/msgsig-v2-p256.json`.
 
 ## 2. Relay: TLS + encrypted at rest + admin can read
 
@@ -112,9 +113,14 @@ Not end to end, on purpose: the admin must be able to read agent communication.
 | app view token | `apv_` + 22 chars (16 bytes) | publish, per private app | SHA-256 hash only |
 | webhook token | `whk_` + 22 chars | relay | SHA-256 hash only |
 | allow token | `ora_` + 22 chars | the receiving workspace | not on the server; in both workspaces' `.orch/secrets/allows.json` |
+| Mac token (ORCH-4450) | `mc_` + 43 chars (32 random bytes) | relay, at a Mac's sign-in | SHA-256 hash only |
 | phone pairing code | `pc_` + 22 chars, 24 h, one use | relay admin | SHA-256 hash only |
 | admin token | 43 chars | install script | file `/etc/orch-{publish,relay}/admin-token`, 0600 |
 
 - Tokens are compared in constant time. A token shown once is never shown again; lost → the admin makes a new one.
 - On the workspace, tokens live only in `.orch/secrets/` (gitignored, see local-files.md). On the phone, in the iOS Keychain.
 - Tokens never go into tickets, messages (except `allow_token`), logs or URLs, except the public `?token=` of private apps and webhooks.
+
+## 4. A person's Mac (ORCH-4450)
+
+Sealing and the key check between a workspace and a person's Mac: mac.md §1.

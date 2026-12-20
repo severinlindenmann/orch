@@ -139,9 +139,27 @@ fn see_other(to: &str, form_to: Option<&str>, cookie: Option<String>) -> Respons
 }
 
 fn origin_of(u: &str) -> Option<String> {
+    // a Mac's sign-in goes back to Companion's own scheme (ORCH-4450): CSP names the scheme, not an origin
+    if u.starts_with(crate::mac::CALLBACK_SCHEME) {
+        return Some(crate::mac::CALLBACK_SCHEME.to_string());
+    }
     url::Url::parse(u)
         .ok()
         .map(|u| u.origin().ascii_serialization())
+}
+
+/// The device name of a Mac's sign-in flow (ORCH-4450), or None for any other flow.
+fn mac_flow(c: &Connection, f: &Flow) -> Option<String> {
+    if f.workspace != crate::mac::MAC_FLOW {
+        return None;
+    }
+    c.query_row(
+        "SELECT name FROM computer_flows WHERE flow=?1",
+        [&f.id],
+        |r| r.get(0),
+    )
+    .ok()
+    .or_else(|| Some("this Mac".into()))
 }
 
 fn host_of(u: &str) -> String {
@@ -246,8 +264,11 @@ fn start_page(
     error: Option<&str>,
     status: StatusCode,
 ) -> Response {
+    let mac = mac_flow(c, f);
     let ws = if f.workspace == crate::webapp::APP_FLOW {
         "the orch web app".to_string()
+    } else if mac.is_some() {
+        String::new()
     } else {
         store::ws_name(c, &f.workspace).unwrap_or_else(|| "your workspace".into())
     };
@@ -278,14 +299,24 @@ fn start_page(
     } else {
         format!("<p class=\"meta door-center\">or</p>{providers}")
     };
+    let lead = match &mac {
+        // ORCH-4450: Companion's own sign-in window; it goes back to Companion, not to a web address
+        Some(name) => format!(
+            "<p class=\"door-text\">Sign in to use <strong>{}</strong> with orch. Then you go back to orch Companion.</p>",
+            esc(name)
+        ),
+        None => format!(
+            "<p class=\"door-text\">Sign in to <strong>{}</strong>. Then you go back to {}.</p>",
+            esc(&ws),
+            esc(&host_of(&f.return_to))
+        ),
+    };
     let body = format!(
-        "<p class=\"door-text\">Sign in to <strong>{ws}</strong>. Then you go back to {host}.</p>\
+        "{lead}\
          <form class=\"door-card\" method=\"post\" action=\"/signin/{flow}/password\">\
          <div class=\"field\"><label for=\"si-name\">Name</label><input class=\"input\" id=\"si-name\" name=\"name\" autocomplete=\"username\" required value=\"{name}\"{invalid}></div>\
          <div class=\"field\"><label for=\"si-pw\">Password</label><input class=\"input\" id=\"si-pw\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required{invalid}></div>\
          {err}<button class=\"btn primary\" type=\"submit\">Sign in</button>{others}</form>",
-        ws = esc(&ws),
-        host = esc(&host_of(&f.return_to)),
         flow = esc(&f.id),
         name = esc(name),
     );
@@ -369,7 +400,10 @@ async fn flow_page(
 /// (never 127.0.0.1: a code sent to "this computer" would land on whatever runs there), and the person has a right
 /// on that workspace.
 fn may_continue(c: &Connection, f: &Flow, h: &HeaderMap) -> Option<String> {
-    if f.workspace == crate::webapp::APP_FLOW || f.step == "code" {
+    if f.workspace == crate::webapp::APP_FLOW
+        || f.workspace == crate::mac::MAC_FLOW
+        || f.step == "code"
+    {
         return None;
     }
     let dash: Option<String> = c
@@ -611,6 +645,23 @@ async fn code_step(
     done(&c, &fl, &person, &amr, &h)
 }
 
+fn has_authenticator(c: &Connection, person: &str) -> bool {
+    c.query_row(
+        "SELECT totp IS NOT NULL FROM people WHERE id=?1",
+        [person],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
+}
+
+fn no_authenticator() -> Response {
+    message(
+        StatusCode::FORBIDDEN,
+        "Set up your authenticator first",
+        "A Mac signs in only with a code from your authenticator app. Ask your relay admin for a new setup link.",
+    )
+}
+
 /// Hand the browser back to the workspace with its one-time code, or say why not.
 fn done(c: &Connection, fl: &Flow, person: &str, amr: &[String], h: &HeaderMap) -> Response {
     match si::finish(c, fl, person, amr) {
@@ -812,8 +863,13 @@ async fn oidc_back(
         );
     };
     let amr = vec![format!("oidc:{}", p.id)];
-    if p.second_factor {
+    // a Mac always needs the relay's own code after an outside account (ORCH-4450)
+    let is_mac = fl.workspace == crate::mac::MAC_FLOW;
+    if p.second_factor && !is_mac {
         return done(&c, &fl, &person, &amr, &h);
+    }
+    if is_mac && !has_authenticator(&c, &person) {
+        return no_authenticator();
     }
     // the relay's own code next, in this browser (the binding made when the outside sign-in started)
     let n = c

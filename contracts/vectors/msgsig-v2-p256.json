@@ -1,0 +1,746 @@
+{
+  "generated_by": "scripts/gen_mac_vectors.py (ORCH-4450): do not edit by hand",
+  "constants": {
+    "tag": "orch-sig-v1",
+    "sig_v": 2,
+    "key_id_tag": "p256",
+    "pub_len": 33,
+    "sig_len": 64
+  },
+  "parties": {
+    "mac": {
+      "d": "0529f5efb51e550ecdbd4a4dd83570313cf90a9154f690e428674b6e035c68e7",
+      "pub": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "pub_uncompressed": "046c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28a33bee57814e29f613fee6ae253ada71229f8c3eaaca2e8ad5ec7b4e31d843e8",
+      "key_id": "380c4b2290367084",
+      "fingerprint": "7064 P8MG 6SR8 83YX WJD6 DKF3 0QNH XC1T"
+    },
+    "mac2": {
+      "d": "40e7cb7fd68b7d791fd5705f327b12b5ccc0cecca6c2d740e8c9a4556a935f0b",
+      "pub": "03abddf928d2c8c1338dddceda038e2d7b63eb3609bfe50f90bcc8a3de99c6a214",
+      "pub_uncompressed": "04abddf928d2c8c1338dddceda038e2d7b63eb3609bfe50f90bcc8a3de99c6a21458e031beb8d38f3b49dd806bf13bbaf52f78c09aeb4dd48a3915c5534e249913",
+      "key_id": "a2a522adf0cd4e1d",
+      "fingerprint": "MAJJ 5BFG SN71 THTS BYKB 5QRR GRTJ YMT8"
+    },
+    "mallory": {
+      "d": "62fc927898fee43e5ffbefc50238711c06082e74d34e6dd5bc6f4c85688cd80c",
+      "pub": "03974c86ea92ed3bcc9950ccd2565a911153be94c1071b9525a1da3e8e41401fb3",
+      "pub_uncompressed": "04974c86ea92ed3bcc9950ccd2565a911153be94c1071b9525a1da3e8e41401fb30d5fab4d3b18be98552314502044573d88cee51e3059bccb73f575c3cd2e6c77",
+      "key_id": "aa0dfd32bb6f4477",
+      "fingerprint": "N86Z TCNV DX27 ESS9 KACH F21W 1M3W D0S0"
+    }
+  },
+  "ed25519_parties": {
+    "ws_pilatus": {
+      "seed": "4f08d34b3ca23703fc1971a9a68c7f048921d8da4ff6ee31d250784e96743c2e",
+      "pub": "f6acca8752b31d57a465ff4699914b079951cae0ca7de18a01bdaa69a3555b07",
+      "key_id": "9f19dd262db34e1f",
+      "fingerprint": "KWCX T9HD PD71 ZBGJ VT5A YVZY 160B 4THA"
+    }
+  },
+  "raw": [
+    {
+      "name": "good",
+      "note": "a low-S signature that verifies",
+      "pub": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "466b4f4c23a1c0e06242c0226c3a51828a66f02fe7d6a8ac21d6e2e0a6c8401643124044ff680441e41fe323160d4b742ee9e673a771edf14835d7b58d483c59",
+      "ok": true
+    },
+    {
+      "name": "good_empty_message",
+      "note": "empty message",
+      "pub": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "msg_hex": "",
+      "sig_hex": "37e82f6a935d6ec69af22bf3da6c90ba771423730799b19c6dfec8336f7e8d5f4995c8ff4621eeefa0b8017cdfc6c27f4849bff0f9ffcd4cc49371413b577bf3",
+      "ok": true
+    },
+    {
+      "name": "good_other_key",
+      "note": "second key, same message",
+      "pub": "03abddf928d2c8c1338dddceda038e2d7b63eb3609bfe50f90bcc8a3de99c6a214",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "e2f878646012d6bc27c5e4e731b7384cc72dd8e115ccd1d828676a3dfd78b72b4ff1db4c0802d071693ec3109d329877b7dfadb51ebfabc665917534e5a4d9cf",
+      "ok": true
+    },
+    {
+      "name": "high_s",
+      "note": "the same signature with s replaced by n-s: refused",
+      "pub": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "466b4f4c23a1c0e06242c0226c3a51828a66f02fe7d6a8ac21d6e2e0a6c84016bcedbfba0097fbbf1be01cdce9f2b48b8dfd1439ffa5b093ab83f30d6f1ae8f8",
+      "ok": false
+    },
+    {
+      "name": "r_zero",
+      "note": "r = 0",
+      "pub": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "000000000000000000000000000000000000000000000000000000000000000043124044ff680441e41fe323160d4b742ee9e673a771edf14835d7b58d483c59",
+      "ok": false
+    },
+    {
+      "name": "s_zero",
+      "note": "s = 0",
+      "pub": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "466b4f4c23a1c0e06242c0226c3a51828a66f02fe7d6a8ac21d6e2e0a6c840160000000000000000000000000000000000000000000000000000000000000000",
+      "ok": false
+    },
+    {
+      "name": "r_equals_n",
+      "note": "r = n",
+      "pub": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63255143124044ff680441e41fe323160d4b742ee9e673a771edf14835d7b58d483c59",
+      "ok": false
+    },
+    {
+      "name": "r_above_n",
+      "note": "r = 2^256-1, above n",
+      "pub": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff43124044ff680441e41fe323160d4b742ee9e673a771edf14835d7b58d483c59",
+      "ok": false
+    },
+    {
+      "name": "sig_63_bytes",
+      "note": "one byte short",
+      "pub": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "466b4f4c23a1c0e06242c0226c3a51828a66f02fe7d6a8ac21d6e2e0a6c8401643124044ff680441e41fe323160d4b742ee9e673a771edf14835d7b58d483c",
+      "ok": false
+    },
+    {
+      "name": "sig_65_bytes",
+      "note": "one byte too long",
+      "pub": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "466b4f4c23a1c0e06242c0226c3a51828a66f02fe7d6a8ac21d6e2e0a6c8401643124044ff680441e41fe323160d4b742ee9e673a771edf14835d7b58d483c5900",
+      "ok": false
+    },
+    {
+      "name": "message_bit_flipped",
+      "note": "first message bit flipped",
+      "pub": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "msg_hex": "6e726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "466b4f4c23a1c0e06242c0226c3a51828a66f02fe7d6a8ac21d6e2e0a6c8401643124044ff680441e41fe323160d4b742ee9e673a771edf14835d7b58d483c59",
+      "ok": false
+    },
+    {
+      "name": "wrong_key",
+      "note": "signed by another key",
+      "pub": "03abddf928d2c8c1338dddceda038e2d7b63eb3609bfe50f90bcc8a3de99c6a214",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "466b4f4c23a1c0e06242c0226c3a51828a66f02fe7d6a8ac21d6e2e0a6c8401643124044ff680441e41fe323160d4b742ee9e673a771edf14835d7b58d483c59",
+      "ok": false
+    },
+    {
+      "name": "pub_not_on_curve",
+      "note": "02||x with no y on the curve",
+      "pub": "020000000000000000000000000000000000000000000000000000000000000001",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "466b4f4c23a1c0e06242c0226c3a51828a66f02fe7d6a8ac21d6e2e0a6c8401643124044ff680441e41fe323160d4b742ee9e673a771edf14835d7b58d483c59",
+      "ok": false
+    },
+    {
+      "name": "pub_uncompressed_65",
+      "note": "the right key as 65 byte SEC1: only 33 byte compressed is accepted on the wire",
+      "pub": "046c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28a33bee57814e29f613fee6ae253ada71229f8c3eaaca2e8ad5ec7b4e31d843e8",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "466b4f4c23a1c0e06242c0226c3a51828a66f02fe7d6a8ac21d6e2e0a6c8401643124044ff680441e41fe323160d4b742ee9e673a771edf14835d7b58d483c59",
+      "ok": false
+    },
+    {
+      "name": "pub_bad_prefix",
+      "note": "prefix 05",
+      "pub": "056c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "466b4f4c23a1c0e06242c0226c3a51828a66f02fe7d6a8ac21d6e2e0a6c8401643124044ff680441e41fe323160d4b742ee9e673a771edf14835d7b58d483c59",
+      "ok": false
+    },
+    {
+      "name": "pub_32_bytes",
+      "note": "x only, no prefix",
+      "pub": "6c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "466b4f4c23a1c0e06242c0226c3a51828a66f02fe7d6a8ac21d6e2e0a6c8401643124044ff680441e41fe323160d4b742ee9e673a771edf14835d7b58d483c59",
+      "ok": false
+    },
+    {
+      "name": "sig_all_zero",
+      "note": "r = s = 0",
+      "pub": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "msg_hex": "6f726368206d616320766563746f72733a20726177206d657373616765",
+      "sig_hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "ok": false
+    }
+  ],
+  "envelopes": [
+    {
+      "name": "good_msg",
+      "note": "a Mac result signed with purpose msg",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUoA"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "good_seal_key",
+      "note": "the seal key statement",
+      "party": "mac",
+      "purpose": "seal-key",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJkZXZpY2UiOiJwaF9tYWNkZXZpY2UwMSIsInNlYWwiOiJCRU4ySXRCYjByakhiZDlXLU9KRUNzbmFqYXk4NjJ5dnhvWWtGOUlSNVR4b25MQnF5YkxZblEwVURVbjZKRUNjRU80aldUa3g0ajBxU1EwWG44MDk5SzQiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "KTgMvYwOcpezuKfYedBqkaImXmnZM_ASFNeCU6UwzFVQw2tPvlYaKrDNDpqdjjK558hRG5r7DPm4SY1J3CjJiw"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "sig_v_1",
+      "note": "sig_v other than 2 for a P-256 key id",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 1,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUoA"
+      },
+      "expect": "bad_envelope"
+    },
+    {
+      "name": "sig_v_3",
+      "note": "sig_v 3",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 3,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUoA"
+      },
+      "expect": "bad_envelope"
+    },
+    {
+      "name": "unknown_key",
+      "note": "key_id of no party",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "0000000000000000",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUoA"
+      },
+      "expect": "unknown_key"
+    },
+    {
+      "name": "key_id_of_other_party_wrong_sig",
+      "note": "checked with mac2's key (its key_id), the signature is mac's",
+      "party": "mac2",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "a2a522adf0cd4e1d",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUoA"
+      },
+      "expect": "bad_signature"
+    },
+    {
+      "name": "key_id_of_other_party",
+      "note": "checked with mac's key, the key_id names mac2",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "a2a522adf0cd4e1d",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUoA"
+      },
+      "expect": "unknown_key"
+    },
+    {
+      "name": "wrong_signature",
+      "note": "signature of another key",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "ld5RNWuvkfSqZNlr7QjqXEqWI6xme0zq2nDk9tEQF2opb7tQeshHx-HBf8rqes6fiTBbS8MbEWGPV06RsYIigQ"
+      },
+      "expect": "bad_signature"
+    },
+    {
+      "name": "wrong_purpose",
+      "note": "signed for purpose msg, checked as seal-key",
+      "party": "mac",
+      "purpose": "seal-key",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUoA"
+      },
+      "expect": "bad_signature"
+    },
+    {
+      "name": "signed_bytes_changed",
+      "note": "signed bytes changed after signing",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJmYWlsIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUoA"
+      },
+      "expect": "bad_signature"
+    },
+    {
+      "name": "high_s",
+      "note": "valid ECDSA but high S: refused",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_jVqAa2r03THwDyaWtXDvNVYrfjiyRPpmy37aFhUiKQsQ"
+      },
+      "expect": "bad_signature"
+    },
+    {
+      "name": "sig_85_chars",
+      "note": "sig not 86 chars",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUo"
+      },
+      "expect": "bad_envelope"
+    },
+    {
+      "name": "sig_87_chars",
+      "note": "sig not 86 chars",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUoAA"
+      },
+      "expect": "bad_envelope"
+    },
+    {
+      "name": "sig_with_padding",
+      "note": "padding is not base64url without padding",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUoA=="
+      },
+      "expect": "bad_envelope"
+    },
+    {
+      "name": "sig_not_base64url",
+      "note": "characters outside base64url",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+      },
+      "expect": "bad_envelope"
+    },
+    {
+      "name": "key_id_uppercase",
+      "note": "key_id not lowercase hex",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380C4B2290367084",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUoA"
+      },
+      "expect": "bad_envelope"
+    },
+    {
+      "name": "key_id_short",
+      "note": "key_id not 16 hex",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b22903670",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUoA"
+      },
+      "expect": "bad_envelope"
+    },
+    {
+      "name": "unknown_field",
+      "note": "unknown envelope field",
+      "party": "mac",
+      "purpose": "msg",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJpZCI6Im1hXzAwMDAwMDAwMDAwMDAwMDEiLCJmcm9tIjoicGhfbWFjZGV2aWNlMDEiLCJ0byI6IndzX2FhYWFhYWFhYWEiLCJ0eXBlIjoibWFjX3Jlc3VsdCIsInJlcGx5X3RvIjoibXFfMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdGF0dXMiOiJkb25lIiwiZGVjaWRlZCI6InJ1bGUiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "tJ4GF9_PYrG8cCl8YGVRGX35PFSjWL23sjt9iV2an_gqV_lIULIs4f8NlpSo8QyqWi8XIoLH-Bg7zClhqkCUoA",
+        "extra": 1
+      },
+      "expect": "bad_envelope"
+    }
+  ],
+  "mac_req": [
+    {
+      "name": "good_get_empty_body",
+      "note": "empty body hashes to e3b0c442...",
+      "party": "mac",
+      "origin": "https://relay.example",
+      "method": "GET",
+      "path": "/v1/computer/places",
+      "body_hex": "",
+      "time": 1766236800,
+      "text_hex": "6f7263682d6d61632d7265710068747470733a2f2f72656c61792e6578616d706c6500474554002f76312f636f6d70757465722f706c6163657300653362306334343239386663316331343961666266346338393936666239323432376165343165343634396239333463613439353939316237383532623835350031373636323336383030",
+      "header": "t=1766236800,sig=_tvkWYpmUrLJe-nKaNdpYLbs8FfXjmHJkSzj9kTYAGk8du8mlUdKQ6GrjBs7nxTJqDaJV5TFILxscuVJKwZdnQ",
+      "ok": true
+    },
+    {
+      "name": "good_post",
+      "note": "path keeps its query",
+      "party": "mac",
+      "origin": "https://relay.example",
+      "method": "POST",
+      "path": "/v1/computer/ack?x=1",
+      "body_hex": "7b226964223a226d715f3030303030303030303030303030303030303030303030303030222c226174223a313736363233363830317d",
+      "time": 1766236800,
+      "text_hex": "6f7263682d6d61632d7265710068747470733a2f2f72656c61792e6578616d706c6500504f5354002f76312f636f6d70757465722f61636b3f783d3100326465663733353031353963666234363631353732613632373835613935633061306536653035613931616530636133653964663338353333393638626466340031373636323336383030",
+      "header": "t=1766236800,sig=-s_p-otlAxL9dOxozZS3I5O7QVmXDfEGyl7r9g2qAgAO2ZI3Gb7VawN-1ikrTutwRaOKVrh7OddXIWudT32GMA",
+      "ok": true
+    },
+    {
+      "name": "other_method",
+      "note": "signed as POST, sent as PUT",
+      "party": "mac",
+      "origin": "https://relay.example",
+      "method": "PUT",
+      "path": "/v1/computer/ack?x=1",
+      "body_hex": "7b226964223a226d715f3030303030303030303030303030303030303030303030303030222c226174223a313736363233363830317d",
+      "time": 1766236800,
+      "text_hex": "6f7263682d6d61632d7265710068747470733a2f2f72656c61792e6578616d706c6500505554002f76312f636f6d70757465722f61636b3f783d3100326465663733353031353963666234363631353732613632373835613935633061306536653035613931616530636133653964663338353333393638626466340031373636323336383030",
+      "header": "t=1766236800,sig=-s_p-otlAxL9dOxozZS3I5O7QVmXDfEGyl7r9g2qAgAO2ZI3Gb7VawN-1ikrTutwRaOKVrh7OddXIWudT32GMA",
+      "ok": false
+    },
+    {
+      "name": "other_path",
+      "note": "other query",
+      "party": "mac",
+      "origin": "https://relay.example",
+      "method": "POST",
+      "path": "/v1/computer/ack?x=2",
+      "body_hex": "7b226964223a226d715f3030303030303030303030303030303030303030303030303030222c226174223a313736363233363830317d",
+      "time": 1766236800,
+      "text_hex": "6f7263682d6d61632d7265710068747470733a2f2f72656c61792e6578616d706c6500504f5354002f76312f636f6d70757465722f61636b3f783d3200326465663733353031353963666234363631353732613632373835613935633061306536653035613931616530636133653964663338353333393638626466340031373636323336383030",
+      "header": "t=1766236800,sig=-s_p-otlAxL9dOxozZS3I5O7QVmXDfEGyl7r9g2qAgAO2ZI3Gb7VawN-1ikrTutwRaOKVrh7OddXIWudT32GMA",
+      "ok": false
+    },
+    {
+      "name": "other_path_prefix",
+      "note": "other path",
+      "party": "mac",
+      "origin": "https://relay.example",
+      "method": "POST",
+      "path": "/v1/computer/nack?x=1",
+      "body_hex": "7b226964223a226d715f3030303030303030303030303030303030303030303030303030222c226174223a313736363233363830317d",
+      "time": 1766236800,
+      "text_hex": "6f7263682d6d61632d7265710068747470733a2f2f72656c61792e6578616d706c6500504f5354002f76312f636f6d70757465722f6e61636b3f783d3100326465663733353031353963666234363631353732613632373835613935633061306536653035613931616530636133653964663338353333393638626466340031373636323336383030",
+      "header": "t=1766236800,sig=-s_p-otlAxL9dOxozZS3I5O7QVmXDfEGyl7r9g2qAgAO2ZI3Gb7VawN-1ikrTutwRaOKVrh7OddXIWudT32GMA",
+      "ok": false
+    },
+    {
+      "name": "other_body",
+      "note": "body changed",
+      "party": "mac",
+      "origin": "https://relay.example",
+      "method": "POST",
+      "path": "/v1/computer/ack?x=1",
+      "body_hex": "7b226964223a226d715f3030303030303030303030303030303030303030303030303030222c226174223a313736363233363830317d20",
+      "time": 1766236800,
+      "text_hex": "6f7263682d6d61632d7265710068747470733a2f2f72656c61792e6578616d706c6500504f5354002f76312f636f6d70757465722f61636b3f783d3100383936653936663366363636333436666231623830383830643736343238306437386133363665303736396438393835383736333731653863326237306664370031373636323336383030",
+      "header": "t=1766236800,sig=-s_p-otlAxL9dOxozZS3I5O7QVmXDfEGyl7r9g2qAgAO2ZI3Gb7VawN-1ikrTutwRaOKVrh7OddXIWudT32GMA",
+      "ok": false
+    },
+    {
+      "name": "other_time",
+      "note": "time changed",
+      "party": "mac",
+      "origin": "https://relay.example",
+      "method": "POST",
+      "path": "/v1/computer/ack?x=1",
+      "body_hex": "7b226964223a226d715f3030303030303030303030303030303030303030303030303030222c226174223a313736363233363830317d",
+      "time": 1766236801,
+      "text_hex": "6f7263682d6d61632d7265710068747470733a2f2f72656c61792e6578616d706c6500504f5354002f76312f636f6d70757465722f61636b3f783d3100326465663733353031353963666234363631353732613632373835613935633061306536653035613931616530636133653964663338353333393638626466340031373636323336383031",
+      "header": "t=1766236801,sig=-s_p-otlAxL9dOxozZS3I5O7QVmXDfEGyl7r9g2qAgAO2ZI3Gb7VawN-1ikrTutwRaOKVrh7OddXIWudT32GMA",
+      "ok": false
+    },
+    {
+      "name": "other_origin",
+      "note": "other relay origin",
+      "party": "mac",
+      "origin": "https://relay.example:8443",
+      "method": "POST",
+      "path": "/v1/computer/ack?x=1",
+      "body_hex": "7b226964223a226d715f3030303030303030303030303030303030303030303030303030222c226174223a313736363233363830317d",
+      "time": 1766236800,
+      "text_hex": "6f7263682d6d61632d7265710068747470733a2f2f72656c61792e6578616d706c653a3834343300504f5354002f76312f636f6d70757465722f61636b3f783d3100326465663733353031353963666234363631353732613632373835613935633061306536653035613931616530636133653964663338353333393638626466340031373636323336383030",
+      "header": "t=1766236800,sig=-s_p-otlAxL9dOxozZS3I5O7QVmXDfEGyl7r9g2qAgAO2ZI3Gb7VawN-1ikrTutwRaOKVrh7OddXIWudT32GMA",
+      "ok": false
+    },
+    {
+      "name": "other_key",
+      "note": "checked against the key that signed it: good",
+      "party": "mac2",
+      "origin": "https://relay.example",
+      "method": "POST",
+      "path": "/v1/computer/ack?x=1",
+      "body_hex": "7b226964223a226d715f3030303030303030303030303030303030303030303030303030222c226174223a313736363233363830317d",
+      "time": 1766236800,
+      "text_hex": "6f7263682d6d61632d7265710068747470733a2f2f72656c61792e6578616d706c6500504f5354002f76312f636f6d70757465722f61636b3f783d3100326465663733353031353963666234363631353732613632373835613935633061306536653035613931616530636133653964663338353333393638626466340031373636323336383030",
+      "header": "t=1766236800,sig=DodJ5rIc1_wiO8aHQP3tudht8U1My-e7Iu-QCfi3VokJRjzQrYP5YP5y9xBct1MZFzfHwm-WqiGQoL2Q6mBqiw",
+      "ok": true
+    },
+    {
+      "name": "signed_by_another_key",
+      "note": "text and header are right but the signature is another device's",
+      "party": "mac",
+      "origin": "https://relay.example",
+      "method": "POST",
+      "path": "/v1/computer/ack?x=1",
+      "body_hex": "7b226964223a226d715f3030303030303030303030303030303030303030303030303030222c226174223a313736363233363830317d",
+      "time": 1766236800,
+      "text_hex": "6f7263682d6d61632d7265710068747470733a2f2f72656c61792e6578616d706c6500504f5354002f76312f636f6d70757465722f61636b3f783d3100326465663733353031353963666234363631353732613632373835613935633061306536653035613931616530636133653964663338353333393638626466340031373636323336383030",
+      "header": "t=1766236800,sig=DodJ5rIc1_wiO8aHQP3tudht8U1My-e7Iu-QCfi3VokJRjzQrYP5YP5y9xBct1MZFzfHwm-WqiGQoL2Q6mBqiw",
+      "ok": false
+    },
+    {
+      "name": "high_s",
+      "note": "valid ECDSA with high S: refused",
+      "party": "mac",
+      "origin": "https://relay.example",
+      "method": "POST",
+      "path": "/v1/computer/ack?x=1",
+      "body_hex": "7b226964223a226d715f3030303030303030303030303030303030303030303030303030222c226174223a313736363233363830317d",
+      "time": 1766236800,
+      "text_hex": "6f7263682d6d61632d7265710068747470733a2f2f72656c61792e6578616d706c6500504f5354002f76312f636f6d70757465722f61636b3f783d3100326465663733353031353963666234363631353732613632373835613935633061306536653035613931616530636133653964663338353333393638626466340031373636323336383030",
+      "header": "t=1766236800,sig=-s_p-otlAxL9dOxozZS3I5O7QVmXDfEGyl7r9g2qAgDxJm3H5kEqlfyBKdbUsRSPd0NwVu6cZK2cmF8lrOWfIQ",
+      "ok": false
+    }
+  ],
+  "signin_proof": [
+    {
+      "name": "good",
+      "note": "a proof over origin, challenge and state",
+      "party": "mac",
+      "origin": "https://relay.example",
+      "code_challenge": "qmmPVLNZvj1SDStJST3IdoHwvZGhkqWjQOMj3YnkePE",
+      "state": "5rQakhgjLLi0ho0seSBwog",
+      "text_hex": "6f7263682d6d61632d7369676e696e0068747470733a2f2f72656c61792e6578616d706c6500716d6d50564c4e5a766a31534453744a53543349646f4877765a47686b71576a514f4d6a33596e6b65504500357251616b68676a4c4c6930686f3073655342776f67",
+      "proof": "5xsXAH0HwgLLwfhbgBrOkRoVGs_TPeoWl-aN_SujH_RM0h-6hxPrr0F1QPeGVvhQKVkAi9FBkdLKjy74OQ_A4w",
+      "ok": true
+    },
+    {
+      "name": "other_origin",
+      "note": "proof made for another relay",
+      "party": "mac",
+      "origin": "https://other.example",
+      "code_challenge": "qmmPVLNZvj1SDStJST3IdoHwvZGhkqWjQOMj3YnkePE",
+      "state": "5rQakhgjLLi0ho0seSBwog",
+      "text_hex": "6f7263682d6d61632d7369676e696e0068747470733a2f2f6f746865722e6578616d706c6500716d6d50564c4e5a766a31534453744a53543349646f4877765a47686b71576a514f4d6a33596e6b65504500357251616b68676a4c4c6930686f3073655342776f67",
+      "proof": "5xsXAH0HwgLLwfhbgBrOkRoVGs_TPeoWl-aN_SujH_RM0h-6hxPrr0F1QPeGVvhQKVkAi9FBkdLKjy74OQ_A4w",
+      "ok": false
+    },
+    {
+      "name": "other_challenge",
+      "note": "proof made for another code_challenge",
+      "party": "mac",
+      "origin": "https://relay.example",
+      "code_challenge": "GRxJtkhktrrjfCp_uwJRQxufQw1rcpaX72kLA2iY560",
+      "state": "5rQakhgjLLi0ho0seSBwog",
+      "text_hex": "6f7263682d6d61632d7369676e696e0068747470733a2f2f72656c61792e6578616d706c65004752784a746b686b7472726a6643705f75774a5251787566517731726370615837326b4c4132695935363000357251616b68676a4c4c6930686f3073655342776f67",
+      "proof": "5xsXAH0HwgLLwfhbgBrOkRoVGs_TPeoWl-aN_SujH_RM0h-6hxPrr0F1QPeGVvhQKVkAi9FBkdLKjy74OQ_A4w",
+      "ok": false
+    },
+    {
+      "name": "other_state",
+      "note": "proof made for another state",
+      "party": "mac",
+      "origin": "https://relay.example",
+      "code_challenge": "qmmPVLNZvj1SDStJST3IdoHwvZGhkqWjQOMj3YnkePE",
+      "state": "LXEWQrcmsEQBYnyp-6wy9Q",
+      "text_hex": "6f7263682d6d61632d7369676e696e0068747470733a2f2f72656c61792e6578616d706c6500716d6d50564c4e5a766a31534453744a53543349646f4877765a47686b71576a514f4d6a33596e6b655045004c5845575172636d73455142596e79702d3677793951",
+      "proof": "5xsXAH0HwgLLwfhbgBrOkRoVGs_TPeoWl-aN_SujH_RM0h-6hxPrr0F1QPeGVvhQKVkAi9FBkdLKjy74OQ_A4w",
+      "ok": false
+    },
+    {
+      "name": "signed_by_other_key",
+      "note": "a flow cannot carry a key the caller does not hold",
+      "party": "mac",
+      "origin": "https://relay.example",
+      "code_challenge": "qmmPVLNZvj1SDStJST3IdoHwvZGhkqWjQOMj3YnkePE",
+      "state": "5rQakhgjLLi0ho0seSBwog",
+      "text_hex": "6f7263682d6d61632d7369676e696e0068747470733a2f2f72656c61792e6578616d706c6500716d6d50564c4e5a766a31534453744a53543349646f4877765a47686b71576a514f4d6a33596e6b65504500357251616b68676a4c4c6930686f3073655342776f67",
+      "proof": "TIqPms1YpGDfB8M_tLpJZ08BKoZkEZha2YI0xuILItE0J4YujPgsyoBgbEovn4e7paLQWQf9Z8PNq0TlPfUZiA",
+      "ok": false
+    }
+  ],
+  "seal_statements": [
+    {
+      "name": "mac_good",
+      "note": "the Mac's seal key, signed by its sign key",
+      "signer": "mac",
+      "party": "mac",
+      "signed": "{\"v\":1,\"device\":\"ph_macdevice01\",\"seal\":\"BEN2ItBb0rjHbd9W-OJECsnajay862yvxoYkF9IR5TxonLBqybLYnQ0UDUn6JECcEO4jWTkx4j0qSQ0Xn8099K4\",\"created_ms\":1766236800000}",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJkZXZpY2UiOiJwaF9tYWNkZXZpY2UwMSIsInNlYWwiOiJCRU4ySXRCYjByakhiZDlXLU9KRUNzbmFqYXk4NjJ5dnhvWWtGOUlSNVR4b25MQnF5YkxZblEwVURVbjZKRUNjRU80aldUa3g0ajBxU1EwWG44MDk5SzQiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "KTgMvYwOcpezuKfYedBqkaImXmnZM_ASFNeCU6UwzFVQw2tPvlYaKrDNDpqdjjK558hRG5r7DPm4SY1J3CjJiw"
+      },
+      "ok": true
+    },
+    {
+      "name": "mac_changed_after_signing",
+      "note": "created_ms changed: the signature no longer fits",
+      "signer": "mac",
+      "party": "mac",
+      "signed": "{\"v\":1,\"device\":\"ph_macdevice01\",\"seal\":\"BEN2ItBb0rjHbd9W-OJECsnajay862yvxoYkF9IR5TxonLBqybLYnQ0UDUn6JECcEO4jWTkx4j0qSQ0Xn8099K4\",\"created_ms\":1766236800001}",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJkZXZpY2UiOiJwaF9tYWNkZXZpY2UwMSIsInNlYWwiOiJCRU4ySXRCYjByakhiZDlXLU9KRUNzbmFqYXk4NjJ5dnhvWWtGOUlSNVR4b25MQnF5YkxZblEwVURVbjZKRUNjRU80aldUa3g0ajBxU1EwWG44MDk5SzQiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAxfQ",
+        "sig": "KTgMvYwOcpezuKfYedBqkaImXmnZM_ASFNeCU6UwzFVQw2tPvlYaKrDNDpqdjjK558hRG5r7DPm4SY1J3CjJiw"
+      },
+      "ok": false
+    },
+    {
+      "name": "mac_signed_by_other_device",
+      "note": "signed by mac2, claimed by mac (key_id is mac2's)",
+      "signer": "mac",
+      "party": "mac",
+      "signed": "{\"v\":1,\"device\":\"ph_macdevice01\",\"seal\":\"BEN2ItBb0rjHbd9W-OJECsnajay862yvxoYkF9IR5TxonLBqybLYnQ0UDUn6JECcEO4jWTkx4j0qSQ0Xn8099K4\",\"created_ms\":1766236800000}",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "a2a522adf0cd4e1d",
+        "signed": "eyJ2IjoxLCJkZXZpY2UiOiJwaF9tYWNkZXZpY2UwMSIsInNlYWwiOiJCRU4ySXRCYjByakhiZDlXLU9KRUNzbmFqYXk4NjJ5dnhvWWtGOUlSNVR4b25MQnF5YkxZblEwVURVbjZKRUNjRU80aldUa3g0ajBxU1EwWG44MDk5SzQiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "ytNuyuxLFj161eFXORoQkgG5MYKM2BZVrM2R7z2Jr1QyYxO-HCOuZMwMLvIoJRmJ_nue8rHGesDEEQ_0vCUE4w"
+      },
+      "ok": false
+    },
+    {
+      "name": "mac_seal_compressed",
+      "note": "signature fine, but the seal key is 33 bytes: a seal key is 65 byte SEC1 uncompressed",
+      "signer": "mac",
+      "party": "mac",
+      "signed": "{\"v\":1,\"device\":\"ph_macdevice01\",\"seal\":\"AmyY2eb3svoondBoYakDCLvVTjs3Fbkm1s7p4fYztHoo\",\"created_ms\":1766236800000}",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJkZXZpY2UiOiJwaF9tYWNkZXZpY2UwMSIsInNlYWwiOiJBbXlZMmViM3N2b29uZEJvWWFrRENMdlZUanMzRmJrbTFzN3A0Zll6dEhvbyIsImNyZWF0ZWRfbXMiOjE3NjYyMzY4MDAwMDB9",
+        "sig": "kNJQc16_cOaZuZ379FNTZyBe9QdUmMFZb_J-CRIJ-oldjKGyVDnUP50j1OLJOty0v7PKznHVyJGg3h8KadyaHw"
+      },
+      "ok": false
+    },
+    {
+      "name": "mac_seal_not_on_curve",
+      "note": "signature fine, but the point is not on the curve",
+      "signer": "mac",
+      "party": "mac",
+      "signed": "{\"v\":1,\"device\":\"ph_macdevice01\",\"seal\":\"BEN2ItBb0rjHbd9W-OJECsnajay862yvxoYkF9IR5TxonLBqybLYnQ0UDUn6JECcEO4jWTkx4j0qSQ0Xn8099K8\",\"created_ms\":1766236800000}",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJkZXZpY2UiOiJwaF9tYWNkZXZpY2UwMSIsInNlYWwiOiJCRU4ySXRCYjByakhiZDlXLU9KRUNzbmFqYXk4NjJ5dnhvWWtGOUlSNVR4b25MQnF5YkxZblEwVURVbjZKRUNjRU80aldUa3g0ajBxU1EwWG44MDk5SzgiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "cqq1NgUEN1RpBidFo9bp-rBUCYIlF93razs6DrkB9iVh4Eaf1GmrJrfyqThGUYD1YqJa1pFmWgygFsZyoB-AJg"
+      },
+      "ok": false
+    },
+    {
+      "name": "mac_wrong_purpose",
+      "note": "signed with purpose msg: a statement must be signed for seal-key",
+      "signer": "mac",
+      "party": "mac",
+      "signed": "{\"v\":1,\"device\":\"ph_macdevice01\",\"seal\":\"BEN2ItBb0rjHbd9W-OJECsnajay862yvxoYkF9IR5TxonLBqybLYnQ0UDUn6JECcEO4jWTkx4j0qSQ0Xn8099K4\",\"created_ms\":1766236800000}",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJkZXZpY2UiOiJwaF9tYWNkZXZpY2UwMSIsInNlYWwiOiJCRU4ySXRCYjByakhiZDlXLU9KRUNzbmFqYXk4NjJ5dnhvWWtGOUlSNVR4b25MQnF5YkxZblEwVURVbjZKRUNjRU80aldUa3g0ajBxU1EwWG44MDk5SzQiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "sqb6AyeAGXGpIYMlcq__LvYjx-rYZPWw5cG5YjTewq4O-gOWh8-XJFL8notb05s78zpd3v2gdoip2Nvk1c4IFw"
+      },
+      "ok": false
+    },
+    {
+      "name": "workspace_good",
+      "note": "workspace seal key, Ed25519 sig_v 1",
+      "signer": "workspace",
+      "party": "ws_pilatus",
+      "signed": "{\"v\":1,\"ws\":\"ws_aaaaaaaaaa\",\"name\":\"Pilatus\",\"seal\":\"BKavZBhTZZ-XF7XMrsqvd8ZdHgz2vB7OVmf1UpfQM3cYIGfzAKY_cuvdM3wPEQsYqjL1k_-oFnVgdrK0_VVADdc\",\"created_ms\":1766236800000}",
+      "envelope": {
+        "sig_v": 1,
+        "key_id": "9f19dd262db34e1f",
+        "signed": "eyJ2IjoxLCJ3cyI6IndzX2FhYWFhYWFhYWEiLCJuYW1lIjoiUGlsYXR1cyIsInNlYWwiOiJCS2F2WkJoVFpaLVhGN1hNcnNxdmQ4WmRIZ3oydkI3T1ZtZjFVcGZRTTNjWUlHZnpBS1lfY3V2ZE0zd1BFUXNZcWpMMWtfLW9GblZnZHJLMF9WVkFEZGMiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "bHqjAG0fevSUHYi8QXuE16WM9owicSb7hJJ9rhVmSUJtFM4A6vsJ-uTcSzlaRgs8KS0Qyp6lYK-lYnDq0yK1Dw"
+      },
+      "ok": true
+    },
+    {
+      "name": "workspace_name_swapped",
+      "note": "name changed after signing: the relay cannot rename a workspace",
+      "signer": "workspace",
+      "party": "ws_pilatus",
+      "signed": "{\"v\":1,\"ws\":\"ws_aaaaaaaaaa\",\"name\":\"Rigi\",\"seal\":\"BKavZBhTZZ-XF7XMrsqvd8ZdHgz2vB7OVmf1UpfQM3cYIGfzAKY_cuvdM3wPEQsYqjL1k_-oFnVgdrK0_VVADdc\",\"created_ms\":1766236800000}",
+      "envelope": {
+        "sig_v": 1,
+        "key_id": "9f19dd262db34e1f",
+        "signed": "eyJ2IjoxLCJ3cyI6IndzX2FhYWFhYWFhYWEiLCJuYW1lIjoiUmlnaSIsInNlYWwiOiJCS2F2WkJoVFpaLVhGN1hNcnNxdmQ4WmRIZ3oydkI3T1ZtZjFVcGZRTTNjWUlHZnpBS1lfY3V2ZE0zd1BFUXNZcWpMMWtfLW9GblZnZHJLMF9WVkFEZGMiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "bHqjAG0fevSUHYi8QXuE16WM9owicSb7hJJ9rhVmSUJtFM4A6vsJ-uTcSzlaRgs8KS0Qyp6lYK-lYnDq0yK1Dw"
+      },
+      "ok": false
+    },
+    {
+      "name": "workspace_signed_by_p256",
+      "note": "a workspace statement must be sig_v 1 (Ed25519) by the workspace key",
+      "signer": "workspace",
+      "party": "ws_pilatus",
+      "signed": "{\"v\":1,\"ws\":\"ws_aaaaaaaaaa\",\"name\":\"Pilatus\",\"seal\":\"BKavZBhTZZ-XF7XMrsqvd8ZdHgz2vB7OVmf1UpfQM3cYIGfzAKY_cuvdM3wPEQsYqjL1k_-oFnVgdrK0_VVADdc\",\"created_ms\":1766236800000}",
+      "envelope": {
+        "sig_v": 2,
+        "key_id": "380c4b2290367084",
+        "signed": "eyJ2IjoxLCJ3cyI6IndzX2FhYWFhYWFhYWEiLCJuYW1lIjoiUGlsYXR1cyIsInNlYWwiOiJCS2F2WkJoVFpaLVhGN1hNcnNxdmQ4WmRIZ3oydkI3T1ZtZjFVcGZRTTNjWUlHZnpBS1lfY3V2ZE0zd1BFUXNZcWpMMWtfLW9GblZnZHJLMF9WVkFEZGMiLCJjcmVhdGVkX21zIjoxNzY2MjM2ODAwMDAwfQ",
+        "sig": "OxRaX_BXEMgOBza97Boi1ANkM6E4AtFBCO6_WufzhkNHpKdR_DRrzRIXvUU79GsJl7vUc30Wc5LlclQP5luv-Q"
+      },
+      "ok": false
+    }
+  ]
+}
