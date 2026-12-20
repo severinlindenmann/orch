@@ -227,7 +227,13 @@ boot() {  # $1 = phase name: launch the server from the user-data, wait for clou
     -c cloud-init.user-data="$(cat "$W/user-data.mime")" >/dev/null || { R "FAIL $1: launch"; return 1; }
   local t0=$(date +%s)
   for _ in $(seq 1 300); do tx true >/dev/null 2>&1 && break; sleep 3; done
-  tx timeout 3600 cloud-init status --wait >/dev/null 2>&1
+  # wait for cloud-init to end; the incus agent of a slow nested VM can drop for a while, so ask again (up to 2 h)
+  local st=""
+  for _ in $(seq 1 720); do
+    st=$(tx cloud-init status 2>/dev/null | awk '/^status:/{print $2}')
+    case "$st" in done|error|disabled|degraded) break ;; esac
+    sleep 10
+  done
   R "$1: cloud-init $(tx cloud-init status 2>&1 | tail -1) after $(( $(date +%s) - t0 )) s"
   R "$1: result marker $(tx cat /var/lib/orch-fleet/result.json 2>/dev/null | python3 -c 'import json,sys
 d=json.load(sys.stdin); print({k: d.get(k) for k in ("ok", "failed", "again", "steps")})' 2>&1)"
