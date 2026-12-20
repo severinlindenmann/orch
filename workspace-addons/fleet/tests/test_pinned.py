@@ -1,6 +1,7 @@
 import hashlib
 import os
 import stat
+import subprocess
 import tarfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -244,3 +245,14 @@ def test_a_missing_program_is_an_answer_not_a_crash():
 def test_a_missing_folder_is_said_as_such(tmp_path):
     with pytest.raises(Refused, match="folder .* is missing"):
         pinned.System().run(["true"], cwd=tmp_path / "gone", check=False)
+
+
+def test_a_command_past_its_time_limit_is_a_plain_refusal(monkeypatch):
+    """apt-get install caddy hung for 30 minutes on a slow walk VM and setup ended in a traceback (ORCH-4486)."""
+
+    def slow(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 1800)
+
+    monkeypatch.setattr(pinned.subprocess, "run", slow)
+    with pytest.raises(Refused, match="apt-get install caddy did not finish within 30 minutes"):
+        pinned.System().run(["apt-get", "install", "-y", "caddy"])

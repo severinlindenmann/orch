@@ -66,6 +66,11 @@ class System:
                 raise Refused(f"The folder {cwd} is missing, so {argv[0]} could not run there.") from e
             # the program is not installed: answer like a shell does (exit 127); callers that check say it plainly
             r = subprocess.CompletedProcess(argv, 127, "", f"{argv[0]}: not installed")
+        except (
+            subprocess.TimeoutExpired
+        ) as e:  # a stuck package install (seen on a slow VM): a plain line, not a crash
+            shown = " ".join(a for a in argv[:6] if not a.startswith("-"))[:120]
+            raise Refused(f"{shown} did not finish within {int(e.timeout) // 60} minutes. Run again.") from e
         if check and r.returncode != 0:
             last = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or [""]
             shown = " ".join(a for a in argv[:6] if not a.startswith("-"))[:120]
