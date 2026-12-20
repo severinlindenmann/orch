@@ -289,7 +289,7 @@ final class SettingsWindow: NSObject {
                             note: "Recordings are sent encrypted to this address. A workspace with its own service uses that one for its calls."),
             settingsSection("Workspaces", workspaceBox,
                             note: "The card still shows where a call goes before anything is recorded; you can choose Only This Mac there."),
-            settingsSection("This Mac", mac),
+            settingsSection("About", mac),
             settingsSection("Meetings That Always Go to One Place", rulesBox,
                             note: "Everyone still has to agree each time. Change the ticket on the card the next time the meeting starts."),
         ]
