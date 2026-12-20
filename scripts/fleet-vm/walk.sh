@@ -13,7 +13,7 @@
 #    secret value over all logs, destroy and rebuild (same keys from the store), fleet check again.
 # Lines starting with RESULT are the evidence (also in results.txt). Logs of every phase go to logs/<phase>/.
 # Takes the harness lock (one VM run at a time with vm.sh). WALK_KEEP=1 keeps both machines for a look;
-# WALK_FILE=walk-fleet-relay.yaml.in walks a server without publish.
+# WALK_FILE=walk-fleet-relay.yaml.in walks a server without publish; WALK_MEMORY and WALK_CPU size the server.
 set -uo pipefail
 
 SYSTEM=${1:?usage: walk.sh <debian-13|ubuntu-24.04> <orch commit>}
@@ -222,7 +222,7 @@ chmod 600 "$W/secret-values"
 
 boot() {  # $1 = phase name: launch the server from the user-data, wait for cloud-init, read the marker
   say "boot $1: $T from $IMAGE"
-  incus launch "$IMAGE" "$T" --vm -c limits.memory="${WALK_MEMORY:-3GiB}" -c limits.cpu=2 \
+  incus launch "$IMAGE" "$T" --vm -c limits.memory="${WALK_MEMORY:-3GiB}" -c limits.cpu="${WALK_CPU:-2}" \
     -c security.secureboot=false -d root,size="${WALK_DISK:-16GiB}" \
     -c cloud-init.user-data="$(cat "$W/user-data.mime")" >/dev/null || { R "FAIL $1: launch"; return 1; }
   local t0=$(date +%s)
