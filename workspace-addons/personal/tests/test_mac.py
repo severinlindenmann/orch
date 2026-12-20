@@ -443,3 +443,70 @@ def test_files_put_takes_only_the_own_tickets_files_or_plain_workspace_files(ws,
             cli_mac._put_bytes(ws, who, ref)
     with pytest.raises(mac.Refused):  # a Mac's file names ignore case
         cli_mac._put_bytes(ws, who, ".ORCH/tickets/t_other1/artifacts/secret-plan.md")
+
+
+# ---------------------------------------------------------------- wave 2: a watched session (ORCH-4580)
+
+
+def test_mouse_and_keyboard_are_off_here_until_the_person_turns_them_on(ws, rig, monkeypatch):
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    with pytest.raises(mac.Refused, match="turned off"):
+        mac.send(ws, who, "mac.session", {"minutes": 5, "apps": ["com.apple.iWork.Numbers"]})
+    mac.set_feature(ws, "control", True)
+    mac.send(ws, who, "mac.session", {"minutes": 5, "apps": ["com.apple.iWork.Numbers"]})
+
+
+def test_a_helper_runs_a_session_steps_and_screen_land_on_its_ticket(ws, rig, monkeypatch, capsys):
+    relay, pub, attached = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    mac.set_feature(ws, "control", True)
+    helper(monkeypatch)
+    base = ["--dir", str(ws), "mac"]
+    rc = cli.main(
+        [*base, "session", "start", "--app", "com.apple.iWork.Numbers", "--minutes", "5", "--wait", "0"]
+    )
+    assert rc == 0
+    relay.mac_answers(pub)
+    mac.collect(ws)
+    sessions = mac.load(ws)["sessions"]  # kept when the answer came in, also without waiting
+    assert sessions["t_abc123"]["sid"].startswith("ms_")
+    capsys.readouterr()
+    assert cli.main([*base, "do", "click", "--el", "e1", "--wait", "0"]) == 0
+    assert cli.main([*base, "do", "type", "1250", "--read", "--wait", "0"]) == 0
+    relay.mac_answers(pub)
+    assert relay.mac.session["steps"] == [{"click": {"el": "e1"}}, {"type": "1250"}]
+    mac.collect(ws)
+    assert any(n.startswith("mac-screen-") for n in attached)
+    # steps do not count against the 30 a minute of other requests (the relay has their own bucket)
+    assert all(t for t in mac.load(ws)["sent"]) and len(mac.load(ws)["sent"]) == 1
+    # the person moves the mouse: the next step is refused, the helper is told not to start again
+    relay.mac.owner_moved = True
+    assert cli.main([*base, "do", "press", "return", "--wait", "0"]) == 0
+    relay.mac_answers(pub)
+    mac.collect(ws)
+    rec = list(mac.load(ws)["requests"].values())[-1]
+    assert rec["state"] == "refused" and "session ended" in mac.explain(rec)
+    assert "Do not start a new one" in mac.explain(rec)
+
+
+def test_session_commands_check_their_shapes(ws, rig, monkeypatch, capsys):
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    mac.set_feature(ws, "control", True)
+    helper(monkeypatch)
+    base = ["--dir", str(ws), "mac"]
+    assert cli.main([*base, "do", "click", "--el", "e1", "--json"]) != 0
+    assert "No session" in capsys.readouterr().out
+    assert cli.main([*base, "session", "start", "--app", "x.y", "--minutes", "20", "--json"]) != 0
+    assert "1 to 15" in capsys.readouterr().out
+    assert cli.main([*base, "do", "scroll", "--el", "e1", "--sid", "ms_" + "A" * 26, "--json"]) != 0
+    assert "Scroll by" in capsys.readouterr().out
+    assert (
+        cli.main(
+            [*base, "do", "drag", "--from", "e1", "--to", "nowhere", "--sid", "ms_" + "A" * 26, "--json"]
+        )
+        != 0
+    )
+    assert "element id" in capsys.readouterr().out

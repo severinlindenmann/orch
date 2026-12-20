@@ -159,7 +159,9 @@ func macTokenLike(_ w: Substring) -> Bool {
     for c in s.unicodeScalars {
         if CharacterSet.alphanumerics.contains(c) || c == "+" || c == "/" || c == "=" || c == "_" || c == "-" { run += 1; best = max(best, run) } else { run = 0 }
     }
-    if s.count >= 32, s.allSatisfy(\.isHexDigit) { return true }
+    // a run of 32 or more hex characters anywhere in the word
+    var hex = 0
+    for c in s { hex = c.isHexDigit ? hex + 1 : 0; if hex >= 32 { return true } }
     if best >= 40 { return true }
     // random-looking: long, three kinds of characters, and they change kind often (words and dates do not),
     // whatever separators sit between the parts
@@ -178,7 +180,22 @@ func macTokenLike(_ w: Substring) -> Bool {
 /// Text that leaves the Mac in a screen read: token-like words become [hidden].
 func macRedact(_ text: String) -> String {
     guard text.contains(where: { !$0.isWhitespace }) else { return text }
-    return text.split(separator: " ", omittingEmptySubsequences: false).map { macTokenLike($0) ? "[hidden]" : String($0) }.joined(separator: " ")
+    // every word (split on any whitespace) and every piece of it between = : " ' , ; ( ) < > [ ] { } is checked;
+    // a word with any token-like piece is hidden whole
+    let seps = CharacterSet(charactersIn: "=:\"',;()<>[]{}|`")
+    var out = "", word = ""
+    func flush() {
+        if word.isEmpty { return }
+        let ws = Substring(word)
+        let pieces = word.unicodeScalars.split(whereSeparator: { seps.contains($0) }).map { Substring(String(String.UnicodeScalarView($0))) }
+        out += (macTokenLike(ws) || pieces.contains(where: macTokenLike)) ? "[hidden]" : word
+        word = ""
+    }
+    for ch in text {
+        if ch.isWhitespace { flush(); out.append(ch) } else { word.append(ch) }
+    }
+    flush()
+    return out
 }
 
 /// An address as it leaves the Mac: scheme, host and path only (no query, fragment or sign-in part), redacted.
@@ -527,6 +544,9 @@ func macControlSelftest(_ check: (Bool, String) -> Void) {
     check(macRedact("github.com/keller-partner/offers/pull/41") == "github.com/keller-partner/offers/pull/41", "redact: a plain path stays")
     check(macRedact("Offer2027-Helvetia-Insurance-Final") == "Offer2027-Helvetia-Insurance-Final", "redact: a long file name stays")
     check(macCleanAddress("https://u:p@helvetia.ch/offer?token=abc#x") == "https://helvetia.ch/offer", "address: no query, fragment or sign-in")
+    check(macRedact("a\tZq8vL2mN4pR7sT1uW3xY6aB9cD\nb") == "a\t[hidden]\nb", "redact: tabs and new lines split words too")
+    check(macRedact("api_key:\"Zq8vL2mN4pR7sT1uW3xY6aB9cD\",") == "[hidden]", "redact: a token in quotes after a colon")
+    check(macRedact("x9f86d081884c7d659a2feaa0c55ad015a3bf") == "[hidden]", "redact: a hex run inside a word")
     check(!macLooksSecret(label: "Keyboard", value: "Swiss German"), "secret: a word starting like key is not a key")
     check(!macLooksSecret(label: "Price 2027", value: "1'250.00 CHF"), "secret: a price is shown")
 }

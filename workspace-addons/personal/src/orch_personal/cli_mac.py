@@ -93,6 +93,65 @@ def add_parsers(sub, p) -> None:
     s.add_argument("text")
     s.add_argument("--option", action="append", default=[])
     p(m, "cancel", help="end an open request (its card on the Mac)").add_argument("request")
+    # wave 2 (ORCH-4580): mouse and keyboard, only in a watched session the person allowed on the Mac
+    se = p(m, "session", help="a watched session for mouse and keyboard (the person allows it on the Mac)")
+    ss = se.add_subparsers(dest="ssub", required=True)
+
+    def common(s):
+        s.add_argument("--json", action="store_true")
+        s.add_argument("--by")
+        s.add_argument("--mac")
+        s.add_argument("--wait", type=int, default=WAIT)
+        s.add_argument("--ticket")
+        return s
+
+    s = common(
+        ss.add_parser("start", help="ask for a session: minutes, apps (bundle ids), sites for a browser")
+    )
+    s.add_argument("--minutes", type=int, default=10)
+    s.add_argument(
+        "--app", action="append", default=[], required=True, help="bundle id, e.g. com.apple.iWork.Numbers"
+    )
+    s.add_argument(
+        "--site", action="append", default=[], help="a web host a browser may be on (needed for a browser)"
+    )
+    s.add_argument("--why", default="", help="one line the person reads on the card")
+    common(ss.add_parser("end", help="end your session (always do this when done)"))
+    d = p(m, "do", help="steps in your session: click, type, press, scroll, drag, wait, steps")
+    ds = d.add_subparsers(dest="dsub", required=True)
+
+    def step(name, help_):
+        s = common(ds.add_parser(name, help=help_))
+        s.add_argument("--sid", help="the session (default: the one this ticket started)")
+        s.add_argument("--read", action="store_true", help="read the front window after the steps")
+        return s
+
+    def target(s, required=True):
+        g = s.add_mutually_exclusive_group(required=required)
+        g.add_argument("--el", help="an element id from: orch personal mac screen")
+        g.add_argument("--at", nargs=2, type=int, metavar=("X", "Y"), help="points inside the front window")
+
+    s = step("click", "click an element or a point")
+    target(s)
+    s.add_argument("--right", action="store_true")
+    s.add_argument("--count", type=int, default=1)
+    step("type", "type text into the focused field (never a password field)").add_argument("text")
+    step("press", "press one key, e.g. cmd+s, return, shift+tab").add_argument("key")
+    s = step("scroll", "scroll at an element or point")
+    target(s)
+    s.add_argument("--dy", type=int, default=0)
+    s.add_argument("--dx", type=int, default=0)
+    s = step("drag", "drag from one element or point to another")
+    s.add_argument("--from", dest="src", required=True, help="e12 or X,Y")
+    s.add_argument("--to", dest="dst", required=True, help="e12 or X,Y")
+    step("wait", "wait a moment (ms, at most 2000)").add_argument("ms", type=int)
+    step("steps", "up to 20 steps from a JSON file (a list)").add_argument("file")
+    s = p(m, "screen", help="the front window of your session as text (element ids for clicks)")
+    s.add_argument("--mac")
+    s.add_argument("--wait", type=int, default=WAIT)
+    s.add_argument("--ticket")
+    s.add_argument("--sid")
+    s.add_argument("--depth", type=int, default=12)
 
 
 def _who(args):
@@ -163,8 +222,93 @@ def _show(args, emit, rec: dict) -> int:
     return emit(args, out, text, nxt)
 
 
+def _where(a) -> dict:
+    return {"el": a.el} if getattr(a, "el", None) else {"x": a.at[0], "y": a.at[1]}
+
+
+def _point(v: str) -> dict:
+    v = v.strip()
+    if re.fullmatch(r"e\d{1,7}", v):
+        return {"el": v}
+    m = re.fullmatch(r"(\d{1,5}),(\d{1,5})", v)
+    if not m:
+        raise Refused("A point is an element id (e12) or X,Y in the front window.")
+    return {"x": int(m.group(1)), "y": int(m.group(2))}
+
+
+def _steps_of(args) -> list:
+    d = args.dsub
+    if d == "click":
+        st: dict = {"click": _where(args)}
+        if args.right:
+            st["button"] = "right"
+        if args.count != 1:
+            st["count"] = args.count
+        return [st]
+    if d == "type":
+        return [{"type": args.text}]
+    if d == "press":
+        return [{"press": args.key}]
+    if d == "scroll":
+        if not (args.dx or args.dy) or abs(args.dx) > 50 or abs(args.dy) > 50:
+            raise Refused("Scroll by --dy and/or --dx, -50 to 50 lines.")
+        return [{"scroll": {**_where(args), "dx": args.dx, "dy": args.dy}}]
+    if d == "drag":
+        return [{"drag": {"from": _point(args.src), "to": _point(args.dst)}}]
+    if d == "wait":
+        return [{"wait": args.ms}]
+    try:
+        steps = json.loads(Path(args.file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise Refused(f"Cannot read the steps file: {e}") from e
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
+        raise Refused("A steps file holds a list of 1 to 20 steps.")
+    return steps
+
+
+def _session_cmd(root: Path, args, emit) -> int:
+    who = _who(args)
+    if args.sub == "session" and args.ssub == "start":
+        if not 1 <= args.minutes <= 15:
+            raise Refused("A session lasts 1 to 15 minutes.")
+        a = {"minutes": args.minutes, "apps": args.app, "sites": args.site}
+        if args.why:
+            a["why"] = args.why[:200]
+        r = M.send(root, who, "mac.session", a, mac=args.mac)
+        rec = M.wait_for(root, r["id"], args.wait) if args.wait else M.request(root, r["id"])
+        s = M.remember_session(root, rec)
+        if s:
+            return emit(
+                args,
+                {**rec, "session": s},
+                f"Session {s['sid']} runs. The person watches; any move of theirs stops it. Read the screen first.",
+                "orch personal mac screen",
+            )
+        return _show(args, emit, rec)
+    s = M.session_of(root, who, getattr(args, "sid", None))
+    if args.sub == "session":  # end
+        r = M.send(root, who, "mac.session_end", {"sid": s["sid"]}, mac=s.get("mac") or args.mac)
+        M.forget_session(root, who)
+        rec = M.wait_for(root, r["id"], args.wait) if args.wait else M.request(root, r["id"])
+        return _show(args, emit, rec)
+    if args.sub == "screen":
+        if not 1 <= args.depth <= 30:
+            raise Refused("--depth is 1 to 30.")
+        a = {"sid": s["sid"], "depth": args.depth}
+        r = M.send(root, who, "mac.screen_read", a, mac=s.get("mac") or args.mac)
+    else:
+        a = {"sid": s["sid"], "steps": _steps_of(args)}
+        if args.read:
+            a["read_after"] = True
+        r = M.send(root, who, "mac.control", a, mac=s.get("mac") or args.mac)
+    rec = M.wait_for(root, r["id"], args.wait) if args.wait else M.request(root, r["id"])
+    return _show(args, emit, rec)
+
+
 def run(root: Path, args, emit) -> int:
     sub = args.sub
+    if sub in ("session", "do", "screen"):
+        return _session_cmd(root, args, emit)
     if sub == "status":
         st = M.status(root)
         if not st["on"]:

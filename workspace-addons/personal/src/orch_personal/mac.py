@@ -58,7 +58,14 @@ ACTIONS = {
     "mac.clipboard_set": ("Clipboard", True, False),
     "mac.clipboard_get": ("Clipboard", False, True),
     "mac.tell": ("Tell me", True, False),
+    # wave 2 (ORCH-4580): only inside a watched session the person allowed on the Mac
+    "mac.session": ("Mouse and keyboard", True, False),
+    "mac.control": ("Mouse and keyboard", True, True),
+    "mac.screen_read": ("Mouse and keyboard", False, True),
+    "mac.session_end": ("Mouse and keyboard", True, False),
 }
+# steps and reads count in their own relay bucket (relay-api.md mac-limits ctl_*), session_end in none
+SESSION_STEPS = ("mac.control", "mac.screen_read")
 # the second lock: one switch per feature (the Personal page shows these; ORCH-4453)
 FEATURES = {
     "status": ("mac.status",),
@@ -71,7 +78,10 @@ FEATURES = {
     "files_put": ("mac.files_put",),
     "clipboard": ("mac.clipboard_set", "mac.clipboard_get"),
     "tell": ("mac.tell",),
+    "control": ("mac.session", "mac.control", "mac.screen_read", "mac.session_end"),
 }
+# the second lock is off until the person turns these on here (the others are on until turned off)
+OFF_BY_DEFAULT = ("control",)
 NOT_KNOWN = "Your Mac did not answer; it is not known whether it ran."
 DONT_RESEND = " Do not send it again on your own; ask the person first."
 FROM_MAC = "from This Mac"
@@ -539,7 +549,8 @@ def _send_locked(
     if not m.get("seal"):
         raise Refused("Your Mac has not sent its seal key yet. Open orch Companion on the Mac and try again.")
     now = _now_ms()
-    counted = action not in ("mac.cancel", "mac.check")  # not in the request limits (relay-api.md)
+    # not in the request limits (relay-api.md): cancel, check, session_end; steps have the relay's own bucket
+    counted = action not in ("mac.cancel", "mac.check", "mac.session_end") and action not in SESSION_STEPS
     if counted:
         wait = _count_ok(st, mid, now)
         if wait:
@@ -623,7 +634,8 @@ def send(root: Path, who, action: str, args: dict, *, file: bytes = b"", mac: st
         raise Refused(f"There is no Mac action {action}.")
     p = part(root)
     feat = feature_of(action)
-    if (p.get("features") or {}).get(feat) is False:
+    on = (p.get("features") or {}).get(feat)
+    if on is False or (feat in OFF_BY_DEFAULT and on is not True and action != "mac.session_end"):
         raise Refused(
             f"{ACTIONS[action][0]} is turned off for helpers in This Mac. The person turns it on: "
             f"orch personal mac allow {feat} on"
@@ -705,6 +717,8 @@ def _on_result(root: Path, st: dict, item: dict) -> str | None:
     )
     if kept is not None:
         rec["result"] = kept
+    if rec["action"] == "mac.session":
+        _keep_session(st, rec)
     return rid
 
 
@@ -779,6 +793,18 @@ def _keep(root: Path, rec: dict, obj: dict, file: bytes) -> dict:
         name = _attach(root, rec, f"mac-{act[4:].replace('_', '-')}-{stamp}.json", mc.compact(obj))
     elif act in ("mac.clipboard_get", "mac.files_read") and isinstance(obj.get("text"), str):
         name = _attach(root, rec, f"mac-{act[4:].replace('_', '-')}-{stamp}.txt", obj["text"].encode("utf-8"))
+    elif act in SESSION_STEPS:
+        screen = obj if act == "mac.screen_read" else obj.get("screen")
+        if isinstance(screen, dict):
+            data = mc.compact(screen)
+            from orch import secretscan
+
+            # the Mac hid what looked secret already; the workspace's scan runs as well before it is on the ticket
+            if secretscan.find(data.decode("utf-8", "replace"), root):
+                out["json"] = {k: v for k, v in obj.items() if k != "screen"}
+                out["note"] = "the screen text held something like a secret and was not kept"
+            else:
+                name = _attach(root, rec, f"mac-screen-{stamp}.json", data)
     if name:
         out["file"] = name
     return out
@@ -871,9 +897,18 @@ def explain(rec: dict) -> str:
             f" On the ticket as {f} ({FROM_MAC}, kept on the workspace)." if f else ""
         )
     if s == "refused":
-        why = {"busy": " The Mac has too many open questions.", "locked": " The Mac is locked."}.get(
-            rec.get("reason") or "", ""
-        )
+        reason = rec.get("reason") or ""
+        why = {
+            "busy": " The Mac has too many open questions.",
+            "locked": " The Mac is locked.",
+            "session_busy": " A session is already running on the Mac.",
+            "needs_permission": " Companion needs Accessibility on the Mac; the person gives it there.",
+            "no_session": " No session runs: start one with orch personal mac session start.",
+            "never_listed": " That app can never be used by a helper.",
+            "needs_sites": " A browser needs --site.",
+        }.get(reason, "")
+        if reason.startswith("stopped_"):
+            return f"{label}: the session ended ({reason[8:].replace('_', ' ')}). Do not start a new one on your own."
         who = (
             "The rule on the Mac said no." if rec.get("decided") in ("rule", "off") else "The person said no."
         )
@@ -896,6 +931,51 @@ def explain(rec: dict) -> str:
     if s == "refused_relay":
         return f"{label}: the relay refused it ({rec.get('why')})."
     return f"{label}: waiting for your Mac (the person may be answering the card)."
+
+
+def _keep_session(st: dict, rec: dict) -> dict | None:
+    """An allowed `mac.session`: keep its id for the ticket so `mac do` needs none (ORCH-4580)."""
+    res = (rec.get("result") or {}).get("json") or {}
+    sid = res.get("sid")
+    if rec.get("state") != "done" or not isinstance(sid, str) or not mc.is_id("ms_", sid):
+        return None
+    s = {
+        "sid": sid,
+        "mac": rec.get("mac"),
+        "ticket": rec.get("ticket"),
+        "ends_ms": int(res.get("ends_ms") or 0),
+    }
+    st.setdefault("sessions", {})[rec.get("ticket") or ""] = s
+    return s
+
+
+def remember_session(root: Path, rec: dict) -> dict | None:
+    with locked(root) as st:
+        return _keep_session(st, rec)
+
+
+def session_of(root: Path, who, sid: str | None = None) -> dict:
+    """The session a helper's ticket opened (or the one named)."""
+    ticket, _run = _ticket_of(root, who)
+    st = load(root)
+    s = (st.get("sessions") or {}).get(ticket.get("id") or "")
+    if sid:
+        if not mc.is_id("ms_", sid):
+            raise Refused("A session id starts with ms_.")
+        return {"sid": sid, "mac": (s or {}).get("mac")}
+    if not s:
+        raise Refused(
+            "No session for this ticket. Start one: orch personal mac session start --app <bundle id> ..."
+        )
+    if s.get("ends_ms") and s["ends_ms"] < _now_ms():
+        raise Refused("The session's time is over. Ask the person before you start a new one.")
+    return s
+
+
+def forget_session(root: Path, who) -> None:
+    ticket, _run = _ticket_of(root, who)
+    with locked(root) as st:
+        (st.get("sessions") or {}).pop(ticket.get("id") or "", None)
 
 
 def cancel(root: Path, who, rid: str) -> dict:
