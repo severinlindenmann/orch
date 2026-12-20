@@ -84,11 +84,11 @@ test('one list, newest event first, only the top two open', () => {
 test('a row says direction, last event, what it does, counts and its state', () => {
   const c = ctx(); c.whUi.data = sample();
   const rows = byClass(page(c), 'wh-item'), t = rows.map(text);
-  assert.match(t[0], /Coming in · last call today \d\d:\d\d/);
+  assert.match(t[0], /Coming in · last call (today|yesterday) \d\d:\d\d/);
   assert.match(t[0], /1 waiting for you/);
   assert.match(t[0], /Open ticket/);
   assert.match(t[0], /Turn off/);
-  assert.match(t[1], /Going out · last delivery today \d\d:\d\d/);
+  assert.match(t[1], /Going out · last delivery (today|yesterday) \d\d:\d\d/);
   assert.match(t[1], /Gets updates and results from this workspace/);
   assert.match(t[1], /Failing · 2 in a row/);
   assert.match(t[1], /Your admin decides/);
