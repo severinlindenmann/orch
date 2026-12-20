@@ -222,7 +222,14 @@ func macHideCodes(_ text: String, context: String) -> String {
             if " -.".contains(chars[j]), j + 1 < chars.count, chars[j + 1].isASCII, chars[j + 1].isNumber { j += 1; continue }
             break
         }
-        out += (4...10).contains(digits) ? "[hidden]" : String(chars[i..<j])
+        if (4...10).contains(digits) { out += "[hidden]" }
+        else if digits > 10 {
+            // several codes in a row (or a code next to a date): each group of 4 to 8 digits is hidden on its own
+            var g = ""
+            func put() { out += (4...8).contains(g.count) ? "[hidden]" : g; g = "" }
+            for c in chars[i..<j] { if c.isNumber { g.append(c) } else { put(); out.append(c) } }
+            put()
+        } else { out += String(chars[i..<j]) }
         i = j
     }
     return out
@@ -637,6 +644,8 @@ func macControlSelftest(_ check: (Bool, String) -> Void) {
     check(macHideCodes("Your code is 482913", context: "") == "Your code is [hidden]", "codes: a one-time code in text")
     check(macHideCodes("482913", context: "Verification") == "[hidden]", "codes: by its label")
     check(macHideCodes("Code: 482 913.", context: "") == "Code: [hidden].", "codes: spaced groups are one code")
+    check(macHideCodes("Codes 482913 551204 778812", context: "") == "Codes [hidden] [hidden] [hidden]", "codes: a list of codes")
+    check(macHideCodes("Code 482913 20.12.2026", context: "") == "Code [hidden] 20.12.[hidden]", "codes: next to a date")
     check(macHideCodes("Total 2027: 1250 CHF", context: "Offer") == "Total 2027: 1250 CHF", "codes: numbers without a code word stay")
     check(macBrowserKeyRefused(macParseKey("cmd+l")!) && macBrowserKeyRefused(macParseKey("cmd+t")!) && macBrowserKeyRefused(macParseKey("cmd+[")!)
           && !macBrowserKeyRefused(macParseKey("cmd+c")!), "browser: keys that leave the page are refused")
