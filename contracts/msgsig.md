@@ -220,7 +220,7 @@ relay-api.md "A person's Mac", and only with the sign key the relay registered a
 `seal-key`. A workspace keeps its Ed25519 key.
 
 **Purpose `seal-key`** (new, both versions) signs a **statement** that certifies a seal key, so a key for sealing
-(`crypto.md` §4) is always vouched for by a key a person checked. Strict reading, exactly these fields, `v` 1,
+(`mac.md` §1) is always vouched for by a key a person checked. Strict reading, exactly these fields, `v` 1,
 `created_ms` an integer > 0, `seal` 65 bytes SEC1 uncompressed on the curve (base64url):
 
 | Side | Signed by | Signed bytes |
