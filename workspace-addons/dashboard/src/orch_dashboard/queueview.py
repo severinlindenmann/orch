@@ -75,7 +75,7 @@ def _repeat(t: dict) -> dict | None:
 def gather(root: Path, now: float | None = None) -> dict | None:
     """Every fact the Queue tab needs, read once from core. None with an older core."""
     try:
-        from orch import config, dispatcher, runs, runs_live
+        from orch import config, dispatcher, history, runs, runs_live
         from orch import tickets as core
     except ImportError:
         return None
@@ -103,7 +103,7 @@ def gather(root: Path, now: float | None = None) -> dict | None:
         with contextlib.suppress(Exception):
             items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
             by = str(items[0].get("by") or "") if items else ""
-        line.append({"id": tid, "priority": prio, "person": by.startswith("human:")})
+        line.append({"id": tid, "priority": prio, "by_hand": history.is_person_line(by)})
     picks = []
     with contextlib.suppress(Exception):
         picks = [{"id": c["ticket"], "rank": c.get("rank")} for c in dispatcher.candidates(root)]
@@ -267,7 +267,7 @@ def build(f: dict) -> dict:
         if t is None or x["id"] in running_ids:
             continue
         line_rows.append(
-            {**ref(t), "source": "line", "person": bool(x.get("person")), "priority": x["priority"]}
+            {**ref(t), "source": "line", "by_hand": bool(x.get("by_hand")), "priority": x["priority"]}
         )
     in_line = {x["id"] for x in line_rows}
     for x in f.get("picks") or []:
@@ -275,7 +275,7 @@ def build(f: dict) -> dict:
         if t is None or x["id"] in in_line or x["id"] in running_ids:
             continue
         line_rows.append(
-            {**ref(t), "source": "pick", "person": False, "run": x.get("rank") == "run", "due": t.get("due")}
+            {**ref(t), "source": "pick", "by_hand": False, "run": x.get("rank") == "run", "due": t.get("due")}
         )
     in_line |= {x["id"] for x in line_rows}
 
@@ -318,13 +318,13 @@ def build(f: dict) -> dict:
         if x["source"] == "pick" and not aim:
             x["off"] = "auto_off" if not st_on else "held"
             continue
-        if first_auto_normal is None and not x["person"] and _rank(x.get("priority")) >= 1:
+        if first_auto_normal is None and not x["by_hand"] and _rank(x.get("priority")) >= 1:
             first_auto_normal = i
         pend.append(
             {
                 "id": x["id"],
                 "ready": 0,
-                "auto": not x["person"],
+                "auto": not x["by_hand"],
                 "cap": aim if x["source"] == "pick" else None,
                 "pos": i,
             }

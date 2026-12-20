@@ -96,7 +96,7 @@ def test_build_groups_chains_and_times():
             {"id": "t_run1", "state": "working", "since": iso(1), "started_at": iso(20)},
             {"id": "t_run2", "state": "working", "since": iso(1), "started_at": iso(5)},
         ],
-        line=[{"id": "t_line1", "priority": "normal", "person": True}],
+        line=[{"id": "t_line1", "priority": "normal", "by_hand": True}],
         picks=[{"id": "t_pick1", "rank": "ready"}],
         tickets=tickets,
     )
@@ -206,7 +206,7 @@ def test_a_helper_on_a_ticket_in_review_still_holds_a_place_and_odd_priorities_c
     f = facts(
         settings={"dispatcher": False, "auto_max": 3, "live_max": 1},
         running=[{"id": "t_rev1", "state": "working"}],
-        line=[{"id": "t_line1", "priority": "urgent", "person": False}],
+        line=[{"id": "t_line1", "priority": "urgent", "by_hand": False}],
         tickets=tickets,
     )
     out = queueview.build(f)
