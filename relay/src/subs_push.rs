@@ -389,6 +389,15 @@ pub async fn round(app: &AppState, id: &str) {
             _ => return,
         }
         let label = event_label(&event);
+        crate::subs_seen::record(
+            &c,
+            id,
+            seq,
+            "push",
+            &label,
+            out.ok(),
+            crate::subs_seen::class(out.status, &out.detail),
+        );
         if out.ok() {
             let _ = c.execute(
                 "UPDATE subscribers SET push_cursor=?2, push_state='ok', push_fails=0, push_next_at=NULL, push_last_ok=?3 WHERE id=?1",
