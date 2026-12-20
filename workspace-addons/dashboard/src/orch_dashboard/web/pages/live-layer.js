@@ -390,9 +390,31 @@ const LIVE_PAGE_FIT = 560, LIVE_LAYER_WANT = 620;
 function liveLayerRailWanted(win, side, want, right) {
   return !!right && (Number(win) || 0) >= 1280 && (Number(win) || 0) - (Number(side) || 0) - (Number(want) || LIVE_LAYER_WANT) < LIVE_PAGE_FIT;
 }
+// ORCH-4607 (as the chat itself, ORCH-3977): text the person selected in a pane, to copy it, stays selected while
+// something they did not do changes the panel (another helper starts or ends, its Start choice, a model name): that
+// repaint waits until the selection ends, at most LIVE_LAYER_HOLD and once per selection, so a highlight left in place
+// does not freeze the panel. What the person does (open, close, move or size a pane, a menu, a rename) always paints.
+// held: {at, done} from the last call; returns {hold, held}.
+const LIVE_LAYER_HOLD = 30000;
+function liveLayerHoldStep(held, {changed, mine, selecting, now}) {
+  const h = held || {at:0, done:false};
+  if (!selecting) return {hold:false, held:{at:0, done:false}};
+  if (!changed || !mine || h.done) return {hold:false, held:h};
+  const at = h.at || now;
+  if (now - at < LIVE_LAYER_HOLD) return {hold:true, held:{at, done:false}};
+  return {hold:false, held:{at:0, done:true}};
+}
 // --- the page ---
 let liveLayer = null;
 let liveLayerPainted = '';
+let liveLayerPaintedMine = '';  // the part of the last paint the person changes (ORCH-4607)
+let liveLayerHeld = null;
+let liveLayerHeldWatch = false;
+function liveLayerSelecting(host) {
+  const sel = typeof document.getSelection === 'function' ? document.getSelection() : null;
+  if (!host || !sel || sel.isCollapsed || !sel.rangeCount) return false;
+  return host.contains(sel.anchorNode) || host.contains(sel.focusNode);
+}
 let liveLayerWas = '';
 let liveLayerWasPanes = [];  // the panes painted last: a new one slides in
 let liveLayerActed = 0;  // when a person last changed the layer: only then it moves, never on a live-data repaint
@@ -1202,7 +1224,17 @@ function liveLayerPaint() {
   host.style.setProperty('--live-w', s.width ? Math.min(s.width, liveLayerRightMax(document.documentElement.clientWidth, liveLayerSide())) + 'px' : '');
   if (!s.height && !cap) host.style.removeProperty('--live-h');
   if (!s.width) host.style.removeProperty('--live-w');
-  if (key !== liveLayerPainted) {
+  const mine = JSON.stringify([where, s.menu, s.panes, s.tree, s.cur, liveRen]);
+  const hold = liveLayerHoldStep(liveLayerHeld, {changed:key !== liveLayerPainted, mine:!!liveLayerPainted && mine === liveLayerPaintedMine,
+    selecting:liveLayerSelecting(host), now:Date.now()});
+  liveLayerHeld = hold.held;
+  if (hold.hold && !liveLayerHeldWatch) {
+    liveLayerHeldWatch = true;
+    // the selection ended (a click elsewhere, Esc): the panel catches up at once
+    document.addEventListener('selectionchange', () => { if (liveLayerHeld?.at && !liveLayerSelecting(document.getElementById('live-dock'))) liveLayerPaint(); });
+  }
+  if (key !== liveLayerPainted && !hold.hold) {
+    liveLayerPaintedMine = mine;
     // the panel animates only when it appears or moves, not on every repaint
     if (where === liveLayerWas) host.dataset.still = ''; else delete host.dataset.still;
     const shared = liveBarShared(), keepBar = shared ? document.getElementById('live-bar') : null;
