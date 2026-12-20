@@ -152,6 +152,8 @@ final class MacLink {
     private(set) lazy var watch = MacSessionWatch(core: session)
     let clipboard = MacClipboardAside()
     weak var control: MacControlHandler?
+    /// What the session asks of this Mac (the real one; `--mac-agent` tests put in a test Mac)
+    var sys = MacSystem.real
     /// UI: the frame and bar of a running session (nil = none), and the Resume offer after the owner's own stop
     var showSession: (MacSession?) -> Void = { _ in }
     var showStopped: (MacSession, MacStop) -> Void = { _, _ in }
@@ -650,8 +652,8 @@ final class MacLink {
         case let .failure(e): line.reason = e.rawValue; await refuse("rule", e.rawValue, line); return
         }
         line.what = macSessionWhat(ask)
-        if macScreenClosed() { await refuse("rule", MacSessionRefusal.locked.rawValue, line); return }
-        if !macTrusted() { await refuse("rule", MacSessionRefusal.needsPermission.rawValue, line); return }
+        if sys.screenClosed() { await refuse("rule", MacSessionRefusal.locked.rawValue, line); return }
+        if !sys.trusted() { await refuse("rule", MacSessionRefusal.needsPermission.rawValue, line); return }
         let (busy, fits) = await MainActor.run { (session.busy, session.slot?.fits(ws: r.ws, ask, now: macMono()) ?? false) }
         if busy { await refuse("rule", "session_busy", line); return }
         if let why = limits.take(ws: r.ws, now: now(), openCards: cards.count, wantsCard: !fits) {
@@ -682,15 +684,15 @@ final class MacLink {
         }
         // the Mac may have changed while the card waited: check again, then start
         let started: MacSession? = await MainActor.run {
-            guard !self.session.busy, !macScreenClosed(), macTrusted(), self.settings.on, self.usable(r.ws),
+            guard !self.session.busy, !self.sys.screenClosed(), self.sys.trusted(), self.settings.on, self.usable(r.ws),
                   let f = macFeature(for: "mac.session"), self.settings.rule(f) != .off else { return nil }
             let s = MacSession(sid: MacCrypto.newId("ms_"), ws: r.ws, wsName: c.name, ticket: r.ticket, ticketTitle: r.ticketTitle,
                                run: r.run, apps: ask.apps, sites: ask.sites, marker: macNewMarker(),
                                ends: macMono() + Double(ask.minutes * 60))
-            guard self.watch.begin() else { return nil }
-            self.clipboard.keep()
+            guard self.sys.beginWatch(self) else { return nil }
+            self.sys.keepClipboard(self)
             self.session.start(s, now: macMono())
-            self.session.front(bundle: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "", now: macMono())
+            self.session.front(bundle: self.sys.frontBundle(), now: macMono())
             guard self.session.running != nil else { return nil }  // a never-listed app was in front
             self.showSession(s)
             return s
@@ -725,8 +727,8 @@ final class MacLink {
 
     /// The core ended a session (main thread): stop listening, the owner's clipboard back, the bar away, Activity.
     private func sessionStopped(_ s: MacSession, _ reason: MacStop) {
-        watch.end()
-        clipboard.putBack()
+        sys.endWatch(self)
+        sys.putBackClipboard(self)
         showSession(nil)
         if reason.resumable { showStopped(s, reason) }
         files.log(MacActivity(at: now(), ws: s.ws, wsName: s.wsName, ticket: s.ticket, ticketTitle: s.ticketTitle,
@@ -744,12 +746,12 @@ final class MacLink {
 
     /// The owner's Resume on the bar (main thread): within 30 s of the owner's own stop, the Mac still open.
     @MainActor func resumeSession() -> Bool {
-        guard let ws = session.stopped?.session.ws, !macScreenClosed(), macTrusted(), settings.on, usable(ws),
+        guard let ws = session.stopped?.session.ws, !sys.screenClosed(), sys.trusted(), settings.on, usable(ws),
               let f = macFeature(for: "mac.session"), settings.rule(f) != .off else { session.dropResume(); return false }
         guard session.resume(now: macMono()) else { return false }
-        guard watch.begin() else { session.stop(.listener, now: macMono()); return false }
-        clipboard.keep()
-        session.front(bundle: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "", now: macMono())
+        guard sys.beginWatch(self) else { session.stop(.listener, now: macMono()); return false }
+        sys.keepClipboard(self)
+        session.front(bundle: sys.frontBundle(), now: macMono())
         guard session.running != nil else { return false }
         showSession(session.running)
         onChange()
@@ -814,4 +816,26 @@ func macSignInWords(_ e: MacHTTPError) -> String {
     case "invalid_grant": return "The sign-in did not finish. Try again."
     default: return "The relay did not answer (\(e.status)). Check the address and try again."
     }
+}
+
+
+/// What a session needs from the Mac itself. `.real` is this Mac; tests (`--mac-agent`) replace it so no event is
+/// listened to or posted on the computer running the tests.
+struct MacSystem {
+    var screenClosed: @MainActor () -> Bool
+    var trusted: @MainActor () -> Bool
+    var frontBundle: @MainActor () -> String
+    var beginWatch: @MainActor (MacLink) -> Bool
+    var endWatch: @MainActor (MacLink) -> Void
+    var keepClipboard: @MainActor (MacLink) -> Void
+    var putBackClipboard: @MainActor (MacLink) -> Void
+
+    @MainActor static let real = MacSystem(
+        screenClosed: { macScreenClosed() },
+        trusted: { macTrusted() },
+        frontBundle: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "" },
+        beginWatch: { $0.watch.begin() },
+        endWatch: { $0.watch.end() },
+        keepClipboard: { $0.clipboard.keep() },
+        putBackClipboard: { $0.clipboard.putBack() })
 }

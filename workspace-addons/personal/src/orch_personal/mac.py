@@ -801,7 +801,8 @@ def _keep(root: Path, rec: dict, obj: dict, file: bytes) -> dict:
 
             # the Mac hid what looked secret already; the workspace's scan runs as well before it is on the ticket
             if secretscan.find(data.decode("utf-8", "replace"), root):
-                out["json"] = {k: v for k, v in obj.items() if k != "screen"}
+                # nothing of the screen is kept: for a screen read the whole answer is the screen
+                out["json"] = {} if act == "mac.screen_read" else {k: v for k, v in obj.items() if k != "screen"}
                 out["note"] = "the screen text held something like a secret and was not kept"
             else:
                 name = _attach(root, rec, f"mac-screen-{stamp}.json", data)

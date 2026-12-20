@@ -510,3 +510,20 @@ def test_session_commands_check_their_shapes(ws, rig, monkeypatch, capsys):
         != 0
     )
     assert "element id" in capsys.readouterr().out
+
+
+def test_a_screen_with_a_secret_is_not_kept_anywhere(ws, rig, monkeypatch):
+    relay, pub, attached = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    mac.set_feature(ws, "control", True)
+    who = helper(monkeypatch)
+    from orch import secretscan
+
+    monkeypatch.setattr(secretscan, "find", lambda text, root=None, **kw: [{"kind": "token", "line": 1}])
+    rec = {"action": "mac.screen_read", "ticket": "t_abc123"}
+    kept = mac._keep(ws, rec, {"app": "Numbers", "items": [{"value": "x"}]}, b"")
+    assert kept["json"] == {} and "not kept" in kept["note"] and not attached
+    rec = {"action": "mac.control", "ticket": "t_abc123"}
+    kept = mac._keep(ws, rec, {"done": 1, "screen": {"items": [{"value": "x"}]}}, b"")
+    assert kept["json"] == {"done": 1} and not attached
+    assert who
