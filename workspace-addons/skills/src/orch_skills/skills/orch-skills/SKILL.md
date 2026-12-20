@@ -1,6 +1,6 @@
 ---
 name: orch-skills
-description: Use when the person asks which skills, instruction files, connected services or logins the helpers get in this workspace, why a helper does not see a skill, whether a connected service needs a sign-in, or asks to turn one off or on here or to remove a skill the admin shares. Off is for this workspace only. Not for writing or editing a skill (do that in its files) and not for usage counts (that is Insights).
+description: Use when the person asks which skills, instruction files, connected services (MCP servers) or logins the helpers get here, wants to add an MCP server once or sign in to one once, why a helper does not see a skill, whether a connected service needs a sign-in, or asks to turn one off or on here or to remove a skill the admin shares. Off is for this workspace only. Not for writing or editing a skill (do that in its files) and not for usage counts (that is Insights).
 metadata:
   owner: "orch"
   status: "active"
@@ -39,8 +39,20 @@ refused.
     orch skills remove skill:admin:<name>    # a shared skill out of this workspace; relay updates skip it
     orch skills restore skill:admin:<name>   # and back
 
-**Sign-in state** (any helper may ask): `orch skills check service:<where>:<name>` asks the helper tool once which
-services need a sign-in.
+**MCP servers: add once, sign in once** (every helper tool here gets them at its next start)
+
+    orch mcp list                              # what helpers get: source, state, one sign-in state per server
+    orch mcp add <name> --url https://...      # a server for this workspace (or: orch mcp add <name> -- <program> [args])
+    orch mcp remove <name>
+    orch mcp ok <name> --seen <version>        # a person's OK for a new or changed server (a person only)
+    orch mcp signin <name>                     # sign in once for every tool; kept by orch outside the folder (a person only)
+    orch mcp signout <name>
+
+A server a helper adds waits for a person's OK. The relay admin's servers come with `orch relay refresh`; a workspace
+server cannot take their name. Never write a key into `.orch/mcp.json`: the sign-in is the only way a key reaches it.
+
+**Sign-in state of the tool's own services** (any helper may ask): `orch skills check service:<where>:<name>` asks
+the helper tool once which of its own services need a sign-in.
 
 Every change lands in `orch skills history` with who did it.
 
@@ -54,5 +66,8 @@ Every change lands in `orch skills history` with who did it.
 - New skill makes `.agents/skills/<name>/SKILL.md` with the standard header, status draft.
 - Logins are key profiles: off means helpers may use it only through its own command (or not at all). The switch
   counts for this workspace only.
-- The sign-in itself happens in the helper tool (`/mcp`); orch only shows the state.
+- Workspace and admin MCP servers: one sign-in per server, kept by orch (`orch mcp signin`), handed to every tool.
+  The tool's own servers sign in inside the tool (`/mcp`); orch only shows their state.
+- A tool's account connectors (the ones of its web account) are off in helper runs here until a person turns them on with
+  the switch on the Skills page (Connected services) or `orch config set workspace.account_connectors on`.
 - The main orch skill and the workspace's instruction files cannot be turned off here.
