@@ -130,6 +130,16 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
 - `chat-space-card.html`: the same card for a space.
 - `chat-error.html`: your last message got no answer: "The helper did not answer." with Try again.
 - `chat-offline.html`: offline: the line above the box; the message waits with Not sent yet, Edit and Remove.
+- `chat-voice.html` (ORCH-4587, draft E round 6 `e-voice.html`): speak instead of typing. The microphone sits in the
+  box next to Send. While you speak the box is the recording: the words as they are understood (the newest lighter, up
+  to four lines, then they scroll), the sound as bars, the time, Listening, Cancel and Done. A click on the sound hides
+  or shows the words. Done puts the words after what was typed, with "From your voice. Check the words, change what is
+  wrong, then send." and Clear under them; nothing is sent by itself. Other states (live in the page, pictured by the
+  click-through `e-chat-voice.cjs` with CT_SHOTS): the browser's question ("Choose Allow there", Cancel), "Writing down
+  your words…", no microphone and blocked (Try again, Type instead), nothing heard (Try again), could not be written
+  down (the recording is kept: Try again, Drop it). Where the words are written down: on this computer while you speak
+  where the browser can (nothing leaves), else by our own speech service through the relay after Done; neither: no
+  microphone. The sound is never kept.
 
 Not built from the draft (later tickets): Memory, Fast replies, Auto chose, Watch live and Files and links in the header
-(approved words, no core behind them yet), voice, and the terminal view.
+(approved words, no core behind them yet), and the terminal view.

@@ -1965,6 +1965,27 @@ button.gtree-row:hover{background:var(--surface-2)}
 .voice-field-hint .ic{flex:none;width:14px;height:14px;color:var(--brand)}
 @media(max-width:599px){.voice-field .live-voice-wave{display:none}}
 @media(prefers-reduced-motion:reduce){.live-voice[data-rec] .live-voice-wave i{animation:none;height:60%}}
+/* Speak in the Chat box (ORCH-4587, draft E round 6): the box itself is the recording. The words above (newest lighter,
+   up to four lines, then they scroll), then the sound as bars scaled by transform, the time, Cancel and Done. */
+.composer-box[data-voice]{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-soft)}
+.composer-box[data-voice] :is(.composer-field,.composer-foot){display:none}
+.voice-box{display:grid;gap:var(--s2)}
+.voice-box-words{margin:0;min-height:var(--s5);max-height:calc(var(--s5) * 4);overflow-y:auto;padding:var(--s1) var(--s1) 0;line-height:var(--s5);overflow-wrap:anywhere}
+.voice-box-new{color:var(--text-muted)}
+.live-voice.voice-box-row{min-height:var(--control-height);padding:0 0 0 var(--s1);border:0;background:none}
+.live-voice.voice-box-row>span.grow{flex:1;white-space:normal}
+.voice-box-row>:is(.voice-box-ic,.btn,.spinner,.live-voice-t,.voice-box-note){flex:none}
+.voice-box-ic{display:inline-flex;color:var(--text-muted)}
+.voice-box-sound{flex:0 1 calc(var(--s9) * 4.5);min-width:var(--s9);height:var(--s6);padding:0 var(--s1);border:0;border-radius:var(--r1);background:none;cursor:pointer}
+.voice-box-sound:hover{background:var(--surface-2)}
+.voice-box-sound:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.live-voice-wave.voice-box-wave{width:100%;height:var(--s5);justify-content:space-between}
+.voice-box-wave i{height:100%;transform:scaleY(var(--l,.08));transition:transform var(--dur-fast) linear}
+.voice-box[data-words=off] .voice-box-wave i{background:var(--text-muted)}
+.voice-box-hint{display:flex;gap:var(--s1);align-items:center;margin:0}
+.voice-box-hint .ic{flex:none;width:14px;height:14px;color:var(--brand)}
+@media(max-width:599px){.voice-box-row{flex-wrap:wrap;justify-content:flex-end;row-gap:var(--s1)}.voice-box-sound{flex:1 1 100%}.voice-box-row .btn{min-height:var(--touch)}.live-voice.voice-box-row>.voice-box-ic+span.grow{flex:1 1 calc(100% - var(--s7))}}
+@media(prefers-reduced-motion:reduce){.voice-box-wave i{transition:none}}
 .lbar-rn .lbar-n{display:inline-block;margin-left:var(--s2)}
 .lbar-n{min-width:16px;padding:0 var(--s1);border-radius:var(--r1);background:var(--surface-3);color:var(--text-muted);font-variant-numeric:tabular-nums;text-align:center}
 @media(prefers-reduced-motion:reduce){.gtree-row{transition:none}}

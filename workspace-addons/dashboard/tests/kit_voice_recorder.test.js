@@ -127,3 +127,38 @@ test('cancel() while the question of the browser stays open: the page is told at
   assert.deepEqual(seen, [[false, true]]);
   assert.equal(r.button.disabled, false, 'not stuck on asking');
 });
+// ORCH-4587: the Chat box shows the words while you speak (sure words and the guess, lighter) and draws the sound.
+test('onWords: the words while speaking, sure words and the guess apart, only from on-device recognition', async () => {
+  let inst = null;
+  class Local {
+    constructor() { inst = this; } start() {} stop() {}
+    static async available(o) { return o.processLocally ? 'available' : 'unavailable'; }
+  }
+  Local.prototype.processLocally = false;
+  const {UI} = load({speech:{SpeechRecognition:Local}});
+  const seen = [], got = [];
+  const r = UI.voiceRecorder({onWords:(heard, coming) => seen.push([heard, coming]), onDone:(f, words) => got.push(words)});
+  r.start(); await tick(); await tick(); await tick();
+  assert.equal(inst.interimResults, true, 'guesses are asked for when the page shows words while speaking');
+  inst.onresult({resultIndex:0, results:[Object.assign([{transcript:'make the'}], {isFinal:false})]});
+  inst.onresult({resultIndex:0, results:[Object.assign([{transcript:'make the button'}], {isFinal:true}), Object.assign([{transcript:' bigger'}], {isFinal:false})]});
+  assert.deepEqual(seen, [['', 'make the'], ['make the button', 'bigger']]);
+  r.stop(); await new Promise(res => setTimeout(res, 450));
+  assert.deepEqual(got, ['make the button'], 'only the sure words come with the file');
+});
+test('localWords: false for a browser that would send the sound away, and in a test browser', async () => {
+  class ServerOnly { start() {} stop() {} }
+  assert.equal(await load({speech:{webkitSpeechRecognition:ServerOnly}}).UI.voiceRecorder.localWords('en-US'), false);
+  class Local { static async available() { return 'available'; } }
+  Local.prototype.processLocally = false;
+  assert.equal(await load({speech:{SpeechRecognition:Local}}).UI.voiceRecorder.localWords('de-CH'), true);
+});
+test('level(): 0 when nothing records or the browser cannot measure, never a page error', async () => {
+  const {UI} = load();
+  const r = UI.voiceRecorder({level:true});
+  assert.equal(r.level(), 0);
+  r.start(); await tick();
+  assert.equal(r.level(), 0, 'no AudioContext here: no level, the recording still runs');
+  assert.equal(r.recording, true);
+  r.cancel();
+});

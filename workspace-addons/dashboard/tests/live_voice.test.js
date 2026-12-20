@@ -33,3 +33,23 @@ test('every refusal is one plain sentence; at most two minutes, the relay limit'
   assert.equal(V.LIVE_VOICE_DONE, 'From your voice. Check the words, change what is wrong, then send.');
   assert.equal(V.LIVE_VOICE_MAX_SECS, 120);
 });
+// ORCH-4587: the Chat box. Words on this computer while speaking where the browser can; else our own speech service
+// through the relay after Done; neither: no microphone. Done puts heard words in the box, else asks the relay once.
+test('Chat box: which way the words are written down', () => {
+  assert.equal(V.voiceBoxWay(true, true), 'both');
+  assert.equal(V.voiceBoxWay(false, true), 'local', 'on this computer only: works without the relay');
+  assert.equal(V.voiceBoxWay(true, false), 'relay');
+  assert.equal(V.voiceBoxWay(false, false), '', 'no microphone (R1.1)');
+});
+test('Chat box: Done puts heard words into the box, else the sound goes to the relay, else nothing was heard', () => {
+  assert.equal(V.voiceBoxAfter('both', 'pay the invoices'), 'box', 'words heard here: no sound leaves the computer');
+  assert.equal(V.voiceBoxAfter('local', ' '), 'empty');
+  assert.equal(V.voiceBoxAfter('both', ''), 'relay', 'nothing heard here: our own service tries once');
+  assert.equal(V.voiceBoxAfter('relay', ''), 'relay');
+});
+test('Chat box: every problem says what to do next, in plain words', () => {
+  for (const [k, line] of Object.entries(V.VOICE_BOX_SAY)) {
+    assert.match(line, /^[A-Z].*\.$/, k);
+    assert.doesNotMatch(line, /relay|whisper|server|error|API/i, k + ' names no machinery');
+  }
+});
