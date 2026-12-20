@@ -1474,7 +1474,8 @@ def _run_relay(args, root: Path, out) -> None:
                 )
             relay.webhook_delete(root, args.id)
             webhookcheck.unmark(root, args.id)
-            webhooklog.forget(root, args.id, ticket)
+            with contextlib.suppress(Refused, OSError, ValueError):  # the address is gone either way
+                webhooklog.forget(root, args.id, ticket)
             out(args, {"ok": True}, f"Deleted webhook {args.id}.")
 
 

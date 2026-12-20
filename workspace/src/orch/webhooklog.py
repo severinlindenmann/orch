@@ -131,7 +131,7 @@ def note(root: Path, m: dict) -> None:
 
     try:
         _edit(root, LOG, put)
-    except (Refused, OSError, ValueError):
+    except Exception:  # noqa: BLE001 - the page's record never stops the relay intake
         pass
 
 
@@ -255,7 +255,7 @@ def page(root: Path, relay_on: bool = True) -> dict:
         wid = r.get("webhook")
         # a call from before the webhook was set to check first was never checked (not "unknown")
         since = (flags.get(wid) or {}).get("at") if isinstance(flags.get(wid), dict) else None
-        was_checked = wid in checked and (since is None or str(r.get("at")) > str(since))
+        was_checked = wid in checked and (since is None or _secs(r.get("at")) > _secs(since))
         check, did = _outcome(checks.get(mid), was_checked, r.get("kind"))
         rec = checks.get(mid) if isinstance(checks.get(mid), dict) else {}
         calls.append(

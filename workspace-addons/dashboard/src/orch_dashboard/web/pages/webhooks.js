@@ -208,7 +208,7 @@ function whDeliveryRow(it, dv, i) {
 function whItem(it) {
   const open = whUi.opened.has(it.id), all = whUi.more.has(it.id), w = it.w, out = it.dir === 'out';
   const shown = all ? it.events : it.events.slice(0, 3);
-  const last = it.last ? (out ? 'last delivery ' : 'last call ') + whLow(whWhen(new Date(it.last).toISOString()))
+  const last = it.last ? (out ? 'last delivery ' : 'last call ') + whLow(Number.isNaN(new Date(it.last).getTime()) ? '' : whWhen(new Date(it.last).toISOString()))
     : w.state === 'off' ? 'turned off on ' + whDay(w.off_at) : out ? 'no deliveries yet' : 'no calls yet';
   const kindShort = !out && WH_KIND_SHORT[w.kind] ? WH_KIND_SHORT[w.kind] + ' · ' : '';
   const goes = out ? h('span', {}, whGets(w)) : h('span', {className:'truncate'}, whTicketLink(w) || 'No ticket');

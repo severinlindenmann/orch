@@ -4974,7 +4974,8 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
             if typ == "webhook":
                 from orch import webhooklog
 
-                webhooklog.note(root, m)  # ORCH-4577: the Webhooks page's record of the call (never raises)
+                with contextlib.suppress(Exception):  # ORCH-4577: the page record never stops intake
+                    webhooklog.note(root, m)
             gres = _group_step(root, m) if m.get("schema") != "orch.msg/2" else None
             if m.get("schema") == "orch.msg/2":
                 # message-standard.md v2: this workspace lists only state (chatstate.READS); the relay sends
