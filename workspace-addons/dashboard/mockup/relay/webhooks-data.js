@@ -13,7 +13,7 @@ WH.hooks=[
  {id:'form',dir:'in',name:'Contact form',from:'Website form',icon:'mail',kind:'every',check:true,key:'ORCH-4102',title:'Answer contact requests',made:'28 Nov',calls:21,state:'active',week:[1,0,2,0,1,1,1]},
  {id:'scanner',dir:'in',name:'Scanner inbox',from:'Office scanner',icon:'inbox',kind:'inbox',check:false,key:'ORCH-3650',title:'Sort scanned letters',made:'12 Nov',calls:34,state:'active',week:[2,1,0,0,1,1,0]},
  {id:'domain',dir:'in',name:'Domain move confirmation',from:'Domain registrar',icon:'globe',kind:'once',check:true,key:'ORCH-4420',title:'Move the shop domain',made:'16 Dec',calls:1,state:'used',week:[0,0,0,0,1,0,0]},
- {id:'news',dir:'in',name:'Newsletter sign-ups',from:'Newsletter tool',icon:'users',kind:'every',check:false,key:'ORCH-2984',title:'Welcome new readers',made:'2 Nov',calls:87,state:'off',offOn:'10 Dec',week:[0,0,0,0,0,0,0]}
+ {id:'news',dir:'in',name:'New newsletter readers',from:'Newsletter tool',icon:'users',kind:'every',check:false,key:'ORCH-2984',title:'Welcome new readers',made:'2 Nov',calls:87,state:'off',offOn:'10 Dec',week:[0,0,0,0,0,0,0]}
 ];
 /* Going out: subscribers the relay admin added. state: ok | failing | paused. */
 WH.subs=[
