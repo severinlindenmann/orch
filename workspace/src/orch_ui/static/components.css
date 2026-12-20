@@ -972,7 +972,7 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
 .chat-pick .eyebrow{margin:0;padding:var(--s1) var(--s3) 0;color:var(--text-muted);font-size:var(--fs-meta)}
 .chat-opt{gap:var(--s3);flex:none;min-height:var(--s6);padding-block:0}
 .chat-opt[aria-selected=true]{background:var(--surface-3)}
-.chat-opt>.ic{flex:none;width:var(--s4);height:var(--s4);color:var(--text-muted)}
+.chat-opt .ic{flex:none;width:var(--s4);height:var(--s4);color:var(--text-muted)}
 .chat-opt>.chip{flex:none;margin-left:auto}
 .chat-opt-t{display:flex;align-items:baseline;gap:var(--s2);flex:1;min-width:0;text-align:left}
 .chat-opt-t>:first-child{flex:none;max-width:60%}
@@ -991,23 +991,23 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
 .chat-told{margin:0;text-align:right}
 .chat-onbar{display:flex;align-items:center;gap:var(--s2);min-height:var(--s6);margin:var(--s2) var(--s2) 0;padding:0 var(--s1) 0 var(--s3);border-radius:var(--radius);background:var(--brand-soft);color:var(--text);font-size:var(--fs-meta)}
 .chat-onbar[hidden]{display:none}
-.chat-onbar>.ic{flex:none;width:var(--s4);height:var(--s4);color:var(--brand)}
+.chat-onbar .ic{flex:none;width:var(--s4);height:var(--s4);color:var(--brand)}
 .chat-onbar .grow{flex:1;min-width:0}
 .chat-onbar .btn{flex:none;min-height:var(--s6)}
 .chat-now{display:flex;align-items:center;gap:var(--s2);max-width:744px;margin:var(--s2) 0;color:var(--text-muted);font-size:var(--fs-meta)}
-.chat-now>.ic{flex:none;width:var(--s4);height:var(--s4);color:var(--brand)}
+.chat-now .ic{flex:none;width:var(--s4);height:var(--s4);color:var(--brand)}
+.chat-slot{display:contents}
 .chat-up>summary{display:inline-flex;align-items:center;gap:var(--s1);list-style:none;color:var(--text-muted)}
 .chat-up>summary::-webkit-details-marker{display:none}
-.chat-up>summary>.ic{width:var(--s3);height:var(--s3)}
+.chat-up>summary .ic{width:var(--s3);height:var(--s3)}
 .chat-up[open]>summary,.chat-up>summary:hover{color:var(--text)}
 .chat-up>.menu-pop{left:0;right:auto;width:max-content;max-width:calc(100vw - var(--s6))}
 .chat-model .menu-item{align-items:flex-start;gap:var(--s3)}
 .chat-model .menu-item>.grow{display:grid;flex:1}
-.chat-model [aria-checked=false]>.ic{visibility:hidden}
-.chat-model [aria-checked=true]>.ic{color:var(--brand)}
+.chat-model [aria-checked=false]>.ic-wrap{visibility:hidden}
+.chat-model [aria-checked=true]>.ic-wrap{color:var(--brand)}
 .chat-model-cost{flex:none;align-self:center;white-space:nowrap}
 .chat-model-more{color:var(--text-muted);border-top:1px solid var(--border);border-radius:0}
-.chat-model-more[aria-expanded=true]>.ic{transform:rotate(180deg)}
 .chat-ring{flex:none;width:var(--s3);height:var(--s3);border-radius:50%;background:conic-gradient(var(--brand) calc(var(--f,0) * 360deg),var(--surface-3) 0)}
 .chat-meter>summary{font-variant-numeric:tabular-nums;white-space:nowrap}
 .chat-meter>.menu-pop{display:grid;gap:var(--s2);width:min(calc(var(--s9) * 5),calc(100vw - var(--s6)));padding:var(--s3)}
@@ -1015,7 +1015,7 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
 .chat-meter.full>summary{color:var(--warning)}
 .chat-meter.full .chat-ring{background:conic-gradient(var(--warning) calc(var(--f,0) * 360deg),var(--surface-3) 0)}
 .chat-meter-warn{display:flex;align-items:flex-start;gap:var(--s2)}
-.chat-meter-warn>.ic{flex:none;color:var(--warning)}
+.chat-meter-warn .ic{flex:none;color:var(--warning)}
 .chat-meter-warn .grow{display:grid;flex:1;min-width:0}
 .chat-warm{display:flex;align-items:center;gap:var(--s2)}
 .chat-warm .ic{flex:none;width:var(--s4);height:var(--s4);color:var(--success)}
@@ -1029,11 +1029,11 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
   .chat-pick{width:100%}
   .chat-onbar .btn,.chat-opt{min-height:var(--touch)}
   .chat-onbar{align-items:flex-start;padding-block:var(--s1)}
-  .chat-onbar>.ic{margin-top:var(--s2)}
+  .chat-onbar .ic{margin-top:var(--s2)}
   .chat-onbar .grow{align-self:center;white-space:normal}
-  .composer-foot>.chat-up{position:static}
-  .composer-foot>.chat-up>.menu-pop{max-width:100%}
-  .chat-meter>summary>.chat-ring{display:none}
-  .chat-meter>.menu-pop{width:100%}
+  .composer-foot .chat-up{position:static}
+  .composer-foot .chat-up>.menu-pop{left:0;right:0;max-width:100%}
+  .chat-meter-w,.chat-on-chip{display:none}
+  .chat-meter>.menu-pop{width:auto}
 }
 
