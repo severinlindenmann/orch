@@ -128,8 +128,9 @@ final class MacLink {
     private var seen: MacSeen
     private var lastEventId: String?
     private var streamTask: Task<Void, Never>?
-    private var cancelled: Set<String> = []  // mq ids cancelled before they came
-    private var cards: [String: (MacAnswer) -> Void] = [:]
+    private var cancelled: [String: Double] = [:]  // "ws mq" cancelled before the request came -> when (24 h, 50 per workspace)
+    private var cards: [String: (MacAnswer) -> Void] = [:]  // request id -> answer
+    private var cardWs: [String: String] = [:]  // request id -> the workspace that asked
     private var runRead: Set<String> = []
 
     /// UI hooks
@@ -471,8 +472,15 @@ final class MacLink {
         let req = MacRequest(id: id, ws: from, wsName: wsName, action: action, ticket: ticket?["id"]?.string ?? "",
                              ticketTitle: ticket?["title"]?.string ?? "", run: inner["run"]?.string ?? "", args: args, file: file)
         if action == "mac.cancel" {
-            if let target = args["request"]?.string {
-                if let done = cards[target] { closeCard(target); done(.cancelled) } else { cancelled.insert(target) }
+            // only the workspace that sent a request may end it
+            if let target = args["request"]?.string, MacCrypto.isId(target, "mq_") {
+                if let done = cards[target] {
+                    if cardWs[target] == from { closeCard(target); done(.cancelled) }
+                } else {
+                    let t = now()
+                    cancelled = cancelled.filter { t - $0.value < 86400 }
+                    if cancelled.keys.filter({ $0.hasPrefix(from + " ") }).count < 50 { cancelled[from + " " + target] = t }
+                }
             }
             return
         }
@@ -480,10 +488,18 @@ final class MacLink {
     }
 
     private func take(_ r: MacRequest) async {
+        // every text a card or Activity shows must be plain: refused otherwise, never shown in another form
+        let texts = [r.ticketTitle] + r.args.values.compactMap(\.string)
+        if texts.contains(where: { macCleanArg($0) == nil }) {
+            let line = MacActivity(at: now(), ws: r.ws, wsName: r.wsName, ticket: r.ticket, ticketTitle: "", action: r.action,
+                                   what: "", outcome: "refused", decided: "rule", reason: "bad_args")
+            await answer(r, status: "refused", decided: "rule", reason: "bad_args", line: line)
+            return
+        }
         let t = macTarget(action: r.action, args: r.args, folders: settings.folders)
         var line = MacActivity(at: now(), ws: r.ws, wsName: r.wsName, ticket: r.ticket, ticketTitle: r.ticketTitle, action: r.action,
                                what: t.what, outcome: "", decided: "")
-        if cancelled.remove(r.id) != nil {
+        if cancelled.removeValue(forKey: r.ws + " " + r.id) != nil {
             line.outcome = "cancelled"; line.decided = "rule"
             await answer(r, status: "cancelled", decided: "rule", reason: "cancelled", line: line)
             return
@@ -516,9 +532,11 @@ final class MacLink {
                     guard !finished else { return }
                     finished = true
                     self?.cards[r.id] = nil
+                    self?.cardWs[r.id] = nil
                     k.resume(returning: a)
                 }
                 cards[r.id] = done
+                cardWs[r.id] = r.ws
                 showCard(ask, done)
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: 300 * 1_000_000_000)

@@ -88,8 +88,8 @@ func macDecide(action: String, settings: MacSettings, grants: [MacGrant], ws: St
     var rule = settings.rule(f)
     if rule == .off { return .refuse(decided: "off", reason: "off") }
     if action == "mac.open_url", rule == .ask, let host, settings.hosts.contains(host.lowercased()) { rule = .allowed }
-    // a run that read something from this Mac asks again, even under Allowed (status and tell tell it nothing)
-    if runRead, rule == .allowed, action != "mac.status", action != "mac.tell" { rule = .ask }
+    // a run that read something from this Mac asks again, even under Allowed or a grant (status and tell tell it nothing)
+    if runRead, action != "mac.status", action != "mac.tell" { return .ask }
     if rule == .allowed { return .allow(decided: "rule") }
     if grants.contains(where: { $0.ws == ws && $0.wsKey == wsKey && $0.ticket == ticket && $0.action == action && $0.target == target && $0.valid(at: now) }) {
         return .allow(decided: "always")
@@ -214,6 +214,18 @@ func macActionWords(_ action: String) -> String {
     }
 }
 
+/// A text from a request that a card or Activity shows: nil when it holds control, direction-changing or zero-width
+/// characters, or is longer than 1024 characters (it is refused, never shown in another form).
+func macCleanArg(_ s: String) -> String? {
+    guard s.count <= 1024 else { return nil }
+    for u in s.unicodeScalars {
+        if CharacterSet.controlCharacters.contains(u) { return nil }
+        if (0x200B...0x200F).contains(u.value) || (0x202A...0x202E).contains(u.value) || (0x2066...0x2069).contains(u.value)
+            || u.value == 0x061C || u.value == 0xFEFF { return nil }
+    }
+    return s
+}
+
 /// Files kept by the Mac part, in Companion's folder (0700) under mac/ (each file 0600).
 final class MacFiles {
     let dir: URL
@@ -296,6 +308,12 @@ func macLogicSelftest() -> Int {
     check(d("mac.screenshot", r) == .allow(decided: "rule"), "feature allowed")
     check(d("mac.screenshot", r, read: true) == .ask, "a run that read asks again")
     check(d("mac.status", s, read: true) == .allow(decided: "rule"), "status after a read")
+    check(d("mac.files_read", grants: [MacGrant(id: "g0", ws: "ws_aaaaaaaaaa", wsName: "", wsKey: "7KQ2", ticket: "t_1", ticketTitle: "",
+                                                 action: "mac.files_read", target: "f_1/a", made: now)], target: "f_1/a", read: true) == .ask,
+          "a run that read asks again despite a grant")
+    check(macCleanArg("Clients/Helvetia/Offer 2027.pdf") != nil, "plain path")
+    check(macCleanArg("a\u{202E}fdp.exe") == nil && macCleanArg("a\nb") == nil && macCleanArg(String(repeating: "a", count: 1100)) == nil,
+          "control, direction and long text refused")
     var h = s; h.hosts = ["github.com"]
     check(d("mac.open_url", h, host: "github.com") == .allow(decided: "rule"), "allowed host")
     check(d("mac.open_url", h, host: "evil.example") == .ask, "other host asks")
