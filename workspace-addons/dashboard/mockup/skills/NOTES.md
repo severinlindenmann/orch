@@ -42,5 +42,5 @@
   sign-in kept by orch") and a second quiet line "Helpers get it in Claude, Codex, …" (panel: Helpers get it in / Not
   in); they have no Check sign-in (that is for the tool's own servers). A new row "Claude account connectors" (In your
   Claude account) carries the workspace switch, off by default: while it is off the account's own services found by
-  Check sign-in show as off ("Off for helpers here, like all account connectors"). The tab's intro line says add once (orch mcp add) and sign
-  in once (orch mcp signin). Demo: playwright (no sign-in needed), CRM (sign in again), the switch off, Gmail off.
+  Check sign-in show as off ("Off for helpers here, like all account connectors"). The tab's intro line says add once (orch mcp add)
+  and sign in once (orch mcp signin). Demo: playwright (no sign-in needed), CRM (sign in again), the switch off, Gmail off.

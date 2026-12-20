@@ -127,7 +127,7 @@
         },
         "account_connectors": {
           "type": "object", "additionalProperties": false, "required": ["label", "off_env"],
-          "description": "Optional (ORCH-4407). The tool's account-wide connectors (servers that come with the person's account, not with a file, such as claude.ai connectors). Helper runs in a workspace get off_env (plain settings, never a key) unless the workspace turned them on (workspace.account_connectors on). label: how the Skills page names them.",
+          "description": "Optional (ORCH-4407). The tool's account-wide connectors (servers that come with the person's account, not with a file). Helper runs in a workspace get off_env (plain settings, never a key) unless the workspace turned them on (workspace.account_connectors on). label: how the Skills page names them.",
           "properties": {
             "label": { "type": "string", "minLength": 1, "maxLength": 64 },
             "off_env": { "type": "object", "minProperties": 1, "maxProperties": 4, "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "additionalProperties": { "type": "string", "maxLength": 64 } }

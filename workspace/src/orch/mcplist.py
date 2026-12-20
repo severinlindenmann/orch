@@ -122,7 +122,7 @@ def shape(server) -> tuple[dict | None, str | None]:
         if not isinstance(url, str) or CONTROL.search(url) or not _https(url):
             return None, "its address is not an https address"
         if "$" in url:  # the tool fills ${VAR} from the run's settings: it could carry another server's key
-            return None, "its address holds a $ sign"
+            return None, "its address holds a $ (a variable the tool would fill)"
         out = {"url": url}
         if server.get("type") in ("sse", "http"):
             out["type"] = server["type"]
@@ -143,7 +143,7 @@ def shape(server) -> tuple[dict | None, str | None]:
     if any(CONTROL.search(a) for a in [cmd, *args]):
         return None, "its program or arguments hold control characters"
     if any("$" in a for a in [cmd, *args]):  # ${VAR} would be filled from the run's settings (keys)
-        return None, "its program or arguments hold a $ sign"
+        return None, "its program or arguments hold a $ (a variable the tool would fill)"
     return {"command": cmd, "args": list(args)}, None
 
 

@@ -1272,7 +1272,7 @@ window.DOCS_SAMPLE = {
      ],
      [
       "<orch home>/keys/<workspace>/",
-      "sign-ins and the admin's servers, outside the folder"
+      "each sign-in and the admin's servers, outside the folder"
      ]
     ]
    },
