@@ -3,8 +3,8 @@
 // becomes the recording (the sound as bars, the time, Listening, Cancel, Done); Done sends the sound to POST
 // /api/voice/words (answered here as the dashboard does with the local relay stand-in) and the words land after what
 // was typed, with the line under the box. Nothing is sent by itself: the person changes the words and presses Send.
-// Cancel and Escape drop the recording; a failed writing-down keeps it for Try again. With the relay off (and no
-// speech on this computer, as in every test browser) there is no microphone at all. The browser's fake microphone
+// Cancel and Escape drop the recording; a failed writing-down keeps it for Try again. With the relay off there is no
+// microphone at all (the owner chose our own speech service only, q1: B). The browser's fake microphone
 // speaks (run.cjs starts Chromium with a fake media stream).
 const SHOTS = process.env.CT_SHOTS || '';  // a folder: pictures at 1280, 1920 and 390 (for the pull request)
 async function shoot(page, name) {
@@ -64,10 +64,6 @@ module.exports = {
     await page.waitForTimeout(1300);
     must(/0:0[1-9]/.test(await page.locator(`${panel} .live-voice-t`).innerText()), 'the time does not run');
     await shoot(page, 'chat-voice-listening');
-    // the words can be hidden and shown with a click on the sound
-    await page.click(`${panel} [data-key="voice-box-sound"]`);
-    must((await page.locator(`${panel} [data-key="voice-box-sound"]`).getAttribute('aria-pressed')) === 'true' && !(await page.isVisible(`${panel} [data-key="voice-box-words"]`)), 'the words did not hide');
-    await page.click(`${panel} [data-key="voice-box-sound"]`);
     await page.click(`${panel} [data-key="voice-box-done"]`);
     await page.waitForFunction(() => /^Two things\. what do I still owe the accountant/.test(document.querySelector('.chat-page textarea[data-thread]')?.value || ''), null, { timeout: 10000 });
     must(heard.length === 1 && heard[0].size > 0, 'the sound did not reach /api/voice/words');

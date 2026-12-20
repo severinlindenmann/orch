@@ -22,7 +22,6 @@ const VOICE_BOX_SAY = {
   blocked:'The microphone is blocked for this page. Allow it in the browser, then try again.',
   empty:'No words were heard. Try again a little closer to the microphone.',
   failed:'Your words could not be written down. The recording is kept until you decide.',
-  live:'Speak now. Your words show up here.',
   later:'Speak now. Your words show up when you press Done.',
 };
 const LIVE_VOICE_ELSEWHERE = 'Another pane is listening. Stop or cancel it there, then press Speak here.';
@@ -42,12 +41,6 @@ function liveVoiceJoin(typed, words, max = LIVE_VOICE_TEXT) {
   const joined = a ? a + ' ' + b : b;  // max -1: a box with no maxlength, a long text goes whole as a file (ORCH-4280)
   return max < 0 ? joined : joined.slice(0, max > 0 ? max : LIVE_VOICE_TEXT);
 }
-// The Chat box (ORCH-4587, draft E round 6): which way the words are written down. 'local' = on this computer while
-// you speak (the browser's on-device speech, nothing leaves), 'relay' = our own speech service through the relay
-// after Done, 'both' = live words here and the relay when they came out empty. '' = no microphone (R1.1).
-function voiceBoxWay(relay, local) { return relay && local ? 'both' : local ? 'local' : relay ? 'relay' : ''; }
-// What Done does with what was heard: the words go into the box, or the sound goes to the relay, or nothing was heard.
-function voiceBoxAfter(way, words) { return String(words || '').trim() ? 'box' : way === 'relay' || way === 'both' ? 'relay' : 'empty'; }
 const liveVoiceClock = n => Math.floor(Math.max(0, n) / 60) + ':' + String(Math.max(0, n) % 60).padStart(2, '0');
 
 // --- the page ---
@@ -285,13 +278,13 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
   };
 
   // The Chat box (ORCH-4587, draft E round 6, picked by the owner): the microphone sits in the box next to Send. One
-  // click: the browser asks once, then the box is the recording: the sound as bars, the time, and the words as they
-  // are understood (the newest lighter, up to four lines, then they scroll). Done puts the words into the box to check
-  // and change before sending; Cancel or Escape drops them. A click on the sound hides or shows the words. Problems
-  // (no microphone, blocked, nothing heard, could not be written down) say what to do, with Try again. The sound is
-  // never kept: it lives in this page until the words are written down (on this computer, or by our own speech
-  // service through the relay when this browser cannot), then it is dropped. host = the composer's box (.composer-box).
-  window.voiceBox = (host, {lang} = {}) => {
+  // click: the browser asks once, then the box is the recording: the sound as bars, the time, Cancel and Done. Done
+  // sends the sound to our own speech service through the relay (owner's answer q1: B, one way on every browser) and
+  // the words go into the box to check and change before sending; Cancel or Escape drops them. Problems (no
+  // microphone, blocked, nothing heard, could not be written down) say what to do, with Try again. The sound is never
+  // kept: it lives in this page until the words are back, then it is dropped. Relay off: no microphone (R1.1).
+  // host = the composer's box (.composer-box).
+  window.voiceBox = host => {
     const form = host.querySelector('form'), field = host.querySelector('textarea'), send = host.querySelector('[type=submit]');
     if (!form || !field || !send || !liveVoiceCan()) return null;
     const mic = h('button', {type:'button', className:'btn ghost icon sm voice-box-mic', 'data-key':'voice-box-mic', hidden:true,
@@ -304,15 +297,13 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
     const told = h('span', {className:'sr-only', role:'status'});  // always in the page, so a screen reader reads each change
     form.append(hint, told);
     const tell = text => { told.textContent = ''; if (text) requestAnimationFrame(() => { told.textContent = text; }); };  // inside the box: the page's redraw keeps what the composer holds
-    let local = false, ready = false, way = '', mine = null, timer = null, gone = false, kept = null, before = '';
+    let on = false, mine = null, timer = null, gone = false, kept = null, before = '';
     const relay = () => liveVoiceShown();
-    // the microphone shows only once it is known whether the words can stay on this computer, so a quick click never
-    // sends the sound away when they could have; a way that went away meanwhile (the relay turned off) ends the try
+    // the relay turned off meanwhile: the try ends and the sound is dropped
     const refresh = () => {
-      way = voiceBoxWay(relay(), local); mic.hidden = !ready || !way || !!mine;
-      if (mine && !way) end('');
+      on = relay(); mic.hidden = !on || !!mine;
+      if (mine && !on) end('');
     };
-    Promise.resolve(window.UI.voiceRecorder.localWords?.(lang)).then(ok => { local = !!ok; ready = true; if (!gone) refresh(); }, () => { ready = true; if (!gone) refresh(); });
     refresh();
     const btn = (cls, ic, word, run, key) => {
       const b = h('button', {type:'button', className:'btn ' + cls, 'data-key':key});
@@ -365,20 +356,13 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
         again.focus({preventScroll:true});
       } else {  // rec: the words, then the sound, the time, Cancel and Done
         const N = 48, bars = Array.from({length:N}, () => h('i', {})), levels = Array(N).fill(0.08);
-        const words = h('p', {className:'voice-box-words', 'aria-live':'off', 'data-key':'voice-box-words'}, h('span', {className:'meta'}, way === 'relay' ? VOICE_BOX_SAY.later : VOICE_BOX_SAY.live));
+        const words = h('p', {className:'voice-box-words meta', 'data-key':'voice-box-words'}, VOICE_BOX_SAY.later);
         const time = h('span', {className:'live-voice-t', 'aria-hidden':'true'}, '0:00');
         const note = h('span', {className:'meta voice-box-note'}, 'Listening');
-        const sound = h('button', {type:'button', className:'voice-box-sound', 'data-key':'voice-box-sound'}, h('span', {className:'live-voice-wave voice-box-wave', 'aria-hidden':'true'}, ...bars));
-        const wordsOn = on => {
-          panel.dataset.words = on ? 'on' : 'off'; words.hidden = !on;
-          sound.setAttribute('aria-pressed', String(!on)); sound.setAttribute('aria-label', on ? 'Hide the words' : 'Show the words'); sound.title = on ? 'Hide the words' : 'Show the words';
-          note.textContent = on ? 'Listening' : 'Listening · words hidden';
-        };
-        sound.onclick = () => wordsOn(panel.dataset.words === 'off');
+        const sound = h('span', {className:'voice-box-sound', 'aria-hidden':'true', 'data-key':'voice-box-sound'}, h('span', {className:'live-voice-wave voice-box-wave'}, ...bars));
         const done = btn('primary sm', 'check', 'Done', () => mine?.rec?.stop(), 'voice-box-done');
         done.title = 'Done: your words go into the box, nothing is sent yet';
         panel.replaceChildren(words, row(sound, time, note, h('span', {className:'grow'}), cancel, done));
-        wordsOn(true);
         done.focus({preventScroll:true});
         const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         let n = 0;
@@ -392,13 +376,6 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
           levels.shift(); levels.push(Math.max(0.06, rec.level ? rec.level() : 0));
           bars.forEach((b, i) => b.style.setProperty('--l', levels[i].toFixed(2)));
         }, 80);
-        mine.words = (heard, coming) => {
-          words.replaceChildren();
-          if (heard) words.append(heard + (coming ? ' ' : ''));
-          if (coming) words.append(h('span', {className:'voice-box-new'}, coming));
-          if (!heard && !coming) words.append(h('span', {className:'meta'}, VOICE_BOX_SAY.live));
-          words.scrollTop = words.scrollHeight;
-        };
       }
     };
     // the sound to our own speech service (through the relay); kept until the words are back or the person drops it
@@ -426,25 +403,18 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       show('problem', {text:VOICE_BOX_SAY.failed, file:again, retry:() => write(again)});
     };
     function start() {
-      if (gone || !way) return;
+      if (gone || !on) return;
       if (liveVoiceAt || (fieldAt && fieldAt !== mine)) { window.orch?.toast?.('Another box is listening. Stop or cancel it there, then speak here.', 'ok'); return; }
       say(''); stopTimers(); kept = null;
       const me = {};
-      const rec = window.UI.voiceRecorder({lang, level:true, words:way !== 'relay', maxSecs:way === 'local' ? 300 : LIVE_VOICE_MAX_SECS,
-        onWords:(heard, coming) => { if (mine === me) me.words?.(heard, coming); },
+      const rec = window.UI.voiceRecorder({level:true, words:false, maxSecs:LIVE_VOICE_MAX_SECS,
         onState(on, how) {
           if (mine !== me) return;
           if (on) { show('rec'); return; }
           if (how?.cancelled) end('');
           else if (how?.empty) show('problem', {text:VOICE_BOX_SAY.empty, retry:start});
         },
-        onDone(file, heard) {
-          if (mine !== me) return;
-          const next = voiceBoxAfter(way, heard);
-          if (next === 'box') end(heard);
-          else if (next === 'relay') write(file);
-          else show('problem', {text:VOICE_BOX_SAY.empty, retry:start});
-        },
+        onDone(file) { if (mine === me) write(file); },
         onError(_msg, code) { if (mine === me) show('problem', {text:VOICE_BOX_SAY[code] || VOICE_BOX_SAY.none, retry:start}); }});
       if (!rec) return;
       me.rec = rec; mine = me; fieldAt = me;
@@ -491,4 +461,4 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
     if (form && liveVoiceNote.has(form.dataset.liveMsg)) liveVoiceNote.delete(form.dataset.liveMsg);
   }, true);
 }
-if (typeof module === 'object' && module.exports) module.exports = {liveVoiceOn, liveVoiceJoin, liveVoiceClock, voiceBoxWay, voiceBoxAfter, VOICE_BOX_SAY, LIVE_VOICE_SAY, LIVE_VOICE_DONE, LIVE_VOICE_MAX_SECS};
+if (typeof module === 'object' && module.exports) module.exports = {liveVoiceOn, liveVoiceJoin, liveVoiceClock, VOICE_BOX_SAY, LIVE_VOICE_SAY, LIVE_VOICE_DONE, LIVE_VOICE_MAX_SECS};

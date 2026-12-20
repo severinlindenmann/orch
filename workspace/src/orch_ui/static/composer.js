@@ -90,10 +90,8 @@ recorder:voice,destroy(){voice?.destroy();target.removeEventListener('dragenter'
    (5 minutes). Words only from speech recognition that runs on this computer; words:false skips it (a page that gets
    the words elsewhere, the new Focus message box through the relay: ORCH-696). A page may draw its own controls and
    call start()/stop()/cancel(): cancel() drops the recording (no onDone). onError's code: 'blocked' or 'none'.
-   onWords(heard, coming) (ORCH-4587): the words while you speak, from the same speech recognition on this computer:
-   heard = the words that are sure, coming = the words it still guesses at (shown lighter). level() is the sound now
-   (0 to 1, read from the microphone on this computer; 0 when not recording), for a page that draws the sound.
-   UI.voiceRecorder.localWords(lang) -> Promise<boolean>: whether this browser writes words down on this computer. */
+   level() (ORCH-4587) is the sound now (0 to 1, read from the microphone on this computer, nothing kept; 0 when not
+   recording or the browser cannot measure), for a page that draws the sound; level:true turns it on. */
 const VOICE_TYPES=[['audio/webm;codecs=opus','webm'],['audio/webm','webm'],['audio/ogg;codecs=opus','ogg'],['audio/mp4','m4a']];
 UI.voiceRecorder=(o={})=>{
  const MR=window.MediaRecorder,md=navigator.mediaDevices;if(!MR||!md||!md.getUserMedia)return null;
@@ -110,10 +108,13 @@ UI.voiceRecorder=(o={})=>{
  const level=()=>{if(!meter||!rec)return 0;meter.getByteTimeDomainData(samples);let sum=0;for(const v of samples){const d=(v-128)/128;sum+=d*d}return Math.min(1,Math.sqrt(sum/samples.length)*4)};
  async function listen(){  /* speech to words, only on this computer (Chrome's on-device recognition); else none */
   if(o.words===false)return;
-  const lang=o.lang||navigator.language||'en-US';if(!await UI.voiceRecorder.localWords(lang))return;
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR||!('processLocally' in SR.prototype)||typeof SR.available!=='function')return;
+  if(navigator.webdriver)return;/* a test browser has no on-device speech, and asking it crashed the headless one */
+  const lang=o.lang||navigator.language||'en-US';
+  try{if(await Promise.race([SR.available({langs:[lang],processLocally:true}),new Promise(r=>setTimeout(()=>r('slow'),1500))])!=='available')return}catch(_){return}
   if(!rec||rec.state!=='recording')return;
-  const SR=window.SpeechRecognition||window.webkitSpeechRecognition,r=new SR();r.lang=lang;r.processLocally=true;r.continuous=true;r.interimResults=!!o.onWords;
-  r.onresult=e=>{let coming='';for(let i=e.resultIndex;i<e.results.length;i++){const t=String(e.results[i][0]?.transcript||'').trim();if(!t)continue;if(e.results[i].isFinal)words.push(t);else coming+=(coming?' ':'')+t}o.onWords?.(words.join(' '),coming)};
+  const r=new SR();r.lang=lang;r.processLocally=true;r.continuous=true;r.interimResults=false;
+  r.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)words.push(e.results[i][0].transcript.trim())};
   r.onerror=()=>{};try{r.start();speech=r}catch(_){/* no words, the sound file is kept */}}
  async function start(){if(rec||gone||button.disabled)return;button.disabled=true;dropped=false;const ask=++reqs;asking=true;let got;
   try{got=await md.getUserMedia({audio:true})}catch(e){if(ask!==reqs||gone)return;asking=false;idle();const blocked=!!e&&(e.name==='NotAllowedError'||e.name==='SecurityError');o.onError?.(blocked?'The microphone is blocked. Allow it for this page in the browser, then record again.':'No microphone was found.',blocked?'blocked':'none');return}
@@ -132,7 +133,4 @@ UI.voiceRecorder=(o={})=>{
  button.onclick=()=>rec?stop():start();
  return {button,start,stop,cancel,level,secs:()=>rec?secs():0,get recording(){return !!rec},destroy(){gone=true;asking=false;reqs++;if(rec&&rec.state!=='inactive')rec.stop();release()}};
 };
-/* speech to words on this computer only (Chrome's on-device recognition); a test browser says no (asking crashed it) */
-UI.voiceRecorder.localWords=async(lang)=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR||!('processLocally' in SR.prototype)||typeof SR.available!=='function'||navigator.webdriver)return false;
- try{return await Promise.race([SR.available({langs:[lang||navigator.language||'en-US'],processLocally:true}),new Promise(r=>setTimeout(()=>r('slow'),1500))])==='available'}catch(_){return false}};
 document.addEventListener('DOMContentLoaded',()=>document.querySelectorAll('[data-composer-demo]').forEach(root=>UI.composer(root,root.dataset.composerDemo==='voice'?{voice:true,accept:[...DEMO_EXT,'webm','ogg','m4a'],attachLabel:'Add file'}:root.dataset.composerDemo==='box'?{layout:'box',interrupt:false,enterSends:true,sendLabel:'Send',placeholder:'Message your helper',hint:'Enter to send'}:root.dataset.composerDemo==='strip'?{layout:'box',voice:true,interrupt:false,sendStyle:'outline',sendLabel:'Add to ticket',attachLabel:'Choose files',placeholder:'Drop a mail, a link or a file, or paste',hint:''}:root.dataset.composerDemo==='row'?{layout:'row',interrupt:false,attachLabel:'Add files',sendLabel:'Send',placeholder:'Message the helper',hint:'Paste a screenshot or drop files here · up to 10 files, 25 MB each'}:{})));})();
