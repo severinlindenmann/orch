@@ -47,6 +47,11 @@
   /* ORCH-235: what a Waiting ticket waits for, in one line: "Waits until Mon 09:00 · The price list",
      "Waits for ORCH-12", "Waits: the supplier". `all` finds the other ticket, `stamp(at)` says a time. '' = nothing known. */
   function waitWords(t, all, stamp) {
+    // ORCH-4656: a ticket can wait on several things at once (any one wakes it): the first, then "+N waits"
+    const one = waitWordsOne(t, all, stamp), ws = t && t.status === 'waiting' && Array.isArray(t.waits) ? t.waits.length : 0;
+    return one && ws > 1 ? one + ' · +' + (ws - 1) + (ws === 2 ? ' wait' : ' waits') : one;
+  }
+  function waitWordsOne(t, all, stamp) {
     const w = (t && t.waiting_on) || {}, ref = typeof w.ref === 'string' ? w.ref.trim() : '';
     if (w.kind === 'ticket' && ref) {
       const other = arr(all).find(o => o && (o.id === ref || (o.key && String(o.key).toLowerCase() === ref.toLowerCase())));
