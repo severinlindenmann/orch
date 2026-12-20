@@ -7,7 +7,7 @@
 //   - Pages: a page the helper serves on this computer or made as a file, shown in a frame that runs no script.
 //   - Links: the links of its answers, the web pages it read, its pull requests; title, the real site, one line.
 // The panel lies over the chat, beside it from 1600 px, a sheet from below on a phone; it and the terminal
-// of ORCH-4586 (its .chat-term-open and term-close button) take turns. Escape closes the top layer only and focus goes back to where it came from.
+// of ORCH-4586 (pages/chatlive.js: its .chat-term-open and term-close button) take turns. Escape closes the top layer only and focus goes back to where it came from.
 // Where it comes from: the chat's messages (state.chat, helperchats.js) and the helper's own saved conversation
 // (GET /api/talk/<the chat's ticket>: each step's file, tool and page, secrets hidden by the server). A workspace
 // file and a change are read on the click (GET /api/chat-file/<ticket>, only what the session touched). Nothing is
@@ -266,7 +266,7 @@ if (typeof module === 'object' && module.exports) {
   }
   function chfOpen(from) {
     chfUi.open = true; chfUi.from = from || document.activeElement;
-    document.querySelector('.chat-page.chat-term-open [data-cw="term-close"]')?.click();  // the terminal makes room
+    document.querySelector('.chat-page.chat-term-open :is([data-clw="term-close"], [data-cw="term-close"])')?.click();  // the terminal makes room
     chfUi.focus = true;
     render();
   }
