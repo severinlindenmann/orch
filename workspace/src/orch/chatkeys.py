@@ -1,15 +1,15 @@
 """Connection and key cards in Chat (ORCH-4590, draft E screen 12): a password or key a helper made is kept in
 the key store of this workspace (outside the workspace, like every key), and the chat holds only a card with a
-reference to it. The person's signed-in dashboard session asks for the value on Show or Copy; nothing else ever
-reads it back (no command prints it to a helper or a terminal).
+reference to it. The person's signed-in dashboard session asks for the value on Show or Copy; nothing else
+ever reads it back (no command prints it to a helper or a terminal).
 
-One file per card: `<guarded orch home>/keys/<workspace>/chat/<id>.json` (0600, folder 0700, written as the key
-store writes: new file + rename). The value is in every value hider at once (keystore.all_needles -> needles), so a
-log, a run's screen, a diagnose report or a chat text that holds it is hidden or refused.
+One file per card: `<guarded orch home>/keys/<workspace>/chat/<id>.json` (0600, folder 0700, written as the
+key store writes: new file + rename). The value is in every value hider at once (keystore.all_needles ->
+needles), so a log, a run's screen, a diagnose report or a chat text that holds it is hidden or refused.
 
-States: ready (the value is kept), ended (its time ran out, or the helper ended it: the value is gone), deleted
-(the person deleted it; Undo brings it back for UNDO_S seconds, after that the value is gone for good).
-"""
+States: ready (the value is kept), ended (its time ran out, or the helper ended it: the value is gone),
+deleted (the person deleted it; Undo brings it back for UNDO_S seconds, after that the value is gone for
+good)."""
 
 from __future__ import annotations
 
@@ -33,7 +33,17 @@ ROW_MAX = 300
 TITLE_MAX = 80
 VALUE_MIN = 8  # as the key store: a shorter value would garble normal text when it is hidden
 VALUE_MAX = 4096
-CARD_FIELDS = ("kind", "id", "card", "title", "rows", "label", "used_by", "until", "added_by")  # what a card shows
+CARD_FIELDS = (
+    "kind",
+    "id",
+    "card",
+    "title",
+    "rows",
+    "label",
+    "used_by",
+    "until",
+    "added_by",
+)  # what a card shows
 NO_CARD = "There is no such card. It may have been made on another computer."
 
 
@@ -92,8 +102,8 @@ def _lock(d: Path):
 
 
 def _settle(doc: dict, now: float) -> bool:
-    """Drop a value whose time is over: its connection ended, or its Undo time after Delete passed. True when the
-    card changed (the caller writes it)."""
+    """Drop a value whose time is over: its connection ended, or its Undo time after Delete passed. True when
+    the card changed (the caller writes it)."""
     if "value" not in doc:
         return False
     if doc.get("deleted_at") and now - float(doc["deleted_at"]) >= UNDO_S:
@@ -117,7 +127,8 @@ def state(doc: dict | None) -> str:
 
 
 def _load(root: Path, cid: str, now: float | None = None) -> tuple[Path | None, dict | None]:
-    """(folder, card) with an over-time value dropped first (written back), or (None, None) when there is none."""
+    """(folder, card) with an over-time value dropped first (written back), or (None, None) when there is
+    none."""
     d = _dir(root, create=False)
     if d is None:
         return None, None
@@ -135,7 +146,8 @@ def _load(root: Path, cid: str, now: float | None = None) -> tuple[Path | None, 
 
 
 def _until(root: Path, text: str | None, now: float) -> float | None:
-    """--until: a time today ("18:00", in the workspace's time zone) or a full date and time; must be in the future."""
+    """--until: a time today ("18:00", in the workspace's time zone) or a full date and time; must be in the
+    future."""
     from orch import chat
 
     if not text:
@@ -151,7 +163,9 @@ def _until(root: Path, text: str | None, now: float) -> float | None:
             if at.tzinfo is None:
                 at = at.replace(tzinfo=tz)
     except ValueError:
-        raise Refused(f"'{text}' is not a time. Use e.g. --until 18:00 or --until 2026-12-21T09:00.") from None
+        raise Refused(
+            f"'{text}' is not a time. Use e.g. --until 18:00 or --until 2026-12-21T09:00."
+        ) from None
     when = at.timestamp()
     if when <= now:
         raise Refused("--until is in the past. Give a time that is still to come.")
@@ -166,7 +180,10 @@ def _rows(rows: list[str]) -> list[list[str]]:
         if not sep or not label or not value:
             raise Refused('A row is "Label=value", e.g. --row "Address=vnc://test-machine:5901".')
         if len(label) > LABEL_MAX or len(value) > ROW_MAX or "\n" in value:
-            raise Refused(f"A row's label has at most {LABEL_MAX} characters and its value one line of at most {ROW_MAX}.")
+            raise Refused(
+                f"A row's label has at most {LABEL_MAX} characters"
+                f" and its value one line of at most {ROW_MAX}."
+            )
         out.append([label, value])
     if len(out) > MAX_ROWS:
         raise Refused(f"A card has at most {MAX_ROWS} rows next to the hidden one.")
@@ -197,8 +214,8 @@ def keep(
     by: str = "helper",
 ) -> dict:
     """Keep `value` (a password or key the caller made) in the key store and return the card's id. Only the
-    hidden value is secret: the title, the rows and "used by" are shown as they are and are checked for secrets
-    like every chat text (a password in an address is refused)."""
+    hidden value is secret: the title, the rows and "used by" are shown as they are and are checked for
+    secrets like every chat text (a password in an address is refused)."""
     from orch import tickets
 
     now = time.time()
@@ -212,7 +229,8 @@ def keep(
         raise Refused("The value is one line. Give it on stdin.")
     if not VALUE_MIN <= len(value) <= VALUE_MAX:
         raise Refused(
-            f"The value has {VALUE_MIN} to {VALUE_MAX} characters (a shorter one cannot be hidden safely in records)."
+            f"The value has {VALUE_MIN} to {VALUE_MAX} characters"
+            " (a shorter one cannot be hidden safely in records)."
         )
     label = " ".join(str(label or ("Key" if kind == "key" else "Password")).split())
     if not label or len(label) > LABEL_MAX:
@@ -220,7 +238,12 @@ def keep(
     used_by = " ".join(str(used_by or "").split()) or None
     if used_by and len(used_by) > ROW_MAX:
         raise Refused(f"--used-by has at most {ROW_MAX} characters.")
-    shown = {"title": title, "rows": _rows(rows or []), "label": label, **({"used_by": used_by} if used_by else {})}
+    shown = {
+        "title": title,
+        "rows": _rows(rows or []),
+        "label": label,
+        **({"used_by": used_by} if used_by else {}),
+    }
     if _shows(value, [title, label, used_by, *(c for r in shown["rows"] for c in r)]):
         raise Refused("The hidden value is also in the card's shown text. Take it out of the title and rows.")
     tickets.no_secret(root, shown, "Chat card")
@@ -294,7 +317,9 @@ def _history(root: Path, who: str, line: str, strict: bool = False) -> None:
         tickets.apply_op(root, gid, lambda t: tickets.add_history(t, who, line), by=who)
     except (Refused, OSError):
         if strict:
-            raise Refused("orch could not write this in the Chat's history, so it shows nothing. Try again.") from None
+            raise Refused(
+                "orch could not write this in the Chat's history, so it shows nothing. Try again."
+            ) from None
 
 
 def _who_name(who: str) -> str:
@@ -302,8 +327,8 @@ def _who_name(who: str) -> str:
 
 
 def reveal(root: Path, cid: str, how: str, who: str) -> str:
-    """The value, for the person's own Show or Copy in the dashboard (renew.person_only checked by the caller).
-    Each one is a line in the Chat ticket's history, with the card's title only."""
+    """The value, for the person's own Show or Copy in the dashboard (renew.person_only checked by the
+    caller). Each one is a line in the Chat ticket's history, with the card's title only."""
     if how not in ("show", "copy"):
         raise Refused("Show or copy.")
     _, doc = _load(root, cid)
@@ -312,13 +337,17 @@ def reveal(root: Path, cid: str, how: str, who: str) -> str:
         raise Refused(
             {
                 "gone": NO_CARD,
-                "ended": "This connection has ended. Its password no longer works and is gone from the key store.",
+                "ended": "This connection has ended."
+                " Its password no longer works and is gone from the key store.",
                 "deleted": "This was deleted from the key store.",
             }[st]
         )
     verb = "showed" if how == "show" else "copied"
     _history(
-        root, who, f"{_who_name(who)} {verb} the {doc['label'].lower()} of the chat card \"{doc['title']}\".", strict=True
+        root,
+        who,
+        f'{_who_name(who)} {verb} the {doc["label"].lower()} of the chat card "{doc["title"]}".',
+        strict=True,
     )
     return doc["value"]
 
@@ -352,7 +381,7 @@ def delete(root: Path, cid: str, who: str, undo: bool = False) -> dict:
         root,
         who,
         f"{_who_name(who)} {'put back' if undo else 'deleted'} the {doc['label'].lower()} of the chat card "
-        f"\"{doc['title']}\" {'in' if undo else 'from'} the key store.",
+        f'"{doc["title"]}" {"in" if undo else "from"} the key store.',
     )
     return {"id": cid, "state": state(doc)}
 
@@ -372,14 +401,18 @@ def end(root: Path, cid: str, who: str) -> dict:
             doc["ended_at"] = time.time()
             _write(d, doc)
     if ended:  # a line on the Chat ticket: the page reads the Chat again and the card says Ended
-        _history(root, who, f"The connection \"{doc['title']}\" ended; its {doc['label'].lower()} is gone from the key store.")
+        _history(
+            root,
+            who,
+            f'The connection "{doc["title"]}" ended; its {doc["label"].lower()} is gone from the key store.',
+        )
     return {"id": cid, "state": state(doc)}
 
 
 def needles(root: Path) -> dict[str, str]:
-    """Every kept value, for output hiding and the secret scan (keystore.all_needles). Reads only: it runs inside
-    every writer, so it never takes the lock or writes; a value whose time is over stays hidden until a read of its
-    card drops it."""
+    """Every kept value, for output hiding and the secret scan (keystore.all_needles). Reads only: it runs
+    inside every writer, so it never takes the lock or writes; a value whose time is over stays hidden until a
+    read of its card drops it."""
     out: dict[str, str] = {}
     with contextlib.suppress(Refused, OSError):
         d = _dir(root, create=False)

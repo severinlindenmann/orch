@@ -87,18 +87,25 @@ def add_parsers(sub, common) -> None:
     x = s.add_parser(
         "keep",
         parents=[common],
-        help="keep a password or key you made (on stdin) for a card in Chat: orch chat reply ... --ref connection:<id>",
+        help="keep a password or key you made (on stdin) for a card in Chat:"
+        " orch chat reply ... --ref connection:<id>",
     )
     x.add_argument("title", help="what it is, e.g. Remote screen for the test machine")
     x.add_argument("--kind", choices=("screen", "login", "key"), default="login", help="the card's picture")
     x.add_argument(
-        "--row", action="append", default=[], metavar="LABEL=VALUE", help="a shown row, e.g. User=demo (up to 4)"
+        "--row",
+        action="append",
+        default=[],
+        metavar="LABEL=VALUE",
+        help="a shown row, e.g. User=demo (up to 4)",
     )
     x.add_argument("--secret-label", help="the hidden row's name (default: Password; Key for --kind key)")
     x.add_argument("--until", help="when it stops working: 18:00 today, or 2026-12-21T09:00")
     x.add_argument("--used-by", help="who uses it, e.g. Helper · ORCH-612")
     x = s.add_parser(
-        "kept", parents=[common], help="a kept card: end (the helper closed it); show, copy, delete, undo (the person)"
+        "kept",
+        parents=[common],
+        help="a kept card: end (the helper closed it); show, copy, delete, undo (the person)",
     )
     x.add_argument("id", help="the card's id (ck_...)")
     x.add_argument("action", choices=("end", "show", "copy", "delete", "undo"))
@@ -298,7 +305,7 @@ def dispatch(args, root: Path) -> bool:
         r = chatkeys.keep(
             root, args.title, value, args.kind, args.row, args.secret_label, args.until, args.used_by, by=who
         )
-        _out(args, r, f"Kept. Put the card in your answer: orch chat reply \"<text>\" --ref {r['ref']}")
+        _out(args, r, f'Kept. Put the card in your answer: orch chat reply "<text>" --ref {r["ref"]}')
     elif args.sub == "kept":
         from orch import chatkeys, renew
 
@@ -315,7 +322,13 @@ def dispatch(args, root: Path) -> bool:
         else:
             renew.person_only(root, who)
             r = chatkeys.delete(root, args.id, who, undo=args.action == "undo")
-            _out(args, r, "Put back." if args.action == "undo" else "Deleted from the key store. Undo: orch chat kept <id> undo")
+            _out(
+                args,
+                r,
+                "Put back."
+                if args.action == "undo"
+                else "Deleted from the key store. Undo: orch chat kept <id> undo",
+            )
     elif args.sub == "make-ticket":
         # the phone path calls chat.make_ticket in this process with the relay-authenticated sender instead
         # (relay._apply_proposal_answer).
@@ -328,7 +341,12 @@ def dispatch(args, root: Path) -> bool:
         if not tickets._helper_tool():
             raise Refused("Only the helper answers with this. Write in Chat from the dashboard.")
         refs = [
-            {"kind": k, {"ticket": "key", "reference": "url", "proposal": "title", "connection": "id"}.get(k, "path"): v}
+            {
+                "kind": k,
+                {"ticket": "key", "reference": "url", "proposal": "title", "connection": "id"}.get(
+                    k, "path"
+                ): v,
+            }
             for k, _, v in (r.partition(":") for r in args.ref)
         ]
         card = {"about": args.about, "done_when": args.done_when, "steps": args.step}

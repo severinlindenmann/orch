@@ -2654,7 +2654,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(403, why.encode(), "text/plain; charset=utf-8")
         if not self._owner_session():
             return self._send(
-                403, b"Only the workspace owner sees a kept password, signed in here.", "text/plain; charset=utf-8"
+                403,
+                b"Only the workspace owner sees a kept password, signed in here.",
+                "text/plain; charset=utf-8",
             )
         try:
             n = int(self.headers.get("Content-Length") or "")
@@ -2674,7 +2676,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if code != 200:
             return self._send(code, text.encode(), "text/plain; charset=utf-8")
         return self._send(
-            200, json.dumps(out).encode(), "application/json", {"Cache-Control": "no-store", "Pragma": "no-cache"}
+            200,
+            json.dumps(out).encode(),
+            "application/json",
+            {"Cache-Control": "no-store", "Pragma": "no-cache"},
         )
 
     def _voice_words(self):

@@ -69,7 +69,9 @@ def test_the_value_comes_back_for_the_owner_only_and_is_never_cached(tmp_path, k
         code, body, headers = post(base, {"id": CID, "how": "show"})
         assert code == 200 and json.loads(body) == {"value": "not-a-real-password"}
         assert headers.get("Cache-Control") == "no-store"
-        assert post(base, {"id": CID, "how": "show"}, secret="wrong")[0] == 403  # a script without the page secret
+        assert (
+            post(base, {"id": CID, "how": "show"}, secret="wrong")[0] == 403
+        )  # a script without the page secret
         assert post(base, {"id": CID, "how": "show"}, origin=False)[0] == 403  # not the page
         assert post(base, b"{not json")[0] == 400
         assert len(kept) == 1
@@ -92,9 +94,13 @@ def test_chat_key_runs_the_core_with_the_grant_and_hands_back_the_value(tmp_path
 
     def run(cmd, fds, **kw):
         seen["cmd"], seen["fds"] = cmd, fds
-        return subprocess.CompletedProcess(cmd, 0, json.dumps({"id": CID, "value": "not-a-real-password"}), "")
+        return subprocess.CompletedProcess(
+            cmd, 0, json.dumps({"id": CID, "value": "not-a-real-password"}), ""
+        )
 
-    monkeypatch.setattr(actions, "_person_env", lambda root, b, op, s: (seen.setdefault("op", op) and {}, (7,)))
+    monkeypatch.setattr(
+        actions, "_person_env", lambda root, b, op, s: (seen.setdefault("op", op) and {}, (7,))
+    )
     monkeypatch.setattr(actions, "_run_with_fds", run)
     code, _, out = actions.chat_key(tmp_path, "orch", {"id": CID, "how": "copy"}, session=True)
     assert code == 200 and out == {"value": "not-a-real-password"}
@@ -102,7 +108,11 @@ def test_chat_key_runs_the_core_with_the_grant_and_hands_back_the_value(tmp_path
     assert seen["cmd"][-6:-3] == ["kept", CID, "copy"] and seen["cmd"][-1] == "--json"
     with pytest.raises(actions.NeedsPerson):
         actions.chat_key(tmp_path, "orch", {"id": CID, "how": "copy"}, session=False)
-    for bad in ({"id": "ck_x", "how": "show"}, {"id": CID, "how": "print"}, {"id": CID, "how": "show", "x": 1}):
+    for bad in (
+        {"id": "ck_x", "how": "show"},
+        {"id": CID, "how": "print"},
+        {"id": CID, "how": "show", "x": 1},
+    ):
         with pytest.raises(actions.BadRequest):
             actions.chat_key(tmp_path, "orch", bad, session=True)
 
@@ -110,6 +120,11 @@ def test_chat_key_runs_the_core_with_the_grant_and_hands_back_the_value(tmp_path
 def test_delete_and_undo_are_person_ops_without_a_value():
     assert "chat.key.delete" in actions.PERSON_GRANT_OPS and "chat.key.show" in actions.PERSON_GRANT_OPS
     assert actions.build_argv("chat.key.delete", {"id": CID}, None)[:4] == ["chat", "kept", CID, "delete"]
-    assert actions.build_argv("chat.key.delete", {"id": CID, "undo": True}, None)[:4] == ["chat", "kept", CID, "undo"]
+    assert actions.build_argv("chat.key.delete", {"id": CID, "undo": True}, None)[:4] == [
+        "chat",
+        "kept",
+        CID,
+        "undo",
+    ]
     with pytest.raises(actions.BadRequest):
         actions.build_argv("chat.key.show", {"id": CID}, None)  # never an op: its answer would be kept

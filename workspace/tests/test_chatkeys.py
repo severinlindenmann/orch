@@ -1,5 +1,5 @@
-"""ORCH-4590: a password or key a helper made is kept in the key store and shown in Chat as a card; the chat text,
-the chat files, the workspace and the CLI's own output never hold the value."""
+"""ORCH-4590: a password or key a helper made is kept in the key store and shown in Chat as a card; the chat
+text, the chat files, the workspace and the CLI's own output never hold the value."""
 
 import io
 import json
@@ -47,7 +47,9 @@ def test_a_helper_keeps_a_password_and_answers_with_its_card(proj, run, monkeypa
     gid = _helper(proj, monkeypatch)
     kept = _keep(run, monkeypatch)
     assert kept["ref"] == "connection:" + kept["id"] and PW not in json.dumps(kept)
-    code, out, err = run("chat", "reply", "Done. Open the address and sign in.", "--ticket", gid, "--ref", kept["ref"])
+    code, out, err = run(
+        "chat", "reply", "Done. Open the address and sign in.", "--ticket", gid, "--ref", kept["ref"]
+    )
     assert code == 0, (out, err)
     msg = chat.read_day(proj, chat.day_key(proj))["messages"][-1]
     card = msg["refs"][0]
@@ -130,7 +132,16 @@ def test_a_connection_ends_by_its_time_or_by_the_helper(proj, run, monkeypatch):
 def test_a_key_card_and_a_past_time(proj, run, monkeypatch):
     _helper(proj, monkeypatch)
     monkeypatch.setattr(sys, "stdin", io.StringIO("key-EXAMPLE-0123456789"))
-    code, out, _ = run("chat", "keep", "Key for the mail service", "--kind", "key", "--used-by", "Helper · ORCH-612", "--json")
+    code, out, _ = run(
+        "chat",
+        "keep",
+        "Key for the mail service",
+        "--kind",
+        "key",
+        "--used-by",
+        "Helper · ORCH-612",
+        "--json",
+    )
     card = chatkeys.card(proj, json.loads(out)["id"])
     assert code == 0 and card["label"] == "Key" and card["used_by"] == "Helper · ORCH-612"
     monkeypatch.setattr(sys, "stdin", io.StringIO(PW))
@@ -145,7 +156,11 @@ def test_an_unknown_card_is_dropped_from_a_reply(proj, run, monkeypatch):
 
 def test_the_value_hidden_in_a_row_in_another_form_is_refused(proj, run, monkeypatch):
     _helper(proj, monkeypatch)
-    for row in (f"Address=vnc://u:{PW.replace('-', '%2D')}@host", f"Note={PW.upper()}", "User=" + " ".join(PW)):
+    for row in (
+        f"Address=vnc://u:{PW.replace('-', '%2D')}@host",
+        f"Note={PW.upper()}",
+        "User=" + " ".join(PW),
+    ):
         monkeypatch.setattr(sys, "stdin", io.StringIO(PW))
         code, out, err = run("chat", "keep", "T", "--row", row, "--json")
         assert code == 2 and PW not in out + err, row
