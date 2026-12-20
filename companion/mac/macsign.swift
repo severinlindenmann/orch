@@ -419,8 +419,9 @@ final class MacSignPanelView: NSView {
     /// A session started or resumed (s) or is no longer running (nil).
     func show(_ s: MacSession?) {
         guard let s else {
-            // the owner's own stop comes right after this as showStopped; otherwise it ended
-            DispatchQueue.main.async { [weak self] in self?.settle() }
+            // the core already holds the stop: the owner's own stop is resumable (showStopped follows at once),
+            // any other stop ends the sign here (no gap in which a tick could hide it)
+            settle()
             return
         }
         let now = macMono()
@@ -457,6 +458,7 @@ final class MacSignPanelView: NSView {
         ended = (sid, reason, used, macSignEndedCloses(reason).map { now + $0 })
         stoppedSid = nil
         tick()
+        startTimer()  // the 10 s close of an ended panel needs the clock
     }
 
     private func startTimer() {
@@ -470,7 +472,10 @@ final class MacSignPanelView: NSView {
     func tick() {
         defer { onChange() }
         let now = macMono()
-        if let (s, waiting) = running(), let f = facts[s.sid] {
+        if let (s, waiting) = running() {
+            // a running session always has its sign, even if it reached the core without show(_:) (fail visible)
+            if facts[s.sid] == nil { show(s); return }
+            let f = facts[s.sid]!
             let front = frontApp()
             let inSession = s.apps.contains(front.bundle.lowercased())
             draw(f, .running(left: s.ends - now, waiting: waiting, front: front.name, frontInSession: inSession))
