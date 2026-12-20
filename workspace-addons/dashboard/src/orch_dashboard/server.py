@@ -1865,6 +1865,18 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/chat/days":  # History: the days that have texts, newest first
             d = load_chat_days(self.root, self.orch_bin)
             return self._send(200, json.dumps(d if d is not None else []).encode(), "application/json")
+        if (
+            path == "/api/chat/pick"
+        ):  # ORCH-4588: the @ list (and Work on a ticket), searched as the person types
+            from .data import load_chat_pick
+
+            qs = parse_qs(query or "")
+            d = load_chat_pick(
+                self.root, self.orch_bin, (qs.get("q") or [""])[0], (qs.get("for") or ["at"])[0]
+            )
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
         m = re.fullmatch(r"/api/chat/one/(m_[a-z0-9]{10,64})", path)
         if m:  # ORCH-4585: one chat of the list, read only
             d = load_chat_one(self.root, self.orch_bin, m.group(1))
@@ -2114,7 +2126,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|chatwork|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)

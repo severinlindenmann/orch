@@ -2224,7 +2224,14 @@ def plan(
             f"{config.live_idle_minutes(root)} minutes, so its cache is gone."
         )
     model = None
-    if a.get("model_args") and ticket.get("general") is not True:  # Chat keeps the tool's own setting
+    if a.get("model_args") and ticket.get("general") is True and not prepare:
+        from orch import (
+            chatlist,
+        )  # ORCH-4588: the model the newest Chat message asked for (None: the tool's own)
+
+        with contextlib.suppress(Exception):
+            model = chatlist.next_model(root)
+    elif a.get("model_args") and ticket.get("general") is not True:  # Chat keeps the tool's own setting
         if prepare:
             from orch import modelpick
 
