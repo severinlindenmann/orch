@@ -178,6 +178,33 @@ def test_ids_and_text_are_checked(act_server, act_orch):
     assert acts(act_orch) == []
 
 
+def test_chat_list_ops_argv():
+    """ORCH-4585: the list of chats and its card build plain argv (no flag from a value)."""
+    m = "m_abcdefghijkl"
+    assert actions.OPS["chat.say"]({"text": "hi", "chat": m, "id": "m_" + "a" * 16}) == (
+        ["chat", "say"],
+        ["--chat=" + m, "--id=m_" + "a" * 16],
+        ["hi"],
+    )
+    assert actions.OPS["chat.say"]({"text": "hi", "new": True, "chat": m})[1] == ["--new"]
+    assert actions.OPS["chat.pin"]({"chat": m, "on": False}) == (["chat", "pin", m], ["--off"], [])
+    assert actions.OPS["chat.delete"]({"chat": m, "undo": True}) == (["chat", "delete", m], ["--undo"], [])
+    assert actions.OPS["chat.make"]({"chat": m, "kind": "epic", "steps": ["-x"]}) == (
+        ["chat", "make", m],
+        ["--kind", "epic", "--step=-x"],
+        [],
+    )
+    for op, args in (
+        ("chat.pin", {"chat": "--help"}),
+        ("chat.rate", {"id": m, "value": "great"}),
+        ("chat.make", {"chat": m, "kind": "folder"}),
+        ("chat.say", {"text": "x", "id": "m_short"}),
+        ("chat.say", {"text": "x", "ticket": "t_abcdef", "chat": m}),
+    ):
+        with pytest.raises(actions.BadRequest):
+            actions.OPS[op](args)
+
+
 def test_argv_snapshot_per_op(act_server, act_orch):
     me = "human:" + re.sub(r"[^A-Za-z0-9_.@ -]", "_", getpass.getuser())[:64]
     common = ["--by", me, "--json"]

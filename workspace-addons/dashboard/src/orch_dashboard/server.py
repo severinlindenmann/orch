@@ -41,6 +41,7 @@ from .data import (
     load_addons,
     load_chat_day,
     load_chat_days,
+    load_chat_one,
     load_links,
     load_services,
     load_state,
@@ -1857,6 +1858,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/chat/days":  # History: the days that have texts, newest first
             d = load_chat_days(self.root, self.orch_bin)
             return self._send(200, json.dumps(d if d is not None else []).encode(), "application/json")
+        m = re.fullmatch(r"/api/chat/one/(m_[a-z0-9]{10,64})", path)
+        if m:  # ORCH-4585: one chat of the list, read only
+            d = load_chat_one(self.root, self.orch_bin, m.group(1))
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
         m = re.fullmatch(r"/api/chat/day/(\d{4}-\d{2}-\d{2})", path)
         if m:  # one day, read only
             d = load_chat_day(self.root, self.orch_bin, m.group(1))

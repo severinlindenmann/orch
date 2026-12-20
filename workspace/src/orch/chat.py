@@ -480,7 +480,7 @@ def say(
     back = chatlist.context_line(root, chat) if chat and chatlist.resumes(root, chat) else ""
     gid = tickets.ensure_general(root, who)
     kept = chat_files(root, gid, files)
-    told = "\n\n".join(x for x in (back, text, files_line(gid, kept)) if x)
+    told = "\n\n".join(x for x in (text, files_line(gid, kept)) if x)  # the person's words, as written
     # the phones get the words and the file names, never a folder on this computer
     shown = "\n\n".join(x for x in (text, ", ".join(f["name"] for f in kept)) if x)
     if mid is not None:
@@ -493,7 +493,16 @@ def say(
     tickets.apply_op(
         root, gid, lambda t: tickets.add_history(t, who, told, tickets.PERSON_VIA, chat=True, mid=mid), by=who
     )
-    runs.pending_add(root, gid, who, "message", told, tickets.PERSON_VIA, "p_" + mid[2:])
+    # the helper alone also gets where the talk was (an older chat): orch's line, never the person's history
+    runs.pending_add(
+        root,
+        gid,
+        who,
+        "message",
+        "\n\n".join(x for x in (back, told) if x),
+        tickets.PERSON_VIA,
+        "p_" + mid[2:],
+    )
     sent = None
     with contextlib.suppress(Refused, OSError):
         sent = relay.send_text(
@@ -548,7 +557,10 @@ def reply(
     if not text or len(text) > MAX_TEXT:
         raise Refused("A Chat text has 1 to 20000 characters.")
     short = tickets.clean_summary(summary) or msgsummary.require(text, None, "Chat answer")  # ORCH-2539
-    tickets.no_secret(root, {"text": text, **({"summary": short} if short else {})}, "Chat text")
+    follow = [" ".join(str(f).split())[:120] for f in (follow or []) if str(f or "").strip()][:3]
+    tickets.no_secret(
+        root, {"text": text, **({"summary": short} if short else {}), "follow": follow}, "Chat text"
+    )
     gid = tickets.general_id(root)
     if not gid or tickets.resolve(root, ticket) != gid:
         raise Refused("A Chat answer belongs to the Chat ticket.")

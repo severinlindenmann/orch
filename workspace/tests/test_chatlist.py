@@ -64,6 +64,8 @@ def test_going_back_to_an_older_chat_tells_the_helper_its_last_lines(proj, run):
     told = runs.human_waiting(proj, gid)[-1]["text"]
     assert 'earlier chat, "Price list for the partners"' in told
     assert "You: The list has 12 items." in told and told.endswith("Add one more item")
+    history = [h.get("text") for h in tickets.load(proj, gid)["history"]]
+    assert history[-1] == "Add one more item"  # the context is the helper's alone, not the person's words
 
 
 def test_a_send_with_its_own_id_is_kept_once(proj, run):
