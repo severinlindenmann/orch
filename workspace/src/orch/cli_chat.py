@@ -49,6 +49,18 @@ def add_parsers(sub, common) -> None:
         metavar="NAME",
         help="a file already attached to the Chat ticket that goes with the message (repeat)",
     )
+    x.add_argument(
+        "--mention",
+        action="append",
+        default=[],
+        metavar="KIND:ID",
+        help="a pick from the @ list (ticket, space, workspace, person, helper), repeat",
+    )
+    x.add_argument("--on", metavar="KIND:ID", help="a new chat works on this ticket or space")
+    x.add_argument(
+        "--anyway", action="store_true", help="with --on: someone else's ticket, the person said yes"
+    )
+    x.add_argument("--model", help="a new chat answers on: auto, fast, best, haiku, sonnet or opus")
     x = s.add_parser("reply", parents=[common], help="the helper answers in Chat (with or without a phone)")
     x.add_argument("text")
     x.add_argument("--ticket", help="the Chat ticket, or a ticket whose chat you answer")
@@ -72,6 +84,22 @@ def add_parsers(sub, common) -> None:
         "--step", action="append", default=[], help="with --ref proposal: one step (repeat, up to 8)"
     )
     x = s.add_parser("chats", parents=[common], help="the list of chats, newest first")
+    x = s.add_parser(
+        "pick", parents=[common], help="the @ list: tickets, spaces, workspaces, people, helpers"
+    )
+    x.add_argument("q", nargs="?", default="", help="words to search for")
+    x.add_argument(
+        "--for", dest="purpose", choices=("at", "work"), default="at", help="work: tickets and spaces"
+    )
+    x = s.add_parser("on", parents=[common], help="a chat works on a ticket or a space (--leave: on nothing)")
+    x.add_argument("chat")
+    x.add_argument("target", nargs="?", help="ticket key or id, or space:<id>")
+    x.add_argument("--leave", action="store_true", help="the chat works on nothing again")
+    x.add_argument("--anyway", action="store_true", help="someone else's ticket: the person said yes")
+    x = s.add_parser("model", parents=[common], help="the model a chat answers on")
+    x.add_argument("chat")
+    x.add_argument("model", choices=("auto", "fast", "best", "haiku", "sonnet", "opus"))
+    x = s.add_parser("meter", parents=[common], help="the Chat helper's memory, fast replies and cost")
     x = s.add_parser("show", parents=[common], help="one chat's messages")
     x.add_argument("chat")
     x = s.add_parser("name", parents=[common], help="rename a chat (empty: its first words again)")
@@ -155,7 +183,7 @@ def dispatch(args, root: Path) -> bool:
     if args.cmd != "chat":
         return False
     if args.sub == "status":
-        d = chat.status(root)
+        d = chat.status(root, by=getattr(args, "by", None))
         a = d["activity"]
         _out(args, d, f"{d['helper']}: {len(d['messages'])} texts today, {a['phone_today']} from your phone.")
     elif args.sub == "id":
@@ -287,7 +315,20 @@ def dispatch(args, root: Path) -> bool:
             return True
         if args.name:
             raise Refused("--name goes with --ticket.")
-        r = chat.say(root, args.text, who, new=args.new, files=args.file, chat=args.chat, mid=args.mid)
+        if args.anyway and not args.on:
+            raise Refused("--anyway goes with --on.")
+        r = chat.say(
+            root,
+            args.text,
+            who,
+            new=args.new,
+            files=args.file,
+            chat=args.chat,
+            mid=args.mid,
+            mentions=[_kind_id(m) for m in args.mention],
+            on={**_kind_id(args.on), "anyway": args.anyway} if args.on else None,
+            model=args.model,
+        )
         _out(
             args, r, "Sent." if r["sent"] else "Saved. It reaches your phone once the workspace is connected."
         )
@@ -298,17 +339,70 @@ def dispatch(args, root: Path) -> bool:
     return True
 
 
-CHAT_LIST_SUBS = ("chats", "show", "name", "pin", "delete", "seen", "rate", "again", "card", "make", "unmake")
+CHAT_LIST_SUBS = (
+    "chats",
+    "show",
+    "name",
+    "pin",
+    "delete",
+    "seen",
+    "rate",
+    "again",
+    "card",
+    "make",
+    "unmake",
+    "pick",
+    "on",
+    "model",
+    "meter",
+)
+
+
+def _kind_id(value: str) -> dict:
+    """KIND:ID from the command line ({kind, id}); a bare ticket key or id is a ticket."""
+    kind, sep, ref = str(value or "").partition(":")
+    return {"kind": kind, "id": ref} if sep else {"kind": "ticket", "id": kind}
+
+
+def _dispatch_work(args, root: Path, who: str | None) -> None:
+    """ORCH-4588: the @ list, a chat on a ticket, a chat's model, the helper's memory."""
+    from orch import chatlist, chatmeter, chatpick
+
+    s = args.sub
+    if s == "pick":
+        d = chatpick.candidates(root, args.q, args.purpose, who)
+        lines = [f"{g['name']}: " + ", ".join(i["label"] for i in g["items"]) for g in d["groups"]]
+        _out(args, d, "\n".join(lines) or "Nothing found.")
+    elif s == "on":
+        if args.leave == bool(args.target):
+            raise Refused("Name a ticket (or space:<id>), or --leave.")
+        if args.leave:
+            d = chatlist.work_on(root, args.chat, None, None, by=who)
+            _out(args, d, "Back to a free chat.")
+            return
+        kind, ref = ("space", args.target[6:]) if args.target.startswith("space:") else ("ticket", "")
+        if kind == "ticket":
+            ref = tickets.resolve(root, args.target)
+        d = chatlist.work_on(root, args.chat, kind, ref, args.anyway, who)
+        _out(args, d, f"Now working on {d['on']['label']}.")
+    elif s == "model":
+        d = chatlist.set_model(root, args.chat, args.model, who)
+        _out(args, d, f"This chat answers on {args.model}.")
+    else:
+        d = chatmeter.reading(root)
+        _out(args, d, f"Memory {d['pct']}% full." if d else "Nothing to show yet.")
 
 
 def _dispatch_chats(args, root: Path) -> None:
     """The list of chats (ORCH-4585): what the Chat page does to a chat."""
     from orch import chatlist
 
-    who = tickets.acting_by(args) if args.sub not in ("chats", "show", "card") else None
+    who = tickets.acting_by(args) if args.sub not in ("chats", "show", "card", "meter") else None
     s = args.sub
-    if s == "chats":
-        d = chatlist.chats(root)
+    if s in ("pick", "on", "model", "meter"):
+        _dispatch_work(args, root, who)
+    elif s == "chats":
+        d = chatlist.chats(root, by=getattr(args, "by", None))
         _out(
             args,
             d,
@@ -316,7 +410,7 @@ def _dispatch_chats(args, root: Path) -> None:
             or "No chats yet.",
         )
     elif s == "show":
-        d = chatlist.messages(root, args.chat)
+        d = chatlist.messages(root, args.chat, getattr(args, "by", None))
         _out(args, d, "\n".join(f"{m['by']}: {m.get('text', '')}" for m in d["messages"]))
     elif s == "name":
         d = chatlist.rename(root, args.chat, args.title, who)
