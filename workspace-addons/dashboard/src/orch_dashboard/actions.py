@@ -1316,6 +1316,64 @@ def _mid(v, what="message") -> str:
     return v
 
 
+# ORCH-4590: a connection or key card in Chat. Delete and its Undo are ops (the person's grant, PERSON_GRANT_OPS);
+# Show and Copy are the route /api/chat/key (chat_key below): the value is never in a click's kept answer.
+CHAT_KEY_ID = re.compile(r"ck_[0-9a-f]{16}")
+
+
+def _chat_key_id(v) -> str:
+    if not isinstance(v, str) or not CHAT_KEY_ID.fullmatch(v):
+        raise BadRequest("That is not a card.")
+    return v
+
+
+def _chat_key_delete(a):
+    _only(a, ("id", "undo"))
+    return ["chat", "kept", _chat_key_id(a.get("id")), "undo" if _flag(a.get("undo")) else "delete"], [], []
+
+
+def chat_key(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:
+    """Show or Copy on a card (POST /api/chat/key): `orch chat kept <id> show|copy --json` with the person's
+    grant, the value read from its answer and handed only to this request (never logged, never kept as a click's
+    answer, never in the state). The server checks first that it is the owner's own session, not an add-on page."""
+    if not isinstance(args, dict):
+        raise BadRequest("The arguments must be an object.")
+    _only(args, ("id", "how"))
+    if not session:
+        raise NeedsPerson(SIGNIN)
+    cid, how = _chat_key_id(args.get("id")), args.get("how")
+    if how not in ("show", "copy"):
+        raise BadRequest("Show or copy.")
+    if not orch_bin:
+        raise Unavailable("The orch command is not available here.")
+    env, fds = _person_env(root, orch_bin, "chat.key.show", session)
+    try:
+        r = _run_with_fds(
+            [*argv0(orch_bin), "chat", "kept", cid, how, "--by", actor(root), "--json"],
+            fds,
+            check=False,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        return 504, "That took too long. Please try again.", None
+    except OSError:
+        raise Unavailable("The orch command could not be started.") from None
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        out = None
+    if r.returncode == 0 and isinstance(out, dict) and isinstance(out.get("value"), str):
+        return 200, "", {"value": out["value"]}
+    msg = out.get("error") if isinstance(out, dict) else None
+    if not msg:
+        msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")
+    return 422, str(msg)[:300], None
+
+
 # ORCH-4585: what the person does to a chat in the list (rename, pin, delete with Undo, read), to an answer
 # (Good / Not good, Try again) and making a chat a ticket, a space or an epic (and Undo right after).
 def _chat_name(a):
@@ -2634,6 +2692,7 @@ OPS = {
     "chat.again": _chat_again,
     "chat.card": _chat_card,
     "chat.make": _chat_make,
+    "chat.key.delete": _chat_key_delete,  # ORCH-4590: Delete from the key store, and its Undo
     "chat.unmake": _chat_unmake,
     "chat.move": _chat_move,
     "inbox.put": _inbox_put,
@@ -3587,6 +3646,8 @@ PERSON_GRANT_OPS = frozenset(
     {
         "logins.renew",
         "logins.status",
+        "chat.key.delete",  # ORCH-4590: Delete and Undo on a card in Chat (chatkeys.delete: renew.person_only)
+        "chat.key.show",  # Show and Copy (chat_key, through /api/chat/key)
         "run.local",  # ORCH-3272: a "!" line runs only for the signed-in person (orch run local refuses without)
         "run.local.stop",
         "card.once",  # ORCH-3274: Run once, and Allow without asking / Remove (the person's clicks only)

@@ -815,4 +815,7 @@ def all_needles(root: Path) -> dict[str, str | dict | list]:
     from orch import mcpsignin  # MCP sign-in tokens (ORCH-4406): tokens in the key store's mcp/ folder
 
     out.update(mcpsignin.needles(root))
+    from orch import chatkeys  # passwords and keys a helper kept for a card in Chat (ORCH-4590)
+
+    out.update(chatkeys.needles(root))
     return out
