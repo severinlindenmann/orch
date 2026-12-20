@@ -28,7 +28,7 @@ def test_a_call_is_noted_once_cleaned_and_without_secrets(proj):
     raw = f"Payment received\napi_key={fake}\nsee https://evil.example/x"
     wl.note(proj, msg("m_1", "wh_0000000001", raw))
     wl.note(proj, msg("m_1", "wh_0000000001", "something else"))  # the same message again
-    log = json.loads(proj.joinpath(*wc.STATE, wl.LOG).read_text())
+    log = json.loads(proj.joinpath(*wc.STATE, wl.LOG).read_text(encoding="utf-8"))
     assert list(log) == ["m_1"]
     rec = log["m_1"]
     assert rec["webhook"] == "wh_0000000001" and rec["kind"] == "call" and rec["size"] == len(raw.encode())
@@ -55,7 +55,7 @@ def test_a_long_call_is_cut_and_an_inbox_file_keeps_its_name(proj):
             "body": {"inbox": True, "file": {"name": "letter\u202e.pdf", "size": 640}, "text": "Scan"},
         },
     )
-    log = json.loads(proj.joinpath(*wc.STATE, wl.LOG).read_text())
+    log = json.loads(proj.joinpath(*wc.STATE, wl.LOG).read_text(encoding="utf-8"))
     assert len(log["m_3"]["preview"]) == wl.PREVIEW + 1 and log["m_3"]["preview"].endswith("…")
     assert log["m_4"]["kind"] == "file" and log["m_4"]["size"] == 640 and "\u202e" not in log["m_4"]["file"]
 
@@ -65,7 +65,7 @@ def test_old_records_go_after_three_days(proj, monkeypatch):
     real = wl._now
     monkeypatch.setattr(wl, "_now", lambda: real() + wl.KEEP_SECS + 60)
     wl.note(proj, msg("m_new", "wh_0000000001", "y"))
-    assert list(json.loads(proj.joinpath(*wc.STATE, wl.LOG).read_text())) == ["m_new"]
+    assert list(json.loads(proj.joinpath(*wc.STATE, wl.LOG).read_text(encoding="utf-8"))) == ["m_new"]
 
 
 @pytest.fixture
@@ -157,9 +157,9 @@ def test_calls_before_check_first_read_not_checked_and_ties_keep_the_newest_firs
     wl.note(proj, msg("m_b", wid, "second"))
     flags = proj.joinpath(*wc.STATE, wc.FLAGS)
     wc.mark(proj, wid, t["id"])
-    d = json.loads(flags.read_text())
+    d = json.loads(flags.read_text(encoding="utf-8"))
     d["webhooks"][wid]["at"] = "2999-01-01T00:00:00Z"  # set to check first after these calls
-    flags.write_text(json.dumps(d))
+    flags.write_text(json.dumps(d), encoding="utf-8")
     v = json.loads(run("relay", "webhook", "view", "--json")[1])
     assert [c["id"] for c in v["calls"]] == ["m_b", "m_a"]
     assert {(c["check"], c["did"]) for c in v["calls"]} == {("none", "arrived")}
