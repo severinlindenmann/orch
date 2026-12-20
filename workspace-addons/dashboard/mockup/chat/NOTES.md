@@ -112,3 +112,24 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 - `chat-workspace.html` (ORCH-3471, owner 16 Dec): a text from another workspace that orch sorted carries the same
   Sorted for you line with Move as a phone text in `chat.html`, in place of "Picked up". The key in the "Where does
   this go?" card buttons uses the kit's `.key` (never wraps at 390).
+
+## Chat with your helper as a list of chats (ORCH-4585, 20 Dec)
+
+The owner picked draft E (round 6) of ORCH-4569 on 20 Dec (`draft/chat-4569` @9c2fee4e7, pictures on ORCH-4569). These
+pages are that pick as the product now draws it: the page's own markup taken from the running dashboard on sample
+data, no scripts, the master and dashboard sheets only (the draft's `draft.css` looks moved into the master,
+`components.css` "Chat with your helper", with a gallery entry `#helper-chats`).
+
+- `chat-start.html`: New chat. "What can your helper do for you?" with four starters; the box is ready.
+- `chat-quick.html`: a quick question. Your words in a bubble on the right, the answer as plain text with Copy, Try
+  again, Good and Not good (shown on hover, always on the newest answer) and the follow-up questions the helper gave.
+  The list beside it: Pinned, Today, Yesterday, Earlier, a dot for a new answer, "Workspaces and tickets" below.
+- `chat-ticket-card.html`: the card under the chat, filled in by the helper (name, About, Done when, steps), with Make
+  ticket and start, Only make it, Make it bigger (One ticket, A space, An epic) and Keep chatting.
+- `chat-ticket-made.html`: the made line with Open ticket, Start and Undo; the row and the header carry the chip.
+- `chat-space-card.html`: the same card for a space.
+- `chat-error.html`: your last message got no answer: "The helper did not answer." with Try again.
+- `chat-offline.html`: offline: the line above the box; the message waits with Not sent yet, Edit and Remove.
+
+Not built from the draft (later tickets): Memory, Fast replies, Auto chose, Watch live and Files and links in the header
+(approved words, no core behind them yet), voice, and the terminal view.

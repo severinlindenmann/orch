@@ -1210,9 +1210,9 @@ def _log(a):
 def _chat_say(a):
     """The person writes in Chat (history by "you", via dashboard; the background host starts the helper).
     With `ticket`: in that ticket's chat on the Chats page (a chat line on the ticket, handed to its helper)."""
-    _only(a, ("text", "new", "ticket", "files"))
+    _only(a, ("text", "new", "ticket", "files", "chat", "id"))
     if a.get("ticket") is not None:
-        if _flag(a.get("new")) or a.get("files"):
+        if _flag(a.get("new")) or a.get("files") or a.get("chat") or a.get("id"):
             raise BadRequest("A ticket chat has no new conversation and no files here.")
         return ["chat", "say"], ["--ticket", _tid(a.get("ticket"))], [_text(a.get("text"))]
     # files: names already attached to the Chat ticket (ticket.attach first, as the ticket page does)
@@ -1220,6 +1220,13 @@ def _chat_say(a):
     if not isinstance(files, list) or len(files) > 10:
         raise BadRequest("A Chat message takes up to 10 files.")
     flags = ["--new"] if _flag(a.get("new")) else []
+    if a.get("chat") is not None and not flags:  # ORCH-4585: write in this chat of the list
+        flags.append("--chat=" + _mid(a.get("chat"), "chat"))
+    if a.get("id") is not None:  # the page's own id: a send tried twice is kept once
+        mid = a.get("id")
+        if not isinstance(mid, str) or not re.fullmatch(r"m_[a-z0-9]{16}", mid):
+            raise BadRequest("That is not a message id.")
+        flags.append("--id=" + mid)
     for name in files:
         # one argv item, even for a name that starts with "-"
         flags.append("--file=" + _text(name, "file name", limit=255))
@@ -1239,6 +1246,76 @@ def _chat_read(a):
             raise BadRequest("That is not a workspace.")
         return ["chat", "read", ws], [], []
     return ["chat", "read", _tid(a.get("ticket"))], ["--reader", TICKET_CHAT_READER], []
+
+
+def _mid(v, what="message") -> str:
+    if not isinstance(v, str) or not re.fullmatch(r"m_[a-z0-9]{10,64}", v):
+        raise BadRequest(f"That is not a {what} id.")
+    return v
+
+
+# ORCH-4585: what the person does to a chat in the list (rename, pin, delete with Undo, read), to an answer
+# (Good / Not good, Try again) and making a chat a ticket, a space or an epic (and Undo right after).
+def _chat_name(a):
+    _only(a, ("chat", "title"))
+    return (
+        ["chat", "name", _mid(a.get("chat"), "chat")],
+        [],
+        [_text(a.get("title"), "name", empty=True, limit=80)],
+    )
+
+
+def _chat_pin(a):
+    _only(a, ("chat", "on"))
+    return ["chat", "pin", _mid(a.get("chat"), "chat")], [] if _flag(a.get("on", True)) else ["--off"], []
+
+
+def _chat_delete(a):
+    _only(a, ("chat", "undo"))
+    return ["chat", "delete", _mid(a.get("chat"), "chat")], ["--undo"] if _flag(a.get("undo")) else [], []
+
+
+def _chat_seen(a):
+    _only(a, ("chat",))
+    return ["chat", "seen", _mid(a.get("chat"), "chat")], [], []
+
+
+def _chat_rate(a):
+    _only(a, ("id", "value"))
+    if a.get("value") not in ("good", "bad", "none"):
+        raise BadRequest("Say good, bad or none.")
+    return ["chat", "rate", _mid(a.get("id")), a["value"]], [], []
+
+
+def _chat_again(a):
+    _only(a, ("id",))
+    return ["chat", "again", _mid(a.get("id"))], [], []
+
+
+def _chat_card(a):
+    _only(a, ("chat",))
+    return ["chat", "card", _mid(a.get("chat"), "chat")], [], []
+
+
+def _chat_make(a):
+    _only(a, ("chat", "kind", "title", "steps"))
+    kind = a.get("kind", "ticket")
+    if kind not in ("ticket", "space", "epic"):
+        raise BadRequest("Make a ticket, a space or an epic.")
+    flags = ["--kind", kind]
+    if a.get("title") is not None:
+        flags.append("--title=" + _text(a.get("title"), "title", limit=200))
+    steps = a.get("steps") or []
+    if not isinstance(steps, list) or len(steps) > 8:
+        raise BadRequest("An epic takes up to 8 tickets.")
+    for step in steps:
+        flags.append("--step=" + _text(step, "ticket", limit=200))
+    return ["chat", "make", _mid(a.get("chat"), "chat")], flags, []
+
+
+def _chat_unmake(a):
+    _only(a, ("chat",))
+    return ["chat", "unmake", _mid(a.get("chat"), "chat")], [], []
 
 
 def _chat_make_ticket(a):
@@ -2485,6 +2562,15 @@ OPS = {
     "chat.say": _chat_say,
     "chat.read": _chat_read,
     "chat.make_ticket": _chat_make_ticket,
+    "chat.name": _chat_name,
+    "chat.pin": _chat_pin,
+    "chat.delete": _chat_delete,
+    "chat.seen": _chat_seen,
+    "chat.rate": _chat_rate,
+    "chat.again": _chat_again,
+    "chat.card": _chat_card,
+    "chat.make": _chat_make,
+    "chat.unmake": _chat_unmake,
     "chat.move": _chat_move,
     "inbox.put": _inbox_put,
     "inbox.new": _inbox_new,
