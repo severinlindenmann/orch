@@ -62,7 +62,7 @@ scan_outgoing = secretscan.refuse_if_secret_in  # one shared check (secretscan.p
 
 
 def scan_blob(data: bytes, root: Path | None = None, name: str | None = None) -> None:
-    from orch import macheld  # a file from This Mac stays on the workspace (message-standard.md §13.1)
+    from orch import macheld  # a file from This Mac stays on the workspace (mac.md §2.1)
 
     macheld.refuse_if_held(root, data)
     secretscan.refuse_if_secret(data, "file", root, name=name)  # name: program code is read as code

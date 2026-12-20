@@ -1,4 +1,4 @@
-"""The crypto of This Mac (ORCH-4452): the standard pieces of contracts/crypto.md §4 and msgsig.md "Version 2".
+"""The crypto of This Mac (ORCH-4452): the standard pieces of contracts/mac.md §1 and msgsig.md "Version 2".
 
 - ECDSA P-256 / SHA-256 signatures of a Mac (`sig_v` 2): 64 bytes r||s, low S only, 33-byte compressed keys.
 - HPKE (RFC 9180) base mode, DHKEM(P-256, HKDF-SHA256) / HKDF-SHA256 / AES-256-GCM, single shot, empty aad, in the
@@ -32,7 +32,7 @@ CROCK = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 MAGIC = b"OMS1"
 ENC_LEN = 65
 TAG_LEN = 16
-INLINE_MAX = 64 * 1024  # plaintext bytes that go inline (crypto.md §4.1)
+INLINE_MAX = 64 * 1024  # plaintext bytes that go inline (mac.md §1.1)
 FILE_MAX = 25 * 1024 * 1024  # plaintext bytes of one sealed file
 
 
@@ -48,7 +48,7 @@ class Bad(Exception):
 
 
 def new_id(prefix: str) -> str:
-    """prefix + 26 Crockford base32 characters of 128 random bits (message-standard.md §13.2)."""
+    """prefix + 26 Crockford base32 characters of 128 random bits (mac.md §2.2)."""
     n = int.from_bytes(secrets.token_bytes(16), "big")
     out = []
     for _ in range(26):
@@ -306,7 +306,7 @@ def hpke_open(enc: bytes, sk_r: ec.EllipticCurvePrivateKey, info: bytes, aad: by
 
 
 def seal_info(direction: str, mid: str, frm: str, to: str, action: str) -> bytes:
-    """crypto.md §4.1: "orch-mac-seal-v1" 0x00 req|res 0x00 id 0x00 from 0x00 to 0x00 action."""
+    """mac.md §1.1: "orch-mac-seal-v1" 0x00 req|res 0x00 id 0x00 from 0x00 to 0x00 action."""
     return b"\x00".join(x.encode() for x in ("orch-mac-seal-v1", direction, mid, frm, to, action))
 
 
@@ -346,7 +346,7 @@ def open_sealed(sk_r: ec.EllipticCurvePrivateKey, info: bytes, sealed: bytes) ->
         raise Bad("does_not_open") from None
 
 
-# ---------------------------------------------------------------- the key check (crypto.md §4.2)
+# ---------------------------------------------------------------- the key check (mac.md §1.2)
 
 
 def _h(*parts: bytes) -> bytes:

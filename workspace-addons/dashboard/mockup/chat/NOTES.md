@@ -141,8 +141,44 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
   again, Drop it). Relay off: no microphone. The sound is never kept. Not built from the draft: words while you speak
   and hiding them (the draft assumed live words).
 
-Not built from the draft (later tickets): Watch live and Files and links in the header
-(approved words, no core behind them yet), and the terminal view.
+- `chat-work.html` (ORCH-4586, draft E round 6 `e-work.html`): the helper at work. Its steps come one by one above
+  where its answer will be, each with an icon and its time (a new one slides in, the running one is bold); "Working ·
+  16 s" with Watch live (opens the helper's session in Live). A step with something to show opens: the command and
+  the last 8 lines it printed, the tests. The slim line under the chat's name says what the helper does now with its
+  clock, Open terminal (a command runs) or Open Live, and the one Stop (the step stops, the helper stays). The helper's
+  picture pulses once when it takes your message up. Steps come from the helper's own saved conversation (read only);
+  its answer itself (`orch chat reply`) is no step.
+- `chat-work-done.html`: the answer came; the steps folded to "Worked for N s · N steps", opened again by a click.
+  Stopped before an answer: "Stopped after N s · N steps".
+- `chat-ok.html` (`e-command.html`): the helper asks for your OK on a command: the master OK card in the chat (why,
+  the command, Allow once, Don't allow, Open terminal). The answer is checked against the screen it was asked on.
+- `chat-command.html`: "Run a command" in the + menu: command mode ($, "Runs in the workspace folder on this computer
+  · Enter runs it", Back to the chat, Run; Escape leaves; the chat's words wait meanwhile). It runs on this computer
+  as its own job (the owner's sign-in only) and what it printed shows in the chat: the last 8 lines, Show all, Done
+  in N s or why it did not work in plain words, Run it again, Stop while it runs, Open terminal.
+- `chat-terminal.html` (`e-terminal.html`): the helper's terminal beside the chat ("You watch · you answer in the
+  chat"), a line to drag (arrow keys too), × or Escape closes; the chat keeps 560 px and under 1520 px the list of
+  chats steps aside; on a phone the terminal is the whole screen with Back to chat.
+- `chat-files.html` (ORCH-4589, draft E round 6 point 16, `e-files.html` / `e-work.html`): Files and links of a chat.
+  "Files and links" with its count in the chat's top line (on a phone only the folder and the count) opens the panel:
+  Key files (what the helper changed or made first, then what it read and the files of the chat's messages; a plain
+  name from the file name, the folder in grey with "Changed · +1 −1", "Made · 9 lines" or "Read"; See change on a
+  changed file), Pages (a page it wrote, shown as itself in a frame that runs no script and loads nothing from
+  outside; a page on another address of this computer is a card with Open in a new tab, the dashboard frames only its
+  own pages) and Links (the pages it read first, then its pull requests, links orch made and the links of its answers;
+  title, the real site, one line). Each opens big: See change and files in the master result overlay or the file
+  viewer, a link in a small dialog with Copy link and Open in a new tab. Over the chat below 1600 px, beside it from
+  1600 px, a sheet from below on a phone; it and the terminal take turns; Escape closes only the top layer. Empty: "No
+  files or links yet. What the helper reads, makes or opens in this chat shows up here." `chat-files-page.html` is the
+  sample page. Other states pictured by the click-through `f-chat-files.cjs` (--out): See change, page big, link big,
+  the phone sheet. Not built from the draft: hand-written titles ("Sign-up form"; the helper records only the path)
+  and results on a file ("2 tests").
+
+Not built from the draft (later tickets): From the live work (ORCH-4586) not built: the answer written word by word (the helper's
+answer arrives whole: no streaming from the helper tool), the "Go to the question" pill (the OK card stays near the
+end of the chat), the watcher line after an answer ("Watching the support inbox since 14:21": no source for it
+yet), Send turning into Stop (the live line's Stop is the one Stop), and the flow player of `e-flow.html` (a demo of
+the draft, not a screen).
 
 ## Mentions, working on a ticket, model per chat and Memory (ORCH-4588, 20 Dec)
 

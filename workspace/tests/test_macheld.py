@@ -1,4 +1,4 @@
-"""What came from This Mac stays on the workspace (message-standard.md §13.1, ORCH-4452): a file noted
+"""What came from This Mac stays on the workspace (mac.md §2.1, ORCH-4452): a file noted
 by Personal's This Mac part is refused at the one door every relay upload passes (relay.scan_blob), also
 as a copy under another name, and the phone view keeps it as on the computer only."""
 

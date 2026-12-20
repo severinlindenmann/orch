@@ -77,7 +77,7 @@ class TestMac:
         assert m["ws"] == ws
         self.ws_seal[ws] = msgsig.b64url_decode_strict(m["seal"])
 
-    # ---- the key check (crypto.md §4.2)
+    # ---- the key check (mac.md §1.2)
     def commit(self, ws: str, ws_pub: bytes) -> dict:
         rid = mc.new_id("kr_")
         nm = os.urandom(32)

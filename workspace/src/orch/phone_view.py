@@ -1317,7 +1317,7 @@ def _photo_verdict(data: bytes) -> str:
 
 def _scan_verdict(root: Path, data: bytes, name: str, photo_ok: bool = False) -> str:
     """ok / secret / unknown / mac: the verdict of the one secret check (_scan), with no side effect.
-    `mac`: the file came from This Mac and stays on the workspace (message-standard.md §13.1, ORCH-4452)."""
+    `mac`: the file came from This Mac and stays on the workspace (mac.md §2.1, ORCH-4452)."""
     from orch import macheld
 
     if macheld.held(root, data):
