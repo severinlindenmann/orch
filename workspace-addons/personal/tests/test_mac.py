@@ -441,3 +441,5 @@ def test_files_put_takes_only_the_own_tickets_files_or_plain_workspace_files(ws,
     for ref in ("../../t_other1/artifacts/secret-plan.md", ".orch/tickets/t_other1/artifacts/secret-plan.md"):
         with pytest.raises(mac.Refused):
             cli_mac._put_bytes(ws, who, ref)
+    with pytest.raises(mac.Refused):  # a Mac's file names ignore case
+        cli_mac._put_bytes(ws, who, ".ORCH/tickets/t_other1/artifacts/secret-plan.md")

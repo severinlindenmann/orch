@@ -121,7 +121,8 @@ def _put_bytes(root: Path, who, ref: str) -> tuple[str, bytes]:
         top = os.path.realpath(os.path.join(base, inside)) if inside else base
         if not real.startswith(top + os.sep) or not os.path.isfile(real):
             continue
-        low = Path(real).relative_to(base).parts
+        # case-folded: on a Mac ".ORCH" is the same folder as ".orch"
+        low = tuple(x.casefold() for x in Path(real).relative_to(base).parts)
         if (not inside and low[:1] == (".orch",)) or ".git" in low or low[:2] == (".orch", "secrets"):
             raise Refused("That file is not sent to the Mac.")
         data = Path(real).read_bytes()

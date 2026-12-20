@@ -4,7 +4,9 @@ Personal's This Mac part writes every file it got from the person's Mac (a scree
 onto the helper's ticket and notes the SHA-256 of its bytes here. Every file orch sends through the relay
 passes `relay.scan_blob`, which asks `refuse_if_held`: a file with the same bytes (also a copy of it under
 another name, such as a proof file) is refused, so it never reaches the phone, a chat, a feed item or another
-workspace. The phone lists the file as on the computer only.
+workspace. The phone lists the file as on the computer only. A problem report checks each of its files the
+same way (relay_problems.scan). Known limit: text a helper quotes from such a file in its conversation is not
+held; it leaves only in a problem report the person sends with its content.
 
 Only hashes are kept (`.orch/local/mac-held.json`, never synced). None is ever dropped: a dropped hash would
 make that file sendable again (64 bytes a file).
