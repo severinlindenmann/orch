@@ -145,6 +145,7 @@ final class MacLink {
     private var cards: [String: (MacAnswer) -> Void] = [:]  // request id -> answer
     private var cardWs: [String: String] = [:]  // request id -> the workspace that asked
     private var runRead: Set<String> = []
+    private var sessionCards: Set<String> = []  // open mac.session cards (closed when the rule goes Off)
 
     // wave 2: a watched session (ORCH-4580, design note ORCH-4660 §2)
     let session = MacSessionCore()
@@ -183,13 +184,19 @@ final class MacLink {
     func setRule(_ feature: String, _ r: MacRule) {
         settings.rules[feature] = macAskOnlyFeatures.contains(feature) && r == .allowed ? .ask : r
         save()
-        if feature == "control", r == .off { endSession(.gone) }
+        if feature == "control", r == .off {
+            endSession(.gone)
+            for id in sessionCards { closeCard(id); cards[id]?(.cancelled) }
+        }
     }
 
     func setOn(_ on: Bool) {
         settings.on = on
         save()
-        if !on { endSession(.gone) }
+        if !on {
+            endSession(.gone)
+            for id in sessionCards { closeCard(id); cards[id]?(.cancelled) }
+        }
     }
 
     func setHosts(_ hosts: [String]) {
@@ -314,6 +321,7 @@ final class MacLink {
             guard var c = checked[place.id] else { continue }
             if let k = place.signKey, MS.b64urlEncode(k) != c.key {
                 c.keyChanged = true
+                if session.sessionWs == place.id { endSession(.gone) }
             } else if place.signKey != nil {
                 c.keyChanged = false
             }
@@ -357,7 +365,7 @@ final class MacLink {
     }
 
     func untick(_ ws: String) async {
-        if session.running?.ws == ws { endSession(.gone) }
+        if session.sessionWs == ws { endSession(.gone) }
         _ = await setTicked(ticked.filter { $0 != ws })
     }
 
@@ -657,7 +665,10 @@ final class MacLink {
         if !fits {
             let card = MacAsk(request: r.id, ws: r.ws, wsName: c.name, wsShort: c.short, nameChanged: !c.nameNow.isEmpty, ticket: r.ticket,
                               ticketTitle: r.ticketTitle, action: r.action, what: line.what, canAlways: false, preview: nil, session: ask)
-            switch await askCard(card, ws: r.ws) {
+            sessionCards.insert(r.id)
+            let said = await askCard(card, ws: r.ws)
+            sessionCards.remove(r.id)
+            switch said {
             case .once, .always: decided = "once"
             case .no:
                 if limits.said(no: r.ws, now: now()) { notify("\(c.name) asked too often. It is paused for 15 minutes.") }
@@ -671,13 +682,16 @@ final class MacLink {
         }
         // the Mac may have changed while the card waited: check again, then start
         let started: MacSession? = await MainActor.run {
-            guard !self.session.busy, !macScreenClosed(), macTrusted(), self.settings.on, self.usable(r.ws) else { return nil }
+            guard !self.session.busy, !macScreenClosed(), macTrusted(), self.settings.on, self.usable(r.ws),
+                  let f = macFeature(for: "mac.session"), self.settings.rule(f) != .off else { return nil }
             let s = MacSession(sid: MacCrypto.newId("ms_"), ws: r.ws, wsName: c.name, ticket: r.ticket, ticketTitle: r.ticketTitle,
                                run: r.run, apps: ask.apps, sites: ask.sites, marker: macNewMarker(),
                                ends: macMono() + Double(ask.minutes * 60))
             guard self.watch.begin() else { return nil }
             self.clipboard.keep()
             self.session.start(s, now: macMono())
+            self.session.front(bundle: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "", now: macMono())
+            guard self.session.running != nil else { return nil }  // a never-listed app was in front
             self.showSession(s)
             return s
         }
@@ -722,14 +736,21 @@ final class MacLink {
 
     /// End the running session (Stop helper in the menu, sign out, untick, rule Off).
     func endSession(_ reason: MacStop) {
-        DispatchQueue.main.async { [weak self] in self?.session.stop(reason, now: macMono()) }
+        DispatchQueue.main.async { [weak self] in
+            self?.session.stop(reason, now: macMono())
+            if reason == .gone { self?.session.dropResume() }
+        }
     }
 
     /// The owner's Resume on the bar (main thread): within 30 s of the owner's own stop, the Mac still open.
     @MainActor func resumeSession() -> Bool {
-        guard !macScreenClosed(), macTrusted(), session.resume(now: macMono()) else { return false }
+        guard let ws = session.stopped?.session.ws, !macScreenClosed(), macTrusted(), settings.on, usable(ws),
+              let f = macFeature(for: "mac.session"), settings.rule(f) != .off else { session.dropResume(); return false }
+        guard session.resume(now: macMono()) else { return false }
         guard watch.begin() else { session.stop(.listener, now: macMono()); return false }
         clipboard.keep()
+        session.front(bundle: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "", now: macMono())
+        guard session.running != nil else { return false }
         showSession(session.running)
         onChange()
         return true

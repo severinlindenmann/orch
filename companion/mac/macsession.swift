@@ -206,13 +206,18 @@ final class MacSessionCore {
     var onStop: (MacSession, MacStop) -> Void = { _, _ in }
 
     var busy: Bool { running != nil || (stopped.map { _ in true } ?? false) }
+    /// The workspace of the running session or of the one that may be resumed.
+    var sessionWs: String? { running?.ws ?? stopped?.session.ws }
+
+    /// Forget the chance to resume (untick, key change, rule Off, sign out).
+    func dropResume() { stopped = nil }
 
     func start(_ s: MacSession, now: Double) {
         stopped = nil
         slot = nil
         moves = []
         secureSince = nil
-        outside = false
+        outside = true  // until the front app was checked (fail closed)
         lastOwnerInput = -.infinity
         running = s
     }
@@ -237,6 +242,7 @@ final class MacSessionCore {
         s.ends = now + st.left
         stopped = nil
         moves = []
+        outside = true  // until the front app was checked again
         lastOwnerInput = now  // the Resume click itself: the calm check waits 100 ms
         running = s
         return true
@@ -602,6 +608,9 @@ func macSessionSelftest(_ check: (Bool, String) -> Void) {
     fresh()
     check(c.front(bundle: "com.apple.Terminal", now: 1) == .neverListed && c.running == nil, "core: a never-listed app ends it")
     fresh()
+    check(c.outside, "core: a new session waits until the front app was checked")
+    c.front(bundle: "com.apple.iWork.Numbers", now: 0.5)
+    check(!c.outside, "core: a session app in front lets the steps run")
     c.front(bundle: "com.apple.Safari", now: 1)
     check(c.outside && c.running != nil, "core: another app makes the helper wait")
     c.front(bundle: "com.apple.iWork.Numbers", now: 2)
