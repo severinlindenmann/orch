@@ -84,6 +84,24 @@ def add_parsers(sub, common) -> None:
     x.add_argument(
         "--step", action="append", default=[], help="with --ref proposal: one step (repeat, up to 8)"
     )
+    x = s.add_parser(
+        "keep",
+        parents=[common],
+        help="keep a password or key you made (on stdin) for a card in Chat: orch chat reply ... --ref connection:<id>",
+    )
+    x.add_argument("title", help="what it is, e.g. Remote screen for the test machine")
+    x.add_argument("--kind", choices=("screen", "login", "key"), default="login", help="the card's picture")
+    x.add_argument(
+        "--row", action="append", default=[], metavar="LABEL=VALUE", help="a shown row, e.g. User=demo (up to 4)"
+    )
+    x.add_argument("--secret-label", help="the hidden row's name (default: Password; Key for --kind key)")
+    x.add_argument("--until", help="when it stops working: 18:00 today, or 2026-12-21T09:00")
+    x.add_argument("--used-by", help="who uses it, e.g. Helper · ORCH-612")
+    x = s.add_parser(
+        "kept", parents=[common], help="a kept card: end (the helper closed it); show, copy, delete, undo (the person)"
+    )
+    x.add_argument("id", help="the card's id (ck_...)")
+    x.add_argument("action", choices=("end", "show", "copy", "delete", "undo"))
     x = s.add_parser("chats", parents=[common], help="the list of chats, newest first")
     x = s.add_parser(
         "pick", parents=[common], help="the @ list: tickets, spaces, workspaces, people, helpers"
@@ -267,6 +285,37 @@ def dispatch(args, root: Path) -> bool:
             raise Refused(f"'{args.day}' is not a day. Use e.g. --day 2026-12-05.")
         c = inbox_daily.card(root, args.day or chat.day_key(root))
         _out(args, c, inbox_daily.text(c))
+    elif args.sub == "keep":
+        # ORCH-4590: the value on stdin only, never an argument (a list of running programs shows those)
+        import sys
+
+        from orch import chatkeys
+
+        if sys.stdin.isatty():
+            raise Refused("Give the password or key on stdin, e.g. printf '%s' \"$PW\" | orch chat keep ...")
+        value = sys.stdin.read(chatkeys.VALUE_MAX + 2)
+        who = tickets.acting_by(args)
+        r = chatkeys.keep(
+            root, args.title, value, args.kind, args.row, args.secret_label, args.until, args.used_by, by=who
+        )
+        _out(args, r, f"Kept. Put the card in your answer: orch chat reply \"<text>\" --ref {r['ref']}")
+    elif args.sub == "kept":
+        from orch import chatkeys, renew
+
+        who = tickets.acting_by(args)
+        if args.action == "end":
+            r = chatkeys.end(root, args.id, who)
+            _out(args, r, "Ended: the value is gone from the key store.")
+        elif args.action in ("show", "copy"):
+            if not args.json:  # the dashboard reads JSON; a terminal never gets the value printed
+                raise Refused("Show and Copy are in the dashboard's Chat.")
+            renew.person_only(root, who)  # the signed-in dashboard session's grant only; never a helper
+            value = chatkeys.reveal(root, args.id, args.action, who)
+            print(json.dumps({"id": args.id, "value": value}))
+        else:
+            renew.person_only(root, who)
+            r = chatkeys.delete(root, args.id, who, undo=args.action == "undo")
+            _out(args, r, "Put back." if args.action == "undo" else "Deleted from the key store. Undo: orch chat kept <id> undo")
     elif args.sub == "make-ticket":
         # the phone path calls chat.make_ticket in this process with the relay-authenticated sender instead
         # (relay._apply_proposal_answer).
@@ -279,7 +328,7 @@ def dispatch(args, root: Path) -> bool:
         if not tickets._helper_tool():
             raise Refused("Only the helper answers with this. Write in Chat from the dashboard.")
         refs = [
-            {"kind": k, {"ticket": "key", "reference": "url", "proposal": "title"}.get(k, "path"): v}
+            {"kind": k, {"ticket": "key", "reference": "url", "proposal": "title", "connection": "id"}.get(k, "path"): v}
             for k, _, v in (r.partition(":") for r in args.ref)
         ]
         card = {"about": args.about, "done_when": args.done_when, "steps": args.step}

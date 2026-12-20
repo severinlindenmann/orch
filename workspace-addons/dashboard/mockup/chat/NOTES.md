@@ -128,6 +128,14 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
   ticket and start, Only make it, Make it bigger (One ticket, A space, An epic) and Keep chatting.
 - `chat-ticket-made.html`: the made line with Open ticket, Start and Undo; the row and the header carry the chip.
 - `chat-space-card.html`: the same card for a space.
+- `chat-connect.html` (ORCH-4590, draft E round 6 `e-connect.html`): a connection and a key the helper made, as cards
+  in its answers. Address and user each with Copy (Open on an address: "If nothing opens, copy the address into your
+  remote-screen program."); the password is dots until Show, then shows 30 seconds with the seconds left and a bar, and
+  hides by itself (Hide at once); Copy copies without showing. The line says it is kept in the workspace's key store,
+  not in the chat text, and until when it works. "Delete from key store" asks first (Delete / Keep it), then the card
+  says Deleted with Undo for one minute. A key card shows who uses it; a connection that ended says so, its password
+  "No longer valid", with Make a new one (it puts a request in the box). Not built from the draft: Save to my password
+  manager (no browser does that from a page for all), and clearing the clipboard after a minute (a page cannot).
 - `chat-error.html`: your last message got no answer: "The helper did not answer." with Try again.
 - `chat-offline.html`: offline: the line above the box; the message waits with Not sent yet, Edit and Remove.
 - `chat-voice.html` (ORCH-4587, draft E round 6 `e-voice.html`): speak instead of typing. The microphone sits in the

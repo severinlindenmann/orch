@@ -2645,6 +2645,38 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             code, text = termbridge.resize(body["ticket"], body["cols"], body["rows"], body.get("page"), may)
         self._send(code, text.encode(), "application/json" if code == 200 else "text/plain; charset=utf-8")
 
+    def _chat_key(self):
+        """POST /api/chat/key (ORCH-4590): Show or Copy on a connection or key card in Chat. The owner's own
+        session only (the sign-in link's or the owner's own sign-in, never an add-on page's pass or another
+        person's token login); the answer is never stored or cached and nothing logs the value."""
+        why = self._fence()
+        if why:
+            return self._send(403, why.encode(), "text/plain; charset=utf-8")
+        if not self._owner_session():
+            return self._send(
+                403, b"Only the workspace owner sees a kept password, signed in here.", "text/plain; charset=utf-8"
+            )
+        try:
+            n = int(self.headers.get("Content-Length") or "")
+            if not 0 < n <= 1024:
+                raise ValueError
+            args = json.loads(self.rfile.read(n))
+        except (ValueError, OSError):
+            return self._send(400, b"That request could not be read.", "text/plain; charset=utf-8")
+        try:
+            code, text, out = actions.chat_key(self.root, self.orch_bin, args, session=True)
+        except actions.BadRequest as e:
+            return self._send(400, str(e).encode(), "text/plain; charset=utf-8")
+        except actions.NeedsPerson as e:
+            return self._send(403, str(e).encode(), "text/plain; charset=utf-8")
+        except actions.Unavailable as e:
+            return self._send(503, str(e).encode(), "text/plain; charset=utf-8")
+        if code != 200:
+            return self._send(code, text.encode(), "text/plain; charset=utf-8")
+        return self._send(
+            200, json.dumps(out).encode(), "application/json", {"Cache-Control": "no-store", "Pragma": "no-cache"}
+        )
+
     def _voice_words(self):
         """POST /api/voice/words (ORCH-696): the sound of the message box's microphone in, its words out, through
         the connected speech service (voice.py). The person's own dashboard session only, as typing; nothing is sent on."""
@@ -2884,6 +2916,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._term_post(path)
         if path == "/api/voice/words":
             return self._voice_words()
+        if path == "/api/chat/key":
+            return self._chat_key()
         if path in ("/api/diag", "/api/diag/report", "/api/diag/open", "/api/diag/share"):
             return self._diag_post(path)
         px = PROXY.fullmatch(path)
