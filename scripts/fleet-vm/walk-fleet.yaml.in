@@ -9,8 +9,8 @@ servers:
     private_if: wt0
     private_wait: 300
     apps: kiri
-    relay: { host: relay.fleetwalk.example }
-    publish: { host: publish.fleetwalk.example }
+    relay: { host: relay.fleetwalk.internal }
+    publish: { host: publish.fleetwalk.internal }
     firewall: { enabled: true, keep_public_ssh: false }
 releases:
   orch: { commit: "@COMMIT@" }

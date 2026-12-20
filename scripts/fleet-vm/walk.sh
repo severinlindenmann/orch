@@ -142,6 +142,7 @@ rm -f "$W/tf/terraform.tfstate"*  # holds the rendered sign-in
 R "template rendered by OpenTofu $TOFU_V: $(wc -l < "$W/user-data-template.yaml") lines"
 
 O_HOSTKEY=$(ox cat /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $1, $2}')
+CADDY_ROOT=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt  # Caddy's own CA (.internal names)
 cat > "$W/user-data-private.yaml" <<EOF
 #cloud-config
 # The private network part (in real life: the NetBird join). Lists add to the template's, never replace them.
@@ -176,6 +177,12 @@ bootcmd:
     grep -qF walk-outside /root/.ssh/authorized_keys 2>/dev/null || echo "$(ox cat /root/.ssh/id_ed25519.pub)" >> /root/.ssh/authorized_keys
     chmod 600 /root/.ssh/authorized_keys
     usermod -p '*' root
+    # The test host names (in real life: public DNS) and trust in Caddy's own CA, which certifies .internal names
+    # (in real life: a public certificate). Nothing of the fleet template changes.
+    grep -q fleetwalk /etc/hosts || echo '127.0.0.1 relay.fleetwalk.internal publish.fleetwalk.internal' >> /etc/hosts
+    printf '[Path]\\nPathExists=$CADDY_ROOT\\n[Install]\\nWantedBy=multi-user.target\\n' > /etc/systemd/system/walk-trust-caddy.path
+    printf '[Service]\\nType=oneshot\\nExecStart=/bin/sh -c "cp $CADDY_ROOT /usr/local/share/ca-certificates/walk-caddy.crt && update-ca-certificates"\\n' > /etc/systemd/system/walk-trust-caddy.service
+    systemctl daemon-reload && systemctl enable --now walk-trust-caddy.path
 write_files:
   - path: /usr/local/bin/orch-store-walk
     permissions: "0755"
@@ -225,7 +232,12 @@ boot() {  # $1 = phase name: launch the server from the user-data, wait for clou
 d=json.load(sys.stdin); print({k: d.get(k) for k in ("ok", "failed", "again", "steps")})' 2>&1)"
   # the outside host trusts the new server's ssh key (read through incus, not over the network)
   ox sh -c "echo '$T_IP $(tx cat /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null | awk '{print $1, $2}')' > /root/.ssh/known_hosts"
-  ox sh -c "grep -q fleetwalk /etc/hosts || echo '$(tx sh -c "ip -4 -o addr show scope global | grep -v wt0 | awk '{print \$4}' | cut -d/ -f1 | head -1") relay.fleetwalk.example publish.fleetwalk.example' >> /etc/hosts"
+  # the outside host reaches the server's public side by its LAN address (a rebuilt server gets a new one) and
+  # trusts the server's own Caddy CA (in real life: public DNS and a public certificate)
+  ox sh -c "sed -i '/fleetwalk/d' /etc/hosts; echo '$(T_LAN) relay.fleetwalk.internal publish.fleetwalk.internal' >> /etc/hosts"
+  tx cat "$CADDY_ROOT" > "$W/caddy-root.crt" 2>/dev/null && incus file push "$W/caddy-root.crt" \
+    "$O/usr/local/share/ca-certificates/walk-caddy.crt" >/dev/null && ox update-ca-certificates >/dev/null 2>&1
+  R "$1: test names: server trusts its Caddy CA $(tx test -f /usr/local/share/ca-certificates/walk-caddy.crt && echo yes || echo no), outside host $([ -s "$W/caddy-root.crt" ] && echo yes || echo no)"
   collect "$1"
 }
 

@@ -9,7 +9,7 @@ servers:
     roles: [relay, workspaces]
     private_if: wt0
     private_wait: 300
-    relay: { host: relay.fleetwalk.example }
+    relay: { host: relay.fleetwalk.internal }
     firewall: { enabled: true, keep_public_ssh: false }
 releases:
   orch: { commit: "@COMMIT@" }
