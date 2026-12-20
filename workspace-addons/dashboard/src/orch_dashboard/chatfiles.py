@@ -118,8 +118,12 @@ def _inside(root: Path, rel: str) -> Path | None:
 NOT_FOUND = (404, b'{"found": false}', "application/json", {})
 
 
-def file(root: Path, tid: str, rel: str, hide) -> tuple[int, bytes, str, dict]:
-    """(code, body, content type, headers) of one workspace file the ticket's session touched (see the gate)."""
+PAGE_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
+
+
+def file(root: Path, tid: str, rel: str, hide, raw: bool = False) -> tuple[int, bytes, str, dict]:
+    """(code, body, content type, headers) of one workspace file the ticket's session touched (see the gate).
+    raw: a web page as itself (text/html, scrubbed), for a frame that runs no script and loads nothing (PAGE_CSP)."""
     if not isinstance(rel, str) or not 0 < len(rel) <= 1024 or not allowed(rel) or kind(rel) is None:
         return NOT_FOUND
     try:
@@ -157,6 +161,10 @@ def file(root: Path, tid: str, rel: str, hide) -> tuple[int, bytes, str, dict]:
     text = hide(text)
     if cut:
         text = text[: text.rfind("\n")] if "\n" in text else ""
+    if raw:
+        if k != "page":
+            return NOT_FOUND
+        return 200, text.encode(), "text/html; charset=utf-8", {}
     data = {"found": True, "name": rel.rsplit("/", 1)[-1], "kind": k, "text": text, "cut": cut}
     return 200, json.dumps(data).encode(), "application/json", {}
 
@@ -170,7 +178,9 @@ def change(root: Path, tid: str, step: str, hide) -> tuple[int, bytes, str, dict
     except Exception:  # noqa: BLE001 - as file
         return NOT_FOUND
     s = next((it for it in items if it["t"] == "step" and it.get("id") == step), None)
-    if s is None or not s.get("change") or not allowed(shown(root, str(s.get("path") or ""))["path"]):
+    where = shown(root, str(s.get("path") or "")) if s is not None else {}
+    # the same gate as a file: inside the workspace, every part of its path allowed
+    if s is None or not s.get("change") or where.get("outside") or not allowed(where.get("path", "")):
         return NOT_FOUND
     lines = hide(str(s["change"])).split("\n")
     cut = len(lines) > CHANGE_LINES

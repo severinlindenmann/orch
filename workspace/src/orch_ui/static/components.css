@@ -962,3 +962,49 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
   .chat-main:has(.composer-field:focus) .chat-follow{display:none}
 }
 @media (prefers-reduced-motion:reduce){.msg-actions{transition:none}}
+/* ---- Files and links of a chat (ORCH-4589, draft E of ORCH-4569, round 6 point 16) ----
+   The button with its count in the chat's top line; the panel (Key files, Pages, Links) over the chat, beside it
+   from 1600 px, a sheet from below on a phone (dialog.sheet-phone); a file row with See change; a link card; the
+   big view of a link. */
+.chat-fl-btn .meta{font-variant-numeric:tabular-nums}
+.chat-fl-btn[aria-expanded=true]{color:var(--text);background:var(--surface-2)}
+.chat-page.chat-fl-open{position:relative}
+.chat-fl{display:flex;flex-direction:column;min-width:0;min-height:0;border-left:1px solid var(--border);background:var(--sidebar)}
+.chat-page>.chat-fl{position:absolute;inset:0 0 0 auto;z-index:6;width:calc(var(--s9) * 5.5);max-width:86%;background:var(--bg);box-shadow:var(--lift-shadow);animation:orch-sheet var(--dur-slow) var(--ease-move)}
+.chat-fl-h{display:flex;align-items:center;gap:var(--s2);flex:none;min-height:var(--topbar-height);padding:var(--s1) var(--s2) var(--s1) var(--s4)}
+.chat-fl-h>.ic{flex:none;color:var(--text-muted)}
+.chat-fl-h .grow,.chat-fl .grow{flex:1}
+.chat-fl-b{display:grid;align-content:start;gap:var(--s4);flex:1 1 auto;min-height:0;overflow-y:auto;padding:0 var(--s3) var(--s4)}
+.chat-fl-s{display:grid;gap:var(--s2)}
+.chat-fl-s h3{margin:0;padding:0 var(--s1)}
+.chat-fl-s>.btn{justify-self:start}
+.chat-fl-row{display:flex;align-items:flex-start;gap:var(--s2);width:100%;min-height:var(--control-height);padding:var(--s2);border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:border-color var(--dur-fast) var(--ease-move),background var(--dur-fast) var(--ease-move)}
+.chat-fl-row:hover{border-color:var(--border-strong);background:var(--surface-2)}
+.chat-fl-row:focus-visible,.chat-fl-main:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.chat-fl-row>.ic,.chat-fl-main>.ic{flex:none;margin-top:var(--space-0);color:var(--text-muted)}
+.chat-fl-file{align-items:center;cursor:default}
+.chat-fl-main{display:flex;align-items:flex-start;gap:var(--s2);flex:1;min-width:0;padding:0;border:0;border-radius:var(--radius);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.chat-fl-main:disabled{cursor:default;opacity:1}
+.chat-fl-file>.btn{flex:none;min-height:var(--s6)}
+.chat-fl-t{display:grid;min-width:0}
+.chat-fl-line{white-space:normal;overflow-wrap:anywhere}
+.chat-fl .result .btn{min-height:var(--s6)}
+.chat-fl-tab{justify-self:start;margin-top:var(--s1)}
+.chat-fl-none{margin:0;padding:var(--s3) var(--s1)}
+.chat-fl-linkh{display:flex;align-items:flex-start;gap:var(--s2)}
+.chat-fl-linkh h2{margin:0;font-size:var(--fs-title);line-height:1.25}
+.chat-fl-linkh>.ic{flex:none;margin-top:var(--s1);color:var(--text-muted)}
+.chat-fl-linkd{display:grid;gap:var(--s3);width:min(480px,calc(100vw - var(--s6)))}
+.chat-fl-linkd p{margin:0}
+.chat-fl-linkd .actions{justify-content:flex-end;gap:var(--s2)}
+.chat-fl-addr{margin:0;white-space:pre-wrap;word-break:break-all}
+dialog.chat-fl-sheet{display:flex;flex-direction:column;height:min(82dvh,calc(var(--s9) * 10));padding:0}
+dialog.chat-fl-sheet:not([open]){display:none}
+dialog.chat-fl-sheet>.chat-fl{flex:1 1 auto;border:0;background:none}
+@media (min-width:1600px){
+  .chat-page.chat-fl-open{grid-template-columns:var(--chat-list) minmax(0,1fr) calc(var(--s9) * 5.5)}
+  .chat-page>.chat-fl{position:static;width:auto;max-width:none;background:var(--sidebar);box-shadow:none}
+}
+@media (max-width:640px){.chat-fl-file>.btn,.chat-fl-main,.chat-fl-row{min-height:var(--touch)}.chat-fl-word{display:none}
+  .chat-page .chat-head-top:has(.chat-fl-btn) .chat-head-text{flex-basis:96px}}  /* the button and the menu stay on the title's line */
+@media (prefers-reduced-motion:reduce){.chat-page>.chat-fl{animation:none}.chat-fl-row{transition:none}}

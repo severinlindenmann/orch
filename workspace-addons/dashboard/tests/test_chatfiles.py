@@ -58,6 +58,7 @@ def ws(tmp_path, monkeypatch):
     (root / "forms").mkdir(parents=True)
     (root / "forms" / "signup.js").write_text("to: 'support'\n", encoding="utf-8")
     (root / "notes.md").write_text(f"# Notes\nkey {KEY}\n", encoding="utf-8")
+    (root / "page.html").write_text(f"<h1>Thanks</h1><p>{KEY}</p>", encoding="utf-8")
     (root / "shot.png").write_bytes(b"\x89PNG....")
     (root / ".env").write_text("A=1\n", encoding="utf-8")
     (root / "secret-plan.md").write_text("x\n", encoding="utf-8")
@@ -72,6 +73,7 @@ def ws(tmp_path, monkeypatch):
         _res("e1"),
         _use("r1", "Read", {"file_path": w + "/notes.md"}), _res("r1"),
         _use("r2", "Read", {"file_path": w + "/shot.png"}), _res("r2"),
+        _use("w3", "Write", {"file_path": w + "/page.html", "content": "<h1>Thanks</h1>"}), _res("w3"),
         _use("r3", "Read", {"file_path": w + "/.env"}), _res("r3"),
         _use("r4", "Read", {"file_path": w + "/secret-plan.md"}), _res("r4"),
         _use("r5", "Read", {"file_path": w + "/link.md"}), _res("r5"),
@@ -79,6 +81,7 @@ def ws(tmp_path, monkeypatch):
         _use("r7", "Read", {"file_path": w + "/bin.txt"}), _res("r7"),
         _use("r8", "Read", {"file_path": str(tmp_path / "out.md")}), _res("r8"),
         _use("w1", "Write", {"file_path": w + "/.env", "content": "A=" + KEY}), _res("w1"),
+        _use("w2", "Write", {"file_path": str(tmp_path / "plain.md"), "content": "outside"}), _res("w2"),
         _use("f1", "WebFetch", {"url": "https://docs.example.org/forms", "prompt": "read"}), _res("f1"),
         _use("f2", "WebFetch", {"url": f"https://x.example.org/?t={KEY}", "prompt": "read"}), _res("f2"),
         _say("Changed the address."),
@@ -136,6 +139,7 @@ def test_see_change_reads_one_steps_change_scrubbed(ws):
     assert code == 200 and data["name"] == "forms/signup.js"
     assert data["text"] == "- to: 'office'\n+ to: 'support'"
     assert chatfiles.change(ws, "t_abcdef", "sw1", _hide) == chatfiles.NOT_FOUND  # .env
+    assert chatfiles.change(ws, "t_abcdef", "sw2", _hide) == chatfiles.NOT_FOUND  # outside the workspace
     assert chatfiles.change(ws, "t_abcdef", "sr1", _hide) == chatfiles.NOT_FOUND  # a read has no change
     assert chatfiles.change(ws, "t_abcdef", "nope", _hide) == chatfiles.NOT_FOUND
 
@@ -147,3 +151,10 @@ def test_names_that_are_never_shown():
     for ok in ["forms/signup.js", "README", "docs/plan.md"]:
         assert chatfiles.allowed(ok), ok
     assert chatfiles.kind("a.svg") is None and chatfiles.kind("Makefile") == "text" and chatfiles.kind("a.mp4") == "media"
+
+
+def test_a_page_it_wrote_is_served_as_itself_scrubbed_only_raw_for_pages(ws):
+    code, body, ctype, _ = chatfiles.file(ws, "t_abcdef", "page.html", _hide, raw=True)
+    assert code == 200 and ctype.startswith("text/html") and b"<h1>Thanks</h1>" in body and KEY.encode() not in body
+    assert chatfiles.file(ws, "t_abcdef", "notes.md", _hide, raw=True) == chatfiles.NOT_FOUND
+    assert "sandbox" in chatfiles.PAGE_CSP and "default-src 'none'" in chatfiles.PAGE_CSP and "script" not in chatfiles.PAGE_CSP

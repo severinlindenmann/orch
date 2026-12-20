@@ -1902,9 +1902,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             elif one("s"):
                 code, body, ctype, extra = chatfiles.change(self.root, m.group(1), one("s"), hide)
             else:
-                code, body, ctype, extra = chatfiles.file(self.root, m.group(1), one("p"), hide)
+                code, body, ctype, extra = chatfiles.file(self.root, m.group(1), one("p"), hide, one("raw") == "1")
             extra = {**extra, "Cache-Control": "no-store"}
-            return self._send(code, body, ctype, extra, csp="default-src 'none'; sandbox")
+            csp = chatfiles.PAGE_CSP if ctype.startswith("text/html") else "default-src 'none'; sandbox"
+            return self._send(code, body, ctype, extra, csp=csp)
         m = re.fullmatch(r"/api/talk/(t_[a-z0-9]{6,16})", path)
         if m:  # the newest turns of the helper's real conversation for the pane's Chat (ORCH-2204), read only
             turn = (parse_qs(query).get("turn") or [""])[0]
@@ -2128,7 +2129,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|chatfiles|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
