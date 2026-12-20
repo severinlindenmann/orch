@@ -38,6 +38,7 @@ pub mod state;
 pub mod store;
 pub mod subs;
 pub mod subs_push;
+pub mod subs_seen;
 pub mod transcribe;
 pub mod update;
 pub mod util;
@@ -89,6 +90,7 @@ pub fn spawn_purge(app: state::AppState) {
                     _ => {}
                 }
                 let _ = subs::purge(&c, at);
+                let _ = subs_seen::purge(&c, at);
                 let _ = feed::purge(&c);
                 signin::purge(&c, at);
                 places::purge(&c, at);
