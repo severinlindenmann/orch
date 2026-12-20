@@ -152,6 +152,7 @@ func macSelftest(vectors: String) -> Int32 {
     check(MacCrypto.jstr("a\"b\\c\n\u{1}é") == "\"a\\\"b\\\\c\\n\\u0001é\"", "json string")
 
     failed += macLogicSelftest()
+    macSessionSelftest(check)
     print(failed == 0 ? "mac selftest passed (\(count) checks)" : "mac selftest FAILED: \(failed)")
     return failed == 0 ? 0 : 1
 }

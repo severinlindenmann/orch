@@ -1319,6 +1319,13 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         }
         a.endRound = { [weak self] ws in self?.mac.endRound(ws) }
         a.setRule = { [weak self] f, r in self?.mac.setRule(f, r) }
+        a.openAccessibility = {
+            // macOS's own question once, then its settings page (Companion never changes the setting itself)
+            if !macTrusted(prompt: true),
+               let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(u)
+            }
+        }
         a.setHosts = { [weak self] h in self?.mac.setHosts(h) }
         a.addFolder = { [weak self] u in self?.mac.addFolder(u) }
         a.removeFolder = { [weak self] id in self?.mac.removeFolder(id) }
