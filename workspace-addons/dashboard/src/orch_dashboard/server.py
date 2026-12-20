@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, unquote, unquote_plus
 from . import (
     actids,
     actions,
+    chatfiles,
     copychanges,
     diagapi,
     framepass,
@@ -1891,6 +1892,19 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 json.dumps(sessionlist.listing(self.root, self.orch_bin, m.group(1))).encode(),
                 "application/json",
             )
+        m = re.fullmatch(r"/api/chat-file/(t_[a-z0-9]{6,16})", path)
+        if m:  # ORCH-4589: a workspace file the ticket's session touched, or the change of one of its steps
+            q = parse_qs(query, keep_blank_values=True)
+            one = lambda k: (q.get(k) or [""])[0]
+            hide = sessiontalk.scrubber(self.root)
+            if hide is None:
+                code, body, ctype, extra = chatfiles.NOT_FOUND
+            elif one("s"):
+                code, body, ctype, extra = chatfiles.change(self.root, m.group(1), one("s"), hide)
+            else:
+                code, body, ctype, extra = chatfiles.file(self.root, m.group(1), one("p"), hide)
+            extra = {**extra, "Cache-Control": "no-store"}
+            return self._send(code, body, ctype, extra, csp="default-src 'none'; sandbox")
         m = re.fullmatch(r"/api/talk/(t_[a-z0-9]{6,16})", path)
         if m:  # the newest turns of the helper's real conversation for the pane's Chat (ORCH-2204), read only
             turn = (parse_qs(query).get("turn") or [""])[0]

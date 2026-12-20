@@ -601,3 +601,38 @@ def test_a_queued_pull_request_counts_as_named(tmp_path):
 def test_a_bad_chat_notes_entry_refuses_the_addon(row):
     with pytest.raises(addons.Refused):
         addons._check_chat_notes({"chat_notes": [row]})
+
+
+def test_an_edit_keeps_what_it_changed_and_a_web_read_its_address(tmp_path):
+    """ORCH-4589: the Chat's Files and links shows "See change" and the pages the helper read."""
+    edit = {"file_path": "/w/forms/signup.js", "old_string": "to: 'office'", "new_string": "to: 'support'\n// ok"}
+    multi = {"file_path": "/w/a.py", "edits": [{"old_string": "x", "new_string": "y"}, {"old_string": "", "new_string": "z"}]}
+    h = _read(
+        tmp_path,
+        [
+            _use("e1", "Edit", edit),
+            _res("e1", "ok"),
+            _use("e2", "MultiEdit", multi),
+            _res("e2", "ok"),
+            _use("w1", "Write", {"file_path": "/w/notes.md", "content": "# Hi\nthere"}),
+            _res("w1", "ok"),
+            _use("f1", "WebFetch", {"url": "https://docs.example.org/forms/mail?x=1", "prompt": "read"}),
+            _res("f1", "page text"),
+            _use("f2", "WebFetch", {"url": "javascript:alert(1)", "prompt": "read"}),
+            _res("f2", "no"),
+            _say("Done."),
+        ],
+    )
+    e, m, w, f, bad = _steps(h)
+    assert e["path"] == "/w/forms/signup.js"
+    assert e["change"] == "- to: 'office'\n+ to: 'support'\n+ // ok"
+    assert m["change"] == "- x\n+ y\n@@\n+ z"
+    assert w["change"] == "+ # Hi\n+ there"
+    assert f["url"] == "https://docs.example.org/forms/mail?x=1"
+    assert "url" not in bad
+
+
+def test_a_huge_change_is_cut_at_white_space():
+    big = "word " * (session_steps.KEEP // 2)
+    c = session_steps._change([("", big)])
+    assert len(c) <= session_steps.KEEP + 1 and c.endswith("…")
