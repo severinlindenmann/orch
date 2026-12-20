@@ -118,9 +118,18 @@ function cwTail(text, open) {
   return {shown:open || all <= CW_TAIL ? lines : lines.slice(-CW_TAIL), all, more:!open && all > CW_TAIL};
 }
 // A job you ran from this chat: matched by its command and time (this browser keeps what it started, per chat).
+// Each command you sent takes the first job of the same command that started near it, so one sent twice shows twice.
 function cwJobsOf(jobs, mine, chat) {
-  const sent = (Array.isArray(mine) ? mine : []).filter(x => x && x.chat === chat);
-  return (Array.isArray(jobs) ? jobs : []).filter(r => r?.job && sent.some(x => x.text === r.text && cwMs(r.at) >= cwMs(x.at) - 5000 && cwMs(r.at) <= cwMs(x.at) + 60000));
+  const list = (Array.isArray(jobs) ? jobs : []).filter(r => r?.job && Number.isFinite(cwMs(r.at))).sort((a, b) => cwMs(a.at) - cwMs(b.at));
+  const used = new Set(), out = [];
+  for (const x of Array.isArray(mine) ? mine : []) {
+    if (!x || typeof x.text !== 'string') continue;
+    const r = list.find(r => !used.has(r) && r.text === x.text && cwMs(r.at) >= cwMs(x.at) - 5000 && cwMs(r.at) <= cwMs(x.at) + 60000);
+    if (!r) continue;
+    used.add(r);
+    if (x.chat === chat) out.push(r);
+  }
+  return out.sort((a, b) => cwMs(a.at) - cwMs(b.at));
 }
 
 if (typeof module === 'object' && module.exports) {
@@ -143,14 +152,15 @@ if (typeof module === 'object' && module.exports) {
     const tid = cwTid();
     if (!tid || cwUi.busy) return;
     const conv = chatConversation(), key = tid + '|' + conv.length + '|' + (conv.at(-1)?.at || '') + '|' + cwRunning();
-    const due = cwRunning() ? Date.now() - cwUi.at >= CW_POLL : key !== cwUi.key;
-    if (!due) return;
-    cwUi.busy = true; cwUi.key = key;
+    const due = cwRunning() || key !== cwUi.key ? Date.now() - cwUi.at >= CW_POLL : false;
+    const later = () => { clearTimeout(cwUi.pollT); cwUi.pollT = setTimeout(() => { cwUi.pollT = null; if (cwOn()) cwPoll(); }, CW_POLL); };
+    if (!due) { if (key !== cwUi.key && !cwUi.pollT) later(); return; }
+    cwUi.busy = true;
     fetch('/api/talk/' + tid, {cache:'no-cache'}).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
       cwUi.busy = false; cwUi.at = Date.now();
-      if (d && Array.isArray(d.turns)) cwUi.talk = d;
+      if (d && Array.isArray(d.turns)) { cwUi.talk = d; cwUi.key = key; }
       render();
-      if (cwRunning()) setTimeout(() => { if (cwOn()) cwPoll(); }, CW_POLL);
+      if (cwRunning() || cwUi.key !== key) later();
     });
   }
   function cwModel() {
@@ -163,9 +173,9 @@ if (typeof module === 'object' && module.exports) {
 
   // ---- the work above an answer
   function cwStepRow(s, key, now) {
-    const id = key + '-' + (s.id || s.at), secs = cwStepSecs(s, now), running = s.state === 'running';
-    const isNew = cwUi.primed && !cwUi.seen.has(id) && !cwStill();
-    cwUi.seen.add(id);
+    const id = key + '-' + (s.id || s.at), seen = String(s.id || s.at), secs = cwStepSecs(s, now), running = s.state === 'running';
+    const isNew = cwUi.primed && !cwUi.seen.has(seen) && !cwStill();
+    cwUi.seen.add(seen);
     const t = s.test && typeof s.test === 'object' ? s.test : null;
     const detail = s.cmd || s.out || (t && (t.passed || t.failed));
     const open = cwUi.out.has(id);
@@ -318,13 +328,21 @@ if (typeof module === 'object' && module.exports) {
     cwMountBefore(main);
     if (!cwOn()) return;
     cwMode(main);
+    const box = main.querySelector('[data-chat-box="chat"] textarea');
+    if (box && !box.dataset.cwDraft) {
+      box.dataset.cwDraft = '1';
+      box.addEventListener('input', () => {  // after helperchats.js saved the box: the chat keeps its own words
+        if (cwUi.mode !== 'command' || typeof hcDrafts !== 'object') return;
+        hcDrafts[hcDraftKey()] = cwUi.chatText; hcSaveDrafts?.();
+        chatUi.drafts.chat = cwUi.chatText;
+      });
+    }
     const host = main.querySelector('[data-cw-term]');
     if (host && !mounts.has(host)) {
       const ok = window.LiveTerm?.mount?.(host, cwTid(), 'the helper');
       if (ok) mounts.set(host, {destroy() {}});
       else host.replaceChildren(chatText('p', 'meta', 'The terminal shows in Live now. Close it there to see it here.'));
-      const grip = h('button', {type:'button', className:'chat-term-grip', 'data-cw':'grip', 'aria-label':'Width of the terminal (arrow keys)'});
-      host.parentElement?.prepend(grip);
+      if (!host.parentElement?.querySelector('[data-cw="grip"]')) host.parentElement?.prepend(h('button', {type:'button', className:'chat-term-grip', 'data-cw':'grip', 'aria-label':'Width of the terminal (arrow keys)'}));
     }
     const ok = main.querySelector('[data-cw-ok]'), live = cwOkWaits();
     if (ok && live && typeof liveOkFill === 'function') {
@@ -344,7 +362,12 @@ if (typeof module === 'object' && module.exports) {
     }
     cwTicker();
     const running = cwUi.jobs.some(r => r.job.state === 'running' || r.job.state === 'waiting');
-    if (running) setTimeout(() => { if (typeof window.liveJobsLoad === 'function') window.liveJobsLoad(cwTid(), true); setTimeout(render, 400); }, 1000);
+    if (running && !cwUi.jobT) cwUi.jobT = setTimeout(() => {
+      cwUi.jobT = null;
+      if (!cwOn()) return;
+      if (typeof window.liveJobsLoad === 'function') window.liveJobsLoad(cwTid(), true);
+      setTimeout(render, 400);
+    }, 1000);
   };
   // the clocks tick in their own text (no redraw of the chat every second)
   function cwTicker() {
@@ -358,6 +381,7 @@ if (typeof module === 'object' && module.exports) {
 
   // ---- command mode in the box: "$", Run, Escape (or Back to the chat) leaves; the chat's words wait meanwhile
   function cwMode(main) {
+    if (cwUi.mode === 'command' && cwUi.modeChat !== cwChat()) { cwUi.mode = 'chat'; cwUi.cmdText = ''; }
     const host = main.querySelector('[data-chat-box="chat"]'), field = host?.querySelector('textarea');
     if (!host || !field) return;
     const on = cwUi.mode === 'command';
@@ -377,7 +401,7 @@ if (typeof module === 'object' && module.exports) {
   function cwSetMode(mode) {
     const field = document.querySelector('[data-chat-box="chat"] textarea');
     if (!field || cwUi.mode === mode) return;
-    if (mode === 'command') { cwUi.chatText = field.value; field.value = cwUi.cmdText; }
+    if (mode === 'command') { cwUi.chatText = field.value; field.value = cwUi.cmdText; cwUi.modeChat = cwChat(); }
     else { cwUi.cmdText = field.value; field.value = cwUi.chatText; }
     cwUi.mode = mode;
     field.dispatchEvent(new Event('input', {bubbles:true}));

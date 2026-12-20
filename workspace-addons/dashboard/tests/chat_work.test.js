@@ -97,6 +97,10 @@ test('a command you ran shows in the chat you ran it from', () => {
   const mine = [{chat:'m_a', text:'git status', at:at(9)}, {chat:'m_b', text:'ls', at:at(9)}];
   assert.deepEqual(W.cwJobsOf(jobs, mine, 'm_a').map(r => r.job.id), ['j1']);
   assert.deepEqual(W.cwJobsOf(jobs, mine, 'm_b').map(r => r.job.id), ['j2']);
+  // the same command sent twice: each send takes its own job, none shows twice
+  const twice = [{at:at(10), text:'ls', job:{id:'k1'}}, {at:at(20), text:'ls', job:{id:'k2'}}];
+  assert.deepEqual(W.cwJobsOf(twice, [{chat:'m_a', text:'ls', at:at(9)}, {chat:'m_a', text:'ls', at:at(19)}], 'm_a').map(r => r.job.id), ['k1', 'k2']);
+  assert.deepEqual(W.cwJobsOf(twice, [{chat:'m_a', text:'ls', at:at(9)}, {chat:'m_b', text:'ls', at:at(19)}], 'm_b').map(r => r.job.id), ['k2']);
 });
 
 test('the page part waits for chat.js and is wired after helperchats.js', () => {
