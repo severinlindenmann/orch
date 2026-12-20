@@ -246,8 +246,11 @@ def test_firewall_put_back_by_its_timer_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(firewall, "settings", lambda ff: {"enabled": True})
     monkeypatch.setattr(firewall, "live_matches", lambda sysm, want: False)
     (tmp_path / "firewall.json").write_text(json.dumps({"rules": [["allow", "22/tcp"]]}))
-    plain = fleetcheck.firewall_drift(_ff(), None, tmp_path)
-    assert plain["ok"] is False and plain["line"] == "rules or defaults changed"
+    off = type(
+        "Sys", (), {"run": lambda self, argv, check=True: subprocess.CompletedProcess(argv, 0, "", "")}
+    )()
+    plain = fleetcheck.firewall_drift(_ff(), off, tmp_path)
+    assert plain["ok"] is False and plain["line"] == "ufw is off"
     (tmp_path / "firewall-rolled-back").write_text("2026-12-20T05:20:11Z\n")
     back = fleetcheck.firewall_drift(_ff(), None, tmp_path)
     assert back["ok"] is False
@@ -290,3 +293,44 @@ def test_the_ticket_gets_one_task_a_record_per_check_and_the_run_last(tmp_path):
     )
     assert all(r[3:5] == ["WS-1", "c7"] for r in records)
     assert sysm.ran[-1][1:3] == ["ticket", "attach"]
+
+
+@pytest.mark.parametrize(
+    ("status", "added", "says"),
+    [
+        ("Status: inactive\n", "", "ufw is off"),
+        (
+            "Status: active\nDefault: allow (incoming), allow (outgoing), deny (routed)\n",
+            "",
+            "default policies changed: Default: allow (incoming), allow (outgoing), deny (routed)",
+        ),
+        (
+            "Status: active\nDefault: deny (incoming), allow (outgoing), deny (routed)\n",
+            "B",
+            "1 of 2 rules missing: allow 22/tcp",
+        ),
+        (
+            "Status: active\nDefault: deny (incoming), allow (outgoing), deny (routed)\n",
+            "BA",
+            "rules moved out of their order",
+        ),
+    ],
+)
+def test_firewall_drift_says_what_differs(tmp_path, monkeypatch, status, added, says):
+    from orch_fleet import firewall
+
+    want = [["allow", "22/tcp"], ["deny", "8412/tcp"]]
+    lines = {
+        "A": f"ufw allow 22/tcp comment '{firewall.COMMENT}'",
+        "B": f"ufw deny 8412/tcp comment '{firewall.COMMENT}'",
+    }
+
+    class Sys:
+        def run(self, argv, check=True):
+            out = status if argv[1:2] == ["status"] else "\n".join(lines[c] for c in added)
+            return subprocess.CompletedProcess(argv, 0, out, "")
+
+    monkeypatch.setattr(firewall, "settings", lambda ff: {"enabled": True})
+    (tmp_path / "firewall.json").write_text(json.dumps({"rules": want}))
+    got = fleetcheck.firewall_drift(_ff(), Sys(), tmp_path)
+    assert got["ok"] is False and got["line"] == says

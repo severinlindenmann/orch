@@ -76,9 +76,25 @@ def firewall_drift(ff: FleetFile, sysm, d: Path | None) -> dict:
         at = back.read_text().strip()[:20]
         return _line("firewall as set up", False, f"the firewall before fleet came back at {at}: its change was "
                      "never confirmed. Run orch fleet server setup again, then this check")  # fmt: skip
-    return _line(
-        "firewall as set up", ok, f"{len(want)} rules in place" if ok else "rules or defaults changed"
-    )
+    return _line("firewall as set up", ok, f"{len(want)} rules in place" if ok else _drift(sysm, want))
+
+
+def _drift(sysm, want: list[list[str]]) -> str:
+    """What differs from the firewall fleet left, in one line."""
+    verbose = sysm.run(["ufw", "status", "verbose"], check=False).stdout
+    if not verbose.startswith("Status: active"):
+        return "ufw is off"
+    if firewall.DEFAULTS not in verbose:
+        now = next((x.strip() for x in verbose.splitlines() if x.startswith("Default:")), "none")
+        return f"default policies changed: {now}"
+    have = firewall.live_ours(sysm, want)
+    missing = [r for r in want if r not in have]
+    if missing:
+        return (
+            f"{len(missing)} of {len(want)} rules missing: "
+            + "; ".join(" ".join(r) for r in missing[:3])[:200]
+        )
+    return "rules moved out of their order"
 
 
 def round_trip(ff: FleetFile, users: dict, rid: str, cleanup: list) -> dict:
