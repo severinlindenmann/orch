@@ -1018,6 +1018,12 @@ async fn session_steps_have_their_own_limit() {
         .admin_json("PUT", "/admin/api/mac-limits", Some(json!({"ctl_per_minute": 601})))
         .await;
     assert_eq!(s, 422);
+    // the Mac as a whole: twice a pair's day
+    let (s, _) = t
+        .admin_json("PUT", "/admin/api/mac-limits", Some(json!({"ctl_per_minute": 600, "ctl_per_day": 1})))
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(go("mac.control").await, 429, "the pair's day (1) is used");
 }
 
 async fn upload(t: &T, w: &Ws, bytes: Vec<u8>) -> (u16, Value) {

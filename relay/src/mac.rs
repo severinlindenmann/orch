@@ -1260,6 +1260,19 @@ fn count_session(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
             return Err(MacErr::Limited(first.map_or(span, |f| f + span - t), why));
         }
     }
+    // the Mac as a whole (all workspaces together): twice a pair's day; the Mac itself runs steps only inside its one
+    // running session
+    let (n, first): (i64, Option<i64>) = c.query_row(
+        "SELECT COALESCE(SUM(n),0), MIN(at) FROM mac_counts WHERE kind='ctl' AND mac=?1 AND at>?2",
+        params![mac, t - 86_400],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if n >= l.ctl_per_day.saturating_mul(2) {
+        return Err(MacErr::Limited(
+            first.map_or(86_400, |f| f + 86_400 - t),
+            "This Mac took all its steps for today.",
+        ));
+    }
     c.execute(
         "INSERT INTO mac_counts(at,kind,ws,mac,n) VALUES(?1,'ctl',?2,?3,1)",
         params![t, ws, mac],
