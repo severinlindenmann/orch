@@ -1,6 +1,6 @@
 // Live work in the Chat (ORCH-4586, draft E of ORCH-4569): a person asks the helper, the helper's steps show one by
-// one above where its answer comes ("Working · N s", Watch live, the slim live line with Stop), a step opens to show
-// its command; when the answer comes the steps fold to "Worked for N s · N steps" and open again on a click. The
+// one above where its answer comes ("Working · N s", Watch live, the slim live line with Stop), the helper's OK card
+// in the chat is answered with Allow once (the screen's digest goes back), a step opens to show its command; when the answer comes the steps fold to "Worked for N s · N steps" and open again on a click. The
 // person runs a command from the + menu (command mode, Escape goes back) and sees what it printed in the chat, then
 // opens the helper's terminal beside the chat. No helper runs here: the helper's conversation (GET /api/talk) and its
 // "working" (state.chat.running) are stand-ins; the answer is written with `orch chat reply`.
