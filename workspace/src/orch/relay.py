@@ -4971,6 +4971,11 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                 with contextlib.suppress(Refused, OSError):
                     commands.arrived(root, m)
             typ = m.get("type")
+            if typ == "webhook":
+                from orch import webhooklog
+
+                with contextlib.suppress(Exception):  # ORCH-4577: the page record never stops intake
+                    webhooklog.note(root, m)
             gres = _group_step(root, m) if m.get("schema") != "orch.msg/2" else None
             if m.get("schema") == "orch.msg/2":
                 # message-standard.md v2: this workspace lists only state (chatstate.READS); the relay sends
@@ -7263,6 +7268,10 @@ def _commit(root: Path, stage: Path, snap: dict, names: list[str], skipped: list
                 shutil.rmtree(d)
                 skills.unlink_skill(root, d.name)
     net.replace_private(stage / "mcp.json", sec / "mcp.json")
+    if pairs:  # ORCH-4405: only a file that matches this hash (kept outside the folder) counts as the admin's
+        from orch import mcplist
+
+        mcplist.record_admin(root, snap["mcp"])
     # before shared.json: a failure here leaves the old version, so the next refresh retries
     _admin_keys(root, snap["credentials"], skipped)
     skills.apply_agent_files(root)

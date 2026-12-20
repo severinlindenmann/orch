@@ -47,9 +47,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     c.add_argument("--public-ip", help="the server's public address (default: the relay host name's)")
     c.add_argument("--ticket", help="attach the report to this ticket and record each check there")
-    c.add_argument(
-        "--no-agent", action="store_true", help="skip the one tiny call with each workspace's model key"
-    )
+    c.add_argument("--no-agent", action="store_true", help="skip the model key check of each workspace")
     c.add_argument("--run", help=argparse.SUPPRESS)
     c.add_argument("--json", action="store_true", help="machine-readable output")
     sv = sub.add_parser("server", help="relay and publish on this server (run as root)")

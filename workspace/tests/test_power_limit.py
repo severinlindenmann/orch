@@ -222,6 +222,10 @@ def test_a_slot_is_never_seen_half_written(ws, monkeypatch):
     assert again is not None and again != slot and again.read_text(encoding="ascii") == me
 
 
+# 200 threads poll the slot file locks every 10-50 ms: on the 4-core Windows runner that took 42-194 s across
+# full runs (develop d0ee2a73: 193.9 s, over the 180 s budget; ORCH-4600). The point is the bound on children
+# at once, not the speed; the 300 s hang guard (pyproject.toml) still stops a stuck run.
+@pytest.mark.budget(270)
 def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
     """200 `orch needs` at once, each asking one add-on in line, starting the refresh of a late one and the
     look at pull requests: never more background tasks than the budget, and never more add-ons asked at
@@ -281,6 +285,10 @@ def test_the_asked_add_ons_never_outnumber_the_cores(ws, monkeypatch):
     cores["n"] = 64
     assert procs.ask_pool(ws) == procs.BG_MAX_DEFAULT * procs.BG_ASK_TIMES  # the power cap still bounds it
     cores["n"] = 2
+    # the seven add-ons wait for one of the two slots for at most PULL_TIMEOUT (2 s) from the same start: on
+    # the busy Windows VM (develop 410ed327, ORCH-4562) the last ones gave up and only 2 of 7 were asked. The
+    # pool bound is the point here, not the 2 s, so they may wait longer; a fast machine still takes ~0.4 s.
+    monkeypatch.setattr(needs_mod, "PULL_TIMEOUT", 20)
     f = _Fakes(monkeypatch, pull_seconds=0.1)
     names = [f"a{i}" for i in range(7)]
     manifests = {n: {"name": n, "run": f"orch_{n}", "needs": True} for n in names}
@@ -528,7 +536,7 @@ def test_doctor_names_the_limits_and_the_count(ws, run, monkeypatch):
     monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
     monkeypatch.setattr(procs, "_load_per_core", lambda: 0.3)
     helpers = (  # ORCH-2502: the helpers orch starts by itself, their limit and the count
-        " It starts at most 2 helpers by itself at once (none works now); "
+        " It starts no more helpers by itself while 3 work, yours counted too (none works now); "
         "change it with: orch config set workspace.auto_max <1-10>."
     )
     assert procs.power_words(ws) == (

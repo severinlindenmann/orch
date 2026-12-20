@@ -98,6 +98,7 @@
   verdict shows in the ticket's history, and you can undo it under What the Reviewer did on Review." The list of what always
   waits for the person stays fixed (no editable list, R4.4). The mockup shows it turned on.
 
+- 19 Dec (ORCH-4564, owner): the Auto Reviewer card is gone from the rail; the page top shows one small button "Auto Review: On" (green dot) or "Auto Review: Off", always (not in a read-only copy), and a click opens the same three switches and the note in place (master `.state-menu`). Settings keeps its own card.
 - ORCH-1741: no Check card while the merge queue holds the ticket's pull request; one line "N in the merge queue, nothing to do" under All cards. One card per ticket (see home/NOTES.md).
 - 24 Nov (ORCH-1835, owner picked "one card, honest name"): the rail card "Accepted for you" is now "What the Reviewer did".
   It lists accepts, send-backs and answers of the Reviewer, the Auto Reviewer and Away mode; each row still says
@@ -276,3 +277,7 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   after picture of the same width right beside it in its files row, captioned "Before: ..." and "After: ...". Work moved on with
   no picture of the result has a red strip "No picture of the result" with the fixed reason (built in CI only / not
   visible yet), a red chip in the card, and suggests Keep working (kit `.swipe-left.bad`). Cards s2b and s2c.
+
+- 17 Dec (ORCH-2408, owner said yes): the decision-first card is the default here and in the product
+  (`workflow.decision_first` on by default; `orch config set workflow.decision_first off` brings the old card back).
+  `review.html` shows it without a parameter; `?decide=0` shows the old card.

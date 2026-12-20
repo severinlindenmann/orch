@@ -1953,6 +1953,17 @@ button.gtree-row:hover{background:var(--surface-2)}
 .live-vhint{margin:0}
 .live-vhint[role=alert]{color:var(--text)}
 @keyframes live-voice-bar{from{height:20%}to{height:100%}}
+/* a text box you can speak into (ORCH-4503): the microphone in the bottom right corner; while listening the strip
+   sits inside the box over its last line and the frame turns brand, so nothing below the box moves */
+.voice-field{position:relative;display:grid}
+.voice-field>textarea{padding-bottom:calc(var(--touch) + var(--s2))}
+.voice-field>.voice-field-mic{position:absolute;right:var(--s2);bottom:var(--s2);border-radius:999px;gap:var(--s1)}
+.voice-field>.voice-field-mic .ic{color:var(--brand)}
+.voice-field>.live-voice{position:absolute;left:var(--s1);right:var(--s1);bottom:var(--s1)}
+.voice-field[data-listening]>textarea{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-soft)}
+.voice-field-hint{display:flex;gap:var(--s1);align-items:center}
+.voice-field-hint .ic{flex:none;width:14px;height:14px;color:var(--brand)}
+@media(max-width:599px){.voice-field .live-voice-wave{display:none}}
 @media(prefers-reduced-motion:reduce){.live-voice[data-rec] .live-voice-wave i{animation:none;height:60%}}
 .lbar-rn .lbar-n{display:inline-block;margin-left:var(--s2)}
 .lbar-n{min-width:16px;padding:0 var(--s1);border-radius:var(--r1);background:var(--surface-3);color:var(--text-muted);font-variant-numeric:tabular-nums;text-align:center}
@@ -3795,6 +3806,56 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
  .usage-bar .bulk-actions{margin-left:auto}
  .usage-bar .bulk-actions .btn{min-height:36px}
 }
+/* ORCH-4397 (owner picked draft D, 18 Dec): where each subscription stops taking new helpers, and which account each
+   helper started on today. .stop-bar: used now (--used) with a line where it stops (--stop; .is-none: no stop,
+   .is-near 2 points under it, .is-at at or past it). .stop-row: one window or model of a subscription in Settings (its
+   name and reset; the bar and how far it is; the Stop at field with a Saved mark, .stop-saved). .stop-past: the line
+   under a bar that is past its stop. .split-bar: today's starts per account as parts of one bar (data-tone 1..3, never
+   the teal and amber of the use bars) with its legend (.split-legend, .split-key). .start-row: one helper start (time,
+   ticket, why) with its model and account chips (.acc-chip with the account's tone). */
+.usage-tiles:has(>.usage-tile.is-sub){grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))}
+.stop-bar{--used:0;--stop:100;position:relative;display:block;height:var(--s2);border-radius:var(--s1);background:var(--surface-3)}
+.stop-bar-fill{position:absolute;inset:0 auto 0 0;width:calc(min(var(--used),100) * 1%);border-radius:var(--s1);background:var(--brand)}
+.stop-bar.is-near .stop-bar-fill,.stop-bar.is-at .stop-bar-fill{background:var(--warning)}
+.stop-bar-line{position:absolute;top:calc(var(--s1) * -1);bottom:calc(var(--s1) * -1);left:calc(var(--stop) * 1%);width:2px;margin-left:-1px;border-radius:1px;background:var(--text);box-shadow:0 0 0 2px var(--surface)}
+.stop-bar.is-none .stop-bar-line{display:none}
+.stop-row{display:grid;grid-template-columns:168px minmax(0,1fr) 260px;gap:var(--s2) var(--s5);align-items:center;padding:var(--s3) var(--s4)}
+.stop-row+.stop-row,.card-h+.stop-row{border-top:1px solid var(--border)}
+.stop-row-l{display:grid;gap:2px;min-width:0}
+.stop-row-m{display:grid;gap:var(--s2);min-width:0}
+.stop-box{display:flex;align-items:center;justify-content:flex-end;gap:var(--s2);min-width:0;white-space:nowrap}
+.stop-box .usage-num{width:calc(var(--s9) + var(--s5))}
+.stop-saved{order:-1}
+.stop-past{color:var(--warning)}
+.split-bar{display:flex;gap:2px;height:var(--s5);border-radius:var(--r1);overflow:hidden}
+.split-seg{flex:var(--n) 1 0;display:grid;align-items:center;min-width:0;padding-inline:var(--s2);font-size:12px;font-weight:600;color:var(--on-brand);white-space:nowrap;overflow:hidden}
+.split-seg[data-tone="1"],.split-key[data-tone="1"]{background:var(--info)}
+.split-seg[data-tone="2"],.split-key[data-tone="2"]{background:var(--chart-4)}
+.split-seg[data-tone="3"],.split-key[data-tone="3"]{background:var(--text-muted)}
+.split-key{flex:none;display:inline-block;width:var(--s3);height:var(--s3);border-radius:3px;background:var(--surface-3)}
+.split-legend{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s4);font-size:13px;line-height:18px}
+.split-legend>span{display:inline-flex;align-items:center;gap:var(--s2)}
+.acc-chip{display:inline-flex;align-items:center;gap:var(--s1)}
+.acc-chip .split-key{width:var(--s2);height:var(--s2)}
+.acc-chip[data-tone="1"]{border-color:var(--info)}
+.acc-chip[data-tone="2"]{border-color:var(--chart-4)}
+.acc-chip[data-tone="3"]{border-color:var(--text-muted)}
+.start-row{align-items:flex-start;padding-block:var(--s2)}
+.start-row .usage-when{min-width:3.25em}
+.start-row-t{display:grid;gap:2px;min-width:0;flex:1}
+.start-why{color:var(--text-faint)}
+.start-why::after{content:":"}
+.start-row-c{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s1);flex:none;max-width:50%}
+@media (max-width:720px){
+ .stop-row{grid-template-columns:minmax(0,1fr);gap:var(--s2)}
+ .stop-row-l{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s1) var(--s2)}
+ .stop-box{justify-content:flex-start}
+ .stop-box .stop-saved{order:1}
+ .stop-box .usage-num{width:calc(var(--s9) + var(--s7))}
+ .start-row{flex-wrap:wrap}
+ .start-row-t{flex-basis:calc(100% - 5em)}
+ .start-row-c{max-width:none;justify-content:flex-start;padding-left:calc(3.25em + var(--s3))}
+}
 /* ORCH-3439: the table block carries its own base, so a page that loads widgets.css without components.css (the relay
    admin page) still gets left headings and row lines. Wholly inside :where() (no weight), so any other rule wins and
    pages with components.css look the same. */
@@ -4431,6 +4492,19 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .show-menu>summary[data-hiding]>.ic-wrap .ic,.show-menu>summary[data-hiding]>.ic{color:var(--brand)}
 .show-menu>.show-pop{left:auto;right:0;z-index:60;gap:var(--s1);width:calc(var(--s9)*5);max-width:calc(100vw - var(--s6));padding:var(--s3)}
 .show-pop .eyebrow,.show-pop .show-note{margin:0}
+/* State menu (ORCH-4564): a quiet button that says whether a feature runs ("Auto Review: On", a dot that is green while on)
+   and opens its switches in place; the rows are ordinary .card-row lines. */
+.state-menu{flex:none}
+.state-menu>summary{gap:var(--s2);white-space:nowrap}
+.state-menu>.menu-pop{position:absolute;top:calc(100% + var(--s2));left:auto;right:0;z-index:60;width:calc(var(--s9)*7);max-width:calc(100vw - var(--s6));padding:0;max-height:min(70vh,calc(var(--s9)*9));overflow:auto}
+.state-menu>.menu-pop>.card-row:last-child{border-bottom:0}
+@media (max-width:720px){.state-menu>.menu-pop{left:0;right:auto}}/* on a phone the button sits under the title, on the left */
+/* on a phone each switch is a 44 x 44 px touch target; the switch drawn in it keeps its size (36 x 24: a clear border round it,
+   its outline drawn inside) */
+@media (max-width:720px){.state-menu .switch{width:44px;height:44px;border:10px solid transparent;border-inline-width:4px;background-clip:padding-box;box-shadow:inset 0 0 0 1px var(--border-strong)}
+ .state-menu .switch:after{top:4px;left:4px}
+ .state-menu .switch[aria-checked=true]{border-color:transparent;box-shadow:inset 0 0 0 1px var(--brand)}
+ .state-menu .switch:focus-visible{outline-offset:-8px}}
 .show-opt{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--s3);min-height:var(--touch);cursor:pointer}
 .show-opt input[type=checkbox]{width:18px;height:18px;margin:0}
 .show-opt .meta{margin-left:var(--s1)}
@@ -4606,6 +4680,71 @@ a.plan-ask:hover{text-decoration:underline}
 .space-file-name{min-width:0;line-height:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
 .space-file-size,.space-file-when{white-space:nowrap}
 .space-notes-box{display:block;width:calc(100% - var(--s4)*2);margin:var(--s3) var(--s4) var(--s4);min-height:calc(var(--s9)*2);resize:vertical;line-height:20px}
+/* Files and Links lists (18 Dec, ORCH-4511, owner picked draft C): .space-list-tools (count left; search and, on a
+   phone, the Sort menu .space-list-sort right), .space-list-sorted ("Sorted by … · Back to newest first", only when
+   the order is not newest first), .space-list a framed .plan-group with the column head .space-list-head (buttons with
+   aria-sort and the one .chev) and day headings .rlog-day (only newest first). A row .space-list-row on one grid with
+   the head (.space-list-grid; columns from --sl-cols): icon or picture, the name (.space-list-fname cut in the middle,
+   the ending stays) or a link (.space-list-main: bold .space-list-title with a state .badge, .space-list-addr), the
+   facts (.space-list-places: the ticket .space-list-ticket, for a link .space-list-from "where · who" and
+   .space-list-also), size, time, then Download or Copy link (.space-list-act; Copy shows on hover or focus at a desk).
+   Space notes fold to one line with their first words (.space-notes-fold). */
+.space-list-tools{margin:0;gap:var(--s3)}
+.space-list-count{white-space:nowrap;font-variant-numeric:tabular-nums}
+.space-list-find{display:flex;align-items:center;gap:var(--s2);margin-left:auto;min-width:0}
+.space-list-find .input[type=search]{width:calc(var(--s9)*4)}
+.space-list-find>:is(.space-list-sort,.ui-select){display:none}
+.space-list-sorted{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:0}
+.space-list{--sl-cols:var(--s6) minmax(0,1.2fr) minmax(0,1fr) calc(var(--s9) + var(--s2)) calc(var(--s9) + var(--s5)) var(--s7)}
+.space-list[data-tab=links]{--sl-cols:var(--s6) minmax(0,1.2fr) minmax(0,1fr) calc(var(--s9) + var(--s5)) var(--s7)}
+.space-list-grid,.space-file.space-list-grid{display:grid;grid-template-columns:var(--sl-cols);column-gap:var(--s4);align-items:center;padding:0 var(--s2) 0 var(--s4)}
+.space-list-head{border-top:0}
+.space-list-head button{display:inline-flex;align-items:center;justify-self:start;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+.space-list-head button:is([aria-sort=ascending],[aria-sort=descending]){color:var(--text)}
+.space-list-head button .chev{margin-left:var(--s1);opacity:.35}
+.space-list-head button:is([aria-sort=ascending],[aria-sort=descending]) .chev{opacity:1}
+.space-list-head button[aria-sort=ascending] .chev{transform:rotate(180deg)}
+.space-list .rlog-day{padding-top:var(--s5);border-bottom:1px solid var(--border);color:var(--text)}
+.space-list .space-list-head+.rlog-day{padding-top:var(--s4)}
+.space-list-row{min-height:var(--s7);padding-block:var(--s1)}
+.space-list-row:hover{background:var(--surface-2)}
+.space-list-row>:first-child{justify-self:center}
+.space-list-facts{display:contents}
+.space-list-places{display:grid;min-width:0}
+.space-list-ticket{display:block;line-height:var(--s5)}
+.space-list-ticket .key{font-size:var(--fs-meta)}
+.space-list-ticket a{color:var(--text);text-decoration:none;padding-block:var(--s1)} /* 16 px text, a 24 px target (WCAG 2.5.8) */
+.space-list-ticket a:hover{text-decoration:underline}
+.space-list-ticket .task-kind{vertical-align:-2px}
+.space-list-from{display:flex;gap:var(--s1);min-width:0;line-height:var(--s4)}
+.space-list-also{flex:none;white-space:nowrap}
+.space-list-from a{color:inherit}
+.space-list-from a:hover{color:var(--text)}
+.space-list-main{display:grid;min-width:0}
+.space-list-main-top{display:flex;align-items:center;gap:var(--s2);min-width:0}
+.space-list-main-top .badge{flex:none}
+.space-list-title{color:var(--text);font-weight:600;line-height:var(--s5);text-decoration:none}
+.space-list-title:hover{text-decoration:underline}
+.space-list-addr{display:block;line-height:var(--s4)}
+.space-list-when,.space-list-size{white-space:nowrap;font-variant-numeric:tabular-nums}
+.space-list-fname{display:flex;text-decoration:none}
+.space-list-fname-a{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.space-list-fname-b{flex:none;white-space:pre}
+.space-list-fname:hover span{text-decoration:underline}
+.space-list-pic{width:var(--s6);height:var(--s5)}
+.space-list-act{color:var(--text-muted)}
+@media(hover:hover) and (min-width:721px){
+  .space-list-copy{opacity:0}
+  .space-list-row:is(:hover,:focus-within) .space-list-copy{opacity:1}
+}
+.space-notes-fold>summary{list-style:none;cursor:pointer;border-bottom:0}
+.space-notes-fold>summary::-webkit-details-marker{display:none}
+.space-notes-fold>summary h2{flex:none;white-space:nowrap}
+.space-notes-fold>summary .meta{flex:1;min-width:0}
+.space-notes-fold>summary .chev{margin-left:auto}
+.space-notes-fold[open]>summary{border-bottom:1px solid var(--border)}
+.space-notes-fold[open]>summary .meta{visibility:hidden}
+.space-notes-reads{margin:0;padding:0 var(--s4) var(--s4)}
 @media(min-width:1600px){.space-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:720px){
   .space-grid{grid-template-columns:minmax(0,1fr)}
@@ -4646,6 +4785,19 @@ a.plan-ask:hover{text-decoration:underline}
   .space-file-size{grid-column:2;grid-row:2}
   .space-file-when{display:none}
   .space-file .btn{grid-row:1 / span 2;grid-column:3;min-height:var(--s7)}
+  .space-list-find{flex:1 1 100%;margin-left:0}
+  .space-list-find .input[type=search]{flex:1 1 0;width:auto;min-width:0}
+  .space-list-find>.space-list-sort{display:block;flex:0 0 auto;width:auto;max-width:55%}
+  .space-list-find>.ui-select{display:inline-flex;flex:0 0 auto;max-width:55%}
+  .space-list-head{display:none}
+  .space-list-grid,.space-file.space-list-grid{grid-template-columns:var(--s6) minmax(0,1fr) auto;column-gap:var(--s3);row-gap:0;padding:var(--s2) var(--s1) var(--s2) var(--s3)}
+  .space-list-row>:first-child{grid-row:1;align-self:center}
+  .space-list-row>.space-list-act{grid-column:3;grid-row:1 / span 2;align-self:start;min-width:var(--touch);min-height:var(--touch)}
+  .space-list-row>:is(.space-list-main,.space-file-name){grid-column:2}
+  .space-list-facts{display:flex;flex-wrap:wrap;align-items:center;column-gap:var(--s3);grid-column:2;grid-row:2;min-width:0;line-height:var(--s5)}
+  .space-list-facts>.space-list-places{order:-1;flex:1 1 100%;min-width:0}
+  .space-list-from{flex-wrap:wrap}
+  .space-list-from .truncate{white-space:normal}
 }
 
 /* Workspace contact cards (16 Dec, ORCH-4229, owner picked draft B on ORCH-4219): the Relay page's "Workspaces you can
@@ -4689,7 +4841,7 @@ a.plan-ask:hover{text-decoration:underline}
 .wsc-both .ic{color:var(--success);flex:none}
 .wsc-both.is-not .ic{color:var(--text-muted)}
 .wsc-rights2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2)}
-.wsc-rights{display:flex;flex-direction:column;gap:var(--s2);padding:var(--s3) var(--s2);border-radius:var(--radius);background:var(--surface-2)}
+.wsc-rights{display:flex;flex-direction:column;gap:var(--s2);min-width:0;padding:var(--s3);border-radius:var(--radius);background:var(--surface-2)}
 .wsc-rights h4{margin:0;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wsc-rights ul{display:grid;gap:var(--s3);margin:0;padding:0;list-style:none}
 .wsc-right{display:flex;flex-direction:column;gap:var(--s1)}
@@ -4697,7 +4849,7 @@ a.plan-ask:hover{text-decoration:underline}
 .wsc-right-l .ic{width:16px;height:16px;flex:none;color:var(--text-muted)}
 .wsc-rights .wsc-st{padding-inline:6px;gap:var(--space-0)}
 .wsc-admin{margin:0;color:var(--text-muted)}
-@container (min-width:440px){
+@container (min-width:660px){
   .wsc-rights .wsc-st{padding-inline:var(--s2);gap:var(--s1)}
   .wsc-rights{padding:var(--s3)}
   .wsc-right{flex-direction:row;align-items:center;justify-content:space-between;gap:var(--s2)}
@@ -4826,4 +4978,49 @@ a.plan-ask:hover{text-decoration:underline}
   .rlog-strip a{display:inline-flex;align-items:center;min-height:var(--touch)}
   .rlog-acts .btn,.rlog-nohist-row>.btn{flex:1 1 100%}
   .rlog-nohist-row>.grow{flex-basis:calc(100% - var(--s9))}
+}
+
+/* Webhooks list (ORCH-4577, owner picked draft E on ORCH-4575): one list of every webhook, coming in and going out, newest
+   event first. `.wh-held` is the card of a call that waits for a person (a `.banner.attn`: eyebrow, h3, why line, the
+   quoted text `.wh-quote`, Drop and Release as two equal buttons). `.wh-list` holds one `section.card.wh-item` per webhook:
+   its row `.wh-head` (`.wh-tog` toggle with chevron, `.wh-dir` direction tile, `.wh-tog-t` name and line, `.wh-goes` what it
+   does, a state badge, `.wh-acts`) and its `.wh-drawer` of call rows (`details.rlog-item`, see Rule changes timeline),
+   `.wh-more-row` for Show more, `.wh-none` for no calls. `.wh-tools-r` is the right half of the tools row. `.wh-quote` is
+   text from outside, quoted, never a link. Phone: the row is one column and a call row is two lines. Gallery: Webhooks list. */
+/* the small square that says which way a webhook goes (coming in: neutral, going out: blue) */
+.wh-dir{display:grid;place-items:center;flex:none;width:var(--s6);height:var(--s6);border-radius:var(--r1);background:var(--surface-3);color:var(--text-muted)}
+.wh-dir[data-dir=out]{background:var(--info-soft);color:var(--info)}
+/* what a call sent: text from outside, quoted, never a link */
+.wh-quote{display:grid;gap:var(--s1);width:100%;min-width:0;margin:0}
+.wh-quote-box{min-width:0;padding:var(--s2) var(--s3);border-left:var(--space-0) solid var(--border-strong);border-radius:0 var(--r1) var(--r1) 0;background:var(--bg)}
+.wh-quote blockquote{margin:0;color:var(--text-muted);font-family:var(--font-mono);font-size:var(--fs-meta);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.wh-quote blockquote.is-capped{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;line-clamp:6;overflow:hidden}
+.wh-quote-more{justify-self:start}
+.wh-nowrap{white-space:nowrap}
+.wh-held h3{margin:0}
+.wh-list{display:grid;gap:var(--s3)}
+.wh-tools-r{flex-wrap:nowrap;min-width:0}
+.wh-tools-r>.btn{flex:none;white-space:nowrap}
+.wh-order{white-space:nowrap}
+.wh-head{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr) calc(var(--s9) * 2 + var(--s5)) calc(var(--s9) * 3);align-items:center;gap:var(--s2) var(--s4);padding:var(--s3) var(--s4);cursor:pointer}
+.wh-head:hover{background:var(--surface-2)}
+.wh-tog{display:flex;align-items:center;gap:var(--s3);min-width:0;min-height:var(--s7);padding:0;border:0;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.wh-tog-t,.wh-goes{display:grid;gap:var(--space-0);min-width:0}
+.wh-acts{display:flex;align-items:center;justify-content:flex-end;gap:var(--s2);min-width:0}
+.wh-drawer{padding-bottom:var(--s2);border-top:1px solid var(--border)}
+.wh-more-row{padding:var(--s1) var(--s4) 0}
+.wh-none{margin:0;padding:var(--s3) var(--s4) var(--s1)}
+@media (max-width:720px){
+  .wh-head{grid-template-columns:minmax(0,1fr)}
+  .wh-acts{justify-content:flex-start;min-width:0}
+  .wh-tools-r{flex-basis:100%;flex-wrap:wrap}
+  .wh-order{flex:1}
+  .wh-tools-r>.input{flex-basis:100%}
+  /* a call row of the list is two lines: what happened, then the time and the result */
+  .wh-list .rlog-item>summary{grid-template-columns:var(--s4) auto minmax(0,1fr) var(--s4)}
+  .wh-list .rlog-item>summary>.rlog-what{grid-column:2/4;grid-row:1}
+  .wh-list .rlog-item>summary>.meta{grid-column:2;grid-row:2}
+  .wh-list .rlog-item>summary>.badge{grid-column:3;grid-row:2}
+  .wh-list .rlog-item>summary>.chev{grid-column:4;grid-row:1}
+  .wh-list .rlog-item>summary>.rlog-who{display:none}
 }

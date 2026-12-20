@@ -80,11 +80,11 @@ def test_gone_from_file_is_only_reported(sample_text):
 def test_no_secret_value_in_plan(sample_text, state_dir):
     from orch_fleet import store
 
-    store.FileStore().put("claude-api-kunde-a", "value-that-must-not-show")
+    store.FileStore().put("model-key-kunde-a", "value-that-must-not-show")
     ff = parse(sample_text)
     changes = plan.plan(ff, {"objects": {}})
     out = "\n".join(plan.lines(ff, changes)) + repr([c.as_json() for c in changes])
-    assert "key item claude-api-kunde-a" in out and "value-that-must-not-show" not in out
+    assert "key item model-key-kunde-a" in out and "value-that-must-not-show" not in out
 
 
 def test_checksum_change_shows(sample_text):

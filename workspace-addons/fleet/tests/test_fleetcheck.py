@@ -91,9 +91,9 @@ class World:
             return 404, ""
         return 200, "page"
 
-    def post_json(self, url, headers, body):
+    def get_json(self, url, headers):
         self.keys_seen.append(headers["x-api-key"])
-        assert body["max_tokens"] == 1
+        assert url == fleetcheck.MODELS_URL  # a list call: no tokens spent
         return self.key_status, {}
 
     def tcp_open(self, host, port):
@@ -117,8 +117,8 @@ def world(monkeypatch):
 @pytest.fixture
 def st(tmp_path):
     s = store.FileStore(tmp_path / "store")
-    s.put("claude-api-kunde-a", "sk-test-a")
-    s.put("claude-api-kunde-b", "sk-test-b")
+    s.put("model-key-kunde-a", "sk-test-a")
+    s.put("model-key-kunde-b", "sk-test-b")
     return s
 
 

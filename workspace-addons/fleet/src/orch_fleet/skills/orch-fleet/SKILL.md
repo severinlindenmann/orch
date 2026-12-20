@@ -11,16 +11,27 @@ A fleet file (`fleet.yaml`) describes one orch installation on one Linux server:
 publish, workspaces), the pinned versions with their checksums, where secrets are kept, the relay groups and the
 customer workspaces. `orch fleet apply` makes the server match the file; running it again changes only what differs.
 
-## Commands
+## When to use
+- A person wants a whole installation (relay, publish with Kiri apps, firewall, customer workspaces, dashboards on
+  the private network) set up or rebuilt on a Linux server from one file, by hand or from cloud-init.
+- A person asks what a fleet file would change on a server, or whether an installation still works.
+- Not for one workspace on a laptop (`orch init`), and never for a try-out on a production server.
 
-    orch fleet apply fleet.yaml --plan     # what would be added, changed or kept; changes nothing
-    orch fleet apply fleet.yaml --plan --json
+## Recipes
 
-This version shows the plan only. Setting up the server and the workspaces comes in the next versions.
+    orch fleet apply fleet.yaml --plan              # what would be added, changed or kept; changes nothing (--json)
+    sudo orch fleet server setup fleet.yaml         # relay, publish, Kiri, Caddy and the firewall (short: orch server setup)
+    sudo orch fleet apply fleet.yaml                # users, workspaces, add-ons, model keys, registration, dashboards
+    sudo orch fleet server confirm                  # keep the last firewall change before its timer puts the old one back
+    orch fleet server status                        # what this server was set up with (--json)
+    sudo orch fleet server check --file fleet.yaml  # apps, admin ports and users kept apart (all|isolation|admin|users)
+    orch fleet check fleet.yaml --server root@<host> --ticket <id>  # from another machine; the report goes on the ticket
+
+Every run again changes only what differs. `--no-agent` on fleet check skips the model key check.
 
 ## Rules
 
-- The file never holds a secret value. A model key is named by its store item (`item: claude-api-kunde-a`); the
+- The file never holds a secret value. A model key is named by its store item (`item: model-key-kunde-a`); the
   value lives in the store. orch's secret scan refuses a file with a value that looks like a key.
 - Unknown names are refused with their line, so a typo never passes; own notes start with `x-`.
 - A workspace's Linux user, folder and code cannot change once it exists: add a new workspace instead.

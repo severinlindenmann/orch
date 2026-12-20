@@ -37,7 +37,7 @@ import uuid
 from pathlib import Path
 
 import lib
-from lib import Skip, check, http, scenario, wait_for
+from lib import Skip, add_phone, check, http, scenario, wait_for
 
 HERE = Path(__file__).parent
 
@@ -65,7 +65,7 @@ class Device:
         from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
         self.e = e
-        r = e.rel.admin.call("POST", "/admin/api/phones", {"name": name, "kind": kind, "workspaces": ws_ids})
+        r = add_phone(e.rel.admin, name, ws_ids, kind)
         check(r.status == 201, f"add device {name}: {r}")
         code = r.json()["link"].split("code=")[1]
         self.sk = Ed25519PrivateKey.generate()

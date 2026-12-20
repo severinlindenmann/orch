@@ -27,7 +27,10 @@
   const nameOf = target => model?.accounts.find(a => a.id === target.split(':')[0])?.label || 'Account';
   const WHAT = {limit: t => nameOf(t) + ': limit', switching: () => 'Switching by itself', remove: t => nameOf(t) + ' removed',
     add: t => t.split(':').slice(6).join(':') + ' added', check: t => nameOf(t) + ': checked', restore: t => removedName(t) + ' is back',
-    seen: () => 'Warning', switcher: t => t === 'follow' ? 'Follow' : 'Take over'};
+    seen: () => 'Warning', switcher: t => t === 'follow' ? 'Follow' : 'Take over',
+    show: t => otherName(t) + (t.endsWith(':on') ? ' shown' : ' no longer shown')};
+  let OTHER_WORDS = {};  // id -> label, from the page's others.can_show and tiles
+  const otherName = t => OTHER_WORDS[t.split(':')[0]] || 'Subscription';
   const removedName = id => model?.removed?.find(r => r.id === id)?.label || 'It';
 
   function h(tag, props, ...kids) {
@@ -499,9 +502,10 @@
   function stateOf(a) {
     let [text, cls] = STATE[a.state] || STATE.ready;
     if (a.state === 'full') text = a.full_until ? 'Full until ' + stamp(a.full_until) : 'Full';
+    if (a.state === 'limit' && a.type === 'subscription' && !a.gateway) text = 'At its stop';  // ORCH-4397: the word Settings uses
     if (a.gateway) {
       const g = a.gateway, c = g.check;
-      if (!g.here) [text, cls] = ['Not set up here', 'pill attn'];
+      if (!g.here) [text, cls] = g.admin ? ['Taken back', 'pill attn'] : ['Not set up here', 'pill attn'];
       else if (c && !c.ok) [text, cls] = ['Does not answer', 'pill needs'];
       else if (a.on && c && c.ok) [text, cls] = ['Works', 'pill'];
     } else if (a.type === 'api-key') {
@@ -529,6 +533,11 @@
     const used = typeof b.used === 'number' ? b.used : null;
     const head = used == null ? 'not read yet' : amount(used, b.unit) + (b.estimated ? ' (estimated)' : '');
     const right = b.unit === '%' ? resetWords(b.resets_at, used) : (b.until ? 'ends ' + dateWords(b.until) : b.resets_at ? resetWords(b.resets_at, true) : '');
+    if (b.unit === '%' && !b.until) {  // ORCH-4397 (draft D): one line per window or model: used, its stop, its reset
+      const stop = b.limit != null ? 'Stop at ' + amount(b.limit, b.limit_unit || '%') : b.early != null ? 'switches at ' + num(b.early) + '% (default)' : 'no stop';
+      return [h('span', {}, (b.model ? b.model.charAt(0).toUpperCase() + b.model.slice(1) : SHORT[b.period] || b.label) + ' ' + head + ' ',
+        h('span', {className: 'meta', text: stop + (right ? ' · ' + right : '')}))];
+    }
     return [h('span', {}, (SHORT[b.period] || b.label) + ' ' + head + ' ',
       b.limit != null ? h('span', {className: 'meta', text: 'of ' + amount(b.limit, b.limit_unit)})
         : b.early != null ? h('span', {className: 'meta', text: 'switches at ' + num(b.early) + '% (default)'}) : null),
@@ -541,29 +550,42 @@
     if (a.type === 'subscription' && !g) {
       const pct = a.bars.filter(b => b.unit === '%' && typeof b.used === 'number').map(b => ({b, lim: b.limit ?? 100}))
         .sort((x, y) => y.b.used / y.lim - x.b.used / x.lim)[0];
-      kids.push(a.bars.length ? h('div', {className: 'usage-tile-m'}, pct ? ring(pct.b.used, pct.lim) : null, h('div', {className: 'usage-tl'}, a.bars.flatMap(barLines)))
+      kids.push(a.bars.length ? h('div', {className: 'usage-tile-m'}, pct ? ring(pct.b.used, pct.lim) : null, h('div', {className: 'usage-tl'}, [...a.bars, ...(a.model_bars || []).map(b => ({...b, limit: b.stop, limit_unit: '%'}))].flatMap(barLines)))
         : h('p', {className: 'meta', text: useText(a)}));
     } else if (g) {
       kids.push(h('span', {className: 'meta', text: (a.provider_label ? a.provider_label + ' ' : '') + 'AI Gateway'}));
-      const check = !g.here ? 'Set up in another workspace on this computer.' : g.check ? (g.check.ok ? 'Checked ' : 'Does not work, checked ') + stamp(g.check.at) : 'Not checked yet.';
+      if (g.admin) kids.push(h('span', {className: 'meta', text: 'Shared by your admin: the address and key are theirs.'}));  // ORCH-4377
+      const check = !g.here ? (g.admin ? 'Your admin took it back.' : 'Set up in another workspace on this computer.') : g.check ? (g.check.ok ? 'Checked ' : 'Does not work, checked ') + stamp(g.check.at) : 'Not checked yet.';
       kids.push(h('span', {className: 'meta', text: check}));
       if (g.here) { const ml = modelsLine(g); if (ml) kids.push(ml); }
       kids.push(h('span', {className: 'meta'}, 'Today ', h('strong', {className: 'usage-money', text: usd(c.spent_today || 0)}), ' · this month ', h('strong', {className: 'usage-money', text: usd(c.spent_month || 0)})));
       const close = () => { host.className = ''; host.replaceChildren(); };
-      if (!g.here) kids.push(h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn outline sm', onclick: () => openForm(host, gatewayForm(model, a, close))}, 'Set up here')));
+      if (!g.here && !g.admin) kids.push(h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn outline sm', onclick: () => openForm(host, gatewayForm(model, a, close))}, 'Set up here')));
     } else if (a.type === 'api-key') {
       kids.push(c.left != null ? h('span', {}, h('strong', {text: 'Left ' + usd(c.left)}))
         : h('span', {className: 'meta', text: a.key && a.key.set ? 'On its own API key' : 'Left: not set yet'}));
       kids.push(h('span', {className: 'meta'}, 'Today ', h('strong', {className: 'usage-money', text: usd(c.spent_today || 0)}), ' · this month ', h('strong', {className: 'usage-money', text: usd(c.spent_month || 0)})));
     } else if (a.bars.length) {
-      kids.push(h('div', {className: 'usage-tl'}, a.bars.flatMap(barLines)));
+      kids.push(h('div', {className: 'usage-tl'}, [...a.bars, ...(a.model_bars || []).map(b => ({...b, limit: b.stop, limit_unit: '%'}))].flatMap(barLines)));
     } else {
       kids.push(h('span', {className: 'meta', text: 'Spend not counted yet'}));
     }
     const end = a.ends ? ' · ends ' + endWords(a.ends_local || a.ends) : '';
     const modelWord = a.model && a.model !== 'any' ? ' · ' + MODEL_WORD[a.model] : '';
     kids.push(h('span', {className: 'meta', text: a.type === 'subscription' && !g ? kindsLong(a.for || []) + modelWord + end : limitWords(a) + ' · ' + kindsShort(a.for || []) + modelWord + end}));
-    return h('article', {className: 'card usage-tile' + (a.on ? '' : ' is-dim'), 'data-acc': a.id}, kids);
+    return h('article', {className: 'card usage-tile' + (a.type === 'subscription' && !g ? ' is-sub' : '') + (a.on ? '' : ' is-dim'), 'data-acc': a.id}, kids);
+  }
+  // ORCH-4398: a ChatGPT plan and GitHub Copilot, shown only: their use, read only; helpers never start on them
+  function otherTile(o) {
+    const unread = o.status !== 'ok';
+    const kids = [h('div', {className: 'usage-tile-h'}, h('strong', {text: o.label}),
+      unread ? h('span', {className: 'pill attn', text: 'Not readable'}) : null)];
+    const pct = o.bars.filter(b => typeof b.used === 'number').sort((x, y) => y.used - x.used)[0];
+    if (!unread && o.bars.length) kids.push(h('div', {className: 'usage-tile-m'}, pct ? ring(pct.used, 100) : null, h('div', {className: 'usage-tl'}, o.bars.flatMap(barLines))));
+    if (o.note) kids.push(h('p', {className: 'meta', text: o.note}));
+    if (!unread && o.fetched_at) kids.push(h('span', {className: 'meta', text: 'Read ' + stamp(o.fetched_at)}));
+    kids.push(h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn ghost sm', onclick: e => act('show', o.id + ':off', e.currentTarget)}, 'Stop showing')));
+    return h('article', {className: 'card usage-tile', 'data-other': o.id}, kids);
   }
   function openForm(host, nodes) {
     host.className = 'card pad stack';
@@ -723,27 +745,8 @@
     return {host, button: h('button', {type: 'button', className: 'btn outline sm', onclick: () => openForm(host, form(close))}, ic('plus', 14), ' ' + text)};
   }
 
-  // ---- Today: helper starts per source, percent of the day, money and the last 7 days (ORCH-660, draft C) ----
-  const money = v => '$' + (Math.round(v * 100) / 100).toFixed(2);
+  // ---- helper starts in words (Started today, By workspace) ----
   const startsWord = n => n + (n === 1 ? ' start' : ' starts');
-  function todayTile(s, i) {
-    const t = h('div', {className: 'stat-tile', role: 'listitem'}, h('span', {className: 'stat-label', text: s.label}));
-    if (!(s.skipped && !s.starts)) {
-      t.append(h('span', {className: 'stat-value', text: String(s.starts)}),
-        h('span', {className: 'stat-delta', text: s.pct + ' % of today · ' + (s.dollars == null ? 'in the subscription' : money(s.dollars))}));
-    }
-    // ORCH-1468: one word per account on the page: the tile says what the account's own pill says (Over its limit, Off ...)
-    const st = STATE[model.accounts.find(a => a.id === s.id)?.state];
-    const word = st && st[0] !== 'Ready' && st[0] !== 'In use now' ? st : ['Skipped', 'pill'];
-    if (s.skipped) t.append(h('span', {className: word[1], text: word[0]}), h('span', {className: 'stat-delta', text: s.skipped}));
-    if (s.kinds && s.kinds.length) t.append(h('span', {className: 'meta', text: s.kinds.join(', ')}));
-    if (s.week_starts) {
-      const days = (model.spread.days || []).map(d => stamp(d + 'T12:00:00Z', {time: false}));
-      t.append(window.UI.spark(s.week, {tone: i + 1, label: 'Last 7 days, ' + s.label + ': ' + s.week.map((n, k) => (days[k] ? days[k] + ' ' : '') + n).join(', ')}),
-        h('span', {className: 'meta', text: startsWord(s.week_starts) + ' in 7 days' + (s.week_dollars == null ? '' : ' · ' + money(s.week_dollars))}));
-    }
-    return t;
-  }
   // ---- Preparing new tickets: used of the daily limit, one line under Today (ORCH-811, draft C) ----
   function prepareLine(p) {
     const words = !p.on ? [h('span', {className: 'meta', text: 'off'})]
@@ -756,13 +759,35 @@
     return h('section', {className: 'card', 'data-key': 'usage-prepare'},
       h('div', {className: 'list-row'}, h('span', {className: 'grow'}, 'Preparing new tickets: ', ...words), change));
   }
-  function today(sp) {
-    const head = sp.starts ? startsWord(sp.starts).replace('start', 'helper start') + ' · ' + money(sp.dollars) : 'No helper starts yet today';
-    return h('section', {className: 'stack', 'aria-label': 'Today'},
-      h('h2', {className: 'usage-lh'}, 'Today ', h('span', {className: 'meta', text: head + (sp.sources.some(s => s.week_starts) ? ' · the line shows the last 7 days' : '')})),
-      h('div', {className: 'stat-row four', role: 'list'}, sp.sources.map(todayTile)),
-      // ORCH-943: every workspace on this computer counts toward the same limits
-      (sp.workspaces || []).length ? h('p', {className: 'meta', text: 'By workspace: ' + sp.workspaces.map(w => w.name + ' ' + startsWord(w.starts) + (w.dollars ? ' · ' + money(w.dollars) : '')).join('; ')}) : null);
+  // ---- Started today (ORCH-4397, owner picked draft D): how the helper starts split over the accounts, then every
+  // start with its time, ticket, why it went there, its model and account ----
+  const MODEL_NAME = m => m ? m.charAt(0).toUpperCase() + m.slice(1) : '';
+  function startedToday(sp) {
+    const src = sp.sources.filter(s => s.type === 'subscription' || s.helpers || s.type === 'api-key');
+    const tone = new Map(src.map((s, i) => [s.id, String(Math.min(i + 1, 3))]));
+    const n = src.reduce((t, s) => t + (s.helpers || 0), 0);
+    const list = src.flatMap(s => (s.today || []).map(e => ({...e, acc: s}))).sort((x, y) => x.at < y.at ? -1 : 1);
+    const key = s => h('span', {className: 'split-key', 'data-tone': tone.get(s.id), 'aria-hidden': 'true'});
+    const kids = [h('div', {className: 'card-h'}, h('h2', {text: 'Started today'}), h('span', {className: 'meta', text: n ? n + (n === 1 ? ' helper' : ' helpers') : ''}))];
+    if (!n) {
+      kids.push(h('p', {className: 'meta pad', 'data-key': 'usage-started-none', text: 'No helper started today.'}));
+    } else {
+      const parts = src.filter(s => s.helpers);
+      kids.push(h('div', {className: 'pad stack'},
+        h('div', {className: 'split-bar', role: 'img', 'aria-label': 'Started today: ' + src.map(s => s.label + ' ' + (s.helpers || 0)).join(', ')},
+          parts.map(s => { const g = h('span', {className: 'split-seg', 'data-tone': tone.get(s.id)}, h('span', {text: s.label + ' ' + s.helpers})); g.style.setProperty('--n', String(s.helpers)); return g; })),
+        h('div', {className: 'split-legend'}, src.flatMap((s, i) => [i ? h('span', {className: 'dot-sep', 'aria-hidden': 'true', text: '·'}) : null,
+          h('span', {}, key(s), s.label + ' ', h('strong', {text: String(s.helpers || 0)}))]))));
+      kids.push(h('div', {'data-key': 'usage-started'}, list.map(e => h('div', {className: 'list-row start-row'},
+        h('span', {className: 'meta usage-when', text: window.UI?.clock ? window.UI.clock(e.at) : e.at.slice(11, 16)}),
+        h('div', {className: 'start-row-t'},
+          h('span', {}, e.key ? (embedded && e.ticket ? h('a', {href: '/#ticket/' + encodeURIComponent(e.ticket), target: '_top', text: e.key}) : h('strong', {text: e.key})) : null, e.key && e.title ? ' ' : null, e.title || (e.key ? '' : 'A helper')),
+          e.why ? h('span', {className: 'meta'}, h('span', {className: 'start-why', text: 'why'}), ' ' + e.why) : null),
+        h('div', {className: 'start-row-c'}, e.model ? h('span', {className: 'chip outline', text: MODEL_NAME(e.model)}) : null,
+          h('span', {className: 'chip outline acc-chip', 'data-tone': tone.get(e.acc.id)}, key(e.acc), e.acc.label))))));
+    }
+    if ((sp.workspaces || []).length) kids.push(h('p', {className: 'meta pad', text: 'By workspace: ' + sp.workspaces.map(w => w.name + ' ' + startsWord(w.starts)).join('; ')}));
+    return h('section', {className: 'card', 'aria-label': 'Started today', 'data-key': 'usage-started-today'}, kids);
   }
 
   // ORCH-3065: how long each kind of work lasts at today's pace; the accounts it may use, in order, on a hover
@@ -890,7 +915,9 @@
     // ORCH-3740: a kind of account with nothing in it is only an Add button at the end of the page
     const later = (b) => { if (b) adds.push(b); return b; };
     // W-053 (owner 28 Nov): the accounts with their use come first (what is used, when it starts again)
-    if (G.sub.length) left.push(group('Subscriptions', subsNote, G.sub.map((a, i) => tile(a, G.sub.length > 1 ? i + 1 : 0))));
+    // ORCH-4397: the stops are set in dashboard Settings, Your helper; outside the dashboard nothing looks clickable
+    const stopsLink = embedded ? [h('p', {className: 'meta'}, h('a', {href: '/#settings/helper', target: '_top', 'data-key': 'usage-stops-link', text: 'Change where each one stops: Settings › Your helper'}))] : [];
+    if (G.sub.length) left.push(group('Subscriptions', subsNote, G.sub.map((a, i) => tile(a, G.sub.length > 1 ? i + 1 : 0)), stopsLink));
     const tool = addButton('Add a helper tool', 'data-add', close => addForm(m.providers || [], close));
     const toolGone = gone.filter(r => r.type === 'helper-tool');
     if (G.tool.length || toolGone.length) {
@@ -915,6 +942,10 @@
       parts.push(group('Model gateways', 'Helpers run here by the order, for the kinds of work you pick, up to the limit.',
         G.gw.map((a, i) => tile(a, G.gw.length > 1 ? i + 1 : 0, gwHost)), [gwHost, gw ? h('div', {className: 'usage-adds'}, gw.button) : null, gw ? gw.host : null]));
     } else later(gw);
+    const oth = m.others || {tiles: [], can_show: []};
+    for (const c of [...(oth.can_show || []), ...(oth.tiles || [])]) if (c.id && c.label) OTHER_WORDS[c.id] = c.label;
+    if (oth.tiles.length) parts.push(group('Other subscriptions', 'Shown only: helpers never start on these.', oth.tiles.map(otherTile)));
+    for (const c of oth.can_show || []) adds.push({button: h('button', {type: 'button', className: 'btn outline sm', 'data-show': c.id, onclick: e => act('show', c.id + ':on', e.currentTarget)}, ic('plus', 14), ' Show ' + c.label), host: null});
     const under = [];
     const kinds = m.forecast ? kindsCard(m.forecast) : null;
     if (kinds) under.push(kinds);
@@ -922,9 +953,9 @@
     if (m.share) under.push(spreadCard(m.share));
     parts.push(h('div', {className: 'usage-ov2'}, under));
     // today's helper starts per source and the Prepare line follow the short summary
-    if (m.spread && m.spread.sources.length && window.UI?.spark) parts.push(today(m.spread));
+    if (m.spread && m.spread.sources.length) parts.push(startedToday(m.spread));
     if (m.prepare) parts.push(prepareLine(m.prepare));
-    if (adds.length) parts.push(group('Add an account', '', [], [h('div', {className: 'usage-adds'}, adds.map(a => a.button)), ...adds.map(a => a.host)]));
+    if (adds.length) parts.push(group('Add an account', '', [], [h('div', {className: 'usage-adds'}, adds.map(a => a.button)), ...adds.map(a => a.host).filter(Boolean)]));
     return parts;
   }
 
@@ -963,8 +994,8 @@
     const own = [];
     if (a.gateway) {
       if (a.gateway.here) own.push(h('button', {type: 'button', className: 'btn outline sm', onclick: e => act('check', a.id, e.currentTarget)}, 'Check'));
-      if (a.gateway.here && (a.gateway.listed || []).length) own.push(h('button', {type: 'button', className: 'btn ghost sm', onclick: () => formIn(modelsForm(model, a, formOut))}, 'Models'));
-      own.push(h('button', {type: 'button', className: 'btn ghost sm', onclick: () => formIn(gatewayForm(model, a, formOut))}, a.gateway.here ? 'New token' : 'Set up here'));
+      if (a.gateway.here && !a.gateway.admin && (a.gateway.listed || []).length) own.push(h('button', {type: 'button', className: 'btn ghost sm', onclick: () => formIn(modelsForm(model, a, formOut))}, 'Models'));
+      if (!a.gateway.admin) own.push(h('button', {type: 'button', className: 'btn ghost sm', onclick: () => formIn(gatewayForm(model, a, formOut))}, a.gateway.here ? 'New token' : 'Set up here'));
     }
     if (a.key && a.key.can) {
       const ks = a.key;

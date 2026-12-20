@@ -416,6 +416,30 @@ def _login_fix(root: Path, it: dict) -> str:
     return "Renew it, then run: orch logins"
 
 
+def mcp_checks(root: Path) -> list[dict]:
+    """ORCH-4563: an installed helper tool whose own MCP servers helper runs leave out (workspace.tool_mcp off
+    and not on orch's list), so an update does not drop them silently. Reads files only, runs no tool."""
+    from orch import mcplist
+
+    rows = []
+    try:
+        names = adapters.builtin_names()
+    except Exception:  # noqa: BLE001 - no adapter list: nothing to say
+        return []
+    for name in names:
+        try:
+            a = adapters.load(name, root)
+            binary = (a.get("detect") or {}).get("binary")
+            if not (a.get("mcp_handover") or {}).get("own") or not adapters.find_binary(binary):
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        fact = mcplist.left_out_fact(a.get("label") or name, mcplist.left_out(root, name, ask_tool=False))
+        if fact:
+            rows.append(_row(f"mcp {name}", False, fact, mcplist.LEFT_OUT_FIX))
+    return rows
+
+
 def gateway_checks(root: Path) -> list[dict]:
     """ORCH-2795: each model gateway in this workspace's key store answers (one tiny message, gateway.py)."""
     from orch import gateway
@@ -493,6 +517,7 @@ def doctor(root: Path) -> dict:
         rows += load + [r for r in background_checks(root) if r["name"].split(" ")[-1] not in said]
         rows += login_checks(root)
         rows += gateway_checks(root)
+        rows += mcp_checks(root)
     run_checks = []
     if (root / ".orch").is_dir():
         from orch import cli_diag

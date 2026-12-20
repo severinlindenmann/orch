@@ -535,6 +535,7 @@ ADVANCED_TOP = {
     "inbox",  # ORCH-4001: --help-all only (people use the Inbox page)
     "space",  # ORCH-4222: --help-all only (people will use the Spaces page)
     "activity",  # ORCH-4231: --help-all only (people will use the Pulse page)
+    "mcp",  # ORCH-4405: --help-all only (people use the Skills page)
     "agents",
     "config",
 }
@@ -816,7 +817,10 @@ def _ticket_parsers(sub, common):
     )
     x.add_argument("--parent", metavar="ID", help="make it a sub-ticket of this ticket")
     x.add_argument(
-        "--space", metavar="SPACE", help="put it in this space (name or id); a sub-ticket is in its parent's"
+        "--space",
+        metavar="SPACE",
+        help="put it in this space (name or id), or auto: the one space it clearly fits; "
+        "a sub-ticket is in its parent's",
     )
     x.add_argument("--owner", help="who owns it (a name)")
     x.add_argument(
@@ -1406,6 +1410,7 @@ _PARSERS = (
     "cli_inbox",
     "cli_space",
     "cli_activity",
+    "cli_mcp",
 )
 _OWNER = {
     **dict.fromkeys(("init", "work-check", "tokens", "changes", "triage", "update"), "_leading_parsers"),
@@ -1443,6 +1448,7 @@ _OWNER = {
     "session": "cli_session",
     "space": "cli_space",
     "activity": "cli_activity",
+    "mcp": "cli_mcp",
 }
 _RUN_HERE = frozenset({"cli_clients", "cli_job", "cli_record", "cli_chat"})  # run() calls these by name
 
@@ -2496,6 +2502,11 @@ def run(args: argparse.Namespace) -> None:
             raise Refused(
                 "This new request from another workspace waits for your person's OK. Only they answer it."
             )
+        if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:webhook-hold":
+            # ORCH-4404: a held webhook call is released or dropped only by the person
+            raise Refused(
+                "This held webhook call waits for your person's Release or Drop. Only they answer it."
+            )
         # ORCH-582: a draft is answered only with the signed-in dashboard's one-time person grant
         granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
         person = ownerpick.is_draft_card(shown_q) and granted
@@ -3032,6 +3043,10 @@ def _main(argv: list[str] | None, watchdog) -> int:
             if owner:
                 return addons.dispatch(root, owner, argv)
             if argv[0] in addons.SHIPPED_ADDONS:  # a shipped add-on that is off here: say how to turn it on
+                raise Refused(addons.not_on_message(root, argv[0]))
+            from orch import addonown
+
+            if addonown.is_own(root, argv[0]):  # made here, not on (or changed): say how (ORCH-4321)
                 raise Refused(addons.not_on_message(root, argv[0]))
         args = parser.parse_args(argv)
         _resolve_keys(args, root)

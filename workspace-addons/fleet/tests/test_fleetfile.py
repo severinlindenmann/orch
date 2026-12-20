@@ -76,7 +76,7 @@ def test_number_read_as_number_says_quotes(sample_text):
             "    group: other\n    addons: [dashboard, usage]",
             "is not under groups",
         ),
-        ("item: claude-api-kunde-b, ", "", "needs 'item'"),
+        ("item: model-key-kunde-b, ", "", "needs 'item'"),
         ("apps: kiri\n", "apps: docker\n", "kiri"),
         (
             "    publish: { host: publish.kunde-x.example }",

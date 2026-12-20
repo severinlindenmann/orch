@@ -93,7 +93,9 @@ L (O automation list | Out-String)
 L "--- start"; L (O start --no-open | Out-String)
 Check ((O automation status | Out-String) -match 'run' -and $LASTEXITCODE -eq 0) "automation runs in the background"
 Check (DoneWithin $rep 420) "the repeat started the agent and the task got done"
-Check (DoneWithin $one 300) "the one-time wake-up started the agent and the task got done"
+# 600 s, as long as a whole start may take on a loaded VM (ORCH-4557: the wake-up fired on time and moved the ticket
+# to Working, but the agent's start on a busy Windows VM had not finished the task within 300 s)
+Check (DoneWithin $one 600) "the one-time wake-up started the agent and the task got done"
 L (O needs | Out-String)
 
 L (O automation repeat $rep --off | Out-String)

@@ -41,6 +41,8 @@ HUMAN_ONLY = {
     "run here",  # ORCH-4307: Run here on a command in a helper's chat message (the person's click only)
     "run here-window",  # ORCH-4307: only the terminal window Run here opened runs it
     "run here-stop",  # ORCH-4307: Stop in a Run here terminal's header (the person's click only)
+    "mcp ok",  # ORCH-4405: a person's OK for a new workspace MCP server (helpers are refused)
+    "mcp signout",  # ORCH-4406: a person's sign-out of an MCP server (helpers are refused)
     "inbox back",  # ORCH-4002: Undo of a put on the Inbox page (helpers are refused)
     "inbox sort",  # ORCH-4002: Settings > Inbox switch per source (helpers are refused)
     "relay always",  # a person's Always list: give and Take back are refused for helpers (ORCH-2536)
@@ -99,6 +101,7 @@ def skill_dirs() -> dict[str, Path]:
     out = {
         "orch": ROOT / "workspace/skills/orch",
         "orch-diagnose": ROOT / "workspace/skills/orch-diagnose",
+        "orch-addon-maker": ROOT / "workspace/skills/orch-addon-maker",
         "orch-github": ROOT / "workspace/skills/orch-github",
     }
     for p in sorted(BUILTIN.glob("*/skills/orch-*")):

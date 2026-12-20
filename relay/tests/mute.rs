@@ -264,6 +264,7 @@ async fn leaving_the_list_frees_group_mutes_and_signout_clears_the_rest() {
         .0,
         204
     );
+    // ORCH-4504: the phone's own drop stays, whatever its person's rights say
     let (_, v) = t.phone(&p, "GET", "/v1/phone/settings", None).await;
     let gm = v["group_mutes"].as_array().unwrap();
     assert_eq!(gm.len(), 50);
@@ -278,15 +279,8 @@ async fn leaving_the_list_frees_group_mutes_and_signout_clears_the_rest() {
         .phone(&p, "PATCH", &path, Some(json!({"muted_until": "forever"})))
         .await;
     assert_eq!(r.0, 404);
-    // admin re-adds A: no old mutes come back
-    let (s, _) = t
-        .admin_json(
-            "PATCH",
-            &format!("/admin/api/phones/{}", p.0),
-            Some(json!({"workspaces": [a.id, b.id]})),
-        )
-        .await;
-    assert_eq!(s, 200);
+    // a rights change does not bring A or its old mutes back (ORCH-4504: the drop stays)
+    t.set_rights(&t.person_of(&p.0), &[&a.id, &b.id]).await;
     let (_, v) = t.phone(&p, "GET", "/v1/phone/settings", None).await;
     assert!(v["group_mutes"]
         .as_array()
@@ -294,14 +288,7 @@ async fn leaving_the_list_frees_group_mutes_and_signout_clears_the_rest() {
         .iter()
         .all(|g| g["host"] == b.id.as_str()));
     // admin unticks B: B's mutes are deleted from the table
-    let (s, _) = t
-        .admin_json(
-            "PATCH",
-            &format!("/admin/api/phones/{}", p.0),
-            Some(json!({"workspaces": [a.id]})),
-        )
-        .await;
-    assert_eq!(s, 200);
+    t.set_rights(&t.person_of(&p.0), &[&a.id]).await; // ORCH-4504: rights of the phone's person
     assert_eq!(count(&t, "phone_group_mutes"), 0);
     // mute all + a group mute, then signout clears both
     t.phone(
@@ -311,7 +298,8 @@ async fn leaving_the_list_frees_group_mutes_and_signout_clears_the_rest() {
         Some(json!({"mute_all_until": "forever"})),
     )
     .await;
-    let (path, body) = mute(a.id.clone(), 1);
+    t.set_rights(&t.person_of(&p.0), &[&a.id, &b.id]).await; // B again (A stays dropped)
+    let (path, body) = mute(b.id.clone(), 1);
     t.phone(&p, "PATCH", &path, Some(body)).await;
     assert_eq!(
         (count(&t, "phone_mute_all"), count(&t, "phone_group_mutes")),

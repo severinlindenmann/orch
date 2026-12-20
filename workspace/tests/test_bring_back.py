@@ -833,6 +833,9 @@ def test_refused_journal_does_not_abort_person_merge(done_copy, monkeypatch):
     assert (root / ".git/MERGE_HEAD").exists()
 
 
+# four git repos per case: 33-48 s each on Windows (ci_times_windows.json), and the gitlink case took 9-206 s
+# when it shared the Windows shard with the 200-thread power-limit test (develop d0ee2a73: 206.1 s; ORCH-4600)
+@pytest.mark.budget(270)
 @pytest.mark.parametrize("kind", ["symlink", "gitlink", "rename", "delete"])
 def test_control_modes_and_old_paths(done_copy, kind):
     root, tid, copy = done_copy
@@ -2477,7 +2480,10 @@ def test_b13g_page_showed_no_tip_later_run_end_tip_is_not_approved(done_copy, ru
         tickets.set_status(root, tid, "review", "human:test")
         assert not worktrees._copy_authority(root, tid).get("review_tip")
     agent_commits(copy)
-    worktrees.on_run_ended(root, tid)
+    # a busy Windows VM can find the copies lock busy past 2 s (ORCH-4557)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(worktrees, "SWEEP_WAIT", 60.0)
+        worktrees.on_run_ended(root, tid)
     assert worktrees._copy_authority(root, tid).get("review_tip")
     head = git(root, "rev-parse", "HEAD")
     code, out, err = cli_done(run, root, tid, how, "--shown-tip=none")

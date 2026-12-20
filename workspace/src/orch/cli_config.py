@@ -24,6 +24,7 @@ from orch import (
     ghlimit,
     ghmerge,
     history,
+    mcplist,
     nextstep,
     procs,
     releasekeeper,
@@ -42,6 +43,7 @@ KEYS = (
     "workspace.tags",
     "workspace.protected_machines",
     "workspace.ios_builds",
+    "workspace.tool_mcp",
     "workspace.permissions",
     "workspace.live_idle_minutes",
     "workspace.live_max",
@@ -465,6 +467,7 @@ def _config_rest(args, root: Path) -> None:
             "workspace.tags": lambda: config.workspace_tags(root),
             "workspace.protected_machines": lambda: config.protected_machines(root),
             "workspace.ios_builds": lambda: config.ios_builds(root),
+            "workspace.tool_mcp": lambda: mcplist.tool_mcp(root),
             "workspace.permissions": lambda: config.permissions(root),
             "workspace.live_idle_minutes": lambda: config.live_idle_minutes(root),
             "workspace.live_max": lambda: config.live_max(root) or "none",
@@ -849,9 +852,8 @@ def _config_rest(args, root: Path) -> None:
             args,
             {"workflow.dispatcher": value},
             (
-                f"The dispatcher keeps about {config.dispatcher_helpers(root)} helpers working while the "
-                "weekly budget is on pace, more when it is behind, fewer when it is ahead or the computer "
-                "is busy. "
+                f"The dispatcher keeps up to {config.auto_max(root)} helpers working (Helpers working at "
+                "once), fewer while the weekly budget runs ahead of pace or the computer is busy. "
                 "It works in each orch run tend pass."
             )
             if value
@@ -870,7 +872,7 @@ def _config_rest(args, root: Path) -> None:
         _out(
             args,
             {"workflow.dispatcher_helpers": n},
-            f"Saved: {n} helpers while the budget is on pace (at most {2 * n} when it is behind).",
+            f"Saved: Helpers working at once = {n} (workspace.auto_max); the budget start keeps up to {n}.",
         )
     elif args.sub == "set" and args.key == "spaces.max_helpers":
         v = args.value.strip()
@@ -1044,6 +1046,16 @@ def _config_rest(args, root: Path) -> None:
             else "Saved: helpers may build and test the iOS app on this computer."
         )
         _out(args, {args.key: v}, text)
+    elif args.sub == "set" and args.key == "workspace.tool_mcp":
+        if _actor(args).startswith("agent:"):
+            raise Refused("Only a person changes which MCP servers helpers get.")
+        v = mcplist.set_tool_mcp(root, args.value)
+        text = (
+            "Saved: helpers get the workspace's MCP servers and the tools' own servers too."
+            if v == "on"
+            else "Saved: helpers get only the workspace's MCP servers and the ones the relay admin shared."
+        )
+        _out(args, {args.key: v}, text)
     elif args.sub == "set" and args.key == "workspace.code":
         code = config.set_code(root, args.value)
         _out(
@@ -1073,8 +1085,10 @@ def _config_rest(args, root: Path) -> None:
         _out(
             args,
             {"workspace.auto_max": n},
-            f"Saved: workspace.auto_max = {n}. orch starts at most {n} helper{'' if n == 1 else 's'} by "
-            "itself at once here; the next waits in line. Your own starts never wait for it.",
+            f"Saved: workspace.auto_max = {n}. While {n} helper{' works' if n == 1 else 's work'} here, "
+            "yours "
+            "counted too, orch starts no more by itself; the next waits in line. Your own starts never wait "
+            "for it.",
         )
     elif args.sub == "set" and args.key == "workspace.background_max":
         n = config.set_background_max(root, args.value)

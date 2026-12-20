@@ -93,14 +93,22 @@ chat. Ask them to run it (they paste the token when asked), or to use the Usage 
     orch usage gateway "Databricks EU" --models    # the models the gateway lists (picked and not allowed marked)
     orch usage gateway "Databricks EU" --opus <name> --allow <name> <name>   # pick models; only these may be used
 
-It is then an account like the others (order, kinds of work, limits, on/off); a start Usage picks it for runs one
-step at a time through the gateway and its spend counts here. Right before such a start Usage asks the gateway
+It is then an account like the others (order, kinds of work, limits, on/off); a start Usage picks it for runs
+through the gateway, live sessions and Chat included, and its spend counts here (a live session's every minute,
+from its conversation file; an account with nothing left stops it). A gateway that signs in as a service
+principal runs one step at a time (its sign-in lasts an hour) and the ticket says so. Right before such a start Usage asks the gateway
 whether it answers (no message). The gateway policy says what happens when it does not: not set or `gateway`: the
 start waits; `fallback`: it starts on the next account and the ticket says so; `direct`: gateways are never used. A
 run keeps the account it started on. Model names come from the gateway's own list
 (Databricks: `system.ai.<model>`); helpers get only the picked Opus, Sonnet and Haiku, and a pick outside
 `--allow` is refused (`--allow all` lifts it). On the Usage page: the card's Models button. A service principal
 signs in (OAuth) before each step; the helper gets only that short-lived token, never the secret.
+
+**A gateway from the relay admin** (nothing to set up here): the admin adds a model gateway on the relay's admin
+page and gives this workspace its own key. After the next relay refresh Usage lists it as "<name> (from your admin)",
+first in the order, and helpers start on it. The person can set its limits, kinds of work and order, turn it off or
+remove it; the address, the key and the model names are the admin's and cannot be changed here. When the admin
+takes the key back, the next refresh removes the key and the account.
 
 **What is left on an API credit** (in dollars; the person reads it at the provider and tells you; never a key).
 Write amounts without $ or in single quotes: in a shell an unquoted $74 turns into 4.

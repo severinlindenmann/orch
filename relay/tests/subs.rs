@@ -1305,11 +1305,7 @@ mod v2 {
     /// A browser with its own key (relay-api.md "Relay fan-out").
     async fn browser(t: &T, w: &Ws) -> (String, String, SigningKey) {
         let (s, v) = t
-            .admin_json(
-                "POST",
-                "/admin/api/phones",
-                Some(json!({"name": "My browser", "kind": "phone", "workspaces": [w.id]})),
-            )
+            .phone_code(&[&w.id], json!({"name": "My browser", "kind": "phone"}))
             .await;
         assert_eq!(s, 201, "{v}");
         let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();

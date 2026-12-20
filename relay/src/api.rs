@@ -73,6 +73,7 @@ pub fn router(app: AppState) -> Router {
             post(crate::webhooks::create).get(crate::webhooks::list),
         )
         .route("/v1/webhooks/:id", delete(crate::webhooks::remove))
+        .route("/v1/subscribers", get(crate::subs_seen::list))
         .route("/v1/refresh", get(refresh))
         .route(
             "/v1/phones/:id",

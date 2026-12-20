@@ -21,7 +21,7 @@ from pathlib import Path
 from . import checks, firewall, runstate
 from .fleetfile import FleetFile, Refused
 
-HAIKU = "claude-haiku-5-5"
+MODELS_URL = "https://api.anthropic.com/v1/models?limit=1"  # lists models: proves the key, costs nothing
 
 
 def _line(check: str, ok: bool | None, line: str) -> dict:
@@ -204,16 +204,14 @@ def dashboard(w: dict, sysm, private_ip: str | None) -> dict | None:
 
 
 def agent(w: dict, store, sysm) -> dict | None:
-    """One tiny message with the workspace's own key (a few hundredths of a cent): the model source works."""
+    """The workspace's own key lists the models (no tokens spent): the model source works."""
     m = w.get("model") or {}
     if m.get("source") != "api":
         return None
     key = (store.get(m["item"]) or "").strip()
     if not key:
         return _line(f"{w['name']}: helper model answers", False, f"the store has no {m['item']}")
-    status, _ = sysm.post_json("https://api.anthropic.com/v1/messages",
-                               {"x-api-key": key, "anthropic-version": "2023-06-01"},
-                               {"model": HAIKU, "max_tokens": 1, "messages": [{"role": "user", "content": "ping"}]})  # fmt: skip
+    status, _ = sysm.get_json(MODELS_URL, {"x-api-key": key, "anthropic-version": "2023-06-01"})
     return _line(f"{w['name']}: helper model answers", status == 200, f"model API {status}")
 
 

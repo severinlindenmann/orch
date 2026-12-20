@@ -29,12 +29,12 @@ def _needs_shape(row):
         assert 1 <= len(a["label"]) <= 40 and re.match(r"^[a-z][a-z-]{0,20}$", a["verb"])
 
 
-def test_home_row_when_helpers_wait_has_the_stop_button_and_goes_to_the_phone(busy):
+def test_home_row_when_helpers_wait_has_the_stop_button_and_stays_off_the_phone(busy):
     rows = words.needs_rows(busy)
     assert [r["id"] for r in rows] == ["monitor:hold:this"]  # one row per cause: the hold covers the disk news too
     row = rows[0]
     _needs_shape(row)
-    assert row["title"] == "This Mac: memory full" and row["tone"] == "bad" and row["phone"] is True
+    assert row["title"] == "This Mac: memory full" and row["tone"] == "bad" and "phone" not in row  # ORCH-4565
     assert row["text"].startswith("2 helpers wait to start: memory is nearly full. 3 Simulators for ORCH-1234")
     assert row["actions"] == [{"label": "Stop the 3 Simulators", "verb": "stop", "target": "g_1234"}]
 

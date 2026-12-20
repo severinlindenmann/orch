@@ -496,9 +496,8 @@ class RealSystem(pinned.System):
         except OSError as e:
             return None, str(e)
 
-    def post_json(self, url: str, headers: dict, body: dict) -> tuple[int | None, dict | None]:
-        status, data = self.http_json("POST", url, headers, body)
-        return status, data
+    def get_json(self, url: str, headers: dict) -> tuple[int | None, dict | None]:
+        return self.http_json("GET", url, headers)
 
     def tcp_open(self, host: str, port: int) -> bool:
         import socket

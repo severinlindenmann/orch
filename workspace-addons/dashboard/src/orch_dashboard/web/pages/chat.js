@@ -216,6 +216,15 @@ function chatList() {
 }
 // More rows for the one list, each {at: time in ms, row}: pages/ticketchat.js adds the ticket chats.
 let chatMoreRows = () => [];
+// The helper's chats (ORCH-4585, pages/helperchats.js): the hooks it fills. Without that file the page is as before.
+let chatHelperChats = () => false;       // true: the helper thread is one chat of the list (no day lines, no past days)
+let chatAnswerTools = (m, ctx) => null;  // under a helper answer: Copy, Try again, Good / Not good, follow-up questions
+let chatThreadEnd = g => null;           // at the end of the helper thread: the card that makes a ticket, space or epic
+let chatAboveBox = g => null;            // above the helper's box: messages waiting their turn
+let chatSayArgs = args => args;          // what chat.say gets (the chat it goes to)
+let chatBoxLead = id => null;            // first in the box's bottom line (the + menu)
+let chatBoxMounted = (id, composer, host) => {};
+let chatStalled = m => null;             // the helper did not answer your last message: the line with Try again
 // The grouped list shows only when there is something besides the helper chat (a live group or a workspace chat); an open
 // group or workspace chat (a deep link) always keeps it, so nothing becomes unreachable.
 // let: pages/ticketchat.js adds the ticket chats
@@ -441,6 +450,7 @@ function chatMessage(m, previous, g, index, readOnly, lastMine, after = null) {
       m.question_to ? chatText('small', 'chat-question', 'Question to ' + clean(m.question_to)) : null,
       m.text ? chatBody(m.text, {helper:!mine, summary:m.summary, who:sender, when:chatWhen(m.at, true), key}) : null, chatRefs(m.refs, key, m.id, readOnly),
       chatFileCards(m.files, key),
+      !g && !mine && !readOnly ? chatAnswerTools(m, {key, index}) : null,
       !g && m.sorted ? chatSorted(m, snapshot) : null,
       g && m.task ? chatTask(m.task, g, readOnly) : null,
       g && m.added_to ? h('a', {className:'chat-card', href:chatLink(g.ticket)}, 'Added to ', clean(m.added_to.key), ' › ', clean(m.added_to.label)) : null,
@@ -605,9 +615,9 @@ function chatThread(g) {
   // what happened to your last message, said once under it
   const said = g || lastMine !== messages.length - 1 || readOnly ? null : writing ? chatState('', 'Your helper is writing…')
     : stopped && waiting ? chatState('saved', 'Saved. Your helper reads it when it starts.')
-    : stalled ? chatState('saved', 'Your helper has not answered yet. It may be busy or still starting.') : null;
+    : stalled ? chatStalled(last) || chatState('saved', 'Your helper has not answered yet. It may be busy or still starting.') : null;
   const failed = g || readOnly ? [] : chatUi.failed;
-  const pastDays = !g && !phoneOnly ? chatPastDays() : [];
+  const pastDays = !g && !phoneOnly && !chatHelperChats() ? chatPastDays() : [];
   const logKey = 'log-' + (g?.id || 'chat');
   // W-045: nothing today and no earlier day open: "Show earlier messages" belongs to the welcome block
   const welcome = !g && !phoneOnly && !readOnly && !messages.length && !failed.length && !!state?.chat;
@@ -622,15 +632,15 @@ function chatThread(g) {
   return fragment(g ? chatSharedTicket(g) : null,
     g?.done || g?.closed ? chatText('div', 'chat-archive-banner', 'Finished · you can read, not reply') : g?.readOnly ? chatText('div', 'chat-archive-banner', 'You can read here. Write in ' + chatHost(g) + '.') : null,
     h('div', {className:'chat-log', 'data-key':logKey, role:'log', 'aria-live':'polite', 'aria-label':g ? 'Group messages' : 'Chat messages'},
-      !g && !phoneOnly && !earlierInWelcome ? chatPast() : null,
-      g ? null : chatDayLine('Today', 'today'),
+      !g && !phoneOnly && !earlierInWelcome && !chatHelperChats() ? chatPast() : null,
+      g || chatHelperChats() ? null : chatDayLine('Today', 'today'),
       !g && pastDays.length ? chatText('p', 'day-line-note', 'Your helper starts each day without yesterday’s conversation.') : null,
       !g && state && !state.chat ? chatHistoryStatus('loading') :
       messages.length || failed.length ? rows : !g && !phoneOnly && !readOnly ? chatWelcome(earlierInWelcome ? chatPast(true) : null) : chatText('p', 'chat-empty', phoneOnly ? 'Nothing from your phone today.' : readOnly ? 'No messages.' : 'No messages yet. Say hello below.'),
       failed.map(f => chatMessage({id:f.id, by:'you', at:f.at, text:f.text, files:f.files.map(x => ({name:x.name, size:x.size}))}, null, null, 0, true, 0,
         chatState('failed', 'Not sent. Check the connection.', f.id))),
       chatOutgoing(g?.id || 'chat', all),
-      thinking.map(w => chatThinking(w))),
+      thinking.map(w => chatThinking(w)), g ? null : chatThreadEnd(g)),
     readOnly ? snapshot ? chatText('p', 'chat-readonly', 'This is a shared copy.') : null : chatComposer(g));
 }
 const chatHelperBlocked = () => window.DashHelpers?.helperStartReason?.(state?.logins) || '';
@@ -648,7 +658,7 @@ function chatComposer(g) {
   // ORCH-3060: an unsure item never scrolls away: one chip above the box jumps to its card
   const needs = g ? 0 : chatNeedsYou(chatConversation());
   const chip = needs ? h('button', {type:'button', className:'chip attn', 'data-chat-action':'jump-unsure', 'data-key':'needs-you'}, needs + ' needs you ↓') : null;
-  return h('div', {className:'chat-composer-area', 'data-key':'composer-' + id}, chip, menu, banner,
+  return h('div', {className:'chat-composer-area', 'data-key':'composer-' + id}, chip, menu, banner, g ? null : chatAboveBox(g),
     chatBox(id, {label:g ? 'Message the group' : 'Message your helper', attach:!g, max:g ? 2000 : 20000, blocked:!!blocked}),
     g ? chatText('p', 'chat-context', "Everyone in this group sees what you write here. Members see the group's messages from when they joined, not the rest of the " + chatHost(g) + ' ticket.') : null);
 }
@@ -671,7 +681,8 @@ function mountChatBoxes(main) {
       label:host.dataset.label, placeholder:host.dataset.label, maxLength:Number(host.dataset.max) || 2000, attachLabel:'Attach',
       emptyError:attach ? 'Write something or add a file.' : 'Write something first.', dropLabel:'Drop to add to your message', sendingText:'', optimistic:true,
       draft:chatUi.drafts[id] || '', onDraft:v => { chatUi.drafts[id] = v; }, sendAttrs:{'data-key':'send'}, fieldAttrs:{'data-thread':id},
-      onSend:message => chatBoxSend(id, message)});
+      lead:chatBoxLead(id), onSend:message => chatBoxSend(id, message)});
+    chatBoxMounted(id, composer, host);
     if (host.dataset.blocked === 'yes') host.querySelector('[type=submit]')?.setAttribute('disabled', '');
     mounts.set(host, {chatBox:true, update() {}, destroy() { composer.destroy?.(); }});
   });
@@ -803,7 +814,8 @@ async function chatSend() {
 // The helper chat's own send: the files go onto the Chat ticket first (ticket.attach, as on the ticket page), then the
 // words name them (chat.say files). Any failure is "Not sent" (no toast: the line under the message says it).
 async function chatSay(text, files) {
-  const args = {text, ...(chatUi.newConversation || chatConversation().at(-1)?.moved_to ? {new:true} : {})};
+  // the chat is the one shown when Send was pressed (ORCH-4585): read before the files go up
+  const args = chatSayArgs({text, ...(chatUi.newConversation || chatConversation().at(-1)?.moved_to ? {new:true} : {})});
   try {
     if (files.length) {
       const gid = state?.chat?.ticket;

@@ -481,7 +481,7 @@ def lane_n(env, out: Path) -> Lane:
     ph: dict = {}
 
     def pair(st):
-        r = admin.call("POST", "/admin/api/phones", {"name": "E2E three-workspace phone", "workspaces": list(ids.values())})
+        r = lib.add_phone(admin, "E2E three-workspace phone", list(ids.values()))
         if r.status != 201:
             raise RuntimeError(f"add phone {r.status} {r.text[:150]}")
         code = r.json()["link"].split("code=")[1]
@@ -631,7 +631,7 @@ def lane_u(env, out: Path, rcv: Receiver) -> Lane:
     phone: dict = {}
 
     def pair_phone(st):
-        r = admin.call("POST", "/admin/api/phones", {"name": "E2E scripted phone", "workspaces": [pil_id]})
+        r = lib.add_phone(admin, "E2E scripted phone", [pil_id])
         if r.status != 201:
             raise RuntimeError(f"add phone {r.status} {r.text[:150]}")
         code = r.json()["link"].split("code=")[1]

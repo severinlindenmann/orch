@@ -5,14 +5,14 @@ import json
 import os
 import time
 
-from lib import Fail, Skip, check, http, scenario
+from lib import Fail, Skip, add_phone, check, http, scenario
 from scenarios_ws import EVID, tload
 from scenarios_pub import link_parts, opf1_decrypt
 
 
 def pair(e, names: list[str], label="Test iPhone"):
     ids = e.relay_all() if "Fresh" not in names else {**e.relay_all(), "Fresh": e.connect_relay("Fresh")[0]}
-    r = e.rel.admin.call("POST", "/admin/api/phones", {"name": label, "workspaces": [ids[n] for n in names]})
+    r = add_phone(e.rel.admin, label, [ids[n] for n in names])
     check(r.status == 201, f"add phone: {r}")
     j = r.json()
     check("orch://pair" in j["link"] and "code=pc_" in j["link"], f"pair link {j['link']}")

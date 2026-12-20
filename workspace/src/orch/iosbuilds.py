@@ -6,7 +6,8 @@ default). A simulator and an Xcode build take most of a computer for minutes; wi
 that overloads it, so the iOS app is built and tested in CI.
 
 Two parts, both only while the setting is on:
-  - the rule is one line of every helper's start text (prompt_lines), whatever tool it is;
+  - the rule is one line of every helper's start text (prompt_lines), whatever tool it is, in a workspace
+    that holds an iPhone app (ios_app);
   - the before-tool hook of the tools that have one (the same hook as the protected machines, see
     protected.hook_answer) reads the command about to run and refuses `xcodebuild` (but not its questions
     such as -version or -list), `simctl boot|bootstatus|create|clone|install|launch` and opening the
@@ -95,20 +96,73 @@ def ci_workflow(start: Path | None) -> tuple[str, bool] | None:
         return None
     for folder in [here, *here.parents][:12]:
         flows = folder / ".github" / "workflows"
+        if not flows.is_dir():
+            continue
+        return _workflow_in(flows)  # the project's workflows: the one that builds the iOS app, or None
+    return None
+
+
+def _workflow_in(flows: Path) -> tuple[str, bool] | None:
+    try:
+        files = sorted(p for p in flows.iterdir() if p.suffix in (".yml", ".yaml"))[:MAX_WORKFLOWS]
+    except OSError:
+        return None
+    for p in files:
         try:
-            files = sorted(p for p in flows.iterdir() if p.suffix in (".yml", ".yaml"))[:MAX_WORKFLOWS]
+            with p.open("rb") as f:
+                text = f.read(MAX_BYTES).decode("utf-8", "replace")
         except OSError:
             continue
-        for p in files:
+        if "xcodebuild" in text:
+            return f".github/workflows/{p.name}", "workflow_dispatch" in text
+    return None
+
+
+# folders never looked into for an iPhone app: tools, caches and build output
+_SKIP = frozenset("node_modules build dist target DerivedData Pods venv __pycache__ site-packages".split())
+DEPTH = 3
+MAX_ENTRIES = 4000
+
+
+def ios_app(root: Path | None) -> tuple[bool, tuple[str, bool] | None]:
+    """(the workspace holds an iPhone app, its CI workflow) (ORCH-4576). An app is an .xcodeproj or
+    .xcworkspace folder, or a CI workflow that runs xcodebuild: at or above the workspace, or in a folder
+    up to DEPTH levels below it (a workspace of several git projects). A bounded look, no git: a look cut
+    short at MAX_ENTRIES counts as an app, so a big workspace keeps the line (the old behaviour)."""
+    if root is None:
+        return False, None
+    flow = ci_workflow(root)
+    if flow is not None:
+        return True, flow
+    found_app = False
+    seen = 0
+    level = [Path(root)]
+    for _ in range(DEPTH):
+        below: list[Path] = []
+        for folder in level:
             try:
-                with p.open("rb") as f:
-                    text = f.read(MAX_BYTES).decode("utf-8", "replace")
+                with os.scandir(folder) as it:
+                    for e in it:
+                        seen += 1
+                        if seen > MAX_ENTRIES:
+                            return True, None  # not sure: keep the line
+                        try:
+                            if not e.is_dir():  # a linked project folder counts; DEPTH bounds the look
+                                continue
+                        except OSError:
+                            continue
+                        if e.name.endswith((".xcodeproj", ".xcworkspace")):
+                            found_app = True
+                        elif e.name == ".github":
+                            flow = _workflow_in(Path(e.path) / "workflows")
+                            if flow is not None:
+                                return True, flow
+                        elif not e.name.startswith(".") and e.name not in _SKIP:
+                            below.append(Path(e.path))
             except OSError:
                 continue
-            if "xcodebuild" in text:
-                return f".github/workflows/{p.name}", "workflow_dispatch" in text
-        return None  # the project's workflows, and none builds an iOS app
-    return None
+        level = below
+    return found_app, None
 
 
 def rule(flow: tuple[str, bool] | None) -> str:
@@ -148,10 +202,12 @@ def verdict(root: Path | None, command: str, cwd: Path | None = None) -> str | N
 
 
 def prompt_lines(root: Path | None) -> list[str]:
-    """The rule as one paragraph of a helper's start text; nothing while the setting is off."""
+    """The rule as one paragraph of a helper's start text; nothing while the setting is off or while the
+    workspace holds no iPhone app (ORCH-4576). The hook's refusal stays on either way."""
     try:
         if not on(root):
             return []
-        return [rule(ci_workflow(root))]
+        has_app, flow = ios_app(root)
+        return [rule(flow)] if has_app else []  # no iPhone app here: the line would only confuse
     except Exception:  # noqa: BLE001 - a start never fails on this line
         return []

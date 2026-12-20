@@ -122,8 +122,8 @@ def srv(tmp_path):
 @pytest.fixture
 def st(tmp_path):
     s = store.FileStore(tmp_path / "store")
-    s.put("claude-api-kunde-a", "sk-test-a")
-    s.put("claude-api-kunde-b", "sk-test-b")
+    s.put("model-key-kunde-a", "sk-test-a")
+    s.put("model-key-kunde-b", "sk-test-b")
     return s
 
 
@@ -204,7 +204,7 @@ def test_one_changed_budget_is_exactly_one_change(srv, st, state_dir):
 
 def test_a_new_key_in_the_store_is_given_to_the_workspace(srv, st, state_dir):
     _run(_ff(), srv, st, state_dir)
-    st.put("claude-api-kunde-a", "sk-test-a2", rotate=True)
+    st.put("model-key-kunde-a", "sk-test-a2", rotate=True)
     _, lines = _run(_ff(), srv, st, state_dir)
     assert [x["line"] for x in lines if x["outcome"] == "changed"] == ["new API key"]
     assert srv.accounts["kunde-a"][0]["key"] == "sk-test-a2"
@@ -220,10 +220,10 @@ def test_a_failing_workspace_does_not_stop_the_other(srv, st, state_dir):
 
 def test_missing_key_in_the_store_fails_that_workspace(srv, tmp_path, state_dir):
     s = store.FileStore(tmp_path / "store2")
-    s.put("claude-api-kunde-b", "sk-test-b")
+    s.put("model-key-kunde-b", "sk-test-b")
     failed, lines = _run(_ff(), srv, s, state_dir)
     assert failed == ["kunde-a"]
-    assert "has no claude-api-kunde-a" in next(x["line"] for x in lines if x["outcome"] == "failed")
+    assert "has no model-key-kunde-a" in next(x["line"] for x in lines if x["outcome"] == "failed")
 
 
 def test_another_install_on_this_server_is_refused(srv, st, state_dir):

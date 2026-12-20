@@ -106,8 +106,8 @@ def srv(tmp_path):
 @pytest.fixture
 def st(tmp_path):
     s = store.FileStore(tmp_path / "store")
-    s.put("claude-api-kunde-a", "sk-test-a")
-    s.put("claude-api-kunde-b", "sk-test-b")
+    s.put("model-key-kunde-a", "sk-test-a")
+    s.put("model-key-kunde-b", "sk-test-b")
     return s
 
 
