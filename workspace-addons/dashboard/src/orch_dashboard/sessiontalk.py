@@ -93,12 +93,32 @@ def _ticket_file(root: Path, tid: str, r: dict) -> bool:
         return False
 
 
-def _step_out(s: dict, safe) -> dict:
+def _step_out(s: dict, safe, root: Path | None = None) -> dict:
     out = {k: s[k] for k in ("id", "at", "state") if s.get(k) is not None}
     out["words"] = safe(str(s.get("words") or "Used a tool"))
     for k in ("exit", "plus", "minus", "out_lines", "end"):
         if s.get(k) is not None:
             out[k] = s[k]
+    # ORCH-4589: the Chat's Files and links. The file a step read or wrote (relative to the workspace, or only its
+    # name when it lies outside), the tool's name, the page it read; whether "See change" can show the change
+    # (the change itself is read on the click: /api/chat-file?s=<step>)
+    if isinstance(s.get("tool"), str) and len(s["tool"]) <= 64:
+        out["tool"] = s["tool"]
+    if s.get("path") and root is not None:
+        from orch_dashboard import chatfiles
+
+        where = chatfiles.shown(root, str(s["path"]))
+        p = safe(where["path"])
+        if "[hidden]" not in p:
+            out["file"] = {**where, "path": p}
+            if where.get("outside") or not chatfiles.allowed(p):
+                out["file"]["locked"] = True  # listed by name, never opened (a key-like or hidden file)
+            elif s.get("change"):
+                out["change"] = True
+    if s.get("url"):
+        u = safe(str(s["url"]))
+        if u == s["url"] and u.startswith(("https://", "http://")):
+            out["url"] = u
     # secrets are hidden on the whole text first, then it is cut for showing
     if s.get("cmd"):
         c = safe(s["cmd"])
@@ -196,7 +216,7 @@ def _answer(root: Path, tid: str, turn: dict | None, steps: list[dict], seen: se
         a["at"] = steps[-1].get("end") or steps[-1].get("at")
         a["working"] = any(s.get("state") == "running" for s in steps)
     if steps:
-        a["steps"] = [_step_out(s, safe) for s in shown]
+        a["steps"] = [_step_out(s, safe, root) for s in shown]
         if hidden:
             a["steps_more"] = hidden
     if out:
@@ -230,6 +250,15 @@ def _launched(root: Path, tid: str) -> dict:
         return bgwork.read(hit[0])["agents"] if hit else {}
     except Exception:  # noqa: BLE001 - no running cards, never an error
         return {}
+
+
+def scrubber(root: Path):
+    """A function that hides secrets in a text the way the Chat's steps are hidden, or None when the stored keys
+    cannot be read (then nothing is shown)."""
+    hide = _hider(root)
+    if hide is None:
+        return None
+    return lambda text: _safe(text, hide)
 
 
 def _hider(root: Path):
