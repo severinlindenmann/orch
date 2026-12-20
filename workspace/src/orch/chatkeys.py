@@ -33,6 +33,7 @@ ROW_MAX = 300
 TITLE_MAX = 80
 VALUE_MIN = 8  # as the key store: a shorter value would garble normal text when it is hidden
 VALUE_MAX = 4096
+CARD_FIELDS = ("kind", "id", "card", "title", "rows", "label", "used_by", "until", "added_by")  # what a card shows
 NO_CARD = "There is no such card. It may have been made on another computer."
 
 
@@ -172,6 +173,18 @@ def _rows(rows: list[str]) -> list[list[str]]:
     return out
 
 
+def _shows(value: str, texts: list) -> bool:
+    """The value inside a shown text, as written, URL-decoded, in another case or with spaces taken out."""
+    from urllib.parse import unquote
+
+    def forms(x: str) -> set[str]:
+        x = str(x or "")
+        return {x, unquote(x), x.lower(), unquote(x).lower(), "".join(unquote(x).split()).lower()}
+
+    want = {value, value.lower()}
+    return any(w in f for t in texts for f in forms(t) for w in want)
+
+
 def keep(
     root: Path,
     title: str,
@@ -208,7 +221,7 @@ def keep(
     if used_by and len(used_by) > ROW_MAX:
         raise Refused(f"--used-by has at most {ROW_MAX} characters.")
     shown = {"title": title, "rows": _rows(rows or []), "label": label, **({"used_by": used_by} if used_by else {})}
-    if any(value in str(v) for v in [title, label, used_by, *(c for r in shown["rows"] for c in r)]):
+    if _shows(value, [title, label, used_by, *(c for r in shown["rows"] for c in r)]):
         raise Refused("The hidden value is also in the card's shown text. Take it out of the title and rows.")
     tickets.no_secret(root, shown, "Chat card")
     doc = {
@@ -252,7 +265,7 @@ def card(root: Path, cid: str) -> dict | None:
 def live(root: Path, ref: dict, now: float | None = None) -> dict:
     """The card of a chat message with its state now (ready, ended, deleted, gone) and when it ended or was
     deleted; read on every Chat read, never with the value."""
-    out = {k: v for k, v in ref.items() if k not in ("state", "ended_at", "deleted_at", "undo_until")}
+    out = {k: ref[k] for k in CARD_FIELDS if k in ref}
     try:
         _, doc = _load(root, str(ref.get("id") or ""), now)
     except (Refused, OSError):
@@ -270,13 +283,18 @@ def live(root: Path, ref: dict, now: float | None = None) -> dict:
 # ------------------------------------------------------------------------------------------ the person
 
 
-def _history(root: Path, who: str, line: str) -> None:
+def _history(root: Path, who: str, line: str, strict: bool = False) -> None:
+    """A line in the Chat ticket's history. strict (Show and Copy): no line, no value."""
     from orch import tickets
 
     gid = tickets.general_id(root)
-    if gid:
-        with contextlib.suppress(Refused, OSError):
-            tickets.apply_op(root, gid, lambda t: tickets.add_history(t, who, line), by=who)
+    try:
+        if not gid:
+            raise Refused("There is no Chat yet.")
+        tickets.apply_op(root, gid, lambda t: tickets.add_history(t, who, line), by=who)
+    except (Refused, OSError):
+        if strict:
+            raise Refused("orch could not write this in the Chat's history, so it shows nothing. Try again.") from None
 
 
 def _who_name(who: str) -> str:
@@ -299,7 +317,9 @@ def reveal(root: Path, cid: str, how: str, who: str) -> str:
             }[st]
         )
     verb = "showed" if how == "show" else "copied"
-    _history(root, who, f"{_who_name(who)} {verb} the {doc['label'].lower()} of the chat card \"{doc['title']}\".")
+    _history(
+        root, who, f"{_who_name(who)} {verb} the {doc['label'].lower()} of the chat card \"{doc['title']}\".", strict=True
+    )
     return doc["value"]
 
 
@@ -357,21 +377,17 @@ def end(root: Path, cid: str, who: str) -> dict:
 
 
 def needles(root: Path) -> dict[str, str]:
-    """Every kept value, for output hiding and the secret scan (keystore.all_needles)."""
+    """Every kept value, for output hiding and the secret scan (keystore.all_needles). Reads only: it runs inside
+    every writer, so it never takes the lock or writes; a value whose time is over stays hidden until a read of its
+    card drops it."""
     out: dict[str, str] = {}
     with contextlib.suppress(Refused, OSError):
         d = _dir(root, create=False)
         if d is None:
             return out
-        now = time.time()
         for p in sorted(d.glob("ck_*.json")):
             with contextlib.suppress(Refused, OSError):
                 doc = _read(p)
-                if doc and "value" in doc and _settle(dict(doc), now):  # over time: gone from the store now
-                    with _lock(d):
-                        doc = _read(p)
-                        if doc and _settle(doc, now):
-                            _write(d, doc)
                 if doc and isinstance(doc.get("value"), str) and len(doc["value"]) >= VALUE_MIN:
                     out[f"chat-{doc['id']}"] = doc["value"]
     return out

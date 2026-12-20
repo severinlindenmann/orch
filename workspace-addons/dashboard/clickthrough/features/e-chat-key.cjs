@@ -43,6 +43,7 @@ module.exports = {
     must((await page.locator('.chat-page .conn-card').first().getAttribute('data-state')) === 'ready', 'Undo did not put it back');
 
     orch('chat', 'kept', id, 'end');
+    await until(s => (s.chat?.messages || []).some(m => (m.refs || []).some(r => r.id === id && r.state === 'ended')), 'the card ended');
     await reload();
     const ended = page.locator('.chat-page .conn-card').first();
     must((await ended.getAttribute('data-state')) === 'ended', 'an ended connection does not say Ended');

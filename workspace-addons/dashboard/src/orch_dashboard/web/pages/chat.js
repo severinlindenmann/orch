@@ -432,6 +432,8 @@ async function chatKeyClick(control) {
     }
   } finally { chatKeys.busy.delete(id); render(); }
 }
+// A shown value leaves the page with the page (no copy in the back/forward cache).
+window.addEventListener?.('pagehide', () => { chatKeys.shown.clear(); });
 // One listener for every card on any chat page (the helper chats and the old Chat page route their own clicks).
 document.addEventListener?.('click', event => {
   const control = event.target.closest?.('[data-chat-key]');

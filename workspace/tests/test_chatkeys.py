@@ -141,3 +141,28 @@ def test_an_unknown_card_is_dropped_from_a_reply(proj, run, monkeypatch):
     gid = _helper(proj, monkeypatch)
     assert run("chat", "reply", "Here.", "--ticket", gid, "--ref", "connection:ck_0000000000000000")[0] == 0
     assert "refs" not in chat.read_day(proj, chat.day_key(proj))["messages"][-1]
+
+
+def test_the_value_hidden_in_a_row_in_another_form_is_refused(proj, run, monkeypatch):
+    _helper(proj, monkeypatch)
+    for row in (f"Address=vnc://u:{PW.replace('-', '%2D')}@host", f"Note={PW.upper()}", "User=" + " ".join(PW)):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(PW))
+        code, out, err = run("chat", "keep", "T", "--row", row, "--json")
+        assert code == 2 and PW not in out + err, row
+
+
+def test_no_history_line_no_value(proj, run, monkeypatch, person_grant):
+    _helper(proj, monkeypatch)
+    cid = _keep(run, monkeypatch)["id"]
+    _person(monkeypatch)
+    monkeypatch.setattr(tickets, "apply_op", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    person_grant(proj)
+    code, out, err = run("chat", "kept", cid, "show", "--json")
+    assert code == 2 and PW not in out + err
+
+
+def test_a_card_read_back_keeps_only_its_own_fields(proj, run, monkeypatch):
+    _helper(proj, monkeypatch)
+    cid = _keep(run, monkeypatch)["id"]
+    got = chatkeys.live(proj, {"kind": "connection", "id": cid, "title": "T", "value": PW, "extra": "x"})
+    assert "value" not in got and "extra" not in got and got["state"] == "ready"
