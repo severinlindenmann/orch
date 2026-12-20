@@ -26,6 +26,17 @@ SECRETS = {  # files install.sh makes; kept in the store so a rebuilt server kee
     "publish": ("admin-token", "app-env.key"),
 }
 CADDY_IMPORT = "import /etc/caddy/orch/*.caddy"
+# Caddy's own unit gives up after one slow start (90 s, seen after a reboot of a slow VM) and never restarts:
+# the public side of relay and publish would stay down until someone came
+CADDY_DROPIN = "/etc/systemd/system/caddy.service.d/orch-fleet.conf"
+CADDY_DROPIN_TEXT = """# orch fleet: Caddy carries relay and publish; a slow or failed start is tried again
+[Unit]
+StartLimitIntervalSec=0
+[Service]
+TimeoutStartSec=300
+Restart=on-failure
+RestartSec=10
+"""
 
 
 @dataclass
@@ -262,6 +273,18 @@ def install_role(ff: FleetFile, role: str, private_ip: str, source: Path, sysm, 
 # --- Caddy ------------------------------------------------------------------------------------------------------
 
 
+def _caddy_dropin(sysm, paths: Paths) -> bool:
+    """Our systemd drop-in for Caddy (longer start, restart on failure); True when it was written now."""
+    p = paths(CADDY_DROPIN)
+    if p.is_file() and p.read_text(encoding="utf-8") == CADDY_DROPIN_TEXT:
+        return False
+    p.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    p.write_text(CADDY_DROPIN_TEXT, encoding="utf-8")
+    os.chmod(p, 0o644)
+    sysm.run(["systemctl", "daemon-reload"])
+    return True
+
+
 def caddy(ff: FleetFile, roles: list[str], source: Path, sysm, paths: Paths, steps: Steps) -> str:
     """Our sites in /etc/caddy/orch, one import line in the Caddyfile; Caddy checks them first, and when it refuses
     them the earlier files are put back and nothing is reloaded."""
@@ -269,6 +292,7 @@ def caddy(ff: FleetFile, roles: list[str], source: Path, sysm, paths: Paths, ste
         pinned.caddy_source(sysm, paths(str(pinned.CADDY_KEYRING)), paths(str(pinned.CADDY_SOURCES)))
         sysm.run(["apt-get", "update", "-q"])
         sysm.run(["apt-get", "install", "-y", "caddy"])
+    unit_changed = _caddy_dropin(sysm, paths)
     caddyfile = paths("/etc/caddy/Caddyfile")
     sites = paths("/etc/caddy/orch")
     want: dict[Path, str] = {}
@@ -289,7 +313,10 @@ def caddy(ff: FleetFile, roles: list[str], source: Path, sysm, paths: Paths, ste
         new_cf = new_cf + ("" if not new_cf or new_cf.endswith("\n") else "\n") + CADDY_IMPORT + "\n"
     before = {p: (p.read_text(encoding="utf-8") if p.exists() else None) for p in want}
     if new_cf == old_cf and all(before[p] == t for p, t in want.items()):
-        return steps("caddy", "ok", "sites " + ", ".join(ff.server[r]["host"] for r in roles))
+        line = "sites " + ", ".join(ff.server[r]["host"] for r in roles)
+        if unit_changed:
+            return steps("caddy", "changed", line + "; restarts after a failed start")
+        return steps("caddy", "ok", line)
     sites.mkdir(mode=0o755, parents=True, exist_ok=True)
     os.chmod(sites, 0o755)
     for p, t in want.items():

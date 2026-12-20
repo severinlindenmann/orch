@@ -370,3 +370,23 @@ def test_kiri_routers_that_cannot_be_read_are_refused(tmp_path, server):
     server.run = lambda argv, check=True, env=None: subprocess.CompletedProcess(argv, 1, "", "not running")
     with pytest.raises(Refused, match="Kiri's web routers"):
         serversetup.kiri_routers(server)
+
+
+def test_caddy_gets_a_restart_rule_once(tmp_path, server, state_dir):
+    """After a reboot of a slow walk VM Caddy's start timed out and it never came back (ORCH-4486)."""
+    ff = _ff(tmp_path)
+    st = store.FileStore(tmp_path / "store")
+    _setup(ff, server, st, state_dir)
+    dropin = server.root / serversetup.CADDY_DROPIN.lstrip("/")
+    text = dropin.read_text()
+    assert "Restart=on-failure" in text and "TimeoutStartSec=300" in text
+    assert dropin.stat().st_mode & 0o777 == 0o644
+    assert ["systemctl", "daemon-reload"] in server.ran
+    server.ran.clear()
+    again = {x["step"]: x for x in _setup(ff, server, st, state_dir)}
+    assert again["caddy"]["outcome"] == "ok" and ["systemctl", "daemon-reload"] not in server.ran
+    dropin.unlink()  # a server set up before this rule gets it on the next run
+    again = {x["step"]: x for x in _setup(ff, server, st, state_dir)}
+    assert (
+        again["caddy"]["outcome"] == "changed" and "restarts after a failed start" in again["caddy"]["line"]
+    )
