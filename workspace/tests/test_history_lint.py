@@ -71,6 +71,10 @@ ALLOW = {
 # person, description_by) raw. History reads stay under ALLOW.
 PERSON_OK = {
     (
+        "workspace/src/orch/chatpick.py",
+        "_phones_of",
+    ): "a paired phone's person in the relay devices file (ORCH-4588 @ mention), not a ticket",
+    (
         "workspace/src/orch/dashlogin.py",
         "_alive_sessions",
     ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",

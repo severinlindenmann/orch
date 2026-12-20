@@ -40,10 +40,10 @@ module.exports = {
     await work.waitFor();
     must((await work.innerText()).includes('Working'), 'the live work does not say Working');
     must((await work.locator('.work-step').count()) === 3, 'the live work does not show the three steps');
-    must(await work.locator('[data-cw="watch"]').isVisible(), 'Watch live is missing while the helper works');
+    must(await work.locator('[data-clw="watch"]').isVisible(), 'Watch live is missing while the helper works');
     const line = page.locator('.chat-page .chat-liveline');
     must((await line.innerText()).includes('Ran npm test'), 'the live line does not say what the helper does now');
-    must(await line.locator('[data-cw="term"]').isVisible(), 'the live line has no Open terminal while a command runs');
+    must(await line.locator('[data-clw="term"]').isVisible(), 'the live line has no Open terminal while a command runs');
     // the helper asks for your OK on a command: the OK card in the chat, Allow once answers it (checked against the
     // screen it was asked on: the digest goes back)
     let asked = true, answer = null;
@@ -51,19 +51,19 @@ module.exports = {
       if (route.request().method() === 'POST') { answer = route.request().postDataJSON(); asked = false; return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ prompt: asked ? { command: 'npm run test:form', reason: 'One test message from the form', digest: 'd4586', yes: '1', no: '3' } : null }) });
     });
-    const okCard = page.locator('.chat-page [data-cw-ok]');
+    const okCard = page.locator('.chat-page [data-clw-ok]');
     await okCard.locator('[data-key="live-ok-allow"]').waitFor({ timeout: 15000 });
     must((await okCard.innerText()).includes('Helper asks to run a command'), 'the OK card does not say what the helper asks');
     must((await okCard.innerText()).includes('npm run test:form'), 'the OK card does not show the command');
     await shot('ok-card', okCard);
     await okCard.locator('[data-key="live-ok-allow"]').click();
-    await page.waitForFunction(() => !document.querySelector('.chat-page [data-cw-ok]'), null, { timeout: 15000 });
+    await page.waitForFunction(() => !document.querySelector('.chat-page [data-clw-ok]'), null, { timeout: 15000 });
     must(answer && answer.answer === 'yes' && answer.digest === 'd4586' && answer.ticket === tid, 'Allow once did not answer the question it was shown');
-    await work.locator('[data-cw="step"]').last().click();
+    await work.locator('[data-clw="step"]').last().click();
     must((await work.locator('.work-step-d').innerText()).includes('npm test -- signup'), 'a step does not open to show its command');
     await shot('work-live', work);
     // Stop: the helper is a stand-in here, so orch says no helper runs (the click and the answer are what count)
-    await act('run.interrupt', () => line.locator('[data-cw="stop"]').click(), { refused: true });
+    await act('run.interrupt', () => line.locator('[data-clw="stop"]').click(), { refused: true });
 
     // the answer comes: the steps fold to one line, a click opens them again
     answered = true;
@@ -74,19 +74,19 @@ module.exports = {
     must(!(await done.locator('.work-step').count()), 'the folded work still shows its steps');
     must(!(await line.count()), 'the live line stays after the answer');
     await shot('work-done', done);
-    await done.locator('[data-cw="fold"]').click();
+    await done.locator('[data-clw="fold"]').click();
     must((await done.locator('.work-step').count()) === 3, 'a click does not open the folded steps');
     await shot('work-open', done);
 
     // a command of your own from the + menu, what it printed in the chat
     await page.locator('.chat-page [data-key="hc-plus"] > summary').click();
-    await page.locator('.chat-page [data-cw="cmd"]').click();
+    await page.locator('.chat-page [data-clw="cmd"]').click();
     const field = page.locator('.chat-page textarea[data-thread]');
-    must((await page.locator('.chat-page [data-cw-hint]').innerText()).includes('Enter runs it'), 'command mode does not say how it runs');
+    must((await page.locator('.chat-page [data-clw-hint]').innerText()).includes('Enter runs it'), 'command mode does not say how it runs');
     await field.press('Escape');
-    must(!(await page.locator('.chat-page [data-cw-hint]').count()), 'Escape does not leave command mode');
+    must(!(await page.locator('.chat-page [data-clw-hint]').count()), 'Escape does not leave command mode');
     await page.locator('.chat-page [data-key="hc-plus"] > summary').click();
-    await page.locator('.chat-page [data-cw="cmd"]').click();
+    await page.locator('.chat-page [data-clw="cmd"]').click();
     await field.fill('echo hello from the chat');
     await shot('command-mode');
     await act('run.local', () => field.press('Enter'));
@@ -97,12 +97,12 @@ module.exports = {
 
     await shot('command-done', out);
     // the helper's terminal beside the chat, closed with ×
-    await out.locator('[data-cw="term"]').click();
+    await out.locator('[data-clw="term"]').click();
     const term = page.locator('.chat-page .chat-term');
     await term.waitFor();
     must((await term.innerText()).includes('You watch'), 'the terminal does not say it is for watching');
     await shot('terminal');
-    if (!(await term.count())) await out.locator('[data-cw="term"]').click();
+    if (!(await term.count())) await out.locator('[data-clw="term"]').click();
     must(!!tid, 'the chat has no ticket for its terminal');
     await term.locator('.chat-term-x').click();
     must(!(await term.count()), 'the terminal does not close');
