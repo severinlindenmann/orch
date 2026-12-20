@@ -181,10 +181,11 @@ def dashboard(ff: FleetFile, w: dict, me, sysm, paths, steps, private_ip: str) -
     unit_path = f"/home/{w['user']}/.config/systemd/user/{DASH_UNIT}"
     # The private listener opens only when the dashboard starts. orch addon add dashboard starts a background one
     # at once (before remote on: 127.0.0.1 only, seen on a harness VM); serve then says "already runs" and ends.
-    # So the background one is stopped before the service starts (here and on every start of the service).
+    # So apply stops the background one before it starts the service. Not in the service itself: a stop before
+    # every start took over 90 s on a busy VM and systemd gave up the start; after a boot nothing else runs one.
     # Restart only on a failure: "already runs" ends with 0, and restarting that every few seconds piles up.
     text = (f"[Unit]\nDescription=orch dashboard of {w['name']} (orch fleet)\n\n[Service]\n"
-            f"WorkingDirectory={w['folder']}\nExecStartPre=-{me.orch} dashboard stop\n"
+            f"WorkingDirectory={w['folder']}\n"
             f"ExecStart={me.orch} dashboard serve\nRestart=on-failure\nRestartSec=5\n\n"
             "[Install]\nWantedBy=default.target\n")  # fmt: skip
     if me.read(unit_path) != text:

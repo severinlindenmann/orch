@@ -141,7 +141,7 @@ def test_both_registered_and_connected_then_no_admin_write(srv, st, state_dir):
         and "WorkingDirectory=/home/kunde-a/workspace" in unit
     )
     # a background dashboard started earlier (no private listener) is stopped first; the service comes back
-    assert "ExecStartPre=-/opt/orch/bin/orch dashboard stop" in unit and "Restart=on-failure" in unit
+    assert "ExecStartPre" not in unit and "Restart=on-failure" in unit
     ran = [" ".join(a) for a in srv.ran]
     stop = next(i for i, a in enumerate(ran) if a.endswith("orch dashboard stop"))
     assert stop < next(i for i, a in enumerate(ran) if "restart orch-dashboard.service" in a)
