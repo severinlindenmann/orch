@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 from pathlib import Path
@@ -1340,7 +1341,9 @@ def test_reminder_hooks_of_a_run_need_the_import_check(monkeypatch, proj):
     assert adapters.reminder_doc("claude") is None and adapters.hooks_doc("claude", "r_1")["hooks"]["Stop"]
     v = {"prompt": "p", "new_session": "0" * 8 + "-0000-0000-0000-" + "0" * 12}
     argv = adapters.render("claude", "fresh", "oneshot", v, proj)
-    assert "--settings" not in argv and len(calls) == 1  # cached: asked once
+    assert len(calls) == 1  # cached: asked once
+    # no hooks: only the account-connectors off value rides in the run's settings (ORCH-4518)
+    assert json.loads(argv[argv.index("--settings") + 1]) == {"env": {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}}
     assert all(
         len(g) == 1 for g in adapters.hooks_doc("claude", "r_1")["hooks"].values()
     )  # no reminder group

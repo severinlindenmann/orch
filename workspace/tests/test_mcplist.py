@@ -116,6 +116,10 @@ def test_names_are_lower_case_letters_digits_dash_underscore(proj):
         {"command": "x", "args": ["a\x1b[2Jb"]},
         {"command": "x", "args": ["a\x7fb"]},
         {"url": "https://x.example/\x1b[0m"},
+        {"url": "https://x.example/${ORCH_MCP_OTHER_KEY}"},
+        {"command": "x", "args": ["--key=${ORCH_MCP_OTHER_KEY}"]},
+        {"command": "$HOME/bin/x"},
+        {"command": ["x", "$TOKEN"]},
     ],
 )
 def test_a_server_that_needs_a_key_or_has_an_odd_shape_waits(proj, server):
@@ -217,7 +221,7 @@ def test_with_no_servers_claude_still_gets_only_the_orch_list(proj):
 
 def test_the_setting_on_keeps_the_tools_own_servers(proj):
     _two(proj)
-    config.set_key(proj, "workspace", "tool_mcp", "on")
+    mcplist.set_tool_mcp(proj, "on")
     argv, _ = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
     assert "--mcp-config" in argv and "--strict-mcp-config" not in argv
     argv, _ = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
@@ -356,6 +360,64 @@ def test_a_short_seen_is_refused_and_the_list_shows_what_runs_quoted(proj, run, 
     assert "uvx 'weather mcp' --x" in out and f"[version {v}]" in out
 
 
+# ------------------------------------------------------------------- account-wide connectors (ORCH-4407)
+
+
+def test_claude_account_connectors_are_off_in_helper_runs_by_default(proj):
+    assert mcplist.account_connectors(proj) == "off"
+    assert adapters.run_env("claude", proj)["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
+    assert adapters.run_env("claude")["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"  # no workspace: off too
+
+
+def test_the_workspace_turns_account_connectors_on(proj):
+    mcplist.set_account_connectors(proj, "on")
+    env = adapters.run_env("claude", proj)
+    assert "ENABLE_CLAUDEAI_MCP_SERVERS" not in env
+    assert env["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"] == "1"
+
+
+def test_a_tool_without_account_connectors_gets_nothing_new(proj):
+    assert "ENABLE_CLAUDEAI_MCP_SERVERS" not in adapters.run_env("codex", proj)
+    assert adapters.run_env("generic", proj) == {}
+
+
+def test_an_odd_value_counts_as_off(proj):
+    config._copies_set(proj, "account_connectors", "yes")
+    assert mcplist.account_connectors(proj) == "off"
+    assert adapters.run_env("claude", proj)["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
+
+
+def test_the_account_connectors_setting_is_a_persons(proj, run):
+    assert run("config", "set", "workspace.account_connectors", "on", "--by", "agent:claude")[0] == 2
+    assert mcplist.account_connectors(proj) == "off"
+    assert run("config", "set", "workspace.account_connectors", "on", "--by", "human:t")[0] == 0
+    assert mcplist.account_connectors(proj) == "on"
+    assert run("config", "get", "workspace.account_connectors")[1].strip().startswith("on")
+    assert run("config", "set", "workspace.account_connectors", "maybe", "--by", "human:t")[0] == 2
+    assert run("config", "set", "workspace.account_connectors", "off", "--by", "human:t")[0] == 0
+    assert "account_connectors" not in (config.read(proj).get("workspace") or {})
+
+
+def test_a_hand_written_switch_in_the_folder_file_is_ignored(proj):
+    """ORCH-4518: a helper or a cloned repo writing the switches into .orch/config.toml turns nothing on."""
+    config.set_key(proj, "workspace", "account_connectors", "on")  # the same as an edit of the file
+    config.set_key(proj, "workspace", "tool_mcp", "on")
+    ws = config.read(proj).get("workspace") or {}
+    assert ws.get("account_connectors") == "on" and ws.get("tool_mcp") == "on"  # written by hand
+    assert mcplist.account_connectors(proj) == "off" and mcplist.tool_mcp(proj) == "off"
+    assert adapters.run_env("claude", proj)["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
+    argv, _ = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert "--strict-mcp-config" in argv
+
+
+def test_the_switches_are_kept_per_machine_outside_the_folder(proj):
+    mcplist.set_account_connectors(proj, "on")
+    mcplist.set_tool_mcp(proj, "on")
+    ws = config.read(proj).get("workspace") or {}
+    assert "account_connectors" not in ws and "tool_mcp" not in ws
+    assert mcplist.account_connectors(proj) == "on" and mcplist.tool_mcp(proj) == "on"
+
+
 # ---------------------------------------------------------- ORCH-4563: own servers left out are named
 
 
@@ -389,7 +451,7 @@ def test_no_note_when_the_setting_is_on_or_the_tool_has_none(proj):
     argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
     assert note is None
     _claude_own(proj, {"gmail": {"url": "https://g.example/mcp"}})
-    config.set_key(proj, "workspace", "tool_mcp", "on")
+    mcplist.set_tool_mcp(proj, "on")
     argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
     assert note is None and mcplist.left_out(proj, "claude") == []
 
@@ -421,7 +483,7 @@ def test_doctor_says_which_own_servers_helpers_do_not_get(proj, monkeypatch):
     assert [r["name"] for r in rows] == ["mcp claude"]
     assert not rows[0]["ok"] and "(gmail)" in rows[0]["fact"]
     assert rows[0]["next"] == mcplist.LEFT_OUT_FIX
-    config.set_key(proj, "workspace", "tool_mcp", "on")
+    mcplist.set_tool_mcp(proj, "on")
     assert cli_leave.mcp_checks(proj) == []
 
 
@@ -433,3 +495,20 @@ def test_default_place_without_the_variable_and_odd_names_are_cleaned(proj, monk
     assert len(names) == 1
     note = mcplist.left_out_note("Claude", names)
     assert "\n" not in note and "gmail" + "x" * 59 + ")" in note
+
+
+def _settings_blob(argv):
+    return json.loads(argv[argv.index("--settings") + 1])
+
+
+def test_the_off_setting_rides_in_the_runs_own_settings_too(proj):
+    """ORCH-4518: the folder's .claude/settings*.json could set the variable back; the run's --settings
+    outranks them, so the off value goes there as well (one-shot inline, live in the hooks file)."""
+    v = {"new_session": "s1", "prompt": "p", "orch_hooks_file": "/x"}
+    argv = adapters.render("claude", "fresh", "oneshot", v, proj)
+    assert _settings_blob(argv)["env"] == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+    assert adapters.hooks_doc("claude", "r_1", proj)["env"] == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+    mcplist.set_account_connectors(proj, "on")
+    argv = adapters.render("claude", "fresh", "oneshot", v, proj)
+    assert "env" not in (_settings_blob(argv) if "--settings" in argv else {})
+    assert "env" not in adapters.hooks_doc("claude", "r_1", proj)
