@@ -79,3 +79,11 @@ test('a new chat with nothing yet has nothing', () => {
   const d = m.chfModel([], null, 'c3', 't_abcdef');
   assert.equal(m.chfCount(d), 0);
 });
+
+test('a broken %-escape in an address never breaks the panel; a locked file says so', () => {
+  const t = {turns:[{w:'h', steps:[step('x1', '2026-12-20T10:01:00Z', {tool:'WebFetch', url:'https://a.example.org/%zz'}),
+    step('x2', '2026-12-20T10:01:30Z', {tool:'Read', file:{path:'.env', key:'e', locked:true}})]}]};
+  const d = m.chfModel(msgs, t, 'c1', 't_abcdef');
+  assert.equal(d.links.find(l => l.site === 'a.example.org').name, '%zz');
+  assert.match(m.chfMeta(d.files.find(f => f.name === '.env')), /Not shown here$/);
+});

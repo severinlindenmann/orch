@@ -111,7 +111,9 @@ def _step_out(s: dict, safe, root: Path | None = None) -> dict:
         p = safe(where["path"])
         if "[hidden]" not in p:
             out["file"] = {**where, "path": p}
-            if s.get("change") and not where.get("outside") and chatfiles.allowed(p):
+            if where.get("outside") or not chatfiles.allowed(p):
+                out["file"]["locked"] = True  # listed by name, never opened (a key-like or hidden file)
+            elif s.get("change"):
                 out["change"] = True
     if s.get("url"):
         u = safe(str(s["url"]))

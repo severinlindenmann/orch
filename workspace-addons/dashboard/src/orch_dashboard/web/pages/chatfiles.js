@@ -79,7 +79,10 @@ function chfModel(messages, talk, chat, tid) {
       return;
     }
     // no title: the plain name of the address's last part ("…/newsletter" -> "Newsletter"), else the site
-    const last = decodeURIComponent(x.pathname.split('/').filter(Boolean).pop() || '').slice(0, 80);
+    const raw = x.pathname.split('/').filter(Boolean).pop() || '';
+    let last = raw;
+    try { last = decodeURIComponent(raw); } catch { /* a broken %-escape: the part as written */ }
+    last = last.slice(0, 80);
     links.set(key, {key, url:x.href, site:x.hostname.replace(/^www\./, ''), title:String(title || '').trim(), name:last ? chfPlain(last) : '', line, kind});
   };
   const ticketFile = (where, name, by, at) => {
@@ -105,7 +108,7 @@ function chfModel(messages, talk, chat, tid) {
       const tool = String(s.tool || ''), how = tool === 'Write' ? 'made' : /Edit$/.test(tool) ? 'changed' : 'read';
       const key = 'wf:' + (f.key || f.path), had = files.get(key);
       const item = had || {key, name:f.path.split('/').pop(), plain:chfPlain(f.path), dir:f.outside ? '' : f.path.split('/').slice(0, -1).join('/'),
-        path:f.path, outside:!!f.outside, how, lines:0, plus:0, minus:0, changes:[], at:s.at, kind:chfKindOf(f.path)};
+        path:f.path, outside:!!f.outside, locked:!!f.locked, how, lines:0, plus:0, minus:0, changes:[], at:s.at, kind:chfKindOf(f.path)};
       if (had && how !== 'read' && item.how === 'read') item.how = how;
       if (had && how === 'made' && item.how === 'changed') item.how = 'made';
       if (how !== 'read') { item.plus += Math.max(0, Number(s.plus) || 0); item.minus += Math.max(0, Number(s.minus) || 0); item.lines = item.plus; }
@@ -135,7 +138,7 @@ function chfMeta(f) {
   // a change says what it added and removed (as See change does), a new file how long it is
   const lines = f.how === 'changed' && (f.plus || f.minus) ? '+' + (f.plus || 0) + ' −' + (f.minus || 0)
     : f.lines ? f.lines + (f.lines === 1 ? ' line' : ' lines') : '';
-  return [f.outside ? 'Outside this workspace' : f.dir ? f.dir + '/' + f.name : f.name, how, lines].filter(Boolean).join(' · ');
+  return [f.outside ? 'Outside this workspace' : f.dir ? f.dir + '/' + f.name : f.name, how, lines, f.locked ? 'Not shown here' : ''].filter(Boolean).join(' · ');
 }
 const chfCount = m => m.files.length + m.pages.length + m.links.length;
 
@@ -219,7 +222,7 @@ if (typeof module === 'object' && module.exports) {
   // ---- the panel
   function chfFileRow(f, list) {
     const icon = window.UI?.result?.TYPES?.find(t => t.id === f.kind)?.icon || 'file';
-    const main = h('button', {type:'button', className:'chat-fl-main', 'data-key':'chf-file-' + f.key, disabled:f.outside && !f.ticket},
+    const main = h('button', {type:'button', className:'chat-fl-main', 'data-key':'chf-file-' + f.key, disabled:(f.outside || f.locked) && !f.ticket},
       iconEl(icon), h('span', {className:'grow chat-fl-t'}, h('span', {className:'truncate'}, clean(f.plain || f.name)), h('span', {className:'meta chat-fl-line'}, clean(chfMeta(f)))));
     main.addEventListener('click', () => chfOpenFile(f, list));
     const see = f.changes?.length && !f.outside ? h('button', {type:'button', className:'btn ghost xs', 'data-key':'chf-change-' + f.key}, 'See change') : null;

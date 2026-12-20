@@ -1904,7 +1904,25 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             else:
                 code, body, ctype, extra = chatfiles.file(self.root, m.group(1), one("p"), hide, one("raw") == "1")
             extra = {**extra, "Cache-Control": "no-store"}
-            csp = chatfiles.PAGE_CSP if ctype.startswith("text/html") else "default-src 'none'; sandbox"
+            if ctype.startswith("text/html"):
+                csp = chatfiles.PAGE_CSP
+            elif ctype == "application/pdf":
+                csp = chatfiles.PDF_CSP
+            elif ctype.startswith(("image/", "audio/", "video/")):
+                csp = chatfiles.MEDIA_CSP
+            else:
+                csp = "default-src 'none'; sandbox"
+            rng = re.fullmatch(r"bytes=(\d{0,15})-(\d{0,15})", self.headers.get("Range") or "")
+            if code == 200 and rng and ctype.startswith(("audio/", "video/")) and body and (rng.group(1) or rng.group(2)):
+                size = len(body)  # Safari plays sound and video only with byte ranges (as /api/file)
+                if rng.group(1):
+                    a = int(rng.group(1))
+                    b = min(int(rng.group(2)), size - 1) if rng.group(2) else size - 1
+                else:
+                    a, b = max(0, size - int(rng.group(2))), size - 1
+                if a >= size or a > b:
+                    return self._send(416, b"", "text/plain", {"Content-Range": f"bytes */{size}"})
+                return self._send(206, body[a : b + 1], ctype, {**extra, "Content-Range": f"bytes {a}-{b}/{size}", "Accept-Ranges": "bytes"}, csp=csp)
             return self._send(code, body, ctype, extra, csp=csp)
         m = re.fullmatch(r"/api/talk/(t_[a-z0-9]{6,16})", path)
         if m:  # the newest turns of the helper's real conversation for the pane's Chat (ORCH-2204), read only

@@ -60,6 +60,7 @@ def ws(tmp_path, monkeypatch):
     (root / "notes.md").write_text(f"# Notes\nkey {KEY}\n", encoding="utf-8")
     (root / "page.html").write_text(f"<h1>Thanks</h1><p>{KEY}</p>", encoding="utf-8")
     (root / "shot.png").write_bytes(b"\x89PNG....")
+    (root / "clip.mp4").write_bytes(b"0123456789")
     (root / ".env").write_text("A=1\n", encoding="utf-8")
     (root / "secret-plan.md").write_text("x\n", encoding="utf-8")
     (root / "untouched.md").write_text("x\n", encoding="utf-8")
@@ -67,18 +68,21 @@ def ws(tmp_path, monkeypatch):
     (tmp_path / "out.md").write_text("outside\n", encoding="utf-8")
     (root / "link.md").symlink_to(tmp_path / "out.md")
     (root / "linked").symlink_to(tmp_path, target_is_directory=True)
+    os.link(tmp_path / "out.md", root / "hard.md")
     w = str(root)
     rows = [
         _use("e1", "Edit", {"file_path": w + "/forms/signup.js", "old_string": "to: 'office'", "new_string": "to: 'support'"}),
         _res("e1"),
         _use("r1", "Read", {"file_path": w + "/notes.md"}), _res("r1"),
         _use("r2", "Read", {"file_path": w + "/shot.png"}), _res("r2"),
+        _use("r10", "Read", {"file_path": w + "/clip.mp4"}), _res("r10"),
         _use("w3", "Write", {"file_path": w + "/page.html", "content": "<h1>Thanks</h1>"}), _res("w3"),
         _use("r3", "Read", {"file_path": w + "/.env"}), _res("r3"),
         _use("r4", "Read", {"file_path": w + "/secret-plan.md"}), _res("r4"),
         _use("r5", "Read", {"file_path": w + "/link.md"}), _res("r5"),
         _use("r6", "Read", {"file_path": w + "/linked/out.md"}), _res("r6"),
         _use("r7", "Read", {"file_path": w + "/bin.txt"}), _res("r7"),
+        _use("r9", "Read", {"file_path": w + "/hard.md"}), _res("r9"),
         _use("r8", "Read", {"file_path": str(tmp_path / "out.md")}), _res("r8"),
         _use("w1", "Write", {"file_path": w + "/.env", "content": "A=" + KEY}), _res("w1"),
         _use("w2", "Write", {"file_path": str(tmp_path / "plain.md"), "content": "outside"}), _res("w2"),
@@ -104,6 +108,7 @@ def test_steps_carry_the_file_the_tool_and_the_page_it_read(ws):
     out = by["sr8"]["file"]
     assert out["path"] == "out.md" and out["outside"] is True and out["key"] != by["sr5"]["file"]["key"]
     assert "change" not in by["sw1"]  # a key-like file never offers its change
+    assert by["sw1"]["file"]["locked"] is True and "locked" not in edit["file"]
     assert by["sf1"]["url"] == "https://docs.example.org/forms"
     blob = json.dumps(d)
     assert "change\": \"" not in blob  # the change itself is never in the talk (read on the click)
@@ -119,7 +124,7 @@ def test_a_touched_text_file_is_served_scrubbed(ws):
 
 @pytest.mark.parametrize(
     "rel",
-    ["untouched.md", ".env", "secret-plan.md", "link.md", "linked/out.md", "bin.txt", "../out.md",
+    ["untouched.md", ".env", "secret-plan.md", "link.md", "linked/out.md", "bin.txt", "hard.md", "../out.md",
      "/etc/hosts", "forms/../notes.md", "", "nope.md", "forms\\signup.js"],
 )
 def test_every_refusal_is_the_same_404(ws, rel):
@@ -158,3 +163,37 @@ def test_a_page_it_wrote_is_served_as_itself_scrubbed_only_raw_for_pages(ws):
     assert code == 200 and ctype.startswith("text/html") and b"<h1>Thanks</h1>" in body and KEY.encode() not in body
     assert chatfiles.file(ws, "t_abcdef", "notes.md", _hide, raw=True) == chatfiles.NOT_FOUND
     assert "sandbox" in chatfiles.PAGE_CSP and "default-src 'none'" in chatfiles.PAGE_CSP and "script" not in chatfiles.PAGE_CSP
+
+
+def test_the_dashboard_serves_it_with_its_rules(ws, monkeypatch):
+    """GET /api/chat-file/<ticket> through the real server: no-store, a page under the page rule, byte ranges for
+    video, the change on ?s=, one 404."""
+    import http.client
+    import threading
+
+    from orch_dashboard.server import make_server
+
+    (ws / ".orch" / "tickets").mkdir(parents=True, exist_ok=True)
+    srv = make_server(ws, 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+
+    def get(path, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", port)
+        c.request("GET", path, headers={"Host": f"127.0.0.1:{port}", **(headers or {})})
+        r = c.getresponse()
+        return r.status, r.read(), {k.lower(): v for k, v in r.getheaders()}
+
+    try:
+        code, body, h = get("/api/chat-file/t_abcdef?p=page.html&raw=1")
+        assert code == 200 and h["content-type"].startswith("text/html") and h["cache-control"] == "no-store"
+        assert "sandbox" in h["content-security-policy"] and "script-src" not in h["content-security-policy"]
+        code, body, h = get("/api/chat-file/t_abcdef?p=clip.mp4", {"Range": "bytes=2-4"})
+        assert code == 206 and body == b"234" and h["content-range"] == "bytes 2-4/10"
+        code, body, h = get("/api/chat-file/t_abcdef?s=se1")
+        assert code == 200 and json.loads(body)["text"].startswith("- to:")
+        assert get("/api/chat-file/t_abcdef?p=.env")[0] == 404
+        assert get("/api/chat-file/t_abcdef?p=../out.md")[0] == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()

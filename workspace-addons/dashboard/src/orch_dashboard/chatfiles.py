@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 
 MAX_TEXT = 512 * 1024
@@ -118,6 +119,8 @@ def _inside(root: Path, rel: str) -> Path | None:
 NOT_FOUND = (404, b'{"found": false}', "application/json", {})
 
 
+PDF_CSP = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; object-src 'self'"  # as /api/file
+MEDIA_CSP = "default-src 'none'; img-src 'self'; media-src 'self'; sandbox"
 PAGE_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
 
 
@@ -146,6 +149,9 @@ def file(root: Path, tid: str, rel: str, hide, raw: bool = False) -> tuple[int, 
     try:
         fd = os.open(f, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         with os.fdopen(fd, "rb") as fh:
+            st = os.fstat(fh.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:  # a hard link may point anywhere
+                return NOT_FOUND
             body = fh.read(limit + 1)
     except OSError:
         return NOT_FOUND
