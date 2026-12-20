@@ -319,6 +319,7 @@ func selftest() -> Int32 {
     }
     failed += transcribeSelftest()
     failed += recordSelftest()
+    failed += macActionsSelftest()
     print(failed == 0 ? "selftest passed" : "selftest FAILED: \(failed)")
     return failed == 0 ? 0 : 1
 }

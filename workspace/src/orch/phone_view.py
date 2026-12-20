@@ -1083,6 +1083,8 @@ _OFFICE_EXT = {
 
 def _away_why(data: bytes, name: str, verdict: str) -> str:
     """Why a file of a full view stays on the computer (ticket_view.away[].why)."""
+    if verdict == "mac":
+        return "local"  # from This Mac: never through the relay (the phone lists it as on the computer only)
     if verdict == "secret":
         return "secret"
     if Path(name).suffix.lower() in _OFFICE_EXT or any(data.startswith(m) for m in _PACKED_MAGIC):
@@ -1314,7 +1316,12 @@ def _photo_verdict(data: bytes) -> str:
 
 
 def _scan_verdict(root: Path, data: bytes, name: str, photo_ok: bool = False) -> str:
-    """ok / secret / unknown: the verdict of the one secret check (_scan), with no side effect."""
+    """ok / secret / unknown / mac: the verdict of the one secret check (_scan), with no side effect.
+    `mac`: the file came from This Mac and stays on the workspace (mac.md §2.1, ORCH-4452)."""
+    from orch import macheld
+
+    if macheld.held(root, data):
+        return "mac"
     try:
         verdict, texts = _scan_texts(data, name)
     except Exception:  # a malformed file skips only itself, never the whole view
@@ -1327,6 +1334,8 @@ def _scan_verdict(root: Path, data: bytes, name: str, photo_ok: bool = False) ->
 
 
 def _skip_why(verdict: str) -> str:
+    if verdict == "mac":
+        return "it came from your Mac, so it stays on the workspace (open it on the dashboard)"
     return (
         "it looks like it holds a password or key"
         if verdict == "secret"
