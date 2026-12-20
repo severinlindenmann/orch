@@ -1789,18 +1789,23 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "Stopped within 10 seconds?",
+     "text": "Stopped within 10 seconds, or a script failed?",
      "branch": [
       {
        "if": "Yes",
        "then": "Asks you: Try again or Leave it"
+      },
+      {
+       "if": "A script failed and Helper check is on",
+       "then": "A helper finds the cause; you choose Fix now, Try again or Leave it"
       }
      ],
      "end": true
     }
    ],
    "good": [
-    "A script a helper adds runs only after you press Allow this script."
+    "A script a helper adds runs only after you press Allow this script.",
+    "Fix now changes only the lines shown on the card; a change to what the script runs waits for your Allow again."
    ],
    "related": [
     "by-itself",
@@ -1819,6 +1824,10 @@ window.DOCS_SAMPLE = {
      [
       "orch automation script add <name> -- <command>",
       "a repeat with no AI"
+     ],
+     [
+      "orch automation fix-failed on",
+      "a failed script gets a helper check (off by default)"
      ]
     ],
     "live": [

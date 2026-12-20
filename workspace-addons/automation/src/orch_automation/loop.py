@@ -15,7 +15,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import orchcli, roles, scripts, service, startwaits
+from . import fixcheck, orchcli, roles, scripts, service, startwaits
 from .cron import fmt, is_due, last_due, next_after, parse, valid
 from .orchcli import tickets as read_tickets
 from .plain import daily_or_slower, workspace_tz, zone
@@ -525,6 +525,14 @@ class Scheduler:
                 if not orchcli.set_ext(self.root, t, acted=acted):
                     break  # the ticket changed: look again next pass
                 t["revision"] = (t.get("revision") or 0) + 1
+                if q["answer"] == fixcheck.FIX_NOW and t["status"] in OPEN:
+                    # ORCH-4566: orch applies the proposed change itself, then the script runs once
+                    res = fixcheck.fix_now(
+                        self.root, t, q, lambda tid=t["id"]: self.start_due(tid, "you chose Fix now", now)
+                    )
+                    if res == "started":
+                        started.append(t["id"])
+                    continue
                 if (
                     q["answer"] == TRY_AGAIN
                     and t["status"] in OPEN
@@ -784,6 +792,7 @@ class Scheduler:
         self.close_held(now)
         started += self.held_starts(now, started)
         started += [t for t in self.act_on_answers(now) if t not in started]
+        fixcheck.timeouts(self.root, now)  # ORCH-4566: a helper check that brought nothing in time
         self.limit_waits(now)
         started += self.phone_tickets(now)
         started += self.queued_input(now, skip=started)
@@ -874,6 +883,8 @@ class Scheduler:
             return
         sched = (t.get("ext") or {}).get("automation") or {}
         cron = sched.get("cron")
+        if (sched.get("script") or "group" in sched) and fixcheck.holds_repeat(self.root, t):
+            return  # ORCH-4566: a failed script's repeat waits while its card is open (switch on)
         if sched.get("recurring") is True and sched.get("paused") is not True and "group" in sched:
             # a group repeat never starts an agent, even when none of its entries can be read
             if self.group_due(t, now):

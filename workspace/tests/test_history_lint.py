@@ -36,6 +36,9 @@ ALLOW = {
         "history",
     ): "CLI JSON (shown); Factory's one reader of history",
     ("workspace-addons/automation/src/orch_automation/needs.py", "rows"): "CLI JSON (shown); orchcli.person",
+    ("workspace-addons/automation/src/orch_automation/fixcheck.py", "fix_now"): (
+        "CLI JSON (shown): Fix now only for answered_by human:; unproven shows as synced (ORCH-4566)"
+    ),
     # the dashboard: data.shown is the one entry (core rule, fail closed without the core)
     (
         "workspace-addons/dashboard/src/orch_dashboard/data.py",
