@@ -469,17 +469,27 @@ class RealSystem(pinned.System):
         except OSError as e:
             raise Refused(f"No answer from {url.split('/admin')[0]}: {e}") from None
 
-    def get(self, url: str) -> tuple[int | None, str]:
-        """(status, first 4 KB of text) of a GET without redirects; (None, reason) when nothing answers."""
+    def get(self, url: str, follow: bool = False) -> tuple[int | None, str]:
+        """(status, first 4 KB of text) of a GET; (None, reason) when nothing answers. Redirects are not followed,
+        or with follow only those to the same scheme and host (a publish app link moves to its own address)."""
         import urllib.error
+        import urllib.parse
         import urllib.request
 
-        class _NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, *a, **k):
-                return None
+        def _where(u: str) -> tuple[str, str]:
+            x = urllib.parse.urlsplit(u)
+            return x.scheme, x.netloc
+
+        class _Redirect(urllib.request.HTTPRedirectHandler):
+            max_redirections = 5
+
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                if not follow or _where(newurl) != _where(url):
+                    return None
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
 
         try:
-            with urllib.request.build_opener(_NoRedirect).open(url, timeout=15) as r:
+            with urllib.request.build_opener(_Redirect).open(url, timeout=15) as r:
                 return r.status, r.read(4096).decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             return e.code, ""

@@ -124,7 +124,8 @@ def publish_items(w: dict, me, sysm, rid: str, cleanup: list, out: list) -> None
         a = me.orch_json(w["folder"], "publish", "app", app, "--days", "1")  # opened by its link with key
         if a.get("name"):
             cleanup.append(lambda n=a["name"]: me.orch_cmd(w["folder"], "publish", "delete", n, check=False))
-            status, _ = sysm.get(a.get("link") or a.get("url", ""))
+            # the link moves (302) to the app's own address on the same server: follow it there
+            status, _ = sysm.get(a.get("link") or a.get("url", ""), follow=True)
             out.append(_line(f"{w['name']}: app", status == 200, f"{a.get('status')}, answers {status}"))
         else:
             out.append(_line(f"{w['name']}: app", False, str(a.get("error") or a)[:200]))

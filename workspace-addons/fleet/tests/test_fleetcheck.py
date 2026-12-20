@@ -70,9 +70,11 @@ class World:
     def sleep(self, s):
         pass
 
-    def get(self, url):
+    def get(self, url, follow=False):
         if url in self.answers:
             return self.answers[url]
+        if "/a/" in url and not follow:
+            return 302, ""  # publish moves an app link to the app's own address
         if url.endswith("/health"):
             return 200, "ok b3b88f76"  # the build id, as the released programs answer
         if "/admin/api" in url:
@@ -205,3 +207,34 @@ def test_relay_down_fails_even_with_the_right_program(world, st):
     bad = [x for x in _inside(world, st) if x["ok"] is False]
     assert [x["check"] for x in bad] == ["relay answers with 0.9.3"]
     assert "program says 0.9.3" in bad[0]["line"]
+
+
+def test_real_get_follows_only_redirects_to_the_same_server():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from orch_fleet import serversetup
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            to = {"/a/x/": "/a/x/~cap/", "/away": "http://192.0.2.1/"}.get(self.path)
+            self.send_response(302 if to else 200)
+            if to:
+                self.send_header("Location", to)
+            self.end_headers()
+            if not to:
+                self.wfile.write(b"app page")
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        sysm = serversetup.RealSystem()
+        assert sysm.get(base + "/a/x/") == (302, "")
+        assert sysm.get(base + "/a/x/", follow=True) == (200, "app page")
+        assert sysm.get(base + "/away", follow=True)[0] == 302  # another server: not followed
+    finally:
+        srv.shutdown()
