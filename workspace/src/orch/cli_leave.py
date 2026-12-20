@@ -419,7 +419,7 @@ def _login_fix(root: Path, it: dict) -> str:
 def mcp_checks(root: Path) -> list[dict]:
     """ORCH-4563: an installed helper tool whose own MCP servers helper runs leave out (workspace.tool_mcp off
     and not on orch's list), so an update does not drop them silently. Reads files only, runs no tool."""
-    from orch import adapters, mcplist
+    from orch import mcplist
 
     rows = []
     try:
