@@ -928,6 +928,7 @@ a.card-row.row-link .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px
 @media (hover:hover){.msg-actions:not(.newest){opacity:0;transition:opacity var(--dur-fast) var(--ease-enter)}
   .chat-answer:is(:hover,:focus-within)>.msg-actions,.msg-actions:focus-within{opacity:1}}
 .chat-answer{display:grid;gap:var(--s2);max-width:744px;padding:var(--s2) 0;font-size:var(--fs-body);line-height:1.6}
+.chat-answer>:is(.btn,.chat-files,.file-cards){justify-self:start}
 .chat-mine{display:grid;justify-items:end;gap:var(--s1);min-width:0;max-width:min(620px,86%)}
 .chat-mine>.msg-bubble{max-width:100%}
 .chat-stalled{display:flex;align-items:center;gap:var(--s2);max-width:744px;padding:var(--s2) 0}
