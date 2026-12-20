@@ -38,10 +38,19 @@ class FakeUser:
         w = self.world
         w.ran.append((self.name, ["orch", *args, "--json"]))
         if args[:2] == ("relay", "send"):
+            if w.relay_down or w.blip:
+                w.inbox[args[2]] = "m_0123456789abcdef"
+                return {"sent": False, "id": "m_0123456789abcdef"}
+            w.inbox[args[2]] = "m_1111111111111111"
+            return {"sent": True, "id": "m_1111111111111111"}
+        if args[:2] == ("relay", "outbox"):
             if w.relay_down:
-                return {"sent": False, "problem": "relay not reachable", "id": "m_0123456789abcdef"}
-            w.inbox[args[2]] = "m_1"
-            return {"sent": True, "id": "m_1"}
+                return {
+                    "sent": [],
+                    "waiting": [{"id": "m_0123456789abcdef"}],
+                    "problem": "relay not reachable",
+                }
+            return {"sent": ["m_0123456789abcdef"], "waiting": []}
         if args[:2] == ("relay", "inbox"):
             return {"items": [{"id": w.inbox[self.name]}] if self.name in w.inbox else []}
         if args[:2] == ("publish", "file"):
@@ -60,6 +69,7 @@ class World:
     def __init__(self):
         self.ran, self.removed, self.inbox, self.items = [], [], {}, set()
         self.relay_down = False
+        self.blip = False
         self.stuck = None
         self.release = "0.9.3"
         self.answers = {}
@@ -168,7 +178,7 @@ def test_a_check_that_breaks_is_a_failed_line_and_items_still_go(world, st, monk
 
 def test_the_message_is_marked_done(world, st):
     _inside(world, st)
-    assert ("kunde-b", ["orch", "relay", "done", "m_1"]) in world.ran
+    assert ("kunde-b", ["orch", "relay", "done", "m_1111111111111111"]) in world.ran
 
 
 def test_the_release_must_match_exactly(world, st):
@@ -265,6 +275,15 @@ def test_an_unsent_test_message_leaves_the_outbox(world, st):
     assert by["test items removed"]["ok"] is True
     assert "/home/kunde-a/workspace/.orch/outbox/m_0123456789abcdef.json" in world.removed
     assert not any(a[1:3] == ["relay", "done"] for _, a in world.ran)
+    assert by["message round trip"]["line"] == "kunde-a could not send in 30 s: relay not reachable"
+
+
+def test_a_short_relay_blip_is_tried_again(world, st):
+    world.blip = True
+    by = {x["check"]: x for x in _inside(world, st)}
+    assert by["message round trip"]["ok"] is True
+    assert by["test items removed"]["ok"] is True
+    assert any(a[1:4] == ["relay", "done", "m_0123456789abcdef"] for _, a in world.ran)
 
 
 def test_the_ticket_gets_one_task_a_record_per_check_and_the_run_last(tmp_path):
@@ -334,3 +353,18 @@ def test_firewall_drift_says_what_differs(tmp_path, monkeypatch, status, added, 
     (tmp_path / "firewall.json").write_text(json.dumps({"rules": want}))
     got = fleetcheck.firewall_drift(_ff(), Sys(), tmp_path)
     assert got["ok"] is False and got["line"] == says
+
+
+def test_no_forwarding_yet_counts_as_the_right_defaults():
+    from orch_fleet import firewall
+
+    assert firewall.defaults_ok(
+        "Status: active\nDefault: deny (incoming), allow (outgoing), disabled (routed)\n"
+    )
+    assert firewall.defaults_ok("Status: active\nDefault: deny (incoming), allow (outgoing), deny (routed)\n")
+    assert not firewall.defaults_ok(
+        "Status: active\nDefault: deny (incoming), allow (outgoing), allow (routed)\n"
+    )
+    assert not firewall.defaults_ok(
+        "Status: active\nDefault: allow (incoming), allow (outgoing), disabled (routed)\n"
+    )

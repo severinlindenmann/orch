@@ -84,7 +84,7 @@ def _drift(sysm, want: list[list[str]]) -> str:
     verbose = sysm.run(["ufw", "status", "verbose"], check=False).stdout
     if not verbose.startswith("Status: active"):
         return "ufw is off"
-    if firewall.DEFAULTS not in verbose:
+    if not firewall.defaults_ok(verbose):
         now = next((x.strip() for x in verbose.splitlines() if x.startswith("Default:")), "none")
         return f"default policies changed: {now}"
     have = firewall.live_ours(sysm, want)
@@ -104,26 +104,37 @@ def round_trip(ff: FleetFile, users: dict, rid: str, cleanup: list) -> dict:
     if pair is None:
         return _line("message round trip", None, "needs two relay workspaces in one group")
     a, b = pair
-    sent = users[a["name"]].orch_json(
-        a["folder"], "relay", "send", b["name"], f"fleet check {rid}: please ignore"
-    )
+    me = users[a["name"]]
+    sent = me.orch_json(a["folder"], "relay", "send", b["name"], f"fleet check {rid}: please ignore")
     mid = sent.get("id")
-    if mid and sent.get("sent"):  # the receiver marks it done, whether it arrived in time or later
-        cleanup.append(lambda: users[b["name"]].orch_cmd(b["folder"], "relay", "done", mid, check=False))
-    elif isinstance(mid, str) and MSG_RE.fullmatch(mid):
+    if not (isinstance(mid, str) and MSG_RE.fullmatch(mid)):
+        return _line("message round trip", False, f"{a['name']} could not send: {_said(sent)}")
+    if not sent.get("sent"):
         # not taken by the relay: it waits in the sender's outbox and would go out once the relay is back
         box = f"{a['folder']}/.orch/outbox/{mid}.json"
-        cleanup.append(lambda: users[a["name"]].run(["rm", "-f", box], check=False))
-    if not sent.get("sent") or not sent.get("id"):
-        return _line(
-            "message round trip", False, f"{a['name']} could not send: {sent.get('problem') or sent}"
-        )
+        cleanup.append(lambda: me.run(["rm", "-f", box], check=False))
+        for _ in range(6):  # a short blip (seen right after apply): the outbox is tried again for 30 s
+            me.sysm.sleep(5)
+            r = me.orch_json(a["folder"], "relay", "outbox", "--resend")
+            if mid in (r.get("sent") or []):
+                sent = {**sent, "sent": True}
+                break
+            sent = {**sent, "problem": r.get("problem") or sent.get("problem")}
+    if not sent.get("sent"):
+        return _line("message round trip", False, f"{a['name']} could not send in 30 s: {_said(sent)}")
+    # the receiver marks it done, whether it arrived in time or later
+    cleanup.append(lambda: users[b["name"]].orch_cmd(b["folder"], "relay", "done", mid, check=False))
     for _ in range(10):
         got = users[b["name"]].orch_json(b["folder"], "relay", "inbox", "--since", "0")
         if any(i.get("id") == sent["id"] for i in got.get("items", [])):
             return _line("message round trip", True, f"{a['name']} -> {b['name']} arrived")
         users[b["name"]].sysm.sleep(3)
     return _line("message round trip", False, f"{a['name']} -> {b['name']}: not arrived in 30 s")
+
+
+def _said(res: dict) -> str:
+    """Why a message was not sent, in words (never the whole message)."""
+    return str(res.get("problem") or res.get("error") or "the relay did not take it")[:200]
 
 
 def publish_items(w: dict, me, sysm, rid: str, cleanup: list, out: list) -> None:
