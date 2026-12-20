@@ -587,6 +587,7 @@ async fn del_ws(
         "DELETE FROM sign_key_change WHERE ws=?1",
         "DELETE FROM sign_key_ended WHERE ws=?1",
         "DELETE FROM webhooks WHERE workspace=?1",
+        "DELETE FROM sub_deliveries WHERE ws=?1",
         "DELETE FROM problem_readers WHERE ws=?1",
         "DELETE FROM phone_mutes WHERE ws=?1",
         // sign in with the relay (signin.rs): rights on it, its flows and codes
