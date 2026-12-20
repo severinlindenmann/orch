@@ -87,7 +87,7 @@ function hcChip(made) {
 }
 function hcListRow(c, open) {
   const busy = open && state?.chat?.running, draft = c.id !== open && String(hcDrafts[c.id] || '').trim();
-  return h('a', {className:'chat-hist', href:'#chat/' + c.id, 'data-hc':'open', 'data-id':c.id, 'data-key':'hc-row-' + c.id,
+  return h('a', {className:'chat-hist', href:'#chat/' + c.id, 'data-hc':'open', 'data-id':c.id, 'data-key':'hc-row-' + c.id, 'data-pinned':c.pinned ? 'true' : null,
     'aria-current':c.id === open ? 'true' : null, title:c.title},
     c.pinned ? h('span', {className:'chat-hist-mark', 'aria-label':'Pinned'}, iconEl('pin')) : null,
     c.unread && c.id !== open ? h('span', {className:'chat-hist-dot', role:'img', 'aria-label':'New answer'}) : null,
@@ -203,11 +203,12 @@ chatMessage = function (m, previous, g, index, readOnly, lastMine, after = null)
     h('div', {className:'chat-mine'},
       h('div', {className:'msg-bubble'}, m.text ? chatBody(m.text, {helper:false, key}) : null, chatFileCards(m.files, key),
         chatText('span', 'msg-time', [chatWhen(m.at, true), m.via === 'phone' ? 'from your phone' : ''].filter(Boolean).join(' · '))),
-      after));
+      chatRefs(m.refs, key, m.id, readOnly), m.sorted ? chatSorted(m, snapshot) : null,
+      m.share ? chatText('span', 'chat-file-chip', m.share.title || m.share.kind) : null, after));
   return h('article', {className:'chat-answer chat-message', 'data-key':key, 'data-message-id':m.id, tabindex:'-1'},
     m.text ? chatBody(m.text, {helper:true, summary:m.summary, who:CHAT_HELPER, when:chatWhen(m.at, true), key}) : null,
     chatRefs(m.refs, key, m.id, readOnly), chatFileCards(m.files, key),
-    m.sorted ? chatSorted(m, snapshot) : null,
+    m.sorted ? chatSorted(m, snapshot) : null, m.share ? chatText('span', 'chat-file-chip', m.share.title || m.share.kind) : null,
     readOnly ? null : chatAnswerTools(m, {key, index}), after);
 };
 // Your last message and no answer, nobody working on it: one line with Try again (the helper is asked again).
@@ -356,7 +357,11 @@ chatSayArgs = args => {
   if (!hcOn()) return args;
   const cid = hcSelected();
   const out = {...args, id:args.id || hcNewId()};
-  if (cid === 'new') out.new = true; else { delete out.new; out.chat = cid; }
+  // a chat that is gone (deleted here or elsewhere) is not written to: the words start a new chat. A chat this page
+  // just started may not be in the list yet: its first message is one this page sent.
+  const known = cid !== 'new' && (!!hcRow(cid) || hcUi.sent.has(cid) || chatObjects(state?.chat?.messages).some(m => m.chat === cid));
+  if (!known) out.new = true; else { delete out.new; out.chat = cid; }
+  hcUi.lastNew = !!out.new;
   hcUi.sent.add(out.id);
   return out;
 };
@@ -375,7 +380,9 @@ chatSend = async function () {
 };
 // A new chat gets its place in the list from its first message: open it there.
 function hcAfterNew() {
-  if (hcSelected() !== 'new') return;
+  const gone = !hcRow(hcSelected());  // the page showed a chat that is gone: the core started a new one
+  if (!hcUi.lastNew && !gone) return;
+  hcUi.lastNew = false;
   hcUi.conv = 'pending';
   setTimeout(() => { if (hcUi.conv === 'pending') { hcUi.conv = null; render(); } }, 15000);
 }
@@ -532,13 +539,6 @@ function hcKey(event) {
 }
 if (typeof document === 'object' && document.addEventListener) {
   document.addEventListener('click', hcClick);
-  // One way to make a ticket (draft E): the helper's "Make ticket" under its answer opens the same card, filled in
-  document.addEventListener('click', event => {
-    const b = event.target.closest?.('.chat-page [data-chat-action="make-ticket"]');
-    if (!b || !hcOn() || b.disabled) return;
-    event.preventDefault(); event.stopPropagation();
-    hcCardOpen();
-  }, true);
   document.addEventListener('keydown', hcKey);
   document.addEventListener('focusout', event => { if (event.target?.matches?.('[data-key="hc-rename"]') && hcUi.renaming) hcRename(String(event.target.value || '').trim()); });
   window.addEventListener?.('online', () => { render(); });

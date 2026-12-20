@@ -211,3 +211,23 @@ def test_try_again_on_a_message_with_no_answer_asks_the_helper_again(proj, run):
     assert "still waiting" in told and told.endswith("Are you there?")
     assert len(chatlist.messages(proj, one["chat"])["messages"]) == 1  # nothing new in the chat
     assert "again_of" not in _answer(proj, "Yes.")
+
+
+def test_status_carries_the_rating_of_an_answer(proj, run):
+    one = _say(run, "Is it Tuesday?", "--new")
+    answer = _answer(proj, "Yes.")
+    assert run("chat", "rate", answer["id"], "good", "--by", ME)[0] == 0
+    msgs = {m["id"]: m for m in chat.status(proj)["messages"]}
+    assert msgs[answer["id"]]["feedback"] == "good"
+    assert "feedback" not in msgs[one["id"]]
+
+
+def test_words_for_a_gone_chat_start_a_new_chat(proj, run):
+    one = _say(run, "First question", "--new")
+    _answer(proj, "First answer.")
+    assert run("chat", "delete", one["chat"], "--by", ME)[0] == 0
+    again = _say(run, "Still there?", "--chat", one["chat"])
+    assert again["chat"] != one["chat"]
+    missing = _say(run, "And now?", "--chat", "m_" + "z" * 16)
+    assert missing["chat"] not in (one["chat"], "m_" + "z" * 16)
+    assert [c["title"] for c in chatlist.chats(proj)][:2] == ["And now?", "Still there?"]

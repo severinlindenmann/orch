@@ -482,7 +482,15 @@ def say(
     from orch import chatlist
 
     if chat and not new:
-        chatlist._known(root, chat)
+        # a chat that is gone (deleted, or a page that still shows an old list) is not written to: the words start
+        # a new chat, so a person never loses what they typed
+        try:
+            chatlist._known(root, chat)
+            gone = bool((chatlist.read_meta(root)["chats"].get(chat) or {}).get("deleted_at"))
+        except Refused:
+            gone = True
+        if gone:
+            chat, new = None, True
     else:
         chat = None
     # mid (ORCH-4585): the page's own id for the message, so a send that is tried again is kept once
@@ -974,16 +982,21 @@ def status(root: Path, now=None) -> dict:
 
 
 def _with_chats(root: Path, msgs: list[dict]) -> list[dict]:
-    """Today's texts with the chat each belongs to (an older text has none written: ORCH-4585 groups it)."""
+    """Today's texts with the chat each belongs to (an older text has none written: ORCH-4585 groups it) and the
+    person's Good or Not good on an answer."""
     from orch import chatlist
 
-    if all(m.get("chat") for m in msgs):
-        return msgs
     try:
-        of = {m["id"]: m["chat"] for m in chatlist.group(chatlist._all(root, 7))}
-    except (OSError, ValueError, Refused):
-        return msgs
-    return [m if m.get("chat") or m.get("id") not in of else {**m, "chat": of[m["id"]]} for m in msgs]
+        rated = chatlist.read_meta(root).get("feedback") or {}
+    except (OSError, ValueError):
+        rated = {}
+    if not all(m.get("chat") for m in msgs):
+        try:
+            of = {m["id"]: m["chat"] for m in chatlist.group(chatlist._all(root, 7))}
+        except (OSError, ValueError, Refused):
+            of = {}
+        msgs = [m if m.get("chat") or m.get("id") not in of else {**m, "chat": of[m["id"]]} for m in msgs]
+    return [{**m, "feedback": rated[m["id"]]} if m.get("id") in rated else m for m in msgs]
 
 
 def _chats(root: Path) -> list[dict]:

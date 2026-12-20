@@ -108,6 +108,11 @@ test('Send names the open chat, a new chat says new, and every send carries its 
   const a = c.chatSayArgs({text:'hi', new:true});
   assert.equal(a.chat, 'm_news000000000000a'); assert.equal(a.new, undefined);
   assert.match(a.id, /^m_[a-z0-9]{16}$/);
+  c.location.hash = '#chat/m_gone000000000000a';
+  const gone = c.chatSayArgs({text:'hi'});
+  assert.equal(gone.new, true, 'a deleted chat starts a new one'); assert.equal(gone.chat, undefined);
+  c.location.hash = '#chat/' + a.id;
+  assert.equal(c.chatSayArgs({text:'more'}).chat, a.id, 'a chat this page just started is written to');
   c.location.hash = '#chat'; c.hcUi.conv = 'new';
   const b = c.chatSayArgs({text:'hi'});
   assert.equal(b.new, true); assert.equal(b.chat, undefined);
