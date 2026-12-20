@@ -6254,13 +6254,24 @@ def wait(
     if _preparing_agent(root, tid, by):
         raise Refused(PREPARE_NO_STATUS)
 
+    replaced: dict = {}
+
     def op2(ticket):
+        replaced.clear()  # apply_op may run it again on a newer revision
+        old = ticket.get("waiting_on")
         ticket["waiting_on"] = w
         ticket["status"] = "waiting"
-        add_history(ticket, by, note)
+        if isinstance(old, dict) and old.get("kind") != "question" and _wait_id(old) != _wait_id(w):
+            # ORCH-4626: a ticket keeps one wait; the one it replaces is said, never dropped in silence
+            replaced["words"] = wait_words(old)
+            add_history(ticket, by, f"{note} (it replaced the wait {replaced['words']})")
+        else:
+            add_history(ticket, by, note)
 
     load(root, tid)
     out = apply_op(root, tid, op2, by=by)[0]
+    if replaced:
+        out = {**out, "replaced_wait": replaced["words"]}
     if w.get("workspace"):  # after the wait is kept: the watch goes (or waits in the outbox)
         from orch import watch
 
@@ -6268,6 +6279,23 @@ def wait(
         if line:
             out = {**load(root, tid), "watch_note": line}
     return out
+
+
+def _wait_id(w: dict) -> tuple:
+    """What a wait waits for (kind and time or ref), without when it was set."""
+    return (w.get("kind"), w.get("until") if w.get("kind") == "time" else w.get("ref"), w.get("workspace"))
+
+
+def wait_words(w: dict) -> str:
+    """A wait in plain words: 'until Wed 23 Dec 08:55' or 'on external wh_ab12'."""
+    if w.get("kind") == "time":
+        from .net import when as _local_when
+
+        try:
+            return f"until {_local_when(w.get('until'))}"
+        except Exception:  # noqa: BLE001 - a stored time that does not parse is shown as it is
+            return f"until {w.get('until')}"
+    return f"on {w.get('kind')} {w.get('ref') or ''}".strip()
 
 
 def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wait cleared") -> bool:

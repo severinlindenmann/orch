@@ -2224,7 +2224,12 @@ def run(args: argparse.Namespace) -> None:
                 if args.until
                 else f" on {args.on}"
             )
-            + (f". {t['watch_note']}" if t.get("watch_note") else ""),
+            + (f". {t['watch_note']}" if t.get("watch_note") else "")
+            + (
+                f". Note: this replaced the wait {t['replaced_wait']}; a ticket keeps one wait"
+                if t.get("replaced_wait")
+                else ""
+            ),
         )
     elif cmd == "check" and sub == "add":
         t, c = tickets.check_add(root, args.id, args.text, by(), args.covers)
