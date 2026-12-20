@@ -204,6 +204,7 @@ def workspaces(ff: FleetFile, sysm, store, paths, steps, d: Path | None = None, 
     pub = register.Admin(sysm, paths, "publish", private_ip) if private_ip and "publish" in roles else None
     gids = register.groups(ff, relay, steps) if relay else {}
     state["install"] = ff.install
+    relay_done, relay_changed = [], False
     for w in ff.data.get("workspaces", []):
         try:
             linux_user(w, sysm, paths, steps, state)
@@ -212,7 +213,8 @@ def workspaces(ff: FleetFile, sysm, store, paths, steps, d: Path | None = None, 
             addons(w, me, paths, steps)
             model(ff, w, me, store, state, steps, d)
             if relay and w.get("relay"):
-                register.relay_workspace(ff, w, relay, gids, me, paths, steps)
+                relay_changed |= register.relay_workspace(ff, w, relay, gids, me, paths, steps) == "changed"
+                relay_done.append((w, me))
             if pub and w.get("publish"):
                 register.publish_workspace(ff, w, pub, me, paths, steps)
             if private_ip:
@@ -222,6 +224,9 @@ def workspaces(ff: FleetFile, sysm, store, paths, steps, d: Path | None = None, 
             failed.append(w["name"])
         finally:
             runstate.write_state(state, d)
+    if relay_done and (relay_changed or state.get("relay_refresh_due")):  # a failed refresh is tried next run
+        state["relay_refresh_due"] = register.refresh_lists(relay_done, steps) == "failed"
+        runstate.write_state(state, d)
     writes = sum(a.writes for a in (relay, pub) if a)
     steps("admin writes", "changed" if writes else "ok", f"{writes} on relay and publish")
     return failed

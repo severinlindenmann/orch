@@ -20,6 +20,7 @@ class FakeAdmins(FakeServer):
         self.calls: list[tuple] = []
         self.n = 0
         self.stop_connect_for: str | None = None
+        self.refresh_fails: set[str] = set()
         for role in ("relay", "publish"):
             f = self.p(f"/etc/orch-{role}/admin-token")
             f.parent.mkdir(parents=True)
@@ -83,6 +84,8 @@ class FakeAdmins(FakeServer):
                 f'[dashboard]\nlisten = "{PRIV}"\nlisten_port = {port}\nlisten_name = "{name}"\n'
             )
             return "", 0
+        if args and args[:2] == ["relay", "refresh"]:
+            return "", (1 if u in self.refresh_fails else 0)
         if args and args[:2] == ["dashboard", "stop"]:  # the background dashboard orch addon add started
             return "", 0
         if cmd[0] == "tee":
@@ -164,6 +167,34 @@ def test_a_run_stopped_after_create_recovers(srv, st, state_dir):
     assert ("relay", "POST", f"/workspaces/{made['id']}/token", None) in srv.calls
     assert sum(1 for c in srv.calls if c[:3] == ("relay", "POST", "/workspaces")) == 0  # not made twice
     assert "connected" in next(x["line"] for x in lines if x["step"] == "kunde-a: relay")
+
+
+def _refreshed(srv):
+    return [a[2] for a in srv.ran if a[-2:] == ["relay", "refresh"]]
+
+
+def test_relay_lists_refreshed_after_a_change_only(srv, st, state_dir):
+    """A workspace connected before its group's others keeps an old list until it refreshes (harness VM)."""
+    _, lines = _run(srv, st, state_dir)
+    assert sorted(_refreshed(srv)) == ["kunde-a", "kunde-b"]
+    assert next(x for x in lines if x["step"] == "relay lists")["outcome"] == "changed"
+    srv.ran.clear()
+    _, again = _run(srv, st, state_dir)
+    assert _refreshed(srv) == [] and not any(x["step"] == "relay lists" for x in again)
+
+
+def test_a_failed_refresh_is_tried_again_next_run(srv, st, state_dir):
+    srv.refresh_fails = {"kunde-b"}
+    _, lines = _run(srv, st, state_dir)
+    step = next(x for x in lines if x["step"] == "relay lists")
+    assert step["outcome"] == "failed" and "kunde-b" in step["line"]
+    srv.refresh_fails = set()
+    srv.ran.clear()
+    _run(srv, st, state_dir)
+    assert sorted(_refreshed(srv)) == ["kunde-a", "kunde-b"]
+    srv.ran.clear()
+    _run(srv, st, state_dir)
+    assert _refreshed(srv) == []
 
 
 def test_changed_rights_are_one_patch_with_the_whole_set(srv, st, state_dir):
