@@ -792,6 +792,7 @@ HINTS = {
     "relay group *": "orch relay group list",
     "relay webhook new": "give the address to the sender now; it is shown only once.",
     "relay webhook list": "orch relay webhook new",
+    "relay webhook view": "orch relay webhook list",
     "relay webhook delete": "orch relay webhook list",
     "relay webhook check": "orch relay webhook released",
     "relay webhook released": "orch relay webhook list",
