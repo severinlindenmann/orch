@@ -6,6 +6,8 @@
 #
 # Runs on the test machine orch-edge (never on a production server). One VM at a time: a second run waits for
 # the lock. Environment: FLEET_VM_KEEP=1 keeps the VM for a look afterwards (removed by the next run),
+# FLEET_VM_AFTER=<script> runs that script on this machine after the test script, with FLEET_VM_IP, FLEET_VM_KEY,
+# FLEET_VM_KNOWN (ssh) and FLEET_VM_OUT set, before the VM goes; the exit code is the first that failed.
 # FLEET_VM_MEMORY (default 2GiB), FLEET_VM_DISK (default 10GiB). Exit code = the test script's exit code.
 set -euo pipefail
 
@@ -83,5 +85,14 @@ set +e
 rc=${PIPESTATUS[0]}
 set -e
 "${SSH[@]}" 'tar -c -f - -C /root/test out' 2>/dev/null | tar -x -f - -C "$OUT" || true
+if [ -n "${FLEET_VM_AFTER:-}" ]; then
+  # a second script on this machine against the VM (a check from outside), still under the lock
+  set +e
+  FLEET_VM_IP=$ip FLEET_VM_KEY=$KEY FLEET_VM_KNOWN=$KNOWN FLEET_VM_OUT=$OUT FLEET_VM_SCRIPT_EXIT=$rc \
+    bash "$FLEET_VM_AFTER" 2>&1 | tee "$OUT/after.log"
+  arc=${PIPESTATUS[0]}
+  set -e
+  [ "$rc" -ne 0 ] || rc=$arc
+fi
 echo "Test script exit $rc; output in $OUT"
 exit "$rc"
