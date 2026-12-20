@@ -323,3 +323,18 @@ def test_each_answer_keeps_what_it_cost_and_the_chat_sums_it(proj, run, tmp_path
     assert row["cost"]["tokens"] == 30_100 and row["cost"]["usd"] == pytest.approx(
         ua["usd"] + ub["usd"], abs=1e-4
     )
+
+
+def test_start_a_fresh_chat_cuts_the_session_and_reads_the_old_chat(proj, run, monkeypatch):
+    old = _say(run, "Plan the newsletter", "--new")
+    gid = tickets.general_id(proj)
+    tickets.apply_op(proj, gid, lambda t: t.__setitem__("sessions", [{"id": "x"}]), by=ME)
+    monkeypatch.setattr(chat, "_helper_busy", lambda root, g: True)
+    code, _o, err = run("chat", "say", "--by", ME, "--new", "--fresh", old["chat"], "--", "go on")
+    assert code == 2 and "still working" in err
+    monkeypatch.setattr(chat, "_helper_busy", lambda root, g: False)
+    r = _say(run, "go on", "--new", "--fresh", old["chat"])
+    assert r["chat"] != old["chat"] and tickets.load(proj, gid)["sessions"] == []
+    assert 'started this fresh chat from the chat "Plan the newsletter"' in _told(proj)
+    code, _o, err = run("chat", "say", "--by", ME, "--chat", old["chat"], "--fresh", old["chat"], "--", "x")
+    assert code == 2 and "fresh chat is a new chat" in err

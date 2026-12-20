@@ -1210,7 +1210,7 @@ def _log(a):
 def _chat_say(a):
     """The person writes in Chat (history by "you", via dashboard; the background host starts the helper).
     With `ticket`: in that ticket's chat on the Chats page (a chat line on the ticket, handed to its helper)."""
-    _only(a, ("text", "new", "ticket", "files", "chat", "id", "mentions", "on", "model"))
+    _only(a, ("text", "new", "ticket", "files", "chat", "id", "mentions", "on", "model", "fresh"))
     if a.get("ticket") is not None:
         if (
             _flag(a.get("new"))
@@ -1252,6 +1252,10 @@ def _chat_say(a):
             flags.append("--anyway")
     if a.get("model") is not None:
         flags.append("--model=" + _chat_model_word(a.get("model")))
+    if a.get("fresh") is not None:  # Start a fresh chat: from this chat, with a new helper session
+        if "--new" not in flags:
+            raise BadRequest("A fresh chat is a new chat.")
+        flags.append("--fresh=" + _mid(a.get("fresh"), "chat"))
     return ["chat", "say"], flags, [_text(a.get("text"), empty=bool(files))]
 
 

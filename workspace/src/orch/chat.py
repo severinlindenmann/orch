@@ -468,6 +468,7 @@ def say(
     mentions: list[dict] | None = None,
     on: dict | None = None,
     model: str | None = None,
+    fresh: str | None = None,
 ) -> dict:
     """The person writes in Chat from the dashboard: kept in the day file and the General history as theirs
     (by "you", via dashboard), queued as human input so the automation host starts the helper, and sent to
@@ -475,7 +476,8 @@ def say(
     already attached to the Chat ticket; the message shows them as file cards and the helper is told.
     ORCH-4588: mentions [{kind, id}] from the "@" list (each checked again; a gone one is dropped); on {kind, id,
     anyway} and model (auto, fast, best, haiku, sonnet, opus): what a new chat works on and answers on, picked
-    before its first message (a chat that exists keeps its own, `orch chat on` / `orch chat model`)."""
+    before its first message (a chat that exists keeps its own, `orch chat on` / `orch chat model`). fresh: the
+    chat a new chat is started from by "Start a fresh chat": the helper starts a new session and reads its lines."""
     text = (text or "").strip()
     if (not text and not files) or len(text) > MAX_TEXT:
         raise Refused("A Chat text has 1 to 20000 characters.")
@@ -515,8 +517,14 @@ def say(
             raise Refused("That ticket or space was not found.")
         if hit.get("owner") and not on.get("anyway"):
             raise Refused(f"This is {hit['owner']}'s ticket. Work on it anyway?")
+    if fresh is not None and (not new or chat):
+        raise Refused("A fresh chat is a new chat.")
     back = chatlist.context_line(root, chat) if chat and chatlist.resumes(root, chat) else ""
     gid = tickets.ensure_general(root, who)
+    if fresh is not None:
+        chatlist._known(root, fresh)
+        chatlist.fresh_session(root, gid)
+        back = chatlist.context_line(root, fresh, fresh=True)
     kept = chat_files(root, gid, files)
     told = "\n\n".join(x for x in (text, files_line(gid, kept)) if x)  # the person's words, as written
     # the phones get the words and the file names, never a folder on this computer

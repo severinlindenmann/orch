@@ -61,6 +61,7 @@ def add_parsers(sub, common) -> None:
         "--anyway", action="store_true", help="with --on: someone else's ticket, the person said yes"
     )
     x.add_argument("--model", help="a new chat answers on: auto, fast, best, haiku, sonnet or opus")
+    x.add_argument("--fresh", metavar="CHAT", help="with --new: a fresh chat started from this chat")
     x = s.add_parser("reply", parents=[common], help="the helper answers in Chat (with or without a phone)")
     x.add_argument("text")
     x.add_argument("--ticket", help="the Chat ticket, or a ticket whose chat you answer")
@@ -328,6 +329,7 @@ def dispatch(args, root: Path) -> bool:
             mentions=[_kind_id(m) for m in args.mention],
             on={**_kind_id(args.on), "anyway": args.anyway} if args.on else None,
             model=args.model,
+            fresh=args.fresh,
         )
         _out(
             args, r, "Sent." if r["sent"] else "Saved. It reaches your phone once the workspace is connected."
