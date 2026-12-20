@@ -1,4 +1,4 @@
-"""What came from This Mac stays on the workspace (message-standard.md §13.1, ORCH-4452).
+"""What came from This Mac stays on the workspace (mac.md §2.1, ORCH-4452).
 
 Personal's This Mac part writes every file it got from the person's Mac (a screenshot, a file, text it read)
 onto the helper's ticket and notes the SHA-256 of its bytes here. Every file orch sends through the relay

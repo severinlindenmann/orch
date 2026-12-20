@@ -1,5 +1,5 @@
 // orch Companion: the wave 1 actions of "Companion uses my Mac" (ORCH-4452; design note ORCH-4449 §3.2,
-// message-standard.md §13.3).
+// mac.md §2.3).
 //
 // What a helper in one of the person's workspaces may ask this Mac, AFTER the request was opened, its signature
 // checked and the person's rule said yes (Off / Ask me each time / Allowed, the ask card, grants: ORCH-4451):
@@ -37,7 +37,7 @@ let macFindMax = 100
 let macFindVisitMax = 20_000
 let macPutKeep: TimeInterval = 86_400
 
-/// What one action gives back: the status of message-standard.md §13.5, the result JSON and file (sealed later).
+/// What one action gives back: the status of mac.md §2.5, the result JSON and file (sealed later).
 struct MacResult {
     var status: String  // done | refused | failed
     var json: [String: Any] = [:]

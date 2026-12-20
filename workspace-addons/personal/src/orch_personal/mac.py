@@ -3,7 +3,7 @@
 A helper asks the person's Mac for something (a screenshot, a file, open a link). This module seals the request to
 the Mac's seal key, signs it with the workspace's key and hands it to the relay; it takes the Mac's signed answer,
 opens it with the workspace's own seal key and puts what came back on the helper's ticket. Contracts:
-message-standard.md §13, relay-api.md "A person's Mac", crypto.md §4, msgsig.md "Version 2".
+mac.md §2, relay-api.md "A person's Mac", mac.md §1, msgsig.md "Version 2".
 
 Rules built here (the relay and the Mac check theirs):
 - Off until the person turns This Mac on (`orch personal add mac`); a second lock per action, both must say yes.
@@ -386,7 +386,7 @@ def _pick(st: dict, want: str | None) -> tuple[str, dict]:
     return cands[0]
 
 
-# ---------------------------------------------------------------- the key check (crypto.md §4.2)
+# ---------------------------------------------------------------- the key check (mac.md §1.2)
 
 
 def _on_check(root: Path, st: dict, item: dict) -> None:
