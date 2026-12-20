@@ -125,7 +125,9 @@ function cwSync() {
   if (!els?.host?.isConnected || !cwLive()) return;
   const on = cwOn();
   els.onbar.hidden = !on;
-  if (on) {
+  const said = on ? cwOnText(on) : '';
+  if (on && els.onbar.dataset.said !== said) {  // drawn again only when it changed: a focused Leave keeps its focus
+    els.onbar.dataset.said = said;
     els.onbar.replaceChildren(iconEl(CW_ICON[on.kind] || 'ticket'), h('span', {className:'grow truncate'}, cwOnText(on)),
       h('button', {type:'button', className:'btn ghost sm', 'data-cw':'leave', title:'Back to a free chat'}, 'Leave'));
   }
@@ -231,7 +233,7 @@ function cwKeys(e) {
   const n = p.items.length;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); if (n) { p.idx = (p.idx + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; cwDraw(); } }
   else if (e.key === 'Enter' || e.key === 'Tab') {
-    if (!n) { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); } return; }
+    if (!n) { cwClose(); return; }  // nothing to pick: Enter sends, Tab moves on
     e.preventDefault(); e.stopPropagation(); cwChoose(p.items[p.idx]);
   } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cwClose(true); }
 }
@@ -249,7 +251,7 @@ function cwChoose(it) {
   }
   if (!p.search && p.at >= 0) { field.value = v.slice(0, p.at) + v.slice(c); field.dispatchEvent(new Event('input', {bubbles:true})); }
   cwClose(); field.focus({preventScroll:true});
-  if (it.owner && !cwAsked[it.id]) cwAskOwner(it); else cwBind(it, !!it.owner);
+  if (it.owner && !cwAsked[it.id + ':' + it.owner]) cwAskOwner(it); else cwBind(it, !!it.owner);
 }
 // The picks of the message being written: a chip each above the field, with what it does.
 function cwDrawMentions() {
@@ -350,16 +352,21 @@ chatSayArgs = args => {
   const field = cwField(), text = String(out.text || '');
   const picked = cwUi.mentions.filter(m => text.includes('@' + m.label));
   if (picked.length) out.mentions = picked.slice(0, 8).map(m => ({kind:m.kind, id:m.id}));
-  cwUi.mentions = [];
   if (out.new) {
     const p = cwUi.pending;
     if (p.on) out.on = {kind:p.on.kind, id:p.on.id, anyway:!!p.on.anyway};
     if (p.model && p.model !== 'auto') out.model = p.model;
     if (p.fresh) out.fresh = p.fresh;
-    cwUi.pending = {};
   }
-  if (field) queueMicrotask(cwDrawMentions);
   return out;
+};
+// The picks and a new chat's choices are kept until the message really went out: a refused or failed send (Retry)
+// goes out again with them.
+const cwSendWithoutWork = chatSay;
+chatSay = async (text, files) => {
+  const ok = await cwSendWithoutWork(text, files);
+  if (ok && cwLive()) { cwUi.mentions = []; cwUi.pending = {}; cwSync(); }
+  return ok;
 };
 
 // ---------------------------------------------------------------- the chat: the header chip, the sent picks, the
@@ -441,7 +448,7 @@ async function cwClick(event) {
     return;
   }
   if (a === 'leave') return cwLeave();
-  if (a === 'ask-yes') { const it = cwUi.ask?.it; cwAskOff(true); if (it) { cwAsked[it.id] = 1; cwSaveAsked(); cwBind(it, true); } return; }
+  if (a === 'ask-yes') { const it = cwUi.ask?.it; cwAskOff(true); if (it) { cwAsked[it.id + ':' + it.owner] = 1; cwSaveAsked(); cwBind(it, true); } return; }
   if (a === 'ask-no') { cwAskOff(true); return; }
   if (a === 'model-more') {  // the menu is drawn again with or without the named models, and stays open
     cwUi.more = !cwUi.more; cwSync();

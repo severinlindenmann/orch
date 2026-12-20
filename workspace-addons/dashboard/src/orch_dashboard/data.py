@@ -1766,7 +1766,7 @@ def load_chat_one(root: Path, orch_bin: str | None, cid: str) -> dict | None:
     """One chat of the list, read only (`orch chat show <chat> --json`, ORCH-4585)."""
     if not re.fullmatch(r"m_[a-z0-9]{10,64}", cid):
         return None
-    d = run_orch(orch_bin, ["chat", "show", cid, "--json"], root)
+    d = run_orch(orch_bin, ["chat", "show", cid, "--by", _me(root), "--json"], root)
     return d if isinstance(d, dict) else None
 
 

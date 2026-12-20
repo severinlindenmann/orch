@@ -135,6 +135,10 @@ def reading(root: Path, now: float | None = None) -> dict | None:
     if not t or not t["read"]:
         return None
     ctx = context_size(t["model"])
+    if (
+        t["read"] > ctx
+    ):  # the turn read more than 200k: the session runs with the large memory (its id may not say)
+        ctx = CONTEXT_1M
     pct = max(1, min(100, round(t["read"] * 100 / ctx)))
     now = time.time() if now is None else now
     fast = None

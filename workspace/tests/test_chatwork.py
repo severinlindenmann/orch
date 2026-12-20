@@ -338,3 +338,35 @@ def test_start_a_fresh_chat_cuts_the_session_and_reads_the_old_chat(proj, run, m
     assert 'started this fresh chat from the chat "Plan the newsletter"' in _told(proj)
     code, _o, err = run("chat", "say", "--by", ME, "--chat", old["chat"], "--fresh", old["chat"], "--", "x")
     assert code == 2 and "fresh chat is a new chat" in err
+
+
+def test_meter_a_turn_past_200k_means_the_large_memory(proj, monkeypatch, tmp_path):
+    f = tmp_path / "s.jsonl"
+    line = {
+        "type": "assistant",
+        "timestamp": "2026-12-20T10:00:00Z",
+        "message": {
+            "model": "claude-opus-5-5",
+            "usage": {
+                "input_tokens": 10,
+                "cache_read_input_tokens": 300000,
+                "cache_creation_input_tokens": 0,
+                "output_tokens": 5,
+            },
+        },
+    }
+    f.write_text(json.dumps(line) + "\n")
+    monkeypatch.setattr(chatmeter, "session_file", lambda root: ("s", f))
+    r = chatmeter.reading(proj)
+    assert r["ctx"] == chatmeter.CONTEXT_1M and r["pct"] == 30 and r["level"] == "ok"
+
+
+def test_fresh_chat_keeps_the_session_when_the_message_is_refused(proj, run, monkeypatch):
+    old = _say(run, "Plan the newsletter", "--new")
+    gid = tickets.general_id(proj)
+    tickets.apply_op(proj, gid, lambda t: t.__setitem__("sessions", [{"id": "x"}]), by=ME)
+    monkeypatch.setattr(chat, "_helper_busy", lambda root, g: False)
+    code, _o, _e = run(
+        "chat", "say", "--by", ME, "--new", "--fresh", old["chat"], "--file", "nope.txt", "--", "go on"
+    )
+    assert code != 0 and tickets.load(proj, gid)["sessions"] == [{"id": "x"}]

@@ -521,9 +521,10 @@ def say(
         raise Refused("A fresh chat is a new chat.")
     back = chatlist.context_line(root, chat) if chat and chatlist.resumes(root, chat) else ""
     gid = tickets.ensure_general(root, who)
-    if fresh is not None:
+    if fresh is not None:  # checked now; the helper's memory is emptied only once the message is kept
         chatlist._known(root, fresh)
-        chatlist.fresh_session(root, gid)
+        if _helper_busy(root, gid):
+            raise Refused("The helper is still working. Start a fresh chat when it is done.")
         back = chatlist.context_line(root, fresh, fresh=True)
     kept = chat_files(root, gid, files)
     told = "\n\n".join(x for x in (text, files_line(gid, kept)) if x)  # the person's words, as written
@@ -544,6 +545,11 @@ def say(
     tickets.apply_op(
         root, gid, lambda t: tickets.add_history(t, who, told, tickets.PERSON_VIA, chat=True, mid=mid), by=who
     )
+    if fresh is not None:
+        with contextlib.suppress(
+            Refused
+        ):  # the helper began work in between: this chat goes on in its session
+            chatlist.fresh_session(root, gid)
     cid = entry.get("chat")
     if cid and on is not None:
         with contextlib.suppress(
