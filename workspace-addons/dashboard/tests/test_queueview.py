@@ -1,0 +1,201 @@
+"""ORCH-4520: the Queue tab's data (queueview.build, a pure function of the facts gather reads) and its ops."""
+
+import pytest
+
+from orch_dashboard import queueview
+from orch_dashboard.actions import BadRequest, build_argv
+
+NOW = 1_800_000_000.0  # a fixed "now"; every time below is relative to it
+
+
+def iso(minutes_ago):
+    return queueview._iso(NOW - minutes_ago * 60)
+
+
+def tk(tid, **kw):
+    base = {
+        "id": tid,
+        "key": "ORCH-" + tid[2:],
+        "title": "Ticket " + tid,
+        "status": "ready",
+        "priority": "normal",
+        "revision": 3,
+        "due": None,
+        "waiting_on": None,
+        "question": None,
+        "estimate": None,
+        "repeat": None,
+        "why_not": None,
+    }
+    base.update(kw)
+    return base
+
+
+def facts(**over):
+    f = {
+        "now": NOW,
+        "settings": {
+            "dispatcher": True,
+            "auto_max": 3,
+            "live_max": 5,
+            "budget_cap": 100,
+            "prepare_on_save": True,
+        },
+        "target": {
+            "target": 3,
+            "helpers": 3,
+            "most": 3,
+            "held": None,
+            "why": "weekly budget 45 % used, on pace",
+        },
+        "budget": {"used": 45.0, "word": "on pace", "accounts": 1, "resets_at": None},
+        "line_why": None,
+        "running": [],
+        "line": [],
+        "picks": [],
+        "tickets": [],
+    }
+    f.update(over)
+    return f
+
+
+def test_schedule_never_goes_above_the_limits_and_unknown_times_free_nobody():
+    running = [{"id": "a", "left": 15}, {"id": "b", "left": 30}, {"id": "c", "left": None}]
+    pend = [
+        {"id": "x", "ready": 0, "auto": True},
+        {"id": "y", "ready": 0, "auto": True},
+        {"id": "z", "ready": 0, "auto": True},
+    ]
+    at = queueview.schedule(running, pend, all_max=3, auto_max=3)
+    assert at == {"x": 15, "y": 30}  # z: every later helper's time is unknown
+    # a person's own start goes up to the helper limit, past Helpers at once
+    at = queueview.schedule(running, [{"id": "p", "ready": 0, "auto": False}], all_max=4, auto_max=3)
+    assert at == {"p": 0}
+    # the budget start's own target holds orch's picks lower
+    at = queueview.schedule([], [{"id": "q", "ready": 0, "auto": True, "cap": 0}], all_max=9, auto_max=3)
+    assert at == {}
+
+
+def test_build_groups_chains_and_times():
+    tickets = [
+        tk("t_run1", status="active", estimate=60.0),
+        tk("t_run2", status="active", estimate=None),
+        tk("t_line1"),
+        tk("t_pick1", due="2026-12-24"),
+        tk("t_after1", status="waiting", waiting_on={"kind": "ticket", "ref": "ORCH-run1", "on": "review"}),
+        tk("t_after2", status="waiting", waiting_on={"kind": "ticket", "ref": "t_after1", "on": "done"}),
+        tk("t_time1", status="waiting", waiting_on={"kind": "time", "until": "2027-01-15T08:00:00Z"}),
+        tk("t_rep1", status="active", repeat={"cron": "0 8 * * 1", "next_run": "2027-01-11T07:00:00Z"}),
+        tk("t_ask1", status="active", question="q2"),
+        tk("t_stop1", why_not="a person stopped its helper"),
+        tk("t_back1", status="open", why_not="it is in Backlog"),
+        tk("t_back2", status="open", why_not="it is in Backlog"),
+    ]
+    f = facts(
+        running=[
+            {"id": "t_run1", "state": "working", "since": iso(1), "started_at": iso(20)},
+            {"id": "t_run2", "state": "working", "since": iso(1), "started_at": iso(5)},
+        ],
+        line=[{"id": "t_line1", "priority": "normal", "person": True}],
+        picks=[{"id": "t_pick1", "rank": "ready"}],
+        tickets=tickets,
+    )
+    out = queueview.build(f)
+    assert [r["id"] for r in out["running"]] == ["t_run1", "t_run2"]
+    assert out["running"][0]["left"] == 40 and out["running"][1]["left"] is None  # 60 min estimate, 20 run
+    assert [(x["id"], x["source"], x["place"]) for x in out["line"]] == [
+        ("t_line1", "line", 1),
+        ("t_pick1", "pick", 2),
+    ]
+    # two helpers work and 3 at once: the person's start and one pick go now
+    assert out["line"][0]["at"] == 1 and out["line"][1].get("at") is None
+    after = {a["id"]: a for a in out["after"]}
+    assert after["t_after1"]["on"] == "t_run1" and after["t_after1"]["event"] == "review"
+    assert after["t_after2"]["on"] == "t_after1" and after["t_after2"]["event"] == "done"
+    assert after["t_after2"].get("at") is None  # Done waits for a person: no time
+    assert [x["id"] for x in out["timed"]] == ["t_rep1", "t_time1"]
+    assert out["timed"][0]["repeat"] == "0 8 * * 1"
+    assert [(n["id"], n["why"]) for n in out["needs"]] == [("t_ask1", "question")]
+    assert [(w["id"], w["kind"]) for w in out["wont"]] == [("t_stop1", "stopped")]
+    assert out["backlog"] == 2 and out["follow"] == 2
+    assert out["next"] == {"id": "t_line1", "at": 1}
+
+
+def test_a_waiting_ticket_joins_when_the_one_it_follows_is_in_review():
+    tickets = [
+        tk("t_run1", status="active", estimate=30.0),
+        tk("t_after1", status="waiting", waiting_on={"kind": "ticket", "ref": "t_run1", "on": "review"}),
+        tk("t_pick1"),
+    ]
+    f = facts(
+        settings={
+            "dispatcher": True,
+            "auto_max": 1,
+            "live_max": None,
+            "budget_cap": 100,
+            "prepare_on_save": True,
+        },
+        target={"target": 1, "held": None},
+        running=[{"id": "t_run1", "state": "working", "since": iso(1), "started_at": iso(0)}],
+        picks=[{"id": "t_pick1", "rank": "ready"}],
+        tickets=tickets,
+    )
+    out = queueview.build(f)
+    after = out["after"][0]
+    assert after["at"] == 30  # its ticket's helper is free then and it goes ahead of the normal picks
+    assert out["line"][0].get("at") is None
+
+
+def test_picks_wait_while_start_by_themselves_is_off_or_held_and_quiet_helpers_need_you():
+    tickets = [tk("t_pick1"), tk("t_run1", status="active")]
+    running = [{"id": "t_run1", "state": "quiet", "since": iso(25), "started_at": iso(60)}]
+    off = facts(
+        settings={"dispatcher": False, "auto_max": 3, "live_max": None},
+        picks=[{"id": "t_pick1"}],
+        tickets=tickets,
+        running=running,
+    )
+    out = queueview.build(off)
+    assert out["line"][0]["off"] == "auto_off" and out["line"][0].get("at") is None
+    assert [(n["id"], n["why"], n["quiet_min"]) for n in out["needs"]] == [("t_run1", "quiet", 25)]
+    held = facts(
+        target={"target": 2, "held": "automation is paused"}, picks=[{"id": "t_pick1"}], tickets=tickets
+    )
+    assert queueview.build(held)["line"][0]["off"] == "held"
+
+
+def test_a_full_helper_limit_is_said():
+    tickets = [tk("t_a", status="active"), tk("t_b", status="active")]
+    running = [{"id": "t_a", "state": "working"}, {"id": "t_b", "state": "working"}]
+    f = facts(settings={"dispatcher": False, "auto_max": 3, "live_max": 2}, running=running, tickets=tickets)
+    assert queueview.build(f)["full"] is True
+
+
+def test_queue_ops_build_the_core_commands():
+    argv = build_argv("ticket.wait", {"ticket": "t_abc123", "on": "ORCH-12", "event": "done"})
+    assert argv[:2] == ["wait", "t_abc123"] and "--on=ticket:ORCH-12" in argv and "--event=done" in argv
+    assert "--clear" in build_argv("ticket.wait", {"ticket": "t_abc123", "clear": True})
+    for bad in (
+        {"ticket": "t_abc123"},
+        {"ticket": "t_abc123", "on": "x y"},
+        {"ticket": "t_abc123", "on": "ORCH-1", "event": "now"},
+        {"ticket": "t_abc123", "clear": True, "on": "ORCH-1"},
+    ):
+        with pytest.raises(BadRequest):
+            build_argv("ticket.wait", bad)
+    assert "--priority=high" in build_argv("run.start", {"ticket": "t_abc123", "priority": "high"})
+    with pytest.raises(BadRequest):
+        build_argv("run.start", {"ticket": "t_abc123", "priority": "top"})
+    argv = build_argv("setting.set", {"key": "workflow.budget_cap_percent", "value": 90})
+    assert argv[:3] == ["config", "set", "workflow.budget_cap_percent"] and argv[-1] == "90"
+    with pytest.raises(BadRequest):
+        build_argv("setting.set", {"key": "workflow.budget_cap_percent", "value": 40})
+
+
+def test_gather_reads_a_real_workspace_and_changes_nothing(ws):
+    """The facts come from core; the read changes no file (the page polls it)."""
+    before = {p: p.stat().st_mtime_ns for p in ws.rglob("*") if p.is_file()}
+    out = queueview.load_queue(ws)
+    assert out is not None and set(out) >= {"settings", "running", "line", "after", "timed", "needs", "wont"}
+    assert out["settings"]["auto_max"] >= 1 and out["running"] == []
+    assert {p: p.stat().st_mtime_ns for p in ws.rglob("*") if p.is_file()} == before

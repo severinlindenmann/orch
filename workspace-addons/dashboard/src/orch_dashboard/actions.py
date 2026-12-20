@@ -873,6 +873,7 @@ SETTING_NUMBERS = {
     "workspace.live_idle_minutes": (1, 10080),
     "workflow.prepare_daily_limit": (0, 500),
     "workflow.dispatcher_helpers": (1, 10),
+    "workflow.budget_cap_percent": (50, 100),  # ORCH-4520: the Queue tab's Use of the weekly budget
     "github.merge_per_hour": (1, 200),
     "github.pr_per_hour": (1, 200),
     "github.comment_per_hour": (1, 200),
@@ -1556,7 +1557,7 @@ def _run_start(a):
     """Start a helper on the ticket: continue its last conversation, or fresh; the Start choice (ORCH-362) can
     name the tool (`--agent`, a name from `orch agents`); orch refuses a tool it does not know.
     prepare: Save without starting (ORCH-738) only prepares the ticket; it goes alone, with no other flag."""
-    _only(a, ("ticket", "fresh", "take_over", "agent", "prepare"))
+    _only(a, ("ticket", "fresh", "take_over", "agent", "prepare", "priority"))
     if _flag(a.get("prepare")):
         if any(a.get(k) is not None for k in ("fresh", "take_over", "agent")):
             raise BadRequest("Prepare goes alone: no tool, fresh start or take-over with it.")
@@ -1569,7 +1570,30 @@ def _run_start(a):
         if not isinstance(agent, str) or not AGENT.fullmatch(agent):
             raise BadRequest("That is not a tool name.")
         flags += ["--agent", agent]
+    prio = a.get("priority")  # ORCH-4520: the Queue tab's Put first in line, when every helper place is taken
+    if prio is not None:
+        if prio not in ("high", "normal", "low"):
+            raise BadRequest("The priority is high, normal or low.")
+        flags.append(f"--priority={prio}")
     return ["run", "start", _tid(a.get("ticket"))], flags, []
+
+
+def _ticket_wait(a):
+    """ORCH-4520, the Queue tab: start this ticket after another one (`orch wait <id> --on ticket:<ref> --event
+    review|done`), or no longer wait (`--clear`: it is back in To do). The core refuses a loop, itself, a Dropped
+    ticket and an event that already happened."""
+    _only(a, ("ticket", "on", "event", "clear"))
+    tid = _tid(a.get("ticket"))
+    if _flag(a.get("clear")):
+        if a.get("on") is not None or a.get("event") is not None:
+            raise BadRequest("Clear goes alone.")
+        return ["wait", tid], ["--clear"], []
+    on, event = a.get("on"), a.get("event", "review")
+    if not (isinstance(on, str) and TICKET_REF.fullmatch(on)):
+        raise BadRequest("Pick the ticket it starts after.")
+    if event not in START_WHEN_EVENTS:
+        raise BadRequest("It starts when the other ticket is in Review or Done.")
+    return ["wait", tid], [f"--on=ticket:{on}", f"--event={event}"], []
 
 
 def _session_reopen(a):
@@ -2663,6 +2687,7 @@ OPS = {
     "session.reopen": _session_reopen,
     "session.new": _session_new,
     "run.stop": _run_stop,
+    "ticket.wait": _ticket_wait,
     "run.interrupt": _run_interrupt,
     "session.end": _session_end,
     "session.bind": _session_bind,
