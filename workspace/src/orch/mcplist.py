@@ -484,7 +484,8 @@ def left_out_fact(label: str, names: list[str]) -> str | None:
     """ORCH-4563: which own servers a helper run leaves out, in plain words (run note and orch doctor)."""
     if not names:
         return None
-    shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+    clean = ["".join(c for c in n if c.isprintable())[:64] for n in names[:5]]  # names from a folder file
+    shown = ", ".join(clean) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
     return (
         f"{label} does not get its own MCP servers in helper runs ({shown}): "
         "the workspace gives helpers only its own list."

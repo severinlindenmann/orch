@@ -423,3 +423,13 @@ def test_doctor_says_which_own_servers_helpers_do_not_get(proj, monkeypatch):
     assert rows[0]["next"] == mcplist.LEFT_OUT_FIX
     config.set_key(proj, "workspace", "tool_mcp", "on")
     assert cli_leave.mcp_checks(proj) == []
+
+
+def test_default_place_without_the_variable_and_odd_names_are_cleaned(proj, monkeypatch):
+    home = proj.parent / f"{proj.name}_home"
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")  # the default: <home>/.claude.json
+    (home / ".claude.json").write_text(json.dumps({"mcpServers": {"gm\nail" + "x" * 80: {"command": "x"}}}))
+    names = mcplist.left_out(proj, "claude", account_home=home)
+    assert len(names) == 1
+    note = mcplist.left_out_note("Claude", names)
+    assert "\n" not in note and "gmail" + "x" * 59 + ")" in note
