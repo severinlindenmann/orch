@@ -314,6 +314,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if path == "/api/tickets":
                 return self._json({"tickets": _open_tickets(self.root)})
+            if path == "/api/mac":  # This Mac (ORCH-4453): the Macs, the second lock, code A
+                return self._json(_mac_page(self.root))
         except Refused as e:
             return self._json({"error": str(e)}, 409)
         except Exception:  # noqa: BLE001 - never drop the connection without an answer
@@ -468,7 +470,43 @@ def _act(root: Path, op: str, args: dict):
         ):
             raise Refused("Something is missing in that click. Reload the page and try again.")
         return api.meetings_tickets(root, who, _s(args, "id"), steps)
+    if op == "mac_feature":  # the second lock, one switch per feature
+        from . import mac as mac_mod
+
+        api.need_person(who, "change what helpers may ask your Mac")
+        on = args.get("on")
+        if not isinstance(on, bool):
+            raise Refused("Something is missing in that click. Reload the page and try again.")
+        mac_mod.set_feature(root, _s(args, "feature"), on)
+        return _mac_page(root, fresh=False)
+    if op == "mac_code_b":  # the key check: code B from the Mac, typed here
+        from . import mac as mac_mod
+
+        api.need_person(who, "check your Mac's key")
+        return mac_mod.check_code_b(root, _s(args, "code"))
     raise Refused("Unknown action.")
+
+
+def _mac_page(root: Path, fresh: bool = True) -> dict:
+    """What the This Mac part shows: on/off, the Macs, code A while a check waits, and the feature switches."""
+    from . import mac as mac_mod
+
+    part = store.settings(root)["parts"].get("mac") or {}
+    feats = part.get("features") or {}
+    out = {
+        "features": [
+            {"id": f, "label": mac_mod.ACTIONS[acts[0]][0], "on": feats.get(f, True) is not False}
+            for f, acts in mac_mod.FEATURES.items()
+        ],
+    }
+    if not part.get("on"):
+        return {**out, "on": False, "macs": [], "code": None}
+    if not fresh:
+        return {**out, "on": True}
+    try:
+        return {**out, **mac_mod.status(root)}
+    except Refused as e:  # the relay is not reachable or not set up: show the part, say why
+        return {**out, "on": True, "macs": [], "code": None, "problem": str(e)}
 
 
 def _upload_start(size) -> dict:

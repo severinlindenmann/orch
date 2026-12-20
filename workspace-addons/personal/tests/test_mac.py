@@ -443,3 +443,44 @@ def test_files_put_takes_only_the_own_tickets_files_or_plain_workspace_files(ws,
             cli_mac._put_bytes(ws, who, ref)
     with pytest.raises(mac.Refused):  # a Mac's file names ignore case
         cli_mac._put_bytes(ws, who, ".ORCH/tickets/t_other1/artifacts/secret-plan.md")
+
+
+def test_the_page_shows_the_mac_code_a_and_the_switches_and_takes_code_b(ws, rig):
+    """ORCH-4453: the This Mac part of the Personal page reads and writes through the page server."""
+    from orch_personal import server
+
+    relay, pub, _ = rig
+    page = server._mac_page(ws)
+    assert page["on"] is True and [f["id"] for f in page["features"]] == list(mac.FEATURES)
+    assert all(f["on"] for f in page["features"]) and page["features"][1]["label"] == "Screenshot"
+    b = _check(ws, relay, pub)
+    page = server._mac_page(ws)
+    assert page["code"]["code_a"] and page["macs"][0]["checked"] is False
+    with pytest.raises(mac.Refused, match="six digits"):
+        server._act(ws, "mac_code_b", {"code": "12ab"})
+    assert server._act(ws, "mac_code_b", {"code": b})["checked"] is True
+    assert server._mac_page(ws)["macs"][0]["checked"] is True
+    page = server._act(ws, "mac_feature", {"feature": "clipboard", "on": False})
+    assert {f["id"]: f["on"] for f in page["features"]}["clipboard"] is False
+    with pytest.raises(mac.Refused):
+        server._act(ws, "mac_feature", {"feature": "clipboard", "on": "no"})
+    with pytest.raises(mac.Refused):
+        server._act(ws, "mac_feature", {"feature": "mouse", "on": True})
+
+
+def test_the_page_shows_this_mac_off_without_asking_the_relay(ws):
+    from orch_personal import server
+
+    page = server._mac_page(ws)
+    assert page["on"] is False and page["macs"] == [] and len(page["features"]) == len(mac.FEATURES)
+
+
+def test_a_helper_cannot_change_the_second_lock_through_the_page(ws, rig, monkeypatch):
+    from orch_personal import server
+
+    helper(monkeypatch)
+    monkeypatch.setattr(server, "_person", api.who_from_env)
+    with pytest.raises(mac.Refused, match="Only the person"):
+        server._act(ws, "mac_feature", {"feature": "clipboard", "on": False})
+    with pytest.raises(mac.Refused, match="Only the person"):
+        server._act(ws, "mac_code_b", {"code": "123456"})
