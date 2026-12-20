@@ -262,3 +262,31 @@ def test_an_unsent_test_message_leaves_the_outbox(world, st):
     assert by["test items removed"]["ok"] is True
     assert "/home/kunde-a/workspace/.orch/outbox/m_0123456789abcdef.json" in world.removed
     assert not any(a[1:3] == ["relay", "done"] for _, a in world.ran)
+
+
+def test_the_ticket_gets_one_task_a_record_per_check_and_the_run_last(tmp_path):
+    from orch_fleet import cli
+
+    class Sys:
+        def __init__(self):
+            self.ran = []
+
+        def run(self, argv, stdin=None, check=True):
+            self.ran.append(argv)
+            out = "Added [c7]\n" if argv[1:3] == ["check", "add"] else ""
+            return subprocess.CompletedProcess(argv, 0, out, "")
+
+    lines = [fleetcheck._line("relay answers with 0.9.3", True, "ok"),
+             fleetcheck._line("firewall as set up", False, "rules or defaults changed")]  # fmt: skip
+    result = {"run": "fc12200534a135", **fleetcheck.summary(lines)}
+    report = tmp_path / "fleet-check-x.json"
+    report.write_text("{}")
+    sysm = Sys()
+    assert cli._to_ticket("WS-1", _ff(), "fc12200534a135", result, report, sysm) == ""
+    records = [a for a in sysm.ran if a[1:3] == ["check", "record"]]
+    assert [r[r.index("--exit") + 1] for r in records] == ["0", "1", "1"]
+    assert records[-1][records[-1].index("--cmd") + 1] == (
+        "fleet check fc12200534a135: 1 passed, 1 failed, 0 not checked"
+    )
+    assert all(r[3:5] == ["WS-1", "c7"] for r in records)
+    assert sysm.ran[-1][1:3] == ["ticket", "attach"]

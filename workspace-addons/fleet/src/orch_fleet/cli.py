@@ -198,6 +198,11 @@ def _to_ticket(ticket: str, ff, rid: str, result: dict, report: Path, sysm) -> s
         r = sysm.run(["orch", "check", "record", ticket, m.group(1), "--cmd", f"{x['check']}: {x['line']}"[:300],
                       "--exit", "0" if x["ok"] is not False else "1"], check=False)  # fmt: skip
         failed += r.returncode != 0
+    # last: the whole run, so the task reads as failed when any check failed (orch shows a task by its last record)
+    total = f"fleet check {rid}: {result['passed']} passed, {result['failed']} failed, {result['not_checked']} not checked"
+    r = sysm.run(["orch", "check", "record", ticket, m.group(1), "--cmd", total,
+                  "--exit", "0" if result["ok"] else "1"], check=False)  # fmt: skip
+    failed += r.returncode != 0
     a = sysm.run(
         ["orch", "ticket", "attach", ticket, "--name", report.name], stdin=report.read_text(), check=False
     )
