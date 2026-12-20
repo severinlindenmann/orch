@@ -30,6 +30,7 @@ def _line(check: str, ok: bool | None, line: str) -> dict:
 
 
 RUN_RE = re.compile(r"fc[0-9]{8}[0-9a-f]{4}")
+MSG_RE = re.compile(r"m_[a-z0-9]{16}")  # a relay message id, as orch writes it (its outbox file name)
 
 
 def run_id() -> str:
@@ -70,6 +71,11 @@ def firewall_drift(ff: FleetFile, sysm, d: Path | None) -> dict:
         return _line("firewall as set up", False, "fleet never set up the firewall here")
     want = json.loads(rec.read_text())["rules"]
     ok = firewall.live_matches(sysm, want)
+    back = rec.parent / "firewall-rolled-back"  # the rollback timer writes when it put the old firewall back
+    if not ok and back.exists():
+        at = back.read_text().strip()[:20]
+        return _line("firewall as set up", False, f"the firewall before fleet came back at {at}: its change was "
+                     "never confirmed. Run orch fleet server setup again, then this check")  # fmt: skip
     return _line(
         "firewall as set up", ok, f"{len(want)} rules in place" if ok else "rules or defaults changed"
     )
@@ -85,10 +91,13 @@ def round_trip(ff: FleetFile, users: dict, rid: str, cleanup: list) -> dict:
     sent = users[a["name"]].orch_json(
         a["folder"], "relay", "send", b["name"], f"fleet check {rid}: please ignore"
     )
-    if sent.get("id"):  # the receiver marks it done, whether it arrived in time or later
-        cleanup.append(
-            lambda: users[b["name"]].orch_cmd(b["folder"], "relay", "done", sent["id"], check=False)
-        )
+    mid = sent.get("id")
+    if mid and sent.get("sent"):  # the receiver marks it done, whether it arrived in time or later
+        cleanup.append(lambda: users[b["name"]].orch_cmd(b["folder"], "relay", "done", mid, check=False))
+    elif isinstance(mid, str) and MSG_RE.fullmatch(mid):
+        # not taken by the relay: it waits in the sender's outbox and would go out once the relay is back
+        box = f"{a['folder']}/.orch/outbox/{mid}.json"
+        cleanup.append(lambda: users[a["name"]].run(["rm", "-f", box], check=False))
     if not sent.get("sent") or not sent.get("id"):
         return _line(
             "message round trip", False, f"{a['name']} could not send: {sent.get('problem') or sent}"

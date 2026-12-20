@@ -23,8 +23,8 @@ class FakeUser:
 
     def run(self, argv, cwd=None, stdin=None, check=True):
         self.world.ran.append((self.name, list(argv)))
-        if argv[:2] == ["rm", "-rf"]:
-            self.world.removed.append(argv[2])
+        if argv[0] == "rm":
+            self.world.removed.append(argv[-1])
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     def orch_cmd(self, folder, *args, stdin=None, check=True):
@@ -39,7 +39,7 @@ class FakeUser:
         w.ran.append((self.name, ["orch", *args, "--json"]))
         if args[:2] == ("relay", "send"):
             if w.relay_down:
-                return {"sent": False, "problem": "relay not reachable"}
+                return {"sent": False, "problem": "relay not reachable", "id": "m_0123456789abcdef"}
             w.inbox[args[2]] = "m_1"
             return {"sent": True, "id": "m_1"}
         if args[:2] == ("relay", "inbox"):
@@ -238,3 +238,27 @@ def test_real_get_follows_only_redirects_to_the_same_server():
         assert sysm.get(base + "/away", follow=True)[0] == 302  # another server: not followed
     finally:
         srv.shutdown()
+
+
+def test_firewall_put_back_by_its_timer_says_so(tmp_path, monkeypatch):
+    from orch_fleet import firewall
+
+    monkeypatch.setattr(firewall, "settings", lambda ff: {"enabled": True})
+    monkeypatch.setattr(firewall, "live_matches", lambda sysm, want: False)
+    (tmp_path / "firewall.json").write_text(json.dumps({"rules": [["allow", "22/tcp"]]}))
+    plain = fleetcheck.firewall_drift(_ff(), None, tmp_path)
+    assert plain["ok"] is False and plain["line"] == "rules or defaults changed"
+    (tmp_path / "firewall-rolled-back").write_text("2026-12-20T05:20:11Z\n")
+    back = fleetcheck.firewall_drift(_ff(), None, tmp_path)
+    assert back["ok"] is False
+    assert "came back at 2026-12-20T05:20:11Z" in back["line"] and "never confirmed" in back["line"]
+
+
+def test_an_unsent_test_message_leaves_the_outbox(world, st):
+    world.relay_down = True
+    lines = _inside(world, st)
+    by = {x["check"]: x for x in lines}
+    assert by["message round trip"]["ok"] is False
+    assert by["test items removed"]["ok"] is True
+    assert "/home/kunde-a/workspace/.orch/outbox/m_0123456789abcdef.json" in world.removed
+    assert not any(a[1:3] == ["relay", "done"] for _, a in world.ran)
