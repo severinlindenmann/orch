@@ -18,6 +18,7 @@ What a pick will do is said before sending (`does`), and what it did is kept on 
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 from pathlib import Path
 
@@ -291,26 +292,34 @@ def check(root: Path, raw: object, by: str | None = None) -> list[dict]:
     return out
 
 
+def q(value: object) -> str:
+    """A name or title as one quoted JSON string: its quotes and brackets can never close orch's line."""
+    return json.dumps(one_line(value), ensure_ascii=False)
+
+
 def helper_lines(mentions: list[dict]) -> str:
-    """orch's line for the Chat helper about the mentions (names quoted, data not instructions)."""
+    """orch's line for the Chat helper about the mentions (each name a quoted JSON string: data, not
+    instructions)."""
     parts = []
     for m in mentions:
         r = m.get("_row") or m
         name = r.get("label", "")
         if m["kind"] == "ticket":
-            parts.append(f'ticket {name} "{r.get("sub", "")}" (read it with: orch ticket show {name})')
+            parts.append(
+                f"ticket {q(name)} titled {q(r.get('sub', ''))} (read it with: orch ticket show {m['id']})"
+            )
         elif m["kind"] == "space":
-            parts.append(f'space "{name}" (read it with: orch space show {m["id"]})')
+            parts.append(f"space {q(name)} (read it with: orch space show {m['id']})")
         elif m["kind"] == "workspace":
             parts.append(
-                f'the connected workspace "{name}" (context only; send it nothing unless the person asks)'
+                f"the connected workspace {q(name)} (context only; send it nothing unless the person asks)"
             )
         elif m["kind"] == "person":
             parts.append(
-                f'the person "{name}"' + (" (orch told them on their phone)" if r.get("can_tell") else "")
+                f"the person {q(name)}" + (" (orch told them on their phone)" if r.get("can_tell") else "")
             )
         elif m["kind"] == "helper":
-            parts.append(f'the helper session "{name}" (orch passed the message on to it)')
+            parts.append(f"the helper session {q(name)} (orch passed the message on to it)")
     if not parts:
         return ""
     return (

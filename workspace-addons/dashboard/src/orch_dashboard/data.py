@@ -1686,7 +1686,9 @@ def shape_sessions(sessions: list[dict], runs: dict) -> list[dict]:
 
 def load_chat(root: Path, orch_bin: str | None) -> dict | None:
     """`orch chat status --json`: {helper, ticket, day, messages, activity, days, running}. None = not readable."""
-    d = run_orch(orch_bin, ["chat", "status", "--json"], root)
+    d = run_orch(
+        orch_bin, ["chat", "status", "--by", _me(root), "--json"], root
+    )  # by: whose tickets (ORCH-4588)
     return d if isinstance(d, dict) else None
 
 
@@ -1748,6 +1750,15 @@ def load_chat_day(root: Path, orch_bin: str | None, day: str) -> dict | None:
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
         return None
     d = run_orch(orch_bin, ["chat", "day", day, "--json"], root)
+    return d if isinstance(d, dict) else None
+
+
+def load_chat_pick(root: Path, orch_bin: str | None, q: str, purpose: str) -> dict | None:
+    """ORCH-4588: `orch chat pick`: the @ list (purpose at) or the tickets and spaces to work on (work)."""
+    if purpose not in ("at", "work"):
+        return None
+    q = " ".join(str(q or "").split())[:60]
+    d = run_orch(orch_bin, ["chat", "pick", "--for", purpose, "--by", _me(root), "--json", "--", q], root)
     return d if isinstance(d, dict) else None
 
 

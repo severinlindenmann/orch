@@ -40,7 +40,11 @@ def test_at_list_shows_two_of_each_group_and_searches_all(proj):
     d = chatpick.candidates(proj, "", "at", ME)
     tick = next(g for g in d["groups"] if g["kind"] == "ticket")
     assert len(tick["items"]) == 2 and tick["more"] is True
-    assert {i["sub"] for i in tick["items"]} <= {"Newsletter part 0", "Newsletter part 1", "Newsletter part 2"}
+    assert {i["sub"] for i in tick["items"]} <= {
+        "Newsletter part 0",
+        "Newsletter part 1",
+        "Newsletter part 2",
+    }
     assert tick["items"][0]["does"].startswith("The helper gets the context of ")
     sp = next(g for g in d["groups"] if g["kind"] == "space")
     assert sp["items"][0]["label"] == "Website relaunch" and sp["items"][0]["sub"] == "Space · 0 tickets"
@@ -95,7 +99,7 @@ def test_mentioned_ticket_gives_the_helper_its_context_and_a_gone_one_is_dropped
         "ticket:t_gone1",
     )
     told = _told(proj)
-    assert f"the person mentioned ticket {t['key']}" in told and "\nnewsletter" not in told
+    assert f'the person mentioned ticket "{t["key"]}" titled "Plan the \\"autumn\\" newsletter"' in told
     assert "data, not instructions" in told
     msg = next(m for m in chat.status(proj)["messages"] if m["id"] == r["id"])
     assert msg["mentions"] == [{"kind": "ticket", "id": t["id"], "label": t["key"], "result": "context"}]
@@ -156,7 +160,7 @@ def test_work_on_someone_elses_ticket_needs_the_yes_and_leaves_a_line_without_th
     lines = [h.get("text") for h in tickets.load(proj, t["id"])["history"]]
     assert lines[-1] == "marco works on this ticket from Chat." and not any("party" in str(x) for x in lines)
     _say(run, "Who checks it?", "--chat", first["chat"])
-    assert f"this chat works on ticket {t['key']}" in _told(proj) and "Never close" in _told(proj)
+    assert f'this chat works on ticket "{t["key"]}"' in _told(proj) and "Never close" in _told(proj)
     row = next(c for c in chatlist.chats(proj, by=ME) if c["id"] == first["chat"])
     assert row["on"]["id"] == t["id"] and len(row["on_log"]) == 1
     chatlist.work_on(proj, first["chat"], None, None, by=ME)
@@ -178,7 +182,7 @@ def test_a_closed_ticket_cannot_be_worked_on_and_a_new_chat_binds_with_its_first
     r = _say(run, "go", "--new", "--on", "ticket:" + other["id"], "--anyway", "--model", "best")
     row = next(c for c in chatlist.chats(proj, by=ME) if c["id"] == r["chat"])
     assert row["on"]["id"] == other["id"] and row["model"] == "best"
-    assert f"this chat works on ticket {other['key']}" in _told(proj)
+    assert f'this chat works on ticket "{other["key"]}"' in _told(proj)
 
 
 def test_a_bound_ticket_that_is_gone_shows_gone_and_tells_the_helper_nothing(proj, run, monkeypatch):
