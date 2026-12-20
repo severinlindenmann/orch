@@ -53,6 +53,8 @@ sha1 = "0.10"
 openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls"] }
 
 [dev-dependencies]
+# the Companion end-to-end test runs the app as a child process (tests/mac_companion.rs)
+tokio = { version = "1", features = ["process", "io-util"] }
 tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2", "stream"] }
 rsa = "0.9"

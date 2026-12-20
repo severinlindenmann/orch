@@ -1484,6 +1484,8 @@ final class MenuApp: NSObject, NSApplicationDelegate {
 
 let args = CommandLine.arguments
 if args.contains("--selftest") { exit(selftest()) }
+if let i = args.firstIndex(of: "--mac-selftest"), i + 1 < args.count { exit(macSelftest(vectors: args[i + 1])) }
+if let i = args.firstIndex(of: "--mac-agent"), i + 1 < args.count { runMacAgent(home: args[i + 1]) }
 if let i = args.firstIndex(of: "--print-workspace-menu") { exit(printWorkspaceMenu(Array(args[(i + 1)...]))) }
 if let i = args.firstIndex(of: "--diagnose") {
     let secs = (i + 1 < args.count ? Int(args[i + 1]) : nil) ?? 30
