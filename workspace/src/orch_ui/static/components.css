@@ -1013,6 +1013,7 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
 .chat-meter>.menu-pop{display:grid;gap:var(--s2);width:min(calc(var(--s9) * 5),calc(100vw - var(--s6)));padding:var(--s3)}
 .chat-meter .menu-pop p{margin:0}
 .chat-meter.full>summary{color:var(--warning)}
+.chat-meter.full .progress>span{background:var(--warning)}
 .chat-meter.full .chat-ring{background:conic-gradient(var(--warning) calc(var(--f,0) * 360deg),var(--surface-3) 0)}
 .chat-meter-warn{display:flex;align-items:flex-start;gap:var(--s2)}
 .chat-meter-warn .ic{flex:none;color:var(--warning)}
@@ -1033,7 +1034,8 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
   .chat-onbar .grow{align-self:center;white-space:normal}
   .composer-foot .chat-up{position:static}
   .composer-foot .chat-up>.menu-pop{left:0;right:0;max-width:100%}
-  .chat-meter-w,.chat-on-chip{display:none}
+  .chat-on-chip{display:none}
+  .chat-hc .composer-foot>[data-attach]{display:none}
   .chat-meter>.menu-pop{width:auto}
 }
 
