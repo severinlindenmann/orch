@@ -833,6 +833,9 @@ def test_refused_journal_does_not_abort_person_merge(done_copy, monkeypatch):
     assert (root / ".git/MERGE_HEAD").exists()
 
 
+# four git repos per case: 33-48 s each on Windows (ci_times_windows.json), and the gitlink case took 9-206 s
+# when it shared the Windows shard with the 200-thread power-limit test (develop d0ee2a73: 206.1 s; ORCH-4600)
+@pytest.mark.budget(270)
 @pytest.mark.parametrize("kind", ["symlink", "gitlink", "rename", "delete"])
 def test_control_modes_and_old_paths(done_copy, kind):
     root, tid, copy = done_copy

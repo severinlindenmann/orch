@@ -222,6 +222,10 @@ def test_a_slot_is_never_seen_half_written(ws, monkeypatch):
     assert again is not None and again != slot and again.read_text(encoding="ascii") == me
 
 
+# 200 threads poll the slot file locks every 10-50 ms: on the 4-core Windows runner that took 42-194 s across
+# full runs (develop d0ee2a73: 193.9 s, over the 180 s budget; ORCH-4600). The point is the bound on children
+# at once, not the speed; the 300 s hang guard (pyproject.toml) still stops a stuck run.
+@pytest.mark.budget(270)
 def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
     """200 `orch needs` at once, each asking one add-on in line, starting the refresh of a late one and the
     look at pull requests: never more background tasks than the budget, and never more add-ons asked at
