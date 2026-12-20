@@ -130,9 +130,19 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
 - `chat-space-card.html`: the same card for a space.
 - `chat-error.html`: your last message got no answer: "The helper did not answer." with Try again.
 - `chat-offline.html`: offline: the line above the box; the message waits with Not sent yet, Edit and Remove.
+- `chat-voice.html` (ORCH-4587, draft E round 6 `e-voice.html`): speak instead of typing. The microphone sits in the
+  box next to Send. While you speak the box is the recording: "Speak now. Your words show up when you press Done.",
+  the sound as bars, the time, Listening, Cancel and Done. Done sends the sound to our own speech service through the
+  relay (the owner's answer, 20 Dec: one way on every browser, no speech in the browser) and puts the words after what
+  was typed, with "From your voice. Check the words, change what is wrong, then send." and Clear; nothing is sent by
+  itself. Other states (live in the page, pictured by the click-through `e-chat-voice.cjs` with CT_SHOTS): the
+  browser's question ("Choose Allow there", Cancel), "Writing down your words…", no microphone and blocked (Try
+  again, Type instead), nothing heard (Try again), could not be written down (the recording is kept in the page: Try
+  again, Drop it). Relay off: no microphone. The sound is never kept. Not built from the draft: words while you speak
+  and hiding them (the draft assumed live words).
 
-Not built from the draft (later tickets): Memory, Fast replies, Auto chose, Watch live and Files and links in the header
-(approved words, no core behind them yet), voice, and the terminal view.
+Not built from the draft (later tickets): Watch live and Files and links in the header
+(approved words, no core behind them yet), and the terminal view.
 
 ## Mentions, working on a ticket, model per chat and Memory (ORCH-4588, 20 Dec)
 
