@@ -840,7 +840,8 @@ The signed bytes of a **request** (strict reading, msgsig.md; exactly these fiel
 What the Mac opens (the **sealed plaintext** of a request, strict JSON, then the file bytes if any):
 `{"v": 1, "ticket": {"id": "t_…", "title": "…"}, "run": "r_…", "args": {…}}`. The id, sender, addressee and action
 are bound by the sealing (`info`, crypto.md) and by the outer signature, so they are not repeated inside. `ticket` and
-`run` are filled in by orch from the helper's own run, never from the helper's arguments (ORCH-4452).
+`run` are filled in by orch from the helper's own run, never from the helper's arguments (ORCH-4452). A request the
+person makes in the workspace's terminal has `run: ""`; `mac.check` and `mac.cancel` have `ticket: {"id": "", "title": ""}`.
 
 ### 13.3 Actions and permissions
 
@@ -855,7 +856,7 @@ Allowed). **The workspace** checks its own second lock before it sends. A helper
 | `mac.whats_open` | Ask | – | `{front_app, apps: [{name, windows: [title]}], front_tab?: {title, url}}` |
 | `mac.open_url` | Ask (Allowed per host the person allowed) | `{url}`, https only, at most 2048 | `{opened: true}` |
 | `mac.open_file` | Ask | `{put_id}` (a file put earlier, never in the same request) or `{app}` from the person's list, or `{reveal: {folder, path}}` | `{opened: true}` |
-| `mac.files_list` | Ask | `{folder, path?}` | `{items: [{name, kind, size, modified}]}`, at most 500 |
+| `mac.files_list` | Ask | `{folder, path?}`; no `folder`: the folders the person picked | `{items: [{name, kind, size, modified}]}`, at most 500; without `folder`: `{items: [{folder: "f_…", name}]}` |
 | `mac.files_find` | Ask | `{folder, words}` | `{items: [{path, size}]}`, at most 100 |
 | `mac.files_read` | Ask | `{folder, path}` | text up to 64 KB, or the text of a PDF, or a picture file |
 | `mac.files_get` | Ask | `{folder, path}` | the file, up to 25 MB |
