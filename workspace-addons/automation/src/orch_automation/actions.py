@@ -47,7 +47,9 @@ def _wake_up_used(root: Path, t: dict, result: str, by: str | None) -> None:
         return
     tid = t["id"]
     update_state(root, tid, last_wake=w.get("until"), last_run=fmt(datetime.now(UTC)))
-    orchcli.call(root, "wait", tid, "--clear", by=by or True)
+    orchcli.call(
+        root, "wait", tid, "--clear", "--until", w["until"], by=by or True
+    )  # only the time (ORCH-4656)
     if not script_of(t):
         orchcli.call(root, "ticket", "status", tid, "active", by=by or True)
     orchcli.log(root, tid, "Automation started the helper (Start now on a wake-up).")

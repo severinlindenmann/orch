@@ -175,8 +175,16 @@ func macDocumentKind(name: String, head: Data) -> String? {
     }
 }
 
-/// An Office file with macros inside (vbaProject.bin) is refused even when its name says docx.
-func macHasMacros(_ data: Data) -> Bool { data.range(of: Data("vbaProject.bin".utf8)) != nil }
+/// An Office file that can run or fetch something is refused even when its name says docx: macros
+/// (vbaProject.bin), a template or data source from elsewhere (Word's settings.xml.rels holds attachedTemplate),
+/// links to other workbooks (externalLink), Excel data connections and queries, embedded objects (oleObject,
+/// embeddings/) and ActiveX. The zip keeps
+/// its entry names uncompressed, so the names are found in the raw bytes (security review ORCH-4659 L5).
+let macOfficeRisky = ["vbaProject.bin", "settings.xml.rels", "externalLink", "oleObject", "embeddings/", "activeX",
+                      "connections.xml", "queryTable"]
+func macHasMacros(_ data: Data) -> Bool {
+    macOfficeRisky.contains { data.range(of: Data($0.utf8)) != nil }
+}
 
 /// The name a put file gets: no "/", ":", control or direction-changing characters, no leading dots, at most 120.
 func macCleanPutName(_ name: String) -> String? {
@@ -638,6 +646,11 @@ func macActionsSelftest() -> Int {
     }
     check(macDocumentKind(name: "a.md", head: Data("# hi".utf8)) == "text", "markdown")
     check(macHasMacros(Data("PK..word/vbaProject.bin..".utf8)), "macros inside a docx")
+    check(macHasMacros(Data("PK..word/_rels/settings.xml.rels..".utf8)), "a template from elsewhere in a docx")
+    check(macHasMacros(Data("PK..xl/externalLinks/externalLink1.xml..".utf8)), "a link to another workbook")
+    check(macHasMacros(Data("PK..word/embeddings/oleObject1.bin..".utf8)), "an embedded object")
+    check(macHasMacros(Data("PK..xl/connections.xml..".utf8)), "an Excel data connection")
+    check(!macHasMacros(Data("PK..word/document.xml..word/_rels/document.xml.rels..".utf8)), "a plain docx opens")
     check(macCleanPutName("...") == nil && macCleanPutName("a/b:c.pdf") == "abc.pdf", "put names")
     // links
     check(macOpenableURL("https://github.com/x/pull/1") != nil, "https opens")

@@ -643,6 +643,7 @@ ACT_ARGS = {
     "session.name": {"session": TID, "name": "Lunch money"},
     "session.new": {"kind": "empty"},
     "run.stop": {"ticket": TID},
+    "ticket.wait": {"ticket": TID, "clear": True},
     "run.interrupt": {"ticket": TID},
     "session.end": {"kind": "empty"},
     "session.bind": {"session": TID, "ticket": "t_bcdefg"},  # ORCH-3976
