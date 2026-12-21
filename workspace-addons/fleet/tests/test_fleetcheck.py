@@ -31,7 +31,10 @@ class FakeUser:
         self.world.ran.append((self.name, ["orch", *args]))
         if args[:2] == ("publish", "delete"):
             self.world.items.discard(args[2])
-            return subprocess.CompletedProcess(args, 1 if self.world.stuck == args[2] else 0, "", "")
+            stuck = self.world.stuck == args[2]
+            return subprocess.CompletedProcess(
+                args, int(stuck), "", '{"error": "server said 500"}' if stuck else ""
+            )
         return subprocess.CompletedProcess(args, 0, "", "")
 
     def orch_json(self, folder, *args):
@@ -159,6 +162,14 @@ def test_each_break_fails_clearly(world, st, broken, check):
     lines = _inside(world, st)
     assert check in [x["check"] for x in lines if x["ok"] is False], lines
     assert not fleetcheck.summary(lines)["ok"]
+
+
+def test_an_item_that_stays_is_named_with_why(world, st):
+    world.stuck = "f_1"
+    lines = _inside(world, st)
+    x = next(x for x in lines if x["check"] == "test items removed")
+    assert x["ok"] is False and "could not be removed: " in x["line"]
+    assert "kunde-a: file share (server said 500)" in x["line"]
 
 
 def test_no_agent_says_not_checked(world, st):

@@ -129,7 +129,7 @@ def round_trip(ff: FleetFile, users: dict, rid: str, cleanup: list) -> dict:
     if not sent.get("sent"):
         # not taken by the relay: it waits in the sender's outbox and would go out once the relay is back
         box = f"{a['folder']}/.orch/outbox/{mid}.json"
-        cleanup.append(lambda: me.run(["rm", "-f", box], check=False))
+        cleanup.append((f"{a['name']}: unsent message", lambda: me.run(["rm", "-f", box], check=False)))
         for _ in range(6):  # a short blip (seen right after apply): the outbox is tried again for 30 s
             me.sysm.sleep(5)
             r = me.orch_json(a["folder"], "relay", "outbox", "--resend")
@@ -141,10 +141,20 @@ def round_trip(ff: FleetFile, users: dict, rid: str, cleanup: list) -> dict:
         # the relay may have kept it although its answer never came: marked done in case it arrived (best effort:
         # a relay that is away cannot take it, so a failed "done" here is no test item left behind)
         recv = users[b["name"]]
-        cleanup.append(lambda: [recv.orch_cmd(b["folder"], "relay", "done", mid, check=False), None][1])
+        cleanup.append(
+            (
+                f"{b['name']}: message",
+                lambda: [recv.orch_cmd(b["folder"], "relay", "done", mid, check=False), None][1],
+            )
+        )
         return _line("message round trip", False, f"{a['name']} could not send in 30 s: {_said(sent)}")
     # the receiver marks it done, whether it arrived in time or later
-    cleanup.append(lambda: users[b["name"]].orch_cmd(b["folder"], "relay", "done", mid, check=False))
+    cleanup.append(
+        (
+            f"{b['name']}: message",
+            lambda: users[b["name"]].orch_cmd(b["folder"], "relay", "done", mid, check=False),
+        )
+    )
     for _ in range(10):
         got = users[b["name"]].orch_json(b["folder"], "relay", "inbox", "--since", "0")
         if any(i.get("id") == sent["id"] for i in got.get("items", [])):
@@ -163,14 +173,13 @@ def publish_items(w: dict, me, sysm, rid: str, cleanup: list, out: list) -> None
     p = w.get("publish") or {}
     tmp = f"/home/{w['user']}/{rid}"
     me.run(["mkdir", "-p", tmp])
-    cleanup.append(lambda: me.run(["rm", "-rf", tmp], check=False))
+    cleanup.append((f"{w['name']}: folder", lambda: me.run(["rm", "-rf", tmp], check=False)))
     if p.get("files"):
         me.run(["tee", f"{tmp}/check.txt"], stdin=f"fleet check {rid}\n")
         f = me.orch_json(w["folder"], "publish", "file", f"{tmp}/check.txt", "--days", "1")
         if f.get("id"):
-            cleanup.append(
-                lambda fid=f["id"]: me.orch_cmd(w["folder"], "publish", "delete", fid, check=False)
-            )
+            cleanup.append((f"{w['name']}: file share",
+                            lambda fid=f["id"]: me.orch_cmd(w["folder"], "publish", "delete", fid, check=False)))  # fmt: skip
             status, _ = sysm.get(f["url"].rstrip("/") + "/meta")
             out.append(_line(f"{w['name']}: file share", status == 200, f"link answers {status}"))
         else:
@@ -180,7 +189,8 @@ def publish_items(w: dict, me, sysm, rid: str, cleanup: list, out: list) -> None
         me.orch_json(w["folder"], "publish", "new", "static", app)
         a = me.orch_json(w["folder"], "publish", "app", app, "--days", "1")  # opened by its link with key
         if a.get("name"):
-            cleanup.append(lambda n=a["name"]: me.orch_cmd(w["folder"], "publish", "delete", n, check=False))
+            cleanup.append((f"{w['name']}: app",
+                            lambda n=a["name"]: me.orch_cmd(w["folder"], "publish", "delete", n, check=False)))  # fmt: skip
             # the link moves (302) to the app's own address on the same server: follow it there
             status, _ = sysm.get(a.get("link") or a.get("url", ""), follow=True)
             out.append(_line(f"{w['name']}: app", status == 200, f"{a.get('status')}, answers {status}"))
@@ -227,6 +237,32 @@ def _guarded(out: list, name: str, fn, *args) -> None:
         out += x
 
 
+def _why(r) -> str:
+    """The first line a failed removal said (its error, never more than one line)."""
+    for text in (getattr(r, "stderr", "") or "", getattr(r, "stdout", "") or ""):
+        try:
+            err = json.loads(text).get("error")
+        except (ValueError, AttributeError):
+            err = None
+        line = str(err or next((x for x in text.splitlines() if x.strip()), "")).strip()
+        if line:
+            return line[:120]
+    return f"exit {getattr(r, 'returncode', '?')}"
+
+
+def remove_items(cleanup: list) -> list[str]:
+    """Removes the test items, newest first; every item gets its try. Returns what stayed, with why."""
+    left = []
+    for label, undo in reversed(cleanup):
+        try:
+            r = undo()
+            if getattr(r, "returncode", 0):
+                left.append(f"{label} ({_why(r)})")
+        except Exception as e:  # noqa: BLE001 - every item gets its try
+            left.append(f"{label} ({type(e).__name__}: {str(e)[:100]})")
+    return left
+
+
 def inside(ff: FleetFile, sysm, store, as_user, private_ip: str | None, rid: str, with_agent: bool = True,
            d: Path | None = None) -> list[dict]:  # fmt: skip
     """Every check that runs on the server; test items are removed whatever happens."""
@@ -250,16 +286,9 @@ def inside(ff: FleetFile, sysm, store, as_user, private_ip: str | None, rid: str
             elif (w.get("model") or {}).get("source") == "api":
                 out.append(_line(f"{w['name']}: helper model answers", None, "skipped"))
     finally:
-        left = 0
-        for undo in reversed(cleanup):
-            try:
-                r = undo()
-                left += bool(getattr(r, "returncode", 0))
-            except Exception:  # noqa: BLE001 - every item gets its try
-                left += 1
-        out.append(
-            _line("test items removed", left == 0, "all" if not left else f"{left} could not be removed")
-        )
+        left = remove_items(cleanup)
+        out.append(_line("test items removed", not left, "all" if not left else
+                         f"{len(left)} could not be removed: " + "; ".join(left)[:300]))  # fmt: skip
     return out
 
 

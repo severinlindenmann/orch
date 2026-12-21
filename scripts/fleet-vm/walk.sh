@@ -220,20 +220,24 @@ chmod 600 "$W"/user-data*
 { echo "${BOOT#*=}"; ox cat /root/walk/t.key; ox cat /root/walk/o.key; ox sed -n 3p /root/walk/store; } > "$W/secret-values"
 chmod 600 "$W/secret-values"
 
+wait_up() {  # the server's agent answers and cloud-init ended; the incus agent of a slow nested VM can drop for a
+  # while (seen after a reboot: 25 min), so ask again, up to 2 h
+  local st=""
+  for _ in $(seq 1 720); do
+    st=$(tx cloud-init status 2>/dev/null | awk '/^status:/{print $2}')
+    case "$st" in done|error|disabled|degraded) return 0 ;; esac
+    sleep 10
+  done
+  return 1
+}
+
 boot() {  # $1 = phase name: launch the server from the user-data, wait for cloud-init, read the marker
   say "boot $1: $T from $IMAGE"
   incus launch "$IMAGE" "$T" --vm -c limits.memory="${WALK_MEMORY:-3GiB}" -c limits.cpu="${WALK_CPU:-2}" \
     -c security.secureboot=false -d root,size="${WALK_DISK:-16GiB}" \
     -c cloud-init.user-data="$(cat "$W/user-data.mime")" >/dev/null || { R "FAIL $1: launch"; return 1; }
   local t0=$(date +%s)
-  for _ in $(seq 1 300); do tx true >/dev/null 2>&1 && break; sleep 3; done
-  # wait for cloud-init to end; the incus agent of a slow nested VM can drop for a while, so ask again (up to 2 h)
-  local st=""
-  for _ in $(seq 1 720); do
-    st=$(tx cloud-init status 2>/dev/null | awk '/^status:/{print $2}')
-    case "$st" in done|error|disabled|degraded) break ;; esac
-    sleep 10
-  done
+  wait_up
   R "$1: cloud-init $(tx cloud-init status 2>&1 | tail -1) after $(( $(date +%s) - t0 )) s"
   R "$1: result marker $(tx cat /var/lib/orch-fleet/result.json 2>/dev/null | python3 -c 'import json,sys
 d=json.load(sys.stdin); print({k: d.get(k) for k in ("ok", "failed", "again", "steps")})' 2>&1)"
@@ -329,9 +333,14 @@ R "kill: third apply exit $?, last line: $(tail -1 "$W/after-kill-2.log")"
 collect kill
 
 say "reboot"
+t0=$(date +%s)
 incus restart "$T" >/dev/null
-for _ in $(seq 1 300); do tx true >/dev/null 2>&1 && break; sleep 3; done
-tx timeout 900 cloud-init status --wait >/dev/null 2>&1
+wait_up || R "FAIL reboot: the server's agent or cloud-init did not answer in 2 h"
+R "reboot: up after $(( $(date +%s) - t0 )) s"
+# the services start after cloud-init on a slow VM: give them up to 15 min, then the dashboards and handshake 60 s
+for _ in $(seq 1 90); do
+  tx sh -c 'for u in orch-relay orch-publish caddy; do systemctl is-active -q $u || exit 1; done' && break; sleep 10
+done
 sleep 60  # the dashboards and the handshake after a boot
 R "reboot: services $(tx sh -c 'for u in orch-relay orch-publish caddy; do printf "%s=%s " $u $(systemctl is-active $u); done'), wt0 $(tx wg show wt0 latest-handshakes 2>/dev/null | awk '{print ($2 > 0 ? "handshake" : "no handshake")}'), ufw $(tx ufw status 2>/dev/null | head -1)"
 check reboot
