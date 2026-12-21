@@ -774,6 +774,7 @@ def _write(root: Path, ticket: dict) -> None:
     """Lock-free atomic write (tmp + fsync + os.replace). Callers hold the lock. The temp file names the
     ticket, so the next writer cleans up after a writer that was killed before the replace."""
     drop_link_keys(ticket, _own_link_secrets(root))
+    settle_waits(ticket)
     p = ticket_path(root, ticket["id"])
     people.stamp_lines(root, history.created_lines(ticket))  # new lines name the person and device (list on)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -2535,6 +2536,11 @@ def agent_stopped(
             return NO_WRITE
         if ticket["status"] != "active" or (still_running is not None and still_running()):
             return NO_WRITE
+        left = waits_of(ticket)
+        if left:  # ORCH-4656: one of several waits woke it; the run ended, it waits on the others again
+            ticket["status"], ticket["waiting_on"] = "waiting", wait_head(left)
+            add_history(ticket, by, "Waiting again " + "; ".join(wait_words(w) for w in left))
+            return True
         ticket["status"] = "ready"
         ticket["waiting_on"] = None
         if say:
@@ -2680,6 +2686,10 @@ def set_status(
             add_history(ticket, actor, f"Superseded by {other}")
         if target in ("open", "ready") and not actor.startswith("agent:"):
             ticket.pop("started", None)
+        if target in ("open", "ready"):  # ORCH-4656: moved out of waiting by hand: no wait comes back
+            ticket.pop("waits", None)
+        elif target == "active" and ticket["status"] == "waiting" and waits_of(ticket):
+            ticket[AFTER_RUN] = True  # woken (the time pass: --clear --until, then active): the rest stay
         if target != "waiting":
             ticket["waiting_on"] = None
         elif isinstance(ticket.get("waiting_on"), dict):
@@ -6184,18 +6194,23 @@ def wait(
     clear: bool = False,
     event: str | None = None,
     workspace: str | None = None,
+    also: bool = False,
 ) -> dict:
     """Generic waiting: the core records waiting_on and never promises that something wakes the ticket.
     event (ORCH-4060): for a wait on a ticket, review (the default) or done; see orch/startwhen.py.
     workspace (ORCH-4062): the ticket is one of that connected workspace; it is asked by relay (orch/watch.py)
-    to tell this workspace when the event happens."""
+    to tell this workspace when the event happens.
+    also (ORCH-4656): keep the waits the ticket has and add this one (`waits`); without it the new wait
+    replaces them. clear with --until/--on removes only that wait; the ticket keeps waiting on the others."""
     if event is not None and not (isinstance(on, str) and on.startswith("ticket:")):
         raise Refused("--event goes with --on ticket:<key>.")
     if workspace is not None and not (isinstance(on, str) and on.startswith("ticket:")):
         raise Refused("--workspace goes with --on ticket:<key>.")
+    if also and clear:
+        raise Refused("--also adds a wait; --clear takes waits away. Use one of them.")
+    if clear and (until or on):
+        return _clear_one(root, tid, until, on, workspace, by)
     if clear:
-        if until or on:
-            raise Refused("--clear cannot be combined with --until or --on.")
         from orch import runs  # runs imports tickets
 
         # ORCH-4047: a cleared wait hands the ticket back to the dispatcher (To do); Working only while a
@@ -6205,6 +6220,7 @@ def wait(
         def op(ticket):
             from orch import parked
 
+            ticket.pop("waits", None)  # ORCH-4656: --clear clears every wait
             w, still = ticket.get("waiting_on"), _open_questions(ticket)
             if (
                 still
@@ -6222,34 +6238,7 @@ def wait(
             add_history(ticket, by, "Wait cleared")
 
         return apply_op(root, tid, op, by=by)[0]
-    if bool(until) == bool(on):
-        raise Refused("Use exactly one of --until <time> or --on <kind>:<ref>.")
-    if until:
-        w = waiting_value("time", until=until)
-        from .net import when as _local_when
-
-        note = f"Waiting until {_local_when(w['until'])}"
-    else:
-        kind, sep, ref = on.partition(":")
-        if not sep or kind not in WAIT_KINDS or kind == "time":
-            raise Refused(
-                "--on needs <kind>:<ref>, kind ticket, pr, question or external. For a time: --until."
-            )
-        w = waiting_value(kind, ref)
-        if kind == "pr":
-            _check_pr_wait(root, load(root, tid), w["ref"])
-        note = f"Waiting on {kind} {w['ref']}"
-        if kind == "ticket" and workspace is not None:  # ORCH-4062: a ticket of another workspace
-            from orch import startwhen, watch
-
-            w = watch.value(root, w["ref"], workspace, event or startwhen.DEFAULT)
-            note = watch.note(root, w)
-        elif kind == "ticket":  # ORCH-4060: an event, and no wait that can never fire right
-            from orch import startwhen
-
-            startwhen.check(root, load(root, tid)["id"], w["ref"], event or startwhen.DEFAULT)
-            w = startwhen.value(w["ref"], event or startwhen.DEFAULT)
-            note = startwhen.note(w, root)
+    w, note = _new_wait(root, tid, until, on, event, workspace)
 
     if _preparing_agent(root, tid, by):
         raise Refused(PREPARE_NO_STATUS)
@@ -6258,12 +6247,31 @@ def wait(
 
     def op2(ticket):
         replaced.clear()  # apply_op may run it again on a newer revision
-        old = ticket.get("waiting_on")
+        old = waits_of(ticket)
+        cur = ticket.get("waiting_on")
+        if isinstance(cur, dict) and plain_wait(cur) and cur not in old:
+            old = [*old, cur]
+        if also:
+            # set rules: one time wait at most (a new time replaces the old one), one entry per thing
+            gone = [x for x in old if x.get("kind") == "time" and w["kind"] == "time" and x != w]
+            keep = [x for x in old if x not in gone and _wait_id(x) != _wait_id(w)]
+            ws = [*keep, w]
+            ticket["waits"] = ws
+            ticket["waiting_on"] = wait_head(ws)
+            ticket["status"] = "waiting"
+            line = note + (f", and {'; '.join(wait_words(x) for x in keep)}" if keep else "")
+            if gone:
+                replaced["words"] = "; ".join(wait_words(x) for x in gone)
+                line += f" (it replaced the wait {replaced['words']}: a ticket keeps one time)"
+            add_history(ticket, by, line)
+            return
+        ticket.pop("waits", None)
         ticket["waiting_on"] = w
         ticket["status"] = "waiting"
-        if isinstance(old, dict) and old.get("kind") != "question" and _wait_id(old) != _wait_id(w):
-            # ORCH-4626: a ticket keeps one wait; the one it replaces is said, never dropped in silence
-            replaced["words"] = wait_words(old)
+        gone = [x for x in old if _wait_id(x) != _wait_id(w)]
+        if gone:
+            # ORCH-4626: the waits it replaces are said, never dropped in silence (--also keeps them)
+            replaced["words"] = "; ".join(wait_words(x) for x in gone)
             add_history(ticket, by, f"{note} (it replaced the wait {replaced['words']})")
         else:
             add_history(ticket, by, note)
@@ -6281,9 +6289,158 @@ def wait(
     return out
 
 
+def _new_wait(
+    root: Path, tid: str, until: str | None, on: str | None, event: str | None, workspace: str | None
+) -> tuple[dict, str]:
+    """The wait `orch wait` asks for, checked, and its history line."""
+    if bool(until) == bool(on):
+        raise Refused("Use exactly one of --until <time> or --on <kind>:<ref>.")
+    if until:
+        w = waiting_value("time", until=until)
+        from .net import when as _local_when
+
+        return w, f"Waiting until {_local_when(w['until'])}"
+    kind, sep, ref = on.partition(":")
+    if not sep or kind not in WAIT_KINDS or kind == "time":
+        raise Refused("--on needs <kind>:<ref>, kind ticket, pr, question or external. For a time: --until.")
+    w = waiting_value(kind, ref)
+    if kind == "pr":
+        _check_pr_wait(root, load(root, tid), w["ref"])
+    note = f"Waiting on {kind} {w['ref']}"
+    if kind == "ticket" and workspace is not None:  # ORCH-4062: a ticket of another workspace
+        from orch import startwhen, watch
+
+        w = watch.value(root, w["ref"], workspace, event or startwhen.DEFAULT)
+        note = watch.note(root, w)
+    elif kind == "ticket":  # ORCH-4060: an event, and no wait that can never fire right
+        from orch import startwhen
+
+        startwhen.check(root, load(root, tid)["id"], w["ref"], event or startwhen.DEFAULT)
+        w = startwhen.value(w["ref"], event or startwhen.DEFAULT)
+        note = startwhen.note(w, root)
+    return w, note
+
+
+def _clear_one(
+    root: Path, tid: str, until: str | None, on: str | None, workspace: str | None, by: str
+) -> dict:
+    """ORCH-4656: `orch wait <id> --clear --until <t>|--on <kind:ref>`: only that wait goes (a time wait by
+    its kind: there is one at most); the ticket keeps waiting on the others, or is cleared when none left."""
+    if until and on:
+        raise Refused("Use one of --until or --on with --clear.")
+    if until:
+
+        def match(x):
+            return x.get("kind") == "time"
+    else:
+        kind, sep, ref = (on or "").partition(":")
+        if not sep or kind not in WAIT_KINDS or kind in ("time", "question"):
+            raise Refused("--on needs <kind>:<ref>, kind ticket, pr or external. For a time: --until.")
+        ref = waiting_value(kind, ref)["ref"]
+
+        def match(x):
+            return (
+                x.get("kind") == kind
+                and str(x.get("ref") or "").casefold() == ref.casefold()
+                and (workspace is None or x.get("workspace") == workspace)
+            )
+
+    t = load(root, tid)
+    ws = waits_of(t)
+    if not any(match(x) for x in ws):
+        raise Refused(
+            f"{t.get('key') or t['id']} does not wait on that. It waits "
+            + ("; ".join(wait_words(x) for x in ws) if ws else "on nothing")
+            + "."
+        )
+    if all(match(x) for x in ws):
+        return wait(root, tid, None, None, by, clear=True)
+
+    def op(ticket):
+        left = [x for x in waits_of(ticket) if not match(x)]
+        gone = [x for x in waits_of(ticket) if match(x)]
+        if not gone:
+            return NO_WRITE
+        ticket["waits"] = left
+        cur = ticket.get("waiting_on")
+        if ticket["status"] == "waiting" and (not isinstance(cur, dict) or plain_wait(cur)):
+            ticket["waiting_on"] = wait_head(left)
+        add_history(
+            ticket,
+            by,
+            f"Wait {'; '.join(wait_words(x) for x in gone)} removed; it still waits "
+            + "; ".join(wait_words(x) for x in left),
+        )
+
+    return apply_op(root, tid, op, by=by)[0]
+
+
 def _wait_id(w: dict) -> tuple:
     """What a wait waits for (kind and time or ref), without when it was set."""
     return (w.get("kind"), w.get("until") if w.get("kind") == "time" else w.get("ref"), w.get("workspace"))
+
+
+def plain_wait(w) -> bool:
+    """A wait a person or helper set with `orch wait` (a time, a ticket, a pull request, something outside);
+    not a question, an epic's sub-tickets or a start that core holds (sign-in, a failed start, an add-on)."""
+    return (
+        isinstance(w, dict)
+        and w.get("kind") in ("time", "ticket", "pr", "external")
+        and w.get("start") is not True
+        and w.get("signin") is not True
+        and not isinstance(w.get("hold"), str)
+    )
+
+
+def waits_of(ticket: dict) -> list[dict]:
+    """ORCH-4656: every wait the ticket keeps. Several (`orch wait --also`) are in `waits`; there they stay
+    while a run that one of them woke works (status not Waiting), and count again once it ends. One wait is
+    only `waiting_on`, as before (every older reader and writer keeps working)."""
+    ws = ticket.get("waits")
+    if isinstance(ws, list) and ws:
+        return [w for w in ws if plain_wait(w)]
+    w = ticket.get("waiting_on")
+    return [w] if ticket.get("status") == "waiting" and plain_wait(w) else []
+
+
+def active_waits(ticket: dict) -> list[dict]:
+    """The waits that can wake the ticket now: it is Waiting on them, not on a question or a held start."""
+    if ticket.get("status") != "waiting" or not plain_wait(ticket.get("waiting_on")):
+        return []
+    return waits_of(ticket)
+
+
+def wait_head(ws: list[dict]) -> dict:
+    """The one wait shown as `waiting_on`: the time, else the newest."""
+    return next((w for w in ws if w.get("kind") == "time"), ws[-1])
+
+
+AFTER_RUN = "waits_after_run"  # set by a wake that kept the other waits: they count again after the run
+
+
+def settle_waits(ticket: dict) -> None:
+    """In the one write path (ORCH-4656): `waiting_on` follows `waits`. Review, Done and Dropped clear them;
+    a writer that only knows `waiting_on` (an older orch, a sync, a park) and set another wait replaced them
+    all, as a ticket with one wait always did. A list of one stays: the wait left after one fired."""
+    if "waits" not in ticket:
+        return
+    ws = ticket.get("waits")
+    ws = [w for w in ws if plain_wait(w)] if isinstance(ws, list) else []
+    cur, status = ticket.get("waiting_on"), ticket.get("status")
+    if (
+        not ws
+        or status in ("review", *CLOSED)
+        or (plain_wait(cur) and cur not in ws)
+        or (status != "waiting" and ticket.get(AFTER_RUN) is not True)
+    ):  # the last: not Waiting, and no wake of one of them kept the rest (an older orch cleared the wait)
+        ticket.pop("waits", None)
+        ticket.pop(AFTER_RUN, None)
+        return
+    if status == "waiting":
+        ticket.pop(AFTER_RUN, None)
+    if ticket.get("status") == "waiting" and (cur is None or plain_wait(cur)):
+        ticket["waiting_on"] = wait_head(ws)
+    ticket["waits"] = ws
 
 
 def wait_words(w: dict) -> str:
@@ -6302,20 +6459,31 @@ def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wa
     """Compare-and-clear under the ticket lock (ORCH-4060): clear the wait only while the ticket still
     waits on exactly `expected`. True for the one call that cleared it, so a start that follows happens
     once, however many passes or clicks race for it. Like `wait --clear` (ORCH-4047) the ticket is back in
-    To do unless a helper still runs on it."""
+    To do unless a helper still runs on it. ORCH-4656: with several waits only `expected` goes; the others
+    stay on the ticket and count again when the run it woke ends."""
     from orch import runs  # runs imports tickets
 
     back = "active" if runs.held(root, load(root, tid)["id"]) else "ready"
 
     def op(ticket):
-        if ticket.get("status") != "waiting" or ticket.get("waiting_on") != expected:
+        if ticket.get("status") != "waiting" or expected not in active_waits(ticket):
             return NO_WRITE
+        left = [x for x in waits_of(ticket) if x != expected]
+        if left:
+            ticket["waits"], ticket[AFTER_RUN] = left, True
+        else:
+            ticket.pop("waits", None)
         ticket["waiting_on"] = None
         ticket["status"] = back
-        add_history(ticket, by, line)
+        add_history(
+            ticket, by, line + (f" (it still waits {'; '.join(wait_words(x) for x in left)})" if left else "")
+        )
         return True
 
     return apply_op(root, tid, op, by=by)[1] is True
+
+
+wake_wait = clear_wait_if  # the one compare-and-remove every waker uses (ORCH-4656)
 
 
 def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person: bool = False) -> dict:
@@ -6372,6 +6540,8 @@ def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person:
             ticket["waiting_on"] = w
         if status != "waiting":
             ticket["waiting_on"] = None
+        if status in ("open", "ready"):  # ORCH-4656: moved out of waiting by hand: no wait comes back
+            ticket.pop("waits", None)
         _keep_superseded(ticket, status, other, "superseded_by" in obj)
         old, ticket["status"] = ticket["status"], status
         note = f" (status {old} -> {status})" if old != status else ""

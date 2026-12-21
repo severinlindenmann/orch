@@ -32,10 +32,18 @@ def test_set_left_then_count_down_by_reported_spend(cli, ws, no_switcher):
     row = next(r for r in d["accounts"] if r["label"] == "Claude API key 1")
     c = row["credit"]
     assert (c["set"], c["spent_since"], c["left"]) == (100, 4.75, 95.25)
-    assert c["spent_today"] == 4.75 and c["spent_month"] == 4.75
+    # the day of the figure, not of the clock now: the clock job starts at 23:59:40 and the day may turn mid-test
+    day = datetime.fromisoformat(c["set_at"]).astimezone().strftime("%Y-%m-%d")
+    before = datetime.now().astimezone().strftime("%Y-%m-%d")
     code, out, _ = cli("list")
-    day = datetime.now().astimezone().strftime("%Y-%m-%d")
-    assert f"left: $95.25 (set on {day}, minus $4.75 spent since); spent today $4.75, this month $4.75" in out
+    after = datetime.now().astimezone().strftime("%Y-%m-%d")
+    if before == day:  # the json list ran before `before`, so on the day of the spends too
+        assert c["spent_today"] == 4.75 and c["spent_month"] == 4.75
+    assert f"left: $95.25 (set on {day}, minus $4.75 spent since)" in out
+    if before == after == day:  # still the day of the spends: today and this month count them
+        assert "spent today $4.75, this month $4.75" in out
+    elif before == after:  # a new day: nothing spent today yet
+        assert "spent today $0, " in out
 
 
 def test_setting_again_starts_the_count_from_the_new_figure(cli, ws, no_switcher):
