@@ -11,13 +11,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
-from orch import procs, syncgate, tickets
+from orch import macheld, procs, syncgate, tickets
 from orch.errors import Refused as CoreRefused
 
 from . import cli, history, incoming, merge, paths, pause, records, repo, scan, stagecache
 from . import problems as storage
 
 MB = 1_000_000
+MAC_HELD = "kept on this computer: files from your Mac never leave it"
 
 
 class Busy(repo.Refused):
@@ -343,6 +344,8 @@ def stage(root, head, index, state, now):
     generals, preserved = set(), set()
     odd = 0
     left = cli.read(root, "left-out")  # Leave it out (pause.leave_out): checked per path against its bytes
+    unreadable_told = False
+    mac_held = macheld.hashes(root)  # files from This Mac (None: the list cannot be read, hold them all)
     spent = set()  # allowed ticket deletions used in this pass (ORCH-3833)
     for path in sorted(names):
         if any(path.startswith(f"tickets/{tid}/") for tid in preserved):
@@ -386,6 +389,17 @@ def stage(root, head, index, state, now):
                         continue
                 if path in left and pause.left_out(root, path, p.read_bytes()):
                     continue  # a person left exactly these bytes out: they stay here (the index keeps HEAD's)
+                if paths.ARTIFACT.fullmatch(path) and (
+                    mac_held is None or (mac_held and macheld.digest(p.read_bytes()) in mac_held)
+                ):
+                    # mac.md §2.1: a file from This Mac stays on this computer (security review ORCH-4659 L1);
+                    # while orch cannot read that list, no ticket file goes out (fail closed)
+                    if mac_held is None and not unreadable_told:
+                        unreadable_told = True
+                        state["skipped"].append(macheld.UNREADABLE_TEXT)
+                    elif mac_held and path not in old:
+                        state["skipped"].append(f"{path}: {MAC_HELD}")
+                    continue
                 to_add.append(path)
             except FileNotFoundError:
                 if paths.TICKET.fullmatch(path):

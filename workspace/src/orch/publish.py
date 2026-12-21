@@ -17,7 +17,7 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from orch import net, secretscan, term
+from orch import macheld, net, secretscan, term
 from orch.errors import Refused
 
 MAGIC = b"OPF1"
@@ -620,6 +620,8 @@ def bundle(folder: Path, report: dict | None = None, root: Path | None = None) -
         raise Refused("The folder is bigger than 100 MB.")
     # ORCH-4021 (owner, R5.2): what is inside the files is not scanned; the names were, above
     datas = [p.read_bytes() for _, p in files]
+    for (r, _), d in zip(files, datas, strict=True):  # mac.md §2.1: a file from This Mac never leaves
+        macheld.refuse_if_held(root, d, r)
     index = {
         "v": 1,
         "entry": "index.html" if "index.html" in pages else pages[0],
@@ -676,6 +678,7 @@ def _file_content(root: Path, path: Path, shown: dict) -> tuple[bytes, str]:
     else:
         content = path.read_bytes()
         scan_names(root, [], path.name)  # the name only: contents are not scanned (ORCH-4021, R5.2)
+        macheld.refuse_if_held(root, content, path.name)  # mac.md §2.1: a file from This Mac never leaves
         if why := _left_out_why(
             root, path
         ):  # ORCH-4024: what a folder share leaves out is never shared alone
@@ -1592,6 +1595,7 @@ def pack(
                     info = tarfile.TarInfo(rel)
                 else:
                     raw = p.read_bytes()
+                    macheld.refuse_if_held(root, raw, rel)  # mac.md §2.1: a file from This Mac never leaves
                     info = tar.gettarinfo(str(p), arcname=rel)
                 info.size = len(raw)
                 # R5.2: nothing about this computer's account travels in the archive (tar keeps the owner's

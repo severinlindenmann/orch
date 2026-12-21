@@ -123,6 +123,11 @@ never with the chat rows, and deletes the row when it is done and after 24 h at 
   hop only. A helper that quotes such text in a chat message is the same case as a helper that quotes a mail: the
   secret scan runs, and the helper rule says not to (data from the Mac is never sent on without the person asking).
   The workspace side builds this (ORCH-4452); the relay cannot see it.
+  The same hold covers the other ways out of the workspace: `orch publish` refuses such a file alone, in a shared
+  folder or in an app, and the sync add-on never pushes it to the sync remote (it stays on this computer).
+  The hold is by the exact bytes (SHA-256): a changed copy (another picture format, a crop, a zip, text copied into
+  a new file) is not held, only secret-scanned; the helper rule covers it. If the list of held files
+  (`.orch/local/mac-held.json`) is there but cannot be read, orch sends no file at all until it can (fail closed).
 
 ### 2.2 Ids and what the relay reads
 

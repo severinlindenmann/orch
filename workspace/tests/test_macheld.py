@@ -35,3 +35,45 @@ def test_the_list_keeps_only_hashes_and_never_forgets_one(tmp_path):
     raw = (tmp_path / ".orch" / "local" / "mac-held.json").read_text()
     assert "file 0" not in raw and len(macheld._load(tmp_path)) == 5
     assert macheld.held(tmp_path, b"file 0") and not macheld.held(None, b"file 4")
+
+
+def test_an_unreadable_list_holds_every_file_and_is_never_overwritten(tmp_path):
+    """Security review ORCH-4659 L3: a list that is there but cannot be read fails closed."""
+    (tmp_path / ".orch").mkdir()
+    macheld.add(tmp_path, PNG)
+    p = tmp_path / ".orch" / "local" / "mac-held.json"
+    p.write_text("{not json", encoding="utf-8")
+    assert macheld.held(tmp_path, b"any other file") and macheld.hashes(tmp_path) is None
+    with pytest.raises(Refused, match="cannot read its list"):
+        relay.scan_blob(b"any other file", root=tmp_path)
+    with pytest.raises(Refused, match="cannot read its list"):
+        macheld.add(tmp_path, b"new from the Mac")
+    assert p.read_text(encoding="utf-8") == "{not json"  # the old hashes are not written over
+    p.unlink()  # no list at all: nothing came from the Mac yet
+    assert not macheld.held(tmp_path, b"any other file") and macheld.hashes(tmp_path) == frozenset()
+
+
+def test_a_file_from_this_mac_is_never_shared_by_link(tmp_path):
+    """Security review ORCH-4659 M1: orch publish refuses a Mac file alone, in a folder and in an app."""
+    from orch import publish
+
+    (tmp_path / ".orch").mkdir()
+    art = tmp_path / ".orch" / "tickets" / "t_abc123" / "artifacts"
+    art.mkdir(parents=True)
+    shot = art / "mac-screenshot-1.png"
+    shot.write_bytes(PNG)
+    copy = tmp_path / "site" / "pic.png"
+    copy.parent.mkdir()
+    (copy.parent / "index.html").write_text("<img src=pic.png>")
+    copy.write_bytes(PNG)  # a copy under another name, outside the ticket
+    assert publish.check(tmp_path, copy.parent)["kind"] == "folder"  # not held yet: goes
+    macheld.add(tmp_path, PNG, shot.name)
+    for path in (shot, copy, copy.parent):
+        with pytest.raises(Refused, match="came from your Mac") as e:
+            publish.check(tmp_path, path)
+        assert getattr(e.value, "mac_held", False)
+    (copy.parent / "app.toml").write_text('name = "demo"\n')
+    with pytest.raises(Refused, match="came from your Mac"):
+        publish.pack(copy.parent, root=tmp_path, name="demo")
+    copy.write_bytes(PNG + b"x")  # other bytes: shared as before
+    assert publish.check(tmp_path, copy)["kind"] == "file"

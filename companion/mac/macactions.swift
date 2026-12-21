@@ -22,7 +22,7 @@
 // Mac settings (MacLink's `settings.folders`, `macFolderRefusal` decides what can be picked); `mac.status` is
 // answered by MacLink itself. A MacActionHandler adapter maps MacRequest -> `MacActions.run`/`runPut` and
 // MacResult -> MacActionResult (json bytes = JSONSerialization of `json`), with
-// `folders: { link.settings.folders.map { MacPlace(id: $0.id, name: $0.name, path: $0.path) } }`.
+// `folders: { link.settings.folders.map { MacPickedFolder(id: $0.id, name: $0.name, path: $0.path) } }`.
 
 import AppKit
 import CoreGraphics
@@ -90,7 +90,7 @@ func macRealPath(_ path: String) -> String? {
 func macUnder(_ real: String, _ base: String) -> Bool { real == base || real.hasPrefix(base.hasSuffix("/") ? base : base + "/") }
 
 /// A folder the person picked (Companion's MacFolder of ORCH-4451, by its id).
-struct MacPlace: Equatable {
+struct MacPickedFolder: Equatable {
     var id: String  // f_…
     var name: String
     var path: String
@@ -110,7 +110,7 @@ func macBaseOk(_ path: String, home: String = NSHomeDirectory()) -> String? {
 enum MacPathError: Error, Equatable { case bad, blocked, outside, alias, missing }
 
 /// The real file a request names inside a picked folder: no aliases, no link out, nothing blocked on the way.
-func macResolve(_ folder: MacPlace, _ rel: String) -> Result<URL, MacPathError> {
+func macResolve(_ folder: MacPickedFolder, _ rel: String) -> Result<URL, MacPathError> {
     guard let parts = macRelParts(rel) else { return .failure(.blocked) }
     guard macRealPath(folder.path) != nil else { return .failure(.missing) }
     guard let base = macBaseOk(folder.path) else { return .failure(.blocked) }
@@ -175,8 +175,14 @@ func macDocumentKind(name: String, head: Data) -> String? {
     }
 }
 
-/// An Office file with macros inside (vbaProject.bin) is refused even when its name says docx.
-func macHasMacros(_ data: Data) -> Bool { data.range(of: Data("vbaProject.bin".utf8)) != nil }
+/// An Office file that can run or fetch something is refused even when its name says docx: macros
+/// (vbaProject.bin), a template or data source from elsewhere (Word's settings.xml.rels holds attachedTemplate),
+/// links to other workbooks (externalLink), embedded objects (oleObject, embeddings/) and ActiveX. The zip keeps
+/// its entry names uncompressed, so the names are found in the raw bytes (security review ORCH-4659 L5).
+let macOfficeRisky = ["vbaProject.bin", "settings.xml.rels", "externalLink", "oleObject", "embeddings/", "activeX"]
+func macHasMacros(_ data: Data) -> Bool {
+    macOfficeRisky.contains { data.range(of: Data($0.utf8)) != nil }
+}
 
 /// The name a put file gets: no "/", ":", control or direction-changing characters, no leading dots, at most 120.
 func macCleanPutName(_ name: String) -> String? {
@@ -260,13 +266,13 @@ final class MacPuts {
 final class MacActions {
     let puts: MacPuts
     /// The folders the person picked and the apps that may be opened (Companion's Mac settings, ORCH-4451).
-    var folders: () -> [MacPlace]
+    var folders: () -> [MacPickedFolder]
     var apps: () -> [String]
     var hiddenApps: () -> Set<String> = { macHiddenApps }
     var tell: ((String, [String], String, @escaping (String?) -> Void) -> Void)?
     var downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
 
-    init(puts: MacPuts, folders: @escaping () -> [MacPlace], apps: @escaping () -> [String] = { [] }) {
+    init(puts: MacPuts, folders: @escaping () -> [MacPickedFolder], apps: @escaping () -> [String] = { [] }) {
         self.puts = puts
         self.folders = folders
         self.apps = apps
@@ -291,7 +297,7 @@ final class MacActions {
     }
 
     // ---- files
-    private func folder(_ args: [String: Any]) -> MacPlace? {
+    private func folder(_ args: [String: Any]) -> MacPickedFolder? {
         guard let id = args["folder"] as? String else { return nil }
         return folders().first { $0.id == id }
     }
@@ -585,7 +591,7 @@ func macActionsSelftest() -> Int {
     try? FileManager.default.createSymbolicLink(at: base.appendingPathComponent("out"), withDestinationURL: outside)
     try? FileManager.default.createSymbolicLink(at: base.appendingPathComponent("innerlink.txt"),
                                                 withDestinationURL: base.appendingPathComponent("Helvetia/offer.txt"))
-    let f = MacPlace(id: "f_test", name: "Clients", path: base.path)
+    let f = MacPickedFolder(id: "f_test", name: "Clients", path: base.path)
     if case .success(let u) = macResolve(f, "Helvetia/offer.txt") {
         check(macReadChecked(u, base: base.path, max: 100) == Data("offer".utf8), "read through the handle")
     } else { check(false, "a plain file resolves") }
@@ -600,7 +606,7 @@ func macActionsSelftest() -> Int {
     check(macBaseOk(base.path) != nil && macBaseOk(base.appendingPathComponent("Library").path) == nil, "a plain folder, not Library")
     let swapped = tmp.appendingPathComponent("Swapped")
     try? FileManager.default.createSymbolicLink(at: swapped, withDestinationURL: URL(fileURLWithPath: home))
-    check(macResolve(MacPlace(id: "f_swap", name: "Swapped", path: swapped.path), "") == .failure(.blocked),
+    check(macResolve(MacPickedFolder(id: "f_swap", name: "Swapped", path: swapped.path), "") == .failure(.blocked),
           "a picked folder swapped for a link to home is refused")
     let a = MacActions(puts: MacPuts(home: tmp.appendingPathComponent("support")), folders: { [f] })
     do {
@@ -638,6 +644,10 @@ func macActionsSelftest() -> Int {
     }
     check(macDocumentKind(name: "a.md", head: Data("# hi".utf8)) == "text", "markdown")
     check(macHasMacros(Data("PK..word/vbaProject.bin..".utf8)), "macros inside a docx")
+    check(macHasMacros(Data("PK..word/_rels/settings.xml.rels..".utf8)), "a template from elsewhere in a docx")
+    check(macHasMacros(Data("PK..xl/externalLinks/externalLink1.xml..".utf8)), "a link to another workbook")
+    check(macHasMacros(Data("PK..word/embeddings/oleObject1.bin..".utf8)), "an embedded object")
+    check(!macHasMacros(Data("PK..word/document.xml..word/_rels/document.xml.rels..".utf8)), "a plain docx opens")
     check(macCleanPutName("...") == nil && macCleanPutName("a/b:c.pdf") == "abc.pdf", "put names")
     // links
     check(macOpenableURL("https://github.com/x/pull/1") != nil, "https opens")
