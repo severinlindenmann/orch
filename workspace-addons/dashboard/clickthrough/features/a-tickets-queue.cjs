@@ -1,0 +1,75 @@
+// ORCH-4520 (owner approved draft B3 on ORCH-4507): the Tickets page's Queue tab. A ticket in To do shows under Next in
+// line with the ticket that starts after it as a tree under it ("when in Review"); a click on the chain lights it; the
+// person raises Helpers at once and turns Prepare new tickets right away off under More settings (both stay after a
+// reload, both are put back); sets a priority and takes the wait off from the row menus (Don't wait: the ticket joins
+// the line on its own). Pictures at 1280, 1920 and 390 with --out.
+module.exports = {
+  name: 'Tickets: the Queue tab shows the line and its chains, changes start settings and waits',
+  covers: ['page:tickets', 'setting.set', 'prepare.set', 'ticket.edit', 'ticket.wait'],
+  async run({ page, open, reload, act, must, orchAsPerson, shot }) {
+    const id = (...w) => { const out = orchAsPerson(...w, '--json'); try { return JSON.parse(out).id; } catch (e) { return (out.match(/t_[a-z0-9]+/) || [])[0]; } };
+    const k = key => page.locator(`[data-key="${key}"]`);
+    const first = id('ticket', 'new', 'Queue: write the welcome text');
+    const after = id('ticket', 'new', 'Queue: check the welcome text');
+    orchAsPerson('ticket', 'status', first, 'ready');
+    orchAsPerson('wait', after, '--on', 'ticket:' + first, '--event', 'review');
+
+    await open('#tickets?shelf=queue');
+    await k('queue-page').waitFor({ timeout: 15000 });
+    must((await k('shelf-queue').getAttribute('aria-current')) === 'page', 'the Queue tab is not marked');
+    await k('queue-chain-' + first).waitFor({ timeout: 15000 });
+    const chain = k('queue-chain-' + first);
+    must(/Queue: check the welcome text/.test(await chain.innerText()), 'the waiting ticket is not under the one it starts after');
+    must(/when in Review/.test(await chain.innerText()), 'the chain does not say when it starts');
+    must(/helpers? (is|are) working, \d+ tickets? (is|are) in line/.test(await k('queue-say').innerText()), 'the sentence on top is missing');
+    // a click beside the names lights the chain and dims the rest
+    await chain.locator('.chain-tree').click({ position: { x: 4, y: 4 } });
+    must(/is-on/.test(await chain.getAttribute('class')), 'a click on the chain did not light it');
+    await shot('queue', chain);
+
+    // Helpers at once: one click up, stays after a reload, back down
+    const auto = async () => Number(await k('queue-v-auto').innerText());
+    const was = await auto();
+    await act('setting.set', () => k('queue-step-auto1').click());
+    await page.getByText(/orch now starts no more helpers by itself while/).first().waitFor({ timeout: 10000 });
+    await reload();
+    await k('queue-v-auto').waitFor({ timeout: 15000 });
+    must(await auto() === was + 1, 'Helpers at once did not stay one higher after a reload');
+    await act('setting.set', () => k('queue-step-auto-1').click());
+    await reload();
+    await k('queue-v-auto').waitFor({ timeout: 15000 });
+    must(await auto() === was, 'Helpers at once did not go back');
+
+    // More settings: Prepare new tickets right away off, stays off, back on
+    await k('queue-more-btn').click();
+    const prep = k('queue-switch-prepare');
+    must((await prep.getAttribute('aria-checked')) === 'true', 'Prepare new tickets right away is not on at first');
+    await act('prepare.set', () => prep.click());
+    await reload();
+    await k('queue-more-btn').click();
+    await prep.waitFor({ timeout: 15000 });
+    must((await prep.getAttribute('aria-checked')) === 'false', 'Prepare new tickets right away did not stay off');
+    await shot('queue-more', k('queue-more'));
+    await act('prepare.set', () => prep.click());
+    await page.keyboard.press('Escape');
+
+    // the row menu: High priority on the first ticket
+    const menu = async tid => { await k('queue-menu-btn-' + tid).click(); return k('queue-menu-' + tid); };
+    let m = await menu(first);
+    await act('ticket.edit', () => m.getByRole('menuitemradio', { name: 'High' }).click());
+    await reload();
+    m = await menu(first);
+    must((await m.getByRole('menuitemradio', { name: 'High' }).getAttribute('aria-checked')) === 'true', 'High priority did not stay after a reload');
+    await page.keyboard.press('Escape');
+    await page.mouse.click(5, 5);
+
+    // Don't wait: the second ticket leaves the chain and joins the line by itself
+    m = await menu(after);
+    await act('ticket.wait', () => m.getByRole('menuitem', { name: 'Don’t wait' }).click());
+    await reload();
+    await k('queue-chain-' + after).waitFor({ timeout: 15000 });
+    must(!/Queue: check the welcome text/.test(await k('queue-chain-' + first).innerText()), 'after Don’t wait the ticket still hangs under the first one');
+    orchAsPerson('ticket', 'status', first, 'open');
+    orchAsPerson('ticket', 'status', after, 'open');
+  },
+};
