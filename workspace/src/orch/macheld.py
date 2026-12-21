@@ -127,3 +127,19 @@ def refuse_if_held(root: Path | None, data: bytes, name: str = "") -> None:
         e = Refused(f"{name}: {KEPT_TEXT}" if name else KEPT_TEXT)
         e.mac_held = True
         raise e
+
+
+def refuse_any(root: Path | None, named: list[tuple[str, bytes]]) -> None:
+    """refuse_if_held for many files (a shared folder) with one read of the list."""
+    if root is None or not named:
+        return
+    got = hashes(Path(root))
+    if got is None:
+        e = Refused(UNREADABLE_TEXT)
+        e.mac_held = True
+        raise e
+    for name, data in named:
+        if got and digest(data) in got:
+            e = Refused(f"{name}: {KEPT_TEXT}")
+            e.mac_held = True
+            raise e

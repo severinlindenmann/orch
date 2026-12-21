@@ -25,6 +25,20 @@ class Busy(repo.Refused):
     """A writer moved a file during this step: retry next tick (Fable A14: never a substring test)."""
 
 
+_DIGESTS: dict = {}  # (path, size, mtime_ns, inode) -> SHA-256: a file is read for the Mac hold only when it changed
+_DIGESTS_MAX = 20_000
+
+
+def _digest(p, info):
+    key = (str(p), info.st_size, info.st_mtime_ns, info.st_ino)
+    got = _DIGESTS.get(key)
+    if got is None:
+        if len(_DIGESTS) >= _DIGESTS_MAX:
+            _DIGESTS.clear()
+        got = _DIGESTS[key] = macheld.digest(p.read_bytes())
+    return got
+
+
 def unstageable(root, path):
     """True when stage keeps this live file out of the commit (so apply must never wait for it)."""
     try:
@@ -390,7 +404,7 @@ def stage(root, head, index, state, now):
                 if path in left and pause.left_out(root, path, p.read_bytes()):
                     continue  # a person left exactly these bytes out: they stay here (the index keeps HEAD's)
                 if paths.ARTIFACT.fullmatch(path) and (
-                    mac_held is None or (mac_held and macheld.digest(p.read_bytes()) in mac_held)
+                    mac_held is None or (mac_held and _digest(p, info) in mac_held)
                 ):
                     # mac.md §2.1: a file from This Mac stays on this computer (security review ORCH-4659 L1);
                     # while orch cannot read that list, no ticket file goes out (fail closed)

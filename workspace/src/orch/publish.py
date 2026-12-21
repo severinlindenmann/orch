@@ -620,8 +620,7 @@ def bundle(folder: Path, report: dict | None = None, root: Path | None = None) -
         raise Refused("The folder is bigger than 100 MB.")
     # ORCH-4021 (owner, R5.2): what is inside the files is not scanned; the names were, above
     datas = [p.read_bytes() for _, p in files]
-    for (r, _), d in zip(files, datas, strict=True):  # mac.md §2.1: a file from This Mac never leaves
-        macheld.refuse_if_held(root, d, r)
+    macheld.refuse_any(root, [(r, d) for (r, _), d in zip(files, datas, strict=True)])  # mac.md §2.1
     index = {
         "v": 1,
         "entry": "index.html" if "index.html" in pages else pages[0],
