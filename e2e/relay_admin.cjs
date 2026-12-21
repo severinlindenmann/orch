@@ -6,7 +6,7 @@
 const { chromium } = require(require('path').join(process.env.PW_DIR, 'playwright'));
 const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
 const fs = require('fs');
-const [admin, tokenFile, A, B, group, shots] = process.argv.slice(2);
+const [admin, tokenFile, A, B, group, shots, person] = process.argv.slice(2);
 const token = fs.readFileSync(tokenFile, 'utf8').trim();
 
 (async () => {
@@ -80,14 +80,16 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
   out.ruleSaved = true;
   await shot('rules');
 
-  // Phones: a code that can reach A
+  // Phones: a code for a person who has a right on A
   await p.goto(admin + '/admin#phones');
-  // (ORCH-3440, ORCH-4140: New phone code in the top bar opens a panel; a workspace it can reach is found by name and added)
+  // (ORCH-3440, ORCH-4140: New phone code in the top bar opens a panel. ORCH-4504: the phone belongs to a person,
+  // found by name, and reaches what that person may; the Python half made the person with a right on A)
   await mainAction('New phone code').click();
   const ph = p.locator('dialog.sheet[aria-label="New phone code"]');
   await ph.getByLabel('Name', { exact: true }).fill('E2E phone');
-  await ph.getByRole('searchbox', { name: 'Add a workspace' }).fill(A);
-  await ph.getByRole('button', { name: `Add ${A}`, exact: true }).click();
+  await ph.getByRole('searchbox', { name: 'Belongs to' }).fill(person);
+  await ph.locator('.access-hit').filter({ hasText: person }).getByRole('button', { name: 'Choose' }).click();
+  await ph.getByText(`It reaches the workspaces ${person} has a right on`).waitFor({ timeout: 15000 });
   await ph.getByRole('button', { name: 'Show code' }).click();
   await ph.getByText('orch://pair').first().waitFor({ timeout: 15000 });
   out.pairLink = ((await ph.innerText()).match(/orch:\/\/pair\S+/) || [''])[0];

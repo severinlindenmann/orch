@@ -24,7 +24,8 @@ module.exports = {
     };
 
     await open('#tickets?layout=list');
-    await page.locator('[data-key="shelf-tabs"]').waitFor({ timeout: 15000 });
+    // the Ongoing tab shows once the tickets are read (the Queue tab is there from the start)
+    await page.locator('[data-key="shelf-ongoing"]').waitFor({ timeout: 15000 });
     must(await row(repeat).count() === 0, 'the repeating ticket is still among the work');
     must(await row(kept).count() === 1, 'the new ticket is not in Work');
     await act('ticket.edit', () => keep(kept, 'Keep open'));

@@ -4929,6 +4929,33 @@ a.plan-ask:hover{text-decoration:underline}
 .report-card .report-card-q{margin:0;padding:0;background:none;color:var(--text)}
 .report-card-h .chip{margin-left:auto;flex:none}
 .report-card .row{flex-wrap:wrap;gap:var(--s2)}
+/* A connection or key card (ORCH-4590, Chat draft E screen 12): a .report-card whose rows each have their own Copy;
+   the hidden row shows dots until Show, then the value with a countdown (.conn-left) for 30 s. data-state: ready,
+   ended (dashed, values muted), deleted (only the head, the line and Undo), gone (made on another computer). */
+.conn-card{width:100%;max-width:calc(var(--s9)*9);gap:var(--s3)}
+.conn-card .report-card-h{align-items:center}
+.conn-card .report-card-h>.ic-wrap,.conn-card .report-card-h>.ic{flex:none;color:var(--text-muted)}
+.conn-rows{display:grid;margin:0;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2)}
+.conn-row{display:grid;grid-template-columns:calc(var(--s9) + var(--s5)) minmax(0,1fr) auto auto;grid-template-areas:"name value left acts";align-items:center;gap:var(--s1) var(--s2);min-height:var(--s8);padding:var(--s1) var(--s2) var(--s1) var(--s3)}
+.conn-row+.conn-row{border-top:1px solid var(--border)}
+.conn-row dt{grid-area:name;color:var(--text-muted);font-size:var(--fs-meta)}
+.conn-row dd{grid-area:value;margin:0;overflow-wrap:anywhere;font-size:var(--fs-body)}
+.conn-row dd.conn-shown{font-weight:600;user-select:all}
+.conn-left{grid-area:left;display:inline-grid;gap:var(--space-0);width:calc(var(--s9) + var(--s4));font-variant-numeric:tabular-nums}
+.conn-left .progress{height:var(--space-0)}
+.conn-left .progress>span{width:100%;transform-origin:left;transform:scaleX(var(--f,1));transition:transform var(--dur-slow) linear}
+.conn-b{grid-area:acts;display:inline-flex;justify-self:end;gap:var(--s1)}
+.conn-b:empty{display:none}
+.conn-b .btn{min-height:var(--s6)}
+.conn-safe{display:flex;align-items:flex-start;gap:var(--s2);margin:0}
+.conn-safe>.ic-wrap,.conn-safe>.ic{flex:none;width:var(--s3);height:var(--s3);margin-top:var(--space-0)}
+.conn-f{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
+.conn-say{margin:0;color:var(--text)}
+.conn-say:empty{display:none}
+.conn-card:is([data-state=ended],[data-state=deleted],[data-state=gone]){border-style:dashed;background:none}
+.conn-card[data-state=ended] dd{color:var(--text-muted)}
+@media (prefers-reduced-motion:reduce){.conn-left .progress>span{transition:none}}
+@media (max-width:720px){.conn-row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name name" "value acts" "left left";padding-block:var(--s2)}.conn-left{width:100%}.conn-b .btn,.conn-f .btn{min-height:var(--touch)}.conn-f .btn{flex:1 1 auto}}
 @media(max-width:720px){.pane-area{grid-template-columns:minmax(0,1fr)}.pane-divider{display:none}.pane-grip{display:none}.pane{border-width:1px 0 0;border-radius:0}.pane-h .segmented .ic{display:none}.space-chat>.pane-tools{display:none}}
 /* A Space's Chat tab (ORCH-4227): the pane area fills the screen under the tabs; a chat pane is the Live chat with its
    message box at the foot, a terminal pane the Live terminal in the whole body. */
@@ -5040,4 +5067,91 @@ a.plan-ask:hover{text-decoration:underline}
   .wh-list .rlog-item>summary>.badge{grid-column:3;grid-row:2}
   .wh-list .rlog-item>summary>.chev{grid-column:4;grid-row:1}
   .wh-list .rlog-item>summary>.rlog-who{display:none}
+}
+
+/* ---- Queue tab of the Tickets page (20 Dec, ORCH-4520, owner approved draft B3 on ORCH-4507): what runs, what
+   starts next and when, the chains of what starts after what, and the start settings. Built by the dashboard's
+   pages/queue.js. Gallery: Queue tab. ---- */
+.queue-page{display:flex;flex-direction:column;gap:var(--s4);min-width:0;padding-bottom:var(--s8)}
+.queue-say{margin:0;line-height:24px}
+.queue-legend{margin:calc(-1 * var(--s2)) 0 0}
+.queue-body{display:grid;gap:var(--s4);min-width:0;align-content:start}
+.queue-card .card-h h2{margin:0}
+.queue-card .card-h .muted{font-size:var(--fs-meta)}
+/* settings: one compact bar, the rest under More settings */
+.queue-set-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s5);padding:var(--s3) var(--s4)}
+.queue-set-item{display:inline-flex;align-items:center;gap:var(--s2);min-height:32px}
+.queue-set-l{white-space:nowrap}
+.queue-more{position:relative;flex:none;margin-left:auto}
+.queue-pop{padding:0;width:min(380px,calc(100vw - 32px));max-width:none;gap:0}
+.queue-pop-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s3);align-items:center;padding:var(--s2) var(--s4)}
+.queue-pop-row+.queue-pop-row,.queue-pop-foot{border-top:1px solid var(--border)}
+.queue-pop-foot{display:grid;gap:var(--s2);justify-items:start;padding:var(--s3) var(--s4) var(--s2)}
+.queue-pop-foot p{margin:0}
+.queue-budget{width:100%}
+/* a number with a minus and a plus: one click a step */
+.num-step{display:inline-flex;align-items:center;gap:var(--s1);flex:none}
+.num-step-v{min-width:48px;padding:0 var(--s1);text-align:center;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* one ticket as a row: place, name, one quiet line, the ⋯ menu */
+.queue-row{display:flex;align-items:center;gap:var(--s3);min-height:44px;padding:var(--s2) var(--s4)}
+.queue-n{display:grid;place-items:center;flex:none;min-width:24px;height:24px;border-radius:99px;background:var(--surface-3);color:var(--text-muted);font:500 12px/16px var(--font-mono)}
+.queue-main{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--s3);flex:1 1 0;min-width:0}
+.queue-t{display:inline-block;min-height:24px;line-height:24px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);font-weight:500;text-decoration:none}
+.queue-t:hover{text-decoration:underline;text-underline-offset:2px}
+.queue-st{font-size:var(--fs-meta);line-height:16px;color:var(--text-muted)}
+.queue-st:empty{display:none}
+.queue-st.is-warn{color:var(--warning)}
+.queue-menu{position:relative;flex:none}
+.queue-menu .menu-pop{min-width:220px}
+.queue-sep{margin-top:var(--s1);border-top:1px solid var(--border);border-radius:0}
+p.queue-sep{padding-top:var(--s2)}
+.queue-group{border-top:1px solid var(--border-strong)}
+.queue-group h3{margin:0;padding:var(--s3) var(--s4) var(--s1)}
+.queue-wont>summary{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:44px;padding:var(--s2) var(--s4);font-weight:500;color:var(--text-muted);cursor:pointer;list-style:none}
+.queue-wont>summary::-webkit-details-marker{display:none}
+.queue-wont[open]>summary{border-bottom:1px solid var(--border);color:var(--text)}
+.queue-wont-foot{margin:0;padding:var(--s2) var(--s4) var(--s3)}
+.queue-sheet{display:grid;gap:var(--s3)}
+.queue-sheet p,.queue-sheet ol{margin:0}
+.queue-sheet ol{padding-left:20px;display:grid;gap:var(--s1)}
+.queue-wait{display:grid;gap:2px}
+.queue-wait .menu-item[aria-checked=true]{background:var(--surface-2)}
+/* chains: a running or waiting ticket is the root; the tickets that start after it sit under it as a tree. The lines
+   are borders: one vertical line the siblings share, an elbow and a small arrowhead per ticket. */
+.chain+.chain{border-top:1px solid var(--border)}
+.chain{transition:opacity var(--dur-base) var(--ease-out)}
+.chain.has-kids{padding-bottom:var(--s1)}
+.chain-tree{--ind:28px;list-style:none;margin:0 0 0 var(--tx,24px);padding:0 0 0 var(--ind)}
+.chain.is-num>.chain-tree{--tx:28px}
+.chain-tree .chain-tree{--tx:8px}
+.chain-tree>li{position:relative}
+.chain-tree>li::before{content:'';position:absolute;left:calc(-1 * var(--ind));top:0;bottom:0;border-left:1px solid var(--border-strong)}
+.chain-tree>li:last-child::before{bottom:auto;height:20px}
+.chain-row{position:relative;display:flex;align-items:center;gap:var(--s3);min-height:40px;padding:var(--s1) var(--s4) var(--s1) 0}
+.chain-row::before{content:'';position:absolute;left:calc(-1 * var(--ind));top:20px;width:calc(var(--ind) - 8px);border-top:1px solid var(--border-strong)}
+.chain-row::after{content:'';position:absolute;left:-9px;top:16px;border:4.5px solid transparent;border-left:6px solid var(--border-strong);border-right:0}
+.chain-main{display:flex;flex-wrap:wrap;align-items:center;gap:2px var(--s3);flex:1 1 0;min-width:0}
+.chain-sub{display:inline-flex;align-items:center;gap:var(--s2);flex:none}
+.chain.has-kids.is-on,.chain.has-kids:focus-within{background:var(--surface-2);box-shadow:inset 2px 0 var(--brand)}
+.chain.is-on .chain-tree>li::before,.chain.is-on .chain-row::before,.chain.has-kids:focus-within .chain-tree>li::before,.chain.has-kids:focus-within .chain-row::before{border-color:var(--brand)}
+.chain.is-on .chain-row::after,.chain.has-kids:focus-within .chain-row::after{border-left-color:var(--brand)}
+.queue-body:has(.chain.is-on) .chain:not(.is-on){opacity:.55}
+@media (hover:hover){
+  .chain.has-kids:hover{background:var(--surface-2);box-shadow:inset 2px 0 var(--brand)}
+  .chain.has-kids:hover .chain-tree>li::before,.chain.has-kids:hover .chain-row::before{border-color:var(--brand)}
+  .chain.has-kids:hover .chain-row::after{border-left-color:var(--brand)}
+  .queue-body:has(.chain.has-kids:hover) .chain:not(:hover){opacity:.55}
+}
+@media (max-width:720px){
+  .queue-set-item{flex:1 1 100%;justify-content:space-between}
+  .queue-more{margin-left:0}
+  .queue-main{display:grid;gap:2px}
+  .queue-t,.chain .queue-t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:24px}
+  .chain-tree{--ind:12px;--tx:20px}
+  .chain.is-num>.chain-tree{--tx:28px}
+  .chain-tree .chain-tree{--tx:4px}
+  .chain-row{align-items:flex-start;padding-right:var(--s2)}
+  .chain-row::before{width:calc(var(--ind) - 5px)}
+  .chain-row::after{left:-5px;top:16.5px;border-width:3.5px;border-left-width:5px}
+  .chain-main{display:grid;gap:2px;padding-top:6px}
 }

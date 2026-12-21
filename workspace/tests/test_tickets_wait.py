@@ -103,3 +103,31 @@ def test_a_helper_cannot_put_the_start_when_action_on_its_own_question(proj, run
     act = json.dumps({"start_when": {"ref": "X-1", "why": "dropped"}})
     code, _, err = run("ask", tid, "Drop?", "--option", "Drop it too", "--option", "No", "--action", act)
     assert code == 2 and "Only the helper watcher" in err
+
+
+def test_a_wait_that_replaces_another_says_so(proj, run, new_ticket):
+    """ORCH-4626: `orch wait --until` over `--on external:<webhook>` replaced it in silence."""
+    tid = new_ticket("hook")
+    assert run("wait", tid, "--on", "external:wh_t6039zw0of")[0] == 0
+    code, out, _ = run("wait", tid, "--until", "2030-12-23T08:55:00+01:00")
+    assert code == 0
+    assert "replaced the wait on external wh_t6039zw0of" in out and "--also" in out
+    t = tickets.load(proj, tid)
+    assert t["waiting_on"]["kind"] == "time"
+    assert "it replaced the wait on external wh_t6039zw0of" in t["history"][-1]["text"]
+
+
+def test_the_same_wait_again_or_a_first_wait_says_nothing_more(proj, run, new_ticket):
+    tid = new_ticket("hook")
+    code, out, _ = run("wait", tid, "--on", "external:wh_aaaaaaaaaa")
+    assert code == 0 and "replaced" not in out
+    code, out, _ = run("wait", tid, "--on", "external:wh_aaaaaaaaaa")
+    assert code == 0 and "replaced" not in out
+    assert "replaced" not in tickets.load(proj, tid)["history"][-1]["text"]
+
+
+def test_json_output_names_the_replaced_wait(proj, run, new_ticket):
+    tid = new_ticket("hook")
+    assert run("wait", tid, "--until", "2030-12-23T08:55:00+01:00")[0] == 0
+    code, out, _ = run("wait", tid, "--on", "external:wh_bbbbbbbbbb", "--json")
+    assert code == 0 and json.loads(out)["replaced_wait"].startswith("until ")
