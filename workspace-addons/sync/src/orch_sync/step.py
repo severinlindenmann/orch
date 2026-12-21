@@ -25,17 +25,22 @@ class Busy(repo.Refused):
     """A writer moved a file during this step: retry next tick (Fable A14: never a substring test)."""
 
 
-_DIGESTS: dict = {}  # (path, size, mtime_ns, inode) -> SHA-256: a file is read for the Mac hold only when it changed
+# (path, device, inode, size, mtime, ctime) -> SHA-256: a file is read for the Mac hold only when it changed.
+# ctime cannot be set back from user space, so a rewrite in place with its old mtime still misses the cache;
+# a file changed in the last 2 s is never cached (git's racy-clean rule).
+_DIGESTS: dict = {}
 _DIGESTS_MAX = 20_000
 
 
 def _digest(p, info):
-    key = (str(p), info.st_size, info.st_mtime_ns, info.st_ino)
+    key = (str(p), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
     got = _DIGESTS.get(key)
     if got is None:
-        if len(_DIGESTS) >= _DIGESTS_MAX:
-            _DIGESTS.clear()
-        got = _DIGESTS[key] = macheld.digest(p.read_bytes())
+        got = macheld.digest(p.read_bytes())
+        if time.time_ns() - max(info.st_mtime_ns, info.st_ctime_ns) > 2_000_000_000:
+            if len(_DIGESTS) >= _DIGESTS_MAX:
+                _DIGESTS.clear()
+            _DIGESTS[key] = got
     return got
 
 
