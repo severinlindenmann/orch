@@ -70,7 +70,7 @@ def _parser() -> argparse.ArgumentParser:
 def _apply_run(args) -> int:
     import os
 
-    from . import apply, serversetup
+    from . import apply, helpertool, serversetup
 
     if os.geteuid() != 0:  # before anything is read
         raise Refused("orch fleet apply changes users and workspaces: run it as root (sudo), or add --plan.")
@@ -86,6 +86,7 @@ def _apply_run(args) -> int:
         sysm = serversetup.RealSystem()
         private_ip = firewall.if_addr(sysm, ff.server["private_if"])
         apply.shared_orch(ff, sysm, steps)
+        helpertool.install(ff.data["releases"].get("helper_tool"), sysm, steps)
         st = store.open_store(ff.data.get("store"))
         failed = apply.workspaces(ff, sysm, st, serversetup.Paths(), steps, private_ip=private_ip)
         if not failed:

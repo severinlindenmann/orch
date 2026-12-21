@@ -258,6 +258,42 @@
       "sha256"
      ],
      "description": "A pinned release: its version and the SHA-256 of the file per processor type."
+    },
+    "helper_tool": {
+     "type": "object",
+     "additionalProperties": false,
+     "patternProperties": {
+      "^x-": {}
+     },
+     "properties": {
+      "version": {
+       "type": "string",
+       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+      },
+      "sha256": {
+       "type": "object",
+       "additionalProperties": false,
+       "patternProperties": {
+        "^x-": {}
+       },
+       "properties": {
+        "x86_64": {
+         "type": "string",
+         "pattern": "^[0-9a-f]{64}$"
+        },
+        "aarch64": {
+         "type": "string",
+         "pattern": "^[0-9a-f]{64}$"
+        }
+       },
+       "minProperties": 1
+      }
+     },
+     "required": [
+      "version",
+      "sha256"
+     ],
+     "description": "The helper tool (the agent program helpers run) fleet installs once for all users: its version and the SHA-256 of its build per processor type. Needed when a workspace has a model key."
     }
    },
    "required": [

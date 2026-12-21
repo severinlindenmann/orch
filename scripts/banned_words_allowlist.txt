@@ -142,3 +142,4 @@ mobile/OrchMobileTests/PerfWorkTests.swift  # names CryptoKit's Curve25519.Signi
 workspace/tests/test_phone_keep_key.py  # builds phone messages with test_msgtrust's message helper (ORCH-3550)
 # apt syntax for the Caddy package source (fleet add-on, ORCH-4477)
 workspace-addons/fleet/src/orch_fleet/aptline.py
+scripts/fleet-vm/walk.sh             # test harness: the system trust store paths ca-certificates / update-ca-certificates (ORCH-4486)

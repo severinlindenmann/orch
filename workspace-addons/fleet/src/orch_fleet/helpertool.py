@@ -1,0 +1,128 @@
+"""The helper tool (the agent program helpers run) at the version the fleet file pins, once for every user.
+
+Without one no workspace on the server can take its model key (ORCH-4482: "No helper tool here can start on an
+Anthropic key"). The owner's rule (19 Dec, ORCH-4567): fleet installs it, the version is written in the fleet file,
+one install for all users. Like relay and publish, the download must match two checksums: the one in the fleet
+file and the one the tool's own release lists (its manifest). It goes to /opt/orch/fleet/helper-tool/<version>/
+(root's, readable by all) with /usr/local/bin/claude pointing at it, and its own self-update is turned off for
+every user (a pinned version that updates itself is no longer pinned).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+from . import pinned
+from .fleetfile import Refused
+
+DOWNLOADS = "https://downloads.claude.ai/claude-code-releases"
+BASE = pinned.TOOL_BASE / "helper-tool"
+LINK = Path("/usr/local/bin/claude")
+MANAGED = Path("/etc/claude-code/managed-settings.json")  # settings every user's tool reads and cannot change
+PLATFORM = {"x86_64": "linux-x64", "aarch64": "linux-arm64"}
+MAX_TOOL = 600 * 1024 * 1024  # one file of about 330 MB (2.1.352), with room to grow
+VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+
+
+def _manifest_pin(text: str, platform: str) -> str | None:
+    try:
+        sha = json.loads(text)["platforms"][platform]["checksum"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha) else None
+
+
+def _download(sysm, version: str, platform: str, pin: str, dest: Path) -> None:
+    """dest is the checked program: its checksum equals the fleet file's AND the release manifest's."""
+    dest.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    os.chmod(dest.parent, 0o755)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        man = Path(tmp) / "manifest.json"
+        sysm.fetch(f"{DOWNLOADS}/{version}/manifest.json", man, 1024 * 1024)
+        listed = _manifest_pin(man.read_text(encoding="utf-8", errors="replace"), platform)
+        if listed is None:
+            raise Refused(
+                f"The helper tool {version} lists no checksum for {platform}. Nothing was installed."
+            )
+        if listed != pin:
+            raise Refused(f"The checksum of the helper tool {version} in the fleet file differs from its release's "
+                          "own list. Nothing was installed: check which one is right.")  # fmt: skip
+        got = Path(tmp) / "claude"
+        sysm.fetch(f"{DOWNLOADS}/{version}/{platform}/claude", got, MAX_TOOL)
+        if pinned.sha256_file(got) != pin:
+            raise Refused(f"The downloaded helper tool {version} does not match its checksum: the file was "
+                          "changed. Nothing was installed.")  # fmt: skip
+        os.chmod(got, 0o755)
+        os.replace(got, dest)
+
+
+def _point(link: Path, target: Path) -> bool:
+    """link points at target (swapped in one step); True when it changed."""
+    if link.is_symlink() and os.readlink(link) == str(target):
+        return False
+    if link.exists() and not link.is_symlink():
+        raise Refused(f"{link} is a program someone else installed. Remove it (fleet installs the pinned helper "
+                      "tool there), then run again.")  # fmt: skip
+    link.parent.mkdir(parents=True, exist_ok=True)
+    tmp = link.with_name(f".{link.name}.fleet")
+    tmp.unlink(missing_ok=True)
+    tmp.symlink_to(target)
+    os.replace(tmp, link)
+    return True
+
+
+def _no_self_update(managed: Path) -> bool:
+    """DISABLE_AUTOUPDATER=1 in the settings all users get; other settings in that file are kept. True when it
+    changed."""
+    try:
+        data = json.loads(managed.read_text()) if managed.exists() else {}
+    except ValueError:
+        raise Refused(f"{managed} is not valid JSON. Fix or remove it, then run again.") from None
+    if not isinstance(data, dict) or not isinstance(data.get("env", {}), dict):
+        raise Refused(f"{managed} is not a settings file fleet can read. Fix or remove it, then run again.")
+    if data.get("env", {}).get("DISABLE_AUTOUPDATER") == "1":
+        return False
+    data.setdefault("env", {})["DISABLE_AUTOUPDATER"] = "1"
+    managed.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    tmp = managed.with_name(f".{managed.name}.fleet")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, managed)
+    return True
+
+
+def install(
+    release: dict | None, sysm, steps, base: Path = BASE, link: Path = LINK, managed: Path = MANAGED
+) -> str:
+    """The pinned helper tool for all users; a second run with the same version changes nothing, a new version
+    is one change (the old one is removed after the switch)."""
+    if not release:
+        return steps("helper tool", "skipped", "no releases.helper_tool in the file")
+    version = release["version"]
+    if not VERSION_RE.fullmatch(version):  # it names a folder: only the form the file check lets through
+        raise Refused(f"releases.helper_tool.version '{version}' is not a version such as 2.1.352.")
+    arch = sysm.arch()
+    platform = PLATFORM.get(arch)
+    if platform is None:
+        raise Refused(f"The helper tool has no build for this server's processor ({arch}).")
+    pin = pinned._pin("helper_tool", release["sha256"], arch)
+    dest = base / version / "claude"
+    did = []
+    if not pinned._checked(dest, pin):
+        _download(sysm, version, platform, pin, dest)
+        did.append(f"installed {version}")
+    os.chmod(base, 0o755)
+    if _point(link, dest):
+        did.append(f"{link} points at {version}")
+    if _no_self_update(managed):
+        did.append("self-update off for all users")
+    for old in base.iterdir():  # versions no longer pinned
+        if old.name != version and old.is_dir() and not old.is_symlink():
+            shutil.rmtree(old)
+            did.append(f"removed {old.name}")
+    return steps("helper tool", "changed" if did else "ok", "; ".join(did) or version)

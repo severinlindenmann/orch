@@ -180,3 +180,15 @@ def test_apps_need_the_firewall(sample_text, tmp_path):
     assert "apps: kiri" in text
     assert "apps: kiri needs the firewall on" in refused(text)
     assert "needs the firewall on (it keeps apps" not in refused(text.replace("apps: kiri", "apps: none"))
+
+
+def test_a_model_key_needs_the_helper_tool(sample_text):
+    """Without a helper tool no workspace can take its key (ORCH-4567): the file names the one fleet installs."""
+    start = sample_text.index("  helper_tool:")
+    end = sample_text.index("store:")
+    text = sample_text[:start] + "\n" + sample_text[end:]
+    assert "releases needs 'helper_tool'" in refused(text)
+    no_keys = text.replace("source: api, item: model-key-kunde-a, ", "source: subscription, ").replace(
+        "source: api, item: model-key-kunde-b, ", "source: subscription, "
+    )
+    assert "helper_tool" not in refused(no_keys + "\nnope: 1\n")

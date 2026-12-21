@@ -248,7 +248,10 @@ def _check(data: Any, lines: dict) -> dict:
                    "admin ports and the private network): turn it on or set apps: none.")  # fmt: skip
 
     rel = c.mapping(
-        data["releases"], ("releases",), {"orch": 1, "relay": 1, "publish": 1, "kiri": 1}, ("orch",)
+        data["releases"],
+        ("releases",),
+        {"orch": 1, "relay": 1, "publish": 1, "kiri": 1, "helper_tool": 1},
+        ("orch",),
     )
     o = c.mapping(rel["orch"], ("releases", "orch"), {"commit": 1}, ("commit",))
     c.text(o["commit"], ("releases", "orch", "commit"), COMMIT_RE, "the full 40-character commit id")
@@ -263,9 +266,15 @@ def _check(data: Any, lines: dict) -> dict:
     elif "publish" in roles and "kiri" not in rel:  # setup installs Kiri for every publish server
         c.fail(("releases",), "the server has the role publish, which runs on Kiri, so releases needs "
                               "releases.kiri with version and sha256.")  # fmt: skip
-    for k in ("relay", "publish", "kiri"):
+    for k in ("relay", "publish", "kiri", "helper_tool"):
         if k in rel:
             _release(c, rel[k], ("releases", k))
+    keyed = [w for w in data.get("workspaces") or [] if isinstance(w, dict)
+             and isinstance(w.get("model"), dict) and w["model"].get("source") == "api"]  # fmt: skip
+    if keyed and "helper_tool" not in rel:
+        # without a helper tool no workspace can take its key (ORCH-4567): fleet installs the pinned one
+        c.fail(("releases",), "a workspace has a model key, so releases needs 'helper_tool' with version and "
+                              "sha256 (the helper tool fleet installs for all users).")  # fmt: skip
 
     if "store" in data:
         st = c.mapping(

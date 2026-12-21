@@ -44,6 +44,12 @@
    "sha256": {
     "x86_64": "80d7688032dda428a5d1e0eea7ad434d219b770b7d3a0646fd58695e40107755"
    }
+  },
+  "helper_tool": {
+   "version": "2.1.352",
+   "sha256": {
+    "x86_64": "8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa"
+   }
   }
  },
  "store": {

@@ -5,6 +5,8 @@
 # Two workspaces from a fleet file (user, home 0700, linger, orch init, add-ons, model key from the store on stdin,
 # budget and period, helpers only on that key); a second run changes nothing; one changed budget is one change;
 # a workspace whose store item is missing fails alone (exit 1, listed) while the others stay done.
+# ORCH-4567: apply installs the helper tool pinned in the file once for all users (no hand install), a second run
+# leaves it, a new pinned version is one change.
 # RESULT lines are the evidence (out/results.txt).
 set -uo pipefail
 cd /root/test
@@ -17,6 +19,14 @@ R() { echo "RESULT $*" | tee -a "$OUT/results.txt"; }
 say() { echo "== $(date -u +%H:%M:%S) $*"; }
 
 BUDGET_A=${BUDGET_A:-20}
+HELPER=${HELPER:-2.1.352}
+helper() {  # the pinned helper tool (Claude Code's own builds; checksums from its release manifest)
+  case $1 in
+    2.1.352) x=8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa a=c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588 ;;
+    2.1.353) x=6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399 a=c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c ;;
+  esac
+  printf '  helper_tool:\n    version: %s\n    sha256: { x86_64: "%s", aarch64: "%s" }\n' "$1" "$x" "$a"
+}
 ws() {  # the workspaces block: ws a b [c]
   echo "workspaces:"
   for n in "$@"; do
@@ -39,10 +49,10 @@ EOF
 file() {
   local block
   if [ $# -eq 0 ]; then block="workspaces: []"; else block=$(ws "$@"); fi
-  python3 - "$COMMIT" "$block" > /etc/orch-fleet/fleet.yaml <<'PY'
+  python3 - "$COMMIT" "$block" "$(helper "$HELPER")" > /etc/orch-fleet/fleet.yaml <<'PY'
 import sys
 t = open("/root/test/fleet-apply.yaml.in").read()
-print(t.replace("@COMMIT@", sys.argv[1]).replace("@WORKSPACES@", sys.argv[2]), end="")
+print(t.replace("@COMMIT@", sys.argv[1]).replace("@WORKSPACES@", sys.argv[2]).replace("@HELPER@", sys.argv[3]), end="")
 PY
   chmod 600 /etc/orch-fleet/fleet.yaml
 }
@@ -81,10 +91,8 @@ for a in d.get("accounts", []):
 say "packages, the private address, the store"
 export DEBIAN_FRONTEND=noninteractive
 apt-get -q update >/dev/null && apt-get -q install -y git curl python3-yaml >/dev/null
-# the helper tool for every user, as the server's admin installs it (fleet itself does not, yet): without one
-# no workspace can take an Anthropic key ("No helper tool here can start on a Anthropic key")
-apt-get -q install -y nodejs npm >/dev/null && npm install -g -q @anthropic-ai/claude-code >/dev/null 2>&1
-R "setup: helper tool $(command -v claude || echo none) $(claude --version 2>/dev/null | head -1)"
+# no hand-installed helper tool: fleet apply installs the pinned one (ORCH-4567)
+R "setup: helper tool before apply: $(command -v claude || echo none)"
 ip link add wt0 type dummy && ip addr add 100.90.0.10/24 dev wt0 && ip link set wt0 up
 install -d -m 0700 /root/store /etc/orch-fleet
 cat > /usr/local/bin/orch-store-test <<'EOF'
@@ -120,6 +128,11 @@ file a b
 run_apply first
 facts first a b
 
+tool() {  # tool <label>: where the helper tool points, its version as a workspace user, self-update off
+  R "$1: helper tool $(readlink /usr/local/bin/claude || echo none); as ws-a: $(runuser -u ws-a -- env -i HOME=/home/ws-a PATH=/usr/local/bin:/usr/bin:/bin claude --version 2>&1 | head -1); versions kept: $(ls /opt/orch/fleet/helper-tool 2>/dev/null | tr '\n' ' '); self-update off: $(grep -c DISABLE_AUTOUPDATER /etc/claude-code/managed-settings.json 2>/dev/null)"
+}
+tool first
+
 say "2. second run with the same file"
 run_apply second
 
@@ -135,6 +148,13 @@ run_apply missing-key
 R "missing-key: ws-c user $(id -u ws-c >/dev/null 2>&1 && echo made || echo none)"
 BUDGET_A=25 file a b
 run_apply back-to-two
+
+say "6. a new pinned helper tool version"
+HELPER=2.1.353 BUDGET_A=25 file a b
+run_apply helper-new
+tool helper-new
+HELPER=2.1.353 BUDGET_A=25 file a b
+run_apply helper-new-again
 
 say "5. no key value in any log, journal, command line or state file"
 for n in a b; do
