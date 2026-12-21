@@ -275,7 +275,8 @@ oldest first, at most 500 points: the minute tier for `1h` and `1d`, the 15-minu
 
 ### Other surfaces
 
-- `orch monitor needs --json` (`needs = true`): rows for Home and the phone: `monitor:hold` (tone bad, phone),
+- `orch monitor needs --json` (`needs = true`): rows for Home and the phone: `monitor:hold` (tone bad, Home only:
+  never sent to the phone, ORCH-4565),
   `monitor:suggest` (one action button), `monitor:alert`.
 - `orch monitor before-start --json` (`before_start = true`): `{"go": false, "why": "Monitor: ..."}` while a hold
   rule fires and the loop runs; else `{"go": true}`.

@@ -536,7 +536,7 @@ def r17(e):
 def r18(e):
     """The relay admin page like a person (ORCH-895): sign in with the token form, make a group with two workspaces,
     allow one way under Who can do what (with a connection already listed, as in the full run), make a phone code for
-    one workspace; the admin API and a phone pairing with that code show the result. Every page also at 390 wide
+    a person with a right on one workspace; the admin API and a phone pairing with that code show the result. Every page also at 390 wide
     without sideways scrolling. Browser half: relay_admin.cjs."""
     import secrets as _s
 
@@ -558,6 +558,11 @@ def r18(e):
     check(r.status == 200, f"seed a connection: {r}")
     e.cleanup.append(lambda: e.rel.admin.call("PUT", "/admin/api/rules", {"rules": old}))
     group = "R18 " + _s.token_hex(2)
+    # ORCH-4504: a phone code is for a person and reaches what that person may; the page picks this person
+    person = "R18 person " + _s.token_hex(2)
+    r = e.rel.admin.call("POST", "/admin/api/people", {"name": person, "workspaces": {names["R18-Alp"]: "owner"}})
+    check(r.status == 201, f"admin add {person}: {r}")
+    e.cleanup.append(lambda i=r.json()["id"]: e.rel.admin.call("DELETE", f"/admin/api/people/{i}"))
     tok = e.tmp / "r18-admin-token"
     tok.write_text(e.rel.admin.token)
     tok.chmod(0o600)
@@ -568,7 +573,8 @@ def r18(e):
                 e.rel.admin.call("DELETE", f"/admin/api/groups/{g['id']}")
     e.cleanup.append(drop_group)  # also when the browser half fails half way
     try:
-        got = browser_half(e, "relay_admin.cjs", e.rel.admin_url, str(tok), a, b, group, os.environ.get("E2E_SHOTS", ""))
+        got = browser_half(e, "relay_admin.cjs", e.rel.admin_url, str(tok), a, b, group, os.environ.get("E2E_SHOTS", ""),
+                           person)
     finally:
         tok.unlink()
     check(got.get("signedIn") and got.get("groupDone") and got.get("ruleSaved"), f"browser steps: {got}")

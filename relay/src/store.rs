@@ -117,6 +117,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::phonegate::init(c);
     crate::groups::init(c)?;
     crate::subs::init(c)?;
+    crate::subs_seen::init(c)?;
     crate::signgate::init(c)?;
     crate::msgv2::init(c)?;
     crate::webhooks::init(c)?;
@@ -124,7 +125,9 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::idle::init(c)?;
     crate::signin::init(c)?;
     crate::webapp::init(c)?;
+    crate::mac::init(c)?;
     crate::places::init(c)?;
+    crate::gateways::init(c)?;
     Ok(())
 }
 

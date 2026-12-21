@@ -31,7 +31,7 @@ HISTORY_WORD = {
     "updated": "updated by your admin",
     "seen": "marked the new and changed shared skills as seen",
 }
-TARGET = re.compile(r"(skill|instructions|service|login):(orch|workspace|admin|mine):[A-Za-z0-9_.@-]{1,120}")
+TARGET = re.compile(r"(skill|instructions|service|login):(orch|workspace|admin|mine|account):[A-Za-z0-9_.@-]{1,120}")
 HISTORY = Path(".orch") / "addons" / "skills" / "history.jsonl"
 KIND_WORD = {"skills": "Skills", "instructions": "Instructions", "services": "Connected services", "logins": "Logins"}
 

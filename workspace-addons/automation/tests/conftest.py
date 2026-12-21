@@ -46,6 +46,17 @@ elif args[:2] == ["diag", "tickets"]:
     p = root / "diag-tickets.json"
     print(p.read_text() if p.exists() else json.dumps({{"opened": []}}))
     if p.exists(): p.unlink()
+elif args[:3] == ["relay", "webhook", "check"]:  # ORCH-4404: check.json says core's verdict for the call
+    (root / "check-stdin.txt").write_text(sys.stdin.read())
+    p = root / "check.json"
+    if (root / "check-fails").exists(): sys.exit(2)
+    print(p.read_text() if p.exists() else json.dumps({{"checked": False}}))
+elif args[:3] == ["relay", "webhook", "released"] and "--started" in args:
+    p = root / "released.json"; mid = args[args.index("--started") + 1]
+    p.write_text(json.dumps([r for r in json.loads(p.read_text()) if r["message"] != mid])); print("{{}}")
+elif args[:3] == ["relay", "webhook", "released"]:
+    p = root / "released.json"
+    print(p.read_text() if p.exists() else "[]")
 elif args[:2] == ["relay", "inbox"] and "--since" in args:
     p = root / "since.json"
     print(p.read_text() if p.exists() else json.dumps({{"next": int(args[args.index("--since") + 1]), "items": []}}))
@@ -148,7 +159,8 @@ elif args[0] == "ask" and "--take-back" in args:  # like core: the question is s
 elif args[0] == "ask":
     t = load(args[1]); qs = t.setdefault("questions", [])
     q = {{"id": "q%d" % (len(qs) + 1), "text": args[2], "answer": None,
-         "kind": args[args.index("--kind") + 1], "options": [args[i + 1] for i, a in enumerate(args) if a == "--option"]}}
+         "kind": args[args.index("--kind") + 1], "options": [args[i + 1] for i, a in enumerate(args) if a == "--option"],
+         "facts": [args[i + 1] for i, a in enumerate(args) if a == "--fact"]}}
     qs.append(q); t["status"] = "waiting"; save(t); print(json.dumps(q))
 elif args[0] == "log":
     t = load(args[1]); t.setdefault("history", []).append({{"by": by, "text": args[2]}}); save(t); print("{{}}")

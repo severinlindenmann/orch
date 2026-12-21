@@ -80,6 +80,26 @@ Removed 16 Nov (owner decision, #945).
   refresh keeps the old keys: write all into `admin-keys.json.new`, rename once; workspace keys stay in `keys.json`). Admin keys are read-only here ("Managed by your
   admin"). Same name in both: both are stored, the workspace key is used and `list` shows the admin one as `shadowed`; removing the workspace key makes the admin one active again.
 
+## Cards in Chat: a value a helper made (ORCH-4590)
+
+A helper that made a password or key for the person (a remote screen, a sign-in) keeps it with `orch chat keep
+"<title>" --kind screen|login|key --row "Label=value"… [--secret-label L] [--until T] [--used-by W]`, the value on stdin
+only (8 to 4096 characters, one line), and answers in Chat with `--ref connection:<id>`. Stored in
+`<guarded orch home>/keys/<workspace>/chat/<ck_id>.json` (folder 0700, file 0600, the key store's rights check and
+writes), never in the workspace. The chat message keeps only the card (title, shown rows, label, used by, until); the
+shown text is scanned like every chat text and may not contain the value. Every kept value is in `all_needles` (hidden
+by every writer; a chat text, note or evidence that holds it is refused).
+
+- **Show and Copy** (`orch chat kept <id> show|copy --json`): the person's one-time dashboard grant only
+  (`renew.person_only`; never a helper, a terminal or `--by`), never printed without `--json`. The dashboard calls it from
+  `POST /api/chat/key`, which answers only the owner's own session (not an add-on page or another person's token
+  login), `Cache-Control: no-store`, outside the click cache. The page keeps a shown value 30 seconds, then drops it;
+  Copy never puts it on the page. Each one is a line in the Chat ticket's history, the card's title only.
+- **Delete** (`orch chat kept <id> delete`, person only): the card says Deleted; `undo` puts it back within 60 seconds,
+  after that the value is gone for good. **End**: `--until` passed, or `orch chat kept <id> end` (anyone, a lowering):
+  the value is dropped and the card says Ended with "Make a new one".
+- Not stopped (Level 1): the helper that made the value knows it; a value the clipboard holds stays there.
+
 ## Key types
 
 | type | value | delivered as | hidden forms |

@@ -49,7 +49,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import apikey, computer, gateway, left, route, store, switching, when
+from . import apikey, computer, gateway, left, picker, route, store, switching, when
 from .readers import cswap
 
 REVIEW_ROLES = ("reviewer", "checker", "challenger", "critic", "review", "challenge")
@@ -450,6 +450,7 @@ def decide(
     agents = [x for x in req.get("agents") or [] if isinstance(x, str)]
     given = bool((req.get("chosen") or {}).get("agent"))
     tz = when.zone(root)
+    gateway.from_admin(root)  # ORCH-4377: a gateway the relay admin shares with this workspace, or took back
     apikey.from_admin(root)  # ORCH-4315: a key the relay admin gave this workspace, with nothing typed
     with store.change(root) as (accounts, rows):
         store.expire(accounts, rows, at, say=lambda ends: when.words(ends, tz))
@@ -504,7 +505,7 @@ def decide(
                     continue
                 h = _health(root, a, at)
                 if h["ok"]:
-                    out = _go(root, kind, a, req, at)
+                    out = _go(root, kind, a, req, at, skipped=reasons)
                     return _passed_say(out, passed)
                 if policy in ("fallback", "gateway"):  # the next account (gateway: only another gateway)
                     passed.append(f"{a['label']} did not answer ({HEALTH_SAY.get(h['state'], 'no answer')})")
@@ -519,13 +520,13 @@ def decide(
                     more = _more_rooms(usable[i + 1 :], req, subs) if per and c and not c.use.active else []
                     out = _go(
                         root, kind, a, req, at, sub=c, found=subs.found, switch=switch, clock=clock,
-                        per=per, more=more, counted=locked,
+                        per=per, more=more, counted=locked, skipped=reasons,
                     )  # fmt: skip
                     return _passed_say(out, passed)
             else:
                 ok, why, wake = _credit_room(a, at, accounts, doc["together"], root)
                 if ok:  # its helper tool runs on this credit, not a subscription
-                    return _passed_say(_go(root, kind, a, req, at), passed)
+                    return _passed_say(_go(root, kind, a, req, at, skipped=reasons), passed)
             if why:
                 reasons.append(why)
             if wake:
@@ -587,6 +588,7 @@ def _go(
     per: bool = False,
     more: list | None = None,
     counted: bool = False,
+    skipped: list[str] | None = None,
 ) -> dict:
     _room_again(root, kind, at)
     out: dict = {"go": True, "account": a["label"][:64]}
@@ -622,7 +624,51 @@ def _go(
         switching.note_served(
             root, a["id"], store.KIND_WORDS[kind], at
         )  # ORCH-3841: the loop keeps it a while
+    # ORCH-4397: which account this start ran on and why, for the Usage page's Started today
+    ran, why = a, why_words(skipped, a)
+    if (
+        sub is not None
+        and not per
+        and not sub.use.active
+        and not str(out.get("say", "")).startswith("Switched")
+    ):
+        ran, why = (
+            _in_use(root, found) or a,
+            out.get("say") or why,
+        )  # no switch: it runs on the account in use
+    picker.routed(root, req, ran, kind, model or _family(req.get("model")), why, at)
     return out
+
+
+def _in_use(root: Path, found) -> dict | None:
+    """The subscription account the computer is signed in to now (the switcher's active row), if Usage knows it."""
+    key = next((x.key for x in found or [] if x.active), None)
+    if key is None:
+        return None
+    return next((x for x in store.load(root)["accounts"] if (x.get("source") or {}).get("key") == key), None)
+
+
+_STOP = re.compile(
+    r"(?P<acc>.+?): (?P<what>.+?) (?P<pct>[\d.]+)%(?:,)? (?:of|switches early at) (?P<stop>[\d.]+)%(?P<soon>, reached in under .*)?"
+)
+_WIN = {"5 hours": "5-hour", "week": "week"}
+
+
+def why_words(skipped: list[str] | None, a: dict | None = None) -> str:
+    """Why a start went to its account, in one or two short sentences for the Usage page (ORCH-4397): the first
+    account in the order it passed over and why, then that this one was next; else that it was first with room."""
+    if not skipped:
+        return "First in your order, and it had room."
+    m = _STOP.fullmatch(skipped[0])
+    if m:
+        what = _WIN.get(m["what"], m["what"])
+        verb = "is close to" if m["soon"] else "reached"
+        text = f"{m['acc']} {verb} its {what} stop at {m['stop']}% ({m['pct']}% used)."
+    else:
+        text = skipped[0].rstrip(".") + "."
+        text = text[0].upper() + text[1:]
+    nxt = f" {a['label']} is next and had room." if a else ""
+    return (text + nxt)[:200]
 
 
 def _sub_entry(a: dict, c: switching.Candidate) -> dict:

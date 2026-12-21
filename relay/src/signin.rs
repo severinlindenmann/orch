@@ -87,6 +87,17 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     // The address the relay may send people back to (admin "Dashboard address"), and the person a phone belongs to.
     let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_url TEXT", []);
     let _ = c.execute("ALTER TABLE phones ADD COLUMN person_id TEXT", []);
+    // ORCH-4504: a workspace a phone or browser dropped itself, or that dropped it (a lost phone): it stays off that
+    // device's derived list until the device is removed
+    c.execute(
+        "CREATE TABLE IF NOT EXISTS phone_drops(phone TEXT NOT NULL, ws TEXT NOT NULL, PRIMARY KEY(phone, ws))",
+        [],
+    )?;
+    // ORCH-4504: the person's "Phones and browsers" switch, on by default
+    let _ = c.execute(
+        "ALTER TABLE people ADD COLUMN devices INTEGER NOT NULL DEFAULT 1",
+        [],
+    );
     // The person's generation: raised by every admin Reset, carried in the ticket and the check, so after a Reset
     // the person is signed out of every workspace.
     let _ = c.execute(
@@ -571,7 +582,9 @@ pub fn finish(
             "This sign-in has ended. Go back to your workspace and choose Sign in again.".into(),
         ));
     }
-    if flow.workspace != crate::webapp::APP_FLOW && right_of(c, person, &flow.workspace)?.is_none()
+    if flow.workspace != crate::webapp::APP_FLOW
+        && flow.workspace != crate::mac::MAC_FLOW
+        && right_of(c, person, &flow.workspace)?.is_none()
     {
         let ws = store::ws_name(c, &flow.workspace).unwrap_or_else(|| "this workspace".into());
         return Ok(Err(format!(
@@ -859,14 +872,14 @@ pub fn admin_router() -> Router<AppState> {
 }
 
 pub fn person_json(c: &Connection, id: &str) -> Res<Value> {
-    let row: Option<(String, Option<String>, i64, bool)> = c
+    let row: Option<(String, Option<String>, i64, bool, bool)> = c
         .query_row(
-            "SELECT name,email,created_at,pw_hash IS NOT NULL AND totp IS NOT NULL FROM people WHERE id=?1",
+            "SELECT name,email,created_at,pw_hash IS NOT NULL AND totp IS NOT NULL,devices<>0 FROM people WHERE id=?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?;
-    let Some((name, email, created, set_up)) = row else {
+    let Some((name, email, created, set_up, devices)) = row else {
         return Err(not_found("No such person."));
     };
     let mut ws = Map::new();
@@ -890,15 +903,18 @@ pub fn person_json(c: &Connection, id: &str) -> Res<Value> {
         .collect::<Result<_, _>>()?;
     let phones: Vec<String> = c
         .prepare(
-            "SELECT id FROM phones WHERE person_id=?1 AND kind!='web' ORDER BY created_at, id",
+            "SELECT id FROM phones WHERE person_id=?1 AND kind NOT IN ('web','computer') ORDER BY created_at, id",
         )?
         .query_map([id], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     // the browsers the person is signed in with in the web app (ORCH-4140)
     let browsers = crate::webapp::browsers_of(c, id)?;
+    // the person's Macs and the Macs the admin blocked (ORCH-4450)
+    let (macs, mac_blocks) = crate::mac::macs_of(None, c, id)?; // online from the stream's last_seen
     Ok(
         json!({"id": id, "name": name, "email": email, "created": fmt_time(created), "set_up": set_up,
-        "workspaces": ws, "links": links, "phones": phones, "browsers": browsers}),
+        "workspaces": ws, "links": links, "phones": phones, "browsers": browsers, "devices": devices,
+        "macs": macs, "mac_blocks": mac_blocks}),
     )
 }
 
@@ -1122,6 +1138,12 @@ async fn edit_person(
         Some(w) => Some(parse_rights(&c, w)?),
         None => None,
     };
+    // ORCH-4504: the "Phones and browsers" switch
+    let devices = match v.get("devices") {
+        None => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => return Err(invalid("`devices` must be true or false.")),
+    };
     if let Some(n) = &name {
         if name_taken(&c, n, Some(&id))? {
             return Err(conflict(NAME_TAKEN));
@@ -1137,9 +1159,37 @@ async fn edit_person(
     if let Some(r) = rights {
         set_rights(&tx, &id, &r)?;
     }
+    // only a real change writes the history line
+    let devices = match devices {
+        Some(d) => {
+            let was: bool =
+                tx.query_row("SELECT devices<>0 FROM people WHERE id=?1", [&id], |r| {
+                    r.get(0)
+                })?;
+            (was != d).then_some(d)
+        }
+        None => None,
+    };
+    if let Some(d) = devices {
+        tx.execute(
+            "UPDATE people SET devices=?2 WHERE id=?1",
+            params![id, d as i64],
+        )?;
+        let pname: String =
+            tx.query_row("SELECT name FROM people WHERE id=?1", [&id], |r| r.get(0))?;
+        crate::webapp::history(
+            &tx,
+            "person_devices",
+            &pname,
+            &format!(
+                "Phones and browsers {} for {pname}",
+                if d { "turned on" } else { "turned off" }
+            ),
+        );
+    }
+    // the web app and phone reach follow the rights at once, in the same transaction (ORCH-4140, ORCH-4504)
+    crate::webapp::sync(&tx, &app.key)?;
     tx.commit()?;
-    // the web app reach follows the rights at once (ORCH-4140)
-    crate::webapp::sync(&c, &app.key)?;
     Ok(Json(person_json(&c, &id)?))
 }
 
@@ -1204,15 +1254,11 @@ async fn del_person(
     ] {
         tx.execute(t, [&id])?;
     }
-    // Their phones are signed out, as a phone's own sign-out does.
+    // ORCH-4504: a phone always belongs to a person, so their phones go with them (as Remove phone does)
     let mut touched = vec![];
     for p in &phones {
-        tx.execute(
-            "UPDATE phones SET token_hash=NULL, apns_token=NULL, person_id=NULL WHERE id=?1",
-            [p],
-        )?;
-        store::forget_phone_mutes(&tx, p);
-        touched.extend(store::phone_workspaces(&tx, p));
+        crate::idle::remember_removed(&tx, p, "admin", None);
+        touched.extend(crate::idle::remove_phone(&tx, p)?);
     }
     touched.sort();
     touched.dedup();
@@ -1284,8 +1330,25 @@ async fn phone_person(
     let v = parse_body(&body)?;
     let c = app.db.lock().unwrap();
     phone_item(&c, &id)?;
+    // ORCH-4504: a phone belongs to one person for good: it is not moved to another person (it would keep the old
+    // person's mutes, settings and push); it is removed and paired anew with a code for the new person.
+    let (kind, now_person): (String, Option<String>) = c.query_row(
+        "SELECT kind, person_id FROM phones WHERE id=?1",
+        [&id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if kind == "web" {
+        return Err(invalid(
+            "A browser belongs to the person who signed in with it.",
+        ));
+    }
     let person = match &v["person"] {
-        Value::Null => None,
+        Value::Null => return Err(invalid("A phone always belongs to a person.")),
+        Value::String(p) if now_person.as_deref().is_some_and(|n| n != p) => {
+            return Err(invalid(
+                "This phone belongs to someone else. Remove it and make a new phone code for this person.",
+            ))
+        }
         Value::String(p) => {
             let ok: bool = c.query_row("SELECT COUNT(*)>0 FROM people WHERE id=?1", [p], |r| {
                 r.get(0)

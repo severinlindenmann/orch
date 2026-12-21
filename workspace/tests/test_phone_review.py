@@ -200,45 +200,53 @@ def test_agents_cannot_accept_directly(proj, new_ticket, run, monkeypatch):
         tickets.accept_review(proj, tid, "human:me")
 
 
-def test_vector_cases(proj, run, new_ticket, conn):
+# One test per case (ORCH-4557): all 11 cases in one test took 40-80 s, and up to 285 s on a busy Windows VM,
+# where the 300 s per-test timeout ended the xdist worker; one case per test stays far below it and spreads
+# over the workers.
+VECTOR = json.loads((CONTRACTS / "vectors" / "review-question-v1.json").read_text(encoding="utf-8"))
+ASKED_ROUND = int(VECTOR["question"]["body"]["question_id"].split("-")[1])
+
+
+@pytest.mark.parametrize(
+    ("i", "case"), list(enumerate(VECTOR["cases"])), ids=[c["name"] for c in VECTOR["cases"]]
+)
+def test_vector_cases(proj, run, new_ticket, conn, i, case):
     """Every outcome of contracts/vectors/review-question-v1.json."""
-    vec = json.loads((CONTRACTS / "vectors" / "review-question-v1.json").read_text(encoding="utf-8"))
-    asked_round = int(vec["question"]["body"]["question_id"].split("-")[1])
-    for i, case in enumerate(vec["cases"]):
-        tid = new_ticket(case["name"])
-        qs = {}
-        for r in range(1, case["state"]["round"] + 1):  # enter Review once per round
-            to_review(proj, tid)
+    asked_round = ASKED_ROUND
+    tid = new_ticket(case["name"])
+    qs = {}
+    for r in range(1, case["state"]["round"] + 1):  # enter Review once per round
+        to_review(proj, tid)
+        phone_view.sync_reviews(proj)
+        qs[r] = review_questions(conn)[-1]
+        if r < case["state"]["round"]:
+            tickets.set_status(proj, tid, "ready", "human:dash")
             phone_view.sync_reviews(proj)
-            qs[r] = review_questions(conn)[-1]
-            if r < case["state"]["round"]:
-                tickets.set_status(proj, tid, "ready", "human:dash")
-                phone_view.sync_reviews(proj)
-        q = qs[asked_round]
-        if case["state"]["status"] != "review":
-            tickets.set_status(proj, tid, case["state"]["status"], "human:dash")
-        mid = f"m_vec{i:013d}"
-        conn.inbox.append(
-            msg(
-                mid,
-                "answer",
-                {
-                    "question_id": q["body"]["question_id"],
-                    "answer": case["answer"],
-                    "answered_by": "human:iPhone",
-                },
-                frm=case["from"],
-                ticket=tid,
-                reply_to=q["id"],
-            )
+    q = qs[asked_round]
+    if case["state"]["status"] != "review":
+        tickets.set_status(proj, tid, case["state"]["status"], "human:dash")
+    mid = f"m_vec{i:013d}"
+    conn.inbox.append(
+        msg(
+            mid,
+            "answer",
+            {
+                "question_id": q["body"]["question_id"],
+                "answer": case["answer"],
+                "answered_by": "human:iPhone",
+            },
+            frm=case["from"],
+            ticket=tid,
+            reply_to=q["id"],
         )
-        run("relay", "inbox")
-        t = status(run, tid)
-        want = {"accept": "done", "changes": "ready"}.get(case["do"])
-        if want:
-            assert t["status"] == want, case["name"]
-        else:
-            assert t["status"] == case["state"]["status"], case["name"]
+    )
+    run("relay", "inbox")
+    t = status(run, tid)
+    want = {"accept": "done", "changes": "ready"}.get(case["do"])
+    if want:
+        assert t["status"] == want, case["name"]
+    else:
+        assert t["status"] == case["state"]["status"], case["name"]
 
 
 def test_leaving_and_reentering_review_between_syncs_makes_the_old_round_stale(proj, run, new_ticket, conn):
@@ -346,59 +354,58 @@ def test_a_signed_done_sends_no_review_question(proj, run, new_ticket, conn):
     assert phone_view.sync_reviews(proj) == [] and not review_questions(conn)
 
 
-def test_verdict_cases(proj, run, new_ticket, conn):
+@pytest.mark.parametrize(
+    ("i", "case"), list(enumerate(VECTOR["verdict_cases"])), ids=[c["name"] for c in VECTOR["verdict_cases"]]
+)
+def test_verdict_cases(proj, run, new_ticket, conn, i, case):
     """Every verdict case of contracts/vectors/review-question-v1.json (a swipe on the Check card)."""
-    vec = json.loads((CONTRACTS / "vectors" / "review-question-v1.json").read_text(encoding="utf-8"))
-    asked_round = int(vec["question"]["body"]["question_id"].split("-")[1])
-    for i, case in enumerate(vec["verdict_cases"]):
-        tid = new_ticket(case["name"])
-        qs = {}
-        for r in range(1, case["state"]["round"] + 1):
-            to_review(proj, tid)
+    asked_round = ASKED_ROUND
+    tid = new_ticket(case["name"])
+    qs = {}
+    for r in range(1, case["state"]["round"] + 1):
+        to_review(proj, tid)
+        phone_view.sync_reviews(proj)
+        qs[r] = review_questions(conn)[-1]
+        if r < case["state"]["round"]:
+            tickets.set_status(proj, tid, "ready", "human:dash")
             phone_view.sync_reviews(proj)
-            qs[r] = review_questions(conn)[-1]
-            if r < case["state"]["round"]:
-                tickets.set_status(proj, tid, "ready", "human:dash")
-                phone_view.sync_reviews(proj)
-        q = qs[asked_round]
-        if case["state"].get("checklist_changed"):
-            _bump_checklist(proj, tid)
-        if case["state"]["status"] != "review":
-            tickets.set_status(proj, tid, case["state"]["status"], "human:dash")
-        before = len([m for m in conn.sent if "review_result" in m["body"]])
-        body = {
-            "question_id": q["body"]["question_id"],
-            "answer": case["answer"],
-            "answered_by": "human:iPhone",
-        }
-        verdict = json.loads(json.dumps(case["verdict"]))
-        verdict["digest"] = q["body"]["digest"]  # the vector's digest is of ITS ticket; ours is this one
-        body["verdict"] = verdict
-        if case.get("group"):
-            body["group"] = {"id": "grp_x", "host": "ws_reports001"}
-        conn.inbox.append(
-            msg(f"m_vq{i:014d}", "answer", body, frm=case["from"], ticket=tid, reply_to=q["id"])
-        )
-        run("relay", "inbox")
-        t = status(run, tid)
-        want = {"accept": "done", "changes": "ready"}.get(case["do"])
-        label = case["name"]
-        if want:
-            assert t["status"] == want, label
-            if case["do"] == "changes":
-                assert t["checklist"][-1]["text"] == case["note"], label
-            assert t["history"][-1]["by"] == "human:iPhone" or any(
-                h["by"] == "human:iPhone" for h in t["history"]
-            ), label
-        else:
-            assert t["status"] == case["state"]["status"], label
-        got = [m for m in conn.sent if "review_result" in m["body"]][before:]
-        if case["result"] is None:
-            assert got == [], label
-        else:
-            (r,) = got
-            assert r["body"]["review_result"] == case["result"], label
-            assert r["to"] == PHONE and r["reply_to"] == q["id"], label
+    q = qs[asked_round]
+    if case["state"].get("checklist_changed"):
+        _bump_checklist(proj, tid)
+    if case["state"]["status"] != "review":
+        tickets.set_status(proj, tid, case["state"]["status"], "human:dash")
+    before = len([m for m in conn.sent if "review_result" in m["body"]])
+    body = {
+        "question_id": q["body"]["question_id"],
+        "answer": case["answer"],
+        "answered_by": "human:iPhone",
+    }
+    verdict = json.loads(json.dumps(case["verdict"]))
+    verdict["digest"] = q["body"]["digest"]  # the vector's digest is of ITS ticket; ours is this one
+    body["verdict"] = verdict
+    if case.get("group"):
+        body["group"] = {"id": "grp_x", "host": "ws_reports001"}
+    conn.inbox.append(msg(f"m_vq{i:014d}", "answer", body, frm=case["from"], ticket=tid, reply_to=q["id"]))
+    run("relay", "inbox")
+    t = status(run, tid)
+    want = {"accept": "done", "changes": "ready"}.get(case["do"])
+    label = case["name"]
+    if want:
+        assert t["status"] == want, label
+        if case["do"] == "changes":
+            assert t["checklist"][-1]["text"] == case["note"], label
+        assert t["history"][-1]["by"] == "human:iPhone" or any(
+            h["by"] == "human:iPhone" for h in t["history"]
+        ), label
+    else:
+        assert t["status"] == case["state"]["status"], label
+    got = [m for m in conn.sent if "review_result" in m["body"]][before:]
+    if case["result"] is None:
+        assert got == [], label
+    else:
+        (r,) = got
+        assert r["body"]["review_result"] == case["result"], label
+        assert r["to"] == PHONE and r["reply_to"] == q["id"], label
 
 
 def _bump_checklist(proj, tid):

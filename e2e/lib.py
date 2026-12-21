@@ -329,3 +329,22 @@ def tool_python(bin_dir: Path) -> str:
     first = shim.read_text(errors="replace").splitlines()[0]
     check(first.startswith("#!"), f"orch shim has no shebang: {first[:80]!r}")
     return first[2:].strip().split()[0]
+
+
+def add_phone(admin, name: str, ws_ids, kind: str | None = None):
+    """ORCH-4504: a phone always belongs to a person and reaches what the person may. Add a person with a right on
+    `ws_ids` (phone and web on, the default), then the phone for that person. Returns the add-phone response, with
+    the person's id in `.person`."""
+    # A person's name is unique on the relay; scenarios pair several phones with the same label (M1-M5 all use
+    # "Test iPhone"), so each phone gets its own person (ORCH-4558).
+    import secrets as _s
+
+    p = admin.call("POST", "/admin/api/people",
+                   {"name": f"{name} person {_s.token_hex(3)}", "workspaces": {w: "owner" for w in ws_ids}})
+    check(p.status == 201, f"the admin adds the person of {name}: {p}")
+    body = {"name": name, "person": p.json()["id"]}
+    if kind:
+        body["kind"] = kind
+    r = admin.call("POST", "/admin/api/phones", body)
+    r.person = p.json()["id"]  # the phone's person, for scenarios that give it more rights
+    return r

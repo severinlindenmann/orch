@@ -57,18 +57,38 @@ a ticket signed by another key; connecting the relay again (`orch relay connect 
   first code, save ten recovery codes; then optionally "Also sign in with <provider>" (`POST /signin/setup/with/<provider>`, Origin checked and the
   15-minute setup cookie needed; links `(issuer, subject)`).
 
+## A Mac signs in (ORCH-4450)
+
+orch Companion on a person's Mac signs in with the same pages, as a **public client** with PKCE: it has no workspace
+and no token yet. Routes, bodies and answers are in `relay-api.md` "A person's Mac" (`POST /v1/computer/signin`,
+`POST /v1/computer/token`). This part says what is different from a workspace's flow.
+
+| Part | Rule |
+|---|---|
+| Start | `POST /v1/computer/signin` with `code_challenge` (S256), `state`, the Mac's name, its sign key and a **proof** (the sign key signs `"orch-mac-signin" 0x00 <relay origin> 0x00 code_challenge 0x00 state`, msgsig.md "Version 2"). The relay keeps the flow (workspace `relay:mac`) and the key together, so a flow cannot carry a key the caller does not hold. 10 starts per address per hour; a flow lives 10 minutes |
+| Where it goes back | Always `orch-companion://signin/back?code=…&state=…`. The caller cannot choose it, so there is no `return_to` and no `no_address`. The page's `form-action` names the scheme `orch-companion:` (not an origin). Companion opens the address in an ephemeral `ASWebAuthenticationSession` (no cookies shared with Safari) with the callback scheme `orch-companion`, which hands the callback to that app only. A code taken from the address is useless without the verifier |
+| The page | "Sign in to use <device name> with orch. Then you go back to orch Companion." Same name and password step and same guessing limits as every flow |
+| The authenticator code is required | After the password the code step (authenticator or recovery code) always comes. The code must have been typed in this sign-in: `POST /v1/computer/token` accepts a code only when its `amr` holds `otp`, else `400 invalid_grant` |
+| An outside account | Always followed by the relay's own code step, whatever the provider's `second_factor` says. A person with no authenticator set up sees the page "Set up your authenticator first" (`403`, "A Mac signs in only with a code from your authenticator app. Ask your relay admin for a new setup link.") and gets no code |
+| Continue as | Never offered for a Mac (no one-click continue, whatever cookie the browser holds) |
+| A right on a workspace | Not needed to sign in: the person's rights decide later what the Mac may be asked for (reach, relay-api.md) |
+| The exchange | `POST /v1/computer/token {code, code_verifier}`. The code works once, for 60 s, only with the verifier; a wrong verifier burns it. Any problem with the code is `400 invalid_grant` |
+| Refused after a good code | `403 devices_off` (the person's `devices` switch is off), `403 blocked` (the admin blocked this key), `409 other_person` (this key is signed in for another person: sign that person out on the Mac first). Nothing is stored then |
+| Signing in again | The same sign key of the same person keeps the device id, takes a new token and ends the old one, so earlier key checks stay valid. A block is never undone this way: a blocked key is refused until the admin unblocks it |
+| Reset, removal | A Reset of the person (higher `gen`) or their removal ends the Mac's token at the next call; the person signs in again with the new password and code |
+
 ## Admin API (admin listener, `X-Orch-Admin`)
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| GET | `/admin/api/people` | – | `[{id, name, email, created, set_up, workspaces: {ws: right}, links: [{provider, issuer}], phones: [ph_…]}]` |
+| GET | `/admin/api/people` | – | `[{id, name, email, created, set_up, workspaces: {ws: right}, links: [{provider, issuer}], phones: [ph_…], macs: [{id, name, last_seen, online, signed_in, fingerprint}], mac_blocks: [{key, name, fingerprint, at}]}]` (`macs` and `mac_blocks`: ORCH-4450, relay-api.md "A person's Mac"; `phones` never lists a Mac) |
 | GET | `/admin/api/people?limit=&offset=&q=&state=&ws=` | – | One page (ORCH-3440, additive: only when `limit` is given; `limit` 1–100, `offset` from 0): `{items: [person], total, offset, limit, counts: {all, set_up, waiting}}`. `q` finds name or e-mail (any case; `%`, `_` and `\` are plain characters), `state` = `set_up` \| `waiting`, `ws` = people who can open that workspace. `counts` are under the same `q` and `ws`; `total` also under `state`. Sorted by name |
 | GET | `/admin/api/people/<id>` | – | `200 {…person}` (additive, ORCH-3440) or `404` |
 | POST | `/admin/api/people` | `{name, email?, workspaces: {ws_…: "owner"\|"member"}}`; `name`: 1–40 of `[A-Za-z0-9_.@ -]` after trim (what a workspace can show; else `422`) | `201 {…person, setup_url}` (once, 24 h) |
-| PATCH | `/admin/api/people/<id>` | `{name?, email?, workspaces?}` | `200 {…person}` |
+| PATCH | `/admin/api/people/<id>` | `{name?, email?, workspaces?, devices?: true\|false}` | `200 {…person}`. `devices` (ORCH-4504, default `true`, every person item carries it): off → their phones and browsers reach nothing and a web app sign-in is refused (`403`, error `devices_off`); a `person_devices` history line |
 | POST | `/admin/api/people/<id>/reset` | – | `200 {…person, setup_url}`: password, authenticator and recovery codes are cleared |
-| DELETE | `/admin/api/people/<id>` | – | `204`: the person, rights and links are removed and their linked phones are signed out |
-| PUT | `/admin/api/phones/<id>/person` | `{person: "rp_…"\|null}` | `200 {…phone}` |
+| DELETE | `/admin/api/people/<id>` | – | `204`: the person, rights and links are removed, their phones are removed (as `DELETE /admin/api/phones/<id>`) and their browsers signed out |
+| PUT | `/admin/api/phones/<id>/person` | `{person: "rp_…"}` | `200 {…phone}`. ORCH-4504: only for a phone without a person (paired before); `null`, another person for a phone that has one, or a browser → `422` |
 | PUT | `/admin/api/workspaces/<id>/dashboard` | `{url: "https://…"\|null}` | `200 {…workspace}`: the dashboard address the relay may send people back to |
 | GET | `/admin/api/signin/providers` | – | `[{id, name, issuer, second_factor}]` (never the secret) |
 

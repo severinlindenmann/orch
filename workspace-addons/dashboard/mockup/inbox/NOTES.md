@@ -8,3 +8,6 @@
 - Not in the static page (they need clicks): the picked state ("2 of 3 selected", the bar), the item window with
   time, place and camera, the Bin view. The click-through `g-inbox.cjs` takes their pictures.
 - The Chat page's "Where does this go?" card links here (`../chat/chat.html`). Settings: `../settings/settings-inbox.html`.
+- ORCH-4548 (owner picked A, 18 Dec): the middle tab is "Put on tickets" (was "Put by themselves"): every item put on
+  a ticket in the last 7 days, by you or by itself, with its ticket ("Put there by you" / "Put there by itself").
+  The click-through `g-inbox.cjs` takes its picture (`inbox-put-on-tickets`).

@@ -152,8 +152,8 @@ def send_watch(root: Path, tid: str) -> str:
     from orch import relay
 
     t = tickets.load(root, tid)
-    w = t.get("waiting_on")
-    if not (isinstance(w, dict) and w.get("kind") == "ticket" and w.get("workspace")):
+    w = _ws_wait(t)
+    if w is None:
         return ""
     key, ws = t.get("key") or t["id"], str(w["workspace"])
     if not _key(key):
@@ -185,12 +185,18 @@ def send_watch(root: Path, tid: str) -> str:
     return f"Asked {_name(root, ws)} to tell this workspace when {w['ref']} is {word}."
 
 
+def _ws_wait(t: dict | None) -> dict | None:
+    """The ticket's wait on another workspace's ticket among the waits that can wake it (ORCH-4656: one of
+    several), else None."""
+    return next(
+        (w for w in tickets.active_waits(t or {}) if w.get("kind") == "ticket" and w.get("workspace")), None
+    )
+
+
 def _same_wait(t: dict, r: dict) -> bool:
-    w = t.get("waiting_on")
+    w = _ws_wait(t)
     return (
-        t.get("status") == "waiting"
-        and isinstance(w, dict)
-        and w.get("kind") == "ticket"
+        isinstance(w, dict)
         and w.get("workspace") == r.get("workspace")
         and w.get("ref") == r.get("ref")
         and w.get("at") == r.get("at")
@@ -242,8 +248,8 @@ def wake_now(root: Path, tid: str) -> str | None:
     from orch import runs, runs_live, startwhen
 
     t = tickets.load(root, tid)
-    w = t.get("waiting_on")
-    if not (t.get("status") == "waiting" and isinstance(w, dict) and w.get("workspace")):
+    w = _ws_wait(t)
+    if w is None:
         return None
     row = startwhen.look(root, t, w)
     if row is None:
@@ -253,7 +259,7 @@ def wake_now(root: Path, tid: str) -> str | None:
         with contextlib.suppress(Exception):
             startwhen.ask(root, t, w, row["why"], row["other"], BY)
         return None
-    if not tickets.clear_wait_if(root, tid, w, BY):
+    if not tickets.wake_wait(root, tid, w, BY):
         return None  # another pass or a click cleared it first and starts it: never twice
     runs.pending_add(root, tid, BY, "event", wake_text(row), "start-when")
     try:
@@ -315,7 +321,7 @@ def _waits_on(root: Path, t: dict, ws: str, ref: str) -> bool:
 
     seen, cur = set(), t
     for _ in range(startwhen.CHAIN_MAX):
-        w = cur.get("waiting_on") if cur.get("status") == "waiting" else None
+        w = next((x for x in tickets.active_waits(cur) if x.get("kind") == "ticket"), None)  # ORCH-4656
         if not isinstance(w, dict) or w.get("kind") != "ticket":
             return False
         if w.get("workspace"):
@@ -447,7 +453,7 @@ def _got_event(root: Path, frm: str, part: dict, m: dict) -> tuple[str, str | No
         return f"an event from {who} that could not be read: ignored", None, []
     re_ = part.get("re") if isinstance(part.get("re"), str) else ""
     t = _find(root, for_)
-    w = t.get("waiting_on") if t else None
+    w = _ws_wait(t) or {}
     state = _read(root)
     seen_key = f"{t['id'] if t else ''}|{frm}|{ref}|{ev}|{re_}"
     told = t is not None and seen_key in state.get("seen", [])

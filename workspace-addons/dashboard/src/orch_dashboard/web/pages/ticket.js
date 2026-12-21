@@ -2891,10 +2891,34 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
       h('div', {className:'grow ticket-strip-text'}, ticketBack(),
         h('div', {className:'t-meta strip-kicker', 'data-key':'ticket-state-line'}, head),
         h('h1', {className:'t-title title-clamp'}, inlineField(t, 'title')),
-        h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), cost, railFacts(t),
+        h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), ticketSpaceLine(t), cost, railFacts(t),
         ticketBar(t, run, main, menu, filled), ticketDropPlace(t))),
     tabs);
 }
+// ORCH-4500 (owner, 18 Dec: C's line, F's place on New ticket): a ticket orch just put in a space by itself says so
+// once under its title, with Undo. Undo takes it out of the space (it stays on Tickets); leaving the page ends the line.
+function ticketSpaceLine(t) {
+  const a = typeof ticketSpaceAdded === 'object' ? ticketSpaceAdded : null;
+  if (!a || snapshot) return null;
+  if (a.id !== t.id) { ticketSpaceAdded = null; return null; }
+  a.seen = a.seen || (location.hash || '').split('?')[0];
+  if (a.state === 'undone') return h('p', {className:'t-meta', role:'status', 'data-key':'space-added'}, 'Taken out of the space.');
+  const undo = h('button', {type:'button', className:'btn outline sm', 'data-key':'space-undo', disabled:a.state === 'busy'}, 'Undo');
+  undo.onclick = async () => {
+    if (a.state === 'busy') return;
+    a.state = 'busy'; undo.disabled = true;
+    const result = await act('space.remove', {space:a.space, item:t.id});
+    a.state = result.ok ? 'undone' : null;
+    if (!result.ok) { undo.disabled = false; window.orch.toast(result.text, 'error'); }
+    render();
+  };
+  return h('p', {className:'t-meta', role:'status', 'data-key':'space-added'}, ...(a.icon ? [h('span', {'aria-hidden':'true'}, a.icon), ' '] : []),
+    'Added to the space ', h('a', {href:'#space/' + a.space}, a.name), '. ', undo);
+}
+if (typeof window === 'object' && window.addEventListener) window.addEventListener('hashchange', () => {
+  const a = typeof ticketSpaceAdded === 'object' ? ticketSpaceAdded : null;
+  if (a?.seen && (location.hash || '').split('?')[0] !== a.seen) ticketSpaceAdded = null;
+});
 // W-028: "Your turn: look at the result." in the header is a link that jumps to Looks good / Send back under the result.
 const YOUR_TURN = 'Your turn: look at the result.';
 function ticketTurnSentence(t, m) {
@@ -3666,6 +3690,30 @@ addEventListener('pagehide', flushPending);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushPending(); });
 function mountQuestion(host, q, context = {}) {
   let sendAnswer;
+  // ORCH-4616: the question as the page holds it now; a taken-back one is closed, its card has nothing left to do
+  const takenBack = () => !!array(ticketOf(q.ticket)?.questions).find(x => x && x.id === q.id)?.taken_back;
+  // the card leaves its place: the dialog closes, the Needs you row goes, the lock is let go and the page redraws
+  // (a refused click that only let go of the lock left the card, buttons and all, until something else changed)
+  const release = async lock => {
+    context.onAnswered?.();
+    if (context.dialog) { context.dialog.dataset.resolving = 'true'; await window.orch.close(context.dialog); }
+    if (context.row?.isConnected) await window.orch.resolve(context.row);
+    if (lock) locks.delete(lock);
+    if (host.isConnected && mounts.has(host)) { mounts.get(host).destroy(); mounts.delete(host); }
+    render();
+  };
+  // a refused click reads the workspace again: a question taken back meanwhile (by its helper, the phone) leaves
+  const readAgain = async result => {
+    let fresh = result.state;
+    try {
+      if (!fresh) {
+        const res = await fetch('/api/state', {cache:'no-store'});
+        if (res.ok) fresh = await res.json();
+      }
+    } catch (_) { /* Keep the original error if the refresh also fails. */ }
+    if (fresh) { mutation++; accept(fresh); }
+    return fresh;
+  };
   const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text)}, {
     plain:context.plain === true,
     compact:context.compact === true,
@@ -3675,14 +3723,14 @@ function mountQuestion(host, q, context = {}) {
       const lock = context.lock || host.dataset.key;
       if (lock) locks.add(lock);
       const result = await act('question.discard', {ticket:q.ticket, question:q.id});
-      if (!result.ok) { if (lock && !context.dialog) locks.delete(lock); return {ok:false, text:result.text}; }
+      if (!result.ok) {
+        await readAgain(result);
+        if (takenBack()) { window.orch.toast(result.text || 'This question was taken back.', 'ok'); await release(lock); refresh(); return {ok:true}; }
+        if (lock && !context.dialog) locks.delete(lock);
+        return {ok:false, text:result.text};
+      }
       window.orch.toast('Discarded · the helper is told', 'ok');
-      context.onAnswered?.();
-      if (context.dialog) { context.dialog.dataset.resolving = 'true'; await window.orch.close(context.dialog); }
-      if (context.row?.isConnected) await window.orch.resolve(context.row);
-      if (lock) locks.delete(lock);
-      if (host.isConnected && mounts.has(host)) { mounts.get(host).destroy(); mounts.delete(host); }
-      render();
+      await release(lock);
       refresh();
       return {ok:true};
     },
@@ -3691,16 +3739,11 @@ function mountQuestion(host, q, context = {}) {
       if (lock) locks.add(lock);
       const result = await act('answer', {ticket:q.ticket, question:q.id, digest:q.digest, answer});
       if (!result.ok) {
-        let fresh = result.state;
-        try {
-          if (!fresh) {
-            const res = await fetch('/api/state', {cache:'no-store'});
-            if (res.ok) fresh = await res.json();
-          }
-        } catch (_) { /* Keep the original send error if the refresh also fails. */ }
-        const win = window.DashHelpers.winningAnswer(fresh?.tickets, q.ticket, q.id);
         // Keep the mounted card and any open dialog intact while accepting the refresh.
-        if (fresh) { mutation++; accept(fresh); }
+        const fresh = await readAgain(result);
+        // ORCH-4616: taken back meanwhile: no answer is wanted any more, the card goes and the reason is said once
+        if (takenBack()) { setTimeout(async () => { window.orch.toast(result.text || 'This question was taken back.', 'ok'); await release(lock); refresh(); }, 0); return {status:0, message:result.text}; }
+        const win = window.DashHelpers.winningAnswer(fresh?.tickets, q.ticket, q.id);
         if (lock && !context.dialog) locks.delete(lock);
         if (win !== null) return {status:409, other:{text:win.text, who:name(win.who), via:win.via}};
         return {status:0, message:result.text};

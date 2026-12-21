@@ -598,6 +598,18 @@ ACT_ARGS = {
     "chat.say": {"text": "hi"},
     "chat.read": {"ticket": TID},
     "chat.make_ticket": {"id": "m_abcdefghijkl"},
+    "chat.name": {"chat": "m_abcdefghijkl", "title": "Price list"},  # ORCH-4585: the list of chats
+    "chat.pin": {"chat": "m_abcdefghijkl"},
+    "chat.on": {"chat": "m_abcdefghijkl", "kind": "ticket", "id": TID},  # ORCH-4588: work on a ticket
+    "chat.model": {"chat": "m_abcdefghijkl", "model": "fast"},
+    "chat.delete": {"chat": "m_abcdefghijkl"},
+    "chat.key.delete": {"id": "ck_0123456789abcdef"},  # ORCH-4590: Delete from the key store
+    "chat.seen": {"chat": "m_abcdefghijkl"},
+    "chat.rate": {"id": "m_abcdefghijkl", "value": "good"},
+    "chat.again": {"id": "m_abcdefghijkl"},
+    "chat.card": {"chat": "m_abcdefghijkl"},
+    "chat.make": {"chat": "m_abcdefghijkl", "kind": "epic", "steps": ["Pick a host"]},
+    "chat.unmake": {"chat": "m_abcdefghijkl"},
     "chat.move": {"id": "m_abcdefghijkl", "to": "chat"},  # ORCH-3060: Move / Undo in Chat
     "inbox.put": {"items": ["m_0123456789abcdef"], "ticket": TID},  # ORCH-4001: the Inbox
     # ORCH-4224: the Spaces list and a Space page
@@ -719,6 +731,7 @@ ACT_ARGS = {
     "contact.accept": {"peer": "ws_abcdefghij", "fingerprint": " ".join(["ABCD"] * 8), "name": "Home"},
     "contact.withdraw": {"peer": "ws_abcdefghij"},
     "contact.take_back": {"grant": "g_0123456789abcdef"},
+    "webhook.off": {"id": "wh_abcdefghij"},  # ORCH-4577: Turn off on the Webhooks page
     "ticket.key": {"ticket": TID, "name": "shop-hook"},  # ORCH-3022: the Keys row's Remove
 }
 

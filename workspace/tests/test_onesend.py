@@ -864,6 +864,7 @@ def test_a_decision_first_card_carries_its_lines_to_the_phone_as_details(proj, r
 
 def test_a_question_without_decision_first_has_no_extra_details(proj, run, conn, new_ticket):  # noqa: F811
     _serve(proj, conn, run, "fanout")
+    run("config", "set", "workflow.decision_first", "off")  # on by default since ORCH-2408
     tid = new_ticket("Plan")
     n = len(conn.sent)
     run(

@@ -417,6 +417,10 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             out.append(
                 "Waiting for: " + ("an answer" if w["kind"] == "question" else f"{w['kind']} {w['ref']}")
             )
+    more = [w for w in tickets.waits_of(t) if w != t.get("waiting_on")]
+    if more:  # ORCH-4656: every other wait it keeps (any one wakes it)
+        lead = "Also waiting " if t.get("status") == "waiting" else "Waits again after this run "
+        out.append(lead + "; ".join(tickets.wait_words(w) for w in more))
     if open_q:
         out.append("\nNeeds an answer:")
         for q in open_q:
@@ -535,6 +539,7 @@ ADVANCED_TOP = {
     "inbox",  # ORCH-4001: --help-all only (people use the Inbox page)
     "space",  # ORCH-4222: --help-all only (people will use the Spaces page)
     "activity",  # ORCH-4231: --help-all only (people will use the Pulse page)
+    "mcp",  # ORCH-4405: --help-all only (people use the Skills page)
     "agents",
     "config",
 }
@@ -816,7 +821,10 @@ def _ticket_parsers(sub, common):
     )
     x.add_argument("--parent", metavar="ID", help="make it a sub-ticket of this ticket")
     x.add_argument(
-        "--space", metavar="SPACE", help="put it in this space (name or id); a sub-ticket is in its parent's"
+        "--space",
+        metavar="SPACE",
+        help="put it in this space (name or id), or auto: the one space it clearly fits; "
+        "a sub-ticket is in its parent's",
     )
     x.add_argument("--owner", help="who owns it (a name)")
     x.add_argument(
@@ -1084,7 +1092,16 @@ def _ticket_parsers(sub, common):
         metavar="NAME",
         help="with --on ticket:<key>: the ticket is one of this connected workspace (private relay)",
     )
-    x.add_argument("--clear", action="store_true", help="stop waiting")
+    x.add_argument(
+        "--clear",
+        action="store_true",
+        help="stop waiting; with --until or --on only that wait goes, the others stay",
+    )
+    x.add_argument(
+        "--also",
+        action="store_true",
+        help="keep the waits the ticket has and add this one: any of them wakes it",
+    )
     x = t.add_parser("changes", parents=[common], help="send a ticket in Review back with a note (a person)")
     x.add_argument("id")
     x.add_argument("text")
@@ -1118,7 +1135,16 @@ def _remaining_parsers(sub, common):
         metavar="NAME",
         help="with --on ticket:<key>: the ticket is one of this connected workspace (private relay)",
     )
-    x.add_argument("--clear", action="store_true", help="stop waiting")
+    x.add_argument(
+        "--clear",
+        action="store_true",
+        help="stop waiting; with --until or --on only that wait goes, the others stay",
+    )
+    x.add_argument(
+        "--also",
+        action="store_true",
+        help="keep the waits the ticket has and add this one: any of them wakes it",
+    )
 
     c = sub.add_parser("check", help="checklist").add_subparsers(dest="sub", required=True)
     x = c.add_parser("add", parents=[common], help="add a task to a ticket")
@@ -1406,6 +1432,7 @@ _PARSERS = (
     "cli_inbox",
     "cli_space",
     "cli_activity",
+    "cli_mcp",
 )
 _OWNER = {
     **dict.fromkeys(("init", "work-check", "tokens", "changes", "triage", "update"), "_leading_parsers"),
@@ -1443,6 +1470,7 @@ _OWNER = {
     "session": "cli_session",
     "space": "cli_space",
     "activity": "cli_activity",
+    "mcp": "cli_mcp",
 }
 _RUN_HERE = frozenset({"cli_clients", "cli_job", "cli_record", "cli_chat"})  # run() calls these by name
 
@@ -2206,19 +2234,25 @@ def run(args: argparse.Namespace) -> None:
             args.clear,
             getattr(args, "event", None),
             getattr(args, "workspace", None),
+            getattr(args, "also", False),
         )
         _out(
             args,
             t,
-            f"{t['id']} wait cleared"
-            if args.clear
+            _wait_said(t, args)
+            if args.clear or len(tickets.waits_of(t)) > 1
             else f"{t['id']} is waiting"
             + (
                 f" until {net.when(t['waiting_on']['until'])} (local time)"
                 if args.until
                 else f" on {args.on}"
             )
-            + (f". {t['watch_note']}" if t.get("watch_note") else ""),
+            + (f". {t['watch_note']}" if t.get("watch_note") else "")
+            + (
+                f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
+                if t.get("replaced_wait")
+                else ""
+            ),
         )
     elif cmd == "check" and sub == "add":
         t, c = tickets.check_add(root, args.id, args.text, by(), args.covers)
@@ -2495,6 +2529,11 @@ def run(args: argparse.Namespace) -> None:
             # ORCH-2575: whether a workspace's new request is worked on here is the person's call
             raise Refused(
                 "This new request from another workspace waits for your person's OK. Only they answer it."
+            )
+        if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:webhook-hold":
+            # ORCH-4404: a held webhook call is released or dropped only by the person
+            raise Refused(
+                "This held webhook call waits for your person's Release or Drop. Only they answer it."
             )
         # ORCH-582: a draft is answered only with the signed-in dashboard's one-time person grant
         granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
@@ -2791,6 +2830,18 @@ def _ref(args, root: Path, by) -> None:
         )
 
 
+def _wait_said(t: dict, args) -> str:
+    """ORCH-4656: what `orch wait` left: cleared, or every wait the ticket keeps now."""
+    ws = tickets.waits_of(t)
+    if args.clear and not ws:
+        return f"{t['id']} wait cleared"
+    line = f"{t['id']} " + ("is waiting " if t.get("status") == "waiting" else "keeps the waits ")
+    line += "; ".join(tickets.wait_words(w) for w in ws) + (" (any one wakes it)" if len(ws) > 1 else "")
+    if t.get("replaced_wait"):
+        line += f". Note: this replaced the wait {t['replaced_wait']}"
+    return line + (f". {t['watch_note']}" if t.get("watch_note") else "")
+
+
 def _ticket_set(args, root: Path, by) -> None:
     """`orch ticket set <id> <add-on>.<field> <value>`: one add-on field, typed and checked in plain words."""
     addon, _, key = args.field.partition(".")
@@ -3026,6 +3077,10 @@ def _main(argv: list[str] | None, watchdog) -> int:
             if argv[0] in addons.active(root) or argv[0] in addons.discover():
                 return addons.dispatch(root, argv[0], argv[1:])
             if argv[0] in addons.SHIPPED_ADDONS:  # a shipped add-on that is off here: say how to turn it on
+                raise Refused(addons.not_on_message(root, argv[0]))
+            from orch import addonown
+
+            if addonown.is_own(root, argv[0]):  # made here, not on (or changed): say how (ORCH-4321)
                 raise Refused(addons.not_on_message(root, argv[0]))
         args = parser.parse_args(argv)
         _resolve_keys(args, root)

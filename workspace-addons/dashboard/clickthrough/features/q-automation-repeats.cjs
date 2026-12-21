@@ -43,6 +43,19 @@ module.exports = {
     await reload();
     must(await sw().isChecked(), 'the repeat did not switch back on');
 
+    // ORCH-4566: a script repeat shows the Helper check switch (off until a person turns it on); on stays on after a
+    // reload and the command line agrees; off again for the next click-through
+    const helper = () => page.getByRole('switch', { name: 'When a script fails, let a helper find out why' });
+    await helper().waitFor({ timeout: 10000 }).catch(async () => { throw new Error('no Helper check switch:\n' + (await text()).slice(-600)); });
+    must((await helper().getAttribute('aria-checked')) === 'false', 'Helper check should start off');
+    await act('addon.act', () => helper().click());
+    await reload();
+    must((await helper().getAttribute('aria-checked')) === 'true', 'Helper check is off again after a reload');
+    must(/: on\./.test(orchAsPerson('automation', 'fix-failed', 'status')), '`orch automation fix-failed status` does not say on');
+    await act('addon.act', () => helper().click());
+    await reload();
+    must((await helper().getAttribute('aria-checked')) === 'false', 'Helper check did not switch off');
+
     // ORCH-1861: Edit names the zone the time is read in, the repeat's own saved zone, beside the time field
     const zone = JSON.parse(orchAsPerson('ticket', 'show', tid, '--json')).ext.automation.tz;
     await row().getByRole('button', { name: 'Edit' }).click();

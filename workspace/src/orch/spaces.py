@@ -144,7 +144,10 @@ def _text(value, what: str, limit: int, *, lines: bool = False) -> str:
 
 
 def clean_name(value) -> str:
-    return _text(value, "name", MAX_NAME)
+    name = _text(value, "name", MAX_NAME)
+    if name.lower() == "auto":  # ORCH-4500: `orch ticket new --space auto` means "the one it clearly fits"
+        raise Refused("A space cannot be called auto. Pick another name.")
+    return name
 
 
 def clean_goal(value) -> str | None:

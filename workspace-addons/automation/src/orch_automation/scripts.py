@@ -134,6 +134,27 @@ def _approve(root: Path, name: str, argv: list[str]) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def revoke(root: Path, name: str) -> None:
+    """ORCH-4566: Fix now changed a file the script runs, so its allow is taken back (a person allows it again)."""
+    argv = load(root).get(name)
+    p = _allowed_path()
+    if argv is None or not p.is_file():
+        return
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    k = key(root, name, argv)
+    if not isinstance(data, list) or k not in data:
+        return
+    tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
+    try:
+        tmp.write_text(json.dumps([x for x in data if x != k]), encoding="utf-8")
+        os.replace(tmp, p)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def an_agent(by: str | None = None) -> str | None:
     """The helper making this change, including unattended callers. Without core: count as an agent."""
     try:
@@ -508,10 +529,11 @@ def run(root: Path, tid: str, name: str, at: str, on_fail, member: bool = False)
             if timed_out:
                 on_fail(
                     f"the script {name} was still running after {minutes:g} minutes and was stopped. "
-                    f"Check what it waits for, or give the repeat a longer time limit.{where}"
+                    f"Check what it waits for, or give the repeat a longer time limit.{where}",
+                    ran=True,
                 )
             else:
-                on_fail(f"the script {name} stopped with exit code {code}.{where}")
+                on_fail(f"the script {name} stopped with exit code {code}.{where}", ran=True)
         trim_logs(logs)
         return code
     finally:

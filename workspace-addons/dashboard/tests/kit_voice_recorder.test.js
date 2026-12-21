@@ -127,3 +127,13 @@ test('cancel() while the question of the browser stays open: the page is told at
   assert.deepEqual(seen, [[false, true]]);
   assert.equal(r.button.disabled, false, 'not stuck on asking');
 });
+// ORCH-4587: the Chat box draws the sound from level().
+test('level(): 0 when nothing records or the browser cannot measure, never a page error', async () => {
+  const {UI} = load();
+  const r = UI.voiceRecorder({level:true});
+  assert.equal(r.level(), 0);
+  r.start(); await tick();
+  assert.equal(r.level(), 0, 'no AudioContext here: no level, the recording still runs');
+  assert.equal(r.recording, true);
+  r.cancel();
+});
