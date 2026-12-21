@@ -162,7 +162,10 @@ def call(
     try:
         return _send(req, timeout, limit, redirects, retry)
     except urllib.error.HTTPError as e:
-        raw = e.read()
+        with e:
+            raw = e.read(min(limit, 64 * 1024) + 1 if limit is not None else 64 * 1024 + 1)
+        if len(raw) > (min(limit, 64 * 1024) if limit is not None else 64 * 1024):
+            raw = b""  # oversized error bodies cannot supply a useful server message
         msg, out = _status_text(url, e.code), ""
         try:
             obj = json.loads(raw)

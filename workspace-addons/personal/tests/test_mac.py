@@ -69,7 +69,7 @@ class FakeRelay:
             return 200, {"acked": len(body["ids"])}
         raise AssertionError(f"unexpected {method} {path}")
 
-    def fetch(self, root, bid):
+    def fetch(self, root, bid, size):
         return self.blobs[bid]
 
     # ---- the Mac's side of the relay
