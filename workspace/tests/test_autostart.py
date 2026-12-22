@@ -30,7 +30,7 @@ def linux(proj, run, tmp_path, monkeypatch):
         tools / "systemctl",
         f'echo "systemctl $*" >> "{log}"\n'
         f'case "$*" in *show-environment*) [ -e "{tmp_path}/no-manager" ] && exit 1; echo "HOME=$HOME";;\n'
-        f'"--user start "*) [ -e "{tmp_path}/start-fails" ] && echo "Job failed." >&2 && exit 1;; esac\n'
+        f'"--user restart "*) [ -e "{tmp_path}/start-fails" ] && echo "Job failed." >&2 && exit 1;; esac\n'
         "exit 0\n",
     )
     _script(
@@ -70,7 +70,7 @@ def test_install_writes_enables_and_starts_the_unit(linux, proj):
     assert did == [
         "systemctl --user daemon-reload",
         f"systemctl --user enable {unit.name}",
-        f"systemctl --user start {unit.name}",
+        f"systemctl --user restart {unit.name}",  # also for a service that is on already: the new PATH
         "loginctl enable-linger",
     ]
     assert autostart.installed(proj) and cli_status.restart_hint({}, "linux", proj) is None
@@ -89,6 +89,19 @@ def test_a_service_that_does_not_start_is_taken_out_again(linux, proj):
     with pytest.raises(autostart.Refused, match="did not start.*Job failed"):
         autostart.install(proj)
     assert not autostart.unit_path(proj).exists()
+
+
+@posix
+def test_a_failed_second_install_keeps_the_service_that_worked(linux, proj, monkeypatch):
+    autostart.install(proj)
+    unit = autostart.unit_path(proj)
+    before = unit.read_text(encoding="utf-8")
+    monkeypatch.setenv("PATH", f"{os.environ['PATH']}{os.pathsep}{linux / 'home'}")
+    (linux / "start-fails").touch()
+    with pytest.raises(autostart.Refused, match="the service you had before was put back"):
+        autostart.install(proj)
+    assert unit.read_text(encoding="utf-8") == before
+    assert not any("disable" in c for c in _calls(linux))
 
 
 @posix

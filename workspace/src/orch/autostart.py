@@ -170,19 +170,31 @@ def install(root: Path) -> dict:
     text = render(root, program, path, keep)
     p = unit_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f".{p.name}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, p)
-    for args in (("daemon-reload",), ("enable", p.name), ("start", p.name)):
+    before = p.read_text(encoding="utf-8") if p.is_file() else None
+    _write(p, text)
+    # restart, not start: a service that is on already ("active" since its first start) takes the new PATH too
+    for args in (("daemon-reload",), ("enable", p.name), ("restart", p.name)):
         cp = _systemctl(*args, timeout=300)
         if cp.returncode != 0:
             why = ((cp.stderr or "").strip().splitlines() or ["no reason given"])[0]
-            _drop(p)
+            if before is None:
+                _drop(p)
+                now = "it was taken out again"
+            else:
+                _write(p, before)
+                _systemctl("daemon-reload")
+                now = "the service you had before was put back"
             raise Refused(
-                f"The service did not start, so it was taken out again: {why} "
+                f"The service did not start, so {now}: {why} "
                 "Run orch start to see what is wrong, then try again."
             )
     return {"unit": p.name, "path": path, "admin_line": _linger()}
+
+
+def _write(p: Path, text: str) -> None:
+    tmp = p.with_name(f".{p.name}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, p)
 
 
 def _drop(p: Path) -> None:
