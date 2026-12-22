@@ -228,13 +228,16 @@ def drop(
     by: str = "orch",
     _msg_ticket: str | None = None,
     _sent_for: str | None = None,
+    _relay_message: str | None = None,
 ) -> dict:
     """Keep words and files as Inbox items (one item per file, one for the words), in one group. Returns
     {batch, items: [{id, new, name?}], put?}. `ticket`: the sender named a ticket in its own field: a
     person's own way in puts the group there at once; an outside one gets it as a proposal only, and only when
     the sender is linked to that ticket (ORCH-4006, `linked`). `_sent_for`: the ticket the relay says a
     webhook
-    address was made for (only the relay pull passes it)."""
+    address was made for (only the relay pull passes it). `_relay_message`: the message of another
+    workspace these came in with (only the relay pull): its sender hears where it went and gets the result
+    (ORCH-4711)."""
     files = list(files or [])
     if source not in SOURCES:
         raise Refused(f"'{source}' is no Inbox source. Choose " + ", ".join(SOURCES) + ".")
@@ -292,6 +295,8 @@ def drop(
         }
         if _sent_for and source == "webhook":
             line["sent_for"] = _sent_for
+        if _relay_message and source == "workspace":
+            line["relay_message"] = _relay_message
         if from_name:
             line["from_name"] = " ".join(clean_untrusted(from_name, 200).split())[:100]
         if data is None:
@@ -657,6 +662,17 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
         name = (words or f"{n} file{'s' if n != 1 else ''} from the Inbox")[:120]
     t = tickets.create(root, name, by)
     res = put(root, [e["id"] for e in items], t["id"], how="person", by=by, reason="new")
+    asked = [e for e in items if e["id"] in res["put"] and e.get("source") == "workspace"]
+    asked = [e for e in asked if isinstance(e.get("relay_message"), str)]
+    if asked:  # ORCH-4711: made from what another workspace sent: its result goes back there at Review
+        from orch import relay
+
+        def op(tk):
+            r = tk.setdefault("ext", {}).setdefault("relay", {})
+            for e in asked:
+                relay.add_ask(r, e["from"], e["relay_message"])
+
+        tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
     return {**res, "new": True, "title": t.get("title")}
 
 

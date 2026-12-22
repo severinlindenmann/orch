@@ -367,3 +367,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its place, and the phone view sends a ticket's files byte for byte. The password check reads the metadata
   (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
   This replaces "no location metadata" of the 2026-12-08 phone video line.
+- 2026-12-22 (ORCH-4711, owner picked the full version on q1): **a workspace that asks gets the result by itself.** A
+  ticket made from another workspace's plain message, Inbox file or Chat request sends its summary and files back at
+  Review, answering that message; before, only a handed-over task did. Files go out with no extra question (the owner
+  accepted that). Only a ticket made FROM the message, never one it was put on later. The sender sees Delivered, In
+  their Inbox, On their ticket, Answered on its own ticket.
