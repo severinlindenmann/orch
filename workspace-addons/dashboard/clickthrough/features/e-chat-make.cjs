@@ -21,6 +21,16 @@ module.exports = {
       await page.locator('.chat-page [data-key="hc-chat-menu"] > summary').click();
       await page.locator(`.chat-page [data-key="hc-menu-${item}"]`).click();
     };
+    // ORCH-4785: both menus were as narrow as their button, one letter per line
+    for (const key of ['hc-chat-menu', 'hc-plus']) {
+      const box = page.locator(`.chat-page [data-key="${key}"]`);
+      await box.locator('> summary').click();
+      const tall = await box.locator('.menu-item').evaluateAll(all => all.filter(i => i.getBoundingClientRect().height > 50).map(i => i.innerText));
+      must(!tall.length, `${key}: the options wrap: ${tall.join(' | ')}`);
+      const at = await box.locator('.menu-pop').boundingBox(), wide = page.viewportSize().width;
+      must(at.width >= 150 && at.x >= 0 && at.x + at.width <= wide, `${key}: the menu does not fit: ${JSON.stringify(at)}`);
+      await box.locator('> summary').click();
+    }
     await act('chat.card', () => menu('make'));
     const card = page.locator('.chat-page .chat-make');
     await card.getByText('Fix the contact form').waitFor();
