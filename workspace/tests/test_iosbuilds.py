@@ -249,5 +249,7 @@ def test_a_look_cut_short_keeps_the_line(proj, monkeypatch):
 def test_the_skill_names_the_rule():
     from pathlib import Path
 
-    skill = (Path(__file__).parents[1] / "skills" / "orch" / "SKILL.md").read_text(encoding="utf-8")
-    assert "workspace.ios_builds" in skill and "never start an iOS Simulator or an Xcode build" in skill
+    skill = Path(__file__).parents[1] / "skills" / "orch"
+    core, page = ((skill / f).read_text(encoding="utf-8") for f in ("SKILL.md", "topics/ios.md"))
+    assert "workspace.ios_builds" in core and "iOS Simulator or Xcode build" in core
+    assert "workspace.ios_builds" in page and "never start an iOS Simulator or an Xcode build" in page
