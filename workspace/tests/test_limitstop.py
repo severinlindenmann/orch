@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from orch import limitstop, runs, runs_live, runwatch, tend, tickets
+from orch import adapters, limitstop, runs, runs_live, runwatch, tend, tickets
 
 RESET = 1794901200  # 2026-11-17 07:40 UTC (8:40am Europe/Zurich)
 
@@ -95,7 +95,7 @@ def test_noting_twice_says_it_once_and_keeps_the_later_reset(proj, new_ticket):
     assert limitstop.note(proj, a, {"until": RESET}, RESET - 600) is True
     assert limitstop.note(proj, a, {"until": RESET}, RESET - 500) is False
     assert limitstop.note(proj, b, {"until": RESET + 600}, RESET - 400) is True
-    assert limitstop.read(proj)["until"] == RESET + 600
+    assert limitstop.until(limitstop.read(proj), a) == RESET + 600 + limitstop.GRACE
     limitstop.forget(proj, [a, b])
     assert not (runs.run_dir(proj) / limitstop.FILE).exists()
 
@@ -117,8 +117,13 @@ def test_automatic_starts_wait_in_line_while_the_limit_holds(proj, new_ticket, m
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.setattr(runs_live, "_too_soon", lambda root: False)
     limitstop.note(proj, new_ticket(), {"until": time.time() + 3600})
-    assert "usage limit" in runs_live._held(proj, runs_live.AUTOMATION_BY)
-    assert runs_live._held(proj, "human:tester") is None  # a person's own start is never held
+    assert "usage limit" in runs_live.limit_held(proj)
+    tid = new_ticket("In line")
+    runs_live._queue_for_slot(proj, tid, runs_live.AUTOMATION_BY, "go on")
+    assert "usage limit" in runs_live._line_limit(proj, tid)
+    own = new_ticket("A person's")
+    runs_live._queue_for_slot(proj, own, "human:tester", "go on")
+    assert runs_live._line_limit(proj, own) is None  # a person's own start is never held
 
 
 # ---------------------------------------------------------------- the helper watcher
@@ -126,6 +131,7 @@ def test_automatic_starts_wait_in_line_while_the_limit_holds(proj, new_ticket, m
 
 @pytest.fixture(autouse=True)
 def quiet(monkeypatch):
+    monkeypatch.setattr(adapters, "chosen", lambda root: "claude")
     monkeypatch.setattr(runwatch, "_table", lambda: [])
     monkeypatch.setattr(runs_live, "deliver", lambda root, tid, stop=None: 0)
     monkeypatch.setattr(runs_live, "session_exists", lambda root, tid: False)
@@ -212,7 +218,7 @@ def test_a_helper_at_the_limit_is_noted_and_not_reminded(proj, new_ticket, child
 
 
 def test_other_idle_helpers_are_not_reminded_while_the_limit_holds(proj, new_ticket, child, starts):
-    limitstop.note(proj, new_ticket(), {"until": time.time() + 3600})
+    limitstop.note(proj, new_ticket(), {"until": time.time() + 3600}, src=limitstop.source("generic"))
     tid = new_ticket()
     runs._write(
         proj,
@@ -224,6 +230,10 @@ def test_other_idle_helpers_are_not_reminded_while_the_limit_holds(proj, new_tic
         },
     )  # fmt: skip
     assert tend.run(proj)["actions"] == []
+    # ORCH-4784: a limit of another tool never stops the reminder
+    (runs.run_dir(proj) / limitstop.FILE).unlink()
+    limitstop.note(proj, new_ticket(), {"until": time.time() + 3600}, src=limitstop.source("codex"))
+    assert [a["action"] for a in tend.run(proj, dry_run=True)["actions"]] == ["nudge"]
 
 
 def test_after_the_reset_the_live_helper_is_started_again_on_its_conversation(
