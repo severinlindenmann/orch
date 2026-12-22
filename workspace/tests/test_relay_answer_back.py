@@ -14,8 +14,10 @@ import json
 from test_relay_client import PEER, connect, msg
 
 from orch import chat, inbox_drop, relay, runs, tickets
+from orch.errors import Refused
 
 ME = "human:tester"
+OTHER = "ws_contoso001"
 ASK = "m_asks000000000001"
 
 
@@ -161,6 +163,41 @@ def test_an_item_put_on_a_ticket_of_ours_sends_no_result(proj, run, rel):
     assert _results(rel) == []
 
 
+def test_items_of_two_workspaces_on_one_ticket_send_nothing_back(proj, run, rel):
+    """What one workspace sent is never told to another: the person answers each."""
+    _listed(rel)
+    connect(run, rel)
+    _file(rel)
+    _file(rel, "m_asks000000000002", b"# Theirs\n")
+    rel.inbox[-1]["from"] = OTHER
+    run("relay", "inbox")
+    groups = [g["batch"] for g in inbox_drop.listing(proj)["groups"]]
+    assert len(groups) == 2
+    tid = inbox_drop.new(proj, groups, title="Both", by=ME)["ticket"]
+    _finish(proj, run, tid)
+    run("relay", "inbox")
+    assert not [m for m in rel.sent if m["type"] == "file" or "Finished" in m["body"]["text"]]
+    assert any(h.startswith("Made from messages of several workspaces") for h in _history(proj, tid))
+
+
+def test_a_file_put_on_our_ticket_does_not_open_it_to_the_sender(proj, run, rel):
+    """The receipt names our ticket in words only: their next message that names it is still a new request
+    that waits for the person's OK."""
+    _listed(rel)
+    connect(run, rel)
+    _file(rel)
+    run("relay", "inbox")
+    tid = tickets.create(proj, "Our own plan", ME)["id"]
+    (g,) = inbox_drop.listing(proj)["groups"]
+    inbox_drop.put(proj, [g["batch"]], tid, how="person", by=ME)
+    run("relay", "inbox")
+    assert _receipts(rel)[-1] == f"Passed on to {tickets.load(proj, tid)['key']}"
+    assert "ticket" not in rel.sent[-1] and tid not in json.dumps(rel.sent)
+    _text(rel, "m_asks000000000002", "Now do this too", ticket=tid)
+    assert "waiting for your OK" in run("relay", "inbox")[1]
+    assert relay.pickups(proj)[-1]["ticket"] != tid
+
+
 def test_marked_files_win_and_a_check_or_support_file_never_goes(proj, run, rel):
     _listed(rel)
     connect(run, rel)
@@ -234,6 +271,62 @@ def test_the_next_request_about_their_ticket_is_the_one_answered(proj, run, rel)
     assert _results(rel)[-1]["reply_to"] == "m_asks000000000002"
 
 
+def test_a_new_request_in_review_never_gets_the_old_result(proj, run, rel):
+    _listed(rel)
+    connect(run, rel)
+    tid = _request(proj, run, rel)
+    _finish(proj, run, tid)
+    run("relay", "inbox")
+    before = len(_results(rel))
+    _text(rel, "m_asks000000000002", "And the same for next week")
+    for _ in range(3):
+        run("relay", "inbox")
+    assert tickets.load(proj, tid)["status"] == "review" and len(_results(rel)) == before
+
+
+def test_a_secret_in_the_summary_is_said_once_and_goes_when_it_is_gone(proj, run, rel):
+    """Before, a refusal of our own secret check counted as "relay away": tried for ever, never said."""
+    _listed(rel)
+    connect(run, rel)
+    tid = _request(proj, run, rel)
+    _finish(proj, run, tid)
+    secret = "The login is password: " + "hunter2-Xk9" + "vQ4mZ7"
+    tickets.apply_op(proj, tid, lambda t: t.update(summary=secret), by=tickets.SYSTEM)
+    run("relay", "inbox")
+    run("relay", "inbox")
+    said = [h for h in _history(proj, tid) if h.startswith("The result was not sent to Reports")]
+    assert len(said) == 1 and _results(rel) == []
+    assert run("ticket", "summary", tid, "Without the secret.")[0] == 0
+    run("relay", "inbox")
+    assert "Without the secret." in _results(rel)[-1]["body"]["text"]
+
+
+def test_a_file_with_a_secret_stays_and_the_rest_goes(proj, run, rel, monkeypatch):
+    _listed(rel)
+    connect(run, rel)
+    tid = _request(proj, run, rel)
+    _finish(proj, run, tid)
+
+    def refuse(data, root=None, name=None):
+        raise Refused("The file has a secret value.")
+
+    monkeypatch.setattr(relay, "scan_blob", refuse)
+    run("relay", "inbox")
+    assert [m["type"] for m in _results(rel)] == ["text"]
+
+
+def test_two_processes_at_once_write_one_line(proj, run, rel):
+    _listed(rel)
+    connect(run, rel)
+    tid = _request(proj, run, rel)
+    _finish(proj, run, tid)
+    old = tickets.load(proj, tid)  # both read the ticket before either told it
+    assert relay._answer_asks(proj, json.loads(json.dumps(old)))
+    relay._answer_asks(proj, json.loads(json.dumps(old)))
+    assert _history(proj, tid).count("Result sent to Reports") == 1
+    assert len({m["id"] for m in _results(rel)}) == 2, "the same ids: the relay drops the second"
+
+
 def test_relay_away_is_tried_again_with_nothing_lost(proj, run, rel):
     _listed(rel)
     connect(run, rel)
@@ -284,8 +377,11 @@ def test_an_item_put_long_ago_is_not_told_any_more(proj, run, rel, monkeypatch):
     run("relay", "inbox")
     (g,) = inbox_drop.listing(proj)["groups"]
     inbox_drop.new(proj, [g["batch"]], title="Answer Reports", by=ME)
-    monkeypatch.setattr(relay, "PLACED_LOOK_BACK", -1)
+    age = {"now": relay.PLACED_LOOK_BACK + 60}
+    monkeypatch.setattr(relay, "_age_seconds", lambda stamp: age["now"])
     assert relay.tell_placed(proj) == []
+    age["now"] = relay.PLACED_LOOK_BACK - 60
+    assert relay.tell_placed(proj) == [ASK] and relay.tell_placed(proj) == []
 
 
 def test_the_sending_ticket_shows_inbox_then_ticket_then_answered(proj, run, rel, new_ticket):

@@ -4758,12 +4758,22 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
     relay cannot be reached for a file or the text (_unreachable: the caller tries the whole result again)."""
     tid, to, hand_over = t["id"], r["from"], r["message"]
     title = _hand_over_title(root, t, hand_over)
+    summary = " ".join(str(t.get("summary") or "").split())[:PEER_RESULT_SUMMARY]
+    try:
+        scan_outgoing(root, {"text": f"{title}\n{summary}"})
+    except Refused as e:  # our own check, no answer of the relay: it has no status, and without one the
+        e.status = 422  # callers took it for "the relay is away" and tried again for ever, saying nothing
+        raise
     files = _result_files(root, t, asked)
     row = next((w for w in _directory(root) if isinstance(w, dict) and w.get("id") == to), None)
     if not ((row or {}).get("can_send") or {}).get("files"):
         files = []  # the admin's rule lets no file through: the text still goes
     sent = 0
     for i, f in enumerate(files):
+        try:
+            scan_blob(f.read_bytes(), root=root, name=f.name)
+        except (Refused, OSError):
+            continue  # a secret in the file: it stays here, the rest goes
         try:
             fid = _result_id(tid, hand_over, n, f"file{i}")
             send_file(root, to, f, f"Result file of: {title}", tid, hand_over, mid=fid)
@@ -4779,7 +4789,6 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
             # any other refusal (a secret in the file, too big for the relay): the file stays here
         except (OSError, KeyError, TypeError):
             pass
-    summary = " ".join(str(t.get("summary") or "").split())[:PEER_RESULT_SUMMARY]
     text = f"Finished: {title}"
     if summary:
         text += f"\n{summary}"
@@ -4807,7 +4816,8 @@ def _handed_over_here(root: Path, r: dict) -> bool:
     )
 
 
-ASKS_KEEP = 10  # the workspaces one ticket answers (more than one only when a person joins their items)
+NOT_SENT = "not sent"
+ASKS_KEEP = 10
 
 
 def add_ask(r: dict, frm: str, mid: str) -> None:
@@ -4824,8 +4834,7 @@ def _next_ask(r: dict, msg: dict) -> None:
     for a in r.get("asks") or []:
         if isinstance(a, dict) and a.get("from") == msg["from"] and a.get("results"):
             a["message"] = msg["id"]
-            a.pop("result_sent", None)
-            a.pop("told", None)
+            a.pop("told", None)  # result_sent stays until the ticket is opened again: no old result for it
 
 
 def asked_by(root: Path, t: dict) -> list[str]:
@@ -4869,7 +4878,10 @@ def _answer_asks(root: Path, t: dict) -> bool:
             and isinstance(a.get("from"), str)
             and a["from"].startswith("ws_")
             and isinstance(a.get("message"), str)
-        ) or finished == bool(a.get("result_sent")):
+        ):
+            continue
+        failed = finished and a.get("result_sent") == NOT_SENT and a.get("told") != _told_mark(t)
+        if finished == bool(a.get("result_sent")) and not failed:
             continue  # told already, or at work: nothing to do (the usual case: no file is read for it)
         mid, change, line = a["message"], {}, ""
         if not finished:  # opened again: its next finish is told again
@@ -4888,7 +4900,7 @@ def _answer_asks(root: Path, t: dict) -> bool:
                 except Refused as e:
                     if _unreachable(e):
                         continue  # the relay is away: the next pass tries again
-                    sent = "not sent"
+                    sent = NOT_SENT  # tried again when the words or files are different
                     line = f"The result was not sent to {who}: {clean_untrusted(str(e), 200)}"
                 change = {"result_sent": sent, "results": n + 1, "told": mark}
 
@@ -4897,6 +4909,8 @@ def _answer_asks(root: Path, t: dict) -> bool:
             row = next((x for x in rows if isinstance(x, dict) and x.get("message") == mid), None)
             if row is None:
                 return tickets.NO_WRITE
+            if line and row.get("results") == change["results"]:
+                return tickets.NO_WRITE  # another process told it at the same moment (the relay dropped one)
             row.update(change)
             if row["result_sent"] is None:
                 del row["result_sent"]
@@ -5455,12 +5469,13 @@ def tell_placed(root: Path) -> list[str]:
     from orch import inbox_sorted
 
     told: list[str] = []
-    for e in inbox_sorted.items(root):
+    given = receipts(root)["given"]
+    for e in inbox_sorted.items(root) if given else []:  # nothing ever came from a workspace: no list read
         mid, tid = e.get("relay_message"), (e.get("ticket") or {}).get("id")
         if not (isinstance(mid, str) and tid and e.get("source") == "workspace") or mid in told:
             continue
         age = _age_seconds(e.get("at"))
-        if age is None or age > PLACED_LOOK_BACK or f"{mid}/placed" in receipts(root)["given"]:
+        if age is None or age > PLACED_LOOK_BACK or f"{mid}/placed" in given:
             continue
         with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
             msg = load_message(root, mid)
@@ -5504,7 +5519,9 @@ def _give_receipt(
             if not _PASSED_ON.fullmatch(f"Passed on to {where}"):
                 where = "a ticket"
         body: dict = {"text": f"Passed on to {where}" if passed else words, "update": {"kind": "ack"}}
-        if general or not tid:
+        if general or not tid or step:
+            # step: a file put on a ticket names it in words only. With its id the sent log would link
+            # that workspace to it (_linked_to), and its next message would reach a ticket of ours unasked
             from orch import chat
 
             body["general"], body["day"] = True, chat.day_key(root)

@@ -668,9 +668,12 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
         from orch import relay
 
         def op(tk):
+            if len({e["from"] for e in asked}) > 1:  # what one sent is never told to another
+                line = "Made from messages of several workspaces: no result goes back by itself."
+                tickets.add_history(tk, BY, f"{line} Answer each: orch relay send", VIA)
+                return
             r = tk.setdefault("ext", {}).setdefault("relay", {})
-            for e in asked:
-                relay.add_ask(r, e["from"], e["relay_message"])
+            relay.add_ask(r, asked[0]["from"], asked[0]["relay_message"])
 
         tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
     return {**res, "new": True, "title": t.get("title")}

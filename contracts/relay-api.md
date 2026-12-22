@@ -98,7 +98,8 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
 - A text about a ticket carries `ticket` (the receiver's own ticket, the sender's rule for every message) and `key`;
   one that went to Chat carries `body.general: true` and no `ticket`.
 - At most one receipt per message; a file that got `In the Inbox` gets one more, `Passed on to <KEY>`, when it is put on
-  a ticket within 2 days (ORCH-4711). The sender shows "In their Inbox", then "On their ticket <KEY>", never back. A
+  a ticket within 2 days (ORCH-4711); that second one carries `body.general: true` and no `ticket`, so it links the
+  sender to nothing. The sender shows "In their Inbox", then "On their ticket <KEY>", never back. A
   sender that does not know `In the Inbox` reads it as Delivered. A receipt is an update: it is never passed on to a ticket and never answered
   with a receipt.
 - `Declined` (ORCH-2189, RP4 A): the one fixed line the receiver's orch sends when its person presses Decline on a
@@ -149,7 +150,8 @@ workspace reaches Review or Done: one orch made for a new request, one a person 
 made from Chat. `reply_to` = that message, so the result lands on the ticket it was sent for.
 
 - Not for a message that only landed on, or was put on, a ticket that existed already: that ticket's own work never goes
-  out by itself. Not while the receiver's person has not said "Work on it" to the request.
+  out by itself. Not for a ticket made from items of several workspaces. Not while the
+  receiver's person has not said "Work on it" to the request.
 - Files: those marked `result`; when none is marked, the file evidence with no mark. Never one marked `check` or
   `support`.
 - A ticket opened again tells its next finish only when the summary or the files are different. A later request about the
