@@ -365,7 +365,8 @@ only) and adds `guess`:
 - **Codes (ORCH-4499):** the item's whole text, its text files (up to 200 KB) and file names (a drop: its whole
   group; quoted older mail is left out) are compared with each ticket's title, summary, description and note, never
   with notes sorted onto it. A clear code (6 to 20 capital letters and digits, really mixed: 55H6TA) = score 100. A
-  word plus a number (SHA256, RE20261234) or 7 to 14 digits = score 70, used for mail, webhooks and tools only. A
+  word plus a number (SHA256, RE20261234), a technical name (AES256GCM), any code of an item that lists more than 10,
+  or 7 to 14 digits = score 70, used for mail, webhooks and tools only. A
   code on two tickets decides nothing.
 - **Mail, webhook, tool:** anyone can fake these senders. Whatever the level, only a clear code puts their item on a
   ticket by itself; a ticket key in their text scores 75. They ask the model only while less than half of the day's

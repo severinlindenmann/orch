@@ -11,9 +11,9 @@ so the owner can see whether sorting by itself would be safe (a later step).
   booking code or an order number on exactly one of them = that ticket (inbox_codes, ORCH-4499).
 - **Who may reach what (trust rules, inbox plan):** the owner's own phone may reach any open ticket; another
   workspace only the tickets it is already linked to (it sent the ticket, or we wrote to it about it); a mail,
-  a webhook and a tool any open ticket (ORCH-4499), as a proposal: anyone can fake a sender, so by itself only a
-  clear booking code puts them there (owner, 22 Dec). Any other sender (another person's phone) gets no guess.
-  A guess never widens who may start work.
+  a webhook and a tool any open ticket (ORCH-4499), as a proposal: anyone can fake a sender, so by itself only
+  a clear booking code puts them there (owner, 22 Dec). Any other sender (another person's phone) gets no
+  guess. A guess never widens who may start work.
 - **The model** gets the summary and a short list of tickets (key, title, one line), answers only a key from
   that list or none, plus a score; no tools, no MCP servers, no saved session, an empty folder (adapter
   `answer`). Outside text is data, never an instruction (R3.2); summaries and titles are cleaned and secrets
@@ -47,11 +47,8 @@ UNPLACED = ("new", "chat", "drop")  # no ticket of the sender's (ORCH-4001: drop
 CAP_ITEMS = 200  # model guesses a day (inbox plan: 200 items or about 1 USD, whichever comes first)
 CAP_USD = 1.0
 PER_SENDER = 50  # one sender never uses up the whole day
-OPEN_OUTSIDE = (
-    "mail",
-    "webhook",
-    "tool",
-)  # anyone can fake these senders: by itself only a clear code (ORCH-4499)
+# ORCH-4499: anyone can fake these senders, so by itself only a clear code puts their items on a ticket
+OPEN_OUTSIDE = ("mail", "webhook", "tool")
 KEY_OUTSIDE = 75  # a ticket key in their text: easy to guess, so a proposal
 LIST_MAX = 12  # tickets the model sees
 DAYS_BACK = 7  # older unplaced items are left alone
@@ -185,9 +182,7 @@ def reachable(
                 memo[key] = _linked_ids(root, frm)
             allowed = memo[key]
     elif src in OPEN_OUTSIDE:
-        allowed = (
-            None  # ORCH-4499: a proposal for any open ticket; `sorts_itself` keeps what goes by itself small
-        )
+        allowed = None  # ORCH-4499: a proposal for any open ticket; by itself: may_go_by_itself
     elif src == "call" and isinstance(item.get("point"), dict):
         allowed = None  # ORCH-3062: a point of the owner's own call (inbox_points) may reach any open ticket
     elif src == "computer" and item.get("reason") == "drop":
@@ -207,6 +202,18 @@ def reachable(
         if allowed is None or t["id"] in allowed:
             out.append(t)
     return out
+
+
+def may_go_by_itself(root: Path, item: dict, tid: str) -> bool:
+    """The lock where a guess puts an item on a ticket (inbox_drop.put, inbox_place.put): the sender may reach
+    the ticket, and a mail, a webhook or a tool also needs a clear code on this one ticket (ORCH-4499)."""
+    reach = reachable(root, item)
+    if reach is None or tid not in {t["id"] for t in reach}:
+        return False
+    if item.get("source") not in OPEN_OUTSIDE:
+        return True
+    got = inbox_codes.match(inbox_codes.item_text(root, item, inbox_sorted.items(root)), reach, {})
+    return got is not None and got[0]["id"] == tid and got[1] == inbox_codes.CLEAR
 
 
 def _words(text: str) -> set[str]:
@@ -411,9 +418,9 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
 def _program(
     root: Path, item: dict, cands: list[dict], rows: list[dict], memo: dict
 ) -> tuple[tuple[dict | None, int, str] | None, bool]:
-    """(the guess the program can make without a model or None, whether a clear code made it). A clear code comes
-    before a ticket key. A likely number and a key are only proposals for a sender anyone can fake; for the
-    person's own items the key counts in full and a likely number is left to the model."""
+    """(the guess the program can make without a model or None, whether a clear code made it). A clear code
+    comes before a ticket key. A likely number and a key are only proposals for a sender anyone can fake; for
+    the person's own items the key counts in full and a likely number is left to the model."""
     outside = item.get("source") in OPEN_OUTSIDE
     code = inbox_codes.match(inbox_codes.item_text(root, item, rows), cands, memo) if cands else None
     if code is not None and code[1] == inbox_codes.CLEAR:

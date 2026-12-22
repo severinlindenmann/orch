@@ -1,6 +1,7 @@
-"""ORCH-4499: mail, webhook and tool items get a proposed ticket; by itself only a clear booking code puts them there.
+"""ORCH-4499: mail, webhook and tool items get a proposed ticket; only a clear booking code puts them there.
 
-The match is a program (inbox_codes). A proposal moves nothing; a put by a guess is a note and never starts a helper.
+The match is a program (inbox_codes). A proposal moves nothing; a put by a guess is a note, never a
+helper start.
 """
 
 from __future__ import annotations
@@ -74,6 +75,7 @@ def _notes(proj, t):
         ("(X7K9P2), see you", {"X7K9P2"}, set()),
         ("uses SHA256, ISO27001 and IPHONE17", set(), {"SHA256", "ISO27001", "IPHONE17"}),
         ("Invoice RE20261234", set(), {"RE20261234"}),
+        ("AES256GCM and UTF8MB4", set(), {"AES256GCM", "UTF8MB4"}),
         ("Order 123456789, paid", set(), {"123456789"}),
         ("55H6 is short, a1b2c3 is small", set(), set()),
         ("on 2026-12-18 or 18.12.2026 or 18/12/2026", set(), set()),
@@ -180,6 +182,15 @@ def test_a_key_or_a_likely_number_from_outside_is_only_proposed(proj, text):
     r = inbox_suggest.run(proj)
     g = _row(proj, mid)["guess"]
     assert g["ticket"]["id"] == t["id"] and g["score"] < 80 and r["put"] == [] and not _notes(proj, t)
+
+
+def test_a_mail_that_lists_many_codes_is_only_proposed(proj):
+    config.set_sort_on(proj, "mail")
+    trip = _ticket(proj, "Vietnam trip 55H6TA")
+    (mid,) = _drop(proj, "55H6TA " + " ".join(f"7K{i}XQ9" for i in range(10)))
+    r = inbox_suggest.run(proj)
+    g = _row(proj, mid)["guess"]
+    assert g["ticket"]["id"] == trip["id"] and g["score"] < 80 and r["put"] == [] and not _notes(proj, trip)
 
 
 def test_a_closed_ticket_is_never_proposed(proj):

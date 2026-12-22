@@ -1,10 +1,10 @@
 """ORCH-4006: outside ways in to the Inbox (a webhook address with files, a mail, another workspace, a tool).
 
-Every outside drop waits in the Inbox marked from outside and is note-only (never starts a helper). Its sender may
-name only a ticket it is linked to: a webhook the ticket its address was made for, a tool or webhook the tickets a
-person put its drops on, another workspace the tickets it sent or we wrote to it about; a mail none (a From line can
-be forged). orch may propose any open ticket for a mail, webhook or tool (ORCH-4499, test_inbox_codes). Files are
-kept byte for byte.
+Every outside drop waits in the Inbox marked from outside and is note-only (never starts a helper). Its sender
+may name only a ticket it is linked to: a webhook the ticket its address was made for, a tool or webhook the
+tickets a person put its drops on, another workspace the tickets it sent or we wrote to it about; a mail none
+(a From line can be forged). orch may propose any open ticket for a mail, webhook or tool (ORCH-4499,
+test_inbox_codes). Files are kept byte for byte.
 """
 
 from __future__ import annotations
@@ -77,13 +77,13 @@ def test_a_tool_names_a_ticket_it_is_not_linked_to_no_proposal(proj, starts):
 
 
 def test_a_tool_a_person_linked_may_name_that_ticket(proj, starts):
-    tid = _ticket(proj, "Invoice Meier")
+    tid = _ticket(proj, "Invoice Meier X7K9P2")
     first = inbox_drop.drop(proj, text="first", source="tool", frm="crm", by="orch")
     inbox_drop.put(proj, [first["batch"]], tid, how="person", by=ME)
     assert inbox_drop.linked(proj, "tool", "crm") == {tid}
     assert inbox_drop.linked(proj, "tool", "other-tool") == set(), "links are per sender"
     r = inbox_drop.drop(
-        proj, [("scan.jpg", PIC)], text="second", source="tool", frm="crm", ticket=tid, by="o"
+        proj, [("scan.jpg", PIC)], text="second X7K9P2", source="tool", frm="crm", ticket=tid, by="o"
     )
     e = _row(proj, r["items"][0]["id"])
     assert r["proposed"] and e["guess"]["ticket"]["id"] == tid and e["ticket"] is None
