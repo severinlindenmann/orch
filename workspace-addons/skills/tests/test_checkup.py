@@ -117,6 +117,24 @@ def test_a_helper_never_decides(ws, monkeypatch, capsys):
     assert "Only a person" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("words", [["accept", PID], ["rollback", PID], ["reject", PID], ["weekly", "on"]])
+def test_a_helper_cannot_decide_in_the_terminal_either(ws, monkeypatch, capsys, words):
+    """`orch skills checkup accept` is the same decision as the card's click, so it has the same check."""
+    ran = []
+    monkeypatch.setattr(cli, "_a_helper_runs_this", lambda: True)
+    monkeypatch.setattr(cli, "_checkup_run", lambda *a: ran.append(a) or {})
+    assert cli.main(["--dir", str(ws), "checkup", *words]) != 0
+    assert not ran and "Only a person decides" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("words", [["list"], ["test", PID], ["start"]])
+def test_a_helper_reads_tests_and_starts(ws, monkeypatch, words):
+    ran = []
+    monkeypatch.setattr(cli, "_a_helper_runs_this", lambda: True)
+    monkeypatch.setattr(cli, "_checkup_run", lambda root, verb, target: ran.append(verb) or {})
+    assert cli.main(["--dir", str(ws), "checkup", *words]) == 0 and ran == [words[0]]
+
+
 def test_a_refusal_and_a_running_one_say_so(ws, person, monkeypatch, capsys):
     def stale(root, pid):
         raise cc.CheckupError("The skill changed since this was proposed.", "stale")

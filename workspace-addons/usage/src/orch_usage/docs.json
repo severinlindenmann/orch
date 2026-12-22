@@ -5,7 +5,7 @@
    "id": "usage",
    "icon": "bolt",
    "title": "Usage",
-   "one": "The accounts helpers spend on, their limits and order, and switching before one runs out.",
+   "one": "The accounts helpers spend on, their limits and order, switching before one runs out, and what helpers did with them.",
    "steps": [
     {
      "who": "you",
@@ -41,16 +41,22 @@
    ],
    "good": [
     "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+    "The Work tab shows helper time and cost by person, the last 7 days, and the skills, connections and keys used. The cost is at list price, not a bill. \"Not measured yet\" is not zero.",
     "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
    ],
    "related": [
-    "models"
+    "models",
+    "skills"
    ],
    "tech": {
     "cmds": [
      [
       "orch usage list",
       "accounts, limits and order"
+     ],
+     [
+      "orch usage week",
+      "the last 7 days: done, blocked, time to done"
      ],
      [
       "orch usage history",

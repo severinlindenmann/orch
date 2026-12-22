@@ -55,10 +55,11 @@
    "good": [
     "Off never deletes a file. On removes only the lines orch wrote; a line written by hand stays.",
     "In a workspace several people share, personal skills start off for helpers. Turn on the ones you need.",
-    "No AI call: the list and the switches are a program on this computer."
+    "No AI call: the list and the switches are a program on this computer.",
+    "Health check (on the page): a read-only helper looks at the last 30 days and proposes fixes with evidence. Test one in a throwaway copy, then Accept or Dismiss it; Undo takes an accepted one back."
    ],
    "related": [
-    "insights",
+    "usage",
     "helper-run",
     "addons-plug",
     "safety"
@@ -84,6 +85,10 @@
      [
       "orch skills bin",
       "deleted skills you can restore"
+     ],
+     [
+      "orch skills checkup start",
+      "run a health check now"
      ],
      [
       "orch skills history",

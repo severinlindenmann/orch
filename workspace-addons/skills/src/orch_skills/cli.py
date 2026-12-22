@@ -418,9 +418,19 @@ def _checkup_run(root: Path, verb: str, target: str | None) -> dict:
         ) from None
 
 
+_PERSON_DECIDES = ("accept", "rollback", "reject", "weekly")  # a helper reads, tests and proposes, nothing else
+
+
+def _only_a_person(args) -> None:
+    if _a_helper_runs_this() or not _actor(getattr(args, "by", None)).startswith("human:"):
+        raise Refused("Only a person decides about a health check. Ask the person to use the Skills page.")
+
+
 def _checkup(args, root: Path) -> int:
     """`orch skills checkup <verb>` and `orch skills propose` (a health check's helper sends one proposal)."""
     verb = "propose" if args.cmd == "propose" else args.verb
+    if verb in _PERSON_DECIDES:
+        _only_a_person(args)
     target = args.draft if verb == "propose" else getattr(args, "state", None) or getattr(args, "id", None)
     try:
         res = _checkup_run(root, verb, target)
@@ -433,9 +443,7 @@ def _checkup(args, root: Path) -> int:
 
 def _health_act(args, root: Path) -> int:
     """A click on the Health check card, run by the dashboard as the person."""
-    who = _actor(args.by)
-    if _a_helper_runs_this() or not who.startswith("human:"):
-        raise Refused("Only a person decides about a health check. Ask the person to use the Skills page.")
+    _only_a_person(args)
     t, verb = args.target or "", HEALTH[args.verb]
     ok = {"start": t == "health", "weekly": t in ("on", "off")}.get(verb, bool(checkup.PROPOSAL.fullmatch(t)))
     if not ok:
