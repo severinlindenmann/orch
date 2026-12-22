@@ -13,7 +13,7 @@ const E = require(path.join(web, 'pages/live-end.js'));
 
 test('a change that takes out a "-- comment" line still counts every line of the file', () => {
   // the removed SQL comment reads "--- the old index" in the diff: a line of the change, not the name of a file
-  const diff = ['diff --git a/db/schema.sql b/db/schema.sql', '--- a/db/schema.sql', '+++ b/db/schema.sql', '@@ -1,4 +1,4 @@',
+  const diff = ['diff --git a/db/schema.sql b/db/schema.sql', '--- a/db/schema.sql', '+++ b/db/schema.sql', '@@ -1,3 +1,3 @@',
     ' create table t (id int);', '--- the old index', '-create index a on t (id);', '+create index b on t (id);', '+-- the new index', ''].join('\n');
   assert.deepEqual(F.resultsDiffFiles(diff), [['db/schema.sql', 2, 2]]);
   // an added "++ x" line is a line too, and the next file of the same change still starts at its own header
