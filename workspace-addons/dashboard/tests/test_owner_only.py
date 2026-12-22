@@ -182,7 +182,7 @@ def test_the_plain_terminal_named_by_its_id_is_the_owners(live, op):  # noqa: F8
     """kind says "empty", the id is the terminal's: the core goes by the id, so the rule does too."""
     from orch import tickets
 
-    root, _start, calls = live
+    root, _start, _calls = live
     shell = tickets.ensure_session(root, "terminal", "human:t")
     empty = tickets.ensure_session(root, "empty", "human:t")
     args = {"kind": "empty", "session": shell}
