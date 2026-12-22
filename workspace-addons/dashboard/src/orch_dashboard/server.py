@@ -157,6 +157,7 @@ KIT_TYPES = {
     ".md": "text/plain; charset=utf-8",
     ".json": "application/json",
     ".csv": "text/csv; charset=utf-8",
+    ".ipynb": "text/plain; charset=utf-8",
     ".txt": "text/plain; charset=utf-8",
     ".webm": "video/webm",
     ".wav": "audio/wav",

@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
+  mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
+  person never waits for one.
 - 2026-12-12 (ORCH-4021, owner): **orch publish no longer scans what is inside shared files for secrets** (R5.2
   changed): every compressed video and some pictures were refused. The shared name, every path inside and the
   `--note` are still scanned, and secret-looking files (dot files, keys, `credentials*.json`) stay left out of a
@@ -373,3 +376,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   the `make_ticket` Always for the whole workspace). Files sent within 2 minutes of a request's first message join that
   ticket. Only a file with no words and no request waits in the Inbox (narrows ORCH-4006). Everything else in the
   dashboard's Inbox gets one button, "Make ticket and start"; a guess or a helper still never starts anything.
+- 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
+  its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
+  design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
+  design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
+  keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.

@@ -640,3 +640,52 @@ def test_a_folder_that_cannot_be_read_is_not_found(base, folder, monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+@pytest.mark.parametrize("given", [True, False])
+def test_a_share_without_the_core_serves_nothing_once_there_is_a_mac_list(tmp_path, given, monkeypatch):
+    from orch_services import share_server
+
+    monkeypatch.setitem(__import__("sys").modules, "orch", None)  # import orch fails, as in a bare Python
+    (tmp_path / ".orch" / "local").mkdir(parents=True)
+    f = tmp_path / "ok.txt"
+    f.write_bytes(b"fine")
+    if given:
+        (tmp_path / ".orch" / "local" / "mac-held.json").write_text("{}", encoding="utf-8")
+    assert share_server.from_mac(tmp_path, f) is given
+    assert share_server.from_mac(None, f) is False
+
+
+@pytest.mark.parametrize("given", [True, False])
+def test_a_file_from_the_mac_is_not_shared(base, tmp_path, given):
+    """mac.md §2.1: a shared folder answers 404 for it, also as the folder's index page."""
+    import urllib.error
+
+    from orch import macheld
+
+    from orch_services import share_server
+
+    ws = tmp_path / "ws"
+    site = ws / "site"
+    (site / "sub").mkdir(parents=True)
+    (ws / ".orch").mkdir()
+    (site / "shot.png").write_bytes(b"from the mac")
+    (site / "sub" / "index.html").write_bytes(b"<p>from the mac</p>")
+    (site / "ok.txt").write_bytes(b"fine")
+    (site / "two" / "index.html").mkdir(parents=True)  # a folder of that name: the server sends index.htm
+    (site / "two" / "index.htm").write_bytes(b"from the mac")
+    srv = share_server.make(site, base, "m", ws if given else None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        for path in ("shot.png", "sub/", "ok.txt"):
+            assert _get(f"http://127.0.0.1:{base}/{path}")[0] == 200
+        macheld.add(ws, b"from the mac")
+        macheld.add(ws, b"<p>from the mac</p>")
+        for path in ("shot.png", "sub/", "sub/index.html", "two/", "two/index.htm"):
+            with pytest.raises(urllib.error.HTTPError) as e:
+                _get(f"http://127.0.0.1:{base}/{path}")
+            assert e.value.code == 404, path
+        assert _get(f"http://127.0.0.1:{base}/ok.txt")[0] == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
