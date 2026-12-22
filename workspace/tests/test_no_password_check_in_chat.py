@@ -9,7 +9,19 @@ import pytest
 from fakes import WS
 from test_ticket_view import APP_TOKEN, PHONE, PUB, _shared
 
-from orch import chat, chatlist, chatpick, keystore, net, onesend, phone_view, relay, runcard, tickets
+from orch import (
+    chat,
+    chatlist,
+    chatpick,
+    keystore,
+    net,
+    onesend,
+    phone_results,
+    phone_view,
+    relay,
+    runcard,
+    tickets,
+)
 from orch.errors import Refused
 
 TOKEN = "ghp_" + "A1b2C3d4E5" * 3
@@ -195,3 +207,112 @@ def test_the_run_card_log_never_holds_a_password(proj):
     runcard._log(proj, {"argv": ["echo", "hi"]})
     rows = [json.loads(x) for x in (proj / ".orch/logs/card-runs.jsonl").read_text().splitlines()]
     assert TOKEN not in json.dumps(rows[0]) and rows[1]["argv"] == ["echo", "hi"]
+
+
+# ---- ORCH-4804: what is cut is hidden first, so no later check misses half a key
+
+SAVED = "Blue" + "Harbour" + "77kite"  # no label and no known shape: only the key store knows it
+
+
+@pytest.fixture
+def saved_key(proj):
+    keystore.add(proj, "planted", "token", SAVED)
+    return SAVED
+
+
+def _across(n, before=""):
+    """A text whose saved key starts six characters before place n."""
+    pad = n - 6 - len(before)
+    return before + ("a " * pad)[: pad - 1] + " " + SAVED + " end"
+
+
+def _history(proj, tid):
+    return json.dumps(tickets.load(proj, tid)["history"], ensure_ascii=False)
+
+
+def test_cut_hidden_keeps_a_short_text_and_hides_before_the_cut(proj, saved_key, monkeypatch):
+    assert phone_results.cut_hidden(proj, f"use {SAVED}", 200) == f"use {SAVED}"
+    assert phone_results.cut_hidden(proj, "ab ½ " * 50, 200) == ("ab ½ " * 50)[:200]
+    for n in (200, 2000):
+        out = phone_results.cut_hidden(proj, _across(n), n)
+        assert len(out) <= n and SAVED[:4] not in out and out.startswith("a a")
+    assert TOKEN[:8] not in phone_results.cut_hidden(proj, "a " * 95 + TOKEN + " end", 200)
+    monkeypatch.setattr(phone_results, "value_hider", lambda root: None)
+    assert phone_results.cut_hidden(proj, _across(200), 200) == phone_results.CUT
+
+
+def test_a_change_request_in_the_history_never_holds_half_a_key(proj, run, new_ticket, saved_key):
+    tid = new_ticket("Q3")
+    tickets.apply_op(proj, tid, lambda t: t.update(status="review"), by=tickets.SYSTEM)
+    note = _across(200)
+    tickets.ask_for_changes(proj, tid, note, ME)
+    t = tickets.load(proj, tid)
+    assert t["checklist"][-1]["text"] == note  # the words themselves stay as written
+    assert SAVED[:4] not in _history(proj, tid) and "Asked for changes: a a" in _history(proj, tid)
+
+
+@pytest.mark.parametrize("how", ["chat", "computer", "once", "allowed"])
+def test_a_command_in_the_history_never_holds_half_a_key(proj, new_ticket, saved_key, monkeypatch, how):
+    from orch import chatrun, localrun, runonce, runs, runs_live
+
+    monkeypatch.setattr(runs_live, "send", lambda *a, **k: None)
+    monkeypatch.setattr(runs, "pending_add", lambda *a, **k: None)
+    tid = new_ticket("Q3")
+    rec = {"id": "j", "by": ME, "command": _across(200, "echo "), "state": "done", "exit": 0}
+    if how == "chat":
+        chatrun._tell(proj, tid, rec, "ok", "exit 0")
+    elif how == "computer":
+        localrun._tell(proj, tid, rec, proj)
+    else:
+        runonce.ended(proj, tid, {**rec, "kind": how}, "exit 0", [])
+    assert "echo a a" in _history(proj, tid) and SAVED[:4] not in _history(proj, tid)
+
+
+def test_a_quote_on_a_question_never_holds_half_a_key(proj, saved_key):
+    from orch import cardcontext
+
+    words = _across(cardcontext.WORDS_MAX - 3)
+    assert SAVED[:4] not in cardcontext._cut(proj, words)
+    assert cardcontext._cut(proj, f"use {SAVED}") == f"use {SAVED}"
+
+
+def test_the_card_for_another_workspace_hides_a_saved_key_before_the_cut(proj, run, new_ticket, saved_key):
+    from orch import chat_groups
+
+    tid = new_ticket("Q3")
+    words = "a " + "documentation " * 35 + SAVED  # the key starts at place 492 of 500
+    code, out, err = run("ask", tid, words, "--by", ME)
+    assert code == 0, out + err
+    tickets.apply_op(
+        proj, tid, lambda t: t["checklist"].append({"id": "c1", "text": _across(200), "done": False,
+                                                    "evidence": []}), by=tickets.SYSTEM)  # fmt: skip
+    card = chat_groups.card_of_ticket(proj, tid)
+    assert card["question"]["text"].startswith("a doc") and card["checklist"][0]["text"].startswith("a a")
+    assert SAVED[:4] not in json.dumps(card)
+
+
+def test_a_group_message_in_the_history_never_holds_half_a_key(proj, saved_key):
+    from orch import chat_groups
+
+    assert SAVED[:4] not in chat_groups._group_text(proj, _across(1993))
+
+
+def test_the_question_on_the_persons_other_phone_never_holds_half_a_key(proj, conn, saved_key):
+    chat._copy_to_phones(proj, [PHONE], "Done", _across(200), {"body": {}}, None)
+    sent = conn.sent[-1]["body"]["text"]
+    assert sent.startswith('You asked: "a a') and SAVED[:4] not in sent
+
+
+def test_words_from_outside_in_a_request_never_hold_half_a_key(proj, new_ticket, saved_key):
+    tid = new_ticket("Q3")
+    relay._ask_request(proj, tid, "Reports", _across(300), "agent:relay")
+    raw = tickets.ticket_path(proj, tid).read_text("utf-8")
+    assert "New request from Reports" in raw and SAVED[:4] not in raw
+
+
+@pytest.mark.parametrize("offered", [False, True])
+def test_a_ticket_named_like_its_chat_never_holds_half_a_key(proj, run, saved_key, offered):
+    cid = json.loads(run("chat", "say", _across(chatlist.TITLE_MAX), "--by", ME, "--json")[1])["chat"]
+    title = next(c for c in chatlist.chats(proj) if c["id"] == cid)["title"] if offered else None
+    made = chatlist.make(proj, cid, "ticket", title=title, by=ME)
+    assert tickets.load(proj, made["id"])["title"] == "From a chat"

@@ -2,6 +2,7 @@
 as [hidden], this computer keeps its own words, and nothing pauses. Secret-looking values are built at run time."""
 
 import json
+import os
 import subprocess
 
 import pytest
@@ -275,3 +276,32 @@ def test_what_is_hidden_is_hidden_once(root, kind):
     assert json.loads(hiding.restore(root, TICKET, once, step.encoded(full(WORDS[kind])))) == full(
         WORDS[kind]
     )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the card's terminal")
+@pytest.mark.parametrize("kind", ["label", "stored"])
+def test_the_output_file_of_a_card_run_is_sent_without_the_password(machines, kind):  # noqa: F811
+    """ORCH-4804: a card runs in the terminal with a password in its command; no object of the remote has it."""
+    from orch import runcard, tickets
+
+    a, _, bare = machines
+    tool = a / "tool.sh"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    option = f"--password={PW}" if kind == "label" else KEY
+    card = {"kind": "run", "title": "Run this", "run": runcard.parse(a, f"./tool.sh {option}")}
+    save(a)
+    success(a)  # the ticket is there already: its files go
+    edit(a, status="active", questions=[question(text="Run this", card=card)])
+    tid = TICKET.split("/")[1].removesuffix(".json")
+    q = tickets.load(a, tid)["questions"][0]
+    claim = {"ticket": tid, "question": "q1", "by": "human:sam", "kind": "cardrun", "terminal": "t_term01",
+             "digest": tickets.question_digest(q), "at": at(12), "check": None,
+             "exe": runcard.cardrun_exe(runcard.check_spec(a, card["run"]))}  # fmt: skip
+    runcard._put_claim(a, "made-up-code-made-up-code", claim)
+    assert runcard.termrun(a, tid, "q1", "made-up-code-made-up-code", say=lambda s: None, ask=lambda: "",
+                           run_argv=lambda *args: (0, b"All done.\r\n")) == 0  # fmt: skip
+    edit(a, questions=[])  # a ticket with a run card is left out of sync today; its file must be safe anyway
+    success(a)
+    sent = everything(bare)
+    assert b"All done." in sent and b"card-run-q1.txt" in sent and VALUES[kind].encode() not in sent

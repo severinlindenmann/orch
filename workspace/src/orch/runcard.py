@@ -1471,9 +1471,9 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
         saved = None
         with contextlib.suppress(Refused, OSError, ValueError):
             head = f"$ {spec['command']}\n# in {spec['cwd']}, exit 0, {round(secs, 1)} s, run by {by}\n\n"
-            saved = tickets.attach(root, tid, f"card-run-{qid}.txt", (head + text).encode("utf-8"), by).get(
-                "name"
-            )
+            # ORCH-4804: the command may hold a password (ORCH-4718), a file of the ticket never does (R5.2)
+            data = masked(root, head + text).encode("utf-8")
+            saved = tickets.attach(root, tid, f"card-run-{qid}.txt", data, by).get("name")
         d = {
             "action": "approve", "picked": None, "allows": OK_LABEL, "changes": [], "words": {"text": ""},
             "pins": [], "replaces": None, "replaced_by": None, "summary": OK_LABEL,

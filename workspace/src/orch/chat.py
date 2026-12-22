@@ -803,7 +803,7 @@ def _writer_phones(root: Path, reply_to: str | None) -> tuple[list[str], str]:
     body = asked.get("body") if isinstance(asked.get("body"), dict) else {}
     voice = body.get("voice") if isinstance(body.get("voice"), dict) else {}
     words = " ".join(
-        relay.clean_untrusted(str(body.get("text") or voice.get("transcript") or ""), 300).split()
+        relay.clean_untrusted(str(body.get("text") or voice.get("transcript") or ""), MAX_TEXT).split()
     )
     return [own[0], *[p for p in own[1:] if p in paired]], words
 
@@ -812,7 +812,9 @@ def _copy_to_phones(root: Path, phones: list[str], text: str, asked: str, first:
     """The same person's other phones get the answer too. The question was written on another phone, so it
     comes with it in one line: nobody reads an answer without its question. Never fails the answer itself,
     and never a second line in the Chat history."""
-    said = f'You asked: "{asked[:200]}"\n\n{text}' if asked else text
+    from orch import phone_results
+
+    said = f'You asked: "{phone_results.cut_hidden(root, asked, 200)}"\n\n{text}' if asked else text
     body = {k: v for k, v in first.get("body", {}).items() if k in ("general", "day", "by", "via")}
     for ph in phones:
         try:

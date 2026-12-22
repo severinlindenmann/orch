@@ -6280,7 +6280,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
     if not general and not new and (why := landed_why(rule)):
         text += f"\nIt landed on this ticket because: {why}."  # ORCH-3932
     runs.pending_add(root, tid, by, "message", text, "relay", "p_" + mid[2:])
-    said = " ".join(words.split())[:300]
+    said = _cut_hidden(root, " ".join(words.split()), 300)
     if is_file:
         line = f"File from {who}: {fname}" + (f" - {said}" if said else "")
     else:
@@ -6431,8 +6431,14 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
     return tid, _ask_request(root, tid, who, words, by)
 
 
+def _cut_hidden(root: Path, words: str, n: int) -> str:
+    from orch import phone_results
+
+    return phone_results.cut_hidden(root, words, n)
+
+
 def _ask_request(root: Path, tid: str, who: str, words: str, by: str) -> str:
-    said = " ".join(words.split())[:300]
+    said = _cut_hidden(root, " ".join(words.split()), 300)
     text = (
         f"New request from {who}"
         + (f':\n\n"{said}"' if said else ".")
@@ -6550,7 +6556,8 @@ def _note_peer_status(root: Path, msg: dict) -> tuple[str, str | None]:
     if hit is None or hit[1]:
         return "a status note, for no ticket here", None
     tid = hit[0]
-    said = " ".join(clean_untrusted(str(msg["body"].get("text") or ""), 400).split())[:200]
+    said = " ".join(clean_untrusted(str(msg["body"].get("text") or ""), 8000).split())
+    said = _cut_hidden(root, said, 200)
     kind = _update_kind(msg["body"])
     label = kind if kind in ("ack", "working", "note") else "status"  # a known word only, never their text
     line = f"Status from {who}: {said}" if said else f"Status from {who}: {label}"

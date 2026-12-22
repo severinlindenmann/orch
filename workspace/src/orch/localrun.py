@@ -385,7 +385,7 @@ def _signal(pgid, sig) -> None:
 
 def _tell(root: Path, tid: str, rec: dict, d: Path) -> None:
     """The ticket's history line, and the record for the helper's next start (marked as command output)."""
-    from orch import runs, tickets
+    from orch import phone_results, runs, tickets
 
     word = {"done": f"exit {rec.get('exit')}", "stopped": "stopped", "failed": "did not finish"}[rec["state"]]
     if rec.get("kind") in ("once", "allowed"):
@@ -394,9 +394,8 @@ def _tell(root: Path, tid: str, rec: dict, d: Path) -> None:
         runonce.ended(root, tid, rec, word, _masked(root, _tail(d, TAIL_LINES)[0]))
         return
     with contextlib.suppress(Exception):
-        tickets.note_history(
-            root, tid, rec["by"], f"You ran on this computer: {rec['command'][:200]} · {word}"
-        )
+        shown = phone_results.cut_hidden(root, rec["command"], 200)
+        tickets.note_history(root, tid, rec["by"], f"You ran on this computer: {shown} · {word}")
     tail, _ = _tail(d, TAIL_LINES)
     body = "\n".join(x[:300] for x in _masked(root, tail)) or "(no output)"
     body = re.sub(r"(?i)<(/?)command-output", r"<\1command output", body)  # the output cannot close the frame

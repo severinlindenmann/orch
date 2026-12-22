@@ -2466,6 +2466,9 @@ def ask_for_changes(
         raise Refused("Say what should change.")
     if len(note) > 2000:
         raise Refused("A note for changes is at most 2000 characters.")
+    from orch import phone_results
+
+    short = phone_results.cut_hidden(root, note, 200)
 
     def may_send_back(ticket) -> bool:
         return ticket["status"] == "review" or (not role and accepted_by_reviewer(root, ticket))
@@ -2483,7 +2486,7 @@ def ask_for_changes(
         if extra:
             add_history(ticket, by, extra, REVIEWER_VIA)
         said = line or (SENT_BACK_LINE if role else "Asked for changes: ")
-        add_history(ticket, by, said + note[:200], REVIEWER_VIA if role else via)
+        add_history(ticket, by, said + short, REVIEWER_VIA if role else via)
 
     from orch import runs  # runs imports tickets
 
