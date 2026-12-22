@@ -481,7 +481,7 @@ fn owner_state(c: &Connection, key: &crate::crypto::Key, sender: &str, st: &Valu
 
 /// `POST /v1/messages` with `to` = `person` or a chat id (§12.1). Called by api.rs after auth, `from`, the
 /// envelope rule and the duplicate check. Returns the stored message.
-pub fn accept_ws(
+pub(crate) fn accept_ws(
     c: &Connection,
     key: &crate::crypto::Key,
     me: &str,
@@ -659,6 +659,7 @@ fn ws_read(
     mut m: Value,
     digest: &str,
     chk: &crate::signgate::V2Check,
+    taken: &crate::api::IdUse,
 ) -> Res<Value> {
     let Some(reader) = fanout::ms_reader(&m) else {
         return Err(not_allowed(

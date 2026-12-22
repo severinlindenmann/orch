@@ -59,7 +59,7 @@ fn name_delim(c: u8) -> bool {
     matches!(c, b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')
 }
 
-/// ORCH-4843: refused sign-ins of one kind, for the server log: one line a minute at most, with how many since the
+/// ORCH-4843: refused access keys of one kind, for the server log: one line a minute at most, with how many since the
 /// last line, so probing shows and a flood of calls cannot fill the log. Never the value that was tried.
 pub struct Refusals {
     last: Option<i64>,
@@ -86,14 +86,14 @@ impl Refusals {
     }
 }
 
-/// Count a refused sign-in and write the log line when one is due. `what`: "admin" or "workspace".
-pub fn refused_sign_in(seen: &std::sync::Mutex<Refusals>, what: &str) {
+/// Count a refused access key and write the log line when one is due. `what`: "admin" or "workspace".
+pub fn refused_key(seen: &std::sync::Mutex<Refusals>, what: &str) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     let due = seen.lock().unwrap_or_else(|e| e.into_inner()).hit(now);
     if let Some(n) = due {
-        tracing::warn!("refused {n} {what} sign-in(s) with a wrong access key since the last line");
+        tracing::warn!("refused {n} {what} call(s) with a wrong access key since the last line");
     }
 }
 
@@ -962,7 +962,7 @@ mod health_tests {
     }
 
     #[test]
-    fn refused_sign_ins_make_one_log_line_a_minute() {
+    fn refused_keys_make_one_log_line_a_minute() {
         let mut r = super::Refusals::new();
         assert_eq!(r.hit(1000), Some(1));
         assert_eq!(r.hit(1001), None);

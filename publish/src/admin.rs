@@ -124,7 +124,7 @@ fn check(st: &State, h: &HeaderMap) -> ApiResult<()> {
             if t.is_some() {
                 static REFUSED: std::sync::Mutex<util::Refusals> =
                     std::sync::Mutex::new(util::Refusals::new());
-                util::refused_sign_in(&REFUSED, "admin");
+                util::refused_key(&REFUSED, "admin");
             }
             Err(ApiError::new(
                 401,

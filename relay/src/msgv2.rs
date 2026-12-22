@@ -1504,10 +1504,9 @@ fn pair_list(c: &Connection, sender: &str, to: &str) -> Vec<&'static str> {
 /// like one that does not exist, so a reply cannot probe which message ids exist.
 fn knows(c: &Connection, id: &str, parties: [&str; 3], sender: &str) -> Res<bool> {
     let phone = sender_kind(sender) == "ph";
-    if parties
-        .iter()
-        .any(|p| *p == sender || (phone && valid_id(p, "ws_", 10) && store::phone_reaches(c, sender, p)))
-    {
+    if parties.iter().any(|p| {
+        *p == sender || (phone && valid_id(p, "ws_", 10) && store::phone_reaches(c, sender, p))
+    }) {
         return Ok(true);
     }
     Ok(c.query_row(

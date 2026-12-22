@@ -54,7 +54,7 @@ pub fn auth(st: &State, h: &HeaderMap) -> ApiResult<Workspace> {
         _ => {
             static REFUSED: std::sync::Mutex<util::Refusals> =
                 std::sync::Mutex::new(util::Refusals::new());
-            util::refused_sign_in(&REFUSED, "workspace");
+            util::refused_key(&REFUSED, "workspace");
             Err(ApiError::unauthorized())
         }
     }

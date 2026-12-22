@@ -226,7 +226,10 @@ async fn messages_ids_cannot_be_probed() {
             "answer",
             json!({"question_id": "q1", "answer": "x", "answered_by": "agent:x"}),
         ),
-        ("allow", json!({"kind": "delegate", "scope": "once"})),
+        (
+            "allow",
+            json!({"kind": "delegate", "mode": "once", "token": "ora_Ab3dE6gH9jK2mN5pQ8sT1v"}),
+        ),
     ] {
         let mut got = vec![];
         for id in [&real, &free] {
@@ -278,7 +281,10 @@ async fn messages_answer_needs_the_two_still_connected() {
     t.rules(json!([])).await;
     let (s, v) = t.call(&b, "POST", "/v1/messages", Some(answer())).await;
     assert_eq!((s, v["error"].as_str()), (403, Some("not_allowed")), "{v}");
-    assert!(v["message"].as_str().unwrap().contains("no longer connected"));
+    assert!(v["message"]
+        .as_str()
+        .unwrap()
+        .contains("no longer connected"));
     t.rules(pair).await;
     let unlink = |at: &str| {
         let sql = format!("UPDATE workspaces SET unlinked_at={at} WHERE id=?1");

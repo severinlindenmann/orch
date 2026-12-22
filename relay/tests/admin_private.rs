@@ -153,7 +153,7 @@ fn admin_command_resolves_the_interface_form_from_its_env_file() {
 /// ORCH-4843: nothing may frame the admin page, and only its own files and its own inline script run.
 #[tokio::test]
 async fn admin_page_is_shut_in() {
-    let t = start().await;
+    let t = common::start().await;
     let get = |p: &str| t.http.get(format!("{}{p}", t.admin)).send();
     let r = get("/admin").await.unwrap();
     assert_eq!(r.status(), 200);
@@ -165,7 +165,10 @@ async fn admin_page_is_shut_in() {
     assert!(!csp.contains("unsafe"), "{csp}");
     let page = r.text().await.unwrap();
     // every inline script is named in the policy; a <script> with other attributes would not be
-    assert_eq!(page.matches("<script>").count(), csp.matches("'sha256-").count());
+    assert_eq!(
+        page.matches("<script>").count(),
+        csp.matches("'sha256-").count()
+    );
     assert_eq!(
         page.matches("<script").count(),
         page.matches("<script>").count() + page.matches("<script src=").count()
