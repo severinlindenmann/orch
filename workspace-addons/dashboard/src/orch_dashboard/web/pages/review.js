@@ -223,7 +223,11 @@ function reviewWord(answer) {
   const own = Array.isArray(it.answers) && it.answers.find(x => x.picked === note.picked);
   if (answer.verdict === 'ok' && own) return own.label;
   if (answer.verdict === 'ok' && note.ideas && window.UI?.ideasWord) return window.UI.ideasWord(note.ideas, (it.ideas || []).length);  // ORCH-2186
-  if (answer.verdict === 'ok') return note.picked ? 'Use ' + note.picked : it.okLabel || (it.kind === 'check' ? 'Close it' : 'Looks good');
+  if (answer.verdict === 'ok') {
+    if (note.picked) return 'Use ' + note.picked;
+    const word = it.okLabel || (it.kind === 'check' ? 'Close it' : 'Looks good');
+    return window.UI?.review?.liveWord ? window.UI.review.liveWord(word, it.cardKind === 'put_live') : word;  // ORCH-4896
+  }
   if (answer.verdict === 'no') return it.preview?.type === 'options' ? 'None' : it.kind === 'check' ? 'Keep working' : "Don't do";
   return it.kind === 'check' ? 'Keep working' : 'Sent back';
 }

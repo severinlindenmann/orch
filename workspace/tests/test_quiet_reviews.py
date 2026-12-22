@@ -82,7 +82,7 @@ def test_a_security_problem_stays_with_the_owner_and_the_card_leads_with_it(proj
 def test_a_card_of_any_other_ticket_is_unchanged(proj, run, new_ticket):
     tid = _review_ticket(proj, run, new_ticket, title="Fix the stale run record")
     card = review.check_card(tickets.load(proj, tid), proj)
-    assert card["why"] == "Everything you asked for is done and tested."  # R6 A: every part has its evidence
+    assert card["why"] == "The one step is done, with evidence."  # ORCH-4896: a note, no check ran
     assert not any(c.get("text") == "Problem found" for c in card["preview"].get("chips") or [])
 
 

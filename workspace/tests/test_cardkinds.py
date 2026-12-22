@@ -53,21 +53,23 @@ PR = "https://github.com/acme/app/pull/12"
         ({"kind": "choice"}, {"question_kind": "automation:failure"}, "stuck"),
         ({"kind": "draft", "preview": None}, {}, "question"),  # a plain question without options
         ({"kind": "check", "files": [{"type": "img"}]}, {}, "pictures"),
-        ({"kind": "check", "files": [{"type": "pdf"}]}, {}, "document"),
+        ({"kind": "check", "files": [{"type": "pdf"}]}, {}, "result"),
         (
             {"kind": "check", "preview": {"type": "doc", "chips": [{"text": "All checks passed"}]}},
             {},
             "test_results",
         ),
-        ({"kind": "check", "preview": {"type": "doc"}}, {}, "document"),
+        ({"kind": "check", "preview": {"type": "doc"}}, {}, "result"),  # ORCH-4896
+        ({"kind": "draft", "preview": {"type": "doc", "steps": ["x"]}}, {"ideas": True}, "ideas"),
     ],
 )
 def test_orch_picks_the_kind_from_what_the_card_carries(card, extra, kind):
     assert cardkinds.kind_of(card, **extra) == kind
 
 
-def test_twelve_kinds_in_four_families_with_plain_names():
-    assert len(cardkinds.KINDS) == 12
+def test_fourteen_kinds_in_four_families_with_plain_names():
+    assert len(cardkinds.KINDS) == 14
+    assert (cardkinds.KINDS["result"][1], cardkinds.KINDS["ideas"][1]) == ("Result", "Ideas")  # ORCH-4896
     assert {f for f, _ in cardkinds.KINDS.values()} == set(cardkinds.FAMILIES)
     # orch is for any work (owner, 25 Nov): no developer words on a card
     # ("Test results" is the owner-picked name for the result card, 26 Nov, ORCH-2178)

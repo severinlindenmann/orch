@@ -83,7 +83,7 @@ def group_of(item: dict) -> dict:
     risky = [h for h in hits if h != VAGUE]
     if risky:
         return out("time", _WHY_HITS.get(risky[0], risky[0]))
-    if kind == "document" and _doc_words(card) > DOC_WORDS_LONG:
+    if kind in ("document", "result") and _doc_words(card) > DOC_WORDS_LONG:
         return out("time", "long to read")
     plain = bool(autoreview.PLAIN_TEXT.fullmatch(text)) and len(text) <= autoreview.AWAY_TEXT_MAX
     if plain and not hits and kind != "stuck":  # a vague go-ahead is not known to be small
