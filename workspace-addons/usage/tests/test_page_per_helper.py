@@ -92,11 +92,54 @@ def test_an_account_for_other_work_is_not_where_the_next_helper_starts(cli, full
     assert routing.decide(ws, req())["account"] == "TEAMCO"
 
 
+def _gateway_first(ws, monkeypatch, ok):
+    """An account that is a model gateway comes first; its last check answered (ok) or not."""
+    from orch_usage import gateway
+
+    real = routing._usable
+
+    def usable(*args):
+        rows, policy, only = real(*args)
+        return (
+            [{**rows[0], "id": "a_gw", "type": "api-key", "gateway": {"keyname": "x"}}, *rows],
+            policy,
+            only,
+        )
+
+    monkeypatch.setattr(routing, "_usable", usable)
+    monkeypatch.setattr(gateway, "last_checks", lambda root: {"a_gw": {"ok": ok}})
+
+
+def test_a_gateway_that_failed_its_check_leaves_the_next_account_open(full_login, ws, monkeypatch):
+    _gateway_first(ws, monkeypatch, ok=False)
+    assert _page(ws)["starts"] == {"account": None, "until": None}  # the start asks it again, and may wait
+    (ws / ".orch" / "config.toml").write_text(
+        '[usage]\nroute = "start"\ngateway_policy = "fallback"\n', encoding="utf-8"
+    )
+    assert _page(ws)["status"]["account"] == "second"  # fallback: the next account takes the start
+
+
+def test_an_account_whose_use_is_not_read_counts_as_room(full_login, ws):
+    data = switcher_data(first=(100.0, 44.0), second=(42.0, 95.0), third=(5.0, 20.0))
+    data["accounts"].pop()  # TEAMCO is no longer reported
+    full_login.answer(data)
+    m = _page(ws)
+    assert m["status"]["account"] == "second" and m["near"] is None and m["status"]["tone"] == "ok"
+
+
 def test_use_that_cannot_be_read_names_no_account(full_login, ws):
     full_login.answer("not json")
     m = _page(ws)
     assert m["starts"] == {"account": None, "until": None} and m["all_at_limit"] is False
     assert m["status"]["text"] == "One account per helper · each helper starts on the first account with room"
+
+
+def test_the_history_does_not_say_that_accounts_are_switched(cli, full_login, ws):
+    from orch_usage import computer
+
+    assert computer._switching_on(ws) is False  # switching is on, but helpers start one by one
+    jrun(cli, "route", "switch", "--by", "human:owner")
+    assert computer._switching_on(ws) is True
 
 
 def test_the_login_switching_way_keeps_its_line_and_switch(cli, full_login, ws):
