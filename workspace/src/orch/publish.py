@@ -1516,7 +1516,10 @@ def env_values(names: list[str], from_file: str | None, stdin, ask, root: Path |
     if not term.is_terminal(stdin):
         if len(names) != 1:
             raise Refused("A piped value is for one variable: set them one by one, or use --from .env.")
-        v = stdin.read()
+        pipe = getattr(stdin, "buffer", None)  # the bytes as piped: the hold is by exact bytes (mac.md §2.1)
+        raw = pipe.read() if pipe is not None else stdin.read().encode("utf-8")
+        macheld.refuse_if_held(root, raw, names[0])
+        v = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")  # as a text read does
         return {names[0]: v[:-1] if v.endswith("\n") else v}
     return {n: ask(f"Value for {n} (not shown): ") for n in names}
 

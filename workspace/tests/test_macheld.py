@@ -138,3 +138,22 @@ def test_values_of_an_env_file_from_this_mac_are_held(tmp_path, monkeypatch):
     (tmp_path / ".orch" / "local" / "mac-held.json").write_text("{not json", encoding="utf-8")
     with pytest.raises(Refused, match="cannot read its list"):
         values([])
+
+
+@pytest.mark.parametrize("data", [b"one private line\r\n", b"one private line\n", b"one private line"])
+def test_a_mac_file_piped_as_a_value_is_held(tmp_path, data):
+    from orch import publish
+
+    (tmp_path / ".orch").mkdir()
+
+    def value():
+        pipe = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8")
+        return publish.env_values(["NOTE"], None, pipe, None, tmp_path)
+
+    assert value() == {"NOTE": "one private line"}
+    macheld.add(tmp_path, data, "note.txt")
+    with pytest.raises(Refused, match="came from your Mac"):
+        value()
+    (tmp_path / ".orch" / "local" / "mac-held.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(Refused, match="cannot read its list"):
+        value()
