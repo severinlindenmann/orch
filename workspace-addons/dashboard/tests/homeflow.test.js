@@ -296,6 +296,8 @@ test('ORCH-4898: day one is Start here, three steps with one filled button; a si
   assert.equal(key(none, 'start-here-helper').attrs.href, '#settings/helper');
   // the first ticket, whatever its state, ends it; a read-only copy never shows it
   for (const status of ['open', 'active', 'done']) assert.ok(!key(homeCtx([{id:'t', title:'T', status}], [], {logins:{items:[never]}}, {signInAction:signIn}).home(), 'start-here'), status);
+  const dropped = homeCtx([], [], {tickets:[{id:'t', title:'T', status:'dropped'}], logins:{items:[never]}}, {signInAction:signIn}).home();
+  assert.ok(!key(dropped, 'start-here') && key(dropped, 'empty') && key(dropped, 'blocked'), 'a dropped first ticket does not bring it back');
   assert.ok(!key(homeCtx([], [], {}, {snapshot:true, newButton:() => null}).home(), 'start-here'));
   // a login orch can renew itself offers that (the renew step's own button); a connection that is not a helper tool still shows
   const renew = homeCtx([{id:'t', title:'T', status:'active'}], [], {logins:{items:[login('codex', true, {renew:true}), {name:'wiki', label:'Company wiki', kind:'connection', state:'unreachable', stops:[{id:'t', title:'T'}]}]}},

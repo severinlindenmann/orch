@@ -6,7 +6,7 @@ const path = require('node:path');
 
 module.exports = {
   name: 'Home: Start here until the first ticket exists',
-  covers: ['page:home', 'logins.renew', 'ticket.new'],
+  covers: ['page:home', 'logins.status', 'logins.code', 'ticket.new'],
   async run({ page, base, home, workspace, open, reload, act, must, orch, orchAsPerson, until, shot }) {
     const tickets = path.join(workspace, '.orch', 'tickets'), aside = path.join(workspace, '.orch', 'tickets-aside');
     const card = page.locator('[data-key="start-here"]');

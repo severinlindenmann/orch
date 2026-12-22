@@ -651,7 +651,7 @@ function helperStep() {
     return {title:'Set up a helper', text:'No helper is set up yet.', action:look => h('a', {className:'btn ' + look + ' sm', href:'#settings/helper', 'data-key':'start-here-helper'}, 'Set up a helper')};
   }
   const checking = !state.logins || H.needItems(state.logins).some(i => i.helper && i.chosen && i.state === 'unchecked');
-  return checking ? {title, text:'orch is checking the sign-in.'} : {title:'Your helper is ready', text:'It works on your tickets.', done:true};
+  return checking ? {title, text:'orch is checking the sign-in.'} : {title:'Your helper is ready', text:'It can start work.', done:true};
 }
 function startHereCard(helper, fill) {
   const steps = [{title:'orch is set up in ' + clean(state.settings?.ws_name || state.workspace || 'this workspace'), text:'Tickets and the dashboard work.', done:true}, helper,
@@ -674,7 +674,8 @@ function home() {
   // an add-on's own row that says something is broken and offers the fix (a service work depends on, W-054 A)
   const broken = groups.filter(g => !isHelperRow(g.row) && g.row.tone === 'bad' && needActs(g.row).length);
   // the first day: the helper's sign-in is a step of Start here, never a second time a row of Blocked now
-  const firstDay = !all.length && !snapshot, helper = firstDay ? helperStep() : null;
+  // a dropped ticket was a first ticket too: the card never comes back
+  const firstDay = !all.length && !array(state.tickets).length && !snapshot, helper = firstDay ? helperStep() : null;
   const signIns = blockedLogins(logins.stopped).filter(i => i.name !== helper?.item?.name);
   const holdsFilled = el => !!el && (/\bprimary\b/.test(String(el.className || el.attrs?.className || '')) || [...(el.children || [])].some(holdsFilled));
   const mark = (el, kind) => { el.setAttribute?.('data-blocked', kind); el.setAttribute?.('data-counts', '0'); return el; };
@@ -709,7 +710,7 @@ function home() {
     h('header', {className:'card-h'}, h('h2', {}, 'Blocked now'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'blocked-count'}, String(blockedCount))), blocked, stuckLine) : null;
   const alsoCard = also.length ? h('section', {className:'card home-card', 'data-key':'needs-notes-card'}, also) : null;
   if (firstDay) return fragment(head, banner, startHereCard(helper, !blocked.some(holdsFilled)), blockedCard, alsoCard);
-  if (!all.length) {  // a read-only copy: no step can be pressed there
+  if (!all.length) {  // a read-only copy, or every ticket was dropped
     // W-017 (28 Nov): day one is the first step and nothing else: one sentence, one filled New ticket
     const step = typeof newButton === 'function' ? newButton() : null, first = 'Write your first ticket';
     const text = 'Say in one sentence what needs doing. A helper works on it and asks you only for real decisions.';
