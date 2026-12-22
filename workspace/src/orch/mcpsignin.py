@@ -316,6 +316,11 @@ def save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
         _save_oauth(root, t, tokens, oauth)
 
 
+def _lasts(expires_at) -> int | None:
+    """How many seconds a new token lasts (None: not said)."""
+    return max(0, int(expires_at - time.time())) if isinstance(expires_at, (int, float)) else None
+
+
 def _save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
     _save(
         root,
@@ -330,6 +335,7 @@ def _save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
             "access_token": tokens["access_token"],
             "refresh_token": tokens.get("refresh_token"),
             "expires_at": tokens.get("expires_at"),
+            "lasts": _lasts(tokens.get("expires_at")),
             "oauth": oauth,
         },
     )
@@ -423,7 +429,12 @@ def _good(rec: dict, name: str, refused: str | None) -> tuple[dict | None, str |
             return None, f"{name} refused its sign-in: orch mcp signin {name}"
         return None, None
     exp = rec.get("expires_at")
-    if rec.get("kind") != "oauth" or not isinstance(exp, (int, float)) or exp - time.time() > REFRESH_BEFORE:
+    if rec.get("kind") != "oauth" or not isinstance(exp, (int, float)):
+        return rec, None
+    # a token that lasts only minutes: renewed in its second half, not at every call
+    lasts = rec.get("lasts")
+    before = min(REFRESH_BEFORE, lasts / 2) if isinstance(lasts, (int, float)) else REFRESH_BEFORE
+    if exp - time.time() > before:
         return rec, None
     return None, None
 
@@ -447,6 +458,7 @@ def _renew(root: Path, rec: dict, refused: str | None) -> tuple[dict | None, str
     except Refused as e:  # no answer: use the old token while it lasts
         return (rec, None) if lasts else (None, f"{name}'s sign-in could not be renewed now ({str(e)[:120]})")
     rec = {**rec, "access_token": got["access_token"], "expires_at": got.get("expires_at"), "state": OK}
+    rec["lasts"] = _lasts(rec["expires_at"])
     if got.get("refresh_token"):
         rec["refresh_token"] = got["refresh_token"]
     _save(root, rec)

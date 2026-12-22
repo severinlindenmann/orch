@@ -8,6 +8,7 @@ opened with (its source and address), so a changed list never sends it somewhere
 
 from __future__ import annotations
 
+import base64
 import collections
 import contextlib
 import http.client
@@ -53,6 +54,7 @@ class Upstream:
         self.target = {"source": source, "where": mcpsignin.where(server)}
         self._forced = 0.0
         self._lock = threading.RLock()
+        self._renewing = threading.Lock()
 
     # the sign-in
 
@@ -71,13 +73,17 @@ class Upstream:
         refused: the token the server just said no to; a newer one is given back, or None."""
         from orch import mcpsignin
 
-        if refused is not None:
-            with self._lock:
-                if time.monotonic() - self._forced < FORCE_EVERY and self._forced:
-                    rec = mcpsignin.usable(self.door.root, self.name, self.target)[0]
-                    return rec if rec and rec["access_token"] != refused else None
-                self._forced = time.monotonic()
-        rec, why = mcpsignin.usable(self.door.root, self.name, self.target, refused=refused)
+        root, name = self.door.root, self.name
+        if refused is None:
+            rec, why = mcpsignin.usable(root, name, self.target)
+        else:
+            with self._renewing:  # two calls refused at once: the second waits and uses the first one's token
+                if self._forced and time.monotonic() - self._forced < FORCE_EVERY:
+                    rec, why = mcpsignin.usable(root, name, self.target)
+                    rec = rec if rec and rec["access_token"] != refused else None
+                else:
+                    rec, why = mcpsignin.usable(root, name, self.target, refused=refused)
+                    self._forced = time.monotonic()
         if why:
             self.door.say(why)
         return rec
@@ -91,7 +97,10 @@ class Upstream:
             if rec is not None:
                 prefix = rec.get("prefix") if isinstance(rec.get("prefix"), str) else "Bearer "
                 add[rec.get("header") or "Authorization"] = prefix + rec["access_token"]
-            r = _send(method, url, {**headers, **add}, body)
+            mine = {k.lower() for k in add}  # the helper cannot put its own in place of the sign-in
+            r = _send(
+                method, url, {**{k: v for k, v in headers.items() if k.lower() not in mine}, **add}, body
+            )
             if r.status != 401:
                 if 300 <= r.status < 400:
                     r.close()
@@ -170,6 +179,22 @@ def events(r):
             return
 
 
+def _header(value: str) -> str:
+    """A name as the newer protocol writes it in a header: plain, else in its base64 form."""
+    if value.isascii() and value.isprintable() and value == value.strip() and not value.startswith("=?"):
+        return value
+    return "=?base64?" + base64.b64encode(value.encode("utf-8", "replace")).decode() + "?="
+
+
+def _hang_up(r) -> None:
+    """Wake a thread that reads the open answer r; closing alone would wait for its read."""
+    with contextlib.suppress(Exception):
+        fp = getattr(r, "fp", None)
+        while not hasattr(fp, "raw"):  # an HTTPError wraps the response
+            fp = fp.fp
+        fp.raw._sock.shutdown(socket.SHUT_RDWR)
+
+
 class Remote(Upstream):
     """A streamable HTTP server: its sessions, streams and status codes are its own."""
 
@@ -178,12 +203,15 @@ class Remote(Upstream):
         out.setdefault("Accept", "application/json, text/event-stream")
         if msg is not None:
             out["Content-Type"] = "application/json"
-            for k in list(out):  # the newer protocol repeats the method and tool here
-                if k.lower() == "mcp-method":
-                    out[k] = msg.get("method") or ""
-                elif k.lower() == "mcp-name" and msg.get("method") == "tools/call":
-                    name = msg["params"]["name"]
-                    out[k] = name if name.isascii() and name.isprintable() else out[k]
+            # the newer protocol repeats the method and the tool in headers: only ever what the message says
+            sent = {k.lower() for k in out}
+            out = {k: v for k, v in out.items() if k.lower() not in ("mcp-method", "mcp-name")}
+            if "mcp-method" in sent and "method" in msg:
+                out["Mcp-Method"] = _header(msg["method"])
+            params = msg.get("params")
+            about = (params.get("name") or params.get("uri")) if isinstance(params, dict) else None
+            if "mcp-name" in sent and isinstance(about, str):
+                out["Mcp-Name"] = _header(about)
         return out
 
     @staticmethod
@@ -232,24 +260,47 @@ class Remote(Upstream):
     def _relay(self, h, r, extra: dict, msg: dict | None, call) -> None:
         h.stream(extra)
         want = mcpdoor.id_key(msg) if msg is not None else None
+        q: queue.Queue = queue.Queue(maxsize=BACKLOG)
+
+        def read() -> None:
+            with contextlib.suppress(Exception):  # a server that went away: the stream ends
+                for ev in events(r):
+                    q.put(ev, timeout=READ)
+                return q.put(True, timeout=READ)
+            with contextlib.suppress(queue.Full):
+                q.put(False, timeout=READ)
+
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
         try:
-            for fields, data in events(r):
-                out = None
+            while True:
+                try:
+                    ev = q.get(timeout=mcpdoor.KEEPALIVE)
+                except queue.Empty:
+                    h.note()  # also how a helper that left is noticed
+                    continue
+                if isinstance(ev, bool):
+                    if ev:
+                        h.end_stream()
+                    else:  # broken off, not ended: the tool asks again by itself
+                        h.close_connection = True
+                    return
+                fields, data = ev
+                out = None if data is None else b""
                 if data is not None and data.strip():
                     try:
                         got = mcpdoor.without_blocked(mcpdoor.parse(data), self.blocked)
+                        out = mcpdoor.dump(got)
                     except mcpdoor.BadMessage:
                         continue  # not a message: never passed on unread
                     if call is not None and mcpdoor.is_answer(got) and mcpdoor.id_key(got) == want:
                         call.answered(got)
-                    out = mcpdoor.dump(got)
-                elif data is not None:
-                    out = b""
                 h.event(out, fields)
-        except (OSError, http.client.HTTPException):  # either side went away: the tool asks again by itself
+        except OSError:  # the helper went away
             h.close_connection = True
-            return
-        h.end_stream()
+        finally:
+            _hang_up(r)
+            reader.join(2)
 
 
 # ------------------------------------------------------------------------------------------ pipes
@@ -397,8 +448,11 @@ class Piped(Upstream):
                 self.sessions.pop(s.id, None)
             end_all([s])
             raise
-        if self.door.closed:  # the run ended while it started: nobody else would end it
+        with self._lock:
+            kept = self.sessions.get(s.id) is s and not self.door.closed
+        if not kept:  # the turn or the run ended while it started: nobody else would end it
             end_all([s])
+            raise Refused("This helper run has ended.")
         return s
 
     def _session(self, h) -> Session | None:
@@ -429,7 +483,7 @@ class Piped(Upstream):
             if call is not None:
                 call.answered(got)
             h.end_stream()
-        except OSError:  # the helper hung up; the server keeps working, as the protocol says
+        except (OSError, mcpdoor.BadMessage):  # the helper hung up; the server works on, as the protocol says
             h.close_connection = True
         finally:
             s.forget(msg)
@@ -445,7 +499,7 @@ class Piped(Upstream):
             h.stream({"Mcp-Session-Id": s.id})
             mcpdoor.pump(h, q, None)
             h.end_stream()
-        except OSError:
+        except (OSError, mcpdoor.BadMessage):
             h.close_connection = True
         finally:
             s.unlisten(q)
@@ -464,12 +518,34 @@ class Piped(Upstream):
 CMD_MARKS = re.compile(r'[%!"&|<>^\r\n]')  # cmd.exe reads these in a .cmd launcher's arguments
 
 
+def _find(command: str, cwd: Path, env: dict) -> str | None:
+    if os.path.dirname(command):
+        return shutil.which(os.path.join(cwd, command))
+    # folder by folder: on Windows a bare name is also looked for in the current folder, where a helper writes
+    path = next((v for k, v in env.items() if k.upper() == "PATH"), "")
+    dirs = [d for d in path.split(os.pathsep) if os.path.isabs(d)]
+    return next((x for d in dirs if (x := shutil.which(os.path.join(d, command)))), None)
+
+
+def program_env(env: dict) -> dict:
+    """The run's environment for a program that is not the helper: without the door's key and without the keys
+    of the helper tools and of GitHub."""
+    from orch import mcpsignin
+
+    own = tuple(p for p in mcpsignin.ENV_TOOL_PREFIX if p not in ("AWS_", "GOOGLE_APPLICATION", "MCP_"))
+    out = {}
+    for k, v in env.items():
+        up = k.upper()
+        if up != mcpdoor.KEY_ENV and not (
+            up.startswith((*own, "GITHUB_")) and up.endswith(mcpsignin.ENV_SUFFIX)
+        ):
+            out[k] = v
+    return out
+
+
 def program_argv(command: str, args: list[str], cwd: Path, env: dict) -> list[str]:
     """The program by its full path, as the run's folder and PATH give it."""
-    if os.path.dirname(command):
-        exe = shutil.which(os.path.join(cwd, command))
-    else:
-        exe = shutil.which(command, path=env.get("PATH") or env.get("Path"))
+    exe = _find(command, cwd, env)
     if not exe:
         raise Refused(f"The program {command} was not found on this computer.")
     if exe.lower().endswith((".cmd", ".bat")) and any(CMD_MARKS.search(a) for a in args):
@@ -489,7 +565,7 @@ class Program(Session):
         from orch import procs
 
         up, door = self.up, self.up.door
-        env = {k: v for k, v in door.env.items() if k != mcpdoor.KEY_ENV}
+        env = program_env(door.env)
         rec = up.signin()
         if rec is not None and rec.get("env"):
             env[rec["env"]] = self._key = rec["access_token"]
@@ -603,6 +679,4 @@ class OldSse(Session):
                 raise Refused(f"{self.up.name} answered {r.status}.")
 
     def hang_up(self) -> None:
-        r = getattr(self, "_r", None)
-        with contextlib.suppress(Exception):  # wakes the reader; closing alone would wait for its read
-            r.fp.raw._sock.shutdown(socket.SHUT_RDWR)
+        _hang_up(getattr(self, "_r", None))

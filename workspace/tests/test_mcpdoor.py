@@ -244,7 +244,8 @@ def test_a_sign_in_is_renewed_during_the_run(ws, door, web, monkeypatch):
     _oauth(ws)
     calls = web(lambda m, u, h, b: Reply(200, ok(b)))
     ask(door, "docs", tool("read"))
-    _oauth(ws, expires_at=int(time.time()) + 10)  # an hour later
+    rec = mcpsignin.read(ws, "docs")
+    mcpsignin._save(ws, {**rec, "expires_at": int(time.time()) + 10})  # an hour later
     monkeypatch.setattr(
         mcpoauth,
         "refresh",
@@ -266,6 +267,48 @@ def test_a_refused_sign_in_is_renewed_once_and_the_call_repeated(ws, door, web, 
     web(lambda m, u, h, b: Reply(200, ok(b)) if h["Authorization"].endswith("22222222") else Reply(401))
     assert ask(door, "docs", tool("read"))[1][0]["result"] == {"content": []}
     assert renewed == ["rt-11111111"]
+
+
+def test_two_calls_refused_at_once_renew_once(ws, door, web, monkeypatch):
+    _oauth(ws)
+    renewed, both = [], threading.Barrier(2)
+
+    def refresh(rec):
+        renewed.append(1)
+        time.sleep(0.3)
+        return {"access_token": "at-22222222", "expires_at": int(time.time()) + 3600}
+
+    def answer(m, u, h, b):
+        if h["Authorization"].endswith("22222222"):
+            return Reply(200, ok(b))
+        both.wait(10)
+        return Reply(401)
+
+    monkeypatch.setattr(mcpoauth, "refresh", refresh)
+    web(answer)
+    out = []
+    ts = [threading.Thread(target=lambda: out.append(ask(door, "docs", tool("read"))[1][0])) for _ in "ab"]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert len(renewed) == 1 and all(o["result"] == {"content": []} for o in out)
+
+
+def test_a_token_that_lasts_minutes_is_not_renewed_at_every_call(ws, door, web, monkeypatch):
+    _oauth(ws, expires_at=int(time.time()) + 200)
+    monkeypatch.setattr(mcpoauth, "refresh", lambda rec: pytest.fail("renewed too early"))
+    calls = web(lambda m, u, h, b: Reply(200, ok(b)))
+    ask(door, "docs", tool("read"))
+    assert calls[0][2]["Authorization"] == "Bearer at-11111111"
+
+
+def test_a_helper_cannot_put_its_own_header_in_place_of_the_sign_in(ws, door, web):
+    mcpsignin.save_token(ws, "docs", TOKEN, header="Mcp-Api-Key")
+    calls = web(lambda m, u, h, b: Reply(200, ok(b)))
+    ask(door, "docs", tool("read"), **{"mcp-api-key": "mine"})
+    assert {k.lower(): v for k, v in calls[0][2].items()}["mcp-api-key"] == TOKEN
+    assert "mine" not in calls[0][2].values()
 
 
 def test_a_server_that_always_refuses_is_not_renewed_again_and_again(ws, door, web, monkeypatch):
@@ -329,6 +372,33 @@ def test_the_newer_protocols_tool_header_cannot_name_another_tool(door, web):
     calls = web(lambda m, u, h, b: Reply(200, ok(b)))
     ask(door, "docs", tool("read"), **{"Mcp-Method": "ping", "Mcp-Name": "delete_file"})
     assert calls[0][2]["Mcp-Method"] == "tools/call" and calls[0][2]["Mcp-Name"] == "read"
+    ask(door, "docs", tool("\u00ebxport"), **{"mcp-name": "delete_file"})
+    assert calls[1][2]["Mcp-Name"] == "=?base64?w6t4cG9ydA==?=" and "mcp-name" not in calls[1][2]
+
+
+def test_a_quiet_stream_gets_a_sign_of_life(door, web, monkeypatch):
+    monkeypatch.setattr(mcpdoor, "KEEPALIVE", 0.05)
+
+    class Slow(Reply):
+        def readline(self, n=-1):
+            time.sleep(0.2)
+            return super().readline(n)
+
+    web(lambda m, u, h, b: Slow(200, b"data: " + json.dumps(ok(b)).encode() + b"\n\n", "text/event-stream"))
+    c = http.client.HTTPConnection("127.0.0.1", door.http.server_address[1], timeout=20)
+    c.request("POST", "/docs", json.dumps(rpc("ping")), {"Authorization": f"Bearer {door.key}"})
+    raw = c.getresponse().read()
+    assert b": waiting\n\n" in raw and b'"result"' in raw
+
+
+def test_an_answer_that_is_nested_too_deep_does_not_hang(door, web):
+    deep = b'{"id":1,"result":' + b"[" * 200000 + b"]" * 200000 + b"}"
+    web(lambda *a: Reply(200, deep))
+    assert "cannot read" in ask(door, "docs", rpc("x"))[1][0]["error"]["message"]
+
+
+def test_an_id_that_comes_back_in_another_form():
+    assert mcpdoor.id_key({"id": 1.0}) == mcpdoor.id_key({"id": 1}) != mcpdoor.id_key({"id": "1"})
 
 
 # ------------------------------------------------------------------------------------------ blocked tools
@@ -446,6 +516,42 @@ def test_a_busy_program_is_never_ended_for_a_new_one(door, monkeypatch):
         s.waiting.clear()
 
 
+def test_a_program_that_starts_while_the_turn_ends_does_not_stay(door, monkeypatch):
+    real, procs = mcpdoor_up.Program.start, []
+
+    def start_late(self):
+        door.turn_over()
+        real(self)
+        procs.append(self.proc)
+
+    monkeypatch.setattr(mcpdoor_up.Program, "start", start_late)
+    assert "has ended" in ask(door, "files", rpc("initialize"))[1][0]["error"]["message"]
+    assert procs[0].poll() is not None
+
+
+def test_a_program_gets_no_key_of_the_helper_tool():
+    env = {
+        "PATH": "/bin",
+        "ANTHROPIC_API_KEY": "a",
+        "CLAUDE_CODE_OAUTH_TOKEN": "b",
+        "GH_TOKEN": "c",
+        "ORCH_MCP_KEY": "d",
+        "CLAUDE_CONFIG_DIR": "/x",
+        "AWS_SECRET_ACCESS_KEY": "for the person's own server",
+    }
+    assert set(mcpdoor_up.program_env(env)) == {"PATH", "CLAUDE_CONFIG_DIR", "AWS_SECRET_ACCESS_KEY"}
+
+
+def test_a_bare_program_name_is_never_taken_from_the_working_folder(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(mcpdoor_up.shutil, "which", lambda p, **k: asked.append(p))
+    with pytest.raises(Refused):
+        mcpdoor_up.program_argv(
+            "npx", [], tmp_path, {"Path": os.pathsep.join([".", "", str(tmp_path / "bin")])}
+        )
+    assert asked == [str(tmp_path / "bin" / "npx")]
+
+
 def test_a_missing_program_is_said(ws, new_ticket):
     _admin(ws, {"gone": {"command": "no-such-program-here"}})
     d = mcpdoor.open_for(ws, "r_2", new_ticket("y"), ws, dict(os.environ))
@@ -457,9 +563,10 @@ def test_a_missing_program_is_said(ws, new_ticket):
 
 def test_a_windows_launcher_refuses_what_cmd_would_read(tmp_path, monkeypatch):
     monkeypatch.setattr(mcpdoor_up.shutil, "which", lambda *a, **k: r"C:\n\npx.CMD")
-    assert mcpdoor_up.program_argv("npx", ["-y", "a b"], tmp_path, {})[0] == r"C:\n\npx.CMD"
-    with pytest.raises(Refused):
-        mcpdoor_up.program_argv("npx", ["x&calc"], tmp_path, {})
+    env = {"PATH": str(tmp_path)}
+    assert mcpdoor_up.program_argv("npx", ["-y", "a b"], tmp_path, env)[0] == r"C:\n\npx.CMD"
+    with pytest.raises(Refused, match="launcher"):
+        mcpdoor_up.program_argv("npx", ["x&calc"], tmp_path, env)
 
 
 # ------------------------------------------------------------------------------------------ an old SSE server

@@ -25,6 +25,7 @@ import json
 import queue
 import re
 import secrets
+import socket
 import socketserver
 import threading
 import time
@@ -74,7 +75,10 @@ def parse(raw: bytes | str) -> object:
 
 
 def dump(msg) -> bytes:
-    return json.dumps(msg, ensure_ascii=True, separators=(",", ":")).encode()
+    try:
+        return json.dumps(msg, ensure_ascii=True, separators=(",", ":")).encode()
+    except RecursionError as e:  # nested so deep that it could be read but not written
+        raise BadMessage("not JSON") from e
 
 
 def request_of(raw: bytes) -> dict:
@@ -97,7 +101,8 @@ def request_of(raw: bytes) -> dict:
 
 
 def id_key(msg: dict) -> str:
-    return json.dumps(msg.get("id"))
+    v = msg.get("id")
+    return json.dumps(int(v) if isinstance(v, float) and v.is_integer() else v)  # 1.0 comes back as 1
 
 
 def is_request(msg: dict) -> bool:
@@ -188,11 +193,14 @@ def read_calls(
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    allow_reuse_address = False  # on Windows it would let another program take the port over
     door: Door
 
     def server_bind(
         self,
     ):  # not HTTPServer's: it asks the name service for 127.0.0.1, seconds on some networks
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
 
@@ -327,6 +335,7 @@ class NoDoor:
 
 def open_for(root: Path, run: str, tid: str, cwd: Path, env: dict) -> Door | NoDoor:
     """The door of one run. Never raises: a helper start is never blocked by its servers."""
+    door = None
     try:
         door = Door(root, run, tid, cwd, env)
         if not door.upstreams:
@@ -344,7 +353,9 @@ def open_for(root: Path, run: str, tid: str, cwd: Path, env: dict) -> Door | NoD
                 f"The workspace's MCP servers are not reachable in this run: {str(e)[:160]}",
                 "orch",
             )
-        close_all()
+        if door is not None:
+            with contextlib.suppress(Exception):
+                door.close()
         return NoDoor()
 
 
@@ -457,7 +468,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self.message(failed(msg, text)) if is_request(msg) else self.plain(202)
         try:
             up.post(self, msg, call)
-        except Refused as e:  # in plain words, never with a sign-in in it
+        except (Refused, BadMessage) as e:  # in plain words, never with a sign-in in it
             if call is not None:
                 call.end("error")
             if is_request(msg):

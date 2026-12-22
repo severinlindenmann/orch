@@ -224,7 +224,8 @@ def _log(args, root: Path) -> None:
     _out(
         args,
         {"calls": rows},
-        "\n".join(lines) or "No helper used an MCP server's tool here in the last 30 days.",
+        "\n".join(mcplist.CONTROL.sub("?", x) for x in lines)
+        or "No helper used an MCP server's tool here in the last 30 days.",
     )
 
 
