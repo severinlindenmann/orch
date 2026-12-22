@@ -1608,6 +1608,7 @@ function pageNotice({what, still = '', action = null, tone = 'attn', dataKey = n
 // the frame address's fragment (kit/frame.js takes it out at once); one orch did not ship gets no pass.
 const SHIPPED_SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads';
 const framePasses = new Map(), framePassAsks = new Map(), framePassFailed = new Map(), frameFresh = new Map();
+const framePassTimers = new Map();  // add-on -> the one retry waiting for its pause to end (ORCH-4802)
 let frameGen = 0;  // a dashboard restart (framesForget) ends every pass ask still under way: its answer is the old run's
 // The server ends a pass after its life (`life` seconds, framepass.py LIFE): one kept longer is asked for again
 // before a page opens with it, so its first call never answers 401 (ORCH-1004). The frame on screen keeps its pass
@@ -1616,7 +1617,7 @@ function framePass(name) {
   const kept = framePasses.get(name);
   if (kept && (Date.now() < kept.until || frameShown()?.getAttribute('src')?.includes('#orch-frame=' + kept.pass + '&'))) return kept;
   if (kept) framePasses.delete(name);
-  if (framePassAsks.has(name) || Date.now() - (framePassFailed.get(name) || 0) < 10000) return null;
+  if (framePassAsks.has(name) || Date.now() - (framePassFailed.get(name) || 0) < 10000) return null;  // the pause after a refused or lost ask
   const asked = Date.now(), gen = frameGen;  // the server's clock for the pass starts before its answer arrives
   const ask = fetch('/api/frame-pass', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({addon:name})})
     .then(r => r.ok ? r.json() : null)
@@ -1628,7 +1629,20 @@ function framePass(name) {
       else framePassFailed.set(name, Date.now());
     })
     .catch(() => { if (gen === frameGen) framePassFailed.set(name, Date.now()); })
-    .finally(() => { if (framePassAsks.get(name) === ask) framePassAsks.delete(name); if (gen === frameGen && framePasses.has(name)) render(); });
+    .finally(() => {
+      if (framePassAsks.get(name) === ask) framePassAsks.delete(name);
+      if (gen !== frameGen) return;
+      // a refused ask draws the page too (it says so), and once more after the pause, which asks again: one retry per
+      // add-on, and only while its page is still the one on screen
+      clearTimeout(framePassTimers.get(name)); framePassTimers.delete(name);
+      if (framePasses.has(name)) framePassFailed.delete(name);
+      else framePassTimers.set(name, setTimeout(() => {
+        framePassTimers.delete(name);
+        const r = route();
+        if (framePassFailed.has(name) && r.kind === 'page' && r.id === name) render();
+      }, 10100));
+      render();
+    });
   framePassAsks.set(name, ask);
   return null;
 }
@@ -1659,7 +1673,10 @@ function pageFrame(r) {
   if (stopped) return stopped;
   const shipped = !!addons().find(a => a.name === r.id)?.shipped, base = '/addon/' + r.id + '/' + r.path;
   const entry = shipped && frameEntry(r.path), p = entry ? framePass(r.id) : null;
-  if (entry && !p) { const wait = skeletonFor('page'); wait.dataset.key = 'embed-skeleton'; return wait; }
+  if (entry && !p) {
+    if (framePassFailed.has(r.id)) return framePassNotice(r.id);
+    const wait = skeletonFor('page'); wait.dataset.key = 'embed-skeleton'; return wait;
+  }
   const kept = entry && frameKeep && frameKeep.id === r.id && frameKeep.hash === r.hash && frameKeep.pass === p.pass && frameShown()?.getAttribute('src') === frameKeep.src ? frameKeep.src : null;
   if (!kept) frameKeep = null;
   const src = kept || (entry ? base + '#orch-frame=' + p.pass + '&orch-file=' + p.file + '&orch-chan=' + p.chan + (r.inner ? '&' + r.inner : '') : base + (r.inner ? '#' + r.inner : ''));
@@ -1669,6 +1686,12 @@ function pageFrame(r) {
   const skeleton = framesLoaded.has(src) ? null : skeletonFor('page'), done = () => { framesLoaded.add(src); document.querySelectorAll('[data-key="embed-skeleton"]').forEach(n => n.remove()); };
   if (skeleton) { skeleton.dataset.key = 'embed-skeleton'; frame.addEventListener('load', done, {once:true}); frame.classList.add('embed-loading'); frame.addEventListener('load', () => frame.classList.remove('embed-loading'), {once:true}); frameSlow(frame, src); }
   return fragment(frameSlowNotice(r, src), skeleton, frame);
+}
+// ORCH-4802: no pass, no page: say it instead of grey bars that never end.
+function framePassNotice(name) {
+  const again = button('Try again', 'primary sm', () => { framePassFailed.delete(name); render(); });
+  again.dataset.key = 'frame-pass-retry';
+  return fragment(pageNotice({tone:'error', what:'Can’t show ' + addonLabel(addons().find(a => a.name === name)) + ' right now.', still:'It did not answer. Nothing here was changed.', action:again, dataKey:'frame-pass-failed'}));
 }
 // D5 (26 Nov): a page that takes too long says so in the one notice, with Try again, instead of grey bars that never end.
 // Drawn by pageFrame itself (so a redraw keeps it) once the frame for that address has loaded for FRAME_SLOW_MS without luck.
@@ -1751,6 +1774,7 @@ globalThis.addEventListener?.('message', e => {
 function framesForget() {
   frameGen++; framePassAsks.clear();
   framePasses.clear(); framePassFailed.clear(); frameFresh.clear(); frameRetries.clear(); frameKeep = null;
+  framePassTimers.forEach(t => clearTimeout(t)); framePassTimers.clear();
   frameShown()?.remove();
 }
 // A page that is the dashboard's own shell (three columns, no header) says so once; its frame then fills the page.
