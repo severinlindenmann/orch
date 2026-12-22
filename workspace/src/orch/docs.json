@@ -207,7 +207,7 @@
     {
      "who": "orch",
      "text": "orch picks the model",
-     "detail": "Design, look, security, concepts or long text: the big model. Clearly small (a typo, one word): the smaller one. Unclear: the big one.",
+     "detail": "The smaller one first. The big one when the plan shows design, security or several parts.",
      "branch": [
       {
        "if": "You picked a model",
@@ -513,19 +513,19 @@
    "id": "models",
    "icon": "chip",
    "title": "Which model works on it",
-   "one": "The smaller model for small work, the big one for the rest. It only ever moves up.",
+   "one": "The smaller model first, the big one only with a real reason. It only ever moves up.",
    "steps": [
     {
      "who": "orch",
-     "text": "Before each start, orch reads the ticket",
+     "text": "Before each start, orch looks at the plan",
      "decision": true,
      "branch": [
       {
-       "if": "Clearly small: a typo, one word, a label",
+       "if": "Most tickets",
        "then": "Smaller model"
       },
       {
-       "if": "Design, look, security, concepts, add-ons, long or unclear",
+       "if": "A draft or design, several tickets in one, or 8 or more open tasks",
        "then": "Big model"
       }
      ]
@@ -537,7 +537,7 @@
     },
     {
      "who": "helper",
-     "text": "Can ask to move up, with one line why"
+     "text": "Moves up when its plan shows design, security or several parts, with one line why"
     },
     {
      "who": "you",
@@ -602,7 +602,8 @@
    ],
    "good": [
     "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts.",
-    "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings."
+    "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings.",
+    "Helpers take turns on a shared browser, mailbox or app deploy. A turn ends by itself, and you never wait for one."
    ],
    "related": [
     "by-itself"
@@ -624,6 +625,10 @@
      [
       "orch resume",
       "turn them back on"
+     ],
+     [
+      "orch lock list",
+      "which ticket uses a shared thing now"
      ]
     ],
     "live": [
@@ -687,6 +692,17 @@
        "if": "Too many helpers work already, or Usage or Monitor say wait",
        "then": "orch says why and sends nobody",
        "stop": true
+      }
+     ]
+    },
+    {
+     "who": "you",
+     "text": "Or you put several in Run now and press Start once",
+     "detail": "+ Run now on each row, or Add all in Now. They start together; one set to Run after another starts when that one is finished (in Review). The ones over the helper limit wait for a free helper and start by themselves.",
+     "branch": [
+      {
+       "if": "The one it waits for is dropped",
+       "then": "orch asks you: Start anyway or Drop it too"
       }
      ]
     },
@@ -781,8 +797,8 @@
       "the lead holds a ticket (release: lets it go)"
      ],
      [
-      "orch space send \"<space>\" <ticket|d1> --model sonnet",
-      "send a helper off on a ticket or a to-do"
+      "orch space run \"<space>\" d1 d2 d3 --after d2=d1",
+      "Run now: several at once, d2 after d1, the rest when a helper is free (send: one)"
      ]
     ],
     "files": [
