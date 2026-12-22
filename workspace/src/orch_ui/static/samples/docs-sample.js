@@ -3052,6 +3052,10 @@ window.DOCS_SAMPLE = {
       "only when you ask"
      ],
      [
+      "orch usage pace on",
+      "use the subscription furthest behind its even weekly pace first"
+     ],
+     [
       "orch usage show copilot on",
       "show GitHub Copilot use, read only"
      ]
