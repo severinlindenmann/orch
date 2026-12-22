@@ -47,9 +47,20 @@ module.exports = {
     const queue = path.join(workspace, '.orch', 'addons', 'pull-requests');
     fs.mkdirSync(queue, { recursive: true });
     const write = rows => fs.writeFileSync(path.join(queue, 'queue.json'), JSON.stringify({ entries: rows }));
-    write([entry(1, 'merged', 400, { ended: ago(190) }), entry(2, 'waiting', 1145), entry(3, 'waiting', 300)]);
+    const merged = () => write([entry(1, 'merged', 60, { ended: ago(12) })]);
+    merged();
     addonOn('pull-requests');
     try {
+      // a normal day first: Home keeps the Health card for a minute or two, so it is read before anything stands
+      await until(s => (s.addons || []).some(a => a.name === 'pull-requests'), 'Pull requests on');
+      await open('#home');
+      await reload();
+      const health = page.locator('[data-key="home-addon-pull-requests-0"]');
+      await health.getByText(/Merge queue: nobody waiting, last merge 1\d min ago/).waitFor({ timeout: 30000 });
+      must(/Helpers: (\d+|none) working/.test(await health.innerText()) && /Merge queue: nobody waiting, last merge 1\d min ago/.test(await health.innerText()), 'Health does not carry the numbers: ' + await health.innerText());
+      await shot('normal-day');
+
+      write([entry(1, 'merged', 400, { ended: ago(190) }), entry(2, 'waiting', 1145), entry(3, 'waiting', 300)]);
       await until(s => (s.needs || []).some(r => r.kind === 'pull-requests:standstill'), 'the standing merge queue in the page state');
       await reload();
       const stands = blocked.locator('[data-need-row^="pull-requests:standstill"]');
@@ -67,17 +78,12 @@ module.exports = {
       await stands.getByRole('link', { name: 'Open Pull requests' }).click();
       await page.waitForFunction(() => location.hash.startsWith('#addon/pull-requests'), null, { timeout: 10000 });
 
-      // a normal day: something was just merged
-      write([entry(1, 'merged', 60, { ended: ago(12) })]);
+      // something was just merged: the row goes
+      merged();
       await open('#home');
       await until(s => !(s.needs || []).some(r => r.kind === 'pull-requests:standstill'), 'the row leaving after a merge');
       await reload();
       must(await stands.count() === 0 && await row.count() === 0, 'a standstill row shows on a normal day');
-      const health = page.locator('[data-key="home-addon-pull-requests-0"]');
-      // the card shows its last copy until it is read again
-      await health.getByText(/Merge queue: nobody waiting, last merge 1\d min ago/).waitFor({ timeout: 90000 });
-      must(/Helpers: (\d+|none) working/.test(await health.innerText()) && /Merge queue: nobody waiting, last merge 1\d min ago/.test(await health.innerText()), 'Health does not carry the numbers: ' + await health.innerText());
-      await shot('normal-day');
     } finally {
       fs.rmSync(path.join(queue, 'queue.json'), { force: true });
       await addonOff('pull-requests');
