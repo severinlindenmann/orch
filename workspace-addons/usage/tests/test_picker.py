@@ -80,7 +80,7 @@ def test_twenty_starts_follow_the_share(tmp_path):
     got = Counter(p.source for p in picks)
     assert got == {"a_sub002": 13, "a_key001": 4, "a_cdx001": 3}
     assert all(p.why.startswith("runs on ") and not p.wait for p in picks)
-    assert all("Claude main at its limit" in p.why for p in picks if p.source == "a_sub002")
+    assert all("Claude main at its stop" in p.why for p in picks if p.source == "a_sub002")
     reviews = [p for p, k in zip(picks, order) if k == "reviews"]
     assert {p.tool for p in reviews} == {"codex"} and {p.model for p in reviews} == {"gpt-small"}
     assert all("review work goes to API credit" in p.why for p in reviews)
@@ -132,8 +132,8 @@ def test_all_sources_empty_waits_with_a_reason(tmp_path):
     p = picker.pick(tmp_path, req(1), SHARE, src, TUE)
     assert p.wait and p.source is None
     assert p.why == (
-        "waits: no account has room (Claude main at its limit, Claude second off, OpenAI credit empty, "
-        "Codex subscription at its limit)"
+        "waits: no account has room (Claude main at its stop, Claude second off, OpenAI credit empty, "
+        "Codex subscription at its stop)"
     )
     assert p.until == "2026-11-17T12:30:00Z"  # the earliest reset of a source that is on
     assert picker.spread(tmp_path, "2026-11-17") == {}  # a wait holds nothing

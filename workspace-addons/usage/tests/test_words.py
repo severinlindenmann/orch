@@ -95,18 +95,19 @@ def test_the_on_label_follows_the_switch():
 def test_today_says_the_same_word_as_the_account():
     """ORCH-1468: TEAMCO said 'Over its limit' under Subscriptions and 'Skipped' under Today: one word per account.
     ORCH-4397: Started today replaced the Today tiles; it names each account by its label and colour only, so the
-    account's word stays on its own tile (a subscription at its stop: 'At its stop', the word Settings uses)."""
+    account's word stays on its own tile (a subscription at its stop: 'Stop reached', ORCH-4914)."""
     js = (Path(__file__).resolve().parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
     at = js.index("  function startedToday(sp) {")
     started = js[at : js.index("\n  }\n", at)]
     assert "STATE[" not in started and "acc-chip" in started
-    assert "text = 'At its stop'" in js
+    assert "text = 'Stop reached'" in js
     assert "h('span', {className: 'pill', text: 'Skipped'})" not in js
 
 
-def test_accounts_come_first_and_the_spread_says_it_is_not_applied_yet():
+def test_accounts_come_first_and_the_spread_is_hidden_until_it_applies():
     """W-053 (owner 28 Nov): the page opens with the accounts and their use; 'How work is spread' sits below them
-    and says plainly that a helper start does not use it yet (it is never hidden). ORCH-83 (owner picked draft C):
+    and would say plainly that a helper start does not use it yet. ORCH-4914 (owner, 22 Dec): the page does not show
+    it at all until it applies (share.APPLIED). ORCH-83 (owner picked draft C):
     the overview has the account tiles first, then Kinds of work, History and the spread side by side, then Today."""
     js = (Path(__file__).resolve().parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
     view = js[js.index("  function overview(m) {") :]

@@ -131,11 +131,11 @@ def _by_id(root: Path, verb: str, target: str) -> tuple[str, str]:
 def _line(a: dict, tz) -> str:
     from .cli import _rule_text
 
-    text = f"{a['label']}: {_rule_text(a['rule'], tz)}, {'on' if a['on'] else 'off'}, place {a['order']}"
+    text = f"{a['label']}: {_rule_text(a['rule'], tz, a['type'] == 'subscription')}, {'on' if a['on'] else 'off'}, place {a['order']}"
     prev = a.get("prev")
     if a["rule"].get("ends") and isinstance(prev, dict) and isinstance(prev.get("limits"), list):
         try:
-            text += f"; then back to {_rule_text(prev, tz)}"
+            text += f"; then back to {_rule_text(prev, tz, a['type'] == 'subscription')}"
         except (KeyError, TypeError):
             pass
     return text + "."
@@ -336,7 +336,7 @@ def propose(
     for verb, target in pairs:
         pct = re.fullmatch(r"[^:]+:[^:]+:(\d+(?:\.\d+)?)%(?::.*)?", target) if verb == "limit" else None
         if pct and float(pct.group(1)) > 100:
-            raise Refused("A limit in % is at most 100 %. Say it again with a number up to 100.")
+            raise Refused("A stop is at most 100%. Say it again with a number up to 100.")
     same = [list(x) for x in pairs]
     for v in _read(root).values():
         if v.get("state") == "asked" and v.get("changes") == same:

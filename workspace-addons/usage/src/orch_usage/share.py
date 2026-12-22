@@ -28,6 +28,9 @@ from .store import KINDS, Refused
 SCHEMA = "orch.usage-share/1"
 ACCOUNT = "share"  # the history lines of the share carry this instead of an account id
 LABEL = "How work is spread"
+# No helper start uses the share yet, so the Usage page does not show it (owner, ORCH-4914). Turn this on in the same
+# change that makes a start use it: the page's card and its part of Change rules come back by themselves.
+APPLIED = False
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 AHEAD = ("api", "tool", "both", "none")
 # The helper tool's name is never in this code: words carry TOOL and `fill` puts in the label of the first helper tool

@@ -47,8 +47,8 @@ def test_a_preview_shows_now_and_after_and_writes_nothing(cli, ws, rules):
     before = _files(ws)
     code, view = jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--dry-run")
     assert code == 0, view
-    assert view["now"] == ["first: 85% per week, for every kind of work, on, place 1."]
-    assert view["after"] == ["first: 20% per week, for every kind of work, on, place 1."]
+    assert view["now"] == ["first: stops at 90% (5 hours, default), 85% (week), for every kind of work, on, place 1."]
+    assert view["after"] == ["first: stops at 90% (5 hours, default), 20% (week), for every kind of work, on, place 1."]
     assert _files(ws) == before  # the accounts file and the history are untouched
     assert store.find(store.load(ws)["accounts"], "first")["rule"]["limits"][0]["value"] == 85
 
@@ -105,8 +105,8 @@ def test_a_temporary_rule_shows_its_end_and_what_comes_back(cli, ws, rules, tick
         ticket,
     )
     (after,) = out["after"]
-    assert after.startswith("first: 20% per week, for every kind of work (ends at the end of 31 Dec 2026)")
-    assert after.endswith("; then back to 85% per week, for every kind of work.")
+    assert after.startswith("first: stops at 90% (5 hours, default), 20% (week), for every kind of work (ends at the end of 31 Dec 2026)")
+    assert after.endswith("; then back to stops at 90% (5 hours, default), 85% (week), for every kind of work.")
 
 
 def test_drop_or_an_agent_answer_changes_nothing(cli, ws, rules, ticket):
@@ -214,8 +214,8 @@ def test_until_the_weekly_reset_writes_nothing_until_applied(cli, ws, ticket, fa
     )
     assert code == 0, view
     (after,) = view["after"]
-    assert after.startswith("TEAMCO: 20% per week, for every kind of work (ends 19 Nov 2026, 07:59 CET)")
-    assert after.endswith("; then back to 85% per week, for every kind of work.")
+    assert after.startswith("TEAMCO: stops at 90% (5 hours, default), 20% (week), for every kind of work (ends 19 Nov 2026, 07:59 CET)")
+    assert after.endswith("; then back to stops at 90% (5 hours, default), 85% (week), for every kind of work.")
     assert _files(ws) == before
 
 
@@ -286,7 +286,7 @@ def test_over_100_percent_and_the_same_card_twice_are_refused(cli, ws, rules, ti
     code, out = jrun(
         cli, "propose", "--said", "first 120%", "--change", "limit first:week:120%", "--ticket", ticket
     )
-    assert code == 2 and "at most 100 %" in out["error"]
+    assert code == 2 and "at most 100%" in out["error"]
     assert (
         jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", ticket)[0] == 0
     )
@@ -317,13 +317,13 @@ def test_three_accounts_show_now_and_after_for_each(cli, ws, rules, ticket):
     assert code == 0, out
     facts = tickets.load(ws, ticket)["questions"][0]["facts"]
     assert facts[:3] == [
-        "first: 85% per week → 50% per week.",
+        "first: 85% (week) → 50% (week).",
         "second: " + facts[1].split(": ", 1)[1],
         "TEAMCO: " + facts[2].split(": ", 1)[1],
     ]
     # ORCH-3065: the last line says what it means for how long the work lasts
     assert facts[3:] == [] or facts[3].startswith("Then: ")
-    assert facts[1].endswith("→ 60% per week.") and facts[2].endswith("→ 70% per week.")
+    assert facts[1].endswith("→ 60% (week).") and facts[2].endswith("→ 70% (week).")
     assert not any("more lines" in f for f in facts)
 
 
@@ -461,5 +461,5 @@ def test_previews_at_once_each_get_their_own_answer(cli, ws, rules, capsys, monk
         t.join(timeout=60)
     assert not errors, errors
     for value in (20, 30):
-        assert results[value]["after"] == [f"first: {value}% per week, for every kind of work, on, place 1."]
+        assert results[value]["after"] == [f"first: stops at 90% (5 hours, default), {value}% (week), for every kind of work, on, place 1."]
     assert "loop line" in capsys.readouterr().out

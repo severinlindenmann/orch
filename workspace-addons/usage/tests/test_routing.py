@@ -85,7 +85,7 @@ def test_for_sets_kinds_with_history_and_shows_them(cli, fake_switcher, ws):
     assert h["what"] == "for Lead, Helpers" and h["who"] == "human:owner"
     assert h["before"]["for"] == [] and h["after"]["for"] == ["lead", "helpers"]
     _c, out, _ = cli("list")
-    assert "1. first (on, in use): no limit, for Lead, Helpers" in out
+    assert "1. first (on, in use): stops at 90% (5 hours, default), for Lead, Helpers" in out
     code, d = jrun(cli, "for", "first", "any")
     assert d["account"]["rule"]["for"] == [] and store.history(ws)[0]["what"] == "for every kind of work"
     code, d = jrun(cli, "for", "first", "any")
@@ -186,7 +186,7 @@ def test_no_room_waits_with_one_warning_and_one_needs_row(cli, fake_switcher, ws
     a1 = routing.decide(ws, req(ticket="t_aaaaaa"))
     a2 = routing.decide(ws, req(ticket="t_cccccc"))
     assert a1["go"] is False and _answer_ok(a1)
-    assert a1["why"].startswith("No room for Helpers: first: 5 hours 97% of 90%")
+    assert a1["why"].startswith("No room for Helpers: first: 5 hours 97%, stops at 90%")
     assert a1["until"] == "2026-11-16T19:29:59Z" and "Waits until" in a1["why"]
     warns = [h for h in store.history(ws) if h["what"] == "warning: work for Helpers waits"]
     assert len(warns) == 1 and a2["go"] is False
