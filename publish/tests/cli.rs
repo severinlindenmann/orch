@@ -92,6 +92,27 @@ fn a_taken_port_stops_the_start_before_the_data_folder() {
 }
 
 #[test]
+fn a_wrong_sandbox_setting_stops_the_start() {
+    // ORCH-4840: a misspelt value once ran every app as a plain process with the server's rights
+    let d = tempfile::tempdir().unwrap();
+    for (name, value) in [
+        ("ORCH_PUBLISH_SANDBOX", "Container"),
+        ("ORCH_PUBLISH_SANDBOX", "docker"),
+        ("ORCH_PUBLISH_SANDBOX", "systemd "),
+        ("PUBLISH_SANDBOX", "Container"),
+    ] {
+        let o = run(d.path(), &["--allow-root"], &[(name, value)]);
+        let t = text(&o);
+        assert_eq!(o.status.code(), Some(1), "{name}={value}: {t}");
+        assert!(
+            t.contains(&format!("'{value}'")) && t.contains("container or systemd"),
+            "{t}"
+        );
+        assert!(!d.path().join("data").exists());
+    }
+}
+
+#[test]
 fn a_data_folder_in_use_stops_the_start_before_any_token_is_written() {
     let d = tempfile::tempdir().unwrap();
     let _held = cli::lock_data_dir(&d.path().join("data"), "orch-publish").unwrap();
@@ -239,6 +260,8 @@ fn start_server(d: &std::path::Path) -> (std::process::Child, std::sync::mpsc::R
                     seen.push_str(&l);
                     seen.push('\n');
                     if ready {
+                        assert!(l.contains("app sandbox none"), "{l}");
+                        assert!(seen.contains("apps run without a sandbox"), "{seen}");
                         return (child, rx);
                     }
                 }

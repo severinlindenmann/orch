@@ -354,7 +354,10 @@ use the machine's resolvers (`/etc/resolv.conf` for the TXT entry). As for opera
 below a shared domain can set a cookie for that domain with JavaScript.
 
 ## Sandbox (`ORCH_PUBLISH_SANDBOX`)
-- unset: plain child process (development and tests). `systemd`: one transient unit per app (static, python, node).
+- unset or empty: plain child process with the server's own rights (development and tests); the server warns at start.
+  `systemd`: one transient unit per app (static, python, node). Any other value than `systemd` and `container` (also
+  `Container`) stops the start. The start line in the log names the mode (`app sandbox container`). The old name
+  `PUBLISH_SANDBOX` counts too when the new one is not set.
 - Stopping an app (stop, redeploy, delete, sleep): it gets 5 s to end on SIGTERM, then it is killed (unit
   `TimeoutStopSec=5`, `docker stop -t 5`); a stop command that hangs longer than 15 s is followed by a kill
   (`systemctl kill --signal=SIGKILL`, `docker kill`), so `orch publish stop` always answers (ORCH-3189).
