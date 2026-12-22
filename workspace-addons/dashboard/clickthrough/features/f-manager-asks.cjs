@@ -34,18 +34,25 @@ print("JSON=" + json.dumps([{**q, "digest": tickets.question_digest(q)} for q in
 `, id))) || [])[1]);
     let asked = read();
     const waits = () => asked.filter(q => q.answer == null);
-    await page.route(/\/api\/state(\?.*)?$/, async route => {
+    // No Manager runs here, so its row in orch never changes and a changes-only answer leaves `sessions` out: put it in
+    // every changed answer, the click's own too, as orch does for a Manager that runs (ORCH-4773).
+    let rows = [];
+    const standIn = async (route, answered) => {
       const res = await route.fetch();
       if (res.status() !== 200) return route.fulfill({ response: res });
       const st = await res.json();
+      if (answered) asked = read();
       const into = st.delta ? st.set : st;
       if (!st.unchanged && into) {
         if (!st.delta || 'addons' in into) into.addons = [...(into.addons || []).filter(a => a.name !== LIVE.name), LIVE];
         if (!st.delta || 'settings' in into) into.settings = { ...(into.settings || {}), focus_preview_on: true };
-        if (!st.delta || 'sessions' in into) into.sessions = [...(into.sessions || []).filter(s => s.id !== id), { id, kind: 'manager', title: 'Manager', open: true, questions: waits() }];
+        if (!st.delta || 'sessions' in into) rows = (into.sessions || []).filter(s => s.id !== id);
+        into.sessions = [...rows, { id, kind: 'manager', title: 'Manager', open: true, questions: waits() }];
       }
       route.fulfill({ response: res, json: st });
-    });
+    };
+    await page.route(/\/api\/state(\?.*)?$/, route => standIn(route, false));
+    await page.route(/\/api\/act$/, route => standIn(route, true));
     await page.route(/\/api\/sessions(\?.*)?$/, route => route.fulfill({ json: { lines: 8, age_ms: 0, groups: [], now: new Date().toISOString(), sessions: [{
       id, key: '', title: 'Manager', kind: 'manager', name: null, pinned: true, parent: null, small: [], open: true,
       status: waits().length ? 'needs-you' : 'idle', word: waits().length ? 'Needs you' : 'Idle', detail: waits().length ? 'Your answer' : '',

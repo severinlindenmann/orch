@@ -2924,7 +2924,8 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         parts_total=before.get("parts_total", 0),
     )
     tickets = [t if x["id"] == tid else x for x in state.get("tickets") or []]
-    if tid not in old:
+    hidden = _session_kind(raw) is not None  # ORCH-4773: the Manager's own ticket is never one of the list
+    if tid not in old and not hidden:
         tickets.insert(0, t)
     parent = t.get("parent")
     if isinstance(parent, str) and parent in old:  # its parent counts done parts
@@ -2972,6 +2973,8 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     out["runs"] = {k: v for k, v in (state.get("runs") or {}).items() if k != tid}
     if runs.get(tid):
         out["runs"][tid] = runs[tid]
+    if hidden:  # its questions are read from its session row: the answered one leaves at once
+        out["sessions"] = shape_sessions(load_sessions(root), out["runs"])
     add_warmth(root, [t], out["runs"])
     out["review"] = review
     out["counts"] = load_counts(
@@ -2982,7 +2985,7 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         logins=state.get("logins"),
         services=state.get("services"),
     )  # the clicked ticket changes the numbers at once too (ORCH-3401: the Blocked count keeps its logins)
-    if isinstance(state.get("ticket_counts"), dict):  # the per-status totals too (ORCH-3709)
+    if isinstance(state.get("ticket_counts"), dict) and not hidden:  # the per-status totals too (ORCH-3709)
         out["ticket_counts"] = _patched_counts(root, orch_bin, state["ticket_counts"], before, t)
     out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     out["rev"] = state_rev(out)
