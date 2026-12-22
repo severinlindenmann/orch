@@ -169,7 +169,7 @@ function stopRow(a, r) {
     h('div', {className:'stop-row-l'}, h('strong', {}, name), h('span', {className:'meta'}, (r.model ? 'this week' + (reset ? ' · ' : '') : '') + reset)),
     h('div', {className:'stop-row-m'}, stopBar(used, stop),
       h('span', {className:'meta'}, used == null ? 'not read yet' : [h('strong', {}, Math.round(used) + '%'), ' used now']),
-      used != null && stop != null && used >= stop ? h('span', {className:'meta stop-past'}, (used > stop ? 'Past' : 'At') + ' its stop: helpers already working finish. New helpers go to the next one.') : null),
+      used != null && stop != null && used >= stop ? h('span', {className:'meta stop-past'}, (used > stop ? 'Past' : 'At') + ' its stop: helpers already working finish. New helpers go to the next one' + (stopDefault(r) ? ' that has room.' : '.')) : null),
     h('div', {className:'stop-box'}, h('label', {className:'row'}, h('span', {}, 'Stop at'), input, h('span', {}, '%'), stopDefault(r) ? h('span', {className:'meta'}, 'default') : null),
       settingsStopSaved.has(key) ? h('span', {className:'badge done stop-saved', role:'status'}, '✓ Saved') : null));
 }

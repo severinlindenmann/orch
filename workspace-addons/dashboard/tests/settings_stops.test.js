@@ -30,7 +30,8 @@ test('no own stop at 92 % of the 5 hours: 90 in the field, marked as the default
   assert.match(text(row), /default/);
   assert.match(bar(row).props.className, /is-at/);
   assert.equal(bar(row).style.vars['--stop'], '90');
-  assert.match(text(row), /Past its stop/);
+  // soft: with no room anywhere else, helpers still start here (switching.judge), so never plainly "go to the next one"
+  assert.match(text(row), /Past its stop: .* the next one that has room\./);
 });
 
 test('an own stop is shown as before, without the default mark', () => {
