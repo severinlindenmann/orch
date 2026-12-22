@@ -975,7 +975,7 @@ pub fn answer_needs_step_up(item: &Value, msg: &Value) -> bool {
 pub fn device_name(h: &HeaderMap) -> String {
     let ua = hv(h, "user-agent").unwrap_or("");
     // Edge and Firefox name themselves differently on a phone (EdgiOS, EdgA, FxiOS) and carry Safari or Chrome too
-    let browser = if ["Edg/", "EdgiOS/", "EdgA/"].iter().any(|k| ua.contains(k)) {
+    let browser = if ["Edg/", "EdgiOS/", "EdgA/"].iter().any(|k| ua.contains(*k)) {
         "Edge"
     } else if ua.contains("Firefox/") || ua.contains("FxiOS/") {
         "Firefox"
