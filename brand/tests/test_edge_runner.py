@@ -155,13 +155,30 @@ ON_EDGE = "needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_
 ])
 def test_check_runner_lookup_requires_a_confirmed_online_linux_runner(tmp_path, status, label, exit_code, edge):
     lookup = textwrap.dedent((WF / "check-runner.yml").read_text().split("        run: |\n")[1])
-    runner = {"status": status, "labels": [{"name": x} for x in ("self-hosted", "Linux", "ARM64", label)]}
+    runner = {"status": status, "busy": False, "labels": [{"name": x} for x in ("self-hosted", "Linux", "ARM64", label)]}
     out = tmp_path / "output"
     out.touch()
     env = {**os.environ, "GITHUB_OUTPUT": str(out), "RUNNERS": json.dumps({"runners": [runner]}), "RC": str(exit_code)}
     subprocess.run(["bash", "-c", 'gh() { echo "$RUNNERS"; return "$RC"; }\n' + lookup], env=env, check=True)
     value = out.read_text().removeprefix("machine=").strip() or '"ubuntu-latest"'
     assert json.loads(value) == (["self-hosted", "Linux", "ARM64", "orch-edge"] if edge else "ubuntu-latest")
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="hosted lookup requires jq")
+@pytest.mark.parametrize("busy,edge", [((False, False, False), True), ((False, True, False), False), ((True,), False),
+                                       ((None,), False), ((), False)])
+def test_check_runner_uses_orch_edge_only_while_every_runner_there_is_idle(tmp_path, busy, edge):
+    """Three jobs at once starved its disk and groups waited behind each other (22 Dec, ORCH-4821)."""
+    labels = [{"name": x} for x in ("self-hosted", "Linux", "ARM64", "orch-edge")]
+    runners = [{"status": "online", "busy": b, "labels": labels} for b in busy]
+    runners += [{"status": "offline", "busy": True, "labels": labels},  # an offline one does not count
+                {"status": "online", "busy": True, "labels": [{"name": "orch-mac"}]}]  # nor another machine
+    out = tmp_path / "output"
+    out.touch()
+    lookup = textwrap.dedent((WF / "check-runner.yml").read_text().split("        run: |\n")[1])
+    env = {**os.environ, "GITHUB_OUTPUT": str(out), "RUNNERS": json.dumps({"runners": runners})}
+    subprocess.run(["bash", "-c", 'gh() { echo "$RUNNERS"; }\n' + lookup], env=env, check=True)
+    assert ("orch-edge" in out.read_text()) is edge
 
 
 def test_brand_never_runs_on_the_edge_runner():
