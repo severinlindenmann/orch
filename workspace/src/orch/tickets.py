@@ -20,7 +20,20 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import config, diag, history, net, ownerpick, people, personid, procs, saferead, syncgate, term
+from orch import (
+    config,
+    diag,
+    history,
+    macheld,
+    net,
+    ownerpick,
+    people,
+    personid,
+    procs,
+    saferead,
+    syncgate,
+    term,
+)
 from orch.errors import LockBusy, Refused, SecretInTicket
 from orch.session_ids import SESSION_ID_RE as SESSION_ID_RE
 from orch.session_ids import valid_session_id
@@ -4691,6 +4704,8 @@ def _output_tail(root: Path, source: str | None, tid: str | None = None) -> str 
         if real.is_relative_to(own) and not real.is_relative_to(Path(root).resolve()):
             base = own
     data = saferead.safe_read_tail(base, source, 8192)
+    if macheld.file_held(root, Path.cwd() / source):  # mac.md §2.1: the whole file, not only its end
+        raise Refused(f"The output file: {macheld.KEPT_TEXT}")
     return clean_untrusted(data.decode("utf-8", "replace"), 100_000)[-TAIL_MAX:]
 
 
