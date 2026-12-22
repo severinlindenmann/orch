@@ -25,7 +25,7 @@
   const list = again => `<ul class="app-addr">${ADDR.map((a, i) => `<li>${ic('globe', 14)}<span>${a}</span>${again && i ? '<span class="chip warning">New</span>' : ''}</li>`).join('')}</ul>`;
   const head = again => again ? `${SRV}’s app wants a new address` : `Show an app from ${SRV}?`;
   const REACH = `“${NAME}” sees the data of this answer and can send it to:`;
-  const SAFE = 'It cannot see your other chats, tickets, files or sign-ins. It asks you before it opens a link or changes something.';
+  const SAFE = 'It cannot see your other chats, tickets, files or logins. It asks you before it opens a link or changes something.';
   const btn = (go, text, cls = 'outline sm') => `<button type="button" class="btn ${cls}" data-go="${go}">${text}</button>`;
   const three = btn('load', 'Show once') + btn('load', 'Always for this server') + btn('no', 'Not now', 'ghost sm');
   const QUIET = {
