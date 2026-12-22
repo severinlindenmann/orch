@@ -73,6 +73,9 @@ ask; its list replaces the one above.
                                         [--needs-ok "<what>"]   # the last two only when the text gives a reason
     orch ticket prepared <id>             # after the suggested plan (tasks): one "Prepared" line on the ticket
 
+Limits of `orch ticket summary`:
+- At most 200 characters, one or two plain sentences; details go in a step note or a file.
+
 Limits of `orch ticket found`:
 - At most 20 sources and 10 facts. Characters at most: name 120, link 500, lines 300, could_not_open 200, each fact 300.
 
@@ -269,6 +272,7 @@ switches when its turn ends.
     orch ask <id> --in-conversation <q> "<their words>"  # the person answered you in your window, not on the card: write their words on it, it closes
 
 Limits of `orch ask`:
+- A question has answers to pick: two or more --option, and --recommend one of them.
 - The question is one short sentence of at most 40 words; the rest goes in --fact, --because or a card.
 - A card (--draft, --link, --plan or --choose) needs --then; it takes --option only with --choose, and --choose needs at least two --option "ID=Title[:file]".
 - --before and --after go together (with --choose: --before alone).

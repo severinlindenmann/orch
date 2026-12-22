@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 from pathlib import Path
 
 from conftest import CONTRACTS, jrun, validator
@@ -326,3 +327,12 @@ def test_view_notices_unreadable_and_hidden(cli, ws):
     assert [(b["title"], len(b["items"])) for b in older["blocks"]] == [("Saved lessons", 2)]
     assert older["blocks"][0]["page"] == {"at": 2, "of": 2, "from": 50}
     assert [a["label"] for a in older["blocks"][0]["items"][0]["actions"]] == ["Edit", "Delete"]
+
+
+def test_a_refused_lesson_prints_the_command_that_works(cli, ws):
+    """ORCH-4719: on its own line, for the command line only; the text people see stays plain."""
+    for text in ("x" * 201, "a <b> c"):
+        code, out = jrun(cli, "add", text)
+        assert code == 2 and out["hint"].startswith("orch lessons add ") and "orch" not in out["error"]
+        code, out = jrun(cli, *shlex.split(out["hint"])[2:])
+        assert code == 0
