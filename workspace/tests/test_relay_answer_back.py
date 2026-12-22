@@ -177,7 +177,25 @@ def test_items_of_two_workspaces_on_one_ticket_send_nothing_back(proj, run, rel)
     _finish(proj, run, tid)
     run("relay", "inbox")
     assert not [m for m in rel.sent if m["type"] == "file" or "Finished" in m["body"]["text"]]
-    assert any(h.startswith("Made from messages of several workspaces") for h in _history(proj, tid))
+    assert inbox_drop.SEVERAL in _history(proj, tid)
+
+
+def test_an_item_of_another_workspace_put_on_later_stops_the_result(proj, run, rel):
+    _listed(rel)
+    connect(run, rel)
+    _file(rel)
+    run("relay", "inbox")
+    (g,) = inbox_drop.listing(proj)["groups"]
+    tid = inbox_drop.new(proj, [g["batch"]], title="Answer Reports", by=ME)["ticket"]
+    _file(rel, "m_asks000000000002", b"# Theirs\n")
+    rel.inbox[-1]["from"] = OTHER
+    run("relay", "inbox")
+    (g,) = inbox_drop.listing(proj)["groups"]
+    inbox_drop.put(proj, [g["batch"]], tid, how="person", by=ME)
+    assert inbox_drop.SEVERAL in _history(proj, tid)
+    _finish(proj, run, tid)
+    run("relay", "inbox")
+    assert not [m for m in rel.sent if m["type"] == "file" or "Finished" in m["body"]["text"]]
 
 
 def test_a_file_put_on_our_ticket_does_not_open_it_to_the_sender(proj, run, rel):

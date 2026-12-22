@@ -150,7 +150,7 @@ workspace reaches Review or Done: one orch made for a new request, one a person 
 made from Chat. `reply_to` = that message, so the result lands on the ticket it was sent for.
 
 - Not for a message that only landed on, or was put on, a ticket that existed already: that ticket's own work never goes
-  out by itself. Not for a ticket made from items of several workspaces. Not while the
+  out by itself. Not for a ticket that holds Inbox items of several workspaces. Not while the
   receiver's person has not said "Work on it" to the request.
 - Files: those marked `result`; when none is marked, the file evidence with no mark. Never one marked `check` or
   `support`.

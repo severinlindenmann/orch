@@ -518,6 +518,9 @@ def _note(root: Path, items: list[dict], attached: list[str], failed: list[str],
     return "\n".join(lines)
 
 
+SEVERAL = "Holds messages of several workspaces: no result goes back by itself. Answer each: orch relay send"
+
+
 def put(
     root: Path,
     refs: list[str],
@@ -613,6 +616,11 @@ def put(
             return tickets.NO_WRITE
         r["messages"] = [*r.get("messages", []), *new][-50:]
         tickets.add_history(tk, BY, note, VIA, chat=True)
+        senders = {e.get("from") for e in todo if e.get("source") == "workspace"}
+        asks = [a for a in r.get("asks") or [] if isinstance(a, dict)]
+        if asks and senders - {a.get("from") for a in asks}:  # ORCH-4711: now another workspace's too
+            r.pop("asks")
+            tickets.add_history(tk, BY, SEVERAL, VIA)
         wrote.extend(new)
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
@@ -669,8 +677,7 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
 
         def op(tk):
             if len({e["from"] for e in asked}) > 1:  # what one sent is never told to another
-                line = "Made from messages of several workspaces: no result goes back by itself."
-                tickets.add_history(tk, BY, f"{line} Answer each: orch relay send", VIA)
+                tickets.add_history(tk, BY, SEVERAL, VIA)
                 return
             r = tk.setdefault("ext", {}).setdefault("relay", {})
             relay.add_ask(r, asked[0]["from"], asked[0]["relay_message"])
