@@ -188,7 +188,8 @@ def test_a_live_session_with_a_subagent_runs_through_the_gateway_and_its_spend_i
 
 
 @needs_tmux
-def test_a_session_orch_stops_in_its_first_minute_writes_its_spend_and_the_line(live_gw, monkeypatch):
+@pytest.mark.parametrize("closed", [False, True], ids=["stopped", "ticket done"])
+def test_a_session_orch_stops_in_its_first_minute_writes_its_spend_and_the_line(live_gw, monkeypatch, closed):
     """ORCH-4850: Stop ends the pane's wrapper with the terminal, before its own last look."""
     root, _, report, _ = live_gw
     monkeypatch.setenv("ORCH_LIVE_SPEND_SECONDS", "600")  # no look while it runs
@@ -196,7 +197,9 @@ def test_a_session_orch_stops_in_its_first_minute_writes_its_spend_and_the_line(
     assert runs.start(root, tid, "human:t")["mode"] == "live"
     _until(lambda: report.exists() and report.read_text().strip(), what="the fake tool ran")
     assert [r["usd"] for r in _rows(root)] == [None]
-    runs_live.stop(root, tid, "human:t")
+    if closed:
+        tickets.apply_op(root, tid, lambda t: t.update(status="done"), by=tickets.SYSTEM)
+    assert runs_live.stop(root, tid)
     usd, rows = _counted(root)
     assert usd == round(USD, 6) and all(r["usd"] is not None for r in rows.values())
     said = [h for h in _history(root, tid) if h.startswith("Spen")]

@@ -6402,6 +6402,11 @@ def _clear_one(
         if not sep or kind not in WAIT_KINDS or kind in ("time", "question"):
             raise Refused("--on needs <kind>:<ref>, kind ticket, pr or external. For a time: --until.")
         ref = waiting_value(kind, ref)["ref"]
+        if workspace is not None:  # named as a person names it: the wait keeps the workspace's id
+            from orch import relay
+
+            with contextlib.suppress(Refused):  # an id as it is, also when it left the relay's list
+                workspace = relay.resolve(root, workspace)
 
         def match(x):
             return (

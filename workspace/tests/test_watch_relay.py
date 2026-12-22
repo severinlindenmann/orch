@@ -272,7 +272,8 @@ def test_an_event_that_comes_during_the_run_wakes_it_after_the_run(ws, run, rel,
 
 def test_taking_one_of_two_waits_away_takes_only_its_watch_back(ws, run, rel, new_ticket):
     tid = _two_waits(ws, run, new_ticket)
-    assert run("wait", tid, "--clear", "--on", "ticket:MKT-7")[0] == 0
+    code, _, err = run("wait", tid, "--clear", "--on", "ticket:MKT-7", "--workspace", "Marketing")
+    assert code == 0, err
     assert run("relay", "inbox")[0] == 0
     assert len(_watch_texts(rel, "unwatch", to=PEER)) == 1 and not _watch_texts(rel, "unwatch", to=OTHER)
 

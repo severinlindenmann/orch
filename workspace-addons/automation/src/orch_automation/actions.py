@@ -157,6 +157,8 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
         return {"ticket": new["id"], "text": "Copy created."}
     sched = (t.get("ext") or {}).get("automation") or {}
     if verb == "allow-script":
+        from . import fixcheck
+
         name = _to_allow(root, t)
         if not name:
             raise Bad("This repeat runs no script.")

@@ -3572,7 +3572,11 @@ def _live_spend_end(root: Path, tid: str, name: str, credit: dict, meter) -> Non
     with contextlib.suppress(Exception):
         meter.look(_live_sessions(root, tid, name))
     with contextlib.suppress(Exception):
-        tickets.log(root, tid, keystart.end_line(credit, meter.turns()), f"agent:{name}")
+        line = keystart.end_line(credit, meter.turns())
+        try:
+            tickets.log(root, tid, line, f"agent:{name}")
+        except tickets.ClosedRefused:  # Done or Dropped ended the session: orch's own line, not the helper's
+            tickets.log(root, tid, line, "orch")
         livespend.forget(root, meter.run)
 
 
