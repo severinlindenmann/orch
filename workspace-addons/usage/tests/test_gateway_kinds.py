@@ -218,6 +218,20 @@ def test_a_held_start_is_asked_again_a_minute_later(two, ws):
     assert ans["go"] is False and ans["until"] == "2026-12-17T10:01:00Z"
 
 
+def test_a_gateway_that_stays_down_is_one_warning(two, ws):
+    """ORCH-4909: its `until` is only when the start is asked again; a look must not write 'room again' and a new
+    warning every minute."""
+    state, _ = two
+    state["A"] = False
+    at = datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
+    routing.decide(ws, req(ws), at=at)
+    routing.settle(ws, at + timedelta(minutes=3))
+    assert list(routing.held(ws))
+    state["A"] = True
+    routing.settle(ws, at + timedelta(minutes=4))
+    assert routing.held(ws) == {}
+
+
 def test_setting_a_gateway_again_forgets_its_last_health(two, ws, add, standin):
     routing.decide(ws, req(ws))
     a_id = next(x["id"] for x in store.load(ws)["accounts"] if x["label"] == "Gateway A")
