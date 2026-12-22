@@ -59,6 +59,8 @@ const AT_TERMINAL = "import os, runpy, sys\ntry:\n    import pty\n    m, s = pty
 const runEnv = dir => ({ HOME: dir, USERPROFILE: dir, ORCH_HOME: path.join(dir, 'orch'), ORCH_HOME_STRICT: '1',
   // the stand-in programs of server.py (agent tools, gh) first, for every orch the run starts, not only the server
   PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, LANG: 'en_US.UTF-8', ORCH_REPO: REPO, ORCH_NO_TOOL_CHECK: '1',
+  // a busy computer must not hold back a start: the refusal would count as an error (ORCH-4802)
+  ORCH_NO_LOAD_HOLD: '1',
   UV_CACHE_DIR: process.env.UV_CACHE_DIR || path.join(os.homedir(), '.cache', 'uv') });
 const envArgs = env => ['-i', ...Object.entries(env).map(([k, v]) => `${k}=${v}`)];
 
@@ -196,7 +198,7 @@ async function stayLoggedIn(ctx, base, again, file = '') {
 
 /** Record what the page does: ops sent (with their answer) and the router kinds it showed. */
 function recorder(page, base) {
-  const rec = { ops: [], pages: new Set(), errors: [], refusedOk: new Set(), failed: [], offAddons: new Set(), offViews404: 0, slowOk: new Set(), slow503: 0, failOk: new Set(), fail5xx: 0, signedOut: false };
+  const rec = { ops: [], pages: new Set(), errors: [], refusedOk: new Set(), failed: [], offAddons: new Set(), offViews404: 0, slowOk: new Set(), slow503: 0, failOk: new Set(), fail5xx: 0, mayRefuse: new Map(), refused422: 0, signedOut: false };
   page.on('response', r => {
     if (r.status() < 400) return;
     const line = `${r.status()} ${r.request().method()} ${r.url().replace(base, '')}`;
@@ -229,6 +231,7 @@ function recorder(page, base) {
     // and a wrong token it types on the login screen on purpose is refused (ORCH-1851)
     if (/status of 403/.test(t) && rec.signedOut && rec.failed.at(-1) === '403 POST /session') return;
     if (/Failed to load resource: the server responded with a status of 404/.test(t) && rec.offViews404 > 0) { rec.offViews404--; return; }
+    if (/Failed to load resource: the server responded with a status of 422/.test(t) && rec.refused422 > 0) { rec.refused422--; return; }
     if (/Failed to load resource: the server responded with a status of 503/.test(t) && rec.slow503 > 0) { rec.slow503--; return; }
     if (/Failed to load resource: the server responded with a status of 5\d\d/.test(t) && rec.fail5xx > 0) { rec.fail5xx--; return; }
     // name the address of a failed load (Chromium's line does not)
@@ -241,7 +244,10 @@ function recorder(page, base) {
     if (!op) try { op = JSON.parse(req.postData() || '{}').op; } catch (e) { /* not JSON */ }
     const hit = { op, status: r.status(), text: '' };
     rec.ops.push(hit);  // before any await: the console line of a 4xx comes right after the answer
+    const why = r.status() === 422 ? rec.mayRefuse.get(op) : undefined;
+    if (why) { rec.mayRefuse.delete(op); rec.refused422++; }
     if (!ok(r.status())) try { hit.text = (await r.text()).slice(0, 200); } catch (e) { /* gone */ }
+    if (why && !why.test(hit.text)) rec.errors.push(`${op} was refused for another reason: ${hit.text}`);
   });
   return rec;
 }
@@ -336,6 +342,9 @@ function tools(page, srv, rec, shots = null) {
     /** on a ticket's page: wait until the page holds the ticket as its server has it now, before a change that follows
      *  a helper's write at once (see caughtUp above; act() does it itself after every change) */
     caughtUp,
+    /** the server may refuse the next `op` with a reason matching `why`, and the click-through goes on either way:
+     *  that one 422 is no error */
+    mayRefuse(op, why) { rec.mayRefuse.set(op, why); },
     /** run fn and wait for the action `op` it sends; returns {status, text}. `refused: true` = a 4xx is the expected answer */
     async act(op, fn, { refused = false, timeout = 60000 } = {}) {
       if (refused) rec.refusedOk.add(op);
@@ -788,6 +797,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });
