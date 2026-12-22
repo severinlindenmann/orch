@@ -41,7 +41,7 @@ test('caSuggest: text only, no control or direction characters, capped', () => {
   assert.equal(m.caSuggest({role: 'user', content: {type: 'text', text: 'Book the 9:15 train'}}), 'Book the 9:15 train');
   assert.equal(m.caSuggest({content: [{type: 'text', text: 'a'}, {type: 'image', data: 'x'}, {type: 'text', text: 'b'}]}), 'a\nb');
   assert.equal(m.caSuggest({content: {type: 'text', text: 'pay \u202Eevil\u202C now\u0007'}}), 'pay evil now');
-  // hidden words a helper would read: tag characters, zero-width and private ones; plain signs and new lines stay
+  // hidden words a helper would read: tag characters, zero-width and private ones; plain symbols and new lines stay
   assert.equal(m.caSuggest({content: {type: 'text', text: 'Zürich\u200b 9:15 ☀🚆\n\u{E0073}\u{E0065}\u{E006E}\u{E0064}\uE000\u2028ok'}}), 'Zürich 9:15 ☀🚆\nok');
   assert.equal(m.caSuggest({content: {type: 'text', text: 'x'.repeat(5000)}}).length, m.CA_SUGGEST_MAX);
   for (const bad of [{}, {content: {type: 'image'}}, {content: {type: 'text', text: '  \u200f '}}, null]) assert.equal(m.caSuggest(bad), null);
