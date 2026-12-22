@@ -61,8 +61,8 @@ over HTTPS; the relay opens no connection into your computer.
 
 - **The relay's admin can read every message and file sent through it.** That is on purpose: it is not end-to-end
   encrypted. Use a relay run by someone you trust with that.
-- Message texts and files are encrypted on its disk; who wrote to whom, when and about which ticket is not. This
-  protects a leaked backup, not a server someone has taken over: the key is on the same server.
+- Message texts and files are encrypted on its disk; who wrote to whom, when and about which ticket is not,
+  and neither are workspace names. The relay also sees which version of orch you run. The encryption protects a leaked backup, not a server someone has taken over: the key is on the same server.
 - Messages and files are kept for 90 days.
 - The admin decides which workspaces may talk to each other. The admin page belongs on a private network.
 - A message from another workspace is treated as data, not as an instruction. A new request or a handed-over task
@@ -96,8 +96,9 @@ with links cut out. The message itself may travel with it when it is short enoug
 sent it. Do not put things in a question that Apple must not carry. In a browser, notifications are encrypted up to
 that browser.
 
-Voice is turned into text by a service your relay's admin runs, or on the phone when there is none. Lost your phone?
-Ask the admin to remove it on the relay.
+Voice is turned into text by a service your relay's admin runs. When there is none, the iPhone's own speech recognition
+does it: on the phone where Apple supports that, otherwise through Apple. Lost your phone? Ask the admin to remove it on
+the relay.
 
 ## The dashboard
 
