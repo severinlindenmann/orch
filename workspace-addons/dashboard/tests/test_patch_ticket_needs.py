@@ -106,3 +106,32 @@ def test_the_waits_a_page_may_set():
     args = {"ticket": "t_abcdef", "data": {"status": "waiting", "waiting_on": ok[2]}, "if_revision": 3}
     argv = actions.build_argv("ticket.patch", args)
     assert argv[:3] == ["ticket", "patch", "t_abcdef"] and '"kind": "external"' in " ".join(argv)
+
+
+def test_answering_the_manager_refreshes_its_row_and_never_lists_its_hidden_ticket(ws, monkeypatch):
+    """ORCH-4773: the click's quick answer put the hidden Manager ticket among the tickets and kept its session row, so
+    Live went on showing the answered question until the full build."""
+    tid = "t_manager1"
+    file = ws / ".orch" / "tickets" / f"{tid}.json"
+    asked = _ticket(tid, "Manager", "open", manager=True, checklist=[], ext={},
+                    questions=[_q("q1", "Order?"), _q("q2", "Start it now?")])  # fmt: skip
+    file.write_text(json.dumps(asked))
+    runs = {tid: {"running": True}}
+    rows = data.shape_sessions(data.load_sessions(ws), runs)
+    assert [q["id"] for q in rows[0]["questions"]] == ["q1", "q2"]
+    state = {
+        "tickets": [],
+        "ticket_counts": {"open": 0},
+        "sessions": rows,
+        "needs": [_row(tid, "q2")],
+        "runs": runs,
+    }
+    file.write_text(
+        json.dumps({**asked, "questions": [_q("q1", "Order?"), _q("q2", "Start it now?", "Yes")]})
+    )
+    monkeypatch.setattr(data, "load_runs", lambda *a, **k: dict(runs))
+    out = data.patch_ticket(ws, None, state, tid)
+    assert out["tickets"] == [] and out["ticket_counts"] == {"open": 0}
+    assert out["needs"] == []
+    assert [r["id"] for r in out["sessions"]] == [tid]
+    assert [q["id"] for q in out["sessions"][0]["questions"]] == ["q1"]
