@@ -696,6 +696,17 @@
      ]
     },
     {
+     "who": "you",
+     "text": "Or you put several in Run now and press Start once",
+     "detail": "+ Run now on each row, or Add all in Now. They start together; one set to Run after another starts when that one is finished (in Review). The ones over the helper limit wait for a free helper and start by themselves.",
+     "branch": [
+      {
+       "if": "The one it waits for is dropped",
+       "then": "orch asks you: Start anyway or Drop it too"
+      }
+     ]
+    },
+    {
      "who": "helper",
      "text": "The space's lead helper may hold several tickets at once",
      "detail": "It takes each one the same way every helper takes a ticket, so no ticket ever has two helpers. Its own session and every ticket it holds count as one helper.",
@@ -786,8 +797,8 @@
       "the lead holds a ticket (release: lets it go)"
      ],
      [
-      "orch space send \"<space>\" <ticket|d1> --model sonnet",
-      "send a helper off on a ticket or a to-do"
+      "orch space run \"<space>\" d1 d2 d3 --after d2=d1",
+      "Run now: several at once, d2 after d1, the rest when a helper is free (send: one)"
      ]
     ],
     "files": [
