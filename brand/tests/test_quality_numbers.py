@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -90,6 +92,27 @@ def test_an_answer_counts_once_even_on_several_lines_and_in_two_files(tmp_path):
     rows = q.read_conversation((str(f), *DAYS)) * 2
     # input 4 + write 4 x 1.25 + write 1 h 4 x 2 + read 0.2 + output 20
     assert q.cost_numbers(rows, lambda m: (4.0, 20.0, 0.2))["list_price_usd"] == 37
+
+
+def test_reverts_count_by_their_day_in_utc(tmp_path):
+    def git(*args, at=None):
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+        if at:
+            env |= {"GIT_AUTHOR_DATE": at, "GIT_COMMITTER_DATE": at}
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "-C", str(tmp_path), *who, *args], check=True, capture_output=True, env=env)
+
+    git("init", "-q", "-b", "develop")
+    for words, at in (
+        ("Reverts are rare", "2026-12-01T10:00:00+00:00"),  # not a revert
+        ('Revert "x"', "2026-12-01T10:00:00+00:00"),
+        ('Revert "late"', "2026-12-22T00:30:00+01:00"),  # 21 Dec in UTC
+        ('Revert "after"', "2026-12-21T23:30:00-02:00"),  # 22 Dec in UTC
+    ):
+        git("commit", "-q", "--allow-empty", "-m", words, at=at)
+    found = q.revert_commits(str(tmp_path), *DAYS, ref="develop")
+    assert [row.split(" ", 2)[2] for row in found] == ['Revert "late"', 'Revert "x"']
+    assert found[0].startswith("2026-12-21 ")
 
 
 def test_a_broken_ticket_file_stops_the_count(tmp_path, monkeypatch):

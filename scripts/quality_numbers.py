@@ -192,8 +192,12 @@ def fetch_checks(repo: str, numbers: list[int]) -> dict[int, dict[str, str]]:
 
 def revert_commits(git_dir: str, since: str, until: str, ref: str = "origin/develop") -> list[str]:
     """Commits on develop whose first line starts with Revert (a person or `git revert` wrote it)."""
-    out = subprocess.run(
-        ["git", "-C", git_dir, "log", ref, "--format=%cI %h %s"], capture_output=True, text=True, check=True
+    out = subprocess.run(  # the day in UTC, as everywhere else here, not in the zone of whoever committed
+        ["git", "-C", git_dir, "log", ref, "--date=format-local:%Y-%m-%d", "--format=%cd %h %s"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "TZ": "UTC"},
     ).stdout
     rows = [line.split(" ", 2) for line in out.splitlines()]
     return [
