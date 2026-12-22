@@ -380,3 +380,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   in one place, so a new helper tool needs only "point at an address" and no per-tool block or key options.
   Known limit: a helper runs as the same user, so it could swap the files of a local server program and get that one
   program's key.
+- 2026-12-22 (ORCH-4787, owner: what the Manager does by hand becomes a fix in orch): **a free helper place is
+  filled within a minute.** The automation add-on's pass (every minute, no AI call) also moves the line for a free
+  place, not only a full `orch run tend`. While others wait in line, the session of a finished ticket ends after 2
+  quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
+  `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
+  rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.
