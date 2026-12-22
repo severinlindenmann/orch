@@ -873,6 +873,7 @@ SETTING_NUMBERS = {
     "workspace.live_idle_minutes": (1, 10080),
     "workflow.prepare_daily_limit": (0, 500),
     "workflow.dispatcher_helpers": (1, 10),
+    "workflow.budget_cap_percent": (50, 100),  # ORCH-4520: the Queue tab's Use of the weekly budget
     "github.merge_per_hour": (1, 200),
     "github.pr_per_hour": (1, 200),
     "github.comment_per_hour": (1, 200),
@@ -1210,9 +1211,16 @@ def _log(a):
 def _chat_say(a):
     """The person writes in Chat (history by "you", via dashboard; the background host starts the helper).
     With `ticket`: in that ticket's chat on the Chats page (a chat line on the ticket, handed to its helper)."""
-    _only(a, ("text", "new", "ticket", "files", "chat", "id"))
+    _only(a, ("text", "new", "ticket", "files", "chat", "id", "mentions", "on", "model", "fresh"))
     if a.get("ticket") is not None:
-        if _flag(a.get("new")) or a.get("files") or a.get("chat") or a.get("id"):
+        if (
+            _flag(a.get("new"))
+            or a.get("files")
+            or a.get("chat")
+            or a.get("id")
+            or a.get("mentions")
+            or a.get("on")
+        ):
             raise BadRequest("A ticket chat has no new conversation and no files here.")
         return ["chat", "say"], ["--ticket", _tid(a.get("ticket"))], [_text(a.get("text"))]
     # files: names already attached to the Chat ticket (ticket.attach first, as the ticket page does)
@@ -1230,7 +1238,62 @@ def _chat_say(a):
     for name in files:
         # one argv item, even for a name that starts with "-"
         flags.append("--file=" + _text(name, "file name", limit=255))
+    # ORCH-4588: picks from the @ list; what a new chat works on and the model it answers on
+    mentions = a.get("mentions") or []
+    if not isinstance(mentions, list) or len(mentions) > 8:
+        raise BadRequest("A Chat message takes up to 8 mentions.")
+    for m in mentions:
+        flags.append("--mention=" + _pick(m, MENTION_KINDS))
+    on = a.get("on")
+    if on is not None:
+        if not isinstance(on, dict):
+            raise BadRequest("That is not a ticket or a space.")
+        flags.append("--on=" + _pick(on, ("ticket", "space")))
+        if _flag(on.get("anyway")):
+            flags.append("--anyway")
+    if a.get("model") is not None:
+        flags.append("--model=" + _chat_model_word(a.get("model")))
+    if a.get("fresh") is not None:  # Start a fresh chat: from this chat, with a new helper session
+        if "--new" not in flags:
+            raise BadRequest("A fresh chat is a new chat.")
+        flags.append("--fresh=" + _mid(a.get("fresh"), "chat"))
     return ["chat", "say"], flags, [_text(a.get("text"), empty=bool(files))]
+
+
+MENTION_KINDS = ("ticket", "space", "workspace", "person", "helper")
+_PICK_ID = re.compile(r"(t|s|ws|pr)_[a-z0-9]{4,32}")
+CHAT_MODELS = ("auto", "fast", "best", "haiku", "sonnet", "opus")
+
+
+def _pick(m, kinds) -> str:
+    """kind:id of a pick from the @ list (core checks it again)."""
+    if not isinstance(m, dict) or m.get("kind") not in kinds or not isinstance(m.get("id"), str):
+        raise BadRequest("That is not something to mention.")
+    if not _PICK_ID.fullmatch(m["id"]):
+        raise BadRequest("That is not something to mention.")
+    return m["kind"] + ":" + m["id"]
+
+
+def _chat_model_word(v) -> str:
+    if v not in CHAT_MODELS:
+        raise BadRequest("Pick auto, fast, best, haiku, sonnet or opus.")
+    return v
+
+
+def _chat_on(a):
+    """ORCH-4588: a chat works on a ticket or a space ({kind, id, anyway}), or on nothing (leave)."""
+    _only(a, ("chat", "kind", "id", "anyway", "leave"))
+    cid = _mid(a.get("chat"), "chat")
+    if _flag(a.get("leave")):
+        return ["chat", "on", cid], ["--leave"], []
+    target = _pick({"kind": a.get("kind"), "id": a.get("id")}, ("ticket", "space"))
+    ref = target.split(":", 1)[1] if a.get("kind") == "ticket" else target
+    return ["chat", "on", cid], ["--anyway"] if _flag(a.get("anyway")) else [], [ref]
+
+
+def _chat_model(a):
+    _only(a, ("chat", "model"))
+    return ["chat", "model", _mid(a.get("chat"), "chat")], [], [_chat_model_word(a.get("model"))]
 
 
 TICKET_CHAT_READER = "dashboard"  # data.DASHBOARD_READER: one read mark for this computer's dashboard
@@ -1252,6 +1315,64 @@ def _mid(v, what="message") -> str:
     if not isinstance(v, str) or not re.fullmatch(r"m_[a-z0-9]{10,64}", v):
         raise BadRequest(f"That is not a {what} id.")
     return v
+
+
+# ORCH-4590: a connection or key card in Chat. Delete and its Undo are ops (the person's grant, PERSON_GRANT_OPS);
+# Show and Copy are the route /api/chat/key (chat_key below): the value is never in a click's kept answer.
+CHAT_KEY_ID = re.compile(r"ck_[0-9a-f]{16}")
+
+
+def _chat_key_id(v) -> str:
+    if not isinstance(v, str) or not CHAT_KEY_ID.fullmatch(v):
+        raise BadRequest("That is not a card.")
+    return v
+
+
+def _chat_key_delete(a):
+    _only(a, ("id", "undo"))
+    return ["chat", "kept", _chat_key_id(a.get("id")), "undo" if _flag(a.get("undo")) else "delete"], [], []
+
+
+def chat_key(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:
+    """Show or Copy on a card (POST /api/chat/key): `orch chat kept <id> show|copy --json` with the person's
+    grant, the value read from its answer and handed only to this request (never logged, never kept as a click's
+    answer, never in the state). The server checks first that it is the owner's own session, not an add-on page."""
+    if not isinstance(args, dict):
+        raise BadRequest("The arguments must be an object.")
+    _only(args, ("id", "how"))
+    if not session:
+        raise NeedsPerson(SIGNIN)
+    cid, how = _chat_key_id(args.get("id")), args.get("how")
+    if how not in ("show", "copy"):
+        raise BadRequest("Show or copy.")
+    if not orch_bin:
+        raise Unavailable("The orch command is not available here.")
+    env, fds = _person_env(root, orch_bin, "chat.key.show", session)
+    try:
+        r = _run_with_fds(
+            [*argv0(orch_bin), "chat", "kept", cid, how, "--by", actor(root), "--json"],
+            fds,
+            check=False,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        return 504, "That took too long. Please try again.", None
+    except OSError:
+        raise Unavailable("The orch command could not be started.") from None
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        out = None
+    if r.returncode == 0 and isinstance(out, dict) and isinstance(out.get("value"), str):
+        return 200, "", {"value": out["value"]}
+    msg = out.get("error") if isinstance(out, dict) else None
+    if not msg:
+        msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")
+    return 422, str(msg)[:300], None
 
 
 # ORCH-4585: what the person does to a chat in the list (rename, pin, delete with Undo, read), to an answer
@@ -1494,7 +1615,7 @@ def _run_start(a):
     """Start a helper on the ticket: continue its last conversation, or fresh; the Start choice (ORCH-362) can
     name the tool (`--agent`, a name from `orch agents`); orch refuses a tool it does not know.
     prepare: Save without starting (ORCH-738) only prepares the ticket; it goes alone, with no other flag."""
-    _only(a, ("ticket", "fresh", "take_over", "agent", "prepare"))
+    _only(a, ("ticket", "fresh", "take_over", "agent", "prepare", "priority"))
     if _flag(a.get("prepare")):
         if any(a.get(k) is not None for k in ("fresh", "take_over", "agent")):
             raise BadRequest("Prepare goes alone: no tool, fresh start or take-over with it.")
@@ -1507,7 +1628,30 @@ def _run_start(a):
         if not isinstance(agent, str) or not AGENT.fullmatch(agent):
             raise BadRequest("That is not a tool name.")
         flags += ["--agent", agent]
+    prio = a.get("priority")  # ORCH-4520: the Queue tab's Put first in line, when every helper place is taken
+    if prio is not None:
+        if prio not in ("high", "normal", "low"):
+            raise BadRequest("The priority is high, normal or low.")
+        flags.append(f"--priority={prio}")
     return ["run", "start", _tid(a.get("ticket"))], flags, []
+
+
+def _ticket_wait(a):
+    """ORCH-4520, the Queue tab: start this ticket after another one (`orch wait <id> --on ticket:<ref> --event
+    review|done`), or no longer wait (`--clear`: it is back in To do). The core refuses a loop, itself, a Dropped
+    ticket and an event that already happened."""
+    _only(a, ("ticket", "on", "event", "clear"))
+    tid = _tid(a.get("ticket"))
+    if _flag(a.get("clear")):
+        if a.get("on") is not None or a.get("event") is not None:
+            raise BadRequest("Clear goes alone.")
+        return ["wait", tid], ["--clear"], []
+    on, event = a.get("on"), a.get("event", "review")
+    if not (isinstance(on, str) and TICKET_REF.fullmatch(on)):
+        raise BadRequest("Pick the ticket it starts after.")
+    if event not in START_WHEN_EVENTS:
+        raise BadRequest("It starts when the other ticket is in Review or Done.")
+    return ["wait", tid], [f"--on=ticket:{on}", f"--event={event}"], []
 
 
 def _session_reopen(a):
@@ -2564,12 +2708,15 @@ OPS = {
     "chat.make_ticket": _chat_make_ticket,
     "chat.name": _chat_name,
     "chat.pin": _chat_pin,
+    "chat.on": _chat_on,
+    "chat.model": _chat_model,
     "chat.delete": _chat_delete,
     "chat.seen": _chat_seen,
     "chat.rate": _chat_rate,
     "chat.again": _chat_again,
     "chat.card": _chat_card,
     "chat.make": _chat_make,
+    "chat.key.delete": _chat_key_delete,  # ORCH-4590: Delete from the key store, and its Undo
     "chat.unmake": _chat_unmake,
     "chat.move": _chat_move,
     "inbox.put": _inbox_put,
@@ -2599,6 +2746,7 @@ OPS = {
     "session.reopen": _session_reopen,
     "session.new": _session_new,
     "run.stop": _run_stop,
+    "ticket.wait": _ticket_wait,
     "run.interrupt": _run_interrupt,
     "session.end": _session_end,
     "session.bind": _session_bind,
@@ -3523,6 +3671,8 @@ PERSON_GRANT_OPS = frozenset(
     {
         "logins.renew",
         "logins.status",
+        "chat.key.delete",  # ORCH-4590: Delete and Undo on a card in Chat (chatkeys.delete: renew.person_only)
+        "chat.key.show",  # Show and Copy (chat_key, through /api/chat/key)
         "run.local",  # ORCH-3272: a "!" line runs only for the signed-in person (orch run local refuses without)
         "run.local.stop",
         "card.once",  # ORCH-3274: Run once, and Allow without asking / Remove (the person's clicks only)

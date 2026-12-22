@@ -25,7 +25,7 @@ MID_RE = re.compile(r"m_[a-z0-9]{16}")  # a message id (relay.new_id)
 KEY_RE = re.compile(r"\b[A-Z0-9]{2,4}-[1-9][0-9]{0,8}\b")
 MAX_DAY_MESSAGES = 2000
 MAX_TEXT = 20000  # Chat keeps 20000 characters (contract section 5)
-REF_KINDS = ("ticket", "reference", "file", "proposal")
+REF_KINDS = ("ticket", "reference", "file", "proposal", "connection")  # connection: ORCH-4590, chatkeys.py
 # a file card names a file inside the workspace; never under .orch/ or .git/, never a key, token or login file
 _NOT_FILES = re.compile(
     r"(^|/)(\.orch|\.git|\.ssh|\.gnupg|\.aws|\.kube|\.docker|secrets)(/|$)"
@@ -143,6 +143,12 @@ def clean_refs(root: Path, refs) -> list[dict]:
                 if steps:
                     card["steps"] = steps[:8]
                 out.append(card)
+        elif kind == "connection":  # a password or key kept in the key store: the card, never the value
+            from orch import chatkeys
+
+            c = chatkeys.card(root, str(r.get("id") or ""))
+            if c:
+                out.append({**c, "added_by": by})
         elif kind == "reference":
             url = phone_view.safe_url(str(r.get("url") or ""))
             if url:
@@ -384,7 +390,34 @@ def read_day(root: Path, day: str) -> dict:
         msgs.append(m)
     from orch import inbox_chat  # ORCH-3060: the "where it went" lines, as on today's Chat
 
-    return {"day": day, "today": day == day_key(root), "messages": inbox_chat.attach(root, msgs)}
+    return {
+        "day": day,
+        "today": day == day_key(root),
+        "messages": inbox_chat.attach(root, live_cards(root, msgs)),
+    }
+
+
+def live_cards(root: Path, msgs: list[dict]) -> list[dict]:
+    """ORCH-4590: a connection or key card says how it is now (ready, ended, deleted), read from the key store
+    at every read; never its value."""
+    if not any(
+        isinstance(r, dict) and r.get("kind") == "connection" for m in msgs for r in m.get("refs") or []
+    ):
+        return msgs
+    from orch import chatkeys
+
+    return [
+        {
+            **m,
+            "refs": [
+                chatkeys.live(root, r) if isinstance(r, dict) and r.get("kind") == "connection" else r
+                for r in m["refs"]
+            ],
+        }
+        if isinstance(m.get("refs"), list)
+        else m
+        for m in msgs
+    ]
 
 
 # ---------------------------------------------------------------- the helper's daily fresh start
@@ -465,11 +498,19 @@ def say(
     files: list[str] | None = None,
     chat: str | None = None,
     mid: str | None = None,
+    mentions: list[dict] | None = None,
+    on: dict | None = None,
+    model: str | None = None,
+    fresh: str | None = None,
 ) -> dict:
     """The person writes in Chat from the dashboard: kept in the day file and the General history as theirs
     (by "you", via dashboard), queued as human input so the automation host starts the helper, and sent to
     the paired phones (only when a relay is connected: otherwise it stays local). `files`: names of files
-    already attached to the Chat ticket; the message shows them as file cards and the helper is told."""
+    already attached to the Chat ticket; the message shows them as file cards and the helper is told.
+    ORCH-4588: mentions [{kind, id}] from the "@" list (each checked again; a gone one is dropped); on {kind, id,
+    anyway} and model (auto, fast, best, haiku, sonnet, opus): what a new chat works on and answers on, picked
+    before its first message (a chat that exists keeps its own, `orch chat on` / `orch chat model`). fresh: the
+    chat a new chat is started from by "Start a fresh chat": the helper starts a new session and reads its lines."""
     text = (text or "").strip()
     if (not text and not files) or len(text) > MAX_TEXT:
         raise Refused("A Chat text has 1 to 20000 characters.")
@@ -498,8 +539,26 @@ def say(
     # mid (ORCH-4585): the page's own id for the message, so a send that is tried again is kept once
     if mid is not None and not MID_RE.fullmatch(mid):
         raise Refused("That message id is not valid.")
+    from orch import chatpick
+
+    picked = chatpick.check(root, mentions, who)
+    if model is not None and model not in chatlist.MODELS:
+        raise Refused("Pick auto, fast, best, haiku, sonnet or opus.")
+    if on is not None:  # checked before anything is written: a refused bind keeps the words in the box
+        hit = chatpick.resolve(root, str(on.get("kind") or ""), str(on.get("id") or ""), who)
+        if not hit or on.get("kind") not in ("ticket", "space"):
+            raise Refused("That ticket or space was not found.")
+        if hit.get("owner") and not on.get("anyway"):
+            raise Refused(f"This is {hit['owner']}'s ticket. Work on it anyway?")
+    if fresh is not None and (not new or chat):
+        raise Refused("A fresh chat is a new chat.")
     back = chatlist.context_line(root, chat) if chat and chatlist.resumes(root, chat) else ""
     gid = tickets.ensure_general(root, who)
+    if fresh is not None:  # checked now; the helper's memory is emptied only once the message is kept
+        chatlist._known(root, fresh)
+        if _helper_busy(root, gid):
+            raise Refused("The helper is still working. Start a fresh chat when it is done.")
+        back = chatlist.context_line(root, fresh, fresh=True)
     kept = chat_files(root, gid, files)
     told = "\n\n".join(x for x in (text, files_line(gid, kept)) if x)  # the person's words, as written
     # the phones get the words and the file names, never a folder on this computer
@@ -519,16 +578,44 @@ def say(
     tickets.apply_op(
         root, gid, lambda t: tickets.add_history(t, who, told, tickets.PERSON_VIA, chat=True, mid=mid), by=who
     )
-    # the helper alone also gets where the talk was (an older chat): orch's line, never the person's history
+    if fresh is not None:
+        with contextlib.suppress(
+            Refused
+        ):  # the helper began work in between: this chat goes on in its session
+            chatlist.fresh_session(root, gid)
+    cid = entry.get("chat")
+    if cid and on is not None:
+        with contextlib.suppress(
+            Refused
+        ):  # checked above; a ticket closed in between only leaves the chat free
+            chatlist.work_on(root, cid, on["kind"], on["id"], True, who)
+    if cid and model is not None:
+        chatlist.set_model(root, cid, model, who)
+    run_model = _ask_model(root, gid, cid, text, len(kept))
+    # the helper alone also gets where the talk was (an older chat), what the chat works on and what the person
+    # mentioned: orch's lines, never the person's history
     runs.pending_add(
         root,
         gid,
         who,
         "message",
-        "\n\n".join(x for x in (back, _two_chats_line(waiting, mid), told) if x),
+        "\n\n".join(
+            x
+            for x in (
+                back,
+                _two_chats_line(waiting, mid),
+                chatlist.on_line(root, cid, who),
+                chatpick.helper_lines(picked),
+                told,
+            )
+            if x
+        ),
         tickets.PERSON_VIA,
         "p_" + mid[2:],
     )
+    if picked:
+        with contextlib.suppress(Exception):  # the message is sent; what each mention did is kept on it
+            _set_fields(root, mid, {"mentions": chatpick.act(root, picked, text, mid, who)})
     sent = None
     with contextlib.suppress(Refused, OSError):
         sent = relay.send_text(
@@ -543,7 +630,42 @@ def say(
             via=tickets.PERSON_VIA,
             mid=mid,
         )
-    return {"id": mid, "ticket": gid, "day": entry["day"], "sent": bool(sent), "chat": entry.get("chat")}
+    return {
+        "id": mid,
+        "ticket": gid,
+        "day": entry["day"],
+        "sent": bool(sent),
+        "chat": entry.get("chat"),
+        "model": run_model,
+    }
+
+
+def _ask_model(root: Path, gid: str, cid: str | None, text: str, files: int) -> str | None:
+    """The model this message is answered on (ORCH-4588): the chat's choice (Auto picks by the message), kept
+    for the helper's next start, and a running live helper switches to it before it reads the message. None when
+    the tool takes no model (it keeps its own setting)."""
+    from orch import chatlist
+
+    if not _takes_model(root):
+        return None
+    choice = (chatlist.read_meta(root)["chats"].get(cid) or {}).get("model") if cid else None
+    run_model, _how = chatlist.model_for(choice, text, files)
+    with contextlib.suppress(Exception):  # the message goes out on the model the helper has
+        chatlist.keep_next_model(root, run_model)
+        runs_live.want_model(root, gid, run_model)
+    return run_model
+
+
+def _set_fields(root: Path, mid: str, fields: dict) -> None:
+    """Put fields on a Chat text already recorded (the two newest days, under the Chat lock)."""
+    with tickets._locked(root, "chat"):
+        for row in days(root)[:2]:
+            d = _read_day(root, row["day"])
+            hit = next((m for m in d["messages"] if m.get("id") == mid), None)
+            if hit is not None:
+                hit.update(fields)
+                net.write_json(_day_path(root, row["day"]), d, True)
+                return
 
 
 def _unanswered_elsewhere(root: Path, chat: str | None, new: bool) -> dict | None:
@@ -635,6 +757,7 @@ def reply(
                     _set_summary(root, msg["id"], short, follow)
             if len(to) > 1 and msg.get("type") == "text":
                 _copy_to_phones(root, to[1:], text, asked, msg, reply_to)
+            _note_use(root, msg["id"])
             return {"id": msg["id"], "sent": bool(msg.get("sent", True))}
         except Refused as e:
             if "not connected" not in str(e):
@@ -645,7 +768,23 @@ def reply(
         root, gid, lambda t: tickets.add_history(t, who, text, chat=True, mid=mid, summary=short), by=who
     )
     record(root, mid, "helper", "helper", text, reply_to=reply_to, refs=refs, summary=short, follow=follow)
+    _note_use(root, mid)
     return {"id": mid, "sent": False}
+
+
+def _note_use(root: Path, mid: str) -> None:
+    """ORCH-4588: an answer keeps what it used (model that really ran, tokens, cost at list price) from the
+    helper's own conversation file; nothing when the tool keeps none. Never fails the answer."""
+    from orch import chatlist, chatmeter
+
+    try:
+        use, totals = chatmeter.answer_use(root, chatlist.read_meta(root).get("meter"))
+        if use:
+            _set_fields(root, mid, {"use": use})
+        if totals:
+            chatlist.keep_use(root, totals)
+    except Exception:  # noqa: BLE001
+        return
 
 
 def _writer_phones(root: Path, reply_to: str | None) -> tuple[list[str], str]:
@@ -992,7 +1131,7 @@ def _helper_busy(root: Path, gid: str) -> bool:
     return not (rec.get("mode") == "live" and (rec.get("live") or {}).get("state") in ("idle", "attention"))
 
 
-def status(root: Path, now=None) -> dict:
+def status(root: Path, now=None, by: str | None = None) -> dict:
     """What the dashboard shows: helper name, today, the day's texts, the strip, the History list."""
     gid = tickets.general_id(root)
     if gid:
@@ -1002,7 +1141,9 @@ def status(root: Path, now=None) -> dict:
     # ORCH-3060: each item that came in gets its "where it went and why" line (Sorted for you)
     from orch import inbox_chat
 
-    msgs = inbox_chat.attach(root, _with_chats(root, _read_day(root, today)["messages"][-200:]))
+    msgs = inbox_chat.attach(
+        root, _with_chats(root, live_cards(root, _read_day(root, today)["messages"][-200:]))
+    )
     return {
         "helper": helper_name(root),
         "ticket": gid,
@@ -1013,8 +1154,29 @@ def status(root: Path, now=None) -> dict:
         "days": days(root),
         "running": bool(gid and _helper_busy(root, gid)),
         "human_pending_ids": waiting,
-        "chats": _chats(root),  # ORCH-4585: the list of chats (newest first)
+        "chats": _chats(root, by),  # ORCH-4585: the list of chats (newest first)
+        # ORCH-4588: the helper's memory (None: nothing true to show) and whether its tool takes a model
+        "meter": _meter(root),
+        "models": _takes_model(root),
     }
+
+
+def _meter(root: Path) -> dict | None:
+    from orch import chatmeter
+
+    try:
+        return chatmeter.reading(root)
+    except Exception:  # noqa: BLE001 - the meter never breaks the Chat
+        return None
+
+
+def _takes_model(root: Path) -> bool:
+    from orch import adapters
+
+    try:
+        return bool(adapters.load(adapters.chosen(root), root).get("model_args"))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _with_chats(root: Path, msgs: list[dict]) -> list[dict]:
@@ -1035,11 +1197,11 @@ def _with_chats(root: Path, msgs: list[dict]) -> list[dict]:
     return [{**m, "feedback": rated[m["id"]]} if m.get("id") in rated else m for m in msgs]
 
 
-def _chats(root: Path) -> list[dict]:
+def _chats(root: Path, by: str | None = None) -> list[dict]:
     from orch import chatlist
 
     try:
-        return chatlist.chats(root)
+        return chatlist.chats(root, by=by)
     except (OSError, ValueError, Refused):
         return []
 
@@ -1102,6 +1264,10 @@ def helper_prompt(root: Path, ticket: dict, items: list[dict], news: str) -> str
         "the person.",
         "Never mention failures, refusals, retries or how anything was sent: if a card may not have shown, "
         "do not propose it again on your own; only if the person asks, and then in the very same words.",
+        "A password or key you made for the person (a remote screen, a sign-in) never goes in your text: keep it "
+        'with printf \'%s\' "$PW" | orch chat keep "<what it is>" --kind screen|login|key --row "Address=<address>" '
+        '--row "User=<user>" [--until 18:00] [--used-by "<who uses it>"], then answer with --ref connection:<id> '
+        "(the card has Show and Copy for the person). When it stops working: orch chat kept <id> end.",
         "When the person asks you to pass a note on to another ticket, put it on that ticket with: "
         'orch log <KEY> "<note>".',
         *_pass_on_lines(root),
@@ -1166,6 +1332,10 @@ HELPER_COMMANDS = {
     ("relay", "move"): ("write", {"id", "ticket"}, ("ticket",)),
     ("relay", "link"): ("write", {"id", "ticket"}, ("ticket",)),
     ("chat", "reply"): ("reply", {"text", "reply_to", "ticket", "ref", "summary"}, ("ticket",)),
+    # ORCH-4590: keep a password or key it made for a card (value on stdin), and end it; Show, Copy and Delete
+    # are the signed-in person's (chatkeys.reveal / delete: renew.person_only)
+    ("chat", "keep"): ("read", {"title", "kind", "row", "secret_label", "until", "used_by"}, ()),
+    ("chat", "kept"): ("read", {"id", "action"}, ()),
     ("relay", "topic"): ("plain", {"message", "title"}, ()),  # makes a ticket from a phone text; no target
     ("chat", "status"): ("read", set(), ()),
     ("chat", "days"): ("read", set(), ()),

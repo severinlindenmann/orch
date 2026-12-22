@@ -187,8 +187,8 @@ ticket then shows `agent:<name> (system)`. Treat that answer like any answer: it
 
 **Let an outside service notify this workspace (webhook)**
 
-    orch relay webhook new --permanent --ticket <id>   # or --once: works for one call only
-    orch wait <id> --on external:<webhook id>          # optional: the ticket waits for that call
+    orch relay webhook new --permanent --ticket <id>   # each call wakes that ticket, whatever it waits on (--once: one call)
+    orch wait <id> --on external:<webhook id>          # only for a webhook made without --ticket
     orch relay webhook new --inbox --permanent [--ticket <id>]   # an Inbox address: one file per call, 25 MB
     orch relay webhook new --permanent --ticket <id> --check-first   # outside people write to it: check each call
 
@@ -243,6 +243,8 @@ Credentials go into orch's own key store outside this folder, never into the wor
 A shared key no profile uses yet: the person turns it on for helpers with one click on the Skills page (Logins); then
 `orch secret env <profile> -- <command>` (`orch secret list` names the profile; the key is in the variable of its
 name in capitals). Never set up a profile yourself. A shared skill names the keys it needs in `metadata.requires-logins`.
+Shared MCP servers reach every helper tool here at its next start (`orch mcp list` shows them as admin). A person
+signs in to one once with `orch mcp signin <name>`, unless the admin shared its key.
 
 **Describe this workspace (once, after connecting)**
 

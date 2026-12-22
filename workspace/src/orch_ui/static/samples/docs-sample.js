@@ -622,7 +622,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts."
+    "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts.",
+    "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings."
    ],
    "related": [
     "by-itself"
@@ -632,6 +633,10 @@ window.DOCS_SAMPLE = {
      [
       "orch status",
       "what runs, and where"
+     ],
+     [
+      "orch wait <ticket> --on ticket:<key> --event review",
+      "start it after another ticket is in Review (or Done)"
      ],
      [
       "orch pause",
@@ -1188,6 +1193,91 @@ window.DOCS_SAMPLE = {
      [
       ".orch/secrets/",
       "private; never shared, synced or sent"
+     ]
+    ]
+   },
+   "group": "orch"
+  },
+  {
+   "id": "mcp-servers",
+   "icon": "link",
+   "title": "MCP servers",
+   "one": "Add a server once and sign in once: every helper tool here gets it at its next start.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You add a server once for this workspace, or the relay admin shares one",
+     "detail": "A program on this computer or an https address. The workspace list holds no key."
+    },
+    {
+     "who": "orch",
+     "text": "Waits for a person's OK before helpers get a new or changed server",
+     "detail": "A server the admin shares counts at once. A workspace server cannot take the name of a shared one."
+    },
+    {
+     "who": "you",
+     "text": "You sign in once, if the server needs it",
+     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool."
+    },
+    {
+     "who": "orch",
+     "text": "At every helper start, hands the list and a fresh sign-in to the tool",
+     "detail": "Each tool that can take them gets both; the Skills page names a tool that cannot.",
+     "decision": true,
+     "branch": [
+      {
+       "if": "The sign-in ran out and cannot be renewed",
+       "then": "The start writes on the ticket to sign in again"
+      },
+      {
+       "if": "The tool has servers of its own or of your account",
+       "then": "They stay out unless this workspace turns them on"
+      }
+     ]
+    },
+    {
+     "who": "helper",
+     "text": "Uses the servers it got, with the one sign-in",
+     "end": true
+    }
+   ],
+   "good": [
+    "A helper can add a server, but only a person gives the OK and signs in.",
+    "A tool's own account connectors (from its web account) are off in helper runs until you turn them on on the Skills page.",
+    "The Skills page shows each server's source, its one sign-in state and which tools get it."
+   ],
+   "related": [
+    "safety",
+    "helper-run",
+    "skills"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch mcp add <name> --url <address>",
+      "add a server once; a program goes after two dashes"
+     ],
+     [
+      "orch mcp ok <name> --seen <version>",
+      "a person's OK for a new or changed server"
+     ],
+     [
+      "orch mcp signin <name>",
+      "sign in once for every helper tool"
+     ],
+     [
+      "orch mcp list",
+      "what helpers get, with each sign-in state"
+     ]
+    ],
+    "files": [
+     [
+      ".orch/mcp.json",
+      "the workspace's servers; never a key"
+     ],
+     [
+      "<orch home>/keys/<workspace>/",
+      "each sign-in and the admin's servers, outside the folder"
      ]
     ]
    },

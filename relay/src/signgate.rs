@@ -164,7 +164,7 @@ fn end_key(c: &Connection, ws: &str, key: &str, state: &str) -> rusqlite::Result
 }
 
 /// The key a message from `ws` must be signed with, or why there is none.
-fn usable_key(c: &Connection, ws: &str) -> Res<[u8; 32]> {
+pub(crate) fn usable_key(c: &Connection, ws: &str) -> Res<[u8; 32]> {
     let Some(k) = current_key(c, ws)? else {
         return Err(sig_err(
             StatusCode::UNPROCESSABLE_ENTITY,

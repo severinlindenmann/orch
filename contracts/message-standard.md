@@ -6,6 +6,7 @@ ORCH-2536) is built: relay-api.md "Message standard v2". `message.schema.json` (
 until the cut-over. **§12 Relay fan-out (owner 2 Dec 2026, ORCH-2828)** is binding from then on: send once to a
 person, a chat or a workspace, the relay fans out to every device, subscriber and inbox, and v1 with its adapters
 (§7) and Mobile mode are removed. Where an earlier section disagrees with §12, §12 wins after the cut-over.
+**§13 `mac` messages (ORCH-4450)** are a class of their own between a workspace and a person's Mac, not chat items.
 
 Files: this document (source of truth), `message-v2.schema.json` (shapes), `vectors/message-standard-v1.json`
 (cases), `validate.py` kind `message-standard` (the rules a schema cannot express: summary rule and byte limits, who may
@@ -473,6 +474,7 @@ phone + v1 workspace, group with both).
 | group `body.group`, `group_event`, `task`, `seen`, `leave`, `shared_*` | chat with host `seq`; group events → state item or message note; `seen` → state read; `task` → command + its item state |
 | dashboard Chat day file (`.orch/chat/<day>.json`) | the workspace's General chat, items in v2 shape |
 | dashboard dm threads (`.orch/chat/dm/<ws>.json`) | one chat per workspace pair, items in v2 shape, `read` → state read |
+| `mac`, `mac_result`, `mac_check` (ORCH-4450: a workspace and a person's Mac) | no chat item: their own rows, never in a feed (§13) |
 
 ## 9. Shared view rules (phone and dashboard)
 - Same chat ids, items, order (`seq`), members, read and item state in both; only density differs (phone: summary,
@@ -781,3 +783,7 @@ chat (its General chat, its ticket chats), so it numbers them itself; the relay 
 | `ms_reader`, `ms_read_marks` | one mark per (reader, chat), only grows, never past the last `seq` |
 | `ms_next_seq`, `ms_host_seq` | the host numbers its items to `person`, outside the envelope bytes; the relay keeps the number (§12.11) |
 | `ms_sub_event` | the reduced subscriber event |
+
+## 13. `mac` messages (ORCH-4450)
+
+Messages between a workspace and a person's Mac are not chat items: mac.md §2.

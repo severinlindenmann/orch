@@ -347,6 +347,7 @@ check reboot
 collect reboot
 
 say "firewall rollback timer: a change with no private network answering"
+public_ssh() { tx ufw status | grep -E '^22(/tcp)?( \(v6\))?( on [^ ]+)? +ALLOW' | grep -vc ' on wt0'; }  # rules, not wt0's
 tx sh -c 'ufw status numbered' > "$W/ufw-before-rollback.txt" 2>&1
 tx python3 - <<'PY'
 import yaml
@@ -366,14 +367,14 @@ tx env PYTHONUNBUFFERED=1 sh -c "$SERVERPY server setup /root/fleet-rollback.yam
 rc=$?
 kill "$cutter" 2>/dev/null; wait "$cutter" 2>/dev/null
 R "rollback: setup exit $rc after $(( $(date +%s) - t0 )) s; firewall line: $(grep -i firewall "$W/rollback-setup.log" | tail -1)"
-R "rollback: timer $(tx systemctl is-active orch-fleet-firewall-rollback.timer 2>&1), public ssh allowed now: $(tx ufw status | grep -cE '^22(/tcp)? +ALLOW +Anywhere')"
+R "rollback: timer $(tx systemctl is-active orch-fleet-firewall-rollback.timer 2>&1), public ssh allowed now: $(public_ssh)"
 for _ in $(seq 1 120); do  # the timer (900 s) removes its own units when it put the old firewall back
   tx test -f /var/lib/orch-fleet/firewall-rolled-back && break; sleep 10
 done
 sleep 10
 tx sh -c 'ufw status numbered' > "$W/ufw-after-rollback.txt" 2>&1
 R "rollback: old firewall came back at $(tx cat /var/lib/orch-fleet/firewall-rolled-back 2>/dev/null || echo never)"
-R "rollback: after the deadline timer $(tx systemctl is-active orch-fleet-firewall-rollback.timer 2>&1), rules as before: $(cmp -s "$W/ufw-before-rollback.txt" "$W/ufw-after-rollback.txt" && echo yes || echo no), public ssh allowed: $(tx ufw status | grep -cE '^22(/tcp)? +ALLOW +Anywhere')"
+R "rollback: after the deadline timer $(tx systemctl is-active orch-fleet-firewall-rollback.timer 2>&1), rules as before: $(cmp -s "$W/ufw-before-rollback.txt" "$W/ufw-after-rollback.txt" && echo yes || echo no), public ssh allowed: $(public_ssh)"
 ox wg-quick up wt0 >/dev/null 2>&1
 collect rollback
 

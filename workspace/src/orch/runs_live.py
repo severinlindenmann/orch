@@ -1244,6 +1244,26 @@ def switch_model(root: Path, tid: str, model: str, by: str, up: bool = True) -> 
     return True
 
 
+def want_model(root: Path, tid: str, model: str) -> bool:
+    """ORCH-4588: the Chat's next message asks for another model: a live helper session switches before
+    it reads it (the same fixed model line as switch_model), with no notice of its own (the message is the
+    input). True when a switch waits; False when none runs, it already runs on that model or its tool cannot
+    switch."""
+    if model not in modelpick.MODELS:
+        return False
+    with runs.locked(root, tid):
+        rec = runs.read(root, tid)
+        if not rec or rec.get("mode") != "live" or runs.state(rec) != "alive":
+            return False
+        if not adapters.load(rec["agent"], root).get("live", {}).get("model_line"):
+            return False
+        if (rec.get("model_switch") or {}).get("to", rec.get("model")) == model:
+            return False
+        rec["model_switch"] = {"to": model, "at": tickets.now()}
+        runs._write(root, rec)
+    return True
+
+
 def oneshot_waiting(root: Path, tid: str) -> list[dict]:
     """Input a one-step run can read while it works (#1268): what arrived after its turn started. Its own
     turn's input was marked delivered when the turn began; a start or slot request is never its to read."""

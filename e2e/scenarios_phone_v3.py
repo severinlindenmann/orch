@@ -322,21 +322,32 @@ def p6(e):
 
 @scenario("V3-P7", local_only=True)
 def p7(e):
-    """Workspaces: an invitation adds a workspace once (reused 410, unknown 404, bad pattern 422); mute is stored and
-    cleared and texts still arrive; removing a workspace drops it from the list and sending to it is refused."""
-    ids, ph = pair2(e, ["Pilatus"], "V3-P7 phone")
+    """Workspaces: a phone reaches what its person may (ORCH-4504): another person's code is refused (403), the own
+    person's code adds nothing and works once (reused 410, unknown 404, bad pattern 422), a new right for the person
+    adds the workspace; mute is stored and cleared and texts still arrive; removing a workspace drops it from the list
+    and sending to it is refused."""
+    from scenarios_misc import pair_person
+
+    ids, ph, person = pair_person(e, ["Pilatus"], "V3-P7 phone")
     pil, home = ids["Pilatus"], ids["Home"]
-    inv = add_phone(e.rel.admin, "V3-P7 invitation", [home])
+    other = add_phone(e.rel.admin, "V3-P7 other person", [home])
+    check(other.status == 201, f"code for another person: {other}")
+    e.cleanup.append(lambda i=other.person: e.rel.admin.call("DELETE", f"/admin/api/people/{i}"))
+    inv = e.rel.admin.call("POST", "/admin/api/phones", {"name": "V3-P7 invitation", "person": person})
     check(inv.status == 201, f"invitation: {inv}")
     code = inv.json()["link"].split("code=")[1]
     check(send(e, ph, home, text="not yet").status == 403, "sent to a workspace not on the list")
     for bad, want in (("nope", 422), ("pc_" + "z" * 22, 404), ("", 422)):
         r = ph_call(e, ph, "POST", "/v1/phone/invitations/redeem", {"code": bad})
         check(r.status == want, f"redeem {bad!r}: {r.status} {r.text[:100]} (want {want})")
+    r = ph_call(e, ph, "POST", "/v1/phone/invitations/redeem", {"code": other.json()["link"].split("code=")[1]})
+    check(r.status == 403, f"another person's code: {r.status} {r.text[:100]} (want 403)")
     r = ph_call(e, ph, "POST", "/v1/phone/invitations/redeem", {"code": code})
-    check(r.status == 200 and [w["id"] for w in r.json()["workspaces"]] == [home], f"redeem: {r}")
+    check(r.status == 200 and [w["id"] for w in r.json()["workspaces"]] == [pil], f"own code adds nothing: {r}")
     again = ph_call(e, ph, "POST", "/v1/phone/invitations/redeem", {"code": code})
     check(again.status == 410, f"reused invitation: {again.status} {again.text[:100]}")
+    r = e.rel.admin.call("PATCH", f"/admin/api/people/{person}", {"workspaces": {pil: "owner", home: "owner"}})
+    check(r.status == 200, f"the admin gives the person a right on Home: {r}")
     listed = {w["id"]: w for w in ph_call(e, ph, "GET", "/v1/phone/workspaces").json()["items"]}
     check(set(listed) == {pil, home} and listed[home]["muted_until"] is None, f"list after redeem: {list(listed)}")
     # mute: stored, cleared; a text from the workspace is still listed
@@ -358,7 +369,7 @@ def p7(e):
     check(left == [pil], f"list after remove: {left}")
     check(send(e, ph, home, text="after remove").status == 403, "send after remove not refused")
     check(ph_call(e, ph, "DELETE", f"/v1/phone/workspaces/{home}").status == 404, "second remove")
-    return "invitation, reuse 410, mute, remove (push itself not visible locally)"
+    return "codes by person (other 403, own adds nothing, reuse 410), right adds Home, mute, remove (push itself not visible locally)"
 
 
 @scenario("V3-P8", local_only=True)
