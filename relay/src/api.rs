@@ -45,6 +45,15 @@ pub fn router(app: AppState) -> Router {
             "/mcp/client/:workspace/:server",
             get(crate::mcpclient::serve),
         )
+        .route(
+            "/mcp/return/:workspace/:server",
+            get(crate::mcpreturn::landing),
+        )
+        .route("/v1/mcp/returns", post(crate::mcpreturn::register))
+        .route(
+            "/v1/mcp/returns/:hash",
+            get(crate::mcpreturn::fetch).delete(crate::mcpreturn::remove),
+        )
         .merge(crate::partners::router(app.clone()))
         .merge(app_routes())
         .route("/app/frame", get(app_frame))
