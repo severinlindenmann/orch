@@ -9,8 +9,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from conftest import jrun, switcher_data
 
-from orch_usage import asking, routing, service, store, switching
-from orch_usage.readers import SubscriptionUse, Window
+from orch_usage import service, store, switching
+from orch_usage.readers import SubscriptionUse
 
 T0 = datetime(2026, 11, 16, 18, 0, 0, tzinfo=UTC)
 
@@ -183,6 +183,8 @@ def leave_first_early(cli, switcher, ws):
 
 
 def helper_start(ws, t):
+    from orch_usage import routing
+
     r = {"ticket": "t_aaaaaa", "ext": {}, "agent": "main-tool", "agents": ["main-tool"], "chosen": {}}
     return routing.decide(ws, r, at=t)
 
@@ -220,6 +222,8 @@ def test_an_account_left_near_its_stop_is_taken_back_when_its_window_starts_agai
 
 @pytest.mark.parametrize("how", ["time passed", "use dropped", "new stop"])
 def test_what_frees_an_account_left_near_its_stop(how):
+    from orch_usage.readers import Window
+
     a = _acc("main", 1)
     a["rule"]["limits"] = [{"value": 95, "unit": "%", "period": "5h"}]
     reset = "2026-11-16T20:00:00+00:00"
@@ -246,6 +250,8 @@ def test_what_frees_an_account_left_near_its_stop(how):
 
 
 def test_an_account_left_near_its_stop_still_takes_a_start_when_no_other_has_room(cli, switcher, ws):
+    from orch_usage import asking
+
     leave_first_early(cli, switcher, ws)
     t = at(300 + 40 * 60)
     switcher.use(first=(90.0, 50.0), second=(93.0, 40.0), third=(95.0, 50.0))
