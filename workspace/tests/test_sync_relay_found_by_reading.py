@@ -203,7 +203,9 @@ def test_a_refused_message_is_not_asked_about_as_a_missing_answer(proj, run, rel
     tid = new_ticket("Numbers for March")
     monkeypatch.setattr(relay, "_post_message", _refuse(403))
     with pytest.raises(Refused, match="not on your list"):
-        relay._message(proj, PEER, "text", {"text": "Can you send them?"}, ticket=tid, created_at=_days_ago(4))
+        relay._message(
+            proj, PEER, "text", {"text": "Can you send them?"}, ticket=tid, created_at=_days_ago(4)
+        )
     line = relay_view._sent(proj)[-1]
     assert line["ticket"] == tid and line.get("watch") is True  # the sent log has its line
     assert "not on your list" in relay.not_sent(proj)[line["id"]]

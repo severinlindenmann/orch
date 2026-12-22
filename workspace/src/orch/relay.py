@@ -7012,12 +7012,13 @@ def download(root: Path, mid: str) -> Path:
 # ---- refresh ------------------------------------------------------------------------------------
 
 
-REFRESH_WAIT = 20.0  # seconds one refresh waits for another one's staging and installing
+REFRESH_WAIT = 20.0  # seconds one refresh waits for another one's fetching, staging and installing
 
 
 @contextlib.contextmanager
 def _one_refresh(root: Path):
-    """`.orch/run/refresh.lock` around the staging and installing of one refresh (never around the network)."""
+    """`.orch/run/refresh.lock` around one refresh's fetch, staging and installing. A holder that hangs (a
+    relay that does not answer) is passed after LOCK_STALE like every relay lock."""
     with contextlib.ExitStack() as held:
         try:
             held.enter_context(locked(root, wait=REFRESH_WAIT, name="run/refresh.lock"))
@@ -7046,16 +7047,19 @@ def refresh(root: Path) -> str:
     """Apply the full snapshot whole or not at all. Returns a plain-words line."""
     # a cut phone the relay still lists: try again (ORCH-1162), before the snapshot, so it shows the result
     people.drop_cut_phones(root)
-    _, snap = _api(root, "GET", "/v1/refresh")
-    if not isinstance(snap, dict) or not isinstance(snap.get("version"), int):
-        raise Refused("The relay sent an unreadable snapshot. Nothing changed.")
     stage = root / ".orch" / "tmp-refresh"
     skipped: list[str] = []
-    before = {p.get("id"): p.get("name") for p in _read_dir(root).get("phones") or [] if isinstance(p, dict)}
-    # one refresh at a time stages and installs: they share the folder .orch/tmp-refresh, and every command
-    # that pulls the inbox acts on the same refresh-hint, so two ran at once and each removed the files the
-    # other had staged (a refresh that failed half-way, or installed the other one's files)
+    # one refresh at a time fetches, stages and installs: they share the folder .orch/tmp-refresh, and every
+    # command that pulls the inbox acts on the same refresh-hint, so two ran at once and each removed the
+    # files the other had staged (a refresh that failed half-way, or installed the other one's files). The
+    # snapshot is fetched inside too, so the one installed last is the one fetched last, never an older one
     with _one_refresh(root):
+        _, snap = _api(root, "GET", "/v1/refresh")
+        if not isinstance(snap, dict) or not isinstance(snap.get("version"), int):
+            raise Refused("The relay sent an unreadable snapshot. Nothing changed.")
+        before = {
+            p.get("id"): p.get("name") for p in _read_dir(root).get("phones") or [] if isinstance(p, dict)
+        }
         if stage.exists():
             shutil.rmtree(stage)
         removed = skills.removed_shared(root)
@@ -7064,11 +7068,11 @@ def refresh(root: Path) -> str:
             _commit(root, stage, snap, names, skipped)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
-    gone_line = _drop_for_gone_phones(root, snap, before)
-    _keep_policy(root, snap.get("policy"))
-    from orch import onesend
+        gone_line = _drop_for_gone_phones(root, snap, before)
+        _keep_policy(root, snap.get("policy"))
+        from orch import onesend
 
-    onesend.note_serves(root, snap)
+        onesend.note_serves(root, snap)
     skillrender.refresh_skills(root)
     sync_phone_views(root)
     with locked(root):  # the refresh-hints waiting in the inbox are handled now
