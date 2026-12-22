@@ -89,6 +89,10 @@ for h, key, title, model, on, why in [
       must((await five.inputValue()) === '90' && !/default/.test(await fiveRow.innerText()), 'an own 5 hours stop of 90 is marked as the default');
       await five.fill('');
       await act('addon.act', () => five.press('Tab'));
+      await fiveRow.locator('.stop-saved').waitFor();
+      must(await fiveRow.locator('.stop-box').evaluate(b => [...b.children].every(c => c.getBoundingClientRect().left >= b.getBoundingClientRect().left - 1
+        && c.getBoundingClientRect().right <= b.getBoundingClientRect().right + 1)), 'Saved and default do not fit beside the 5 hours field');
+      if (process.env.SHOTS) await fiveRow.screenshot({ path: path.join(process.env.SHOTS, `row-saved-${page.viewportSize().width}.png`) });
       await reload();
       must((await five.inputValue()) === '' && (await five.getAttribute('placeholder')) === '90', 'the empty 5 hours stop does not show 90');
       must(/default/.test(await fiveRow.innerText()), 'the empty 5 hours stop is not marked as the default');
