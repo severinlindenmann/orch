@@ -38,6 +38,7 @@ END_WAIT = 2.0
 BACKLOG = 200
 MAX_LISTS = 50  # parts of one server's tool list orch reads by itself
 MAX_PAGES = 20  # app pages of one server kept in memory for a run
+TOOLS_CHANGED = "notifications/tools/list_changed"
 NO_METHOD = -32601  # JSON-RPC: the server does not know this request
 MCP_META = "io.modelcontextprotocol/"  # what the newer protocol says in every request
 
@@ -190,7 +191,7 @@ class Upstream:
             return [self.for_the_helper(m) for m in msg]
         if not isinstance(msg, dict):
             return msg
-        if msg.get("method") == "notifications/tools/list_changed":
+        if msg.get("method") == TOOLS_CHANGED:
             self._forget_tools()
         res = msg.get("result")
         if not isinstance(res, dict) or not isinstance(res.get("tools"), list):
@@ -501,10 +502,11 @@ class Remote(Upstream):
         else:
             texts = iter([r.read(mcpdoor.MAX_BODY)])
         for text in texts:
-            got = mcpdoor.parse(text)
+            got = self.clean(mcpdoor.parse(text))
             if mcpdoor.is_answer(got) and got["id"] == msg["id"]:
-                return self.clean(got)
-            self.for_the_helper(got)  # it may say that the tools changed
+                return got
+            if isinstance(got, dict) and got.get("method") == TOOLS_CHANGED:
+                self._forget_tools()
         raise Refused(f"{self.name} sent no answer.")
 
     def begin(self, until: float):

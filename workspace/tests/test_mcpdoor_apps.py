@@ -343,8 +343,9 @@ def test_a_secret_or_too_much_is_never_kept(opened, result, args, why):
 
 def test_a_secret_in_a_tools_title_is_not_kept(proj, new_ticket):
     tid = new_ticket("x")
-    line = mcpapps.answer(proj, tid, "r_1", "w", {"name": "show", "title": KEY}, app="0" * 64, result={})
-    assert (line["problem"], line["title"]) == ("secret", "show")
+    for app, result in (("0" * 64, {}), ("", {}), ("0" * 64, {"x": "long " * 20000})):
+        line = mcpapps.answer(proj, tid, "r_1", "w", {"name": "show", "title": KEY}, app=app, result=result)
+        assert line["title"] == "show"
 
 
 def test_the_newest_answers_of_a_chat_are_kept(proj, new_ticket, monkeypatch):

@@ -196,7 +196,17 @@ def answer(
     sent one (it finds the answer's place among the steps of the talk)."""
     from orch import net, secretscan, tickets
 
-    line = {"at": tickets.now(), "run": run, "server": server, "tool": tool["name"], "title": _title(tool)}
+    def clean(what: dict) -> bool:
+        try:
+            secretscan.refuse_if_secret_in(root, what, "answer", verb="saved", strict=True)
+        except secretscan.Refused:
+            return False
+        return True
+
+    name = tool["name"]
+    title = _title(tool)  # the server's own text, kept in every case
+    line = {"at": tickets.now(), "run": run, "server": server, "tool": name}
+    line["title"] = title if clean({"title": title}) else name
     if isinstance(call, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", call):
         line["call"] = call
     shown = {"input": {} if args is None else args, "result": result}
@@ -204,13 +214,10 @@ def answer(
         line["problem"] = "page"
     elif any(len(json.dumps(v, ensure_ascii=False)) > MAX_SHOWN for v in shown.values()):
         line["problem"] = "too-large"
+    elif not clean(shown):
+        line["problem"] = "secret"
     else:
-        try:
-            scan = {**shown, "title": line["title"]}  # the title is the server's own text too
-            secretscan.refuse_if_secret_in(root, scan, "answer", verb="saved", strict=True)
-            line.update(app=app, **shown)
-        except secretscan.Refused:
-            line.update(problem="secret", title=tool["name"])
+        line.update(app=app, **shown)
     folder = _answers_dir(root, tid)
     name = f"{time.time_ns():020d}-{secrets.token_hex(4)}.json"  # sorts by time
     net.write_atomic(folder / name, json.dumps(line, ensure_ascii=False).encode(), private=True)
