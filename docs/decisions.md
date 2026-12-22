@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-20 (ORCH-4629, owner): **a publish link shows a card in chats, look C, with a preview on by default** (a small
+  cropped picture or the kind of file). The preview is not encrypted; the file is, and its name and note never leave.
+  Off per workspace (Settings) or per file (`--no-preview`). Before this, nothing about a file was readable without its link's key.
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.
@@ -381,3 +384,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   draft, plan, experiment or feature wish, sub-tickets of a plan that waits for a yes, Factory runs and work from
   outside (another workspace, a mail, a webhook, a tool), and moves a ticket only once, so a person moving it back wins. Without the setting ORCH-2502
   holds as before: nothing in Backlog starts by itself.
+- 2026-12-22 (ORCH-4787, owner: what the Manager does by hand becomes a fix in orch): **a free helper place is
+  filled within a minute.** The automation add-on's pass (every minute, no AI call) also moves the line for a free
+  place, not only a full `orch run tend`. While others wait in line, the session of a finished ticket ends after 2
+  quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
+  `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
+  rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.
