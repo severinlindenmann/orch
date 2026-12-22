@@ -4371,13 +4371,12 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
         peer = _shown_name(root, msg["from"], "another workspace")
     me = _shown_name(root, _cfg(root)["workspace"], "")
     task, by = _task_of(msg), _by_relay(msg["from"])
-    t = tickets.create(root, f"{peer} wants to: {task}"[:200], by)
-    tid = t["id"]
     b = msg.get("body", {})
     ext = {"origin": "workspace", "from": msg["from"], "allow_message": msg["id"]}
     if named := _shown_name(root, msg["from"], ""):
         ext["from_name"] = named  # shown as who asked (Home: "<Name> asked"); a label only, never checked
-    tickets.ext_set(root, tid, "relay", json.dumps(ext), by)
+    # who asked is in the ticket's first write: it never looks like the person's own ticket
+    tid = tickets.create(root, f"{peer} wants to: {task}"[:200], by, ext={"relay": ext})["id"]
     action = {
         "message": msg["id"],
         "peer": msg["from"],
@@ -6332,13 +6331,12 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
         line = line or f"sent {name}"
     title = f"From {who}: {line or 'a request'}"
     title = title if len(title) <= 120 else title[:119].rstrip() + "…"
-    tid = tickets.create(root, title, by)["id"]
     ext: dict = {"origin": "workspace", "from": frm, "request_message": mid}
     if named := _shown_name(root, frm, ""):
         ext["from_name"] = named  # shown as who asked; a label only, never checked
     if pt := _peer_ticket(msg):
         ext["peer_ticket"], ext["peer_key"] = pt  # their next message about it finds this ticket
-    tickets.ext_set(root, tid, "relay", json.dumps(ext), by)
+    tid = tickets.create(root, title, by, ext={"relay": ext})["id"]
     if may_give_tasks(root, frm):
         tickets.apply_op(
             root,
@@ -6730,10 +6728,9 @@ def _ticket_for(root: Path, msg: dict) -> str:
 
         tickets.apply_op(root, tid, retitle, by=tickets.SYSTEM)
     else:
-        tid = tickets.create(root, title, by)["id"]
         # a re-run after a crash finds this ticket (allow_message) and reuses it, never makes a second
         first = {"allow_message": msg["id"], "from": msg["from"]}
-        tickets.ext_set(root, tid, "relay", json.dumps(first), by)
+        tid = tickets.create(root, title, by, ext={"relay": first})["id"]
         if line := _allow_history(root, msg):
             tickets.apply_op(root, tid, lambda tk: tickets.add_history(tk, by, line, "relay"), by=by)
     if not tickets.load(root, tid)["checklist"]:

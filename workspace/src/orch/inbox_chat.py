@@ -304,7 +304,10 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "") -> dict:
         old = None
     if to == "new":
         name = " ".join(str(title or item.get("summary") or "From the inbox").split())[:200]
-        to = tickets.create(root, name, by)["id"]
+        from orch import inbox_drop
+
+        ext = None if inbox_drop.is_own(item) else {"relay": {"outside": True}}
+        to = tickets.create(root, name, by, ext=ext)["id"]
     if to == "chat":
         target = None
     else:

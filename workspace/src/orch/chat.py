@@ -1030,6 +1030,7 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
                 tickets.placeholder_title(title if title is not None else proposals[0]["title"]),
                 who,
                 fields={"note": note[:2000]},
+                ext={"relay": {"outside": True}} if any(map(_from_workspace, conversation)) else None,
                 tid=making["id"],
                 title_auto=title is None,
             )

@@ -380,12 +380,27 @@ _KEPT = re.compile(r"\W*(later|draft|plan|experiment|feature wish)\b", re.I)  # 
 _MOVED = "Moved to Ready by the dispatcher:"
 
 
-def _from_outside(t: dict) -> bool:
-    """Another workspace asked for it: a person here says when it starts (R3.2)."""
+def _from_outside(t: dict, own: set[str]) -> bool:
+    """Someone outside asked for it or their words are on it (another workspace, a mail, a webhook, a tool):
+    a person here says when it starts (R3.2). `own`: the received items that are the person's own; an item
+    that is not one of them, or that this computer cannot look up, counts as from outside."""
     r = (t.get("ext") or {}).get("relay")
-    return isinstance(r, dict) and (
-        r.get("origin") == "workspace" or str(r.get("from") or "").startswith("ws_")
+    if not isinstance(r, dict):
+        return False
+    frm = str(r.get("from") or "")
+    return bool(
+        r.get("outside")  # written with the ticket or the item; stays when the item is taken back
+        or r.get("origin") == "workspace"
+        or (frm and not frm.startswith("ph_"))
+        or r.get("group")  # other workspaces write in its chat
+        or any(m not in own for m in r.get("messages") or [])
     )
+
+
+def _own_items(root: Path) -> set[str]:
+    from orch import inbox_drop, inbox_sorted
+
+    return {e["id"] for e in inbox_sorted.items(root) if inbox_drop.is_own(e)}
 
 
 def _plan_waits(t: dict) -> bool:
@@ -402,17 +417,19 @@ def _plan_waits(t: dict) -> bool:
     )
 
 
-def _under_waiting_plan(t: dict, by_id: dict[str, dict]) -> bool:
-    """A ticket above it has a plan the person has not said yes to, or cannot be read (then nobody knows)."""
+def _held_above(t: dict, by_id: dict[str, dict], own: set[str]) -> bool:
+    """A ticket above it has a plan the person has not said yes to, came from outside and still sits in
+    Backlog, or cannot be read (then nobody knows)."""
     seen = set()
     up = t.get("parent")
     while isinstance(up, str) and up not in seen:
         if up not in by_id:
             return True
         seen.add(up)
-        if _plan_waits(by_id[up]):
+        above = by_id[up]
+        if _plan_waits(above) or (above.get("status") == "open" and _from_outside(above, own)):
             return True
-        up = by_id[up].get("parent")
+        up = above.get("parent")
     return False
 
 
@@ -425,7 +442,7 @@ def _moved_before(root: Path, t: dict) -> bool:
     )
 
 
-def _may_move(root: Path, t: dict, by_id: dict[str, dict], queued: set[str]) -> bool:
+def _may_move(root: Path, t: dict, by_id: dict[str, dict], queued: set[str], own: set[str]) -> bool:
     return (
         t.get("status") == "open"
         and bool(t.get("key"))  # a hidden session ticket has none
@@ -433,8 +450,8 @@ def _may_move(root: Path, t: dict, by_id: dict[str, dict], queued: set[str]) -> 
         and not any(
             isinstance(v, dict) and v.get("role") in ("order", "crew") for v in (t.get("ext") or {}).values()
         )  # a Factory run and its work start when a person presses Start
-        and not _from_outside(t)
-        and not _under_waiting_plan(t, by_id)
+        and not _from_outside(t, own)
+        and not _held_above(t, by_id, own)
         and why_not(root, t, queued) == IN_BACKLOG  # nothing else holds it
         and not _moved_before(root, t)
     )
@@ -452,7 +469,8 @@ def refill(root: Path, dry_run: bool = False) -> list[dict]:
     """With fewer than `workflow.ready_low` tickets ready to start, move up to `workflow.ready_fill` from
     Backlog to Ready (priority, then due date, then the oldest). Left alone: a person's ticket, a title that
     starts with later, draft, plan, experiment or feature wish, anything under a plan that waits for a yes,
-    work another workspace asked for, a Factory run, whatever why_not holds, and a ticket it moved before."""
+    work from outside (another workspace, a mail, a webhook, a tool), a Factory run, whatever why_not holds,
+    and a ticket it moved before."""
     low = config.ready_low(root)
     if not low or brake.paused(root) is not None:
         return []
@@ -471,17 +489,18 @@ def refill(root: Path, dry_run: bool = False) -> list[dict]:
         )
     )
     out: list[dict] = []
+    own = _own_items(root)
     most = config.ready_fill(root)
     for t in backlog:
         if len(out) >= most:
             break
-        if not _may_move(root, t, by_id, queued):
+        if not _may_move(root, t, by_id, queued, own):
             continue
         if not dry_run:
             line = f"{_MOVED} fewer than {low} ticket{'s were' if low != 1 else ' was'} ready to start."
             try:
                 now_t = tickets.load(root, t["id"])
-                if not _may_move(root, now_t, by_id, queued):
+                if not _may_move(root, now_t, by_id, queued, own):
                     continue  # changed since the list was read
                 tickets.apply_op(
                     root, t["id"], lambda tk, line=line: _to_ready(tk, line), by=BY,
