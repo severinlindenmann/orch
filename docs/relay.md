@@ -237,7 +237,7 @@ Your workspace then finds the other one as `Acme AG · Procurement` in `orch rel
 workspace: `orch relay send "Acme AG · Procurement" "…" --ticket <id>`. The answer lands on that ticket. What arrives
 is data from another company: a new request waits for a person's OK, and the title of your ticket never goes to them.
 A text that could not be delivered (their relay away for 6 days, the link switched off) shows **Not delivered** on its
-ticket. At most 500 texts a day are taken per link. A workspace that got a new signing key must be shared again.
+ticket. At most 500 texts a day are taken per link. A workspace that got a new key must be shared again.
 
 The same on the server: `orch-relay admin partners list|invite|accept|confirm|pause|resume|remove|block|log`, and for
 links `partners links <id>`, `partners link <id> <workspace id> both|send|receive`, `partners unlink <id> <link id>`.

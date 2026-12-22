@@ -376,8 +376,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
   keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.
 - 2026-12-22 (ORCH-3386, relay partners step 4): **a link between two workspaces is live only while both admins have
-  it on, per direction, and passes plain texts only.** Workspaces keep their real ids across relays, so the bytes a
-  workspace signs travel unchanged and no message format changes (this replaces the stand-in ids and the `fed` field
+  it on, per direction, and passes plain texts only.** Workspaces keep their real ids across relays, so a message
+  travels byte for byte and no message format changes (this replaces the stand-in ids and the `fed` field
   of the 9 Dec plan). Each relay decides with its own row; the partner's workspace key is pinned on the link and
   vouched for by the partner's relay only. What our ticket is about (title, ticket line) never goes to a partner. A
   text that ends undelivered is told to its sender. Contract `contracts/relay-partners.md` section 10.

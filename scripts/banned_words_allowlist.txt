@@ -65,6 +65,9 @@ relay/src/fed.rs                     # signed calls and sealed texts between par
 relay/src/fedwire.rs
 relay/tests/partners_deliver.rs
 contracts/validate_relay_fed.py
+relay/src/fedlinks.rs                # links between workspaces of two partners (ORCH-3386)
+relay/tests/partners_links.rs
+relay/tests/partner_relays/mod.rs
 # The phone on the one device feed (owner decision D4, 2 Dec 2026, message-standard.md §12.5; ORCH-2834): the phone
 # signs its answers, decisions and read marks with its own key for `POST /v1/feed/messages`.
 mobile/OrchMobile/MessageV2.swift
