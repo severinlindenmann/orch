@@ -300,6 +300,7 @@ test('ORCH-4615: with open sub-tickets the page says how many and the closing bu
   const close = buttons.find(b => text(b) === 'Close, leave 2 open');
   assert.ok(close);
   assert.match(text(view.find(n => n.attrs?.['data-key'] === 'ticket-review-open-kids')), /2 of 3 sub-tickets still open/);
+  assert.deepEqual(buttons.filter(b => /primary/.test(b.attrs.className)).map(text), ['Keep working'], 'one filled button');
   close.onclick();
   assert.equal(moves[0][1], 'done'); assert.equal(moves[0][3].kids_ok, true);
   list[1].status = 'done'; list[2].status = 'dropped';

@@ -320,6 +320,25 @@ def test_a_card_shown_before_a_kid_was_opened_does_not_close(proj, in_review, ne
     assert tickets.load(proj, eid)["status"] == "review"
 
 
+def test_a_kid_opened_while_the_card_is_answered_does_not_close(proj, in_review, new_ticket, monkeypatch):
+    from orch import review
+    from orch.errors import Refused
+
+    eid, _ = in_review
+    digest = review.check_digest(tickets.load(proj, eid), proj)
+    real = review.check_digest
+
+    def then_a_kid(ticket, root=None):
+        got = real(ticket, root)
+        tickets.set_parent(proj, new_ticket("Third server"), eid, ME)
+        return got
+
+    monkeypatch.setattr(review, "check_digest", then_a_kid)
+    with pytest.raises(Refused, match="2 of 3 sub-tickets still open"):
+        review.decide(proj, eid, "review", "ok", by=ME, via="dashboard", digest=digest)
+    assert tickets.load(proj, eid)["status"] == "review"
+
+
 def test_the_reviewer_never_closes_over_open_kids(proj, in_review, run):
     from orch import reviewer
     from orch.errors import Refused

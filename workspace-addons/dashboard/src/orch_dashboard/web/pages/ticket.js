@@ -1970,7 +1970,7 @@ function ticketChangesEditor(t) {
   const open_parts = array(t.proof?.uncovered).length;
   const uncovered = open_parts ? h('span', {className:'meta warn', 'data-key':'ticket-review-uncovered'}, '! ' + (open_parts === 1 ? '1 part' : open_parts + ' parts') + ' of “Done when” ' + (open_parts === 1 ? 'has' : 'have') + ' no task') : null;
   const shown = tip ? h('span', {className:'meta', 'data-key':'ticket-review-tip'}, 'Changes up to ', h('code', {}, tip.slice(0, 12))) : null;
-  const open = ticketButton('Keep working', 'outline sm', () => {
+  const open = ticketButton('Keep working', (kids.open ? 'primary' : 'outline') + ' sm', () => {
     locks.add(key);
     // The feedback box (ORCH-422): words, a pasted screenshot, a file or a voice note; Ctrl/Cmd+Enter sends.
     const box = h('div', {id:'ticket-changes-box-' + t.id});
@@ -1995,7 +1995,7 @@ function ticketChangesEditor(t) {
     comp.field.focus();
   });
   // W-029: not in Review there is nothing to send back; the other way out keeps the ticket where it is
-  const stay = closing ? ticketButton('Not yet', 'outline sm', () => { doneAsked.delete(t.id); render(); }, {'data-key':'ticket-done-not-yet'}) : null;
+  const stay = closing ? ticketButton('Not yet', (kids.open ? 'primary' : 'outline') + ' sm', () => { doneAsked.delete(t.id); render(); }, {'data-key':'ticket-done-not-yet'}) : null;
   row.append(...[done, closing ? stay : open, kidsNote, unfinishedNote, askNote, uncovered, shown].filter(Boolean)); host.append(row); return host;
 }
 // ORCH-3863: the eyeline names the card; a title that is the question itself (or a cut copy of it) is not said twice.

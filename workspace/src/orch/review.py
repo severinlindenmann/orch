@@ -2086,9 +2086,11 @@ def _decide_check(
         raise Refused(f"verdict is one of {', '.join(VERDICTS)}.")
     if ticket.get("status") != "review":
         raise Refused(not_in_review(root, ticket))
+    # counted before the card is compared, and again under the lock (accept_review): a sub-ticket made at any
+    # moment in between refuses the close instead of slipping past what the person was shown (ORCH-4615)
+    kids = tickets._kids_count(root, tid)
     if digest is not None and digest != check_digest(ticket, root):
         raise Refused("This result changed after it was shown. Look at it again, then answer.")
-    kids = tickets._kids_count(root, tid)
     card = check_card(ticket, root)
     n = _note_bv(note)
     if verdict == "ok" and card.get("blocked"):
