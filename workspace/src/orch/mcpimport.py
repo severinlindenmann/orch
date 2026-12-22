@@ -418,7 +418,12 @@ def move(
     oks = mcplist.oks(root)
     for new, row in todo.items():
         # a file in the folder is not the person's word: its server waits for the OK like any new one
-        row["waits"] = row["folder"] and oks.get(new) != mcplist.version(row["entry"])
+        same = oks.get(new) == mcplist.version(row["entry"])
+        # one that differs from the person's last OK (say, its blocked tools were taken out) is asked again;
+        # the mark "signs in on this computer" is only shown and may come later
+        plain = {k: v for k, v in row["entry"].items() if k != "signin"}
+        row["changed"] = new in oks and not same and oks[new] != mcplist.version(plain)
+        row["waits"] = row["changed"] or (row["folder"] and not same)
     done: list[dict] = []
     written: list[str] = []
     try:
@@ -453,6 +458,7 @@ def move(
                 "server": row["entry"],
                 "key": "kept" if row["kept"] else (("waits" if row["waits"] else "moved") if key else None),
                 "needs_ok": mcplist.short(mcplist.version(row["entry"])) if row["waits"] else None,
+                "changed": row["changed"],
                 "needs_key": row["need"] if not row["kept"] else None,
                 "own_signin": row["own_signin"],
                 "dropped": row["dropped"],
