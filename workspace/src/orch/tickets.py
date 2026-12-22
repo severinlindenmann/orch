@@ -7649,7 +7649,7 @@ def children_counts(all_: list[dict], tid: str) -> dict:
 def open_children(root: Path, tid: str) -> list[dict]:
     """The open sub-tickets of one ticket, by creation time: their rows of the ticket index (id, key, title,
     status ...), as _kids_count counts them. Never a read of every ticket file (ORCH-4889: each Review card
-    over open sub-tickets read all 10,000 files, and the Review cards took 37 s to build instead of under 1)."""
+    over open sub-tickets read all 10,000 files: the Review cards took 37 s to build instead of under 1)."""
     from orch import ticketindex
 
     try:
