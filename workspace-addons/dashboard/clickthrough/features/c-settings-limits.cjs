@@ -16,7 +16,9 @@ module.exports = {
     must(!(await k('settings-live-max').count()), 'Helpers at once shows although no hard limit is set');
     must(/^Now: \d+ of 3 working/.test(await k('set-helpers-now').innerText()), 'Helpers working at once does not say what it means now');
     must((await k('settings-tab-limits').getAttribute('aria-current')) === 'page', 'the Limits tab is not marked');
-    must(/Helpers may only make it stricter/.test(await k('set-who-workflow.prepare_daily_limit').innerText()), 'Tickets prepared per day does not say who may change it');
+    // who may change them is said once, at the top (ORCH-4802), and on no row
+    await page.getByText('A helper may lower these; only you raise them.').waitFor();
+    must(!(await k('set-who-workflow.prepare_daily_limit').count()), 'Tickets prepared per day repeats who may change it');
     const prep = k('set-num-workflow.prepare_daily_limit');
     must((await prep.inputValue()) === '30', 'Tickets prepared per day does not start at 30');
     await act('setting.set', () => prep.selectOption('20'));

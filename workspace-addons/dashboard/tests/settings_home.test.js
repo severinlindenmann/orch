@@ -97,3 +97,11 @@ test('both example sentences of the add-on search box find their add-on', () => 
   assert.deepEqual(find(''), ['sync', 'relay', 'files']);
   assert.deepEqual(find('zebra'), []);
 });
+
+test('Limits and Notifications say once who may change them; only a row with another rule says it again', () => {
+  const limits = fs.readFileSync(path.join(web, 'pages/settings-limits.js'), 'utf8');
+  assert.match(limits, /if \(r && r\.rule === slSaid\) return null;/);
+  assert.match(limits, /slUnder\('stricter'/);
+  assert.match(limits, /slUnder\('person'/);
+  assert.match(limits, /'Only you change these\.'/);
+});
