@@ -2243,23 +2243,38 @@ def run(args: argparse.Namespace) -> None:
             getattr(args, "workspace", None),
             getattr(args, "also", False),
         )
+        later = ""  # ORCH-4802: orch alone starts nothing; say what to do when no helper comes
+        from orch import tend
+
+        if (
+            not args.clear
+            and str(args.on or "").startswith(("ticket:", "pr:"))
+            and not tend.wakes_running(root)
+        ):
+            later = (
+                ". If no helper starts it when that is over, `orch needs` lists it; start it with: "
+                f"orch run start {t.get('key') or t['id']}"
+            )
         _out(
             args,
             t,
-            _wait_said(t, args)
-            if args.clear or len(tickets.waits_of(t)) > 1
-            else f"{t['id']} is waiting"
-            + (
-                f" until {net.when(t['waiting_on']['until'])} (local time)"
-                if args.until
-                else f" on {args.on}"
+            (
+                _wait_said(t, args)
+                if args.clear or len(tickets.waits_of(t)) > 1
+                else f"{t['id']} is waiting"
+                + (
+                    f" until {net.when(t['waiting_on']['until'])} (local time)"
+                    if args.until
+                    else f" on {args.on}"
+                )
+                + (f". {t['watch_note']}" if t.get("watch_note") else "")
+                + (
+                    f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
+                    if t.get("replaced_wait")
+                    else ""
+                )
             )
-            + (f". {t['watch_note']}" if t.get("watch_note") else "")
-            + (
-                f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
-                if t.get("replaced_wait")
-                else ""
-            ),
+            + later,
         )
     elif cmd == "check" and sub == "add":
         t, c = tickets.check_add(root, args.id, args.text, by(), args.covers)

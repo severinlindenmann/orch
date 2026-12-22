@@ -578,6 +578,11 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
     (a repeat set up by hand) started them, so in most workspaces a start-after wait never fired. The same
     rules as the full pass: nothing while paused or while the usage limit holds, a ticket starts once."""
     now = time.time() if now is None else now
+    if not dry_run:  # ORCH-4802: `orch wait` sees that something here starts waiting tickets
+        with contextlib.suppress(OSError):
+            stamp = root.joinpath(".orch", *WAKES_PASS)
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.touch()
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": []}
     if limitstop.active(root, now) is not None:
@@ -607,6 +612,18 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                         {"ticket": r["ticket"], "key": r["key"], "action": "space-line", "done": r["done"]}
                     )
     return {"paused": False, "actions": done, "queue": []}
+
+
+WAKES_PASS = ("run", "wakes-pass")  # under .orch/: when the last wake pass ran
+WAKES_RECENT = 300  # seconds; the pass runs once a minute
+
+
+def wakes_running(root: Path) -> bool:
+    """Something here starts waiting tickets (a wake pass ran just now)."""
+    try:
+        return time.time() - root.joinpath(".orch", *WAKES_PASS).stat().st_mtime < WAKES_RECENT
+    except OSError:
+        return False
 
 
 def wake_text(row: dict, root: Path | None = None) -> str:

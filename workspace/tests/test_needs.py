@@ -554,3 +554,45 @@ def test_no_deploy_row_without_a_waiting_deploy(proj, run):
 
     (runs.run_dir(proj) / "release-keeper.json").write_text("not json", encoding="utf-8")
     assert _rows(run) == []
+
+
+def test_a_finished_ticket_wait_nobody_started_is_named(proj, run):
+    """ORCH-4802 (core-1): with nothing that starts waiting tickets, the ticket stayed Waiting and no list
+    named it."""
+    run("init")
+    waiting, other = _ticket(run, "Waiting one"), _ticket(run, "Other one")
+    code, out, _ = run("wait", waiting, "--on", f"ticket:{other}")
+    assert code == 0 and "orch needs" in out and "orch run start" in out
+    assert _rows(run) == []  # not over yet
+    assert run("ticket", "status", other, "done", "--summary", "did it")[0] == 0
+    assert not [r for r in _rows(run) if r["ticket"] == waiting]  # just over: a watcher may be about to
+    p = proj / ".orch" / "tickets" / f"{other}.json"
+    t = json.loads(p.read_text(encoding="utf-8"))
+    t["updated_at"] = "2020-01-01T00:00:00Z"
+    p.write_text(json.dumps(t), encoding="utf-8")
+    (row,) = [r for r in _rows(run) if r["ticket"] == waiting]
+    assert (
+        row["kind"] == "overdue-wait"
+        and "is Done now" in row["text"]
+        and row["cli"].startswith("orch run start")
+    )
+    Draft202012Validator(SCHEMA).validate([row])
+
+
+def test_no_stranded_row_while_a_helper_is_coming_and_no_hint_where_waits_are_watched(proj, run, monkeypatch):
+    from orch import runs
+
+    run("init")
+    waiting, other = _ticket(run, "Waiting one"), _ticket(run, "Other one")
+    assert run("run", "tend", "--wakes")[0] == 0
+    code, out, _ = run("wait", waiting, "--on", f"ticket:{other}")
+    assert code == 0 and "orch run start" not in out
+    assert run("ticket", "status", other, "done", "--summary", "did it")[0] == 0
+    path = proj / ".orch" / "tickets" / f"{other}.json"
+    t = json.loads(path.read_text(encoding="utf-8"))
+    t["updated_at"] = "2020-01-01T00:00:00Z"
+    path.write_text(json.dumps(t), encoding="utf-8")
+    assert [r for r in _rows(run) if r["ticket"] == waiting]
+    monkeypatch.setattr(runs, "read", lambda root, tid: {"run": "r1", "renewed_at": "x"})
+    monkeypatch.setattr(runs, "state", lambda rec, at=None: "alive")
+    assert not [r for r in _rows(run) if r["ticket"] == waiting]
