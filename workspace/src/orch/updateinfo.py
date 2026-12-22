@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from orch import addons
+from orch import addons, updatenotes
 from orch.services import _printable
 
 RELEASE_MERGE = re.compile(
@@ -358,7 +358,9 @@ def _compute_held(held: dict, have: dict) -> dict:
     if vkey(n) > vkey(held["left"]):
         out["update_available"] = True
         if have["sha"]:
-            out["changes"] = changes_from(_fetch_messages("between", have["sha"], sha) or [])
+            out["changes"] = updatenotes.coming(sha) + changes_from(
+                _fetch_messages("between", have["sha"], sha) or []
+            )
     return out
 
 
@@ -424,7 +426,8 @@ def _compute() -> dict:
     if have["sha"] and have["sha"] != newest_sha:
         out["update_available"] = True
         msgs = _fetch_messages("between", have["sha"], newest_sha)
-        out["changes"] = changes_from(msgs or [])
+        # what to check before updating leads the list (ORCH-4446)
+        out["changes"] = updatenotes.coming(newest_sha) + changes_from(msgs or [])
         out["behind"] = len(_pr_titles(msgs or []))  # how many changes wait (Home says so when it is many)
     elif not have["sha"]:
         out["update_available"] = None  # unknown: nothing recorded about the installed commit

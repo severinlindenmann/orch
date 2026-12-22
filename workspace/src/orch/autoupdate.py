@@ -245,7 +245,7 @@ def note(now: float | None = None) -> dict | None:
         "at": int(d["at"]),
         "from": _printable(str(d.get("from") or ""))[:60],
         "to": _printable(str(d.get("to") or ""))[:60],
-        "changes": [_printable(str(c))[:120] for c in (d.get("changes") or [])[:6] if isinstance(c, str)],
+        "changes": [_printable(str(c), 400) for c in (d.get("changes") or [])[:6] if isinstance(c, str)],
     }
     if d["state"] == "failed":
         out["reason"] = _printable(str(d.get("reason") or ""))[:160]
