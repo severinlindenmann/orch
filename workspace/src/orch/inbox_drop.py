@@ -797,15 +797,16 @@ def set_sort(root: Path, sources: list[str], on: bool, sure: int | None, *, by: 
     config.set_sort_on(root, ",".join(want) or "none", by=by)
     if on and config.sort_mode(root) != "suggest":
         config.set_sort_mode(root, "suggest", by=by)  # sorting by itself works only while orch proposes
-    if sure is not None:
+    leveled = [x for x in sources if x not in CODE_ONLY]  # the others have no level: none is kept for them
+    if sure is not None and leveled:
         lv = config.sort_sure_all(root)
-        for x in sources:
+        for x in leveled:
             lv["by_source"][x] = int(sure)
         config.set_sort_sure(root, config.sort_sure_text(lv), by=by)
     return {
         "sources": sources,
         "on": on,
-        "sure": config.sort_sure(root, sources[0]),
+        "sure": config.sort_sure(root, (leveled or sources)[0]),
         "outside": any(x in OUTSIDE for x in sources),
     }
 

@@ -178,7 +178,8 @@ def test_a_person_turns_any_source_on_at_once(proj):
     with pytest.raises(Refused, match="Only a person"):
         inbox_drop.set_sort(proj, ["mail"], True, 80, by="agent:claude")
     assert inbox_drop.set_sort(proj, ["mail"], True, 90, by=ME)["outside"] is True
-    assert config.sort_on(proj) == ["mail"] and config.sort_sure(proj, "mail") == 90
+    assert config.sort_on(proj) == ["mail"]
+    assert config.sort_sure_all(proj)["by_source"] == {}, "only a booking code counts: no level is kept"
     assert inbox_drop.set_sort(proj, ["phone"], True, None, by=ME)["outside"] is False
     with pytest.raises(Refused, match="Only a person"):
         inbox_drop.set_sort(proj, ["phone"], False, None, by="agent:claude")
@@ -186,7 +187,7 @@ def test_a_person_turns_any_source_on_at_once(proj):
     assert r["on"] is False and "phone" not in config.sort_on(proj)
     r = inbox_drop.set_sort(proj, ["tool", "workspace"], True, 70, by=ME)
     assert set(config.sort_on(proj)) >= {"tool", "workspace"}
-    assert config.sort_sure(proj, "tool") == 70 and config.sort_sure(proj, "phone") == 80
+    assert config.sort_sure(proj, "workspace") == 70 and config.sort_sure(proj, "phone") == 80
     assert config.sort_mode(proj) == "suggest"
     inbox_drop.set_sort(proj, ["tool"], False, None, by=ME)
     assert "tool" not in config.sort_on(proj) and "workspace" in config.sort_on(proj)
