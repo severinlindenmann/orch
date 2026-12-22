@@ -212,7 +212,7 @@ def test_a_question_that_was_not_asked_is_asked_at_the_next_pull(proj, run, rel,
 
 
 def test_a_message_the_relay_dropped_unread_reads_not_delivered(proj, run, new_ticket, rel):
-    """ORCH-4802 (sec-3): the relay's note when its purge drops a message nobody picked up."""
+    """ORCH-4802 (sec-3): the relay's note when its purge drops a message never confirmed."""
     connect(run, rel)
     tid = new_ticket()
     code, out, err = run("relay", "send", PEER, "Can you check?", "--ticket", tid, "--json")
@@ -221,10 +221,10 @@ def test_a_message_the_relay_dropped_unread_reads_not_delivered(proj, run, new_t
     note = msg("m_notpicked0000001", "control", body, frm="admin", reply_to=json.loads(out)["id"], ticket=tid)
     rel.inbox.append(note)
     code, out, err = run("relay", "inbox")
-    assert code == 0 and "Not delivered" in out, err
-    assert any("Not delivered" in h["text"] for h in tickets.load(proj, tid)["history"])
+    assert code == 0 and "Not confirmed" in out, err
+    assert any("Not confirmed" in h["text"] for h in tickets.load(proj, tid)["history"])
     (item,) = [i for i in relay_view.thread(proj, PEER) if i["by"] != PEER]
-    assert item["status"]["label"] == "Not delivered"
+    assert item["status"]["label"] == "Not confirmed"
     assert run("relay", "inbox")[1].startswith("No new messages.")
 
 
@@ -315,3 +315,20 @@ def test_a_discarded_allow_question_is_not_asked_again(proj, run, rel):
     p.write_text(json.dumps(t), "utf-8")
     assert relay._ensure_allow_question(proj, m) == tid
     assert not tickets.load(proj, tid)["questions"]
+
+
+def test_a_late_not_delivered_note_never_covers_a_receipt(proj, run, new_ticket, rel):
+    connect(run, rel)
+    tid = new_ticket()
+    code, out, err = run("relay", "send", PEER, "Can you check?", "--ticket", tid, "--json")
+    assert code == 0, err
+    sent = json.loads(out)["id"]
+    relay._receipts_edit(
+        proj, lambda d: d["got"].__setitem__(sent, {"state": "result", "at": tickets.now(), "from": PEER})
+    )
+    body = {"control": "not_delivered", "to": PEER, "type": "text", "ids": [sent]}
+    rel.inbox.append(msg("m_notpicked0000002", "control", body, frm="admin", reply_to=sent))
+    code, out, err = run("relay", "inbox")
+    assert code == 0, err
+    assert relay.receipts(proj)["got"][sent]["state"] == "result"
+    assert not any("Not confirmed" in h["text"] for h in tickets.load(proj, tid)["history"])

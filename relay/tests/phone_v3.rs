@@ -450,7 +450,7 @@ async fn phone_uploads_have_limits_and_read_rules() {
             [orch_relay::util::now() - 91 * 86400],
         )
         .unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now()).unwrap();
+        orch_relay::store::purge(&c, &t.app.key, t.dir.path(), orch_relay::util::now()).unwrap();
     }
     assert_eq!(phone_blob(&t, &p, &bid).await.0, 404);
 }
@@ -1047,7 +1047,7 @@ async fn upload_quota_per_phone_per_day_and_unused_uploads_expire() {
             [&p.0],
         )
         .unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now()).unwrap();
+        orch_relay::store::purge(&c, &t.app.key, t.dir.path(), orch_relay::util::now()).unwrap();
     }
     assert_eq!(phone_blob(&t, &p, &uid).await.0, 404);
     assert_eq!(phone_blob(&t, &p, &nid).await.0, 200);

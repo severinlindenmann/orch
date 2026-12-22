@@ -5330,6 +5330,14 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                 from orch import watch
 
                 watch.after(root, todo)  # after relay.lock is released: the ack, and a start
+            elif typ == "control" and m.get("body", {}).get("control") == "not_delivered":
+                with locked(root):  # ORCH-4802: the relay dropped a message of ours never confirmed
+                    if m["id"] not in seen(root):
+                        note = _apply_not_delivered(root, m)
+                        auto = True
+                        _mark_seen(root, m["id"])  # last
+                if not auto:
+                    continue  # another reader handled it meanwhile
             elif _is_receipt(m):
                 with locked(root):  # ORCH-2348: what the other workspace did with a message of ours
                     if m["id"] not in seen(root):
@@ -5514,6 +5522,7 @@ def receipt_label(rec) -> str | None:
         "allowed": ALLOWED,
         "failed": NOT_STARTED,
         "result": FINISHED,
+        "not_delivered": NOT_DELIVERED,
     }.get(rec.get("state"))
 
 
@@ -5695,6 +5704,56 @@ def _apply_receipt(root: Path, m: dict, e: dict) -> str:
                 by=tickets.SYSTEM,
             )
     return f"{who}: {label}"
+
+
+NOT_DELIVERED = "Not confirmed"  # the relay knows only that no receipt of it arrived
+
+
+def _apply_not_delivered(root: Path, m: dict) -> str:
+    """Under relay.lock (ORCH-4802): the relay dropped messages of ours after 90 days without the
+    receiver confirming them. Kept with the receipts (the conversation reads Not confirmed) and said once
+    on each ticket."""
+    from orch import relay_view
+
+    named = m.get("body", {}).get("ids")
+    ids = {str(i) for i in named} if isinstance(named, list) else {str(m.get("reply_to"))}
+    lost = {x["id"]: x for x in relay_view._sent(root) if x.get("id") in ids and not x.get("update")}
+    if not lost:
+        return "a note about a message this workspace did not send"
+    at = tickets.now()
+    told: dict = {}
+
+    def keep(data):
+        for i, e in lost.items():
+            old = data["got"].get(i)
+            read = data["read"].get(e["to"])
+            seen_by_them = str(read.get("at") or "") if isinstance(read, dict) else ""
+            # a receipt or read mark that says more than Delivered stays: their answer to our ack was lost,
+            # not the message
+            if isinstance(old, dict) and old.get("state") != "delivered":
+                continue
+            if len(seen_by_them) == 20 and not _later(e.get("at"), seen_by_them):
+                continue
+            data["got"][i] = {"state": "not_delivered", "at": at, "from": e["to"]}
+            told[i] = e
+
+    _receipts_edit(root, keep)
+    if not told:
+        return "a note that a message was not confirmed: their receipt is here already"
+    lost = told
+    first = next(iter(lost.values()))
+    who = _shown_name(root, first["to"], "the other workspace")
+    what = "Message" if len(lost) == 1 else f"{len(lost)} messages"
+    line = f"{what} to {who}: {NOT_DELIVERED} as received in 90 days"
+    for tid in {e["ticket"] for e in lost.values() if isinstance(e.get("ticket"), str)}:
+        with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+            tickets.apply_op(
+                root,
+                tid,
+                lambda t: tickets.add_history(t, RECEIPT_BY, line, "relay"),
+                by=tickets.SYSTEM,
+            )
+    return line
 
 
 READ = "Read"  # ORCH-3017: their person read the conversation up to this message (relay-api.md "Receipts")

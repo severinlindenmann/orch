@@ -1738,6 +1738,7 @@ def _inbox_line(i: dict, root: Path) -> str:
         "refresh-hint": "Update",
         "webhook": "Webhook",
         "answer": "Answer",
+        "control": "Note",
     }.get(m["type"], m["type"])
     at = f" ({net.when(m['created_at'])})" if m.get("created_at") else ""
     head = f"{kind} from {relay.name_of(root, m['from'])}{at}"

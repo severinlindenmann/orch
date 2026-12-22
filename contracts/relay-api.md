@@ -38,7 +38,7 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 | delegate / start | pair rule `delegate` / `start`. The relay does **not** check the allow; the receiver does (local-files.md) |
 | allow | `reply_to` is a delegate/start that `to` sent to `from` |
 | refresh-hint, webhook | only made by the relay itself |
-| control | only made by the relay, from `POST /v1/phone/control` (a workspace posting one → `403`) |
+| control | only made by the relay (a workspace posting one → `403`): from `POST /v1/phone/control`, and `body.control: "not_delivered"` (from `admin`, `reply_to` = the message, `body.to`, `body.type` and `body.ids`: every dropped message of that sender to that receiver) to the sender of workspace-to-workspace messages that were never acked when the 90-day purge drops them |
 
 3. **Same id twice:** identical message → `200 {id, duplicate: true}`, nothing new is stored. Same id, different content (or another sender) → `409 conflict`.
 4. **Only the receiver** can fetch and ack its inbox messages.

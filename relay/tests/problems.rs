@@ -567,7 +567,7 @@ async fn purge_after_90_days_removes_row_and_blob() {
             rusqlite::params![fresh.0, orch_relay::util::now() - 91 * day],
         )
         .unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now()).unwrap();
+        orch_relay::store::purge(&c, &t.app.key, t.dir.path(), orch_relay::util::now()).unwrap();
     }
     let (_, l) = t.admin_json("GET", "/admin/api/problems", None).await;
     let ids: Vec<&str> = l["items"]
