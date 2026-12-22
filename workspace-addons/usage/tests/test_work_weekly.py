@@ -1,12 +1,11 @@
-"""`orch insights week` and the page's Last 7 days: done tickets, stuck now and time to done from ticket history."""
+"""`orch usage week` and the Work part's Last 7 days: done tickets, stuck now and time to done from ticket history."""
 
 import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from test_overview import request
 
-from orch_insights import cli, weekly
+from orch_usage import cli, weekly
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 
@@ -60,7 +59,9 @@ def test_collect_reads_done_stuck_and_time_from_history(week_ws):
     assert [d["key"] for d in answer["done"]] == ["ORCH-aaa002", "ORCH-aaa001"], "newest first, no epic"
     assert [d["took"] for d in answer["done"]] == [3 * 86400, 2 * 86400]
     assert answer["done_before"] == 1
-    assert answer["stuck"] == [{"key": "ORCH-aaa006", "title": "Ticket t_aaa006", "why": "question"}]
+    assert answer["stuck"] == [
+        {"id": "t_aaa006", "key": "ORCH-aaa006", "title": "Ticket t_aaa006", "why": "question"}
+    ]
 
 
 def test_view_words():
@@ -110,70 +111,8 @@ def test_cli_week(week_ws, capsys):
     assert "Next: look at a stuck ticket with `orch ticket show ORCH-aaa006`." in out
 
 
-def test_route_reads_the_cli_answer(server, fake_orch):
-    answer = {
-        "schema": weekly.SCHEMA,
-        "done": [{"key": "ORCH-1", "title": "A", "took": 7200}],
-        "done_before": 1,
-    }
-    (fake_orch.parent / "weekly.json").write_text(json.dumps(answer))
-    code, _headers, body = request(server, "/api/weekly")
-    assert code == 200 and json.loads(body)["done_text"] == "Same as the 7 days before"
-    assert json.loads((fake_orch.parent / "call.json").read_text())["args"] == ["insights", "week", "--json"]
-    (fake_orch.parent / "weekly_exit").write_text("")
-    from orch_insights.server import clear_kept
-
-    clear_kept()  # the answer is kept for a while (ORCH-3584): a failing read shows once nothing is kept
-    assert json.loads(request(server, "/api/weekly")[2]) == {"error": weekly.ERROR}
-
-
-def test_page_has_the_section():
-    from importlib import resources
-
-    web = resources.files("orch_insights").joinpath("web")
-    assert 'id="weekly"' in web.joinpath("index.html").read_text()
-    script = web.joinpath("insights.js").read_text()
-    assert "/api/weekly" in script and "renderWeekly" in script
-
-
-def test_done_rows_are_compact_title_first_and_keep_five_with_total():
-    import subprocess
-    from importlib import resources
-
-    js = resources.files("orch_insights").joinpath("web", "insights.js").read_text()
-    # Run the real DOM builder with a tiny DOM; no browser or API is started.
-    code = (
-        r"""
-class N {
-  constructor(tag, text, cls) { this.tag=tag; this.text=text; this.cls=cls; this.children=[]; this.dataset={}; }
-  append(...x) { this.children.push(...x); }
-  replaceChildren(...x) { this.children=x; }
-  setAttribute() {}
-}
-const node=(...args)=>new N(...args), ids={}, byId=id=>ids[id] ||= new N('div');
-"""
-        + js[js.index("function weeklyRow(") : js.index("function renderWeekly(")]
-        + r"""
-const rows=Array.from({length:5}, (_,i)=>({key:'DEMO-'+i,title:i ? 'A'.repeat(200) : '<img src=x>'}));
-weeklyList('weekly-done', 'Done · 1185', rows, 1180, false);
-process.stdout.write(JSON.stringify(ids));
-"""
-    )
-    got = json.loads(subprocess.check_output(["node", "-e", code], text=True))
-    listing = got["weekly-done"]
-    assert listing["dataset"]["density"] == "compact"
-    assert got["weekly-done-title"]["textContent"] == "Done · 1185"
-    assert len(listing["children"]) == 6
-    assert listing["children"][-1]["text"] == "and 1180 more"
-    name = listing["children"][0]["children"][0]
-    assert name["cls"] == "grow truncate"
-    assert name["children"][0]["text"] == "<img src=x>"  # text, never HTML
-    assert name["children"][1]["text"] == " · DEMO-0"
-    assert len(listing["children"][1]["children"][0]["children"][0]["text"]) == 200
-
-
 def test_a_stopped_login_is_one_blocked_row_like_home(week_ws, monkeypatch, capsys):
-    """ORCH-3401: Insights said "Blocked now 0" while Home listed the stopped Codex login. The list and its number
+    """ORCH-3401: the page said "Blocked now 0" while Home listed the stopped Codex login. The list and its number
     read the one Blocked count (counts.blocked), so the login is a row here too, before the blocked ticket."""
     from orch import health
 
@@ -189,7 +128,7 @@ def test_a_stopped_login_is_one_blocked_row_like_home(week_ws, monkeypatch, caps
     answer = weekly.collect(week_ws, NOW)
     assert answer["stuck"] == [
         {"key": "", "title": "The Codex login stopped working.", "why": "blocked"},
-        {"key": "ORCH-aaa006", "title": "Ticket t_aaa006", "why": "question"},
+        {"id": "t_aaa006", "key": "ORCH-aaa006", "title": "Ticket t_aaa006", "why": "question"},
     ]
     v = weekly.view(answer)
     assert v["stuck"] == 2 and [r["why"] for r in v["stuck_rows"]] == ["Blocked", "Question waits"]

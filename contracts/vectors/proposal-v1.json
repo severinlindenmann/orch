@@ -570,12 +570,12 @@
    "allowed": true
   },
   {
-   "command": "orch insights propose --json",
+   "command": "orch skills propose --json",
    "own_ticket": "t_chk001",
    "allowed": true
   },
   {
-   "command": "orch insights propose --json --draft '{\"kind\":\"note\"}'",
+   "command": "orch skills propose --json --draft '{\"kind\":\"note\"}'",
    "own_ticket": "t_chk001",
    "allowed": false
   },

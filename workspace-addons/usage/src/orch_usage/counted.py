@@ -1,4 +1,4 @@
-"""Turn validated counts into plain, local overview rows without record identifiers."""
+"""The counts of `orch record counts` as plain rows for the Work part: validated, without record identifiers."""
 
 import json
 import re
@@ -7,9 +7,9 @@ from importlib import resources
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from .look import needs_look
+from orch.needslook import needs_look
 
-SCHEMA = json.loads(resources.files("orch_insights").joinpath("answer.schema.json").read_text())
+SCHEMA = json.loads(resources.files("orch_usage").joinpath("counts-answer.schema.json").read_text())
 FORMATS = FormatChecker()
 
 
@@ -37,8 +37,8 @@ LABELS = {
     "new": "New",
     "unknown": "Can't tell yet",
 }
-ERROR = "Insights could not read the workspace record."
-PARTIAL = "Some of the times helpers worked could not be read, numbers may be low."
+ERROR = "Usage could not read what your helpers did."
+PARTIAL = "Some of the times helpers worked could not be read, so the numbers may be low."
 
 
 def _keep(entries, allowed):
@@ -154,23 +154,24 @@ def _name(item, inventory):
     return name if words[0].lower() in _WORDS else name[:1].upper() + name[1:]  # "iOS build", not "IOS build"
 
 
+def _trouble(item):
+    """Why a row needs a look, in one line: "Failed 2 of 6 times", "Refused 1 of 4 times"."""
+    of = f"of {item['uses']} times"
+    parts = [f"{n} {of}" for n in (item["failed"], item["refused"]) if n]
+    words = [w for w, n in (("Failed", item["failed"]), ("Refused", item["refused"])) if n]
+    return ", ".join(f"{w if i == 0 else w.lower()} {p}" for i, (w, p) in enumerate(zip(words, parts)))
+
+
 def _row(item, inventory, generated):
     health = _health(item, generated)
-    runs = item["runs"]
-    unseen = runs["unseen"]
     return {
         "name": _name(item, inventory),
-        "source": SOURCES.get(item["source"], "Other"),
+        "from": SOURCES.get(item["source"], "Other"),
         "health": health,
-        "label": LABELS[health],
+        "state": LABELS[health],
         "uses": None if health == "unknown" else item["uses"],
-        "numbers": "Can't tell yet"
-        if health == "unknown"
-        else f"{runs['used']} of the {runs['of']} times helpers worked",
-        "runs_used": None if health == "unknown" else runs["used"],
-        "runs_of": None if health == "unknown" else runs["of"],
-        "unseen": f"Can't tell for {unseen} of the times helpers worked" if unseen else None,
-        "detail": "Not used in 30 days" if health == "idle" else "",
+        "last_seen": item.get("last_seen") if item["seen"] == "yes" else None,
+        "note": _trouble(item) if health == "look" else "",
     }
 
 
@@ -257,49 +258,6 @@ def _entries(counts, inventory):
     return entries
 
 
-def _cards(entries, rows):
-    skills, refusals, idle = [], [], []
-    for key, item in entries.items():
-        row = rows[key]
-        kind = "connection" if key[0] == "mcp" else key[0]
-        card = {"kind": kind, "button": "Look", "tone": "warn", "target": row["name"]}
-        if kind == "skill" and row["health"] == "look":
-            skills.append(
-                {
-                    **card,
-                    "title": f"{row['name']} needs a look",
-                    # one count per card (E2E r12 #23): "0 refused" said nothing
-                    "text": f"{item['failed']} of {item['uses']} uses failed"
-                    + (f"; {item['refused']} refused." if item["refused"] else "."),
-                }
-            )
-        elif kind in ("connection", "key") and item["refused"] and row["health"] == "look":
-            n = item["refused"]
-            times = "time" if n == 1 else "times"
-            refusals.append(
-                {
-                    **card,
-                    "title": f"{row['name']} said “not allowed” {n} {times}",
-                    "text": f"Check what this {'key' if kind == 'key' else 'service'} is allowed to do.",
-                }
-            )
-        if kind == "key" and row["health"] == "idle":
-            idle.append(row["name"])
-    cards = skills + refusals
-    if idle:
-        cards.append(
-            {
-                "kind": "key",
-                "title": f"{len(idle)} {'key' if len(idle) == 1 else 'keys'} not used in 30 days",
-                "text": "Review whether these keys are still needed.",
-                "button": "Look",
-                "tone": "info",
-                "target": idle[0],
-            }
-        )
-    return cards[:3]
-
-
 def order(row):
     """Problems first, then the most used, then by name."""
     return (row["health"] != "look", -(row["uses"] or 0), row["name"])
@@ -344,11 +302,14 @@ def lost_view(counts):
         when = "in the last 30 days"
     return {
         "lines": n,
-        "text": f"{n:,} helper actions {when} were not recorded, so the counts on this page are too low. They cannot be added back. If the number keeps growing, press Report a problem.",
+        "text": f"{n:,} helper actions {when} were not recorded, so the counts here are too low. They cannot be added back. If the number keeps growing, press Report a problem.",
     }
 
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def _real_day(day):
@@ -362,99 +323,3 @@ def _day_name(day):
     return f"{int(day[8:10])} {_MONTHS[int(day[5:7]) - 1]}"
 
 
-def _started(counts):
-    """Runs orch started (ORCH-966); 0 when the answer does not carry it (an older orch)."""
-    n = counts.get("started")
-    return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
-
-
-_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-
-
-def days_view(counts):
-    """ORCH-3487: runs per day for the Work over time chart, oldest first; [] when the answer has none (an older
-    orch) or any entry is not a plain day and count, so the page says it cannot draw it rather than a wrong bar."""
-    days = counts.get("days") if isinstance(counts, dict) else None
-    if not isinstance(days, list):
-        return []
-    out = []
-    for d in days[-366:]:
-        if not isinstance(d, dict):
-            return []
-        n = d.get("runs")
-        if (
-            not (isinstance(d.get("day"), str) and _DAY.fullmatch(d["day"]))
-            or not isinstance(n, int)
-            or isinstance(n, bool)
-            or n < 0
-        ):
-            return []
-        out.append({"day": d["day"], "runs": n})
-    return out
-
-
-def build_overview(counts) -> dict:
-    """Fail closed: unavailable and partial answers contain no apparent zero totals or rows."""
-    ready = prepare(counts)
-    if "error" in ready:
-        return ready
-    counts, entries, rows = ready["counts"], ready["entries"], ready["rows"]
-    # Rows live in the lists (/api/list/<tab>); the overview keeps the tab counts and the cards.
-    tabs = {tab: {"count": sum(key[0] == kind for key in rows)} for kind, tab in TABS.items()}
-    # The connected services are measured only when the counts carry their list. Without it the count holds only
-    # the services a helper happened to use, and the page says "Not measured yet" instead of a false 0 (ORCH-72).
-    tabs["connections"]["known"] = bool(counts["inventory"]["connections"])
-    cards = _cards(entries, rows)
-    sharing = counts["sharing"]["counts"] == "on"
-    return {
-        "window": "last 30 days",
-        "runs": counts["runs"],
-        "days": days_view(counts),
-        "started": _started(counts),
-        "tickets": counts["tickets"],
-        "complete": ready["partial"] is None,
-        "partial": ready["partial"],
-        "since": counts["since"],
-        "sharing": {"on": sharing, "chip": "Sharing counts with your admin" if sharing else None},
-        "needs": cards,
-        "empty_needs": "All good this month." if not cards else None,
-        "tabs": tabs,
-        "first_day": counts["runs"] == 0 and not any(item["uses"] for item in counts["items"]),
-        "lost": lost_view(counts),
-    }
-
-
-FLAKY_AT = 3  # one check run again this many times in the window: it keeps failing, so the page says so
-
-
-def retries_view(data):
-    """Checks orch ran once more after a timeout or network error (`orch github retries --json`), for the
-    page's banner; None when there is nothing to say or the answer is not the expected shape."""
-    if not isinstance(data, dict) or not isinstance(data.get("checks"), list):
-        return None
-    total = data.get("total")
-    if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
-        return None
-    rows = [
-        c
-        for c in data["checks"]
-        if isinstance(c, dict) and isinstance(c.get("check"), str) and isinstance(c.get("count"), int)
-    ]
-    if not rows:
-        return None
-    top = rows[0]
-    flaky = top["count"] >= FLAKY_AT
-    # E2E r12 #23: one count per card (the title's), and the check named as a check, not a bare lower-case word
-    if top["count"] >= total:
-        most = f"All of them: the check “{top['check']}”"
-    elif top["count"] * 2 > total:
-        most = f"Most of them: the check “{top['check']}”"
-    else:
-        most = f"Most often the check “{top['check']}”"
-    return {
-        "title": f"Checks were run again {total} {'time' if total == 1 else 'times'} this month",
-        "text": (
-            f"{most}, after a timeout or network error." + (" It keeps failing: look at it." if flaky else "")
-        )[:300],
-        "tone": "warn" if flaky else "info",
-    }

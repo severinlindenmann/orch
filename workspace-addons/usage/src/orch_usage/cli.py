@@ -760,6 +760,8 @@ def run(args) -> int:
 
     if cmd in ("run", "start", "stop", "status", "switching"):
         return _loop_cmd(args, root)
+    if cmd == "week":
+        return _week(args, root)
     if cmd == "needs":
         rows = switching.needs_rows(root) + routing.needs_rows(root)
         return _emit(
@@ -1288,6 +1290,18 @@ def _pace_cmd(args, root: Path, who: str) -> int:
     return _emit(args, {"pace_order": on, "changed": changed, "next": nxt}, f"{said}{text}\n{nxt}")
 
 
+def _week(args, root: Path) -> int:
+    """`orch usage week`: the last 7 days from ticket history; --json is the answer the Work part reads."""
+    from . import weekly
+
+    try:
+        answer = weekly.collect(root)
+    except Exception:  # noqa: BLE001 - a broken record is said in one line, never a traceback
+        raise Refused(weekly.ERROR + " Run `orch doctor`.") from None
+    print(json.dumps(answer, ensure_ascii=False) if args.json else weekly.text(weekly.view(answer)))
+    return 0
+
+
 def _loop_cmd(args, root: Path) -> int:
     from . import service, switching
 
@@ -1526,6 +1540,7 @@ def main(argv=None) -> int:
     END = "make the rule temporary: it ends then (YYYY-MM-DD or YYYY-MM-DDTHH:MM) and the old rule returns"
 
     p("list", "The accounts, how far each is used, and its limits")
+    p("week", "The last 7 days: tickets done, how long they took, and what is blocked now")
     p("needs", "What needs a person now: a warning, an account at its limit, a kind of work with no room")
     p("before-start", "The core's question before a helper starts (JSON on stdin): tool, model or wait")
     s = p("ask", "A credit skill or a helper's subagent asks before it spends: go or wait")

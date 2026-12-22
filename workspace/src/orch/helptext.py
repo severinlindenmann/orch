@@ -36,6 +36,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "addon remove": ("orch addon remove <name>",),
     "addon uninstall": ("orch addon uninstall <name>",),
     "addon list": ("orch addon list",),
+    "addon dismiss": ("orch addon dismiss <name>",),
     "mcp": ("orch mcp list", "orch mcp add <name> --url https://..."),
     "mcp list": ("orch mcp list",),
     "mcp add": ("orch mcp add <name> -- <program> [args]", "orch mcp add <name> --url https://..."),

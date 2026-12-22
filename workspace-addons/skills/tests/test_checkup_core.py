@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
-from orch_insights import checkup_core as cc
-from orch_insights import cli
+from orch_skills import checkup_core as cc
+from orch_skills import cli
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 VEC = json.loads((CONTRACTS / "vectors/proposal-v1.json").read_text())
@@ -149,7 +149,7 @@ def test_vector_commands_match_the_read_only_list():
 
     sys.path.insert(0, str(CONTRACTS))
     from_json = VEC["checkup_commands"]
-    assert any(c["command"].startswith("orch insights propose") and c["allowed"] for c in from_json)
+    assert any(c["command"].startswith("orch skills propose") and c["allowed"] for c in from_json)
 
 
 def test_validate_draft_matches_the_draft_schema():

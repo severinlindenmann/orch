@@ -18,8 +18,28 @@ function changeError(result) {
 }
 // A row of the quiet list at the foot of Home (O-01 D): something to know that is neither blocked work nor a card of
 // the Review page: an add-on's own row with its buttons, a notice, a wait that is late.
+// ORCH-4795: an add-on that became part of another one which is not on here: turn that one on, or never be asked again
+function movedRow(row, key) {
+  const to = row.turn_on, busy = locks.has(key);
+  const run = async (op, args, said) => {
+    if (changeUnavailable() || locks.has(key)) return;
+    locks.add(key); render();
+    try {
+      const result = await act(op, args);
+      window.orch.toast(result.ok ? said : changeError(result), result.ok ? 'ok' : 'error');
+    } finally { locks.delete(key); render(); }
+  };
+  const later = button('Not now', 'quiet sm', () => run('addon.dismiss', {name:to.old}, 'You can turn it on later in Settings › Add-ons.'));
+  const on = button(busy ? 'Working…' : 'Turn on ' + to.label, 'outline sm', () => run('addon.set', {name:to.name, on:true}, to.label + ' is on.'));
+  later.dataset.key = key + '-later'; on.dataset.key = key + '-on';
+  later.disabled = on.disabled = busy;
+  return h('div', {className:'card-row home-need need-acts', 'data-key':key, 'data-need-row':row.id},
+    h('div', {className:'grow'}, h('p', {}, h('strong', {}, clean(row.title))), h('p', {className:'meta'}, clean(row.text))),
+    h('div', {className:'acts'}, later, on));
+}
 function noteRow(row) {
   const key = 'need-' + row.id;
+  if (!snapshot && row.source === 'core' && row.turn_on) return movedRow(row, key);
   if (needActs(row).length) return needActionsRow(row, key);
   if (!row.ticket && array(row.answer?.options).length) return needNoticeRow(row, key);
   const t = ticketOf(row.ticket), source = !t && row.source ? addonName(row.source) : '', when = typeof age === 'function' ? age(row.since) : '';

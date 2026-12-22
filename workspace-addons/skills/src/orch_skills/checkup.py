@@ -1,12 +1,18 @@
-"""The check-up reads: only whitelisted, shape-checked fields of `orch checkup list|show --json` leave this server
+"""The health check card: only whitelisted, shape-checked fields of checkup_core's listing and show leave this server
 (workspace and agent text is data; the page inserts it as text nodes). Anything unexpected drops the row."""
 
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
+from pathlib import Path
 
-from .actions import CHECKUP_STATES, HASH, PROPOSAL
-from .settings import TID
+from . import checkup_core
+
+PROPOSAL = re.compile(r"pr_[a-z0-9]{8,16}")  # contracts/proposal.schema.json `id`
+HASH = re.compile(r"[0-9a-f]{64}")  # `hash` of `checkup show`: sha256 hex
+TID = re.compile(r"t_[a-z0-9]{6,16}")
+CHECKUP_STATES = ("proposed", "tested", "accepted", "rolled_back", "rejected", "sent_to_admin", "stale")
 
 KINDS = ("skill.fix", "skill.new", "key.ask_admin", "connection.fix", "note")
 TEST_STATES = ("not_run", "passed", "failed", "error")
@@ -95,3 +101,45 @@ def build_show(raw) -> dict | None:
     diff = [d for d in map(_diff_row, rows[:20]) if d]
     digest = raw.get("hash")
     return {**prop, "diff": diff, "hashed": isinstance(digest, str) and bool(HASH.fullmatch(digest))}
+
+
+def page(root: Path) -> dict:
+    """The card of the Skills page (GET /api/health)."""
+    try:
+        return build_checkup(checkup_core.listing(root))
+    except (checkup_core.CheckupError, OSError, ValueError):
+        return {"available": False}
+
+
+def shown(root: Path, pid: str) -> dict | None:
+    """One proposal with its file change (GET /api/health/<id>), or None."""
+    try:
+        return build_show(checkup_core.show(root, pid))
+    except (checkup_core.CheckupError, OSError, ValueError):
+        return None
+
+
+def needs_rows(root: Path, now: datetime | None = None) -> list[dict]:
+    """The Home note (contracts/needs.schema.json): one row while a proposal waits for the person's look, from the
+    health check's own files only (`orch needs` asks every add-on and waits for each, ORCH-603)."""
+    try:
+        view = build_checkup(checkup_core.listing(root, light=True)) if checkup_core.used(root) else {}
+    except (checkup_core.CheckupError, OSError, ValueError):
+        return []
+    n = sum(p["status"] in ("proposed", "tested") for p in view.get("proposals") or [])
+    if not n:
+        return []
+    since = (view["last"] or {}).get("at") or (now or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return [
+        {
+            "id": "skills:checkup",
+            "source": "skills",
+            "kind": "skills:checkup",
+            "ticket": None,
+            "title": "Health check",
+            "text": f"Health check has {n} proposal{'s' if n != 1 else ''} to look at",
+            "tone": "warn",
+            "since": since,
+            "cli": "orch skills checkup list",
+        }
+    ]

@@ -1,4 +1,4 @@
-"""The last 7 days from ticket history (`orch insights week`): tickets done, stuck now, time from new to Done.
+"""The last 7 days from ticket history (`orch usage week`): tickets done, stuck now, time from new to Done.
 
 One implementation, two surfaces (R4.3): `collect` reads the tickets and answers the facts (the CLI's --json);
 `view` turns that answer into the plain words the CLI prints and the page shows. Read-only, nothing is stored.
@@ -8,7 +8,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from statistics import median
 
-SCHEMA = "orch.insights.week/1"
+SCHEMA = "orch.insights.week/1"  # the name `orch insights week` gave its answer: a reader keeps working
 DAYS = 7
 TOP = 5  # done tickets listed by name; the rest is "and N more"
 DONE_LINE = re.compile(r"Status \w+ -> done|Patched .*\(status \w+ -> done\)")  # as worktrees._DONE_LINE
@@ -20,7 +20,7 @@ WHY = {  # the dashboard's words for a stuck ticket (helpers.js stuckWords)
     "helper": "Helper is blocked",
 }
 EMPTY = "Nothing was finished in the last 7 days and nothing is blocked."
-ERROR = "Insights could not read the tickets."
+ERROR = "Usage could not read the tickets."
 
 
 def _at(value):
@@ -55,7 +55,7 @@ def _counted(ticket):
 
 
 def _name(ticket):
-    return {"key": str(ticket.get("key") or ticket["id"]), "title": str(ticket.get("title") or "")[:200]}
+    return {"id": ticket["id"], "key": str(ticket.get("key") or ticket["id"]), "title": str(ticket.get("title") or "")[:200]}
 
 
 def _blocked(root, open_):
@@ -176,7 +176,7 @@ def _compare(now, then):
 def _rows(items, keep):
     # a ticket row has its key; a Blocked row of a stopped login or add-on has only its words (ORCH-3401)
     return [
-        {"key": str(r.get("key") or ""), "title": str(r.get("title") or ""), **keep(r)}
+        {"id": str(r.get("id") or ""), "key": str(r.get("key") or ""), "title": str(r.get("title") or ""), **keep(r)}
         for r in items
         if isinstance(r, dict) and (r.get("key") or r.get("title"))
     ]
@@ -206,13 +206,13 @@ def view(answer):
         "stuck": len(stuck),
         "stuck_rows": stuck[:TOP],
         "stuck_more": max(0, len(stuck) - TOP),
-        "done_rows": [{"key": d["key"], "title": d["title"]} for d in done[:TOP]],
+        "done_rows": [{k: d[k] for k in ("id", "key", "title")} for d in done[:TOP]],
         "more": max(0, len(done) - TOP),
     }
 
 
 def text(v):
-    """The CLI's words (`orch insights week`), the same facts the page shows."""
+    """The CLI's words (`orch usage week`), the same facts the page shows."""
     if "error" in v:
         return v["error"]
     lines = [v["window"]]
@@ -232,6 +232,6 @@ def text(v):
     lines.append(
         f"Next: look at a stuck ticket with `orch ticket show {first}`."
         if first
-        else "Next: see the page with `orch insights open`."
+        else "Next: see the accounts with `orch usage list`."
     )
     return "\n".join(lines)

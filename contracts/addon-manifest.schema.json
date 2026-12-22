@@ -44,6 +44,12 @@
       "now": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 6, "description": "Command after orch <name> that prints {\"line\": \"<the rule now>\"}."},
       "past": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 6, "description": "Command after orch <name> that prints its older changes as JSON rows {at, what, by, before?, after?, kind?}; imported once."}},
       "description": "The add-on's area on the page of who changed what helpers may do (ORCH-4334). The add-on calls orch.rulelog.record after each change it saves."},
+    "replaces": {"type": "object", "minProperties": 1, "propertyNames": {"pattern": "^[a-z][a-z0-9-]{1,31}$"}, "additionalProperties": {
+      "type": "object", "additionalProperties": false, "properties": {
+        "commands": {"type": "array", "maxItems": 8, "items": {"type": "string", "pattern": "^[a-z][a-z-]{0,20}$"}, "description": "Old commands this add-on answers for one release: `orch <old> <command>` runs `orch <name> <command>`."},
+        "title": {"$ref": "#/$defs/text", "maxLength": 60, "description": "Title of the one Home row of a workspace that had only the old add-on on."},
+        "text": {"$ref": "#/$defs/text", "maxLength": 200, "description": "Its second line."}}},
+      "description": "Only the add-ons orch ships (ORCH-4795): this add-on took over a part of an add-on that left orch."},
     "dashboard": {
       "type": "object",
       "required": ["label", "icon"],
