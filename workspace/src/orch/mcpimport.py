@@ -6,7 +6,7 @@ the tool's own copy keeps working outside orch until the person removes it there
 - One key per server moves into orch's key store (mcpsignin.save_token): a header of an address, or one
   variable of a program. A `${VAR}` or a named variable is read from the person's own environment.
 - A server from a file in the workspace folder (it may have come with a cloned project) moves without the OK
-  and without reading any variable: the person looks at it and gives the OK as for any new server (orch mcp ok).
+  and without reading any variable: the person looks at it and gives the OK (orch mcp ok).
 - What orch cannot keep is said and nothing is moved: a key inside the arguments or the address, more than one
   key or setting, a limit on the tools. No message ever holds a value.
 - A program that opens its own browser to sign in is marked `signin: computer`: orch cannot catch that.
