@@ -23,6 +23,7 @@ from pathlib import Path
 SCHEMA = "orch.mcp-wait/1"
 WAIT = 300  # seconds a call waits for the person
 KEEP = 7 * 86400  # an old record of a server nobody signed in to again
+SIZE = 4096  # bytes of a record: a helper can write here, so nothing in it is trusted
 _RUN = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
 
@@ -65,24 +66,28 @@ def _records(root: Path):
         return
     for p in files:
         try:
-            doc = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            with p.open("rb") as f:
+                doc = json.loads(f.read(SIZE))  # a longer one is cut, so it is no JSON
+        except (OSError, ValueError, RecursionError):
             continue
         if (
             isinstance(doc, dict)
             and doc.get("schema") == SCHEMA
             and all(isinstance(doc.get(k), str) for k in ("server", "run", "ticket"))
-            and isinstance(doc.get("until"), (int, float))
+            and type(doc.get("until")) in (int, float)
+            and 0 <= doc["until"] <= time.time() + WAIT + 60  # not NaN, not endless
         ):
             yield p, doc
 
 
 def clear(root: Path, server: str) -> None:
-    """The person signed in (or signed out): nobody waits for this server any more."""
-    for p, doc in _records(root):
-        if doc["server"] == server or time.time() - doc["until"] > KEEP:
-            with contextlib.suppress(OSError):
-                p.unlink()
+    """The person signed in (or signed out): nobody waits for this server any more. It never raises: a notice
+    must not stop a sign-in or a sign-out."""
+    with contextlib.suppress(Exception):
+        for p, doc in _records(root):
+            if doc["server"] == server or time.time() - doc["until"] > KEEP:
+                with contextlib.suppress(OSError):
+                    p.unlink()
 
 
 def label(entry: dict) -> str:

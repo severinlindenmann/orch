@@ -33,7 +33,9 @@ import os
 import secrets
 import subprocess
 import tempfile
+import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 from orch.errors import Refused
@@ -282,6 +284,9 @@ def _take(root: Path, d: Path, name: str, sid: str, address: str) -> None:
     try:
         got = mcpoauth.finish(root, name, address, hold=True)
     except Exception as e:
+        if not isinstance(e, Refused):  # the code is used up or the server is gone: nothing left to paste for
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(address).query)
+            mcpsignin.pending_drop(root, name, q.get("state", [""])[0])
         why = str(e)[:300] if isinstance(e, Refused) else "The sign-in did not finish. Try again."
         with _lock(d):  # a wrong address only: the sign-in still waits for the right one
             now = _load(d / "state.json")
@@ -322,14 +327,30 @@ def work(root: Path, name: str, another: bool = False) -> int:
         now = _load(d / "state.json")
         return not now or now.get("id") != sid or now.get("state") not in ("link", "checking")
 
-    sock = None
+    def save(root: Path, name: str, doc: dict) -> None:
+        with _lock(d):  # one pending sign-in per server: a slow old attempt never replaces a newer one's
+            now = _load(d / "state.json")
+            if not now or now.get("id") != sid or now.get("state") != "starting":
+                raise Refused("This sign-in was replaced by a newer one.")
+            mcpsignin.pending_write(root, name, doc)
+
+    sock, linked = None, threading.Event()
+
+    def beat() -> None:  # asking the sign-in server for its addresses can take longer than BEAT
+        while not linked.wait(BEAT / 3):
+            _beat(d)
+
     try:
         _beat(d)
-        got = mcpoauth.start(root, name, port=None, bind=True, another=another)
+        threading.Thread(target=beat, daemon=True).start()
+        try:
+            got = mcpoauth.start(root, name, port=None, bind=True, another=another, save=save)
+        finally:
+            linked.set()
         sock = got["sock"]
         if not _set(d, sid, "link", link=got["url"]):
             return 0
-        state = str((mcpsignin.pending_read(root, name) or {}).get("state") or "")
+        state = got["state"]
         address = mcpoauth.wait_callback(
             sock, time.time() + mcpoauth.PENDING_SECONDS, state, stop=over, page=mcpoauth.CONFIRM_PAGE
         )

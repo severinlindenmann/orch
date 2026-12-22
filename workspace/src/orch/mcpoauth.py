@@ -447,6 +447,7 @@ def start(
     bind: bool = False,
     via: str | None = None,
     another: bool = False,
+    save=None,
 ) -> dict:
     """Begin a sign-in: discovery, the client, PKCE and state, kept as the server's pending sign-in (10
     minutes, outside the folder). {url (to open in a browser), redirect, port, sock}. port: the loopback port
@@ -454,7 +455,8 @@ def start(
     listener is bound before the client is chosen (the kept client's port when free, else a new one) and
     comes back as `sock`, so no other program can take the port in between. via: "workspace" or "relay" brings
     the answer to that https address instead (mcpreturn.py); port and sock are then None.
-    another: the provider asks which account, also when the browser is signed in there already."""
+    another: the provider asks which account, also when the browser is signed in there already. save: keeps
+    the pending sign-in in place of mcpsignin.pending_write (mcpweb.py: only while no newer one began)."""
     from orch import mcpreturn, mcpsignin
 
     t = mcpsignin.target(root, name)
@@ -512,7 +514,7 @@ def start(
             q["prompt"] = " ".join(ask)
         sep = "&" if urllib.parse.urlsplit(meta["authorization_endpoint"]).query else "?"
         url = meta["authorization_endpoint"] + sep + urllib.parse.urlencode(q)
-        mcpsignin.pending_write(
+        (save or mcpsignin.pending_write)(
             root,
             t["name"],
             {
@@ -531,6 +533,7 @@ def start(
             "redirect": client["redirect_uri"],
             "port": port,
             "sock": sock,
+            "state": state,
         }
     except BaseException:
         if sock is not None:
@@ -560,16 +563,16 @@ def finish(root: Path, name: str, address: str, *, hold: bool = False) -> dict:
         raise Refused("This address does not belong to the sign-in orch started. Start again.")
     meta = pend["meta"]
     if ("iss" in one or meta.get("iss_param")) and str(one.get("iss", "")).rstrip("/") != meta["issuer"]:
-        mcpsignin.pending_drop(root, name)
+        mcpsignin.pending_drop(root, name, pend["state"])
         raise Refused("The answer came from another sign-in server. orch did not sign in.")
     if one.get("error"):
-        mcpsignin.pending_drop(root, name)
+        mcpsignin.pending_drop(root, name, pend["state"])
         raise Refused(f"The sign-in was not allowed ({one['error'][:60]}).")
     if not one.get("code"):
         raise Refused("This address holds no sign-in answer. Paste the whole address the browser shows.")
     t = mcpsignin.target(root, name)
     if t["source"] != pend["source"] or t["where"] != pend["where"]:
-        mcpsignin.pending_drop(root, name)
+        mcpsignin.pending_drop(root, name, pend["state"])
         raise Refused(f"{name} changed during the sign-in. Start again.")
     client = pend["client"]
     try:
@@ -587,9 +590,9 @@ def finish(root: Path, name: str, address: str, *, hold: bool = False) -> dict:
         )
     except UnknownClient:
         forget_client(root, meta["issuer"], client["client_id"])
-        mcpsignin.pending_drop(root, name)
+        mcpsignin.pending_drop(root, name, pend["state"])
         raise
-    mcpsignin.pending_drop(root, name)
+    mcpsignin.pending_drop(root, name, pend["state"])
     oauth = {
         "issuer": meta["issuer"],
         "token_endpoint": meta["token_endpoint"],
@@ -717,6 +720,12 @@ CONFIRM_PAGE = (
 )
 
 
+REFUSED_PAGE = (
+    b"<!doctype html><meta charset=utf-8><title>orch</title>"
+    b"<p style='font:16px system-ui;margin:3em'>The sign-in did not finish. Try again in orch.</p>"
+)
+
+
 def _free_port() -> int:
     sock, port = listen(0)
     sock.close()
@@ -766,12 +775,13 @@ def wait_callback(sock, deadline: float, state: str, stop=None, page: bytes = DO
                             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                         )
                     continue
+                say = page if "code" in urllib.parse.parse_qs(parts.query) else REFUSED_PAGE
                 with contextlib.suppress(OSError):
                     conn.sendall(
                         b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
                         b"Cache-Control: no-store\r\n"
-                        + f"Content-Length: {len(page)}\r\nConnection: close\r\n\r\n".encode()
-                        + page
+                        + f"Content-Length: {len(say)}\r\nConnection: close\r\n\r\n".encode()
+                        + say
                     )
                 return f"http://127.0.0.1:{port}{line[1]}"
         return None
