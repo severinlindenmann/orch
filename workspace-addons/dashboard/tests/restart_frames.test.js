@@ -99,7 +99,7 @@ function retryEnv() {
   env.frame = {isConnected:true, contentWindow:{}, classes, classList:{add:c => classes.add(c)}, getAttribute:() => '/addon/insights/#orch-frame=x',
     before:n => env.skeletons.push(n), replaceWith:() => { env.replaced++; }};
   const document = {querySelector:() => env.skeletons[0] || null, querySelectorAll:() => ({forEach:f => { env.skeletons.splice(0).forEach(f); }})};
-  new Function('globalThis', 'snapshot', 'frameShown', 'route', 'pageFrame', 'setTimeout', 'document', 'framesLoaded', 'skeletonFor', chunk)(
+  new Function('globalThis', 'snapshot', 'frameShown', 'route', 'pageFrame', 'setTimeout', 'document', 'framesLoaded', 'frameWait', chunk)(
     {addEventListener:(n, f) => { if (n === 'message') env.listener = f; }}, false, () => env.frame,
     () => ({kind:'page', id:'insights', path:'', hash:env.hash}), () => ({}), f => env.timers.push(f), document, env.loaded,
     () => ({dataset:{}, remove() {}}));

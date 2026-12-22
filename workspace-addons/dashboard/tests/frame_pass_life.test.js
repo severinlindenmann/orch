@@ -96,3 +96,9 @@ test('a failed ask: one retry per add-on, none after leaving the page, Try again
   assert.equal(framePass('files'), null); assert.equal(framePassFailed.has('files'), false); await settle();
   assert.equal(framePass('files').pass, 'p'); assert.equal(later.size, 0);
 });
+
+test('while a framed add-on page loads, its name stands over the grey bars (ORCH-4802)', () => {
+  const settings = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
+  assert.match(settings, /function frameWait\(r\) \{\n {2}return h\('div', \{className:'stack', 'data-key':'embed-skeleton'\}, heading\(addonLabel\(/);
+  assert.equal((settings.match(/frameWait\(r\)/g) || []).length, 4, 'every wait (no pass yet, loading, starting again) uses it');
+});

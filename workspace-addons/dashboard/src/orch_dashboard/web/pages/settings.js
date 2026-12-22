@@ -1684,7 +1684,7 @@ function pageFrame(r) {
   const entry = shipped && frameEntry(r.path), p = entry ? framePass(r.id) : null;
   if (entry && !p) {
     if (framePassFailed.has(r.id)) return framePassNotice(r.id);
-    const wait = skeletonFor('page'); wait.dataset.key = 'embed-skeleton'; return wait;
+    return frameWait(r);
   }
   const kept = entry && frameKeep && frameKeep.id === r.id && frameKeep.hash === r.hash && frameKeep.pass === p.pass && frameShown()?.getAttribute('src') === frameKeep.src ? frameKeep.src : null;
   if (!kept) frameKeep = null;
@@ -1692,9 +1692,14 @@ function pageFrame(r) {
   const frame = h('iframe', {className:'embed' + (shellAddons.has(r.id) ? ' embed-shell' : ''), 'data-key':'embed', src, title:addonLabel(addons().find(a => a.name === r.id)), allow:'fullscreen', sandbox:shipped ? SHIPPED_SANDBOX : 'allow-scripts'});  // allow alone: both log a warning (ORCH-186)
   frame.addEventListener('load', () => frameTakesKeys(frame));
   // A skeleton shows until the add-on page has painted, then goes (no blank frame on add-on switch).
-  const skeleton = framesLoaded.has(src) ? null : skeletonFor('page'), done = () => { framesLoaded.add(src); document.querySelectorAll('[data-key="embed-skeleton"]').forEach(n => n.remove()); };
-  if (skeleton) { skeleton.dataset.key = 'embed-skeleton'; frame.addEventListener('load', done, {once:true}); frame.classList.add('embed-loading'); frame.addEventListener('load', () => frame.classList.remove('embed-loading'), {once:true}); frameSlow(frame, src); }
+  const skeleton = framesLoaded.has(src) ? null : frameWait(r), done = () => { framesLoaded.add(src); document.querySelectorAll('[data-key="embed-skeleton"]').forEach(n => n.remove()); };
+  if (skeleton) { frame.addEventListener('load', done, {once:true}); frame.classList.add('embed-loading'); frame.addEventListener('load', () => frame.classList.remove('embed-loading'), {once:true}); frameSlow(frame, src); }
   return fragment(frameSlowNotice(r, src), skeleton, frame);
+}
+// ORCH-4802: while a framed page loads, its name stands where the page's own head will (grey bars below it), so the
+// page never looks like another one. The name only: each page writes its own line under it.
+function frameWait(r) {
+  return h('div', {className:'stack', 'data-key':'embed-skeleton'}, heading(addonLabel(addons().find(a => a.name === r.id)), ''), skeletonFor('section'));
 }
 // ORCH-4802: no pass, no page: say it instead of grey bars that never end.
 function framePassNotice(name) {
@@ -1767,7 +1772,7 @@ globalThis.addEventListener?.('message', e => {
   const src = frame.getAttribute('src') || '';
   framesLoaded.delete(src);  // the starting page was no load of the add-on page: the new frame gets its skeleton
   if (!document.querySelector('[data-key="embed-skeleton"]')) {
-    const wait = skeletonFor('page'); wait.dataset.key = 'embed-skeleton'; frame.before(wait);
+    frame.before(frameWait(r));
   }
   frame.classList.add('embed-loading');
   frameRetrying.add(frame);
