@@ -3,6 +3,7 @@
 import json
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from conftest import T, add_ticket, calls, runs_started
@@ -10,6 +11,8 @@ from conftest import T, add_ticket, calls, runs_started
 from orch_automation import actions, cli, scripts
 from orch_automation.loop import Scheduler
 from orch_automation.runner import load_state
+
+REAL_AN_AGENT = scripts.an_agent
 
 
 @pytest.fixture(autouse=True)
@@ -330,6 +333,37 @@ def test_cli_agent_add_shows_the_key_and_a_person_allows(ws, agent, monkeypatch,
     assert cli.main(["--dir", str(ws), "script", "allow", "watch", "--key", row["key"]]) == 2  # an agent
     monkeypatch.setattr(scripts, "an_agent", lambda by=None: None)
     assert cli.main(["--dir", str(ws), "script", "allow", "watch", "--key", row["key"]]) == 0
+    assert scripts.command(ws, "watch") == ["true"]
+
+
+def test_the_allow_line_goes_on_a_run_card_and_a_person_runs_it(ws, agent, monkeypatch, capsys):
+    """ORCH-4459: the printed line held "--key <hash>", which the secret check of `orch ask --run` refused."""
+    import re
+    import shlex
+
+    from orch import addons, runcard, secretscan, tickets
+
+    m = addons.folder_manifest(Path(__file__).resolve().parents[1])
+    monkeypatch.setattr(addons, "active_manifests", lambda root: {"automation": m})
+    find = secretscan.find  # this bare folder has no key store to compare with: every other detector runs
+    monkeypatch.setattr(secretscan, "find", lambda text, root: find(text, None, strict=False))
+    with pytest.raises(Exception, match="password or key"):  # the old line, still refused
+        runcard.parse(ws, "orch automation script allow watch --key " + "9c1185a5" * 8)
+    assert cli.main(["--dir", str(ws), "script", "add", "watch", "--", "true"]) == 0
+    added = capsys.readouterr().out
+    cli.main(["--dir", str(ws), "script", "list"])
+    for text in (added, capsys.readouterr().out):
+        (line,) = re.findall(r"orch automation script allow watch --\S+ [0-9a-f]{64}", text)
+        spec = runcard.parse(ws, line)
+        assert spec["class"] == "orch" and spec["undo"] == "orch automation script remove watch"
+        assert "script watch run by itself" in spec["changes"] and "script list" in spec["changes"]
+    # what the card runs: the same words plus the person, outside any helper
+    argv = ["--dir", str(ws), *shlex.split(line)[2:]]
+    monkeypatch.setattr(scripts, "an_agent", REAL_AN_AGENT)
+    monkeypatch.setattr(tickets, "_helper_tool", lambda: "claude")
+    assert cli.main([*argv, "--by", "human:Pat"]) == 2 and scripts.command(ws, "watch") is None
+    monkeypatch.setattr(tickets, "_helper_tool", lambda: None)
+    assert cli.main([*argv, "--by", "human:Pat"]) == 0
     assert scripts.command(ws, "watch") == ["true"]
 
 
@@ -711,7 +745,7 @@ def test_a_script_that_is_not_allowed_runs_nothing_and_says_how_to_allow_it(ws, 
         )
         == 2
     )
-    assert "script allow later --key" in fails[0]
+    assert "script allow later --expect" in fails[0]
     assert (
         scripts.run(
             ws, "t_later001", "nope", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)

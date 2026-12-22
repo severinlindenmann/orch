@@ -6987,16 +6987,21 @@ def refresh(root: Path) -> str:
     if not isinstance(snap, dict) or not isinstance(snap.get("version"), int):
         raise Refused("The relay sent an unreadable snapshot. Nothing changed.")
     stage = root / ".orch" / "tmp-refresh"
-    if stage.exists():
-        shutil.rmtree(stage)
     skipped: list[str] = []
-    removed = skills.removed_shared(root)
-    before = {p.get("id"): p.get("name") for p in _read_dir(root).get("phones") or [] if isinstance(p, dict)}
-    try:
-        names = _stage(stage, snap, skipped, removed)
-        _commit(root, stage, snap, names, skipped)
-    finally:
-        shutil.rmtree(stage, ignore_errors=True)
+    # ORCH-4459: one refresh writes at a time. The background service refreshes too (right after the relay was
+    # turned on), and the one that ended first deleted the files the other was about to move into place.
+    with locked(root, wait=LOCK_STALE, name="refresh.lock"):
+        if stage.exists():
+            shutil.rmtree(stage)
+        removed = skills.removed_shared(root)
+        before = {
+            p.get("id"): p.get("name") for p in _read_dir(root).get("phones") or [] if isinstance(p, dict)
+        }
+        try:
+            names = _stage(stage, snap, skipped, removed)
+            _commit(root, stage, snap, names, skipped)
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
     gone_line = _drop_for_gone_phones(root, snap, before)
     _keep_policy(root, snap.get("policy"))
     from orch import onesend

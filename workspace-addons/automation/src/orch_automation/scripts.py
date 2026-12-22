@@ -10,7 +10,7 @@ LOGS_KEPT logs of each script are kept (a failed run's output is with the ticket
 The trust rule of agent commands (contracts/local-files.md) holds here too: a script runs only if a person approved
 exactly that entry on this computer. The allowed entries are hashes (workspace path, name, command) in the orch home
 (`automation-script-allowed.json`), never in the workspace. `script add` by a person approves what they typed; an
-agent's entry waits until a person runs `script allow <name> --key <key>`. Any change asks again; any error = not approved.
+agent's entry waits until a person runs `script allow <name> --expect <hash>`. Any change asks again; any error = not approved.
 """
 
 from __future__ import annotations
@@ -360,7 +360,7 @@ def missing(root: Path, name: str) -> str:
     if defined(root, name):
         return (
             f"the script {name} is not allowed on this computer yet. "
-            f"A person allows it once: orch automation script list, then orch automation script allow {name} --key <key>"
+            f"A person allows it once: orch automation script list, then orch automation script allow {name} --expect <hash>"
         )
     return (
         f"there is no script named {name} on this computer. "

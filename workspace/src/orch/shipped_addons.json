@@ -111,7 +111,23 @@
   "recommended": true,
   "requires": [],
   "run": "orch_automation",
-  "run_card": [],
+  "run_card": [
+   {
+    "args": [
+     "script",
+     "allow",
+     "{name}",
+     "--expect",
+     "{hash}"
+    ],
+    "changes": "Lets the script {name} run by itself here (orch automation script list shows what it runs)",
+    "undo": [
+     "script",
+     "remove",
+     "{name}"
+    ]
+   }
+  ],
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
