@@ -324,15 +324,18 @@ def start(root: Path) -> None:
 
 
 def running_pid(root: Path) -> int | None:
-    """The pid of this workspace's resident: the recorded process, still the same one."""
-    from orch import procs
+    """The pid of this workspace's resident: the recorded process, still running and still the same one."""
+    from orch import procs, services
 
     try:
         rec = json.loads((_dir(root) / "resident.json").read_text(encoding="utf-8"))
         pid, started = rec["pid"], rec["started"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    if type(pid) is not int or pid <= 1 or not started or procs.pid_started(pid) != started:
+    if type(pid) is not int or not started:
+        return None
+    # both looks: Windows keeps an ended process's start time while anyone holds a handle to it (ORCH-4805)
+    if not services.pid_alive(pid) or procs.pid_started(pid) != started:
         return None
     return pid
 

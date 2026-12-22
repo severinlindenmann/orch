@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import cli, needs, procs, ptyhost, readworker, resident
+from orch import cli, needs, procs, ptyhost, readworker, resident, services
 
 ADDONS = Path(__file__).resolve().parents[2] / "workspace-addons"
 
@@ -43,7 +43,7 @@ def ws(proj, subprocess_home, monkeypatch, capsys):
     resident.stop(proj)
     readworker.stop_all()
     if pid:
-        _until(lambda: procs.pid_started(pid) is None, 20)
+        _until(lambda: not services.pid_alive(pid), 20)
 
 
 @pytest.fixture
@@ -265,9 +265,22 @@ def test_the_real_one_ends_by_itself_when_its_last_caller_is_gone(up):
     _until(lambda: resident.running_pid(root) is None, 30)
 
 
-def test_orch_stop_ends_it(up, capsys):
-    from orch import services
+def test_an_ended_one_is_not_running_while_its_record_and_a_handle_are_left(ws):
+    """What `orch stop` leaves on Windows: the process is ended before it can delete its record, and its start
+    time can be read for as long as someone holds a handle to it (here: `p`)."""
+    p = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    d = resident._made_dir(ws)
+    record = {"pid": p.pid, "started": procs.pid_started(p.pid)}
+    (d / "resident.json").write_text(json.dumps(record), encoding="utf-8")
+    assert resident.running_pid(ws) == p.pid
+    p.kill()
+    p.wait(20)
+    assert resident.running_pid(ws) is None
+    assert resident.stop(ws) is False
+    p.stdin.close()
 
+
+def test_orch_stop_ends_it(up, capsys):
     root, pid = up
     assert _ask(root, "--version")[0] == 0
     services.stop(root)
