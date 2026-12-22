@@ -493,16 +493,20 @@ async fn admin_list_shows_last_seen_and_prompt_asks_for_profile() {
 }
 
 #[tokio::test]
-async fn public_root_and_unknown_pages_are_branded_dark_pages() {
+async fn public_root_goes_to_the_sign_in_and_unknown_pages_stay_dark() {
     let t = start().await;
-    let r = t.http.get(format!("{}/", t.base)).send().await.unwrap();
-    assert_eq!(r.status(), 200);
+    let c = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let r = c.get(format!("{}/", t.base)).send().await.unwrap();
+    assert_eq!(r.status(), 303);
+    assert_eq!(r.headers()["location"], "/app#start");
+    let r = t.http.get(format!("{}/nope", t.base)).send().await.unwrap();
+    assert_eq!(r.status(), 404);
     let body = r.text().await.unwrap();
     assert!(body.contains("This page isn’t available") && !body.to_lowercase().contains("relay"));
     assert!(body.contains("Private connections, shared work."));
-    let r = t.http.get(format!("{}/nope", t.base)).send().await.unwrap();
-    assert_eq!(r.status(), 404);
-    assert!(r.text().await.unwrap().contains("isn’t available"));
     let r = t
         .http
         .get(format!("{}/v1/nope", t.base))
