@@ -59,7 +59,7 @@ pub const QUEUED_MAX: i64 = 24 * 3600;
 /// The one write that may wait in the outbox.
 pub const QUEUED_PATH: &str = "/v1/phone/send";
 /// Sign-in starts per client address in `START_WINDOW` (ORCH-3867 F2), and open app flows in all
-/// (a full list drops its oldest, `signin::make_room`).
+/// (a full list drops one, `signin::make_room`).
 pub const STARTS_PER_ADDR: i64 = 20;
 pub const START_WINDOW: i64 = 600;
 pub const APP_FLOWS_OPEN: i64 = 500;
@@ -1077,10 +1077,10 @@ async fn start(
         app.cfg.public_url.trim_end_matches('/')
     );
     c.execute(
-        "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at,app_bind)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at,app_bind,site)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![id, APP_FLOW, state, rand_token("", 24), challenge, return_to, t, t + si::FLOW_SECS,
-            token_hash(&bind)],
+            token_hash(&bind), addr_site(&addr)],
     )?;
     let set = format!(
         "{FLOW_COOKIE}={bind}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={}",

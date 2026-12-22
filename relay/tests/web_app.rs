@@ -531,16 +531,16 @@ async fn start_from(t: &T, addr: &str) -> (u16, String) {
     (s, path.to_string())
 }
 
-/// `n` app flows started `age` seconds ago, put in as a flood from many addresses leaves them.
-fn flood(t: &T, n: i64, age: i64, opened: bool) {
+/// `n` app flows started a minute ago, 20 per site, as a flood leaves them.
+fn flood(t: &T, n: i64) {
     let c = t.app.db.lock().unwrap();
-    let at = now() - age;
+    let at = now() - 60;
     let tx = c.unchecked_transaction().unwrap();
-    for _ in 0..n {
+    for i in 0..n {
         c.execute(
-            "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at,opened_at)
+            "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at,site)
              VALUES(?1,'relay:app','s','n','c','r',?2,?3,?4)",
-            rusqlite::params![orch_relay::util::rand_id("sf_", 24), at, at + 600, opened.then_some(at)],
+            rusqlite::params![orch_relay::util::rand_id("sf_", 24), at, at + 600, format!("198.51.100.{}", i / 20)],
         )
         .unwrap();
     }
@@ -580,39 +580,15 @@ async fn a_flood_of_starts_never_blocks_a_new_sign_in() {
     assert_eq!(n, max, "the table stays bounded");
 }
 
-/// ORCH-4844: what makes room: starts nobody opened for a while, then the oldest; a typed password goes last.
+/// ORCH-4844: a flood pushes out its own starts, never the older one of a person elsewhere; nor does an IPv6
+/// network that starts from a new /64 each time.
 #[tokio::test]
 async fn a_flood_does_not_end_the_sign_in_of_a_person_at_work() {
     let t = start().await;
     let a = t.add_ws("Alpha").await;
     let p = person(&t, "Cleo", rights(&[(&a, "member")])).await;
     let max = orch_relay::webapp::APP_FLOWS_OPEN;
-    let age = |path: &str, secs: i64| {
-        t.app
-            .db
-            .lock()
-            .unwrap()
-            .execute(
-                "UPDATE signin_flows SET created_at=created_at-?2 WHERE id=?1",
-                rusqlite::params![path.trim_start_matches("/signin/"), secs],
-            )
-            .unwrap();
-    };
-    // an opened page outlives younger starts nobody opened
-    let (_, open) = start_from(&t, "203.0.113.1").await;
-    assert_eq!(page_status(&t, &open).await, 200);
-    age(&open, 300);
-    flood(&t, max, 60, false);
-    let (s, _) = start_from(&t, "203.0.113.2").await;
-    assert_eq!(s, 201);
-    assert_eq!(page_status(&t, &open).await, 200);
-    // the flood opens its pages too: a start of a moment ago, not opened yet, stays (the older ones go)
-    t.app
-        .db
-        .lock()
-        .unwrap()
-        .execute("DELETE FROM signin_flows", [])
-        .unwrap();
+    let (_, waiting) = start_from(&t, "203.0.113.1").await;
     let typed = app_start(&t).await;
     let r = http()
         .post(format!("{}{}/password", t.base, typed.flow_path))
@@ -622,14 +598,33 @@ async fn a_flood_does_not_end_the_sign_in_of_a_person_at_work() {
         .await
         .unwrap();
     assert_eq!(r.status(), 303);
-    age(&typed.flow_path, 300);
-    flood(&t, max, 60, true);
-    let (_, fresh) = start_from(&t, "203.0.113.3").await;
-    let (s, _) = start_from(&t, "203.0.113.4").await;
-    assert_eq!(s, 201);
-    assert_eq!(page_status(&t, &fresh).await, 200);
-    // and the one whose password was typed is still there, though it is the oldest
+    // both are the oldest on the relay
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE signin_flows SET created_at=created_at-300", [])
+        .unwrap();
+    flood(&t, max);
+    for i in 0..60 {
+        let (s, _) = start_from(&t, &format!("2001:db8:1:{i:x}::1")).await;
+        assert_eq!(s, 201);
+    }
+    assert_eq!(page_status(&t, &waiting).await, 200);
     assert_eq!(page_status(&t, &typed.flow_path).await, 200);
+    // the /48 counts as one network: a list full of its starts from other /64s drops those, nobody else's
+    let own: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM signin_flows WHERE site='2001:db8:1::/48'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!((20..60).contains(&own), "{own}");
 }
 
 /// ORCH-4844: one IPv6 host holds a whole /64, so the /64 is what counts.

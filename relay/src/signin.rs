@@ -47,8 +47,6 @@ pub const KNOWN_SECS: i64 = 90 * 24 * 3600;
 /// Flows per workspace per hour, and open at once.
 pub const FLOWS_PER_HOUR: i64 = 60;
 pub const FLOWS_OPEN: i64 = 20;
-/// A start has this long to open its page before it counts as one nobody opened (`make_room`).
-pub const OPEN_GRACE: i64 = 30;
 pub const MIN_PASSWORD: usize = 12;
 pub const MAX_PASSWORD: usize = 1024;
 pub const RECOVERY_CODES: usize = 10;
@@ -89,8 +87,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     // The address the relay may send people back to (admin "Dashboard address"), and the person a phone belongs to.
     let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_url TEXT", []);
     let _ = c.execute("ALTER TABLE phones ADD COLUMN person_id TEXT", []);
-    // ORCH-4844: when the flow's page was first opened (`make_room` drops flows nobody opened first)
-    let _ = c.execute("ALTER TABLE signin_flows ADD COLUMN opened_at INTEGER", []);
+    // ORCH-4844: the network that started the flow (`addr_site`), for `make_room`
+    let _ = c.execute("ALTER TABLE signin_flows ADD COLUMN site TEXT", []);
     // ORCH-4504: a workspace a phone or browser dropped itself, or that dropped it (a lost phone): it stays off that
     // device's derived list until the device is removed
     c.execute(
@@ -364,8 +362,8 @@ pub fn addr_key(addr: &str) -> String {
 }
 
 /// Room for one more flow of `workspace` (`relay:app`, `relay:mac`: anyone can start these) under `max` open ones.
-/// A full list never refuses the next person (ORCH-4844): it drops flows nobody opened within `OPEN_GRACE` first,
-/// then the oldest, and one whose password was typed only when nothing else is left.
+/// A full list never refuses the next person (ORCH-4844): it drops the oldest flow of the network that holds
+/// the most, so a flood pushes out its own starts. A flow whose password was typed goes only when nothing else is left.
 pub fn make_room(c: &Connection, workspace: &str, max: i64, t: i64) -> rusqlite::Result<()> {
     let open: i64 = c.query_row(
         "SELECT COUNT(*) FROM signin_flows WHERE workspace=?1 AND step!='done' AND expires_at>?2",
@@ -378,8 +376,8 @@ pub fn make_room(c: &Connection, workspace: &str, max: i64, t: i64) -> rusqlite:
     c.execute(
         "DELETE FROM signin_flows WHERE id IN (
             SELECT id FROM signin_flows WHERE workspace=?1 AND step!='done' AND expires_at>?2
-            ORDER BY step='code', (opened_at IS NULL AND created_at<?3) DESC, created_at, rowid LIMIT ?4)",
-        params![workspace, t, t - OPEN_GRACE, open - max + 1],
+            ORDER BY step='code', COUNT(*) OVER (PARTITION BY site) DESC, created_at, rowid LIMIT ?3)",
+        params![workspace, t, open - max + 1],
     )?;
     Ok(())
 }
