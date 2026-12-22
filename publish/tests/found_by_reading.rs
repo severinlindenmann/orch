@@ -65,7 +65,10 @@ async fn the_default_life_never_passes_the_longest_one() {
     let t = setup_with(|c| c.max_days = 3);
     let ws = t.workspace("A", basic_rights()).await;
     let who = t.api(&ws, "GET", "/v1/whoami", vec![]).await.json();
-    assert_eq!((who["default_days"].as_i64(), who["max_days"].as_i64()), (Some(3), Some(3)));
+    assert_eq!(
+        (who["default_days"].as_i64(), who["max_days"].as_i64()),
+        (Some(3), Some(3))
+    );
 
     let r = t.api(&ws, "POST", "/v1/files", vector_blob()).await;
     assert_eq!(r.status, 201, "{}", r.text());
@@ -114,7 +117,11 @@ async fn a_static_file_with_an_upper_case_ending_keeps_its_type() {
     // a page is a page: the same default title as `page.html` gets
     let page = get(&t, "/a/site/Page.HTML").await;
     assert_eq!(ctype(&page), "text/html; charset=utf-8");
-    assert!(page.text().contains("<title>site</title>"), "{}", page.text());
+    assert!(
+        page.text().contains("<title>site</title>"),
+        "{}",
+        page.text()
+    );
     // markdown is drawn, not sent as its source
     let notes = get(&t, "/a/site/Notes.MD").await;
     assert_eq!(ctype(&notes), "text/html; charset=utf-8");
