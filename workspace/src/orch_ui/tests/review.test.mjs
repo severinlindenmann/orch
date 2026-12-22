@@ -806,3 +806,49 @@ test('ORCH-3597: mapCard marks a result card that leads with the Reviewer\'s wor
   const plain = card('s', {ticket_title: 'Plan', card: {kind: 'check', title: 'Plan', preview: {type: 'doc', headline: 'The list sends at 08:00.', paras: ['x']}}});
   assert.equal(UI.review.mapCard(plain, fakeApi([[]]), NOW).reviewerAsk, false);
 });
+
+// ORCH-4902 (owner picked A, 22 Dec): finished results in one list, closed with one click
+const done = (n, extra = {}) => card('core:review:t_' + n, {ticket: 't_' + n, ticket_key: 'PIL-' + n, ticket_title: 'Ticket ' + n, closes_in_list: {got: n + ' passed', tested: true}, attention: {group: 'time'},
+  card: {kind: 'check', title: 'Ticket ' + n, suggest: 'ok', ok_label: 'Close it', left: {tone: 'ok', title: 'All steps are done'}, then: 'The ticket is done.'}, ...extra});
+const last = decks => decks[decks.length - 1], ids = d => d.items.map(i => i.id);
+const tick = ms => new Promise(r => setTimeout(r, ms));
+test('ORCH-4902: two or more results fold into one card; one alone, and one not marked, stay their own', async () => {
+  const {UI} = load(), api = fakeApi([[]]), map = l => l.map(c => UI.review.mapCard(c, api, NOW));
+  const own = done('9', {closes_in_list: undefined});
+  assert.deepEqual(UI.review.foldResults(map([done('1'), own]), new Set()).map(i => i.id), ['core:review:t_1', 'core:review:t_9']);
+  const [list, rest] = UI.review.foldResults(map([done('1'), own, done('2'), done('3')]), new Set());
+  assert.deepEqual([list.title, list.okLabel, list.rows.map(r => r.ticket).join(), rest.id], ['3 results are ready to close', 'Close all 3', 'PIL-1,PIL-2,PIL-3', 'core:review:t_9']);
+  assert.match(list.why, /done and tested/);
+  const [soft] = UI.review.foldResults(map([done('1'), done('2', {closes_in_list: {got: 'x', tested: false}})]), new Set());
+  assert.doesNotMatch(soft.why, /tested/, 'tested is said only when a check ran on every one');
+});
+test('ORCH-4902: Close all sends one answer per ticket after the Undo time, each with its own digest; Undo sends none', async () => {
+  const sent = [], held = [], back = [];
+  const api = {...fakeApi([[done('1'), done('2'), done('3')]], async b => { sent.push(b); return {ok: true}; }), hold: i => held.push(i.id), release: i => back.push(i.id)};
+  const {decks, page} = await mount(api, {hold: 30}), d = last(decks), it = d.items[0];
+  d.o.onDecide(it, 'ok', null); assert.equal(sent.length, 0); assert.equal(held.length, 3);
+  d.o.onUndo(it); await tick(50);
+  assert.equal(sent.length, 0); assert.equal(back.length, 3);
+  d.o.onDecide(it, 'ok', null); await tick(60);
+  assert.deepEqual(sent.map(b => [b.id, b.digest, b.verdict]), ['1', '2', '3'].map(n => ['core:review:t_' + n, 'd-core:review:t_' + n, 'ok']));
+  page.destroy();
+});
+test('ORCH-4902: a ticket that is refused waits again, the others stay closed', async () => {
+  const api = fakeApi([[done('1'), done('2'), done('3')]], async b => b.id.endsWith('2') ? {ok: false, error: {code: 'changed', message: 'changed'}} : {ok: true});
+  const {decks, toasts, page} = await mount(api, {hold: 5});
+  last(decks).o.onDecide(last(decks).items[0], 'ok', null); await tick(40);
+  assert.deepEqual(toasts.map(t => t.m), ['PIL-2 is not closed and waits again. It changed after you saw it.']);
+  assert.deepEqual(ids(last(decks)), ['core:review:t_2']);
+  page.destroy();
+});
+test('ORCH-4902: Look takes one out as its own card, One by one all of them; a link to one result opens that one', async () => {
+  const stack = [done('1'), done('2'), done('3')], {decks, page} = await mount(fakeApi([stack]), {});
+  const d = last(decks); d.o.onLook(d.items[0], d.items[0].rows[1]);
+  assert.deepEqual(ids(last(decks)), ['core:results', 'core:review:t_2']); assert.equal(last(decks).o.start, 1);
+  last(decks).o.onLook(last(decks).items[0], null);
+  assert.deepEqual(ids(last(decks)), ['core:review:t_1', 'core:review:t_2', 'core:review:t_3']);
+  page.destroy();
+  const linked = await mount(fakeApi([stack]), {startId: 'core:review:t_3'});
+  assert.deepEqual(ids(last(linked.decks)), ['core:results', 'core:review:t_3']); assert.equal(last(linked.decks).o.start, 1);
+  linked.page.destroy();
+});
