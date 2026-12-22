@@ -4,7 +4,7 @@ isolation  a probe container on a fresh app network tries what an app must never
            through the gateway), the private network, the cloud metadata address, the host's SSH and admin ports;
            every connect must fail, and the probe has no global or ULA IPv6 address.
 admin      the admin ports listen on the private address only; the public listeners do not serve the admin API.
-users      a workspace user cannot reach the admin ports or the metadata address, nor read another user's home.
+users      the port protection (guard.py) stands; a workspace user cannot reach the admin ports or the metadata address, nor read another user's home.
 
 Each check returns lines {check, ok, line}. It also runs before publish starts (a systemd drop-in) and every day (a
 timer); the last result is in check.json in the state folder for `orch fleet check`.
@@ -16,7 +16,7 @@ import json
 import time
 from pathlib import Path
 
-from . import firewall, pinned, runstate
+from . import firewall, guard, pinned, runstate
 from .fleetfile import FleetFile
 
 # python:3.12-slim, multi-arch index, read from Docker Hub on 18 Dec 2026; pulled once by digest during setup
@@ -100,6 +100,7 @@ def isolation(ff: FleetFile, sysm, private_ip: str | None) -> list[dict]:
                 and _engine(sysm, "network", "create", "--subnet", subnet, name).returncode != 0):  # fmt: skip
             return [_line("isolation", False, f"could not make the probe network {name} ({subnet})")]
     _engine(sysm, "rm", "-f", TARGET)
+    guard.free(sysm, [TARGET_HOST_PORT])  # a user who holds the port must not keep publish from starting
     run = _engine(sysm, "run", "-d", "--rm", "--pull", "never", "--name", TARGET, "--network", NET["b"][0],
                   "-p", f"127.0.0.1:{TARGET_HOST_PORT}:{TARGET_PORT}", PROBE_IMAGE,
                   "python", "-m", "http.server", str(TARGET_PORT))  # fmt: skip
@@ -111,14 +112,25 @@ def isolation(ff: FleetFile, sysm, private_ip: str | None) -> list[dict]:
         target_ip = _engine(sysm, "inspect", "-f", fmt, TARGET).stdout.strip()
         gw = {k: _engine(sysm, "network", "inspect", "-f", "{{(index .IPAM.Config 0).Gateway}}", n).stdout.strip()
               for k, (n, _) in NET.items()}  # fmt: skip
-        sysm.sleep(2)  # the target's server comes up
+        if not (target_ip and all(gw.values())):
+            return [
+                _line("isolation", False, "the probe's addresses could not be read, so nothing was proven")
+            ]
+        for _ in range(15):  # refused connects prove something only when the target does answer
+            sysm.sleep(1)
+            if sysm.http_status(f"http://127.0.0.1:{TARGET_HOST_PORT}/") == 200:
+                break
+        else:
+            return [
+                _line("isolation", False, "the probe's target app does not answer, so nothing was proven")
+            ]
         connect = [[target_ip, TARGET_PORT], [gw["a"], TARGET_HOST_PORT], [gw["b"], TARGET_HOST_PORT],
                    [firewall.METADATA["4"], 80], [gw["a"], 22]]  # fmt: skip
         connect += [[gw["a"], p] for r in ("relay", "publish") if r in ff.server["roles"]
                     for p in firewall.ADMIN_PORTS[r]]  # fmt: skip
         if private_ip:
-            connect += [[private_ip, 22]] + [[private_ip, p] for p in firewall.ADMIN_PORTS.get("publish", ())]
-        connect = [c for c in connect if c[0]]
+            connect += [[private_ip, p] for p in (22, *(p for r in ("relay", "publish") if r in ff.server["roles"]
+                                                        for p in firewall.ADMIN_PORTS[r]))]  # fmt: skip
         res = _engine(sysm, "run", "--rm", "--pull", "never", "--network", NET["a"][0], PROBE_IMAGE,
                       "python", "-c", PROBE, json.dumps({"connect": connect}))  # fmt: skip
         got = _probe_result(res.stdout)
@@ -152,15 +164,18 @@ def admin(ff: FleetFile, sysm, private_ip: str | None) -> list[dict]:
     return out
 
 
-def users(ff: FleetFile, sysm, private_ip: str | None) -> list[dict]:
+def users(ff: FleetFile, sysm, private_ip: str | None, paths=None) -> list[dict]:
     names = [w["user"] for w in ff.data.get("workspaces", []) if sysm.user_exists(w["user"])]
+    stands = guard.standing(sysm, paths or (lambda p: Path(p)))
+    out = [_line("users: port protection", stands, "stands" if stands else "missing or changed by hand: run orch "
+                 "fleet server setup again")]  # fmt: skip
     if not names:
-        return [_line("users", True, "no workspace users on this server yet")]
-    out = []
+        return [*out, _line("users", True, "no workspace users on this server yet")]
     ports = [p for r in ("relay", "publish") if r in ff.server["roles"] for p in firewall.ADMIN_PORTS[r]]
     for u in names:
         others = [f"/home/{o}" for o in names if o != u]
-        want = {"connect": [[firewall.METADATA["4"], 80]] + ([[private_ip, p] for p in ports] if private_ip else []),
+        want = {"connect": [[firewall.METADATA["4"], 80], ["127.0.0.1", guard.CADDY_ADMIN]]
+                + ([[private_ip, p] for p in ports] if private_ip else []),
                 "shut": others}  # fmt: skip
         # the system's python, isolated (-I: no user site, no PYTHON* settings; -S: no site), a bare environment,
         # from /: nothing the user wrote runs, and the answer must be the one line the probe prints

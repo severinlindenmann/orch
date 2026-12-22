@@ -256,3 +256,15 @@ def test_a_command_past_its_time_limit_is_a_plain_refusal(monkeypatch):
     monkeypatch.setattr(pinned.subprocess, "run", slow)
     with pytest.raises(Refused, match="apt-get install caddy did not finish within 30 minutes"):
         pinned.System().run(["apt-get", "install", "-y", "caddy"])
+
+
+def test_a_workspace_users_program_never_gets_roots_terminal(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        pinned.subprocess, "run", lambda argv, **k: seen.append(k) or SimpleNamespace(returncode=0)
+    )
+    pinned.System().run([pinned.RUNUSER, "-u", "kunde-a", "--", "true"])
+    pinned.System().run([pinned.RUNUSER, "-u", "kunde-a", "--", "tee"], stdin="x")
+    pinned.System().run(["true"])
+    assert [k["start_new_session"] for k in seen] == [True, True, False]
+    assert [k["input"] for k in seen] == ["", "x", None]

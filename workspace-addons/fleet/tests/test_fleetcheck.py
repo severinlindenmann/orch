@@ -447,3 +447,13 @@ def test_no_such_item_on_the_first_try_still_counts_as_left():
 
 def _rc(x):
     return x[0], "", x[1]
+
+
+@pytest.mark.parametrize("url", ["file:///etc/shadow", "http://169.254.169.254/", "https://evil.example/f/1",
+                                 "https://publish.kunde-x.example@evil.example/", ""])  # fmt: skip
+def test_a_link_a_workspace_program_printed_is_opened_only_on_the_publish_host(url):
+    class Never:
+        def get(self, url, follow=False):
+            raise AssertionError(url)
+
+    assert fleetcheck._open(Never(), url, "publish.kunde-x.example") is None

@@ -1,4 +1,4 @@
-"""The firewall step with a fake ufw: rules, the owner block, the SSH safety net, the rollback timer and confirm."""
+"""The firewall step with a fake ufw: rules, the SSH safety net, the rollback timer and confirm."""
 
 import subprocess
 import time
@@ -15,7 +15,6 @@ BEFORE4 = ("*filter\n:ufw-before-input - [0:0]\n:ufw-before-output - [0:0]\n-A u
            "-A ufw-before-output -o lo -j ACCEPT\nCOMMIT\n")  # fmt: skip
 BEFORE6 = BEFORE4.replace("ufw-", "ufw6-")
 NOW = 1_800_000_000.0
-UIDS = [0, 991, 992]
 
 
 def _ff(**fw):
@@ -107,7 +106,7 @@ def fw(tmp_path):
 
 def _apply(ff, sysm, state_dir, ip="100.64.0.7"):
     steps = serversetup.Steps(None, out=None)
-    firewall.apply(ff, sysm, serversetup.Paths(sysm.root), steps, ip, state_dir, clock=sysm.clock, uids=UIDS)
+    firewall.apply(ff, sysm, serversetup.Paths(sysm.root), steps, ip, state_dir, clock=sysm.clock)
     return steps.lines
 
 
@@ -145,26 +144,14 @@ def test_rules_ssh_first_private_port_and_kiri_denies_before_allow():
         firewall.rules(_ff(), "eth0", None, 51820)
 
 
-def test_owner_block_stands_before_the_loopback_accept_and_is_replaced():
-    decl, block = firewall.owner_lines(_ff(), "4", UIDS)
-    assert "-A ufw-before-output -p tcp -m multiport --dports 8412,8411,8410 -j orch-fleet-owner" in block
-    assert "-d 169.254.169.254 -j orch-fleet-owner" in block and "--uid-owner 992 -j RETURN" in block
-    once = firewall.with_owner(BEFORE4, decl, block)
-    assert once.index(":orch-fleet-owner") < once.index("-A orch-fleet-owner")
-    assert once.index("-j orch-fleet-owner") < once.index(firewall.LO_ACCEPT)
-    assert firewall.with_owner(once, decl, block) == once
-    d6, b6 = firewall.owner_lines(_ff(), "6", UIDS)
-    six = firewall.with_owner(BEFORE6, d6, b6)
-    assert "-A ufw6-before-output -d fd00:ec2::254" in six
-    assert six.index("orch-fleet-owner") < six.index(firewall.LO_ACCEPT6)
-
-
 def test_apply_confirms_after_a_fresh_handshake(fw, state_dir):
     lines = _apply(_ff(), fw, state_dir)
     assert fw.active and lines[-1]["outcome"] == "changed" and "so it stays" in lines[-1]["line"]
     assert "another rule: ufw allow OpenSSH" in lines[-1]["line"]
     assert not firewall.armed(serversetup.Paths(fw.root))  # confirmed: timer gone
-    assert "orch-fleet-owner" in (fw.root / "etc/ufw/before.rules").read_text()
+    assert (
+        fw.root / "etc/ufw/before.rules"
+    ).read_text() == BEFORE4  # only the timer's firewall: see test_guard
     assert "IPV6=yes" in (fw.root / "etc/default/ufw").read_text()
     assert (state_dir / "firewall-before" / "user.rules").read_text() == "# before\n"
     assert (state_dir / "firewall-before" / "was-active").read_text() == "no\n"
@@ -190,7 +177,8 @@ def test_old_handshake_does_not_confirm(fw, state_dir):
     assert end == time.strftime("OnCalendar=%Y-%m-%d %H:%M:%S UTC", time.gmtime(NOW + 600))
     assert f"confirm before {end.split()[1][:5]} UTC" in lines[-1]["line"]
     script = (state_dir / "firewall-rollback.sh").read_text()
-    assert "cp -p" in script and "ufw --force disable" in script and "-X orch-fleet-owner" in script
+    assert "cp -p" in script and "ufw --force disable" in script
+    assert "nft" not in script and "guard" not in script and "iptables" not in script  # the protection stays
     assert script.index("firewall-rolled-back") < script.index("cp -p")
     assert ["systemctl", "restart", f"{firewall.UNIT}.timer"] in fw.ran
     assert firewall.confirm(fw, paths) == "changed" and not firewall.armed(paths)

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from orch_fleet import checks, fleetfile, pinned, serversetup
+from orch_fleet import checks, fleetfile, guard, pinned, serversetup
 
 SAMPLE = Path(fleetfile.__file__).parent / "samples" / "fleet.yaml"
 PRIV = "100.64.0.7"
@@ -28,6 +28,8 @@ class FakeHost:
         self.users = {"kunde-a", "kunde-b"}
         self.user_reaches: set[str] = set()
         self.user_extra = ""
+        self.target_answers = True
+        self.target_ip = "10.213.255.242"
 
     def sleep(self, s):
         pass
@@ -36,6 +38,8 @@ class FakeHost:
         return name in self.users
 
     def http_status(self, url, host=None):
+        if f":{checks.TARGET_HOST_PORT}/" in url:
+            return 200 if self.target_answers else None
         return self.public_admin
 
     def _probe(self, want: dict, reach: set[str], ipv6: list[str]) -> str:
@@ -55,7 +59,7 @@ class FakeHost:
         elif argv[:3] == ["kiri", "network", "create"]:
             self.nets.add(argv[-1])
         elif argv[:2] == ["kiri", "inspect"]:
-            out = "10.213.255.242"
+            out = self.target_ip
         elif argv[:2] == ["kiri", "run"] and "-c" in argv:
             out = self._probe(json.loads(argv[-1]), self.open_from_app, self.app_ipv6)
         elif argv[0] == "ss":
@@ -69,6 +73,14 @@ class FakeHost:
         if check and rc:
             raise subprocess.CalledProcessError(rc, argv)
         return subprocess.CompletedProcess(argv, rc, out, "")
+
+
+@pytest.fixture(autouse=True)
+def stands(monkeypatch):
+    """The port protection stands (its own tests are in test_guard.py)."""
+    state = {"ok": True}
+    monkeypatch.setattr(guard, "standing", lambda sysm, paths: state["ok"])
+    return state
 
 
 @pytest.fixture
@@ -87,7 +99,8 @@ def test_good_setup_passes_every_check(host, state_dir):
                                           "users: kunde-a kept out"}  # fmt: skip
     probe = next(a for a in host.ran if a[:2] == ["kiri", "run"] and "-c" in a)
     tried = {f"{h}:{p}" for h, p in json.loads(probe[-1])["connect"]}
-    assert {"10.213.255.242:8000", "169.254.169.254:80", f"{PRIV}:22", "10.213.255.225:8412"} <= tried
+    assert {"10.213.255.242:8000", "169.254.169.254:80", f"{PRIV}:22", f"{PRIV}:8412", f"{PRIV}:8411",
+            "10.213.255.225:8412"} <= tried  # fmt: skip
     assert "--pull" in probe and "never" in probe and checks.PROBE_IMAGE in probe
     assert ["kiri", "rm", "-f", checks.TARGET] == host.ran[-1][:4] or [
         "kiri",
@@ -112,6 +125,9 @@ def test_good_setup_passes_every_check(host, state_dir):
         ),
         (lambda h: setattr(h, "public_admin", 200), "admin: relay public side has no admin page"),
         (lambda h: h.user_reaches.add(f"{PRIV}:8411"), "users: kunde-a kept out"),
+        (lambda h: h.user_reaches.add("127.0.0.1:2019"), "users: kunde-a kept out"),
+        (lambda h: setattr(h, "target_ip", ""), "isolation"),
+        (lambda h: setattr(h, "target_answers", False), "isolation"),
         (lambda h: h.user_reaches.add("/home/kunde-a"), "users: kunde-b kept out"),
     ],
 )
@@ -121,6 +137,13 @@ def test_each_check_fails_on_a_setup_broken_on_purpose(host, state_dir, broken, 
     failed = [x["check"] for x in lines if not x["ok"]]
     assert check in failed and {f.split(":")[0] for f in failed} == {check.split(":")[0]}, lines
     assert not json.loads((state_dir / "check.json").read_text())["ok"]
+
+
+def test_a_missing_port_protection_fails_the_user_check(host, state_dir, stands):
+    stands["ok"] = False
+    host.users = set()  # said also before the first workspace user is made
+    lines = checks.run(_ff(), host, PRIV, ["users"], state_dir)
+    assert [x["check"] for x in lines if not x["ok"]] == ["users: port protection"]
 
 
 def test_missing_probe_image_fails_and_never_pulls(host, state_dir):
@@ -187,7 +210,7 @@ def test_extra_output_from_a_user_probe_counts_as_failed(host, state_dir):
     """A second line (something the user made print) never passes as a good answer."""
     host.user_extra = '\n{"open": [], "ipv6": [], "readable": []}'
     lines = checks.run(_ff(), host, PRIV, ["users"], state_dir)
-    assert not any(x["ok"] for x in lines)
+    assert [x["check"] for x in lines if x["ok"]] == ["users: port protection"]
 
 
 def test_the_app_image_is_the_one_publish_runs():

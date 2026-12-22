@@ -16,6 +16,7 @@ import json
 import re
 import secrets
 import time
+import urllib.parse
 from pathlib import Path
 
 from . import checks, firewall, runstate
@@ -168,7 +169,15 @@ def _said(res: dict) -> str:
     return str(res.get("problem") or res.get("error") or "the relay did not take it")[:200]
 
 
-def publish_items(w: dict, me, sysm, rid: str, cleanup: list, out: list) -> None:
+def _open(sysm, url: str, host: str, follow: bool = False) -> int | None:
+    """The status of a link a workspace user's program printed: only https on the publish host is ever opened."""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "https" or u.netloc != host:
+        return None
+    return sysm.get(url, follow=follow)[0]
+
+
+def publish_items(w: dict, me, sysm, host: str, rid: str, cleanup: list, out: list) -> None:
     """Appends to out as each result comes, so a failure halfway keeps what was found."""
     p = w.get("publish") or {}
     tmp = f"/home/{w['user']}/{rid}"
@@ -180,7 +189,7 @@ def publish_items(w: dict, me, sysm, rid: str, cleanup: list, out: list) -> None
         if f.get("id"):
             cleanup.append((f"{w['name']}: file share",
                             lambda fid=f["id"]: me.orch_cmd(w["folder"], "publish", "delete", fid, check=False)))  # fmt: skip
-            status, _ = sysm.get(f["url"].rstrip("/") + "/meta")
+            status = _open(sysm, f["url"].rstrip("/") + "/meta", host)
             out.append(_line(f"{w['name']}: file share", status == 200, f"link answers {status}"))
         else:
             out.append(_line(f"{w['name']}: file share", False, str(f.get("error") or f)[:200]))
@@ -192,7 +201,7 @@ def publish_items(w: dict, me, sysm, rid: str, cleanup: list, out: list) -> None
             cleanup.append((f"{w['name']}: app",
                             lambda n=a["name"]: me.orch_cmd(w["folder"], "publish", "delete", n, check=False)))  # fmt: skip
             # the link moves (302) to the app's own address on the same server: follow it there
-            status, _ = sysm.get(a.get("link") or a.get("url", ""), follow=True)
+            status = _open(sysm, a.get("link") or a.get("url", ""), host, follow=True)
             out.append(_line(f"{w['name']}: app", status == 200, f"{a.get('status')}, answers {status}"))
         else:
             out.append(_line(f"{w['name']}: app", False, str(a.get("error") or a)[:200]))
@@ -284,7 +293,16 @@ def inside(ff: FleetFile, sysm, store, as_user, private_ip: str | None, rid: str
         _guarded(out, "message round trip", round_trip, ff, users, rid, cleanup)
         for w in ws:
             _guarded(
-                out, f"{w['name']}: publish", publish_items, w, users[w["name"]], sysm, rid, cleanup, out
+                out,
+                f"{w['name']}: publish",
+                publish_items,
+                w,
+                users[w["name"]],
+                sysm,
+                (ff.server.get("publish") or {}).get("host", ""),
+                rid,
+                cleanup,
+                out,
             )
             _guarded(out, f"{w['name']}: dashboard opens", dashboard, w, sysm, private_ip)
             if with_agent:

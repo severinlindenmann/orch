@@ -56,9 +56,13 @@ class System:
 
     def run(self, argv: list[str], *, cwd: Path | None = None, env: dict | None = None, check: bool = True,
             stdin: str | None = None):  # fmt: skip
+        # a workspace user's program gets a session of its own and an empty stdin, never root's terminal (it could
+        # type into it on kernels that still allow that)
+        apart = argv[0] == RUNUSER
         try:
-            r = subprocess.run(argv, cwd=cwd, env=env, input=stdin, capture_output=True, text=True, timeout=1800,
-                               check=False)  # fmt: skip
+            r = subprocess.run(argv, cwd=cwd, env=env, input="" if apart and stdin is None else stdin,
+                               capture_output=True, text=True, timeout=1800, check=False,
+                               start_new_session=apart)  # fmt: skip
         except FileNotFoundError as e:
             if (
                 cwd is not None and not Path(cwd).is_dir()

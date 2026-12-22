@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import checks, firewall, pinned, runstate
+from . import checks, firewall, guard, pinned, runstate
 from .fleetfile import FleetFile, Refused, workspace_addons
 
 SUPPORTED = {("ubuntu", "24.04"), ("debian", "12"), ("debian", "13")}
@@ -36,7 +36,7 @@ StartLimitIntervalSec=0
 TimeoutStartSec=300
 Restart=on-failure
 RestartSec=10
-"""
+""" + guard.free_line("caddy")
 
 
 @dataclass
@@ -271,11 +271,14 @@ def install_role(ff: FleetFile, role: str, private_ip: str, source: Path, sysm, 
         out = pinned.backup(role, was)
         steps(f"{role} backup", "changed", f"keys and data of {role} {was} saved to {out}")
     back = restore_keys(ff, role, store, paths)
+    upgrade = installed.is_file()
     script = source / role / "deploy" / "install.sh"
     if not script.is_file():
         raise Refused(f"The pinned orch has no {role} install script ({script}). Check releases.orch.commit.")
     host = ff.server[role]["host"]
     sysm.run(["sh", str(script), str(binary), ff.server["private_if"], f"https://{host}"])
+    if upgrade:  # install.sh starts a stopped service but leaves a running one on the old program
+        sysm.run(["systemctl", "restart", f"orch-{role}"])
     new = save_keys(ff, role, store, paths)
     detail = f"{role} {rel['version']} installed for https://{host}"
     if back:
@@ -307,6 +310,7 @@ def caddy(ff: FleetFile, roles: list[str], source: Path, sysm, paths: Paths, ste
         pinned.caddy_source(sysm, paths(str(pinned.CADDY_KEYRING)), paths(str(pinned.CADDY_SOURCES)))
         sysm.run(["apt-get", "update", "-q"])
         sysm.run(["apt-get", "install", "-y", "caddy"])
+        guard.ensure(ff, sysm, paths)  # its user is there now: only it may use Caddy's admin address
     unit_changed = _caddy_dropin(sysm, paths)
     caddyfile = paths("/etc/caddy/Caddyfile")
     sites = paths("/etc/caddy/orch")
@@ -446,6 +450,7 @@ def _setup(ff: FleetFile, sysm, store, paths: Paths | None, steps: Steps | None,
     steps = steps or Steps(runstate.Journal(d=state))
     roles = [r for r in ff.server["roles"] if r in ("relay", "publish")]
     private_ip = preflight(ff, sysm, paths, steps)
+    guarded = guard.ensure(ff, sysm, paths)  # before anything listens and before any user is made
     addons = tool_addons(ff)
     commit = ff.data["releases"]["orch"]["commit"]
     steps("orch", pinned.orch_tool(commit, addons, sysm, tool_base), commit[:12])
@@ -456,6 +461,10 @@ def _setup(ff: FleetFile, sysm, store, paths: Paths | None, steps: Steps | None,
             steps("app images", checks.prepare(sysm), "for the isolation check and for apps")
     for role in roles:
         install_role(ff, role, private_ip, source, sysm, store, paths, steps, cache)
+        guarded = "changed" if guard.service_dropin(sysm, paths, role) == "changed" else guarded
+        guarded = "changed" if guard.ensure(ff, sysm, paths) == "changed" else guarded
+    steps("port protection", guarded, "only relay, publish and Caddy answer on their ports; it stays when the "
+          "old firewall comes back")  # fmt: skip
     if roles:
         caddy(ff, roles, source, sysm, paths, steps)
         steps("self-update", pinned.update_policy(sysm), "only a new version in the fleet file upgrades")

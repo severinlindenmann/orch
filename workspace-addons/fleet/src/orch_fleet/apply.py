@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import pinned, runstate
+from . import guard, pinned, runstate
 from .fleetfile import FleetFile, Refused, workspace_addons
 
 ORCH = pinned.TOOL_BASE / "current" / "venv" / "bin" / "orch"
@@ -79,7 +79,8 @@ def _home(user: str) -> str:
     return f"/home/{user}"
 
 
-ADMIN_GROUPS = {"sudo", "adm", "wheel", "admin", "root", "kiri", "docker", "lxd", "incus-admin"}
+ADMIN_GROUPS = {"sudo", "adm", "wheel", "admin", "root", "kiri", "docker", "lxd", "incus-admin", "incus", "libvirt",
+                "disk", "shadow", "kmem", "systemd-journal", "orch-relay", "orch-publish", "caddy"}  # fmt: skip
 
 
 def linux_user(w: dict, sysm, paths, steps, state: dict) -> str:
@@ -206,6 +207,9 @@ def workspaces(ff: FleetFile, sysm, store, paths, steps, d: Path | None = None, 
                                                                          ff.data.get("workspaces", []))):  # fmt: skip
         raise Refused("The private network address is not there yet: relay, publish and the dashboards need it. "
                       "Join the private network, then run again.")  # fmt: skip
+    # before any user is made and before an admin token is sent: also when the firewall is off, waits for its confirm
+    # or was put back
+    guarded = guard.ensure(ff, sysm, paths)
     relay = register.Admin(sysm, paths, "relay", private_ip) if private_ip and "relay" in roles else None
     pub = register.Admin(sysm, paths, "publish", private_ip) if private_ip and "publish" in roles else None
     gids = register.groups(ff, relay, steps) if relay else {}
@@ -214,6 +218,8 @@ def workspaces(ff: FleetFile, sysm, store, paths, steps, d: Path | None = None, 
     for w in ff.data.get("workspaces", []):
         try:
             linux_user(w, sysm, paths, steps, state)
+            if guard.ensure(ff, sysm, paths) == "changed":  # a new user: its dashboard port is its own
+                guarded = "changed"
             me = AsUser(sysm, w["user"], _home(w["user"]), orch)
             workspace(w, me, paths, steps)
             addons(w, me, paths, steps)
@@ -236,6 +242,7 @@ def workspaces(ff: FleetFile, sysm, store, paths, steps, d: Path | None = None, 
     if relay_done and state.get("relay_refresh_due"):  # cleared only by a refresh that worked for all of them
         state["relay_refresh_due"] = register.refresh_lists(relay_done, steps) == "failed"
         runstate.write_state(state, d)
+    steps("port protection", guarded, "each dashboard port answers only for its workspace's user")
     writes = sum(a.writes for a in (relay, pub) if a)
     steps("admin writes", "changed" if writes else "ok", f"{writes} on relay and publish")
     return failed

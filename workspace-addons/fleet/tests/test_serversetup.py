@@ -33,6 +33,8 @@ class FakeServer:
         self.routers = (80, 443)  # Kiri's web routers start on Caddy's ports
         self.caddy_installed = False
         self.apparmor_parser = False
+        self.nft: str | None = None
+        self.users: list[str] = []
         (root / "etc").mkdir(parents=True, exist_ok=True)
         (root / "etc/os-release").write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
         (root / "run/systemd/system").mkdir(parents=True)
@@ -49,9 +51,17 @@ class FakeServer:
     def sleep(self, s):
         self.clock += s
 
+    def user_exists(self, u):
+        return u in self.users
+
+    def uid_of(self, u):
+        return 990 + self.users.index(u)
+
     def which(self, name):
-        return (name == "caddy" and self.caddy_installed) or (
-            name == "apparmor_parser" and self.apparmor_parser
+        return (
+            name == "nft"
+            or (name == "caddy" and self.caddy_installed)
+            or (name == "apparmor_parser" and self.apparmor_parser)
         )
 
     def http_status(self, url, host=None):
@@ -62,16 +72,23 @@ class FakeServer:
         out, rc = "", 0
         if argv[:2] == ["ip", "-4"]:
             out = f"3: wt0    inet {self.ip}/16 scope global wt0\\" if self.ip else ""
+        elif argv[:2] == ["nft", "-f"]:
+            self.nft = Path(argv[2]).read_text()
+        elif argv[0] == "nft":
+            out, rc = self.nft or "", 0 if self.nft else 1
         elif argv[:2] == ["dpkg-query", "-W"]:
             out = self.kiri
         elif argv[:3] == ["apt-get", "install", "-y"] and argv[-1] == "caddy":
             self.caddy_installed = True
+            self.users.append("caddy")
         elif argv[:2] == ["apt-get", "install"] and argv[-1] == "apparmor":
             self.apparmor_parser = True
         elif argv[:2] == ["apt-get", "install"]:
             self.kiri = "0.3.0"
         elif argv[0] == "sh" and argv[1].endswith("install.sh"):
             role = Path(argv[1]).parents[1].name
+            if f"orch-{role}" not in self.users:
+                self.users.append(f"orch-{role}")
             etc = self.root / f"etc/orch-{role}"
             etc.mkdir(parents=True, exist_ok=True)
             for name in serversetup.SECRETS[role]:
@@ -414,3 +431,25 @@ def test_caddy_gets_a_restart_rule_once(tmp_path, server, state_dir):
     assert (
         again["caddy"]["outcome"] == "changed" and "restarts after a failed start" in again["caddy"]["line"]
     )
+
+
+def test_an_upgrade_restarts_the_running_service_a_first_install_does_not(tmp_path, server, state_dir):
+    ff = _ff(tmp_path)
+    st = store.FileStore(tmp_path / "store")
+    _setup(ff, server, st, state_dir)
+    restart = ["systemctl", "restart", "orch-relay"]
+    assert restart not in server.ran
+    ff.data["releases"]["relay"]["version"] = "9.9.9"
+    _setup(ff, server, st, state_dir)
+    install = next(i for i, a in enumerate(server.ran) if a[0] == "sh" and "orch-relay-9.9.9" in a[2])
+    assert server.ran.index(restart) > install
+
+
+def test_ports_are_protected_before_the_first_service_and_know_every_service_after(
+    tmp_path, server, state_dir
+):
+    _setup(_ff(tmp_path), server, store.FileStore(tmp_path / "store"), state_dir)
+    first = next(i for i, a in enumerate(server.ran) if a[:2] == ["nft", "-f"])
+    assert first < next(i for i, a in enumerate(server.ran) if a[0] == "sh")
+    for port, user in ((8103, "orch-relay"), (8102, "orch-publish"), (2019, "caddy")):
+        assert f"tcp sport {port} meta skuid {{ 0, {server.uid_of(user)} }} accept" in server.nft

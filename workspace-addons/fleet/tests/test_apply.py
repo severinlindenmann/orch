@@ -28,9 +28,16 @@ class FakeServer:
         self.only_keys: dict[str, bool] = {}
         self.fail_init_for: str | None = None
         self.info: dict[str, tuple] = {}
+        self.nft: str | None = None  # the port protection the kernel holds
 
     def p(self, path: str) -> Path:
         return self.root / path.lstrip("/")
+
+    def which(self, name):
+        return True
+
+    def read(self, p):
+        return Path(p).read_text() if Path(p).exists() else None
 
     def user_exists(self, u):
         return u in self.users
@@ -51,6 +58,10 @@ class FakeServer:
             home = self.p(f"/home/{u}")
             home.mkdir(parents=True)
             home.chmod(0o755)
+        elif argv[:2] == ["nft", "-f"]:
+            self.nft = Path(argv[2]).read_text()
+        elif argv[0] == "nft":
+            out, rc = self.nft or "", 0 if self.nft else 1
         elif argv[:2] == ["systemctl", "is-active"] and argv[2].startswith("user@"):
             out = self.user_managers_down.get(argv[2], "active")
         elif argv[:2] == ["systemctl", "start"] and argv[2].startswith("user@"):
@@ -333,3 +344,11 @@ def test_workspace_addons_adds_relay_and_publish_only_when_connected():
     assert fleetfile.workspace_addons(w) == ["dashboard", "relay", "publish"]
     assert fleetfile.workspace_addons({"addons": ["relay"], "relay": True, "publish": False}) == ["relay"]
     assert fleetfile.workspace_addons({"relay": False}) == []
+
+
+@pytest.mark.parametrize("group", ["disk", "shadow", "orch-relay"])
+def test_an_existing_user_in_a_powerful_group_is_not_plain(srv, st, state_dir, group):
+    srv.users.add("kunde-a")
+    srv.info["kunde-a"] = (1000, "/home/kunde-a", ["kunde-a", group])
+    failed, lines = _run(_ff(), srv, st, state_dir)
+    assert failed == ["kunde-a"] and any(f"in group {group}" in x["line"] for x in lines)

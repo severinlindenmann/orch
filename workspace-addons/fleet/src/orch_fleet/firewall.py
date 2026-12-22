@@ -7,14 +7,14 @@ private-network peer shook hands after the change (its packets passed the new fi
 the private address; otherwise the timer puts the saved firewall back. `orch fleet server confirm` confirms by hand.
 
 Only rules this module added are ever removed (firewall.json in the state folder). The rollback covers only the
-firewall step.
+firewall step: what keeps workspace users and apps away from the service ports, the metadata address and the private
+network stands in guard.py and stays when the old firewall comes back.
 """
 
 from __future__ import annotations
 
 import ipaddress
 import json
-import pwd
 import shlex
 import shutil
 import time
@@ -25,19 +25,12 @@ from .fleetfile import FleetFile, Refused
 
 COMMENT = "orch-fleet"
 ADMIN_PORTS = {"relay": (8412,), "publish": (8411, 8410)}
-SERVICE_USERS = {"relay": "orch-relay", "publish": "orch-publish"}
 METADATA = {"4": "169.254.169.254", "6": "fd00:ec2::254"}
 APP_SUBNETS = "10.213.0.0/16"
 PRIVATE_RANGES = ("169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")
 SAVED = ("/etc/ufw/user.rules", "/etc/ufw/user6.rules", "/etc/ufw/before.rules", "/etc/ufw/before6.rules",
          "/etc/ufw/ufw.conf", "/etc/default/ufw")  # fmt: skip
-BEFORE = {"4": "/etc/ufw/before.rules", "6": "/etc/ufw/before6.rules"}
-LO_ACCEPT = "-A ufw-before-output -o lo -j ACCEPT"
-LO_ACCEPT6 = "-A ufw6-before-output -o lo -j ACCEPT"
 UNIT = "orch-fleet-firewall-rollback"
-BEGIN = "# orch-fleet begin"
-END = "# orch-fleet end"
-CHAIN = "orch-fleet-owner"
 HANDSHAKE_WAIT = 150  # WireGuard renews a handshake at least every 2 minutes while peers talk
 
 
@@ -101,53 +94,6 @@ def rules(ff: FleetFile, public_if: str | None, kiri_gw: str | None, udp_port: i
             for p in ("udp", "tcp")
         ]
     return out
-
-
-def owner_lines(ff: FleetFile, fam: str, uids: list[int]) -> tuple[str, str]:
-    """(chain declaration, rules) for before.rules / before6.rules: programs on this server (workspace users and the
-    apps they run) cannot reach the admin ports or the cloud metadata address; root and the service users can. The
-    rules stand before ufw's own loopback accept, so traffic to the server's own addresses is checked too."""
-    out_chain = "ufw-before-output" if fam == "4" else "ufw6-before-output"
-    ports = ",".join(str(p) for r in _roles(ff) for p in ADMIN_PORTS[r])
-    decl = f"{BEGIN}\n:{CHAIN} - [0:0]\n{END}\n"
-    lines = [BEGIN]
-    if ports:
-        lines.append(f"-A {out_chain} -p tcp -m multiport --dports {ports} -j {CHAIN}")
-    lines.append(f"-A {out_chain} -d {METADATA[fam]} -j {CHAIN}")
-    lines += [f"-A {CHAIN} -m owner --uid-owner {u} -j RETURN" for u in uids]
-    lines += [f"-A {CHAIN} -j REJECT", END]
-    return decl, "\n".join(lines) + "\n"
-
-
-def strip_blocks(text: str) -> str:
-    while BEGIN in text:
-        a = text.index(BEGIN)
-        b = text.index(END, a) + len(END)
-        text = text[:a] + text[b + 1 :]
-    return text
-
-
-def with_owner(before_rules: str, decl: str, block: str) -> str:
-    """before.rules with our chain declared after *filter and our rules just before the loopback accept."""
-    text = strip_blocks(before_rules)
-    f = text.find("*filter\n")
-    lo = max(text.find(LO_ACCEPT + "\n"), text.find(LO_ACCEPT6 + "\n"))
-    if f < 0 or lo < 0:
-        raise Refused("The ufw rules file has no *filter part with its loopback rule. Check the ufw package.")
-    text = text[:lo] + block + text[lo:]
-    f += len("*filter\n")
-    return text[:f] + decl + text[f:]
-
-
-def service_uids(ff: FleetFile) -> list[int]:
-    uids = [0]
-    for r in _roles(ff):
-        try:
-            uids.append(pwd.getpwnam(SERVICE_USERS[r]).pw_uid)
-        except KeyError:
-            raise Refused(f"The user {SERVICE_USERS[r]} does not exist: the {r} install did not finish. "
-                          "Run again.") from None  # fmt: skip
-    return uids
 
 
 # --- facts about the server --------------------------------------------------------------------------------------
@@ -284,7 +230,6 @@ date -u +%Y-%m-%dT%H:%M:%SZ > {shlex.quote(str(d / "firewall-rolled-back"))}
 {copies}
 while read -r f; do [ -n "$f" ] && rm -f "$f"; done < "$K/absent"
 if [ "$(cat "$K/was-active")" = yes ]; then ufw reload; else ufw --force disable; fi
-for t in iptables ip6tables; do $t -F {CHAIN} 2>/dev/null; $t -X {CHAIN} 2>/dev/null; done
 systemctl disable --now {UNIT}.timer
 rm -f {units}
 systemctl daemon-reload
@@ -357,7 +302,7 @@ def fresh_handshake(ff: FleetFile, sysm, since: float) -> bool:
 
 
 def apply(ff: FleetFile, sysm, paths, steps, private_ip: str | None, d: Path | None = None,
-          clock=time.time, uids: list[int] | None = None) -> str:  # fmt: skip
+          clock=time.time) -> str:  # fmt: skip
     fw = settings(ff)
     if not fw["enabled"]:
         return steps("firewall", "skipped", "firewall.enabled is false in the file")
@@ -367,12 +312,7 @@ def apply(ff: FleetFile, sysm, paths, steps, private_ip: str | None, d: Path | N
     kiri_gw = kiri_gateway(sysm) if ff.server.get("apps") == "kiri" and "publish" in _roles(ff) else None
     want = rules(ff, public_if(sysm), kiri_gw, udp_port(ff, sysm))
     safe_to_apply(ff, sysm, private_ip)
-    uids = service_uids(ff) if uids is None else uids
     files = {}
-    for fam, f in BEFORE.items():
-        p = paths(f)
-        old = p.read_text() if p.exists() else ""
-        files[p] = (old, with_owner(old, *owner_lines(ff, fam, uids)) if old else old)
     defaults = paths("/etc/default/ufw")
     dtext = defaults.read_text() if defaults.exists() else ""
     files[defaults] = (

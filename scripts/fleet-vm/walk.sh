@@ -2,14 +2,15 @@
 # End-to-end walk of the fleet add-on (ORCH-4486) on the test machine orch-edge, never on a production server.
 #
 #   scripts/fleet-vm/walk.sh <debian-13|ubuntu-24.04> <orch commit | branch:<name>>
-#   (next to it: walk.tf and walk-fleet.yaml.in; the template comes from the commit, or WALK_TEMPLATE=<file>)
+#   (next to it: walk.tf, walk-guard.sh and walk-fleet.yaml.in; the template comes from the commit, or WALK_TEMPLATE=<file>)
 #
 # 1. An outside host (incus container): the other end of the private network (WireGuard wt0), the secret store
 #    (a small program behind ssh: a rebuilt server finds its keys there) and the place fleet check runs from.
 # 2. The server: a VM whose user-data is the fleet template rendered by OpenTofu's templatefile, plus one part of
 #    its own that joins the private network (as the docs say: its own cloud-init part). Nothing else goes in.
 # 3. Then: cloud-init status --wait and the result marker, fleet check from the outside host, rerun of the first
-#    boot (nothing to change), kill-and-rerun of apply, reboot, the firewall rollback timer firing, a grep for every
+#    boot (nothing to change), kill-and-rerun of apply, reboot, the firewall rollback timer firing, then what must
+#    still hold with no firewall at all (walk-guard.sh), a grep for every
 #    secret value over all logs, destroy and rebuild (same keys from the store), fleet check again.
 # Lines starting with RESULT are the evidence (also in results.txt). Logs of every phase go to logs/<phase>/.
 # Takes the harness lock (one VM run at a time with vm.sh). WALK_KEEP=1 keeps both machines for a look;
@@ -430,6 +431,14 @@ if [ "$late" -ge -2 ] && [ "$late" -le 30 ]; then ok=ok; else ok=FAIL; fi
 R "$ok rollback: deadline ${due:-none}, old firewall came back at ${back:-never} ($late s after it)"
 R "rollback: after the deadline timer $(tx systemctl is-active orch-fleet-firewall-rollback.timer 2>&1), rules as before: $(cmp -s "$W/ufw-before-rollback.txt" "$W/ufw-after-rollback.txt" && echo yes || echo no), public ssh allowed: $(public_ssh)"
 ox wg-quick up wt0 >/dev/null 2>&1
+# a rollback on a first boot leaves no firewall at all: what keeps users and apps out must stand without it
+tx ufw --force disable >/dev/null 2>&1
+tx sh -s "$T_IP" < "$HERE/walk-guard.sh" > "$W/guard.txt" 2>&1
+grep -c . "$W/guard.txt" >/dev/null || echo "FAIL guard: no output" > "$W/guard.txt"
+while read -r line; do case "$line" in ok*|FAIL*) R "$line" ;; esac; done < "$W/guard.txt"
+R "$([ "$(grep -c '^ok' "$W/guard.txt")" = 13 ] && echo ok || echo FAIL) guard: $(grep -c '^ok' "$W/guard.txt") of 13 points"
+R "$(tx sh -c "$SERVERPY server check --file /etc/orch-fleet/fleet.yaml isolation" > "$W/guard-isolation.txt" 2>&1 && echo ok || echo FAIL) guard: apps kept apart with ufw off: $(tail -1 "$W/guard-isolation.txt")"
+tx ufw --force enable >/dev/null 2>&1
 collect rollback
 fi
 

@@ -1,0 +1,43 @@
+#!/bin/sh
+# Runs as root on the walk's server while ufw is off, as after a rollback on a first boot (security review ORCH-4873):
+# the port protection alone must hold. walk.sh starts it in its rollback phase; prints one "ok"/"FAIL" line per point.
+#   walk-guard.sh <private address>
+set -u
+IP=$1
+t() { [ "$2" = "$3" ] && echo "ok guard: $1" || echo "FAIL guard: $1 (got $2, wanted $3)"; }
+asks() { runuser -u "$1" -- curl -s -o /dev/null -m 5 -w '%{http_code}' "$2"; }  # 000 = no answer
+listen() {  # <user> <address> <port>: a web server of that user, up when this returns
+  runuser -u "$1" -- /usr/bin/python3 -m http.server --bind "$2" "$3" --directory /usr/share/doc >/dev/null 2>&1 &
+  for _ in $(seq 1 50); do ss -Hltn "sport = :$3" | grep -q . && return; sleep 0.2; done
+  echo "FAIL guard: the test's own listener on $2:$3 did not start"
+}
+
+t "ufw is off for this test" "$(ufw status | head -1)" "Status: inactive"
+
+# 1. the metadata address (a stand-in here): root gets it, a workspace user never
+ip addr add 169.254.169.254/32 dev lo
+listen root 169.254.169.254 80
+t "root reads the metadata address" "$(asks root http://169.254.169.254/)" 200
+t "a workspace user is refused at the metadata address" "$(asks walk-a http://169.254.169.254/)" 000
+for p in $(ss -Hltnp "src 169.254.169.254" | grep -o 'pid=[0-9]*' | cut -d= -f2); do kill "$p"; done
+ip addr del 169.254.169.254/32 dev lo
+
+# 2. a workspace user listens on each service port while the service is down: nobody gets an answer from them
+systemctl stop caddy orch-publish orch-relay
+for at in 127.0.0.1:8103 "$IP:8412" 127.0.0.1:8102 "$IP:8411" "$IP:8410" 127.0.0.1:2019; do
+  listen walk-b "${at%:*}" "${at##*:}"
+  t "no answer from a workspace user's listener on ${at##*:}" "$(asks root "http://$at/")" 000
+done
+listen walk-b "$IP" 9999
+t "the same listener on a free port does answer" "$(asks root "http://$IP:9999/")" 200
+
+# 3. the services come back although the user still holds their ports (publish first proves its apps are kept apart)
+systemctl start --no-block orch-relay orch-publish caddy
+for _ in $(seq 1 60); do
+  up=$(asks root http://127.0.0.1:8103/health)$(asks root http://127.0.0.1:8102/health)
+  [ "$up" = 200200 ] && systemctl is-active -q caddy && break; sleep 5
+done
+t "relay and publish answer again on their own ports" "$up" 200200
+t "Caddy runs again" "$(systemctl is-active caddy)" active
+t "a workspace user is refused at Caddy's admin address" "$(asks walk-a http://127.0.0.1:2019/config/)" 000
+for p in $(ss -Hltnp "sport = :9999" | grep -o 'pid=[0-9]*' | cut -d= -f2); do kill "$p"; done

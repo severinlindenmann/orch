@@ -52,6 +52,11 @@ shook hands after the change, and SSH still listens on the private address) the 
 It refuses to start when SSH would be cut: the private network has no address yet, or SSH does not listen there,
 and the file does not keep public SSH (`firewall.keep_public_ssh: true`).
 
+What keeps workspace users and apps apart from the services does not depend on that timer: a rule table of its own
+(`/etc/orch-fleet/guard.nft`, loaded at every boot, also with the firewall off) lets only relay, publish, Caddy and
+each dashboard's own user answer on their ports, and keeps workspace users and apps away from the admin ports, Caddy's
+admin address and the metadata address. It never touches SSH. `orch fleet server check` says when it is missing.
+
 Locked out anyway: wait for the timer (the old firewall comes back), or open the server's console at the provider
 (the web console of the cloud panel, no network needed), log in as root and run `ufw disable`. Then fix the cause
 and run the setup again.
@@ -77,7 +82,6 @@ Recipes ship with the add-on (folder `recipes/` of the orch_fleet package); copy
 
 The first sign-in can come from `store.bootstrap`: a root-only `KEY=VALUE` file Terraform writes (mode 0600). Its
 values reach only the store program. After the last run of the first boot the file is deleted, together with
-every cloud-init copy that wrote it. The provider's metadata address still serves the user-data: the firewall
-keeps workspace users away from it (a first sign-in with the firewall off is refused), but root and the relay and
-publish service users can read it. Give a short-lived, single-use sign-in (OpenBao: a wrapped token or an
+every cloud-init copy that wrote it. The provider's metadata address still serves the user-data: only
+root can read it there, also after the old firewall came back (a first sign-in with the firewall off is refused). Give a short-lived, single-use sign-in (OpenBao: a wrapped token or an
 AppRole secret-id with few uses and a short time to live) or rotate it right after the first boot.

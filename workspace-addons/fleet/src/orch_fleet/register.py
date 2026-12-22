@@ -28,12 +28,15 @@ class Admin:
     def __init__(self, sysm, paths, role: str, private_ip: str):
         port, self.header = ADMIN[role]
         self.role, self.sysm, self.base = role, sysm, f"http://{private_ip}:{port}/admin/api"
+        from .serversetup import _read_key
+
         f = paths(f"/etc/orch-{role}/admin-token")
-        if not f.is_file():
+        token = _read_key(f)  # never through a link: the folder is the service user's
+        if token is None:
             raise Refused(
                 f"{role} is not set up on this server ({f} is missing): run orch fleet server setup first."
             )
-        self.token = f.read_text(encoding="utf-8").strip()
+        self.token = token.strip()
         self.writes = 0
         self._list: list[dict] | None = None
 

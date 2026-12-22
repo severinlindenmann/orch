@@ -26,7 +26,7 @@ Rules the add-on checks beyond the schema, each refused with the line number and
 - No secret value in the file: orch's secret scan runs on the whole text first.
 - Workspace `name`, `user`, `folder`, `code` and dashboard ports are unique; ports 8102, 8103, 8410, 8411, 8412 belong
   to relay and publish, 8490 and 8491 to Kiri's own web routers (server setup moves them off 80 and 443, which are
-  Caddy's); system users (root, orch-relay, orch-publish, kiri) are refused.
+  Caddy's), 2019 to Caddy's admin address; system users (root, orch-relay, orch-publish, kiri) are refused.
 - Settings for a role the server does not have are refused, and a role needs its settings and release.
 - Once a workspace exists, its `user`, `folder` and `code` cannot change.
 

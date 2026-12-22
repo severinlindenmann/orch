@@ -8,6 +8,7 @@ import pytest
 from test_apply import FakeServer, _ff
 
 from orch_fleet import apply, register, serversetup, store
+from orch_fleet.fleetfile import Refused
 
 PRIV = "100.64.0.7"
 
@@ -253,3 +254,13 @@ def test_no_relay_admin_token_is_refused(srv, st, state_dir):
     srv.p("/etc/orch-relay/admin-token").unlink()
     with pytest.raises(Exception, match="run orch fleet server setup first"):
         _run(srv, st, state_dir)
+
+
+def test_an_admin_token_behind_a_link_is_never_read(srv, st, state_dir, tmp_path):
+    f = srv.p("/etc/orch-relay/admin-token")
+    (tmp_path / "other").write_text("root-only")
+    f.unlink()
+    f.symlink_to(tmp_path / "other")
+    with pytest.raises(Refused, match="is a link"):
+        _run(srv, st, state_dir)
+    assert srv.calls == []
