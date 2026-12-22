@@ -207,7 +207,7 @@
   a('usage', 'Usage', 'Every account the helpers spend on, its limits, its order and a history of every change.', 'addon', 'on', ['usage_limits', 'usage_models'],
     { can: 'See what each account spent, and set its limits', until: 'No limits on what helpers spend', needs: 'The accounts your helpers spend on.', first: ['Open Usage', 'Set a limit for each account.'], turnOn: 'you',
       touch: ['Reads how far each account is used', 'Switches to the next account when one is full'], not: ['Only you turn it on and raise a limit. A helper may only propose a change as one card; you apply it.'] });
-  a('relay', 'Relay', 'Messages and tasks between workspaces and phones.', 'addon', 'off', ['relay_connect', 'relay_phones', 'relay_ws', 'phone_q', 'phone_mute'],
+  a('relay', 'Relay', 'Messages, answers and tasks between workspaces and phones.', 'addon', 'off', ['relay_connect', 'relay_phones', 'relay_ws', 'phone_q', 'phone_mute'],
     { can: 'Get questions on your phone and messages from other workspaces', until: 'No questions on your phone, no messages from other workspaces', needs: 'A phone, and the connect text from the relay’s admin.', first: ['Open the relay admin page', 'Add your phone there. Phones are never added here.'],
       touch: ['Sends questions and results to your phone', 'Receives messages from workspaces you allowed'], not: ['Phones are added on the relay admin page only, never here.', 'A helper never allows another workspace by itself.'], fixed: true });
   a('publish', 'Publish', 'Shares files and small apps by private link.', 'addon', 'off', ['pub_look', 'sharedname', 'pub_apps'],

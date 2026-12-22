@@ -80,3 +80,20 @@ test('an add-on made here sits in Made here: ready to turn on, changed, or on (O
   assert.match(H.ownMadeLine(own('x', 'on', true).own.made), /Last changed by Ben in commit abc123/);
   assert.match(H.ownMadeLine({git:true, commit:''}), /not saved in git yet/);
 });
+
+test('both example sentences of the add-on search box find their add-on', () => {
+  // the add-ons' own shipped words: the page code names no add-on, so their own line has to say it
+  const own = f => /^description = "([^"]+)"/m.exec(fs.readFileSync(path.join(__dirname, '../../..', f), 'utf8'))[1];
+  const rows = [
+    {name:'sync', label:'Backup', line:own('workspace-addons/sync/src/orch_sync/orch-addon.toml'), tier:'orch'},
+    {name:'relay', label:'Relay', line:own('workspace/src/orch/builtin/relay/orch-addon.toml'), tier:'built-in'},
+    {name:'files', label:'Files', line:'Find a file of this workspace.', tier:'built-in'},
+  ];
+  const find = q => rows.filter(r => H.shHit(r, q)).map(r => r.name);
+  const examples = /SH_FIND = 'For example: ([^']+)'/.exec(src)[1].split(', ');
+  assert.deepEqual(examples, ['back up my tickets', 'answer from my phone']);
+  assert.deepEqual(find(examples[0]), ['sync']);
+  assert.deepEqual(find(examples[1]), ['relay']);
+  assert.deepEqual(find(''), ['sync', 'relay', 'files']);
+  assert.deepEqual(find('zebra'), []);
+});

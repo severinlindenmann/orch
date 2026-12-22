@@ -65,7 +65,14 @@ function shAddons(settings) {
   return out.sort((x, y) => x.label.localeCompare(y.label));
 }
 const shWords = r => [r.label, r.name, r.line, SH_TIERS.find(t => t[0] === r.tier)?.[3] || ''].join(' ').toLowerCase();
-const shHit = (r, q) => !String(q || '').trim() || String(q).trim().toLowerCase().split(/\s+/).every(w => shWords(r).includes(w));
+// The search words of what was typed: punctuation and filler words do not have to be in an add-on's text.
+const SH_FILLER = new Set(['a', 'an', 'the', 'my', 'from', 'to', 'i', 'me', 'for']);
+function shTerms(q) {
+  const all = String(q || '').toLowerCase().split(/[\s,;:]+/).map(w => w.replace(/^[.!?]+|[.!?]+$/g, '')).filter(Boolean);
+  const some = all.filter(w => !SH_FILLER.has(w));
+  return some.length ? some : all;
+}
+const shHit = (r, q) => shTerms(q).every(w => shWords(r).includes(w));
 const SH_SHOW = {all:() => true, on:r => r.state === 'on', none:r => r.state === 'none'};
 // The control at the end of a row: Add when it is not here yet (the add list opens with it ticked: its consent, one
 // run), else its switch.
@@ -104,7 +111,7 @@ function shRow(r) {
 }
 // the find box hides rows in place (no redraw while typing); a group with nothing left hides, and the page says so
 function shFilterRows(root) {
-  const q = String(shQuery || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const q = shTerms(shQuery);
   for (const row of root.querySelectorAll('[data-find]')) row.hidden = !q.every(w => row.dataset.find.includes(w));
   for (const g of root.querySelectorAll('[data-tier-group]')) g.hidden = !g.querySelector('[data-find]:not([hidden])');
   const none = root.querySelector('[data-key="settings-none"]');
