@@ -10,6 +10,9 @@ picture; the product gets the real pictures from the browser add-on's stream.
 - Empty (`?state=empty`): "Your browser" and "Allowed sites" stay, as in the product; between them one quiet line "No helper
   is using a browser right now. When one opens a web page for a ticket, you can watch it here." (ORCH-2458). No
   Preview tag. Home shows nothing.
+- First use (`?state=first`): no site is allowed yet. One card only, "Which sites may helpers open?", with "Nothing else
+  opens. Only a person changes the list.", the field and the filled "Add to the list"; "Your browser" shows once a site
+  is on the list (ORCH-4802).
 - Error (`?state=error`): the list did not load: "The browsers did not load", "The dashboard could not read them just
   now. It tries again on its own." and Try again; the page looks again every 5 s and the list replaces it.
 - Off (`?state=off`): the dashboard has the tab but the add-on answers that it is off: "The browser is turned off in

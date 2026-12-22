@@ -343,21 +343,23 @@ function browseSitesCard() {
   const all = browseSiteRows(doc), query = st.query.trim().toLowerCase().replace(/^\*\./, '');
   const found = query ? all.filter(r => r.site.includes(query) || r.source.toLowerCase().includes(query)) : all;
   const shown = found.slice(0, BROWSE_SITE_ROWS), more = found.length - shown.length;
-  const list = !all.length ? stateNote('No site is allowed yet', 'Add the sites your helpers and you may open. Nothing else opens.')
+  // ORCH-4802: while no site is allowed this card is the one next step: its question, the field, the button
+  const none = !all.length;
+  const list = none ? null
     : !found.length ? h('p', {className:'meta', role:'status', 'data-key':'browse-sites-none'}, 'No site matches “' + clean(st.query.trim()).slice(0, 60) + '”.')
     : h('div', {className:'stack-sm', role:'list', 'aria-label':'Allowed sites', 'data-key':'browse-sites-list'}, shown.map(r =>
       h('div', {className:'list-row', role:'listitem', 'data-key':'browse-site-' + r.scope + '-' + (r.ticket || '') + '-' + r.site},
         h('span', {className:'grow', title:r.site}, r.site), chip(r.source, r.scope === 'workspace' ? '' : 'info'),
         h('button', {type:'button', className:'btn ghost sm', 'data-browse-act':'remove', 'data-site':r.site, 'data-scope':r.scope, 'data-ticket':r.ticket || '',
           'aria-label':'Remove ' + r.site, disabled:st.saving}, 'Remove'))));
-  return card(title(all.length),
-    h('p', {className:'meta'}, 'Sites on this list may open for every ticket; a ticket can have extra sites of its own. A site covers every part of it: “*.20min.ch” is stored as 20min.ch. Only a person changes the list.'),
+  return card(none ? h('h2', {id:'browse-sites-title'}, 'Which sites may helpers open?') : title(all.length),
+    h('p', {className:'meta'}, none ? 'Nothing else opens. Only a person changes the list.' : 'Sites on this list may open for every ticket; a ticket can have extra sites of its own. A site covers every part of it. Only a person changes the list.'),
     doc.error ? h('p', {className:'meta bad', role:'alert', 'data-key':'browse-sites-damaged'}, clean(doc.error)) : null,
     h('label', {className:'field', 'data-key':'browse-sites-add'}, 'Add sites',
       h('textarea', {className:'input', rows:2, 'data-browse-field':'draft', 'data-key':'browse-sites-draft', autocomplete:'off', spellcheck:'false',
         placeholder:'20min.ch, sbb.ch … or paste a whole list', 'aria-describedby':'browse-sites-hint'}, st.draft),
       h('span', {className:'meta', id:'browse-sites-hint'}, 'One or many, separated by commas, spaces or lines. Web addresses are fine: only the site name is kept.')),
-    h('div', {className:'row'}, h('button', {type:'button', className:'btn outline sm', 'data-browse-act':'add', 'data-key':'browse-sites-add-btn', disabled:st.saving, 'aria-busy':st.saving ? 'true' : null},
+    h('div', {className:'row'}, h('button', {type:'button', className:none ? 'btn primary sm' : 'btn outline sm', 'data-browse-act':'add', 'data-key':'browse-sites-add-btn', disabled:st.saving, 'aria-busy':st.saving ? 'true' : null},
       st.saving ? h('span', {className:'spinner', 'aria-hidden':'true'}) : null, st.saving ? 'Saving…' : 'Add to the list')),
     st.check ? browseCheckNote(st.check) : null,
     st.error ? h('p', {className:'meta bad', role:'alert', 'data-key':'browse-sites-error'}, clean(st.error)) : null,
@@ -461,7 +463,11 @@ function browserListPage(a) {
     {label:'Open add-ons', onClick:() => { location.hash = '#settings/addons'; }}));
   const own = doc.browsers.find(r => r.open && r.own) || null;
   const live = doc.browsers.filter(r => r.open && !r.own), ended = doc.browsers.filter(r => !r.open && !r.own && r.ended && browseToday(r.ended));
-  const body = [browseOwnSection(own)];
+  // With no allowed site at all (and no browser open) the sites card is the page's one step; while the list loads,
+  // when it did not load, or with sites of single tickets only, "Your browser" stays and says why it is off.
+  const noSite = !!browseSites.doc && !browseSiteRows(browseSites.doc).length;
+  const body = noSite && !own ? [] : [browseOwnSection(own)];
+  if (noSite) body.push(browseSitesCard());
   if (live.length) body.push(h('section', {className:'stack', 'data-key':'browse-live'}, h('h2', {}, 'Live now', h('span', {className:'muted'}, ' · ' + live.length)),
     live.map(r => h('section', {className:'stack', 'data-key':'browse-row-' + r.ticket},
       h('h3', {}, h('a', {href:'#ticket/' + encodeURIComponent(r.ticket)}, browseTitle(r))),
@@ -469,8 +475,8 @@ function browserListPage(a) {
   if (ended.length) body.push(h('section', {className:'card pad stack', 'data-key':'browse-ended'}, h('h2', {}, 'Ended today', h('span', {className:'muted'}, ' · ' + ended.length)),
     h('div', {className:'stack'}, ended.map(r => h('p', {'data-key':'browse-ended-' + r.ticket},
       h('a', {href:'#ticket/' + encodeURIComponent(r.ticket)}, browseTitle(r)), h('span', {className:'meta'}, ' · ended at ' + browseClock(r.ended)))))));
-  if (!live.length && !ended.length) body.push(h('p', {className:'meta', 'data-key':'browse-empty'}, 'No helper is using a browser right now. When one opens a web page for a ticket, you can watch it here.'));
-  body.push(browseSitesCard());
+  if (!noSite && !live.length && !ended.length) body.push(h('p', {className:'meta', 'data-key':'browse-empty'}, 'No helper is using a browser right now. When one opens a web page for a ticket, you can watch it here.'));
+  if (!noSite) body.push(browseSitesCard());
   return page(body);
 }
 
