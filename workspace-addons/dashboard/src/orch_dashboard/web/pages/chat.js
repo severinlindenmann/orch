@@ -323,6 +323,7 @@ function chatRefs(refs, prefix, mid, readOnly = false) {
 // comes from the key store for the signed-in owner on Show (30 s, then gone from the page) or Copy (never shown).
 const CHAT_KEY_SECS = 30, CHAT_KEY_STORE = 'key store';  // the owner's word (ORCH-4590 q1)
 const chatKeys = {shown:new Map(), confirm:new Set(), say:new Map(), busy:new Set(), tick:null};
+let chatKeyChanged = () => {};  // a card is not as the page has it: a chat that was read once is read again (helperchats.js)
 function chatKeyOpenable(value) { try { const u = new URL(value); return /^(https?|vnc|rdp|ssh):$/.test(u.protocol) ? u.href : null; } catch { return null; } }
 function chatKeyWhen(secs) {
   const at = new Date(Number(secs) * 1000), today = new Date().toDateString() === at.toDateString();
@@ -417,7 +418,7 @@ async function chatKeyClick(control) {
   try {
     if (what === 'show' || what === 'copy') {
       const got = await chatKeyValue(id, what);
-      if (!got.ok) { chatKeySay(id, got.text); return; }
+      if (!got.ok) { chatKeyChanged(); chatKeySay(id, got.text); return; }
       if (what === 'copy') { chatKeySay(id, await UI.copyText(got.value) ? 'Copied. It is not shown.' : 'Could not copy. Use Show and copy it by hand.'); return; }
       chatKeys.shown.set(id, {value:got.value, until:Date.now() + CHAT_KEY_SECS * 1000});
       if (!chatKeys.tick) chatKeys.tick = setInterval(chatKeyTick, 250);
@@ -426,6 +427,7 @@ async function chatKeyClick(control) {
     if (what === 'delete-yes' || what === 'undo') {
       chatKeys.confirm.delete(id); chatKeys.shown.delete(id);
       if (await chatOperation('chat.key.delete', what === 'undo' ? {id, undo:true} : {id}, what === 'undo' ? 'Could not put it back.' : 'Could not delete it.')) {
+        chatKeyChanged();
         if (what === 'delete-yes') setTimeout(render, 61000);  // Undo leaves once the value is gone for good
         chatKeySay(id, what === 'undo' ? 'Put back in the ' + CHAT_KEY_STORE + '.' : 'Deleted. Undo for one minute.');
       }

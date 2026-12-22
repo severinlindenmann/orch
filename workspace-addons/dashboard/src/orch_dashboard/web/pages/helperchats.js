@@ -10,7 +10,7 @@ const HC_KEYS = [['Ctrl or Cmd + K', 'Search your chats'], ['Ctrl or Cmd + Shift
   ['Up', 'In an empty box: your last message back'], ['Enter', 'Send'], ['Shift + Enter', 'New line'], ['Esc', 'Close a menu or the card']];
 const HC_STARTERS = [['Things that wait', 'What is waiting on me?'], ['From your tickets', 'What is due this week?'],
   ['Your helpers', 'Sum up what my helpers did yesterday'], ['Bigger work', 'Help me plan something bigger']];
-const hcUi = {conv:null, one:new Map(), card:null, ver:Object.create(null), renaming:false, rated:Object.create(null), seen:new Map(), sent:new Set()};
+const hcUi = {conv:null, one:new Map(), card:null, ver:Object.create(null), renaming:false, rated:Object.create(null), seen:new Map(), sent:new Set(), cards:0};
 const hcStore = (() => { try { return window.localStorage || null; } catch { return null; } })();
 const hcRead = (key, fallback) => { try { return JSON.parse(hcStore?.getItem(key) || 'null') ?? fallback; } catch { return fallback; } };
 const hcWrite = (key, value) => { try { hcStore?.setItem(key, JSON.stringify(value)); } catch { /* private window: kept for this page only */ } };
@@ -38,21 +38,24 @@ function hcMessages(cid) {
   const seen = new Set(older.map(m => m.id));
   return [...older, ...today.filter(m => !seen.has(m.id))];
 }
-// An older chat (its first message is not today's) is read once from /api/chat/one/<id>, and again when it has more.
+// An older chat (its first message is not today's) is read once from /api/chat/one/<id>, and again when it has more or
+// a connection card in it changed (Delete, Undo, a refused Show): the texts stay on the page while it is read again.
+chatKeyChanged = () => { hcUi.cards += 1; };
 async function hcLoad(cid) {
   if (!/^m_[a-z0-9]{10,64}$/.test(cid)) return;
   const row = hcRow(cid), one = hcUi.one.get(cid);
   if (chatObjects(state?.chat?.messages).some(m => m.id === cid)) return;  // it started today: today's texts hold it
-  if (one && (one.status === 'loading' || (one.status === 'ready' && hcMessages(cid).length >= (row?.count || 0)))) return;
+  if (one && (one.status === 'loading' || one.again || (one.status === 'ready' && one.cards === hcUi.cards && hcMessages(cid).length >= (row?.count || 0)))) return;
   if (one?.status === 'error' && Date.now() - one.at < 15000) return;
-  hcUi.one.set(cid, {status:'loading', at:Date.now()});
+  const cards = hcUi.cards, keep = one?.status === 'ready' && one.cards !== cards ? one : null;
+  hcUi.one.set(cid, keep ? {...keep, again:true} : {status:'loading', at:Date.now()});
   try {
     const res = await fetch('/api/chat/one/' + cid, {cache:'no-store'});
     if (!res.ok) throw new Error('chat');
     const data = await res.json();
     if (!data || !Array.isArray(data.messages)) throw new Error('chat');
-    hcUi.one.set(cid, {status:'ready', data, at:Date.now()});
-  } catch { hcUi.one.set(cid, {status:'error', at:Date.now()}); }
+    hcUi.one.set(cid, {status:'ready', data, cards, at:Date.now()});
+  } catch { hcUi.one.set(cid, keep ? {...keep, cards} : {status:'error', at:Date.now()}); }
   render();
 }
 // Try again keeps both answers: a second try (again_of) is a version of the first, shown "1 of 2" with arrows.
