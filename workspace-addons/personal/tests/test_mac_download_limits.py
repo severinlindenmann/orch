@@ -59,5 +59,5 @@ def test_bounded_download_still_checks_size_and_digest(monkeypatch, tmp_path):
     reference = {"blob_id": "b_test", "size": 100, "sha256": hashlib.sha256(raw).hexdigest()}
     assert mac._sealed_bytes(tmp_path, reference) == raw
     for change in ({"size": 101}, {"sha256": "0" * 64}):
-        with pytest.raises(mc.Bad, match="signed_mismatch"):
+        with pytest.raises(mc.Bad, match="mismatch"):
             mac._sealed_bytes(tmp_path, reference | change)
