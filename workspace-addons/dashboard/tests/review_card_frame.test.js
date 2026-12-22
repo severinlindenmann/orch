@@ -36,3 +36,7 @@ test('ORCH-4802: a keyboard-focused answer row carries the focus ring, also when
   assert.match(rule('.opt-row:has(>.swipe-opt:focus-visible)'), /box-shadow:var\(--focus-ring\)/);
   assert.match(rule('.opt-row:has(>.swipe-opt[aria-pressed=true]):has(>.swipe-opt:focus-visible)'), /var\(--focus-ring\),inset/);
 });
+
+test('ORCH-4802: on a phone a focused control in a card scrolls up past the pinned answer bar', () => {
+  assert.match(css, /@media\(max-width:720px\)\{\.swipe-card :is\(a,button,input,textarea,summary,\[tabindex\]\)\{scroll-margin-bottom:calc\(var\(--touch\) \* 5/);
+});

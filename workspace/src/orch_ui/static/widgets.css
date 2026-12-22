@@ -5256,3 +5256,7 @@ p.queue-sep{padding-top:var(--s2)}
   .row.view-chips.chip-scroll>*{flex:none}
   .board-toolbar .search-field.search-grow{flex:1 1 0;width:auto;min-width:0}
 }
+
+/* ORCH-4802: on a phone the answer bar is pinned over the card's end; a control the keyboard moves to scrolls up past
+   the bar and the tab bar instead of staying behind them. */
+@media(max-width:720px){.swipe-card :is(a,button,input,textarea,summary,[tabindex]){scroll-margin-bottom:calc(var(--touch) * 5 + var(--s4))}}
