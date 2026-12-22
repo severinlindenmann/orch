@@ -172,6 +172,33 @@ try {
   // With ORCH_PUBLISH_FRAME_URL they play: e2e/walkthrough/publish-video-embeds.mjs (ORCH-4147).
   await save('links');
 
+  for (const k of ['clicksTop', 'clicksSub']) {
+    const pdfBytes = pdf('Course book');
+    await open(k);
+    const f = page.frameLocator('#preview iframe');
+    for (const [id, name, bytes] of [['pdf', 'book.pdf', pdfBytes], ['tab', 'book.pdf', pdfBytes], ['pic', 'a.png', png], ['made', 'book.pdf', pdfBytes]]) {
+      const [d] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), f.locator('#' + id).click()]);
+      check(d.suggestedFilename() === name && fs.readFileSync(await d.path()).equals(bytes), `${k}: #${id} downloads ${name}`);
+    }
+    for (const [id, name] of [['gone', 'missing.pdf'], ['stop', 'gone.html']]) {
+      await f.locator('#' + id).click();
+      check((await f.locator('[role=status]').textContent()).startsWith(`“${name}” was not shared`), `${k}: #${id} says the file is missing`);
+    }
+    await save(k + '-missing');
+    const near = (id) => f.locator(id).evaluate((e) => Math.abs(e.getBoundingClientRect().top) < 5);
+    for (const time of ['first', 'second']) {
+      await f.locator('#jump').click();
+      await page.waitForTimeout(200);
+      check(await near('#x'), `${k}: jump link scrolls, ${time} time`);
+      await f.locator('h1').scrollIntoViewIfNeeded();
+    }
+    await f.locator('#far').click();
+    await f.locator('#two').waitFor({ timeout: 5000 });
+    await page.waitForTimeout(300);
+    check(await near('#z'), `${k}: link to a part of another page opens it there`);
+    check(page.context().pages().length === 1, `${k}: no empty tab left open`);
+  }
+
   await open('html');
   const frame = page.frameLocator('#preview iframe');
   await frame.locator('#js').filter({ hasText: 'inline script ran' }).waitFor({ timeout: 10000 });
@@ -216,33 +243,6 @@ try {
   await pf.locator('#go').click();
   await pf.locator('#about').waitFor({ timeout: 5000 });
   check(true, 'nested: link between pages in a subfolder works');
-
-  for (const k of ['clicksTop', 'clicksSub']) {
-    const pdfBytes = pdf('Course book');
-    await open(k);
-    const f = page.frameLocator('#preview iframe');
-    for (const [id, name, bytes] of [['pdf', 'book.pdf', pdfBytes], ['tab', 'book.pdf', pdfBytes], ['pic', 'a.png', png], ['made', 'book.pdf', pdfBytes]]) {
-      const [d] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), f.locator('#' + id).click()]);
-      check(d.suggestedFilename() === name && fs.readFileSync(await d.path()).equals(bytes), `${k}: #${id} downloads ${name}`);
-    }
-    for (const [id, name] of [['gone', 'missing.pdf'], ['stop', 'gone.html']]) {
-      await f.locator('#' + id).click();
-      check((await f.locator('[role=status]').textContent()).startsWith(`“${name}” was not shared`), `${k}: #${id} says the file is missing`);
-    }
-    await save(k + '-missing');
-    const near = (id) => f.locator(id).evaluate((e) => Math.abs(e.getBoundingClientRect().top) < 5);
-    for (const time of ['first', 'second']) {
-      await f.locator('#jump').click();
-      await page.waitForTimeout(200);
-      check(await near('#x'), `${k}: jump link scrolls, ${time} time`);
-      await f.locator('h1').scrollIntoViewIfNeeded();
-    }
-    await f.locator('#far').click();
-    await f.locator('#two').waitFor({ timeout: 5000 });
-    await page.waitForTimeout(300);
-    check(await near('#z'), `${k}: link to a part of another page opens it there`);
-    check(page.context().pages().length === 1, `${k}: no empty tab left open`);
-  }
 
   await open('cdn');
   const cf = page.frameLocator('#preview iframe');
