@@ -4,7 +4,7 @@ import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import syncgate, tickets
+from orch import macheld, syncgate, tickets
 
 from . import cli, hiding, incoming, paths, records, repo, scan
 
@@ -305,6 +305,16 @@ def resolve(root, path, keep, args=None, *, now=None):
             data = data if data is not None else mine or theirs
             if data is None:
                 raise repo.Refused("There is no surviving file to keep")
+            if data != theirs and paths.ARTIFACT.fullmatch(path) and macheld.held(root, data):
+                # mac.md §2.1: a choice puts these bytes into the synced copy without asking stage
+                raise repo.Refused(
+                    "Your copy came from your Mac, so it never leaves this computer. "
+                    + (
+                        "Keep theirs: yours stays here under another name."
+                        if theirs is not None
+                        else "The other computer removed this file: give yours another name, then sync again."
+                    )
+                )
             issues = findings(root, path, data)
             if issues:
                 if any(f.code != "cannot-check" for f in issues):

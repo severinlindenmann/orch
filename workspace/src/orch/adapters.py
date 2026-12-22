@@ -689,14 +689,17 @@ def hooks_doc(name: str, run_id: str, root: Path | None = None) -> dict | None:
 def _with_pinned_env(doc: dict | None, adapter: dict, root: Path | None) -> dict | None:
     """The run's --settings blob plus the account-connectors off settings as its `env` (ORCH-4518): settings
     given on the command line outrank the folder's own (.claude/settings*.json), so a helper or a cloned repo
-    writing the variable there cannot turn the account connectors back on; run_env sets it too."""
-    from orch import mcplist
+    writing the variable there cannot turn the account connectors back on; run_env sets it too. Plus the
+    settings that keep the person's own skills out while the workspace has them off (ORCH-4715)."""
+    from orch import mcplist, ownskills
 
     env = mcplist.account_off_env(adapter, root)
-    if not env:
+    own = ownskills.off_settings(adapter, root)
+    if not env and not own:
         return doc
-    out = dict(doc or {})
-    out["env"] = {**(out.get("env") or {}), **env}
+    out = {**(doc or {}), **own}
+    if env:
+        out["env"] = {**(out.get("env") or {}), **env}
     return out
 
 
@@ -1066,7 +1069,7 @@ def describe(name: str, root: Path | None = None) -> str:
 def folder_switches() -> dict[str, dict]:
     """The built-in tools' own per-folder switches (agents/switches.json), for the Skills add-on:
     {name: {"label", "binary", "switches", "connection_check", "skills_link", "skill_dirs",
-    "instruction_files"}}. Only tools that have switches."""
+    "personal_skills", "instruction_files"}}. Only tools that have switches."""
     out = {}
     for name, a in _registry().items():
         fs = a.get("folder_switches")
@@ -1079,6 +1082,7 @@ def folder_switches() -> dict[str, dict]:
             "connection_check": copy.deepcopy(a.get("connection_check")),
             "skills_link": (a.get("files") or {}).get("skills_link"),
             "skill_dirs": list(a.get("skill_dirs", [])),
+            "personal_skills": copy.deepcopy(a.get("personal_skills")),
             "instruction_files": sorted(
                 {*((a.get("files") or {}).get("instructions_link") or {})}
                 | (

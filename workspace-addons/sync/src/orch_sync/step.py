@@ -67,7 +67,8 @@ def unstageable(root, path):
             return True
     if paths.ARTIFACT.fullmatch(path):
         owner = "/".join(path.split("/")[:2]) + ".json"
-        return unstageable(root, owner) or not repo.safe(root, owner).exists()
+        # a file from This Mac stays here as it is (mac.md §2.1): stage never takes it, so apply never waits for it
+        return unstageable(root, owner) or not repo.safe(root, owner).exists() or macheld.file_held(root, p)
     return False
 
 
