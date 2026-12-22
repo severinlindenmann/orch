@@ -52,13 +52,7 @@ TOOL = re.compile(r"[A-Za-z0-9_./-]{1,128}")
 Via = Callable[[Path, str, str, dict], dict]
 
 
-def _through_the_door(root: Path, server: str, method: str, params: dict) -> dict:
-    from orch import mcpdoor
-
-    return mcpdoor.app_call(root, server, method, params)
-
-
-VIA: Via = _through_the_door
+VIA: Via | None = None  # None: orch's MCP door (mcpdoor.app_call)
 
 _LOCK = threading.Lock()
 _RECENT: dict[tuple[str, str], list[float]] = {}
@@ -277,7 +271,8 @@ def _write_line(root: Path, server: str, tool: str, args: str, outcome: str, why
 
 
 def _same_server(root: Path, server: str, at: dict | None) -> bool:
-    """Is the server of this name still the one the app came from?"""
+    """Is the server of this name still the one the app came from? (The door checks it again as it connects,
+    and takes no app without `at`.)"""
     from orch import errors, mcpsignin
 
     if at is None:
@@ -316,7 +311,7 @@ def call(
     """One call of an app to its own server: {"result": <MCP result>}, or {"ask": {"tool", "title"}} when the
     person must say yes first (then again with `yes`, and `by`: who said it, for the log). Raises Refused.
     `name`: the tool, or ui:// address."""
-    from orch import mcplist
+    from orch import mcpdoor, mcplist
 
     via = via or VIA
     doc = load(root, app)
@@ -356,7 +351,10 @@ def call(
     # before the call: what ran is written down whatever comes after
     _log(root, server, shown, sent, "sent", yes_by=said)
     try:
-        result = via(root, server, method, params)
+        if via is None:
+            result = mcpdoor.app_call(root, server, method, params, doc.get("at"))
+        else:
+            result = via(root, server, method, params)
         ok = isinstance(result, dict) and len(json.dumps(result)) <= MAX_ANSWER
     except Exception as e:  # noqa: BLE001 - whatever the server or the way there did: one logged line, a plain text
         with contextlib.suppress(Refused):

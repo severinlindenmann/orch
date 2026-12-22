@@ -231,6 +231,20 @@ def test_a_list_that_cannot_be_read_stops_the_call(opened, got, monkeypatch):
     assert got("tools/call") == []
 
 
+def test_a_list_that_keeps_changing_stops_the_call(opened, got, monkeypatch):
+    door = opened()
+    up, real = door.upstreams["weather"], mcpdoor_up.Upstream.list_tools
+
+    def changing(self, lane):
+        real(self, lane)
+        self._forget_tools()
+        return True
+
+    monkeypatch.setattr(mcpdoor_up.Upstream, "list_tools", changing)
+    assert called(door, "refresh", start(door, "weather"))["isError"]
+    assert got("tools/call") == [] and not up._whole
+
+
 def test_an_error_instead_of_the_list_stops_the_call_each_time(opened, got):
     door = opened(list_error=-32000)
     s = start(door, "weather")
@@ -457,7 +471,10 @@ def test_an_app_never_reaches_another_server_of_the_same_name(opened, web):  # n
 
 def test_an_app_reaches_an_https_server_in_a_session_of_its_own(docs, web):  # noqa: F811
     calls = web(_server(None))
-    assert mcpdoor.app_call(docs.root, "docs", "tools/call", {"name": "refresh", "arguments": {}})["content"]
+    at = docs.upstreams["docs"].target
+    assert mcpdoor.app_call(docs.root, "docs", "tools/call", {"name": "refresh", "arguments": {}}, at)[
+        "content"
+    ]
     until = time.monotonic() + 5
     while calls[-1][0] != "DELETE" and time.monotonic() < until:
         time.sleep(0.02)
@@ -469,9 +486,12 @@ def test_an_app_reaches_an_https_server_in_a_session_of_its_own(docs, web):  # n
     ]
     assert all(c[2]["mcp-session-id"] == "s-9" for c in calls[1:])
     with pytest.raises(Refused, match="blocked"):
-        mcpdoor.app_call(docs.root, "docs", "tools/call", {"name": "plain"})
+        mcpdoor.app_call(docs.root, "docs", "tools/call", {"name": "plain"}, at)
     with pytest.raises(Refused, match="not connected"):
-        mcpdoor.app_call(docs.root, "gone", "tools/call", {"name": "x"})
+        mcpdoor.app_call(docs.root, "gone", "tools/call", {"name": "x"}, at)
+    for other in (None, {**at, "where": "https://other.example/mcp"}):
+        with pytest.raises(Refused, match="not connected"):
+            mcpdoor.app_call(docs.root, "docs", "tools/call", {"name": "refresh"}, other)
 
 
 def test_an_apps_program_ends_after_the_call(opened, monkeypatch):
@@ -482,5 +502,7 @@ def test_an_apps_program_ends_after_the_call(opened, monkeypatch):
         procs.append(self.proc)
 
     monkeypatch.setattr(mcpdoor_up.Program, "start", noted)
-    mcpdoor.app_call(door.root, "weather", "tools/call", {"name": "refresh"})
+    mcpdoor.app_call(
+        door.root, "weather", "tools/call", {"name": "refresh"}, door.upstreams["weather"].target
+    )
     assert len(procs) == 1 and procs[0].poll() is not None

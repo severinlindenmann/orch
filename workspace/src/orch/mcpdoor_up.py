@@ -213,18 +213,18 @@ class Upstream:
         with self._lock:
             self.tools = {**self.tools, **named}
 
-    def list_tools(self, lane) -> None:
-        """Read the server's whole tool list, once until the server says it changed."""
+    def list_tools(self, lane) -> bool:
+        """Read the server's whole tool list, once until the server says it changed. False: it has none."""
         with self._listing:
             if self._whole:
-                return
+                return True
             until, params, before = time.monotonic() + mcpdoor.OWN_WAIT, {}, self._changes
             for _ in range(MAX_LISTS):
                 try:
                     res = self.own(lane, "tools/list", params, until)
                 except ServerError as e:
                     if e.code == NO_METHOD and not params:  # it has no list, so no tool only for an app
-                        return
+                        return False
                     raise  # not known: the call is not made
                 self._learn(res["tools"] if isinstance(res.get("tools"), list) else [])
                 if not isinstance(res.get("nextCursor"), str):
@@ -234,13 +234,19 @@ class Upstream:
                 raise Refused(f"{self.name} has too many tools.")
             with self._lock:
                 self._whole = self._changes == before
+            return True
 
     def for_helpers(self, lane, tool: str) -> bool:
         """May the helper call this tool? One orch has not seen in a list yet is looked up first; when that
         fails it raises, and the call is not made."""
-        if tool not in self.tools:
-            self.list_tools(lane)
-        return mcpapps.visible_to(self.tools.get(tool), "model")
+        for _ in range(3):
+            with self._lock:
+                entry, whole = self.tools.get(tool), self._whole
+            if entry is not None:
+                return mcpapps.visible_to(entry, "model")
+            if whole or not self.list_tools(lane):
+                return True  # the server lists no such tool: it says so itself
+        raise Refused(f"{self.name} keeps changing its tools. Try again.")
 
     def app_answer(self, lane, msg: dict):
         """What to do with the answer to this tool call: keep it with its app for the chat. None: no app."""

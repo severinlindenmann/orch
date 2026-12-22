@@ -412,14 +412,15 @@ def open_for(root: Path, run: str, tid: str, cwd: Path, env: dict) -> Door | NoD
         return NoDoor()
 
 
-def app_call(root: Path, server: str, method: str, params: dict) -> dict:
+def app_call(root: Path, server: str, method: str, params: dict, at: dict | None) -> dict:
     """One call of an app to its server (mcpapps.call checked and logged it): a connection of its own, since
-    the helper's run may be long over. The MCP result; raises when there is none."""
+    the helper's run may be long over. `at`: the source and address the app came from; only that server is
+    called. The MCP result; raises when there is none."""
     from orch import mcpdoor_up, runs
 
     door = Door(root, "app", "", Path(root), runs._agent_environ(Path(root)), only=server)
     up = door.upstreams.get(server)
-    if up is None:
+    if up is None or up.target != at:
         raise Refused(f"{server} is not connected here.")
     if method == "tools/call" and params.get("name") in up.blocked:
         raise Refused(f"This tool of {server} is blocked in this workspace.")
