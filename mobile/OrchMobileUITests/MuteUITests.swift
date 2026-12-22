@@ -18,10 +18,10 @@ final class MuteUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
         app.navigationBars.buttons.firstMatch.tap()
         let banner = app.descendants(matching: .any)["mute-all-banner"].firstMatch
-        XCTAssertTrue(banner.waitForExistence(timeout: 5))
+        XCTAssertTrue(banner.waitForExistence(timeout: 20))
         app.buttons["mute-all-off"].tap()
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: banner)
-        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 20), .completed)
     }
 
     func testWorkspaceMuteShowsOnRow() {
@@ -102,6 +102,9 @@ final class MuteUITests: XCTestCase {
     }
 
     func testMuteAllShowsBannerAcrossScreens() {
+        // On a slow CI runner one lookup of the banner took 4.2 s, so a 5 s wait ended before the second look although
+        // the banner was gone within a second of the tap (ORCH-4765, seen in the recording).
+        let lookup: TimeInterval = 20
         let app = XCUIApplication()
         let arguments = ["-relayMode", "mock", "-seedPaired", "YES", "-mockPersistMuteAll", "YES"]
         app.launchArguments = ["-resetState", "YES"] + arguments
@@ -117,23 +120,23 @@ final class MuteUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
         app.navigationBars.buttons.firstMatch.tap()
         let banner = app.descendants(matching: .any)["mute-all-banner"].firstMatch
-        XCTAssertTrue(banner.waitForExistence(timeout: 5))
+        XCTAssertTrue(banner.waitForExistence(timeout: lookup))
         let room = app.buttons["room-ws_pilatus001"]
         XCTAssertTrue(room.waitForExistence(timeout: 5))
         room.tap()
         XCTAssertTrue(app.buttons["chat-mute"].waitForExistence(timeout: 5))
         returnToChats(app, workspace: "ws_pilatus001")
-        XCTAssertTrue(banner.waitForExistence(timeout: 5))
+        XCTAssertTrue(banner.waitForExistence(timeout: lookup))
 
         app.terminate()
         app.launchArguments = arguments // Preserve the fake relay's state across the process restart.
         app.launch()
         XCTAssertTrue(room.waitForExistence(timeout: 15))
-        XCTAssertTrue(banner.waitForExistence(timeout: 5))
+        XCTAssertTrue(banner.waitForExistence(timeout: lookup))
         XCTAssertTrue(app.buttons["mute-all-off"].waitForExistence(timeout: 5))
         app.buttons["mute-all-off"].tap()
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: banner)
-        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: lookup), .completed)
     }
 
     private func waitForLabel(_ label: String, on element: XCUIElement) {
