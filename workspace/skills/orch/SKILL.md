@@ -84,7 +84,7 @@ Never wake up just to look whether something finished: wait on the thing itself.
 **End of every run**
 
     orch ticket status <id> done --summary "<what was done and what is left>"   # finished: moves to Review
-    orch ticket summary <id> "<what was done and what is left>"                 # not finished: leave the open steps visible
+    orch ticket summary <id> "<what was done and what is left>"                 # not finished: leave the open steps visible (at most 200 characters)
     orch ticket outcome <id> --changed "<what changed>" --why "<why>"              # shown on the Notes page
 
 When the ticket reaches Review, orch sends its summary and files to the person by itself: add no task for that and don't write that it was sent. Answering a person's message is still your job. Never wait for or claim Done.
