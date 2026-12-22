@@ -307,7 +307,7 @@ def test_what_the_person_typed_is_left_out_of_what_is_kept():
     assert runcard._unecho(b"\r\nAll stored.\r\n", typed) == b"\r\nAll stored.\r\n" and not typed
 
 
-# ------------------------------------------------------------------ any orch command (ORCH-4903, owner picked A)
+# ------------------------------------------------------------------ any orch command (ORCH-4903)
 
 FIX = "orch review security 5670 fixed-by 5728"
 

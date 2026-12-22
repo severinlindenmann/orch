@@ -572,8 +572,8 @@ def _kill(p) -> None:
         p.wait(timeout=5)
 
 
-# a one-time sign-in link orch prints for the person (orch login --setup, --print-launch-url): helpers can read
-# what is kept of a command's output, and must never sign in as the person (ORCH-4903)
+# a one-time sign-in link orch prints for the person (orch login --setup, --print-launch-url): helpers can
+# read what is kept of a command's output, and must never sign in as the person (ORCH-4903)
 _SIGNIN_LINK = re.compile(r"#(?:launch|setup|invite|reset)=[A-Za-z0-9_-]{8,}")
 
 
