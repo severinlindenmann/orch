@@ -204,6 +204,7 @@
   // an open More… stays open while new items redraw the page
   document.addEventListener('toggle', (e) => { const det = e.target; if (!det.matches || !det.matches('[data-more]')) return; if (det.open) F.moreOpen = det.dataset.more; else if (F.moreOpen === det.dataset.more) F.moreOpen = null; }, true);
   document.addEventListener('input', (e) => { if (e.target.matches('[data-composer] [name=text], [data-new] [name=text]') && !V.sending) V.sendId = null; if (e.target.matches('[data-comment]')) e.target.removeAttribute('aria-invalid'); });
+  document.getElementById('picture').addEventListener('close', pictureClear);
   // The message box grows while it is typed in. With a mouse and keyboard Enter sends and Shift+Enter starts a new
   // line; on a touch screen Enter starts a new line and the Send button sends.
   document.addEventListener('input', (e) => { if (e.target.matches('[data-composer] [name=text]')) growBox(); });

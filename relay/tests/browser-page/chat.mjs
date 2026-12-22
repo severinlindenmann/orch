@@ -85,6 +85,8 @@ const wsSend = async (ws, msg) => {
     const mine = page.locator('.msg-row.mine', { has: page.locator(`[data-name="notes-${width}.txt"]`) }).first();
     await mine.waitFor({ timeout: 20000 });
     must((await mine.locator('.thread-line-text').innerText()).includes('first.\nSecond line.'), `${width}: the line break is in the sent message${phone ? '' : ' (Enter sent it)'}`);
+    // the bubble can arrive over the live connection a moment before the send's own answer empties the box
+    await page.waitForFunction(() => document.querySelector('#b-thread [data-composer] [name=text]').value === '', null, { timeout: 20000 });
     must((await box.inputValue()) === '' && Math.abs((await height()) - one) < 2, `${width}: the box is empty and small again`);
     must((await mine.locator('.thread-line-text a').getAttribute('href')) === 'https://example.com/competitor', `${width}: my own address is a link too`);
 
@@ -101,6 +103,8 @@ const wsSend = async (ws, msg) => {
     const [d1] = await Promise.all([page.waitForEvent('download'), dlg.getByRole('button', { name: 'Download' }).click()]);
     must(d1.suggestedFilename() === `Foto Zürich ${width}.png` && fs.readFileSync(await d1.path()).equals(pic), `${width}: the picture opens large and downloads as it was sent`);
     await dlg.getByRole('button', { name: 'Close' }).click();
+    await page.waitForFunction(() => !document.querySelector('#picture img').getAttribute('src') && !document.querySelector('#picture h2').textContent);
+    must(true, `${width}: the closed large view keeps neither the picture nor its name`);
 
     // the file opens
     const [d2] = await Promise.all([page.waitForEvent('download'), mine.locator('button.msg-file').click()]);
