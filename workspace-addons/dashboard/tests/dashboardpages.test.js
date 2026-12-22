@@ -829,8 +829,8 @@ test('ORCH-4319: the add-on list groups every add-on by where it comes from, wit
   assert.match(text(key(p, 'settings-tier-orch')), /Factory/);
   assert.match(text(key(p, 'settings-tier-orch')), /Backup/);
   // every row says where it comes from in words
-  assert.match(text(key(p, 'settings-src-focus')), /Built in/);
-  assert.match(text(key(p, 'settings-src-sync')), /From orch/);
+  assert.ok(!key(p, 'settings-src-focus'), 'the heading says Built in; the row does not repeat it (ORCH-4802)');
+  assert.ok(!key(p, 'settings-src-sync'), 'nor From orch');
   assert.match(text(key(p, 'settings-src-mine')), /From a folder, not checked by orch/);
   // not here yet: Add (the add list with it ticked); here: the switch; Suggested only while it is not added
   assert.equal(key(p, 'settings-add-sync').attrs['data-action'], 'addon-catalog');

@@ -105,7 +105,9 @@ function shRow(r) {
   const head = h('button', {type:'button', className:'mkt-row-a', 'aria-expanded':open, 'aria-controls':open ? 'settings-row-body-' + r.name : null, 'data-action':'settings-addon-open', 'data-name':r.name, 'data-key':'settings-row-open-' + r.name},
     h('span', {className:'chev', 'aria-hidden':'true'}),
     h('span', {className:'grow'}, h('span', {className:'mkt-row-n'}, settingsText('strong', {}, r.label), tags),
-      settingsText('span', {className:'meta'}, r.line), settingsText('span', {className:'mkt-src', 'data-key':'settings-src-' + r.name}, r.tier === 'link' ? lkFrom(r.addon.link) : t[3])));
+      settingsText('span', {className:'meta'}, r.line),
+      // ORCH-4802: a built-in or orch add-on stands under a heading that says so; a row names its source only otherwise
+      r.tier === 'built-in' || r.tier === 'orch' ? null : settingsText('span', {className:'mkt-src', 'data-key':'settings-src-' + r.name}, r.tier === 'link' ? lkFrom(r.addon.link) : t[3])));
   return h('div', {className:'mkt-row' + (open ? ' is-open' : ''), 'data-key':'settings-row-' + r.name, 'data-find':shWords(r), hidden:!shHit(r, shQuery)},
     h('div', {className:'mkt-row-h'}, head, shControl(r)), open ? shRowBody(r) : null);
 }
