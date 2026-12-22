@@ -872,7 +872,7 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
         q = next(x for x in t["questions"] if x.get("id") == asked.get("question_id"))
     except (Refused, OSError, ValueError, KeyError, StopIteration):
         return None
-    labels = [str(o) for o in (q.get("options") or [])]
+    labels = [str(o) for o in (asked.get("options") or q.get("options") or [])]  # as they were sent
     by_id = dict(zip(option_ids(labels), labels, strict=False))
     text = by_id.get(str(a.get("option"))) if a.get("option") != "other" else a.get("text")
     if not isinstance(text, str) or not text.strip():
