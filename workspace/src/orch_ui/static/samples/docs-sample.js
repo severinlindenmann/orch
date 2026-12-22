@@ -2868,6 +2868,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Off never deletes a file. On removes only the lines orch wrote; a line written by hand stays.",
+    "In a workspace several people share, personal skills start off for helpers. Turn on the ones you need.",
     "No AI call: the list and the switches are a program on this computer."
    ],
    "related": [
