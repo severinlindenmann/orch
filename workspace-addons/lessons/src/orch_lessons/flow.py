@@ -36,7 +36,9 @@ _ORCH_SAYS = ("Merge failed on GitHub",)  # orch wrote this send-back itself: no
 
 def rules_file(root: Path) -> Path:
     """The file helpers read as the rules of this workspace."""
-    for name in ("AGENTS.md", "CLAUDE.md"):
+    from orch.adapters import GUIDE_FILES
+
+    for name in GUIDE_FILES:
         if (root / name).is_file():
             return root / name
     return root / "AGENTS.md"
