@@ -35,6 +35,9 @@
   stopped · your login changed"), nothing continues it by itself: it gets one message to carry on at once
   (at most once per CARRY_AGAIN_SECONDS), and the hold is lifted for every other ticket too.
 
+- ORCH-4650: a live session stopped on the tool's own question that it belongs to another account (Usage
+  switched the subscription) is answered: it goes on with the account in use now.
+
 Every action is a line in the ticket's history. Nothing happens while automation is paused (`orch pause`). No
 daemon: a repeating automation script runs the pass. A session with input still waiting to go in, a running
 command (a CI watcher, a test run), helpers of its own still running in the background, a question on its
@@ -93,6 +96,11 @@ GIT_STOP_MINUTES = 30  # ... and stopped (its shell and everything under it) aft
 # ORCH-4139: the agent tool's own git file watcher (`git fsmonitor--daemon run`) under a helper is ended after
 # this long, working or idle; the agent tool starts a fresh one when it needs it.
 WATCHER_STOP_MINUTES = 10
+# ORCH-4651: any other git the agent tool started for itself (status, fetch) has hung after this long; it is
+# stopped under every helper, busy or idle, live or one-step.
+TOOL_GIT_STOP_MINUTES = 20
+# ORCH-4787: others wait in line for a free place: a finished ticket's session quiet this long makes room
+ROOM_SECONDS = 2 * 60
 
 
 def _state_path(root: Path) -> Path:
@@ -268,14 +276,23 @@ def _old_watchers(rec: dict, table: list) -> list[dict]:
     ]
 
 
+def _old_tool_git(rec: dict, table: list) -> list[dict]:
+    limit = TOOL_GIT_STOP_MINUTES * 60
+    return [g for g in runwatch.tool_git(rec.get("agent_pid"), table) if (g.get("seconds") or 0) >= limit]
+
+
 def _stop_watchers(row: dict) -> list[str]:
-    """End each old watcher's git program; its wrapper then ends by itself (`wait $watcher; kill $stopper`).
-    The pid is looked up again first: it must still be a watcher git under the same agent and wrapper,
-    at least as old as seen (never a number that went to another process meanwhile)."""
-    rec = row.get("rec") or {}
-    now = {w["pid"]: w for w in _old_watchers(rec, runwatch._ps_rows())}
+    """End each old watcher's git program; its wrapper then ends by itself (`wait $watcher; ...`)."""
+    return _stop_seen(row["watchers"], _old_watchers(row.get("rec") or {}, runwatch._ps_rows()))
+
+
+def _stop_seen(seen: list[dict], again: list[dict]) -> list[str]:
+    """End the git programs in `seen`; how long each ran. `again` is a fresh look at the same helper: the pid
+    must still be such a git under the same agent and wrapper, at least as old as seen (never a number that
+    went to another process meanwhile)."""
+    now = {w["pid"]: w for w in again}
     stopped = []
-    for w in row["watchers"]:
+    for w in seen:
         c = now.get(w["pid"])
         if not c or c["wrapper"] != w["wrapper"] or (c["seconds"] or 0) < (w["seconds"] or 0):
             continue
@@ -284,8 +301,8 @@ def _stop_watchers(row: dict) -> list[str]:
     return stopped
 
 
-def limit_of(root: Path, rec: dict) -> dict | None:
-    """The usage-limit stop a live session shows (the last answer in its saved conversation), or None."""
+def transcript_of(root: Path, rec: dict) -> Path | None:
+    """The saved conversation of a live session, or None when it is not known."""
     sid = rec.get("session")
     if not rec.get("agent"):
         return None
@@ -299,17 +316,23 @@ def limit_of(root: Path, rec: dict) -> dict | None:
         if not isinstance(sid, str):
             return None
     try:
-        path = adapters.transcript_path(
+        return adapters.transcript_path(
             rec["agent"], sid, root, folder=runs.workdir_for(root, rec, rec["ticket"])
         )
-    except Exception:  # noqa: BLE001 - an unknown tool or copy: no limit seen
+    except Exception:  # noqa: BLE001 - an unknown tool or copy
         return None
-    return limitstop.from_transcript(path)
 
 
-def plan(root: Path, now: float | None = None, only: str | None = None) -> list[dict]:
+def limit_of(root: Path, rec: dict) -> dict | None:
+    """The usage-limit stop a live session shows (the last answer in its saved conversation), or None."""
+    path = transcript_of(root, rec)
+    return None if path is None else limitstop.from_transcript(path)
+
+
+def plan(root: Path, now: float | None = None, only: str | None = None, room: bool = False) -> list[dict]:
     """What a pass would do now, one row per live session that needs an action (read-only). only: look at
-    that one ticket's session and nothing else (no resumes, no wakes: the live wrapper's own look)."""
+    that one ticket's session and nothing else (no resumes, no wakes: the live wrapper's own look). room:
+    others wait in line, so a finished ticket's session ends after ROOM_SECONDS (make_room)."""
     now = time.time() if now is None else now
     state = _read_state(root)
     table = runwatch._table()
@@ -320,12 +343,19 @@ def plan(root: Path, now: float | None = None, only: str | None = None) -> list[
     held = limitstop.active(root, now) is not None
     out = []
     for rec in runs_live.records(root):
-        if rec.get("mode") != "live" or runs.state(rec) != "alive" or rec.get("closing"):
-            continue
-        if only is not None and rec["ticket"] != only:
+        if runs.state(rec) != "alive" or (only is not None and rec["ticket"] != only):
             continue
         tid = rec["ticket"]
-        watchers = _old_watchers(rec, table)
+        live_now = rec.get("mode") == "live" and not rec.get("closing")
+        watchers = _old_watchers(rec, table) if live_now else []
+        ending = {w["pid"] for w in watchers}
+        hung_git = [g for g in _old_tool_git(rec, table) if g["pid"] not in ending]
+        if hung_git:  # ORCH-4651: under any helper, also a one-step run; never a reason for anything else
+            key = runs_live.ref(root, tid)
+            row = {"ticket": tid, "key": key, "run": rec["run"], "rec": rec, "tool_git": hung_git}
+            out.append({**row, "action": "stop_tool_git"})
+        if not live_now:
+            continue
         if watchers:  # ORCH-4139: under any helper, working or idle; never a reason for anything else
             key = runs_live.ref(root, tid)
             out.append(
@@ -338,6 +368,10 @@ def plan(root: Path, now: float | None = None, only: str | None = None) -> list[
                     "watchers": watchers,
                 }
             )
+        if only is None and runs_live.account_question(root, rec) is not None:  # the wrapper looks itself
+            key = runs_live.ref(root, tid)
+            out.append({"ticket": tid, "key": key, "run": rec["run"], "action": "account", "rec": rec})
+            continue
         live = rec.get("live") or {}
         since = _ts(live.get("since"))
         stuck_working = (
@@ -392,6 +426,9 @@ def plan(root: Path, now: float | None = None, only: str | None = None) -> list[
         if quiet is None:
             continue
         row = {"ticket": tid, "key": _key(t), "run": rec["run"], "idle_seconds": quiet, "rec": rec, "t": t}
+        if room and t.get("status") in FINISHED and quiet >= ROOM_SECONDS:
+            out.append({**row, "action": "end", "why": "finished"})
+            continue
         if addons.scheduled_by_addon(t):
             # ORCH-4349: a role's run is over when it goes quiet; never reminded or started fresh, its
             # schedule starts the next run. Its warm session ends like a finished ticket's.
@@ -522,9 +559,18 @@ def _wake(root: Path, row: dict) -> str | None:
     if not tickets.wake_wait(root, tid, row["w"], BY):  # only the fired wait goes (ORCH-4656), once
         return None
     runs.pending_add(root, tid, BY, "event", wake_text(row, root), VIA)
+    from orch import spaces_work
+
     try:
-        r = runs.start(root, tid, runs_live.AUTOMATION_BY)
-        how = f"run {r['run']}"
+        # ORCH-4502: a ticket of a space keeps to its helper limit; with no room it waits for a free one
+        got = spaces_work.start_or_line(root, tid, runs_live.AUTOMATION_BY)
+        if got == "line":
+            how = f"it {spaces_work.FREE_WORDS} of its space"
+        elif got == "started":
+            how = "a helper of its space"
+        else:
+            r = runs.start(root, tid, runs_live.AUTOMATION_BY)
+            how = f"run {r['run']}"
     except runs.Busy:
         how = "it waits in line for a free slot"
     except Exception as e:  # noqa: BLE001 - the reason goes into the history
@@ -537,11 +583,37 @@ def _wake(root: Path, row: dict) -> str | None:
     return f"Started the helper again: {row['other']}, {what} ({how})."
 
 
+FINISHED_LINE = "Ended the helper's session: the ticket is finished and it was quiet for {}."
+
+
+def make_room(root: Path, now: float) -> list[dict]:
+    """ORCH-4787: others wait in line for a free place: end each finished ticket's session that is quiet at
+    its prompt for ROOM_SECONDS, by the rules of plan() (never one with a running command, input on its way
+    or a person typing to it). Nothing while no start could go anyway (load, disk, the usage limit)."""
+    if runs_live._held(root) is not None or procs.helpers_busy(root) is not None:
+        return []
+    out = []
+    for rec in runs_live.records(root):
+        tid = rec["ticket"]
+        if rec.get("mode") != "live" or runs_live._status(root, tid) not in FINISHED:
+            continue
+        for row in plan(root, now, only=tid, room=True):
+            if row["action"] != "end" or row["why"] != "finished" or not _end(root, row):
+                continue
+            line = FINISHED_LINE.format(runwatch.span(row.get("idle_seconds")))
+            with contextlib.suppress(Exception):
+                tickets.log(root, tid, line, BY)
+            out.append({"ticket": tid, "key": row["key"], "action": "end", "done": True, "text": line})
+    return out
+
+
 def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
     """ORCH-4298: only the wakes of a pass (a ticket that waits on another ticket or on a pull request), for
     the background pass that runs in every workspace (once a minute): before, only a full `orch run tend`
     (a repeat set up by hand) started them, so in most workspaces a start-after wait never fired. The same
-    rules as the full pass: nothing while paused or while the usage limit holds, a ticket starts once."""
+    rules as the full pass: nothing while paused or while the usage limit holds, a ticket starts once.
+    ORCH-4787: it also moves the line for a free helper place, so a free place is filled within a minute;
+    "queue" says who still waits in it."""
     now = time.time() if now is None else now
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": []}
@@ -561,7 +633,22 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                 with contextlib.suppress(Exception):
                     tickets.log(root, row["ticket"], line, BY)
             done.append({**public, "done": True, "text": line})
-    return {"paused": False, "actions": done, "queue": []}
+        if (
+            not dry_run
+        ):  # ORCH-4502: tickets waiting for a free helper of their space start once there is room
+            from orch import spaces_work
+
+            with contextlib.suppress(Exception):
+                for r in spaces_work.start_line(root):
+                    done.append(
+                        {"ticket": r["ticket"], "key": r["key"], "action": "space-line", "done": r["done"]}
+                    )
+            if runs_live.waiting_line(root):
+                done += make_room(root, now)
+                for tid in runs_live.start_waiting(root, quick=True):
+                    key = runs_live.ref(root, tid)
+                    done.append({"ticket": tid, "key": key, "action": "start", "done": True})
+    return {"paused": False, "actions": done, "queue": queue(root)}
 
 
 def wake_text(row: dict, root: Path | None = None) -> str:
@@ -742,6 +829,8 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
                 line = limitstop.stopped_text(row["info"])
         elif action == "unlimit":
             limitstop.forget(root, [tid])
+        elif action == "account":
+            line = runs_live.answer_account(root, tid, row["run"]) or ""
         elif action == "carry":
             line = _carry(root, row, now)
             state[f"carry:{tid}"] = {"run": row["run"], "at": _iso(now)}
@@ -749,7 +838,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             line = _resume(root, row)
         elif action == "end" and _end(root, row):
             if row["why"] == "finished":
-                line = f"Ended the helper's session: the ticket is finished and it was quiet for {quiet}."
+                line = FINISHED_LINE.format(quiet)
             elif row["why"] == "scheduled":
                 line = (
                     f"Ended the helper's session: its run is over and it was quiet for {quiet}; the next run "
@@ -781,6 +870,12 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             stopped = _stop_watchers(row)
             if stopped:  # no ticket line: the agent tool may start a new one, ended again later
                 text_ = f"Ended the helper's git file watcher (running {', '.join(stopped)})."
+                done.append({**public, "done": True, "text": text_})
+            continue
+        elif action == "stop_tool_git":
+            stopped = _stop_seen(row["tool_git"], _old_tool_git(row["rec"], runwatch._ps_rows()))
+            if stopped:  # no ticket line: the tool's own step, not the helper's work
+                text_ = f"Stopped a hung git step of the helper's own tool (running {', '.join(stopped)})."
                 done.append({**public, "done": True, "text": text_})
             continue
         elif action == "forget":
@@ -963,9 +1058,11 @@ WORDS = {
     "resume": "started again (the usage limit reset)",
     "carry": "sent on (the account was switched at the usage limit)",
     "switched": "no longer held (the account was switched on this computer)",
+    "account": "sent on (its question about the account answered)",
     "flag_git": "noted: a git step seems to hang",
     "stop_git": "a hung git step stopped",
     "stop_watcher": "its git file watcher ended (over 10 min)",
+    "stop_tool_git": "a hung git step of its own tool stopped (over 20 min)",
 }
 
 

@@ -117,7 +117,9 @@ test('Send back on the ticket page opens the feedback box: words, screenshots, f
   assert.ok(opts, 'the shared feedback box opens');
   assert.equal(opts.sendLabel, 'Keep working');
   assert.equal(opts.voice, true, 'a Record button');
-  for (const kind of ['png', 'webm', 'm4a', 'ogg', 'md']) assert.ok(opts.accept.includes(kind), kind);
+  assert.equal(opts.accept, '*', 'any type (ORCH-3941)');
+  for (const kind of ['png', 'webm', 'm4a', 'ogg', 'md', 'html', 'zip']) assert.ok(!opts.refuse.includes(kind), kind);
+  for (const kind of ['exe', 'docm', 'doc']) assert.ok(opts.refuse.includes(kind), kind);
   assert.equal(opts.maxBytes, 25 * 1024 * 1024, 'the same limit as every ticket file');
   assert.ok(nodes(editor).some(n => n.tag === 'p' && n.children.includes('What should change?')));
   // words only: one ticket.changes, nothing attached
@@ -394,15 +396,16 @@ test('O-12 improved: a task is edited in place; what was typed survives render()
   c.window.orch.toast = (text, kind) => { if (kind === 'error') errors.push(text); };
   vm.runInContext(source.slice(source.indexOf('// A change request (origin'), source.indexOf('// "+ Add task"')), c);
   const nodes = n => n && typeof n === 'object' ? [n, ...n.children.flatMap(nodes)] : [];
-  const draw = () => { const all = c.taskRows(t).flatMap(nodes); return {all, title:all.find(n => n.attrs['data-key'] === 'task-title-c1'), input:all.find(n => n.tag === 'input'), row:all.find(n => n.attrs['data-key'] === 'task-c1')}; };
+  const draw = () => { const all = c.taskRows(t).flatMap(nodes); return {all, title:all.find(n => n.attrs['data-key'] === 'task-title-c1'), input:all.find(n => n.tag === 'input'), row:all.find(n => n.attrs['data-key'] === 'task-c1'), grip:all.find(n => n.attrs.className === 'menu-grip')}; };
   let ui = draw();
   assert.equal(ui.title.tag, 'button');
-  assert.equal(ui.row.attrs.draggable, 'true');
+  assert.equal(ui.grip.attrs.draggable, 'true');
+  assert.equal(ui.row.attrs.draggable, undefined, 'the words of a row can be marked');
   ui.title.onclick();
   ui = draw();
   assert.equal(ui.input.attrs['data-key'], 'task-edit-t_test-c1');
   assert.equal(ui.input.value, 'Try this');
-  assert.equal(ui.row.attrs.draggable, null, 'a row being edited is not dragged');
+  assert.equal(ui.grip.attrs.draggable, null, 'a row being edited is not dragged');
   ui.input.value = 'Try that'; ui.input.listeners.input(); ui.input.listeners.focusin();
   assert.ok(locks.has('task-edit-t_test-c1'), 'the field is not redrawn while it is used');
   ui = draw();  // the background refresh

@@ -109,9 +109,9 @@
   root.addEventListener('click', e => { const go = e.target.closest('[data-go]'); if (go) showTab(go.dataset.go); });
 
   /* ---------- the one feedback box, with the ticket page's limits (FEEDBACK_BOX in pages/ticket.js) ---------- */
-  const BOX = {accept: ['txt', 'md', 'csv', 'tsv', 'json', 'log', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'webm', 'ogg', 'm4a', 'mp3', 'wav', 'pdf', 'docx', 'xlsx', 'pptx', 'odt', 'rtf'],
+  const BOX = {accept: '*', refuse: ['exe', 'msi', 'bat', 'cmd', 'dmg', 'pkg', 'doc', 'docm', 'xls', 'xlsm', 'ppt', 'pptm'],  // ORCH-3941: any type but one that runs
     maxFiles: 10, maxBytes: 25 * 1024 * 1024, interrupt: false, voice: true, layout: 'box', label: 'Add to this ticket', attachLabel: 'Choose files', sendLabel: 'Add to ticket',
-    acceptError: 'Only text files, pictures, voice recordings, PDF and Office documents can be added.', dropLabel: 'Drop to add to ' + T.key};
+    acceptError: 'A program or an Office file with macros cannot be added.', dropLabel: 'Drop to add to ' + T.key};
   const host = el('div'); host.id = 'dz-box';
   const limits = el('p', 'meta dz-limits', 'Up to 10 files, 25 MB each');  // shows only with an error (draft.css)
   let comp, undoLast = null, tellNext = false;
