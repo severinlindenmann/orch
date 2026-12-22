@@ -554,13 +554,16 @@ final class MacActions {
     }
 }
 
+/// One second for a browser's answer, not the system's two minutes: this runs on the thread that also handles Stop.
+func macQuickScript(_ line: String) -> String { "with timeout of 1 second\n\(line)\nend timeout" }
+
 /// The front tab of a browser: title and address (Automation permission; Firefox has no AppleScript for tabs).
 func macFrontTab(_ bundle: String) -> [String: String]? {
     let browsers = ["com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser"]
-    guard browsers.contains(bundle), let title = frontTabTitle(bundle) else { return nil }
+    guard browsers.contains(bundle), let title = frontTabTitle(bundle, quick: true) else { return nil }
     let what = bundle == "com.apple.Safari" ? "URL of current tab of front window" : "URL of active tab of front window"
     var err: NSDictionary?
-    let url = NSAppleScript(source: "tell application id \"\(bundle)\" to if (count of windows) > 0 then get \(what)")?
+    let url = NSAppleScript(source: macQuickScript("tell application id \"\(bundle)\" to if (count of windows) > 0 then get \(what)"))?
         .executeAndReturnError(&err).stringValue ?? ""
     return ["title": String(title.prefix(300)), "url": String(url.prefix(2048))]
 }

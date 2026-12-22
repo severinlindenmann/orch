@@ -254,6 +254,7 @@ final class MacScreenTree<Node> {
     private var calls = 0
     private var visits = 0
     private(set) var cut = false
+    private var full = false
     private(set) var elements: [String: Node] = [:]
 
     init(deadline: Double, attribute: @escaping (Node, String) -> Any?,
@@ -274,6 +275,14 @@ final class MacScreenTree<Node> {
     }
 
     func text(_ e: Node, _ name: String) -> String? { value(e, name) as? String }
+
+    /// The last look before a result goes out. It works after the read hit a limit (a long page is given in part),
+    /// but never after a stop. Each call is bounded by the provider's own timeout.
+    func recheck(_ e: Node, _ name: String) -> Any? {
+        guard allowed() else { return nil }
+        let result = attribute(e, name)
+        return allowed() ? result : nil
+    }
 
     func frame(_ e: Node) -> CGRect? {
         guard let p = value(e, kAXPositionAttribute) as? CGPoint,
@@ -312,7 +321,7 @@ final class MacScreenTree<Node> {
         var size = 0
         func walk(_ e: Node, _ d: Int, _ label: String) -> String? {
             guard live(), d <= depth else { return nil }
-            guard visits < 1500, items.count < 1500, size < 56 * 1024 else { cut = true; return nil }
+            guard visits < 1500, items.count < 1500, size < 56 * 1024 else { full = true; cut = true; return nil }
             visits += 1
             let role = text(e, kAXRoleAttribute) ?? ""
             // Embedded web areas can belong to a different site; never walk them under the top page's allowance.
@@ -351,9 +360,9 @@ final class MacScreenTree<Node> {
             return role == "AXStaticText" ? str : nil
         }
         _ = walk(root, 0, "")
-        if !live() { out["cut"] = "slow" }
+        if full || visits >= 1500 { out["cut"] = "long" } else if !live() { out["cut"] = "slow" }
         // An active browser page must still be exactly the page we selected, not a replacement after navigation.
-        if let address = address, text(root, "AXURL") != address {
+        if let address = address, recheck(root, "AXURL") as? String != address {
             elements = [:]; return ["items": [], "cut": "page_changed"]
         }
         out["items"] = items
@@ -723,7 +732,7 @@ final class MacControl: MacControlHandler {
                 let focus = browser ? tree.value(app, kAXFocusedUIElementAttribute) as! AXUIElement? : nil
                 var out = tree.read(window: win, focus: focus, address: address, depth: depth)
                 // Drop a read from a window which lost focus while the worker was running.
-                if let current = tree.value(app, kAXFocusedWindowAttribute) as! AXUIElement?, CFEqual(win, current) {
+                if let current = tree.recheck(app, kAXFocusedWindowAttribute) as! AXUIElement?, CFEqual(win, current) {
                     out["app"] = appName
                     continuation.resume(returning: (out, tree.elements))
                 } else { continuation.resume(returning: (["items": [], "cut": "window_changed"], [:])) }
@@ -858,6 +867,30 @@ private func macScreenTreeSelftest(_ check: (Bool, String) -> Void) {
     wide.now = { clock }
     _ = wide.read(window: "window", focus: nil, address: nil, depth: 1)
     check(childCalls == 1499, "screen: visited-node budget bounds an endless list even when nodes emit no items")
+
+    var scriptError: NSDictionary?
+    check(NSAppleScript(source: macQuickScript("if 1 > 0 then get \"tab\""))?.executeAndReturnError(&scriptError).stringValue == "tab",
+          "screen: the browser question has a time limit and still answers")
+
+    // A long or slow page is given in part; a page that changed, or a stop, after the limit gives nothing.
+    func partial(url: String, stop: Bool) -> [String: Any] {
+        clock = 0
+        var urlNow = address
+        let t = MacScreenTree<String>(deadline: 1.5, attribute: { e, key in
+            if e == "late" { clock = 2; urlNow = url }
+            return key == "AXURL" && e == "page" ? urlNow : nodes[e]?[key]
+        }, child: { e, i in e == "page" && i < 2 ? ["text", "late"][i] : nil }, same: ==)
+        t.now = { clock }
+        t.allowed = { !(stop && clock >= 2) }
+        return t.read(window: "window", focus: "text", address: address, depth: 12)
+    }
+    let part = partial(url: address, stop: false)
+    check((part["items"] as? [[String: Any]])?.contains { $0["value"] as? String == "Allowed page content" } == true
+          && part["cut"] as? String == "slow", "screen: a slow page is given in part")
+    check((partial(url: "https://example.com/next", stop: false)["items"] as? [[String: Any]])?.isEmpty == true,
+          "screen: a page that changed after the limit gives nothing")
+    check((partial(url: address, stop: true)["items"] as? [[String: Any]])?.isEmpty == true,
+          "screen: a stop after the limit gives nothing")
 
     // A slow provider occupies a worker, while a Stop scheduled on the main queue is processed.
     let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0), finished = DispatchSemaphore(value: 0)
