@@ -372,6 +372,8 @@ class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version, sys_version = "orch", ""
     server: _Server
+    streaming = False  # this answer is an event stream that has begun
+    asked: dict | None = None
 
     def log_message(self, *a):  # noqa: ANN002 - never on the run's terminal
         pass
@@ -381,6 +383,13 @@ class _Handler(BaseHTTPRequestHandler):
     def plain(
         self, status: int, body: bytes = b"", ctype: str = "text/plain", extra: dict | None = None
     ) -> None:
+        if self.streaming:  # the call waited for a sign-in: its answer goes into the open stream
+            if ctype == "application/json":
+                self.event(body)
+                return self.end_stream()
+            if self.asked is not None:
+                self.event(dump(failed(self.asked, f"The server answered {status}.")))
+            return self.end_stream()
         self.send_response(status)
         for k, v in (extra or {}).items():
             self.send_header(k, v)
@@ -396,6 +405,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def stream(self, extra: dict | None = None) -> None:
         """Start an event stream; then event()/note(), and end_stream()."""
+        if self.streaming:
+            return
+        self.streaming = True
         self.send_response(200)
         for k, v in (extra or {}).items():
             self.send_header(k, v)
@@ -415,6 +427,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def note(self) -> None:
         self._chunk(b": waiting\n\n")
+
+    def beat(self) -> None:
+        """The helper's call waits for a person: a tool that takes a stream hears that orch is still there."""
+        if "text/event-stream" in (self.headers.get("Accept") or "").lower():
+            self.stream()
+            self.note()
 
     def end_stream(self) -> None:
         self.wfile.write(b"0\r\n\r\n")
@@ -446,6 +464,7 @@ class _Handler(BaseHTTPRequestHandler):
         }
 
     def do_POST(self) -> None:
+        self.streaming, self.asked = False, None
         up = self._upstream()
         if up is None:
             return
@@ -458,7 +477,7 @@ class _Handler(BaseHTTPRequestHandler):
         except BadMessage as e:
             err = {"code": -32600, "message": f"orch did not pass this on: {e}"}
             return self.message({"jsonrpc": "2.0", "id": None, "error": err}, status=400)
-        call = None
+        call, self.asked = None, msg if is_request(msg) else None
         if msg.get("method") == "tools/call":
             call = Call(self.server.door, up.name, msg)
             tool = msg["params"]["name"]
@@ -475,6 +494,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self.message(failed(msg, str(e)))
             else:
                 self.plain(202)
+        except OSError:  # the helper went away while its call waited
+            self.close_connection = True
         finally:
             if call is not None:
                 call.end("no-answer")

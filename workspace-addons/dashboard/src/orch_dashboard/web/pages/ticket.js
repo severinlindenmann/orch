@@ -3346,6 +3346,7 @@ function detail(t) {
   // Send back under the result. The full history is on Activity, the chat on Ticket chat; the conversation (O-07
   // improved) on its own tab beside Overview.
   const overview = [
+    typeof serverSigninNotices === 'function' ? serverSigninNotices(t) : null,
     ticketBringBackRow(t),
     ticketPreviewServices(t),
     fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,

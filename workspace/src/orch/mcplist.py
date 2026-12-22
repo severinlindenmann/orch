@@ -510,6 +510,8 @@ def _toml_str(s: str) -> str:
 def _toml(v) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
     if isinstance(v, str):
         return _toml_str(v)
     if isinstance(v, list):
@@ -664,7 +666,7 @@ def toml_table(names: list[str], run: str, own: dict[str, dict], strict: bool) -
     server of the same name would be merged with orch's (its keys and tool filters, or a tool that does not
     start at all), so orch's gets another name there. The run's key is named, never written (a command line is
     readable by other programs)."""
-    from orch import mcpdoor
+    from orch import mcpdoor, mcpwaits
 
     table: dict = {name: _off(server) for name, server in own.items()} if strict else {}
     renamed: dict[str, str] = {}
@@ -680,6 +682,7 @@ def toml_table(names: list[str], run: str, own: dict[str, dict], strict: bool) -
             "url": _door(run, name),
             "enabled": True,
             "bearer_token_env_var": mcpdoor.KEY_ENV,
+            "tool_timeout_sec": mcpwaits.WAIT + 300,  # a call may wait for the person to sign in again
         }
     return table, renamed
 

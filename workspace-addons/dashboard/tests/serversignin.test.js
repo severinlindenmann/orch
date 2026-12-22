@@ -168,3 +168,24 @@ test('an https way back: nothing to paste, the window goes on by itself, the sta
   await s.press('Use another account');
   assert.deepEqual(s.calls.at(-1).args, {name:'docs', at:'https://ws-orch.example.org', another:true});
 });
+
+test('Sign in again: Home, the ticket and its chat say who waits and until when; a shared copy says nothing', () => {
+  const s = setup(() => ({state:'link', link:LINK}));
+  const soon = new Date(Date.now() + 200000).toISOString(), past = new Date(Date.now() - 1000).toISOString();
+  const T = {id:'t_abcdef', key:'ORCH-12', title:'Order the food', status:'in_progress'};
+  Object.assign(s.c, {array:v => Array.isArray(v) ? v : [], tickets:() => [T], href:id => '#ticket/' + id,
+    blockedRow:(key, kind, what, why, action) => { const n = node('div'); n.append(what, ...[why].flat().filter(Boolean).map(x => typeof x === 'string' ? Object.assign(node('#text'), {textContent:x}) : x), action); return n; }});
+  const row = (until, waiting = true) => ({name:'shop', label:'Migros Online', waits:[{ticket:T.id, until, waiting}]});
+  s.c.state.signins = [row(soon)];
+  const home = s.c.serverSigninRow(s.c.serverSignins()[0]);
+  assert.match(home.text, /Migros Online needs you to sign in again\.A helper waits until 11:26: .*Order the food.*Sign in again/);
+  assert.match(s.c.serverSigninNotices(T)[0].text, /The helper waits until 11:26\. After that it goes on without Migros Online\./);
+  assert.match(s.c.serverSigninNotices(T, {chat:true})[0].text, /Your answer goes on as soon as you sign in\./);
+  assert.equal(s.c.serverSigninNotices({...T, id:'t_other1'}).length, 0);
+  assert.equal(s.c.serverSigninNotices({...T, status:'done'}).length, 0);
+  s.c.state.signins = [row(past)];  // the time is over and the page was not read again yet
+  assert.match(s.c.serverSigninNotices(T)[0].text, /The helper went on without it at 11:26\. Sign in, and it can use Migros Online again\./);
+  assert.match(s.c.serverSigninRow(row(past)).text, /The helper went on without it/);
+  s.c.snapshot = true;
+  assert.equal(s.c.serverSigninNotices(T).length, 0);
+});

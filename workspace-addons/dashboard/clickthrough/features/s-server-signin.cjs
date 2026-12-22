@@ -1,9 +1,10 @@
 // ORCH-4619: sign in to an MCP server from the Skills page, against the stand-in server of server.py. The browser comes
 // back by itself, or (another computer) the person pastes the address of the last page. Nothing is kept before the person
-// says whose account it is. The service's sign-in page is played here: it is never a real one.
+// says whose account it is. Then the sign-in runs out while a helper waits: one Sign in again button on Home and on the
+// ticket, and signing in takes both away. The service's sign-in page is played here: it is never a real one.
 module.exports = {
   name: 'Skills: sign in to an MCP server, see the account, use it',
-  covers: ['mcp.signin.start', 'mcp.signin.status', 'mcp.signin.paste', 'mcp.signin.keep', 'mcp.signin.cancel'],
+  covers: ['page:home', 'mcp.signin.start', 'mcp.signin.status', 'mcp.signin.paste', 'mcp.signin.keep', 'mcp.signin.cancel'],
   async run({ page, open, reload, act, must, orch, python, workspace, until, standins, addonOn, addonOff, shot }) {
     addonOn('skills');
     orch('mcp', 'add', 'shop', '--url', standins.mcp + '/mcp', '--label', 'Shop');
@@ -62,6 +63,45 @@ module.exports = {
     await frame.getByRole('tab', { name: /services/i }).click();
     await row.getByText('Signed in as anna@example.ch').waitFor({ timeout: 30000 });
     await shot('row');
+    // 4. it runs out while a helper uses it (the record orch's MCP door writes): Sign in again on the ticket and on Home
+    const waits = `import sys, time
+from pathlib import Path
+from orch import mcpsignin, mcpwaits, tickets
+root = Path(sys.argv[1])
+mcpsignin._save(root, {**mcpsignin.read(root, "shop"), "state": mcpsignin.AGAIN})
+t = next(t for t in tickets.list_all(root) if t["status"] == "open")
+mcpwaits.begin(root, "r_demo", "shop", t["id"], time.time() + 300)
+mcpwaits.begin(root, "r_chat", "shop", tickets.ensure_general(root, "human:owner"), time.time() + 400)
+print(t["id"])`;
+    const tid = python(waits, workspace).trim();
+    await open('#ticket/' + tid);
+    const notice = page.locator('[data-key="ticket-signin-shop"]');
+    await notice.getByText('Shop needs you to sign in again.').waitFor({ timeout: 20000 });
+    must(/The helper waits until \d\d:\d\d\. After that it goes on without Shop\./.test(await notice.innerText()), 'the ticket does not say how long the helper waits: ' + await notice.innerText());
+    await shot('again-ticket');
+    await open('#chat');
+    const inChat = page.locator('[data-key="chat-signin-shop"]');
+    await inChat.waitFor({ timeout: 20000 });
+    must(/Your answer goes on as soon as you sign in\./.test(await inChat.innerText()), 'Chat does not say its answer waits');
+    await shot('again-chat');
+    await open('#home');
+    const need = page.locator('[data-key="signin-again-shop"]');
+    await need.waitFor({ timeout: 20000 });
+    const count = Number(await page.locator('[data-key="blocked-count"]').innerText());
+    must(/A helper waits until/.test(await need.innerText()), 'Home does not say a helper waits');
+    await shot('again-home');
+    await act('mcp.signin.start', () => need.getByRole('button', { name: 'Sign in again' }).click());
+    await dlg.getByText('anna@example.ch').waitFor({ timeout: 30000 });
+    await act('mcp.signin.keep', () => dlg.getByRole('button', { name: 'Use this account' }).click());
+    await dlg.getByText(/^Signed in to Shop\. The helper goes on with /).waitFor({ timeout: 20000 });
+    await dlg.getByRole('button', { name: 'Done' }).click();
+    await need.waitFor({ state: 'detached', timeout: 20000 });
+    const after = page.locator('[data-key="blocked-count"]');
+    must(!(await after.count()) || Number(await after.innerText()) === count - 1, 'the Blocked number did not go down');
+    await open('#chat');
+    must(!(await inChat.count()), 'Chat still says it needs a sign-in');
+    await open('#ticket/' + tid);
+    must(!(await notice.count()), 'the ticket still says it needs a sign-in');
     python('import sys; from pathlib import Path; from orch import mcpsignin; mcpsignin.forget(Path(sys.argv[1]), "shop")', workspace);
     orch('mcp', 'remove', 'shop');
     await addonOff('skills');

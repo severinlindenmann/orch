@@ -51,6 +51,7 @@ OPS = ("start", "status", "paste", "keep", "cancel")
 PASTE_MAX = 8192
 SESSION_ENV = "ORCH_MCP_PAGE_SESSION"  # a hash of the dashboard session of the page that asks
 KEPT = ("link", "way", "session")  # of the attempt, while its state changes
+GUARD_LOOK = 1  # seconds between two looks at a held sign-in
 LINK_WAIT = 4  # seconds a start waits for its link before the page asks again
 
 
@@ -375,6 +376,7 @@ def work(root: Path, name: str, another: bool = False, at: str | None = None) ->
             _take(root, d, name, sid, address)
         elif not over():
             _set(d, sid, "failed", error="The sign-in took longer than 10 minutes. Try again.")
+        _guard(d, sid)
     except Refused as e:
         _set(d, sid, "failed", error=str(e)[:300])
         return 1
@@ -386,6 +388,47 @@ def work(root: Path, name: str, another: bool = False, at: str | None = None) ->
             with contextlib.suppress(OSError):
                 sock.close()
     return 0
+
+
+def _guard(d: Path, sid: str) -> None:
+    """A held sign-in ends by itself: the worker stays until the person said yes or no, else drops it."""
+    while True:
+        with _lock(d):
+            doc = _load(d / "state.json")
+            if not doc or doc.get("id") != sid or doc.get("state") not in ("checking", "confirm"):
+                return
+            if _status_old(doc):
+                _drop(d, "held.json")
+                why = "Nobody confirmed the account in 10 minutes. Sign in again."
+                out = {"schema": SCHEMA, "id": sid, "state": "failed", "error": why, "at": time.time()}
+                return _write(d / "state.json", out)
+        _beat(d)
+        time.sleep(GUARD_LOOK)
+
+
+def held(root: Path) -> list[dict]:
+    """The held sign-ins of this workspace, for hiding them in output (mcpsignin.needles). One whose worker
+    was killed and that is too old is removed here."""
+    from orch import home as orch_home
+
+    out = []
+    with contextlib.suppress(OSError, Refused):
+        for p in sorted((orch_home.key_dir(Path(root), create=False) / "mcp-web").glob("*/held.json")):
+            doc = _load(p)
+            if doc and _status_old(doc):
+                _drop(p.parent, p.name)
+            elif doc:
+                out.append(doc)
+    return out
+
+
+def forget(root: Path, name: str) -> None:
+    """Signed out or removed: a sign-in that is still going on ends too, nothing of it stays."""
+    from orch import mcpback
+
+    d = _dir(root, name)
+    with _lock(d):
+        _drop(d, "held.json", mcpback.ANSWER, "state.json")
 
 
 def dispatch(
