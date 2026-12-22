@@ -11,7 +11,7 @@ module.exports = {
   name: 'The chat comes along: follows the page, waits for unsent words, pin, other chats, phone',
   covers: ['page:ticket'],
   async run({ page, open, must, orch, python, shot }) {
-    const made = [['Plan the autumn newsletter', 'The draft has four parts. Which photo goes on top?'], ['Order new shop signs', 'Two offers are in, the cheaper one needs ten days.']]
+    const made = [['Plan the autumn newsletter', 'The draft has four parts. Which photo goes on top?'], ['Order new shop posters', 'Two offers are in, the cheaper one needs ten days.']]
       .map(([title, text]) => ({ title, text, id: idOf(orch('ticket', 'new', title)) }));
     must(made.every(m => m.id), 'the tickets were not made');
     const [a, b] = made;
@@ -121,9 +121,9 @@ module.exports = {
     await shows(a, 'the panel did not come back after the Chat page');
 
     // Review: the chat comes along with the card, and the card alone asks the question
-    orch('ask', b.id, 'Which shop makes the signs?', '--option', 'The cheaper one', '--option', 'The faster one', '--recommend', 'The cheaper one');
+    orch('ask', b.id, 'Which shop makes the posters?', '--option', 'The cheaper one', '--option', 'The faster one', '--recommend', 'The cheaper one');
     await open('#review?card=' + encodeURIComponent('core:q:' + b.id + ':q1'));
-    await page.locator('.swipe-card:not(.under):not(.under2)', { hasText: 'Which shop makes the signs?' }).waitFor({ timeout: 20000 });
+    await page.locator('.swipe-card:not(.under):not(.under2)', { hasText: 'Which shop makes the posters?' }).waitFor({ timeout: 20000 });
     await shows(b, 'the chat did not come along to the card on Review');
     await panel.locator('[data-key="one-answer-on-card"]').waitFor({ timeout: 10000 });
     must(!(await panel.locator('.live-pin').count()), 'the question is asked twice on Review');

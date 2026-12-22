@@ -287,7 +287,7 @@ function liveSubagentRow(x) {
 // A command gets Run here only in the words of this workspace's own helper, written on this computer (ORCH-4701,
 // security review). The server says so on the line (made_here: data.py mark_made_here, the core's own record); a line
 // without the mark is text: from another workspace, the relay, the phone, another computer through sync. On top of it,
-// never a line signed like a member of the shared chat, also one that left.
+// never a line named like a member of the shared chat, also one that left.
 function liveOwnHelper(e, g) {
   const by = String(e?.by || '');
   if (e?.made_here !== true || !/^agent:./.test(by) || /^agent:(relay|sync)\b/i.test(by) || ['relay', 'phone'].includes(e.via)) return false;

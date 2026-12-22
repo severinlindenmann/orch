@@ -1000,7 +1000,7 @@
   /* A text from the phone, as the workspace wrote it into the history (relay `_describe`), split into parts the page can
      show: {head, text, parts:[{type:'voice'|'photo'|'sound'|'file'|'location'|'feedback'|'pin'|'note', ...}]}.
      Files are only trusted when they sit in this ticket's files folder. */
-  // ORCH-4701: a chat line that came from a paired phone. Both signs together: how it came in (via) and the relay's own
+  // ORCH-4701: a chat line that came from a paired phone. Both marks together: how it came in (via) and the relay's own
   // author, which the core accepts only with the relay's proof. A helper can set via for its own command and a workspace
   // picks its own name, so neither alone makes a line the person's.
   const fromPhone = e => !!e && e.via === 'phone' && /^agent:relay from ph_[A-Za-z0-9_-]+$/.test(String(e.by || ''));
