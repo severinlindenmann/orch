@@ -31,6 +31,7 @@ struct ThisMacState {
     var activity: [MacActivity] = []  // newest last
     var grants: [MacGrant] = []
     var now = Date().timeIntervalSince1970
+    var trusted = true  // Accessibility (wave 2, only asked for when Mouse and keyboard is not Off)
 
     var host: String { URL(string: origin)?.host ?? origin }
     var usable: [Place] { places.filter { $0.ticked && $0.checked != nil && !($0.checked?.keyChanged ?? false) } }
@@ -56,6 +57,7 @@ struct ThisMacState {
         s.activity = link.files.activity()
         s.grants = link.validGrants()
         s.now = link.now()
+        s.trusted = macTrusted()
         return s
     }
 }
@@ -75,6 +77,7 @@ struct ThisMacActions {
     var addFolder: (URL) -> String? = { _ in nil }
     var removeFolder: (String) -> Void = { _ in }
     var takeBack: (String) -> Void = { _ in }
+    var openAccessibility: () -> Void = {}
 }
 
 // MARK: - words (plain, R4.2; picked with draft B)
@@ -708,13 +711,21 @@ final class ThisMacWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, ASWe
         var rows: [NSView] = []
         for f in macFeatures {
             let cur = s.settings.rule(f)
-            let seg = ClosureSegments(labels, selected: MacRule.allCases.firstIndex(of: cur) ?? 1) { [weak self] i in
-                self?.actions.setRule(f.id, MacRule.allCases[i])
+            // Mouse and keyboard (ORCH-4580): Off or Ask only; each session is allowed on its own card
+            let choices: [MacRule] = macAskOnlyFeatures.contains(f.id) ? [.off, .ask] : MacRule.allCases
+            let seg = ClosureSegments(choices.map { labels[MacRule.allCases.firstIndex(of: $0)!] },
+                                      selected: choices.firstIndex(of: cur) ?? 0) { [weak self] i in
+                self?.actions.setRule(f.id, choices[i])
                 self?.refresh()
             }
             seg.controlSize = .small
             seg.isEnabled = s.on
             rows.append(mRow(f.title, f.note, control: seg))
+            if f.id == "control", cur != .off, !s.trusted {
+                let open = ClosureButton("Open Privacy & Security") { [weak self] in self?.actions.openAccessibility() }
+                open.controlSize = .small
+                rows.append(mRow("Needs Accessibility", "macOS asks once; Companion uses it only during a session.", control: open))
+            }
         }
         let left = mStack([mLabel("What Helpers May Do", size: 12, weight: .semibold), mBox(rows, width: 500),
                            mLabel("“Ask me each time” shows a card on this Mac. After a helper has read something from this Mac, its next requests ask again, even where it says Allowed.",
@@ -1029,7 +1040,7 @@ func thisMacSelftest() -> Int {
     let shot = ask("mac.screenshot", "the Safari window", preview: [1])
     check(macCardQuestion(shot) == "Send this picture?" && macCardRows(shot).first!.0 == "To", "a screenshot is shown before it is sent")
     check(macCardQuestion(ask("mac.screenshot", "the Safari window")) == "Take a screenshot of the Safari window?", "screenshot question")
-    for a in macActions where a != "mac.cancel" && a != "mac.check" {
+    for a in macActions where a != "mac.cancel" && a != "mac.check" && !macSessionActions.contains(a) {
         check(macCardQuestion(ask(a, "")) != "Use this Mac?", "a question for \(a)")
     }
     // the clipboard text is counted, never shown in part (challenge point 11)

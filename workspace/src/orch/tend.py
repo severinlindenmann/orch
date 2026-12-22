@@ -92,6 +92,9 @@ GIT_STOP_MINUTES = 30  # ... and stopped (its shell and everything under it) aft
 # ORCH-4139: the agent tool's own git file watcher (`git fsmonitor--daemon run`) under a helper is ended after
 # this long, working or idle; the agent tool starts a fresh one when it needs it.
 WATCHER_STOP_MINUTES = 10
+# ORCH-4651: any other git the agent tool started for itself (status, fetch) has hung after this long; it is
+# stopped under every helper, busy or idle, live or one-step.
+TOOL_GIT_STOP_MINUTES = 20
 
 
 def _state_path(root: Path) -> Path:
@@ -267,14 +270,23 @@ def _old_watchers(rec: dict, table: list) -> list[dict]:
     ]
 
 
+def _old_tool_git(rec: dict, table: list) -> list[dict]:
+    limit = TOOL_GIT_STOP_MINUTES * 60
+    return [g for g in runwatch.tool_git(rec.get("agent_pid"), table) if (g.get("seconds") or 0) >= limit]
+
+
 def _stop_watchers(row: dict) -> list[str]:
-    """End each old watcher's git program; its wrapper then ends by itself (`wait $watcher; kill $stopper`).
-    The pid is looked up again first: it must still be a watcher git under the same agent and wrapper,
-    at least as old as seen (never a number that went to another process meanwhile)."""
-    rec = row.get("rec") or {}
-    now = {w["pid"]: w for w in _old_watchers(rec, runwatch._ps_rows())}
+    """End each old watcher's git program; its wrapper then ends by itself (`wait $watcher; ...`)."""
+    return _stop_seen(row["watchers"], _old_watchers(row.get("rec") or {}, runwatch._ps_rows()))
+
+
+def _stop_seen(seen: list[dict], again: list[dict]) -> list[str]:
+    """End the git programs in `seen`; how long each ran. `again` is a fresh look at the same helper: the pid
+    must still be such a git under the same agent and wrapper, at least as old as seen (never a number that
+    went to another process meanwhile)."""
+    now = {w["pid"]: w for w in again}
     stopped = []
-    for w in row["watchers"]:
+    for w in seen:
         c = now.get(w["pid"])
         if not c or c["wrapper"] != w["wrapper"] or (c["seconds"] or 0) < (w["seconds"] or 0):
             continue
@@ -319,12 +331,19 @@ def plan(root: Path, now: float | None = None, only: str | None = None) -> list[
     held = limitstop.active(root, now) is not None
     out = []
     for rec in runs_live.records(root):
-        if rec.get("mode") != "live" or runs.state(rec) != "alive" or rec.get("closing"):
-            continue
-        if only is not None and rec["ticket"] != only:
+        if runs.state(rec) != "alive" or (only is not None and rec["ticket"] != only):
             continue
         tid = rec["ticket"]
-        watchers = _old_watchers(rec, table)
+        live_now = rec.get("mode") == "live" and not rec.get("closing")
+        watchers = _old_watchers(rec, table) if live_now else []
+        ending = {w["pid"] for w in watchers}
+        hung_git = [g for g in _old_tool_git(rec, table) if g["pid"] not in ending]
+        if hung_git:  # ORCH-4651: under any helper, also a one-step run; never a reason for anything else
+            key = runs_live.ref(root, tid)
+            row = {"ticket": tid, "key": key, "run": rec["run"], "rec": rec, "tool_git": hung_git}
+            out.append({**row, "action": "stop_tool_git"})
+        if not live_now:
+            continue
         if watchers:  # ORCH-4139: under any helper, working or idle; never a reason for anything else
             key = runs_live.ref(root, tid)
             out.append(
@@ -782,6 +801,12 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
                 text_ = f"Ended the helper's git file watcher (running {', '.join(stopped)})."
                 done.append({**public, "done": True, "text": text_})
             continue
+        elif action == "stop_tool_git":
+            stopped = _stop_seen(row["tool_git"], _old_tool_git(row["rec"], runwatch._ps_rows()))
+            if stopped:  # no ticket line: the tool's own step, not the helper's work
+                text_ = f"Stopped a hung git step of the helper's own tool (running {', '.join(stopped)})."
+                done.append({**public, "done": True, "text": text_})
+            continue
         elif action == "forget":
             state.pop(tid, None)
         elif action == "kids":
@@ -965,6 +990,7 @@ WORDS = {
     "flag_git": "noted: a git step seems to hang",
     "stop_git": "a hung git step stopped",
     "stop_watcher": "its git file watcher ended (over 10 min)",
+    "stop_tool_git": "a hung git step of its own tool stopped (over 20 min)",
 }
 
 

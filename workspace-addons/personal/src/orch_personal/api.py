@@ -7,6 +7,7 @@ person (a terminal or the page). A helper never changes rules and never hands it
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 import os
@@ -160,6 +161,9 @@ def helper_uses(name: str, p: dict) -> str:
         if p["read"] == "never":
             return "nothing, never the sound"
         return f"{read} · never the sound"
+    if name == "mac":
+        off = [k for k, v in (p.get("features") or {}).items() if v is False]
+        return "what your Mac allows" + (f" · off here: {', '.join(off)}" if off else "")
     if name in store.INBOX_PARTS:
         what = "mail" if name == "mail" else "chats"
         if p["read"] == "never":
@@ -1614,12 +1618,21 @@ def set_rules(root: Path, who: Who, name: str, read: str | None, write: str | No
 
 def add_part(root: Path, who: Who, name: str) -> dict:
     need_person(who, "add a part to Personal", f"orch personal add {name}" if name in store.PARTS else None)
+    if name == "mac":  # the relay first: when it refuses, nothing changes here
+        from . import mac as mac_mod
+
+        mac_mod.set_on(root, True)
     return store.add_part(root, name)
 
 
 def remove_part(root: Path, who: Who, name: str) -> None:
     need_person(who, "turn off a part of Personal")
-    store.remove_part(root, name)
+    store.remove_part(root, name)  # off here at once: nothing is sent to the Mac any more
+    if name == "mac":
+        from . import mac as mac_mod
+
+        with contextlib.suppress(Refused):
+            mac_mod.set_on(root, False)
 
 
 # --- Ways in ------------------------------------------------------------------------------------------------
