@@ -43,10 +43,11 @@ module.exports = {
         words: r.querySelector('.short-title').getBoundingClientRect().width, page: document.documentElement.scrollWidth - innerWidth,
         cut: r.querySelector('.short-title').scrollHeight - r.querySelector('.short-title').clientHeight }));
       must(!fit.over && fit.page <= 1 && fit.words >= 120 && fit.cut <= 1, `at ${width} the row does not fit: ` + JSON.stringify(fit));
-      await shot('home-' + width);
     }
     await page.setViewportSize({ width: 1280, height: 800 });
     await open('#home');
+    await row(hotel).getByRole('button').first().waitFor();
+    await shot('home');  // at 1280, 1920 and 390
 
     // Undo within the 5 s: nothing is sent and the answers are back
     await row(hotel).getByRole('button', { name: 'Hotel Bahnhof' }).click();
