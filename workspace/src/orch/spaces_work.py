@@ -520,8 +520,8 @@ def _start_line_locked(root: Path, sid: str, out: list[dict]) -> None:
 
 
 def start_woken(root: Path, tid: str, by: str, w: dict) -> str:
-    """The start after a wait fired (the watcher's pass, an event from another workspace; ORCH-4850): within the
-    space's helper limit, on the tool kept with the wait. Returns how it went, for the history line."""
+    """The start after a wait fired (the watcher's pass, an event from another workspace; ORCH-4850): within
+    the space's helper limit, on the tool kept with the wait. Returns how it went, for the history line."""
     agent = w.get("agent") if isinstance(w.get("agent"), str) else None
     try:
         got = start_or_line(root, tid, by, agent)

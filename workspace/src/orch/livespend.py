@@ -241,9 +241,9 @@ def forget(root: Path, run: str) -> None:
 
 
 def finish(root: Path, run: str) -> None:
-    """ORCH-4850: orch ended a live session (Stop, idle, a finished ticket): its wrapper went with the
-    terminal, before its own last look. Called once its processes are gone: count what came in since that look and write
-    the ticket's line. Nothing to do when the wrapper did it itself, or for a session on no key."""
+    """ORCH-4850: orch ended a live session (Stop, idle, a finished ticket) and its wrapper went with the
+    terminal, before its own last look. Called once its processes are gone: count what came in since that look
+    and write the ticket's line. Nothing to do when the wrapper did it, or for a session on no key."""
     from orch import net, runs
 
     d = net.read_json(_state_path(root, run), None)
