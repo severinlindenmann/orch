@@ -1190,7 +1190,8 @@ function taskDragBind() {
   const clear = () => document.querySelectorAll('[data-drag-row]:is(.dragging,.drop-before,.drop-after)').forEach(n => n.classList.remove('dragging', 'drop-before', 'drop-after'));
   document.addEventListener('dragstart', e => {
     const row = rowAt(e);
-    if (!row || row.getAttribute('draggable') !== 'true') return;
+    if (!row || !e.target.closest?.('.menu-grip[draggable="true"]')) return;
+    e.dataTransfer.setDragImage?.(row, 0, 0);
     taskDrag = {tid:row.dataset.ticket, cid:row.dataset.taskRow};
     e.dataTransfer.setData('text/plain', taskDrag.cid);
     e.dataTransfer.effectAllowed = 'move';
@@ -1267,8 +1268,8 @@ function taskRows(t) {
     const snippet = editing ? {text:''} : taskSnippet(t, task, doing, change);
     const state = failed ? 'Check failed' : doing ? taskWord(task, live) : '';
     return h('li', {className:'task-row' + (task.wont_do ? ' skipped' : ''), 'data-key':'task-' + (cid || i), 'data-task-row':own ? cid : null, 'data-ticket':own ? tid : null,
-      'data-drag-row':own ? '' : null, draggable:own && !editing ? 'true' : null},
-      own ? h('span', {className:'menu-grip', 'aria-hidden':'true', title:'Drag to move'}, iconEl('grip')) : null,
+      'data-drag-row':own ? '' : null},
+      own ? h('span', {className:'menu-grip', 'aria-hidden':'true', title:'Drag to move', draggable:!editing ? 'true' : null}, iconEl('grip')) : null,
       mark,
       h('div', {className:'grow task-line'}, title,
         snippet.text ? h('p', {className:'meta task-snippet', title:snippet.text, 'data-key':snippet.key || null}, snippet.text) : null,
