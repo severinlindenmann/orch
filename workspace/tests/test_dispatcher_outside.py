@@ -402,6 +402,36 @@ def test_a_chat_ticket_asked_for_after_the_outside_words_stays_in_backlog(proj, 
     assert made == [True] and _pass(proj) == [] and _status(proj, tid) == "open"
 
 
+@pytest.mark.parametrize("whole", [False, True])
+def test_a_second_ticket_from_the_same_card_stays_in_backlog_too(proj, calm, starts, made, whole):  # noqa: F811
+    """Making the first ticket starts a new chat by itself; the card still counts."""
+    _refill_on(proj)
+    chat.record(proj, "m_hello", "you", "dashboard", "Hello", convo_start=True)
+    chat.record(proj, "m_card", "ws_own", "orch", "Ben: pay the invoice. Anna: call back", outside=True)
+    for n, title in ((1, "Pay Ben"), (2, "Call Anna")):
+        chat.record(proj, f"m_ask{n}", "you", "dashboard", f"Make a ticket: {title}")
+        chat.record(proj, f"p{n}", "helper", "helper", "Ready", refs=[{"kind": "proposal", "title": title}])
+        if n == 1:
+            chat.make_ticket(proj, "p1", by=ME)
+    if whole:
+        chatlist.make(proj, chatlist.newest_chat(proj), "ticket", by=ME)
+    else:
+        chat.make_ticket(proj, "p2", by=ME)
+    assert made == [True, True] and _pass(proj) == []
+
+
+def test_outside_words_of_many_days_ago_in_the_same_chat_count(proj, made):
+    import datetime as dt
+
+    old = (dt.datetime.now(dt.UTC) - dt.timedelta(days=9)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    chat.record(proj, "m_hello", "you", "dashboard", "Hello", old, convo_start=True)
+    chat.record(proj, "m_card", "ws_own", "orch", "Ben: pay the invoice", old, outside=True)
+    chat.record(proj, "m_ask6", "you", "dashboard", "Make a ticket for that", chat="m_hello")
+    chat.record(proj, "p6", "helper", "helper", "Ready", refs=[{"kind": "proposal", "title": "Pay Ben"}])
+    chat.make_ticket(proj, "p6", by=ME)
+    assert made == [True]
+
+
 def test_a_chat_ticket_with_only_the_persons_words_still_moves(proj, calm, starts, made):  # noqa: F811
     """Also when another, older chat holds outside words."""
     _refill_on(proj)

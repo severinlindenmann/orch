@@ -515,7 +515,7 @@ def make(
         if kind == "space":
             space = spaces.create(root, name[:60], who, goal=None)
         note = _note(msgs, root)
-        outside = any(map(chat._outside_words, msgs))
+        outside = chat._outside_before(root, msgs[-1]["id"])
         t = tickets.create(
             root,
             name,

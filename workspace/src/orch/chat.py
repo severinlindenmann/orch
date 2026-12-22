@@ -949,17 +949,22 @@ def _outside_words(m: dict) -> bool:
     return _from_workspace(m) or m.get("outside") is True
 
 
-def _outside_before(entries: list[dict], boundary: int) -> bool:
-    """Could the helper's proposal (the last entry) repeat words from outside? Looks at all it answers from, not
-    only at the exchange the ticket copies: everything since `boundary` and the whole chat it is in. A call's
-    card often comes before the person's "make a ticket for that"."""
+def _outside_before(root: Path, mid: str) -> bool:
+    """Could the helper's proposal `mid` repeat words from outside? Looks at all it answers from, not only at the
+    exchange the ticket copies: every line back to where the person started a conversation, and the whole of each
+    chat in there, however old. A call's card often comes before the person's "make a ticket for that". The new
+    chat that record() starts by itself after a ticket was made goes on with the old one here."""
     from orch import chatlist
 
-    rows = chatlist.group(entries)
-    here = rows[-1]["chat"] if rows else None
-    return any(map(_outside_words, entries[boundary:])) or any(
-        m["chat"] == here and _outside_words(m) for m in rows
-    )
+    rows = chatlist.group(chatlist._all(root))
+    end = next((i for i, m in enumerate(rows) if m["id"] == mid), None)
+    if end is None:
+        return True  # not in the record any more: nobody can tell
+    i = end
+    while i > 0 and not (rows[i].get("convo_start") and not rows[i - 1].get("moved_to")):
+        i -= 1
+    chats = {m["chat"] for m in rows[i : end + 1]}
+    return any(m["chat"] in chats and _outside_words(m) for m in rows[: end + 1])
 
 
 def _asks(m: dict) -> bool:
@@ -1033,7 +1038,7 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
                 i -= 1
             conversation = entries[max(i, start) : end + 1]
             making = {"id": tickets.new_id(root), "messages": [m["id"] for m in conversation]}
-            if _outside_before(entries[: end + 1], boundary):
+            if _outside_before(root, mid):
                 making["outside"] = True  # kept: a second try after a crash marks it the same
             message["making"] = making
             proposal_document = next(d for d in documents if any(m is message for m in d["messages"]))
