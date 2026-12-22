@@ -653,8 +653,10 @@ def _script(args, root: Path, out) -> int:
             or "No scripts on this computer.",
         )
     elif args.script_cmd == "allow":
+        from . import fixcheck
+
         try:
-            scripts.allow(root, args.name, args.key)
+            fixcheck.allow(root, args.name, args.key)
         except scripts.ScriptError as e:
             raise Refused(str(e)) from None
         out({"script": args.name, "allowed": True}, f"Script {args.name} allowed on this computer.")

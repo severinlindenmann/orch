@@ -237,12 +237,13 @@ def problems(doc) -> list[str]:
         or len(line) > MAX_LINE
         or not all(
             isinstance(x, dict)
-            and set(x) <= {"ticket", "by", "model", "at"}
+            and set(x) <= {"ticket", "by", "model", "agent", "at"}
             and isinstance(x.get("ticket"), str)
             and TID_RE.match(x["ticket"])
             and isinstance(x.get("by"), str)
             and 0 < len(x["by"]) <= 200
             and (x.get("model") is None or (isinstance(x["model"], str) and len(x["model"]) <= 40))
+            and (x.get("agent") is None or (isinstance(x["agent"], str) and 0 < len(x["agent"]) <= 60))
             and (x.get("at") is None or isinstance(x["at"], str))
             for x in line
         )

@@ -421,10 +421,19 @@ class FixError(Exception):
     """Plain words for the helper."""
 
 
+# git reads each of these as a rename or copy, and its numstat then names only the new file (ORCH-4850)
+MOVES = ("rename from ", "rename to ", "rename old ", "rename new ", "copy from ", "copy to ")
+
+
 def _refuse_text(diff: str) -> None:
     if "GIT binary patch" in diff or "\nBinary files " in f"\n{diff}":
         raise FixError("A binary change cannot be shown on the card; describe it in --cause instead.")
     for line in diff.splitlines():
+        if line.startswith(MOVES):
+            raise FixError(
+                "A fix never renames, moves or copies files: the card would show only the new name. Write the "
+                "change to each file itself, or leave the move to the person."
+            )
         if line.startswith(("old mode ", "new mode ")) or (
             line.startswith("new file mode ") and line.split()[-1] != "100644"
         ):
@@ -529,10 +538,9 @@ def propose(root: Path, tid: str, name: str, cause: str, fix: str | None, diff_p
         changed = changed_since(root, cur.get("snap") or {})
         ok = (q := _git(root, "apply", "-p1", "--check", data=raw)) is not None and q.returncode == 0
         if changed:
+            # who changed them is not known (the person, another helper or this one): nobody is named (ORCH-4850)
             facts.append(
-                "The helper changed "
-                + ", ".join(changed[:3])
-                + " while it looked, so Fix now is not offered."
+                "Changed while the helper looked: " + ", ".join(changed[:3]) + ". So Fix now is not offered."
             )
         elif not ok:
             facts.append("The proposed change does not fit the files, so Fix now is not offered.")
@@ -671,6 +679,29 @@ def fix_now(root: Path, t: dict, q: dict, start_script) -> str:
         update_state(root, tid, **{STATE: {**_fix(root, tid), "after_fix": name}})
     start_script()
     return "started"
+
+
+ALLOWED_NOW = "The script is allowed now, so this needs no answer. It runs at its next time."
+
+
+def allow(root: Path, name: str, given_key: str, by: str | None = None) -> None:
+    """A person's yes for a script (scripts.allow), and the end of the cards it settles: an open failure card is
+    about the script as it was before the yes, and it would hold the repeat (holds_repeat) until answered too."""
+    from .loop import group_of, script_of
+
+    argv = scripts.load(root).get(name) if isinstance(name, str) else None
+    before = argv is not None and scripts.approved(root, name, argv)
+    scripts.allow(root, name, given_key, by)
+    if before:
+        return  # nothing new was allowed: a failure card stays the person's to answer
+    for t in orchcli.tickets(root):
+        q = open_card(t)
+        if q is None:
+            continue
+        # a group's card may be about another of its scripts: only one that names this script goes
+        mine = script_of(t) == name or (name in group_of(t) and f"script {name} " in str(q.get("text")))
+        if mine:
+            orchcli.call(root, "ask", t["id"], "--take-back", str(q.get("id")), ALLOWED_NOW)
 
 
 def _options():

@@ -250,7 +250,7 @@ def test_a_helper_that_changed_the_scripts_files_gets_no_fix_now(ws):
     propose(ws, tid)
     (q,) = open_q(ws, tid)
     assert "Fix now" not in q["options"]
-    assert any("changed tools/job.py" in f for f in q["facts"])
+    assert any("Changed while the helper looked: tools/job.py" in f for f in q["facts"])
 
 
 def test_no_proposal_in_time_says_so(ws):
@@ -285,6 +285,9 @@ def test_at_most_three_checks_a_day(ws):
     assert len(runs_started(ws)) == 3
 
 
+MOVE = "diff --git a/{old} b/old.txt\nsimilarity index 100%\n{how} from {old}\n{how} to old.txt\n"
+
+
 @pytest.mark.parametrize(
     "diff,words",
     [
@@ -294,6 +297,10 @@ def test_at_most_three_checks_a_day(ws):
         ("nothing here\n", "names no file|cannot read"),
         ("diff --git a/x b/x\nGIT binary patch\n", "binary"),
         ("diff --git a/job.sh b/job.sh\nold mode 100644\nnew mode 100755\n", "file modes"),
+        (MOVE.format(how="rename", old=".orch/config.toml"), "never renames"),
+        (MOVE.format(how="copy", old=".orch/config.toml"), "never renames"),
+        (MOVE.format(how="rename", old="job.sh"), "never renames"),
+        (MOVE.format(how="rename", old="job.sh").replace("rename from", "rename old"), "never renames"),
     ],
 )
 def test_diffs_orch_will_not_apply_are_refused(ws, diff, words):
@@ -413,3 +420,69 @@ def test_a_diff_from_the_mac_makes_no_card(ws):
     macheld.add(ws, GOOD_DIFF.encode())
     assert propose(ws, tid) != 0
     assert open_q(ws, tid) == before
+
+
+def test_a_diff_that_moves_the_scripts_own_file_gets_no_card(ws):
+    """ORCH-4850: git's list names only the new file, so the card would show a harmless name."""
+    switch_on(ws)
+    (ws / "job.sh").write_text("exit 1\n")
+    tid = setup(ws)
+    run_script(ws, tid)
+    assert propose(ws, tid, MOVE.format(how="rename", old="job.sh")) == 2
+    (q,) = open_q(ws, tid)
+    assert "Fix now" not in q["options"] and (ws / "job.sh").exists()
+
+
+def test_a_file_someone_else_changed_is_not_blamed_on_the_helper(ws):
+    import subprocess
+
+    subprocess.run(["git", "init", "-q"], cwd=ws, check=True, capture_output=True)
+    git = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+    subprocess.run([*git, "commit", "-qm", "x", "--allow-empty"], cwd=ws, check=True, capture_output=True)
+    switch_on(ws)
+    tid = setup(ws)
+    run_script(ws, tid)
+    (ws / "notes.txt").write_text("the person wrote this\n")
+    propose(ws, tid)
+    (q,) = open_q(ws, tid)
+    assert "Fix now" not in q["options"]
+    assert not any("helper changed" in f.lower() for f in q["facts"])
+    assert "Changed while the helper looked: files of this workspace. So Fix now is not offered." in q["facts"]
+
+
+def _allow(ws, how, tid):
+    from orch_automation import actions
+
+    key = scripts.key(ws, "copy", scripts.load(ws)["copy"])
+    if how == "page":
+        actions.act(ws, "allow-script", tid, "human:sam", key)
+    else:
+        assert cli.main(["--dir", str(ws), "script", "allow", "copy", "--key", key]) == 0
+
+
+@pytest.mark.parametrize("how", ["page", "command line"])
+def test_after_the_allow_the_repeat_runs_at_its_next_time(ws, how):
+    """ORCH-4850: the open card held the repeat in silence until it was answered too."""
+    switch_on(ws)
+    (ws / "job.sh").write_text("exit 1\n")
+    tid = setup(ws)
+    run_script(ws, tid)
+    diff = "diff --git a/job.sh b/job.sh\n--- a/job.sh\n+++ b/job.sh\n@@ -1 +1 @@\n-exit 1\n+exit 0\n"
+    propose(ws, tid, diff)
+    answer(ws, tid, "Fix now")
+    Scheduler(ws).tick(datetime.now(UTC))
+    assert "allow it again" in open_q(ws, tid)[0]["text"]
+    (ws / "setting.txt").write_text("good\n")
+    _allow(ws, how, tid)
+    assert open_q(ws, tid) == []
+    started = Scheduler(ws).tick(datetime.now(UTC) + timedelta(minutes=6))
+    assert tid in started
+    assert wait_for(lambda: not scripts.busy(ws, tid))
+
+
+def test_allowing_a_script_that_was_allowed_already_leaves_its_failure_card(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    run_script(ws, tid)
+    _allow(ws, "command line", tid)
+    assert len(open_q(ws, tid)) == 1

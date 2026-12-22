@@ -224,6 +224,31 @@ def ask(root: Path, t: dict, w: dict, why: str, other: str, by: str) -> bool:
     return True
 
 
+def _forget(root: Path, tid: str, ref: str, by: str, again: bool = False) -> dict:
+    """ORCH-4850: one of several waits (kept through the question) is settled by the answer: only it goes.
+    again: nothing starts now, so the ticket waits on the others at once, not only after a run."""
+    from orch import tickets
+
+    def op(ticket):
+        ws = tickets.waits_of(ticket) if "waits" in ticket else []
+        left = [w for w in ws if not (w.get("kind") == "ticket" and w.get("ref") == ref)]
+        if len(left) == len(ws):
+            return tickets.NO_WRITE
+        if left:
+            ticket["waits"] = left
+        else:
+            ticket.pop("waits", None)
+        words = "; ".join(tickets.wait_words(w) for w in left)
+        if left and again and ticket.get("status") == "ready":
+            ticket["status"], ticket["waiting_on"] = "waiting", tickets.wait_head(left)
+        tickets.add_history(
+            ticket, by, f"No longer waits on ticket {ref}" + (f"; it still waits {words}" if left else "")
+        )
+        return None
+
+    return tickets.apply_op(root, tid, op, by=by)[0]
+
+
 def after_answer(root: Path, tid: str, q: dict, by: str) -> str | None:
     """Act on a person's answer to the start-when question. Returns the history line, if any."""
     act = q.get("action") if isinstance(q.get("action"), dict) else {}
@@ -244,13 +269,15 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> str | None:
         tickets.set_status(root, tid, "dropped", by)
         return None
     if ans == REMOVE:
-        t = tickets.load(root, tid)
+        t = _forget(root, tid, ref, by, again=True)
+        if tickets.active_waits(t):
+            return None  # it waits on its other waits again
         if t.get("status") == "waiting":
             tickets.wait(root, tid, None, None, by, clear=True)
         return None
     if ans != START:
         return None
-    t = tickets.load(root, tid)
+    t = _forget(root, tid, ref, by)
     if t.get("status") == "waiting":
         tickets.wait(root, tid, None, None, by, clear=True)
     word = "was dropped" if sw.get("why") == "dropped" else "is not found"

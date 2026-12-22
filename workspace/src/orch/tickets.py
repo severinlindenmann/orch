@@ -5568,9 +5568,7 @@ def ask(
                 return NO_WRITE  # no new revision: no Conflict for a person's open editor (ORCH-3725)
         if check is not None:
             _item(ticket, check)
-        if start_when is not None and (
-            ticket.get("status") != "waiting" or ticket.get("waiting_on") != expect_wait
-        ):
+        if start_when is not None and expect_wait not in active_waits(ticket):  # any of its waits (ORCH-4850)
             raise Refused("The ticket no longer waits on that ticket: nothing to ask.")  # ORCH-4060, locked
         quoted = None
         if said_ref:  # copied from the record itself, on the locked ticket (ORCH-2183)
@@ -5620,9 +5618,16 @@ def ask(
         if preparing and ticket["status"] == "open":  # Prepare's one question: the ticket stays in Backlog
             add_history(ticket, by, f"Asked {q['id']}")
             return q
+        old = ticket.get("waiting_on")
+        gone = ""
+        if ticket["status"] == "waiting" and plain_wait(old) and "waits" not in ticket:
+            # ORCH-4850: a ticket's one wait ends with the question: said, never in silence. Several stay
+            # (_release_wait); a held webhook call and the start-when question keep or settle it themselves
+            if start_when is None and kind != "relay:webhook-hold":
+                gone = f" (it no longer waits {wait_words(old)})"
         ticket["status"] = "waiting"
         ticket["waiting_on"] = {"kind": "question", "ref": q["id"]}
-        add_history(ticket, by, f"Asked {q['id']}, waiting")
+        add_history(ticket, by, f"Asked {q['id']}, waiting{gone}")
         return q
 
     t, q = apply_op(root, tid, op, by=by)
@@ -5737,6 +5742,8 @@ def _release_wait(root: Path, tid: str, ticket: dict, qid: str) -> None:
             if ticket["status"] == "waiting":  # Working only while an agent runs; else Ready to go on
                 chat = hidden_kind(ticket) is not None  # the Chat and Manager tickets are never Working
                 ticket["status"] = "ready" if chat or not runs.running(root, tid) else "active"
+                if waits_of(ticket):  # ORCH-4850: a question never drops them; they count again after the run
+                    ticket[AFTER_RUN] = True
 
 
 PICKED_UP = "Picked up the answer to "
@@ -6249,13 +6256,15 @@ def wait(
     event: str | None = None,
     workspace: str | None = None,
     also: bool = False,
+    agent: str | None = None,
 ) -> dict:
     """Generic waiting: the core records waiting_on and never promises that something wakes the ticket.
     event (ORCH-4060): for a wait on a ticket, review (the default) or done; see orch/startwhen.py.
     workspace (ORCH-4062): the ticket is one of that connected workspace; it is asked by relay (orch/watch.py)
     to tell this workspace when the event happens.
     also (ORCH-4656): keep the waits the ticket has and add this one (`waits`); without it the new wait
-    replaces them. clear with --until/--on removes only that wait; the ticket keeps waiting on the others."""
+    replaces them. clear with --until/--on removes only that wait; the ticket keeps waiting on the others.
+    agent (ORCH-4850): the helper tool the person picked for the start this wait ends in."""
     if event is not None and not (isinstance(on, str) and on.startswith("ticket:")):
         raise Refused("--event goes with --on ticket:<key>.")
     if workspace is not None and not (isinstance(on, str) and on.startswith("ticket:")):
@@ -6293,6 +6302,8 @@ def wait(
 
         return apply_op(root, tid, op, by=by)[0]
     w, note = _new_wait(root, tid, until, on, event, workspace)
+    if agent:
+        w["agent"] = agent
 
     if _preparing_agent(root, tid, by):
         raise Refused(PREPARE_NO_STATUS)
@@ -6337,7 +6348,7 @@ def wait(
     if w.get("workspace"):  # after the wait is kept: the watch goes (or waits in the outbox)
         from orch import watch
 
-        line = watch.send_watch(root, tid)
+        line = watch.send_watch(root, tid, w)
         if line:
             out = {**load(root, tid), "watch_note": line}
     return out

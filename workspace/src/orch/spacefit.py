@@ -64,15 +64,18 @@ def fitting(root: Path, text: str) -> dict | None:
         df = sum(1 for d in docs if w in d)
         return math.log((n + 1) / (df + 1)) + 1.0
 
-    scored = []
+    scored, thin = [], set()
     for sp in open_spaces:
         f = fields[sp["id"]]
         vocab = set().union(*f.values())
+        hits = [w for w in want if w in vocab]
+        if len(hits) == 1 and not any(hits[0] in ws for k, ws in f.items() if k != "titles"):
+            thin.add(sp["id"])  # one word of a ticket title alone, however rare it is among many tickets
         raw = sum(idf(w) * max(WEIGHTS[k] for k, ws in f.items() if w in ws) for w in want if w in vocab)
         scored.append((raw / math.sqrt(max(1.0, len(vocab) / 30.0)), sp))
     scored.sort(key=lambda x: -x[0])
     best, sp = scored[0]
     second = scored[1][0] if len(scored) > 1 else 0.0
-    if best < MIN_SCORE or best < LEAD * second:
+    if sp["id"] in thin or best < MIN_SCORE or best < LEAD * second:
         return None
     return {"id": sp["id"], "name": sp["name"], "score": round(best, 2), "second": round(second, 2)}

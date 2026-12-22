@@ -435,7 +435,9 @@ def _hold(root: Path, wid: str, tid: str, raw: str, reasons: list[str], by: str)
             by=tickets.SYSTEM,
         )
         return {"state": "dropped"}
-    wait = t.get("waiting_on") if isinstance(t.get("waiting_on"), dict) else None
+    # every wait it has, when one of them is outside: `waiting_on` alone may show another one (the time)
+    waits = tickets.active_waits(t)
+    outside = any(w.get("kind") == "external" for w in waits)
     shown = shown_text(raw)
     cut = len(clean_untrusted(str(raw), SHOWN_MAX + 1)) > SHOWN_MAX
     show = not tickets._asks_for_secret(shown)
@@ -447,11 +449,11 @@ def _hold(root: Path, wid: str, tid: str, raw: str, reasons: list[str], by: str)
         _, q = tickets.ask(
             root, tid, _card_text(wid, shown, cut, reasons, False), [RELEASE, DROP], DROP, by, kind=KIND
         )
-    if wait and wait.get("kind") == "external":
+    if outside:
 
         def back(tk):
             if tk.get("status") == "waiting":
-                tk["waiting_on"] = wait
+                tk["waiting_on"] = tickets.wait_head(tickets.waits_of(tk) or waits)
 
         tickets.apply_op(root, tid, back, by=tickets.SYSTEM)
     return {"state": "held", "question": q["id"], "text": shown}

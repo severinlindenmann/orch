@@ -199,3 +199,51 @@ def test_an_older_orch_that_clears_the_wait_never_brings_the_waits_back(proj, ru
     tickets.apply_op(proj, tid, lambda x: x.update(status="active"), by="agent:claude")
     assert tickets.agent_stopped(proj, tid, "agent:claude") is True
     assert tickets.load(proj, tid)["status"] == "ready"
+
+
+# ---- a question on a ticket that waits (ORCH-4850) ------------------------------------------------------
+
+
+def _asked(proj, tid):
+    return tickets.ask(proj, tid, "Which one?", ["a", "b"], "a", "agent:claude")[1]["id"]
+
+
+def test_a_question_keeps_several_waits_for_after_the_run(proj, run, new_ticket):
+    tid = new_ticket("x")
+    assert run("wait", tid, "--until", LATER)[0] == 0
+    assert run("wait", tid, "--on", "external:wh_abcdefghij", "--also")[0] == 0
+    qid = _asked(proj, tid)
+    assert tickets.active_waits(tickets.load(proj, tid)) == []  # it waits on the person now
+    tickets.answer(proj, tid, qid, "a", "human:me", "dashboard")
+    t = tickets.load(proj, tid)
+    assert t["status"] == "ready" and _kinds(t) == ["external", "time"]
+    tickets.apply_op(proj, tid, lambda x: x.update(status="active"), by="agent:claude")
+    assert tickets.agent_stopped(proj, tid, "agent:claude") is True
+    t = tickets.load(proj, tid)
+    assert t["status"] == "waiting" and _kinds(t) == ["external", "time"]
+
+
+def test_a_question_that_ends_the_one_wait_says_so(proj, run, new_ticket):
+    tid = new_ticket("x")
+    assert run("wait", tid, "--on", "external:wh_abcdefghij")[0] == 0
+    _asked(proj, tid)
+    line = tickets.load(proj, tid)["history"][-1]["text"]
+    assert line == "Asked q1, waiting (it no longer waits on external wh_abcdefghij)"
+
+
+@pytest.mark.parametrize("answer, status", [("Remove the wait", "waiting"), ("Start anyway", "ready")])
+def test_the_answer_about_one_wait_settles_only_that_one(proj, run, new_ticket, starts, answer, status):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    assert run("wait", tid, "--until", LATER, "--also")[0] == 0
+    w = next(x for x in tickets.waits_of(tickets.load(proj, tid)) if x["kind"] == "ticket")
+    from orch import startwhen
+
+    why = "unknown" if answer == startwhen.REMOVE else "dropped"
+    # the time is the one in waiting_on; the other wait may ask all the same
+    assert startwhen.ask(proj, tickets.load(proj, tid), w, why, "X-1", "agent:automation")
+    qid = tickets.load(proj, tid)["questions"][-1]["id"]
+    tickets.answer(proj, tid, qid, answer, "human:me", "dashboard")
+    t = tickets.load(proj, tid)
+    assert t["status"] == status and _kinds(t) == ["time"]
+    assert starts == ([] if answer == startwhen.REMOVE else [tid])
