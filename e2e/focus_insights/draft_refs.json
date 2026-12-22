@@ -2,6 +2,6 @@
   "_comment": "screen name (SCREENS in e2e/focus_insights_shots.cjs) -> owner-decided draft reference, relative to ~/orch-dev/state/drafts-to-build/02-livemap-insights/draft/final/. null = no picture in the draft (see the note).",
   "usage-work": {
     "image": null,
-    "note": "ORCH-4746 draft A, Two tabs (picked 22 Dec): the Work part; the mockup is workspace-addons/dashboard/mockup/usage/usage-work.html"
+    "note": "ORCH-4746 draft A, Two tabs (picked 22 Dec): the Work part; the mockup is workspace-addons/dashboard/mockup/usage/usage.html (Work tab)"
   }
 }

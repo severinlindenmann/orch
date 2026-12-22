@@ -1,0 +1,118 @@
+{
+ "first_day": false,
+ "connections_known": true,
+ "skills": [
+  {
+   "name": "Invoice export",
+   "from": "This workspace",
+   "last_seen": "2026-12-22T09:12:00Z",
+   "uses": 6,
+   "health": "look",
+   "state": "Needs a look",
+   "note": "Failed 2 of 6 times"
+  },
+  {
+   "name": "Orch",
+   "from": "Built in",
+   "last_seen": "2026-12-22T09:12:00Z",
+   "uses": 14,
+   "health": "working",
+   "state": "Working well",
+   "note": ""
+  },
+  {
+   "name": "Spreadsheets",
+   "from": "From the marketplace",
+   "last_seen": "2026-12-21T09:12:00Z",
+   "uses": 5,
+   "health": "working",
+   "state": "Working well",
+   "note": ""
+  },
+  {
+   "name": "Web pages",
+   "from": "Built in",
+   "last_seen": "2026-12-18T09:12:00Z",
+   "uses": 3,
+   "health": "working",
+   "state": "Working well",
+   "note": ""
+  },
+  {
+   "name": "Brand voice",
+   "from": "This workspace",
+   "last_seen": null,
+   "uses": 0,
+   "health": "idle",
+   "state": "Not used",
+   "note": ""
+  },
+  {
+   "name": "Meeting notes",
+   "from": "This workspace",
+   "last_seen": null,
+   "uses": 0,
+   "health": "idle",
+   "state": "Not used",
+   "note": ""
+  },
+  {
+   "name": "Slides",
+   "from": "From the marketplace",
+   "last_seen": null,
+   "uses": 0,
+   "health": "idle",
+   "state": "Not used",
+   "note": ""
+  },
+  {
+   "name": "Translate",
+   "from": "Shared by your admin",
+   "last_seen": null,
+   "uses": 0,
+   "health": "idle",
+   "state": "Not used",
+   "note": ""
+  }
+ ],
+ "connections": [
+  {
+   "name": "Google Drive",
+   "from": "This workspace",
+   "last_seen": "2026-12-22T09:12:00Z",
+   "uses": 8,
+   "health": "working",
+   "state": "Working well",
+   "note": ""
+  },
+  {
+   "name": "Shop database",
+   "from": "Shared by your admin",
+   "last_seen": "2026-12-14T09:12:00Z",
+   "uses": 2,
+   "health": "working",
+   "state": "Working well",
+   "note": ""
+  }
+ ],
+ "keys": [
+  {
+   "name": "Payments key",
+   "from": "This workspace",
+   "last_seen": "2026-12-21T09:12:00Z",
+   "uses": 4,
+   "health": "look",
+   "state": "Needs a look",
+   "note": "Refused 1 of 4 times"
+  },
+  {
+   "name": "Shop key",
+   "from": "This workspace",
+   "last_seen": "2026-12-22T09:12:00Z",
+   "uses": 9,
+   "health": "working",
+   "state": "Working well",
+   "note": ""
+  }
+ ]
+}

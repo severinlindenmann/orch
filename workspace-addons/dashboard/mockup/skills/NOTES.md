@@ -49,3 +49,8 @@
   here; each keeps its normal switch. A new row "Claude account skills" (In your Claude account, last in the list) is
   the one switch for the skills of the signed-in account, off by default. It shows only while personal skills are off
   in the workspace. Demo: the row off, some of this computer's skills turned on.
+
+- ORCH-4795 (owner picked draft A, 22 Dec): the Health check card is on the Skills tab, above the list (it was on the
+  Insights page, which is gone). The page runs the add-on's real `health.js` on `demo/api/health/` (`index.html` is the
+  card's answer, `pr_demo0001` the change Accept shows). Demo: one tested proposal, one for the admin. A click says to
+  open Skills from the dashboard, as in the product outside it.

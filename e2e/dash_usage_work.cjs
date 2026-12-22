@@ -34,7 +34,9 @@ async function open(hash = '#work', rules = {}, width = 1280) {
   return page;
 }
 const fail = route => route.fulfill({ status: 500, body: 'no' });
-const loaded = page => page.waitForSelector('#used tr[data-name]', { timeout: 20000 });
+// each card has its own read, so all three are waited for
+const loaded = page => Promise.all(['#people tr.is-total', '#week .list-row', '#used tr[data-name]']
+  .map(s => page.waitForSelector(s, { timeout: 20000 })));
 const again = page => page.evaluate(() => { location.hash = 'accounts'; }).then(() => page.waitForSelector('#p-work', { state: 'hidden' })).then(() => page.evaluate(() => { location.hash = 'work'; }));
 
 test('Accounts opens first and nothing of Work is read before Work is opened', async () => {
@@ -107,8 +109,8 @@ test('no work yet: one sentence instead of three empty cards', async () => {
     used: json({ first_day: true, skills: [], connections: [], keys: [], connections_known: true }),
   });
   await page.waitForSelector('#work-empty:not([hidden])');
+  for (const c of CARDS) await page.waitForSelector('#' + c, { state: 'hidden' });
   assert.equal(await page.innerText('#work-empty'), 'Your helpers’ work shows here after the first one has run.');
-  for (const c of CARDS) assert.equal(await page.isVisible('#' + c), false, c);
   await page.done();
 });
 

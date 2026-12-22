@@ -1,0 +1,34 @@
+{
+ "empty": false,
+ "done": 3,
+ "done_text": "1 more than the 7 days before",
+ "typical": "about 5 h",
+ "more": 0,
+ "done_rows": [
+  {
+   "id": "t_demo41",
+   "key": "DM1-41",
+   "title": "Fix login timeout"
+  },
+  {
+   "id": "t_demo44",
+   "key": "DM1-44",
+   "title": "New price page draft"
+  },
+  {
+   "id": "t_demo48",
+   "key": "DM1-48",
+   "title": "Export CSV"
+  }
+ ],
+ "stuck": 1,
+ "stuck_more": 0,
+ "stuck_rows": [
+  {
+   "id": "t_demo50",
+   "key": "DM1-50",
+   "title": "Weekly report",
+   "why": "Question waits"
+  }
+ ]
+}
