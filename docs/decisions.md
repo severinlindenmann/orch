@@ -375,3 +375,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
   design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
   keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.
+- 2026-12-22 (ORCH-4890, owner pick A on q1; changes "one or two choices" of ORCH-3902): **up to three short answers on
+  Home.** A plain question (the core's one tap) with up to three answers of 60 letters together is answered in its
+  Needs you row, the suggested one marked Suggested, with the same 5 s Undo and the ticket page's send. More or longer
+  answers, cards and anything the one-tap rule keeps (money, sending, deleting, keys, starting) keep "Open to decide".

@@ -198,5 +198,13 @@ test('ORCH-3902: the compact card (Home Needs you row) is its choices as small b
   mounted.destroy();
   const quiet = draw(false);
   assert.deepEqual(quiet.buttons.map(b => b.className), ['btn sm outline', 'btn sm outline'], 'without fill nothing is filled');
+  // ORCH-4890: the suggested choice says so on its button, filled or not; the others say nothing
+  const marks = list => list.map(b => b.children.map(c => [c.className, c.textContent]));
+  assert.deepEqual(marks(buttons), [[['badge', 'Suggested']], []]);
+  assert.deepEqual(marks(quiet.buttons), [[['badge', 'Suggested']], []]);
   quiet.mounted.destroy();
+  const one = new Node_('div'); one.ownerDocument = doc;  // a result's lone Close it has nothing to stand out from
+  const lone = w.QuestionCard.mount(one, {...question, options: [{text: 'Close it', suggested: true}]}, {storage, compact: true, send: async () => ({status: 200})});
+  assert.deepEqual(marks(one.all(n => n.tag === 'button')), [[]]);
+  lone.destroy();
 });
