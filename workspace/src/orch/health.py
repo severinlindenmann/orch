@@ -834,13 +834,19 @@ def _next_at(rows: list[dict], now: datetime) -> str:
     return _stamp(min(ends))
 
 
-def save(root: Path, rows: list[dict], now: datetime | None = None, notice: str | None = None) -> dict:
+def save(
+    root: Path,
+    rows: list[dict],
+    now: datetime | None = None,
+    notice: str | None = None,
+    still_due: bool = False,
+) -> dict:
     now = now or datetime.now(UTC)
     conn = [_parse(x.get("checked_at")) for x in rows if x.get("conn")]
     doc = {
         "schema": "orch.health/1",
         "checked_at": _stamp(now),
-        "next_at": _next_at(rows, now),
+        "next_at": _stamp(now) if still_due else _next_at(rows, now),
         **({"connections_at": _stamp(min(c for c in conn if c))} if any(conn) else {}),
         **({"notice": notice} if notice else {}),
         "items": rows,
@@ -884,10 +890,21 @@ def check(
     from orch import checkfiles
 
     now = now or datetime.now(UTC)
-    doc = save(root, overview(root, now, due_only=due_only, only=only), now, checkfiles.notice(root))
+    # one check on its own leaves the others as due as they were (a new workspace has no other row yet)
+    still_due = bool(only) and due(root, now.timestamp() if now else None)
+    rows = overview(root, now, due_only=due_only, only=only)
+    doc = save(root, rows, now, checkfiles.notice(root), still_due=still_due)
     if go_on:
         _go_on_after_signin(root)
+        from orch import toolhold
+
+        toolhold.release(root)  # ORCH-4729: the automatic starts that wait in line for the tool
     return doc
+
+
+def may_ask() -> bool:
+    """False in tests: the real tools of this computer are never asked."""
+    return not os.environ.get("ORCH_NO_HEALTH_CHECK")
 
 
 def _go_on_after_signin(root: Path) -> None:
@@ -895,9 +912,11 @@ def _go_on_after_signin(root: Path) -> None:
     they go on. Asked at every check, not only at the change, so a failed or missed go-on is tried again
     next time."""
     try:
-        from orch import renew
+        from orch import renew, toolhold
 
         if signed_out(root) or not any(renew.waits_for_signin(t) for t in tickets.list_all(root)):
+            return
+        if toolhold.state(root)["line"]:  # ORCH-4729: the tool itself is missing
             return
         renew.go_on(root, adapters.load(adapters.chosen(root), root)["adapter"])
     except Exception as e:  # noqa: BLE001  a check never fails on this; the next one tries again

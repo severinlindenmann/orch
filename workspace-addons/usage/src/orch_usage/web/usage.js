@@ -917,6 +917,9 @@
     // W-053 (owner 28 Nov): the accounts with their use come first (what is used, when it starts again)
     // ORCH-4397: the stops are set in dashboard Settings, Your helper; outside the dashboard nothing looks clickable
     const stopsLink = embedded ? [h('p', {className: 'meta'}, h('a', {href: '/#settings/helper', target: '_top', 'data-key': 'usage-stops-link', text: 'Change where each one stops: Settings › Your helper'}))] : [];
+    if (m.signed_in && m.signed_in.label) left.push(group('Subscriptions', '', [h('article', {className: 'card usage-tile', 'data-key': 'usage-signed-in'},
+      h('div', {className: 'usage-tile-h'}, h('strong', {text: m.signed_in.label}), h('span', {className: 'pill done', text: 'Signed in'})),
+      h('p', {className: 'meta', text: m.signed_in.note}))]));
     if (G.sub.length) left.push(group('Subscriptions', subsNote, G.sub.map((a, i) => tile(a, G.sub.length > 1 ? i + 1 : 0)), stopsLink));
     const tool = addButton('Add a helper tool', 'data-add', close => addForm(m.providers || [], close));
     const toolGone = gone.filter(r => r.type === 'helper-tool');
