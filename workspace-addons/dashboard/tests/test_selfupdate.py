@@ -141,6 +141,24 @@ def test_wait_serving_retries_until_the_new_answer_and_gives_up_at_the_deadline(
         srv.server_close()
 
 
+def test_an_update_of_any_file_counts_and_a_half_written_install_does_not(monkeypatch):
+    """ORCH-4727: an update that changed neither server.py nor index.html left the old dashboard running."""
+    from orch import addons
+
+    code = {"id": "a"}
+    asked = []
+    monkeypatch.setattr(addons, "code_id", lambda names: asked.append(tuple(names)) or code["id"])
+    monkeypatch.setitem(selfupdate._code, "id", None)
+    monkeypatch.setattr(selfupdate, "_START", selfupdate.stamp())
+    code["id"] = None  # the file list is being written
+    selfupdate._cache.update(at=-1e9, stamp=None)
+    assert selfupdate.changed(now=100.0) is False
+    code["id"] = "b"
+    assert selfupdate.changed(now=103.0) is True
+    assert asked[0] == ("orch-workspace", "orch-dashboard")
+    selfupdate._cache.update(at=-1e9, stamp=None)
+
+
 def test_stamp_is_cached_and_changes_with_the_files(tmp_path, monkeypatch):
     monkeypatch.setattr(selfupdate, "stamp", lambda: ("v1",))
     monkeypatch.setattr(selfupdate, "_START", ("v1",))

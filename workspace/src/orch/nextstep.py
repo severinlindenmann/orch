@@ -715,6 +715,7 @@ HINTS = {
         "orch publish app <path>" if (d or {}).get("kind") == "app" else "orch publish file <path>"
     ),
     "publish file": "orch publish list  (your shared links and when they end)",
+    "publish preview": "orch publish list",
     "publish extend": "orch publish list",
     "publish app": "orch publish list",
     "publish settings": "orch publish list  (the app's link and settings now)",
