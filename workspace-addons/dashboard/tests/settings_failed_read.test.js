@@ -16,7 +16,8 @@ function page(draw, answer) {
   const ctx = vm.createContext({h, settingsText: h, snapshot: false, settingsTab: 'signin', window: {}, console, setTimeout,
     array: v => Array.isArray(v) ? v : [], route: () => ({kind: 'settings'}), button: (text, cls, click) => Object.assign(h('button', {}, text), {click}),
     aboutLoading: () => h('p', {}, 'Loading'), deviceLinkCard: () => null, fmtAgo: x => x, clean: x => x, Date: class extends Date { static now() { return c.now; } },
-    fetch: async url => { c.calls.push(url); assert.ok(c.calls.length < 50, 'endless retry'); return c.answer(url); },
+    // an endless retry stops here with no answer, so the counts below fail (a throw would be read as one more failed read)
+    fetch: url => { c.calls.push(url); return c.calls.length < 50 ? c.answer(url) : new Promise(() => {}); },
     render: () => { c.draws += 1; c.tree = ctx.draw(); }});
   vm.runInContext(cut('const allowedUi', 'async function allowedRemove') + cut('const signinUi', '// POST a change')
     + cut('function passwordCard()', '// Kept only in the open dialog') + '\nfunction draw() { return ' + draw + '; }', ctx);
