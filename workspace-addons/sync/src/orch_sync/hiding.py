@@ -6,6 +6,7 @@ takes nothing back, and the computer that wrote it may not know the key, so both
 
 import contextvars
 import re
+import unicodedata
 
 from orch import secretscan
 
@@ -14,7 +15,9 @@ from . import incoming, paths, repo, scan
 HIDDEN = "[hidden]"
 REMOTE = "refs/remotes/origin/orch-state"
 UNREADABLE = "orch could not compare its texts with your saved keys"
-PARTS = ("questions", "history", "start_requires")  # the texts of a ticket that no check read when written
+# the texts of a ticket that no check read when written; of a task only its text (a card's answer that asks for
+# changes becomes one), its evidence is checked when it is saved
+PARTS = ("questions", "history", "start_requires", "checklist")
 # fields with a fixed form (contracts/ticket.schema.json): never free words
 _FIXED = {
     "questions": {"id", "kind", "via", "check", "from_ticket", "asked_by", "answered_by"}
@@ -41,12 +44,25 @@ def _hider(root):
 
 
 def _dirty(text, hider):
-    bare = text.replace("\r", "")
+    from orch import phone_view
+
+    # a saved key is also found with invisible characters in it or in full width, as in a file for the phone
+    clean = phone_view._clean_full(text)
+    forms = {text, text.replace("\r", ""), clean, unicodedata.normalize("NFKC", clean)}
     return (
         bool(secretscan.find(text, None, shape=True))
-        or hider.hide_text(text) != text
-        or hider.hide_text(bare) != bare
+        or any(hider.hide_text(f) != f for f in forms)
         or any(p.search(text.encode("utf-8", "replace")) for p in _PATTERNS)
+    )
+
+
+def _named(name, text):
+    """Is `text` the bare value of a field named like a password ({"password": "..."} in a card's data)?"""
+    return (
+        isinstance(name, str)
+        and not text.startswith(HIDDEN)
+        and secretscan._strong_name(name)
+        and bool(secretscan.find(f"{name}: {text}", None, shape=True))
     )
 
 
@@ -90,7 +106,8 @@ def _walk(value, change, at, back):
         return value
     out = {}
     for k, v in sorted(value.items(), key=lambda item: (item[0] != "options", item[0])):
-        if len(at) == (1 if at[0] == "start_requires" else 2) and k in _FIXED[at[0]]:
+        top = len(at) == (1 if at[0] == "start_requires" else 2)
+        if top and (k != "text" if at[0] == "checklist" else k in _FIXED[at[0]]):
             out[k] = v
             continue
         name = change((*at, "field name"), k)
@@ -133,7 +150,7 @@ def _hidden(root, path, doc):
 
         def hide(at, s):
             nonlocal sent
-            new = _hide(s, hider)
+            new = HIDDEN if _named(at[-1], s) else _hide(s, hider)
             if new == s:
                 return s
             sent = _sent(root, path) if sent is None else sent

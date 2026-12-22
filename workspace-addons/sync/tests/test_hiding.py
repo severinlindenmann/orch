@@ -125,6 +125,35 @@ def test_a_pick_of_a_hidden_option_is_the_real_option_here(machines):  # noqa: F
     assert PW.encode() not in everything(bare)
 
 
+def test_a_change_a_person_asks_for_is_hidden_in_the_task_too(machines, kind):  # noqa: F811
+    """A card's answer that asks for changes becomes a task with the same words (tickets.ask_for_changes)."""
+    a, b, bare = machines
+    task = {"id": "c1", "text": f"Log in with {WORDS[kind]}", "done": False, "evidence": []}
+    save(a, value=dict(ticket(), checklist=[{**task, "origin": "change_request"}]))
+    for root in (a, b):
+        success(root)
+    edit(b, title="From B", updated_at=at(13))
+    for root in (b, a, b):
+        success(root)
+    assert load(a)["title"] == "From B" and load(a)["checklist"][0]["text"] == task["text"]
+    assert "[hidden" in load(b)["checklist"][0]["text"]
+    assert VALUES[kind].encode() not in everything(bare)
+
+
+def test_a_bare_value_under_a_password_name_and_odd_forms_of_a_key_are_hidden(root):
+    repo.ensure(root)
+    wide = "".join(chr(ord(c) + 0xFEE0) for c in KEY)  # full width: the same key once normalized
+    asked = question(action={"password": PW, "key": "c1", "note": f"{KEY[:9]}\u200b{KEY[9:]}"})
+    doc = dict(ticket(), questions=[asked], history=[chat(f"take {wide}")])
+    shown = json.loads(once := hiding.view(root, TICKET, step.encoded(doc)))
+    assert shown["questions"][0]["action"]["key"] == "c1"
+    assert shown["questions"][0]["action"]["password"].startswith("[hidden]")
+    assert shown["questions"][0]["action"]["note"].startswith("[hidden]")
+    assert shown["history"][0]["text"] == "[hidden]"
+    assert hiding.view(root, TICKET, once) == once
+    assert json.loads(hiding.restore(root, TICKET, once, step.encoded(doc))) == doc
+
+
 def test_options_that_differ_only_in_the_password_stay_two(machines):  # noqa: F811
     a, b, bare = machines
     options = [f"password: {PW}", f"password: {PW}Two", "No"]
