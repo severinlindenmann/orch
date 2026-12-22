@@ -77,7 +77,9 @@ module.exports = {
     await menu.waitFor();
     must((await menu.locator('[data-chat-filter]').allInnerTexts()).join() === 'All,Working,Tickets,Spaces', 'the filter does not have its four choices');
     await menu.locator('[data-chat-filter="tickets"]').click();
+    await menu.locator(`[data-key="chat-pick-${a.id}"]`).waitFor({ timeout: 10000 });
     await shot('other-chats', menu);
+    if (!await menu.count()) await page.locator('[data-key="chat-follow-list"]').click();  // the picture at phone width put the menu away
     await menu.locator(`[data-key="chat-pick-${a.id}"]`).click();
     await shows(a, 'a chat from the list did not open');
     must(/^You are looking at /.test(await say.innerText()), 'another chat than the page\'s does not say so');

@@ -613,3 +613,13 @@ def test_made_here_vouches_only_for_lines_this_core_wrote(synced):
 
 def test_made_here_without_sync_is_every_line(proj):
     assert history.made_here(proj, "t_abc123", [{"by": "agent:claude", "text": "x"}, None]) == [True, False]
+
+
+def test_the_made_here_mark_is_only_cores_own(proj, monkeypatch):
+    """A mark in the file counts for nothing; only a helper's chat line of this computer gets it."""
+    line = lambda **k: {"by": "agent:helper", "text": "`ls`", "chat_message": True, **k}  # noqa: E731
+    rows = [line(), line(made_here=True), line(via="relay"), line(via="phone"), line(by="human:you"), line(chat_message=False), line(by="agent:sync")]
+    monkeypatch.setattr(history, "made_here", lambda root, tid, lines: [i != 1 for i in range(len(lines))])
+    got = history.mark_made_here(proj, {"id": "t_abc123", "history": rows})
+    assert [h.get("made_here") for h in got] == [True, None, None, None, None, None, None]
+    assert "made_here" not in rows[0]  # the lines that were read are not changed

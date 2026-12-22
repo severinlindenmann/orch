@@ -66,7 +66,7 @@ if (typeof module === 'object' && module.exports) {
         'aria-pressed':String(l.next ? l.next === word : l.name === v), title:l.next === word ? 'After this step' : null}, word)));
   };
   document.addEventListener('click', async e => {
-    const b = e.target.closest?.('#live-dock [data-live-model]');
+    const b = e.target.closest?.(LIVE_CHAT_PLACES + ' [data-live-model]');
     if (!b) return;
     const id = b.dataset.session, v = b.dataset.liveModel, t = ticketOfId(id);
     const key = t && !t.status && t.title ? 'the ' + t.title : t && window.DashHelpers?.ticketKey ? window.DashHelpers.ticketKey(t) : 'the ticket';

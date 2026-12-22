@@ -115,6 +115,9 @@ function liveChatParts(text) {
   flush();
   return out;
 }
+// A ticket that repeats by itself: words for its next run are kept as a line on the ticket that its next helper reads
+// first (automation roles.py looks for exactly this start). Every place of the chat shows them as your message.
+const LIVE_NEXT_RUN = 'For the next run: ';
 // What is typed: into a plain terminal a "!command" is just the command; the helper takes the "!" itself. Never Enter.
 function liveCmdTyped(cmd, plain) { return plain ? String(cmd).replace(/^!\s*/, '') : String(cmd); }
 const LIVE_TALK_TEXT = 4000;    // characters of one turn of the real conversation (the server cuts it too; Show all reads the rest)
@@ -187,6 +190,10 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = [], events
       const id = typeof e.id === 'string' ? {id:e.id} : {};
       rows.push(person || phone ? {w:'y', text:liveChatCut(e.text), at:e.at, who:phone ? 'Your phone' : mine(by) ? '' : liveChatWho(by), e, ...id}
         : {w:'h', text:liveChatCut(e.text), at:e.at, e, ...id, ...(long ? {full:String(e.text), ...(clean0(e.summary) ? {summary:clean0(e.summary)} : {})} : {})});
+      continue;
+    }
+    if (/^human:/.test(by) && String(e.text || '').startsWith(LIVE_NEXT_RUN)) {
+      rows.push({w:'y', text:String(e.text).slice(LIVE_NEXT_RUN.length), at:e.at, who:mine(by) ? '' : liveChatWho(by)}, {w:'e', text:'Saved for the next run', at:e.at});
       continue;
     }
     const line = liveChatEvent(e);

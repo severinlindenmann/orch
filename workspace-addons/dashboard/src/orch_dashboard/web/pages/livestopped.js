@@ -88,7 +88,10 @@ if (typeof module === 'object' && module.exports) {
   const liveJobsNext = new Map();  // ticket id -> the timer of its next read
   const ticketNow = id => (Array.isArray(state?.tickets) ? state.tickets : []).find(t => t.id === id) || null;
   window.liveStoppedPane = (sess, saw) => liveStoppedShows(sess, ticketNow(sess?.id), saw);
-  window.liveContinueWord = id => liveContinueLabel(ticketNow(id), state?.settings?.agents);
+  // a ticket that repeats by itself: the words wait for its next run, no helper starts now (ORCH-4701)
+  window.liveNextRun = id => { const t = ticketNow(id); return !!t?.repeat && !state?.runs?.[id]?.running; };
+  window.liveNextRunSend = (id, text) => act('log', {ticket:id, text:LIVE_NEXT_RUN + text});
+  window.liveContinueWord = id => window.liveNextRun(id) ? 'Send to next run' : liveContinueLabel(ticketNow(id), state?.settings?.agents);
   window.LIVE_STOP_HINT = LIVE_STOP_HINT;
   // The ticket's commands, read again every second while one runs, else every few seconds.
   window.liveJobsLoad = function liveJobsLoad(id, now = false) {
@@ -163,6 +166,11 @@ if (typeof module === 'object' && module.exports) {
       const kept = await ticketAttachFiles(sess.id, files);
       if (!kept.ok) return kept;
       text = ticketTalkText(text, kept.names);
+    }
+    if (window.liveNextRun(sess.id)) {
+      const kept = await window.liveNextRunSend(sess.id, text);
+      if (kept.ok) window.orch?.toast?.('Saved. It reads this when the next run starts.', 'ok');
+      return kept.ok ? {ok:true, text:''} : {ok:false, dropFiles:files.length > 0, text:kept.text || 'Not saved. Try again.'};
     }
     const r = await act('run.continue', {ticket:sess.id, text, id:idFor(sess.id, text)}, {quiet:true});
     if (!r.ok) return {ok:false, dropFiles:files.length > 0, text:r.text || 'The helper did not start. Try again.'};

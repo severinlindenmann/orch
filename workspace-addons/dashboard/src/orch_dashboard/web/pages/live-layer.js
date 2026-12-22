@@ -1083,7 +1083,7 @@ function liveAskItem(box, id, q, i, started = false) {
 // an open menu and the scroll of the lines stay.
 function liveLayerFill() {
   window.oneChatRefill?.();  // the same chat on the page (pages/onechat.js, ORCH-4701)
-  for (const body of document.querySelectorAll('#live-dock [data-live-body]')) {
+  for (const body of document.querySelectorAll('#live-dock [data-live-body]:not([data-one-chat])')) {  // onechat.js fills its own
     const live = window.LiveSessions?.get(body.dataset.liveBody) || null;
     const now = body.querySelector('[data-live-now]'), pre = body.querySelector('[data-live-lines]');
     const kind = body.dataset.liveKind || '';  // a session without a ticket (ORCH-364)

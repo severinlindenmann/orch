@@ -772,6 +772,24 @@ def made_here(root: Path, tid, lines) -> list[bool]:
         return [False] * len(lines)
 
 
+def mark_made_here(root: Path, t: dict) -> list:
+    """`made_here: true` on each agent chat line of this (shown) ticket that this core wrote here and that did not
+    come in through the relay or the phone; a mark the file brought is taken off first. Sets and returns the lines."""
+    rows = t.get("history") if isinstance(t.get("history"), list) else []
+    rows = [{k: v for k, v in h.items() if k != "made_here"} if isinstance(h, dict) else h for h in rows]
+    t["history"] = [
+        {**h, "made_here": True}
+        if ok
+        and h.get("chat_message") is True
+        and is_agent_history_author(h.get("by"))
+        and str(h.get("by")).casefold() != SYNC_BY
+        and h.get("via") not in ("relay", "phone")
+        else h
+        for h, ok in zip(rows, made_here(root, t.get("id"), rows), strict=True)
+    ]
+    return t["history"]
+
+
 def last_chat_id(ticket) -> str | None:
     """The id of the stored ticket's newest chat line (a message id, never an author), or None."""
     hist = ticket.get("history") if isinstance(ticket, dict) else None

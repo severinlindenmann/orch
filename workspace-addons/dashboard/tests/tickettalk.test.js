@@ -1,5 +1,5 @@
 // ORCH-238: "Add to this ticket" on the ticket page. The files go on the ticket first (ticket.attach), then the helper is
-// told (run.send; run.start when nothing is on the ticket; ticket.changes in Review). Everything the code touches is faked.
+// told (run.send; run.start when nothing is on the ticket; the same in Review, ORCH-4701). Everything the code touches is faked.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -88,10 +88,11 @@ test('a busy helper keeps the message for later, without a second start', async 
   assert.equal(result.text, 'Sent. The helper reads it when it finishes what it is doing.');
 });
 
-test('a ticket in Review goes back with the note (Send back), never a plain run.send', async () => {
-  const {ctx, acts} = setup({status:'review', alive:false});
+test('ORCH-4701: a message on a ticket in Review reaches the helper and never sends the ticket back (its own button does)', async () => {
+  const {ctx, acts} = setup({status:'review'});
   const result = await ctx.ticketTalkSend('t_talk0001', {text:'Two more points', files:[shot]});
-  assert.deepEqual(plain(acts).map(a => a[0]), ['ticket.attach', 'ticket.changes']);
+  assert.deepEqual(plain(acts).map(a => a[0]).slice(0, 2), ['ticket.attach', 'run.send']);
+  assert.ok(!acts.some(a => a[0] === 'ticket.changes'));
   assert.equal(acts[1][1].text, 'Two more points\n\nI added a file to this ticket: Screenshot 14-02.png. Read it first.');
   assert.equal(result.ok, true);
 });

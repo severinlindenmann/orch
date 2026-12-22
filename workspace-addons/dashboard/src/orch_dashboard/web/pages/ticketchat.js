@@ -566,6 +566,7 @@ function tcAddDialog(t) {
   actions.append(add);
   d.append(h('div', {className:'stack'},
     h('p', {'data-key':'ticket-chat-share-notice'}, 'They see this ticket and the earlier messages in this chat, including places, voice notes and file names.'),
+    h('p', {className:'meta', 'data-key':'ticket-chat-add-only-helper'}, 'Messages you wrote only to your helper, in Live, in a Space or in the chat at the side, stay here.'),
     h('p', {className:'eyebrow'}, 'Workspaces'),
     rows.length ? h('div', {className:'stack', role:'group', 'aria-label':'Workspaces'}, rows)
       : h('p', {className:'meta', 'data-key':'ticket-chat-add-none'}, 'No other workspace can be added. Only workspaces the admin lets talk with this one show here.'),

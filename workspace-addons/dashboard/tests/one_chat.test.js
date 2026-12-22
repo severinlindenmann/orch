@@ -42,6 +42,7 @@ function page(o = {}) {
     get firstChild() { return this.kids[0] || null; }
     get text() { return this.kids.map(k => typeof k === 'object' ? k.text : String(k)).join(''); }
     all() { return [this, ...this.kids.filter(k => typeof k === 'object').flatMap(k => k.all())]; }
+    querySelector() { return null; }
     querySelectorAll(sel) { const k = sel.match(/data-([a-z-]+)/)[1].replace(/-(.)/g, (_, c) => c.toUpperCase()); return this.all().filter(x => x.dataset[k] !== undefined); }
   }
   const calls = {said:[], filled:[], asked:[], notes:[], boxes:[]}, root = new El('main'), ticket = {id:'t_abcdef', key:'DT-1', status:'active', questions:[], ...o.ticket};
@@ -50,7 +51,7 @@ function page(o = {}) {
     liveChatFill:b => calls.filled.push(b.dataset.liveChat), liveAskFill:(b, id) => calls.asked.push(id),
     liveChatNote:(id, text, x) => { const n = {id, text, ...x}; calls.notes.push(n); return n; }, liveChatDrop:(id, n) => { n.dropped = true; },
     tcSay:async (t, text, files) => { calls.said.push([t.id, text, files.length]); return o.fail ? {ok:false, text:'Not sent.'} : {ok:true, text:'', said:text}; },
-    document:{activeElement:null, querySelectorAll:s => root.querySelectorAll(s), querySelector:() => null},
+    liveLayerPage:() => null, tcHash:id => '#chat/' + id, document:{activeElement:null, querySelectorAll:s => root.querySelectorAll(s), querySelector:() => null},
     window:{UI:{composer:(r, opt) => { const box = {opt, field:{value:opt.draft, focus() { box.focused = true; }, setSelectionRange() {}}, destroy() { box.gone = true; }}; calls.boxes.push(box); return box; }}}});
   vm.runInContext(read('pages/onechat.js'), c);
   root.append(c.oneChat(ticket, o.place || 'chat'));
@@ -111,4 +112,11 @@ test('the page scripts share one global scope: no name is declared twice (the br
   const files = [...read('index.html').matchAll(/<script src="((?:pages\/)?[a-z0-9-]+\.js)"/g)].map(m => m[1]).filter(f => fs.existsSync(path.join(web, f)));
   assert.ok(files.includes('pages/live-layer.js') && files.includes('pages/onechat.js') && files.length > 40, 'the scripts of index.html: ' + files.length);
   assert.doesNotThrow(() => new vm.Script(files.map(read).join('\n;\n')));
+});
+
+test('a repeating ticket: the box says the words wait for the next run; a shared chat keeps its own words', () => {
+  const {oneChatWords, oneChatSpoken} = require(path.join(web, 'pages/onechat.js'));
+  assert.equal(oneChatWords(false, true).send, 'Send to next run');
+  assert.equal(oneChatWords(true, true).send, undefined);
+  assert.deepEqual([oneChatSpoken({history:[{chat_message:true}]}), oneChatSpoken({history:[{text:'made'}]}), oneChatSpoken(null)], [true, false, false]);
 });

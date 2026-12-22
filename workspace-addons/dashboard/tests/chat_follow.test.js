@@ -27,6 +27,7 @@ test('it leaves an arrangement alone: more panes, the bottom, full screen, a pho
 test('it opens by itself only while the person never placed it, and only on a wide window', () => {
   assert.equal(at({fresh:true, mode:'bar'}).open, true);
   assert.equal(at({fresh:true, mode:'bar', wide:false}).open, false);
+  assert.equal(at({fresh:true, mode:'bar', talk:false}).open, false, 'nothing said yet: only the Start choice');
   assert.equal(at({mode:'bar'}).open, false, 'closed by the person: it stays closed');
 });
 test('the filter: all, working (also waiting for you), tickets, spaces', () => {

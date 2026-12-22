@@ -13,15 +13,17 @@ function chatFollowWant(x) {
   return /^[A-Za-z0-9_-]{1,64}$/.test(String(id || '')) ? String(id) : '';
 }
 // One look at the page: {go: the chat to change to, look: the chat the line names, open: the panel opens by itself}.
-// was: what the page showed at the last look; mode, last, panes, cur: the panel (live-layer.js); held: pinned or typed.
-function chatFollowStep({want, was, cur, panes, mode, last, held, fresh, wide, phone}) {
+// was: what the page showed at the last look; mode, last, panes, cur: the panel (live-layer.js); held: pinned or typed;
+// talk: there is a conversation to show (a panel with only the Start choice never opens by itself).
+function chatFollowStep({want, was, cur, panes, mode, last, held, fresh, wide, phone, talk = true}) {
+  const self = !!fresh && !!wide && talk;
   const out = {go:'', look:'', open:false};
   if (!want || phone) return out;
   const alone = (panes || []).length < 2 && (fresh || mode === 'right' || (['bar', 'side'].includes(mode) && last === 'right'));
   if (!alone) return out;
-  if (cur === want) { out.open = !!fresh && !!wide; if (out.open) out.go = want; return out; }
+  if (cur === want) { out.open = self; if (self) out.go = want; return out; }
   if (cur && (held || was === want)) { out.look = want; return out; }  // was === want: the person chose another chat here
-  out.go = want; out.open = !!fresh && !!wide;
+  out.go = want; out.open = self;
   return out;
 }
 // The list's filter: rows {id, state, space}. Working: a helper works on it or waits for you.
@@ -43,13 +45,18 @@ function chatFollowPage() {
   const sess = id && liveLayerSession(id);  // an address may name the ticket by its key
   return sess ? sess.id : '';
 }
+// A helper is on it or was, or someone wrote in its chat.
+function chatFollowTalk(id) {
+  const sess = id && liveLayerSession(id);
+  return !!sess && (sess.running || !!sess.kind || !!window.liveStoppedPane?.(sess, false) || oneChatSpoken(ticketOf(sess.id)));
+}
 function chatFollow() {
   if (snapshot || !liveLayerPage()) return;
   const s = liveLayerModel(), want = chatFollowPage(), pinned = liveLayerPins().includes(s.cur);
   const held = !!s.cur && (pinned || !!String(liveMsgDraft.get(s.cur) || '').trim());
   // let go (unpinned, or the words were sent): the chat follows the page again
   const was = chatFollowHeld && !held ? '' : chatFollowWas;
-  const step = chatFollowStep({want, was, cur:s.cur, panes:s.panes, mode:s.mode, last:s.last, held, fresh:!!s.fresh, wide:window.innerWidth >= CHAT_FOLLOW_WIDE, phone:liveLayerPhone()});
+  const step = chatFollowStep({want, was, cur:s.cur, panes:s.panes, mode:s.mode, last:s.last, held, fresh:!!s.fresh, wide:window.innerWidth >= CHAT_FOLLOW_WIDE, phone:liveLayerPhone(), talk:chatFollowTalk(want)});
   chatFollowWas = want; chatFollowHeld = held; chatFollowLook = step.look;
   if (step.go) liveLayerDo({type:'follow', key:step.go, open:step.open});
 }

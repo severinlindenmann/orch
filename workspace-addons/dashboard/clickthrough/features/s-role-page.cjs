@@ -90,7 +90,7 @@ module.exports = {
     await page.locator('[data-key="role-chat-run-1"]').waitFor({ timeout: 20000 }).catch(() => {});
     must(await page.locator('[data-key="role-chat-run-1"]').count() === 1, 'the chat has no run card for run 1');
     await page.getByLabel('Tell it something for the next run').fill('Count the white wine first next time.');
-    await act('log', () => page.locator('[data-key="role-say"]').getByRole('button', { name: 'Send' }).click());
+    await act('log', () => page.locator('[data-key="role-say"]').getByRole('button', { name: 'Send to next run' }).click());
     await reload();
     await page.getByRole('tab', { name: 'Chat' }).click();
     await page.locator('[data-key="role-chat-run-1"]').waitFor({ timeout: 20000 });

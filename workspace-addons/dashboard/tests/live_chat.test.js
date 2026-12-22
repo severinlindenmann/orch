@@ -546,3 +546,9 @@ test('ORCH-4701: only the own helper\'s line written on this computer can offer 
     {by:'agent:relay from ph_iphone0001', via:'phone', made_here:true}, {by:'human:you', made_here:true}, {made_here:true}, {}])
     assert.equal(cmds({e}), 0, 'a command from ' + JSON.stringify(e));
 });
+
+test('ORCH-4701: words for the next run of a repeating ticket show in every chat as your message, once', () => {
+  const rows = plain(C.liveChatModel({history:[{at:'2026-12-22T09:00:00Z', by:'human:lume', text:'For the next run: Count the white wine first'},
+    {at:'2026-12-22T09:01:00Z', by:'agent:helper', text:'For the next run: not a person'}]}, 'human:lume'));
+  assert.deepEqual(rows.map(r => [r.w, r.text]), [['y', 'Count the white wine first'], ['e', 'Saved for the next run']]);
+});

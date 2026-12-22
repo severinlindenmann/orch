@@ -13,7 +13,8 @@ const oneChatAsks = t => (Array.isArray(t?.questions) ? t.questions : []).filter
 const oneChatSpoken = t => (Array.isArray(t?.history) ? t.history : []).some(e => e && (e.chat_message === true || e.in_chat === true));
 const oneChatClosed = t => ['done', 'dropped'].includes(t?.status);
 // What the box says it does: everyone in a shared chat reads it, else the ticket's helper.
-function oneChatWords(shared) {
+function oneChatWords(shared, next = false) {
+  if (next && !shared) return {label:'Tell it something for the next run', hint:'It reads this when the next run starts', send:'Send to next run'};
   return shared ? {label:'Message everyone in this chat', hint:'Everyone in this chat sees this'} : {label:'Message your helper about this ticket', hint:'Enter to send'};
 }
 
@@ -49,12 +50,25 @@ async function oneChatSend(id, message) {
   if (!t) return {ok:false, text:'Not sent. Open the ticket and try again.'};
   const shared = tcShared(tcGroupOf(t)), note = liveChatNote(id, text || files.map(f => f.name).join(', '), {pending:true});
   oneChatRefill(id);
+  const next = !shared && !files.length && !!window.liveNextRun?.(id);
   const slow = setTimeout(() => oneChatRefill(id), LIVE_SEND_SLOW + 100);  // a slow connection says so on the line
   let r;
-  try { r = await tcSay(t, text, files); } finally { clearTimeout(slow); liveChatDrop(id, note); }
-  if (r.ok && !shared) liveChatNote(id, r.said || text, {done:true});  // Sent, until the ticket lists the line
+  try { r = next ? await window.liveNextRunSend(id, text) : await tcSay(t, text, files); } finally { clearTimeout(slow); liveChatDrop(id, note); }
+  if (next && !r.ok) r = {ok:false, text:r.text || 'Not saved. Try again.'};
+  if (r.ok && !shared && !next) liveChatNote(id, r.said || text, {done:true});  // Sent, until the ticket lists the line
   oneChatRefill(id);
   return r;
+}
+// Under the box: what the Chat page's own box has in its bottom line, for this ticket's helper (ORCH-4701): its model,
+// its terminal, and from a small place the way to the same chat on the Chat page, where its files and links stand.
+function oneChatMore(id, place) {
+  const sess = liveLayerPage() ? liveLayerSession(id) : null, model = sess && window.liveModelChoices?.(sess);
+  return h('div', {className:'row one-chat-more', 'data-key':'one-more'},
+    // in the panel: the way to the Start choice (livestopped.js), as Fresh start in a stopped helper's chat
+    place === 'panel' ? h('button', {type:'button', className:'btn ghost xs', 'data-live-fresh':id, 'data-key':'one-start'}, 'Start a helper') : null,
+    model ? h('details', {className:'menu menu-up', 'data-key':'one-model'}, h('summary', {className:'btn ghost xs'}, 'Model'), h('div', {className:'menu-pop'}, model)) : null,
+    sess?.running ? h('button', {type:'button', className:'btn ghost xs', 'data-one-term':id, 'data-key':'one-term'}, 'Open terminal') : null,
+    place !== 'chat' ? h('a', {className:'btn ghost xs', href:tcHash(id), 'data-key':'one-open'}, 'Files and links') : null);
 }
 function oneChatMake(host) {
   const id = host.dataset.oneChat, place = host.dataset.place;
@@ -65,20 +79,19 @@ function oneChatMake(host) {
   host.replaceChildren(log, ask, foot);
   let box = null, kind = '';
   const drop = () => { box?.voice?.destroy(); box?.composer.destroy?.(); box = null; };
-  const build = shared => {
-    const words = oneChatWords(shared), root = h('div', {className:'composer-pill', id:'one-chat-' + place + '-' + id, 'data-key':'one-box'});
+  const build = (shared, next) => {
+    const words = oneChatWords(shared, next), root = h('div', {className:'composer-pill', id:'one-chat-' + place + '-' + id, 'data-key':'one-box'});
     foot.replaceChildren(root);
     const kit = typeof FEEDBACK_BOX === 'object' ? FEEDBACK_BOX : {};
     // into a shared chat go words only (files go through the ticket page)
-    const composer = window.UI.composer(root, {...kit, voice:false, layout:'row', attach:!shared, interrupt:false, enterSends:true, sendLabel:'Send', hint:words.hint,
-      label:words.label, placeholder:words.label, maxLength:ONE_CHAT_MAX, attachLabel:'Attach', emptyError:shared ? 'Write something first.' : 'Write something or add a file.',
-      dropLabel:'Drop to add to your message', dropTarget:shared ? undefined : host, sendingText:'', optimistic:true,
+    const composer = window.UI.composer(root, {...kit, voice:false, layout:'row', attach:!shared && !next, interrupt:false, enterSends:true, sendLabel:words.send || 'Send', hint:words.hint,
+      label:words.label, placeholder:words.label, maxLength:ONE_CHAT_MAX, attachLabel:'Attach', emptyError:shared || next ? 'Write something first.' : 'Write something or add a file.',
+      dropLabel:'Drop to add to your message', dropTarget:shared || next ? undefined : host, sendingText:'', optimistic:true,
       sendStyle:'outline',  // the page keeps one filled button: the question's first choice, or Review's card
       draft:liveMsgDraft.get(id) || '', onDraft:v => oneDraft(id, v, composer?.field || null), sendAttrs:{'data-key':'one-send'}, fieldAttrs:{'data-live-msg-text':id},
       onSend:message => oneChatSend(id, message)});
     box = {composer, voice:typeof window.voiceBox === 'function' ? window.voiceBox(root) : null};
-    // in the panel: the way to the Start choice (livestopped.js), as Fresh start in a stopped helper's chat
-    if (place === 'panel') foot.append(h('div', {className:'row'}, h('button', {type:'button', className:'btn ghost xs', 'data-live-fresh':id, 'data-key':'one-start'}, 'Start a helper')));
+    if (!shared) foot.append(oneChatMore(id, place));
     const names = shared ? tcOthers(tcGroupOf(ticketOf(id))).map(m => '@' + clean(m.name)).filter(n => n.length > 1) : [];
     if (names.length) foot.append(h('p', {className:'meta', 'data-key':'one-names'}, 'Type ' + names.join(' or ') + ' to ask that workspace\'s helper.'));
   };
@@ -96,13 +109,16 @@ function oneChatMake(host) {
   const update = () => {
     const t = ticketOf(id), shared = !!t && tcShared(tcGroupOf(t)) && !tcGroupOf(t).closed;
     const names = shared ? tcOthers(tcGroupOf(t)).map(m => m.ws).join(' ') : '';
-    const want = snapshot ? 'copy' : !t || oneChatClosed(t) ? 'closed' : shared ? 'shared ' + names : 'own';
+    const want = snapshot ? 'copy' : !t || oneChatClosed(t) ? 'closed' : shared ? 'shared ' + names : window.liveNextRun?.(id) ? 'next' : 'own';
     if (want !== kind) {
       kind = want; drop();
       if (want === 'copy') foot.replaceChildren(h('p', {className:'chat-readonly'}, 'This is a shared copy.'));
       else if (want === 'closed') foot.replaceChildren(h('p', {className:'meta', 'data-key':'one-closed'}, 'This ticket is closed · you can read, not reply'));
-      else build(shared);
+      else build(shared, want === 'next');
     }
+    // a helper started or stopped, the model changed: the line under the box again (not while its menu is open)
+    const more = foot.querySelector('[data-key="one-more"]');
+    if (more && !more.querySelector('details[open]') && !more.contains(document.activeElement)) { const now = oneChatMore(id, place); if (now.innerHTML !== more.innerHTML) more.replaceWith(now); }
     box?.voice?.refresh();
     fill();
     if (box && oneChatWant === id) { oneChatWant = ''; const f = box.composer.field; f.focus(); f.setSelectionRange?.(f.value.length, f.value.length); }
@@ -116,4 +132,10 @@ function mountOneChat(main) {
     mounts.get(host).update();
   });
 }
+if (typeof document === 'object') document.addEventListener?.('click', e => {
+  const b = e.target.closest?.('[data-one-term]');
+  if (!b) return;
+  liveViewSet(b.dataset.oneTerm, 'term');
+  window.LiveLayer?.open(b.dataset.oneTerm);
+});
 if (typeof window === 'object') { window.oneChatRefill = oneChatRefill; window.oneDraft = oneDraft; }
