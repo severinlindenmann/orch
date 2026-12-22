@@ -20,6 +20,7 @@ SIZE = (1200, 630)
 WINDOW = (40, 44, 1120, 542)  # the see-through part of the server's frame: x, y, width, height
 MAX_IMAGE = 300 * 1024
 TEXT_MAX = 160
+MAX_PIXELS = 120_000_000  # a small file can unpack to far more than the computer has
 KEEP = 50  # preview pictures kept in .orch/run/previews
 PHOTO = {".jpg", ".jpeg", ".heic", ".heif"}
 KINDS = {
@@ -92,7 +93,10 @@ def _ran(cmd: list[str], out: Path) -> bytes | None:
 def _open(raw: bytes):
     from PIL import Image, ImageOps
 
-    im = Image.open(io.BytesIO(raw))
+    # only plain picture formats: never one that starts another program (EPS)
+    im = Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "GIF", "WEBP", "BMP", "TIFF", "AVIF"))
+    if im.width * im.height > MAX_PIXELS:
+        raise ValueError("too many pixels")
     im.draft("RGB", (SIZE[0] * 2, SIZE[1] * 2))  # a big JPEG is read small at once
     return ImageOps.exif_transpose(im)  # turned the way the photo app shows it
 
@@ -199,10 +203,12 @@ def send(
         return {"on": False, "why": OLD_SERVER if old else str(e)}
     except (ValueError, AttributeError):
         return {"on": False, "why": OLD_SERVER}
+    except Exception:  # noqa: BLE001 - the link must still reach the person: only it holds the key
+        return {"on": False, "why": "The preview could not be made."}
     try:
         if made is None:  # the server drew the card: fetch it, so there is always a picture to look at
             made = _call(cfg, "GET", f"/f/{ident}/card.png", limit=2 * 1024 * 1024)
         out["file"] = _keep(root, ident, made)
-    except (Refused, OSError):
+    except Exception:  # noqa: BLE001
         pass  # the preview is up; only the local copy is missing
     return out

@@ -251,7 +251,7 @@ def link_previews(root: Path) -> bool:
 
 
 def set_link_previews(root: Path, on, by: str = "human:owner") -> bool:
-    """Publish: chat previews of this workspace's file links. Off hides the ones already there too."""
+    """Publish: chat previews of this workspace's file links. Off removes the ones already there."""
     return _set_switch(root, on, by, _previews_file(), "link_previews")
 
 

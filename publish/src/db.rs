@@ -378,10 +378,11 @@ pub fn insert_file(c: &Connection, f: &FileRow, stored: i64) -> rusqlite::Result
     Ok(n == 1)
 }
 
-/// A workspace's files: how many and their stored bytes, leaving out the file `except` (a replace).
+/// A workspace's files: how many and their stored bytes with their preview pictures, leaving out the file `except` (a replace).
 pub fn file_use(c: &Connection, workspace: &str, except: &str) -> rusqlite::Result<(i64, i64)> {
     c.query_row(
-        "SELECT count(*), coalesce(sum(stored),0) FROM files WHERE workspace=?1 AND id<>?2",
+        "SELECT count(*), coalesce(sum(f.stored + coalesce(length(p.image),0)),0)
+         FROM files f LEFT JOIN previews p ON p.file=f.id WHERE f.workspace=?1 AND f.id<>?2",
         params![workspace, except],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
@@ -486,6 +487,15 @@ pub fn put_preview(
         params![id, kind, text, image, crate::util::rand_id(12)],
     )?;
     Ok(n == 1)
+}
+
+/// The bytes a file takes on disk.
+pub fn stored(c: &Connection, id: &str) -> rusqlite::Result<i64> {
+    c.query_row(
+        "SELECT coalesce(max(stored),0) FROM files WHERE id=?1",
+        [id],
+        |r| r.get(0),
+    )
 }
 
 pub fn delete_preview(c: &Connection, id: &str) -> rusqlite::Result<()> {

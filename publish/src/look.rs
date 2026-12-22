@@ -133,6 +133,13 @@ pub fn apply(c: &Connection, id: &str, p: &Patch, by: &str) -> rusqlite::Result<
             "UPDATE workspaces SET link_previews=?2 WHERE id=?1",
             params![id, p as i64],
         )?;
+        if !p {
+            // off means gone, not hidden: they are the one thing here that is not encrypted
+            c.execute(
+                "DELETE FROM previews WHERE file IN (SELECT id FROM files WHERE workspace=?1)",
+                [id],
+            )?;
+        }
     }
     Ok(())
 }

@@ -247,6 +247,9 @@ pub async fn put(
         let c = st.db.lock().unwrap();
         // under one lock with the write: deleted, or previews switched off meanwhile
         let on = db::get_workspace(&c, &w.id)?.is_some_and(|w| w.link_previews);
+        if let Some(i) = &image {
+            files::quota(&st, &c, &w.id, &id, db::stored(&c, &id)? + i.len() as i64)?;
+        }
         if !on || !db::put_preview(&c, &id, k.id, text.as_deref(), image.as_deref())? {
             return Err(ApiError::not_found("No such file."));
         }
@@ -299,7 +302,7 @@ pub fn check_jpeg(b: &[u8]) -> Result<(), &'static str> {
         i += len;
         match m {
             // JFIF header without a thumbnail
-            0xE0 if seg.len() == 14 && seg.starts_with(b"JFIF\0") => {}
+            0xE0 if seg.len() == 14 && seg.starts_with(b"JFIF\0") && seg[12..] == [0, 0] => {}
             0xE0..=0xEF | 0xFE => return Err(EXTRA),
             0xDB | 0xC4 | 0xDD => {}
             0xC0 | 0xC2 => {

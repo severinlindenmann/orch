@@ -512,7 +512,7 @@ photo or picture shows a cropped copy, every other file a card with its kind ("A
 - `orch publish preview f_… --off` takes a preview away; chat apps that already showed it may keep it. `--replace` keeps
   the choice made for that link.
 - Settings → Add-ons → Publish → "Show a preview in chats" (or `orch look link-previews off`) turns it off for the
-  workspace, also for links shared before. Only a person can change it. The publish admin can remove any preview.
+  workspace and removes the previews of links shared before. Only a person can change it. The publish admin can remove any preview.
 - An ended link shows "This link has ended"; it stays a 410 answer, and some chat apps show no card for that.
 - An older publish server has no previews: the link works, and orch says that the admin should update it.
 

@@ -199,6 +199,20 @@ def test_a_broken_picture_or_an_old_server_never_breaks_the_share(proj, server):
     assert r["link"] and r["preview"]["on"] is False and "Ask your admin" in r["preview"]["why"]
 
 
+def test_a_dropped_connection_or_a_hostile_picture_still_gives_the_link(proj, server, monkeypatch):
+    def gone(*a, **k):
+        raise ConnectionResetError
+
+    ps = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 100\n"
+    assert share(proj, "a.png", ps)["link"] and server.previews["f_new"] == {"kind": "picture"}
+    monkeypatch.setattr(linkpreview, "MAX_PIXELS", 100)
+    share(proj, "b.png", photo((20, 20), "PNG"))
+    assert server.previews["f_new"] == {"kind": "picture"}
+    monkeypatch.setattr(net, "call", gone)
+    r = share(proj, "c.pdf")
+    assert r["link"] and r["preview"]["on"] is False
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS reads HEIC and PDF by itself")
 def test_macos_reads_a_pdf_page_and_heic(proj, server, tmp_path):
     import subprocess

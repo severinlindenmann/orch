@@ -226,7 +226,7 @@ async fn the_admin_removes_a_preview_and_a_deleted_file_leaves_none() {
 }
 
 #[tokio::test]
-async fn the_workspace_switch_hides_every_preview() {
+async fn the_workspace_switch_removes_every_preview() {
     let t = setup();
     let ws = t.workspace("Finance", basic_rights()).await;
     let id = share(&t, &ws).await;
@@ -245,8 +245,9 @@ async fn the_workspace_switch_hides_every_preview() {
         me(&t, &ws, json!({"link_previews": "no"})).await.status,
         422
     );
+    // on again brings nothing back: they were removed
     me(&t, &ws, json!({"link_previews": true})).await;
-    assert_eq!(get(&t, &format!("/f/{id}/preview.jpg")).await.status, 200);
+    assert_eq!(get(&t, &format!("/f/{id}/preview.jpg")).await.status, 404);
 }
 
 #[tokio::test]
@@ -445,4 +446,26 @@ async fn write_cards() {
         "private-off",
         &get(&t, &format!("/f/{id}/card.png")).await.body,
     );
+}
+
+#[tokio::test]
+async fn preview_pictures_count_towards_the_storage_limit() {
+    let t = setup_with(|c| c.workspace_max_mb = 1);
+    let ws = t.workspace("Finance", basic_rights()).await;
+    let mut table = vec![0xFF, 0xDB, 0xFF, 0xFF];
+    table.resize(65537, 0);
+    let body = json!({"kind": "photo", "image": b64(&jpeg_of(1200, 630, &table.repeat(4)))});
+    let mut got = vec![];
+    for _ in 0..5 {
+        let id = share(&t, &ws).await;
+        got.push(put(&t, &ws, &id, body.clone()).await.status.as_u16());
+        // the same picture again takes the place of the old one
+        if got.last() == Some(&200) {
+            assert_eq!(put(&t, &ws, &id, body.clone()).await.status, 200);
+        }
+        if got.last() == Some(&507) {
+            break;
+        }
+    }
+    assert_eq!(got, [200, 200, 200, 507]);
 }
