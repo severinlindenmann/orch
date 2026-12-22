@@ -205,6 +205,11 @@ class Windows(Driver):
             return Status(running=False)
         return Status(running=True, pid=run["pid"], since=_since(run))
 
+    def last_exit(self, spec: Spec) -> int | None:
+        """The exit code the keeper noted when the program ended by itself; None when it was ended or still runs."""
+        code = (self._run_info(spec) or {}).get("exit")
+        return code if isinstance(code, int) and not isinstance(code, bool) else None
+
     def uninstall(self, spec: Spec) -> None:
         self.stop(spec)
         cp = self._run("/Delete", "/TN", task_name(spec), "/F")
