@@ -420,7 +420,7 @@ def test_the_project_step_turns_it_off(proj, run, github, uv_calls, tmp_path, mo
     assert (proj / "sheets" / "budget.xlsx").is_file()
 
 
-# ORCH-4745: Context left orch (owner, 22 Dec). Its saved items are mails and notes, often private: they stay on
+# ORCH-4745: Context left orch (22 Dec). Its saved items are mails and notes, often private: they stay on
 # disk and must not show up in git once the add-on, which asked for its own ignore line, is gone.
 
 
