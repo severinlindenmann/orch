@@ -106,7 +106,8 @@ def add_parsers(sub, common) -> None:
             x.add_argument(
                 "--wakes",
                 action="store_true",
-                help="only start tickets whose wait on another ticket or a pull request is over",
+                help="only start tickets whose wait on another ticket or a pull request is over, and the "
+                "ones in line while a place is free",
             )
             continue
         x.add_argument(
