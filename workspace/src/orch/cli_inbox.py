@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-from orch import history, inbox_drop, nextstep, tickets
+from orch import history, inbox_drop, macheld, nextstep, tickets
 from orch.errors import Refused
 
 
@@ -107,6 +107,7 @@ def dispatch(args, root: Path) -> bool:
             raw = sys.stdin.buffer.read(inbox_drop.FILE_MAX + 1)
             if len(raw) > inbox_drop.FILE_MAX:
                 raise Refused("The words are over 25 MB. Make them shorter.")
+            macheld.refuse_if_held(root, raw, "stdin")  # mac.md §2.1: the words show in the phone's Inbox
             text = raw.decode("utf-8", "replace")
         if args.stdin:
             raw = sys.stdin.buffer.read(inbox_drop.FILE_MAX + 1)

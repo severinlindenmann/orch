@@ -21,6 +21,7 @@ from orch import (
     dashshots,
     ghmerge,
     history,
+    macheld,
     nextstep,
     ownerpick,
     review,
@@ -290,6 +291,7 @@ def _read_small(root: Path, tid: str | None, src: str, where: str = "file") -> b
             f"{where}: '{shown}' was not found (checked {checked}); "
             f"put the file there or check the name with `orch ticket artifacts-dir {tid or '<ticket>'}`."
         )
+    macheld.refuse_if_held(root, data, where)  # mac.md §2.1: a card's words go to the phone and to sync
     return data
 
 

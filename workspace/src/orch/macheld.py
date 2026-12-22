@@ -5,8 +5,13 @@ onto the helper's ticket and notes the SHA-256 of its bytes here. Every file orc
 passes `relay.scan_blob`, which asks `refuse_if_held`: a file with the same bytes (also a copy of it under
 another name, such as a proof file) is refused, so it never reaches the phone, a chat, a feed item or another
 workspace. The phone lists the file as on the computer only. A problem report checks each of its files the
-same way (relay_problems.scan). `orch publish` (a file, each file of a folder or an app) and the sync add-on
-ask too: a held file is never shared by link and never pushed to the sync remote.
+same way (relay_problems.scan). `orch publish` (a file, each file of a folder or an app), the sync add-on and
+`orch services share` ask too: a held file is never shared by link and never pushed to the sync remote.
+
+A command that copies the WORDS of a file into a ticket, a card or Chat asks before it uses them: those words
+go to the phone and the sync remote as part of the ticket, where no check can know them again. Every such
+place is in the table of mac.md §2.1; a new one asks here on the bytes as they are on disk, before anything is
+cut, decoded or changed.
 
 Known limits (mac.md §2.1): the hold is by exact bytes, so a changed copy (another format, a crop, a zip, text
 copied into a new file) is not held; and text a helper quotes from such a file in its conversation is not
@@ -43,6 +48,10 @@ UNREADABLE_TEXT = (
 )
 
 
+# an empty file says nothing: with its hash on the list every empty file here (an __init__.py) would be held
+EMPTY = hashlib.sha256(b"").hexdigest()
+
+
 class _Unreadable(Exception):
     pass
 
@@ -63,7 +72,7 @@ def _load(root: Path) -> dict:
         raise _Unreadable() from None
     if not isinstance(d, dict):
         raise _Unreadable()
-    return {k: v for k, v in d.items() if isinstance(k, str) and len(k) == 64}
+    return {k: v for k, v in d.items() if isinstance(k, str) and len(k) == 64 and k != EMPTY}
 
 
 def add(root: Path, data: bytes, name: str = "") -> str:
@@ -112,6 +121,24 @@ def held(root: Path | None, data: bytes) -> bool:
     except _Unreadable:
         return True
     return bool(d) and hashlib.sha256(bytes(data)).hexdigest() in d
+
+
+def file_held(root: Path | None, path: Path) -> bool:
+    """held() for a file on disk that is read only in part, or by another program: hashed piece by piece, and
+    not read at all while nothing came from the Mac. A file that cannot be read counts as held."""
+    if root is None:
+        return False
+    got = hashes(Path(root))
+    if not got:
+        return got is None
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            while piece := f.read(1024 * 1024):
+                h.update(piece)
+    except OSError:
+        return True
+    return h.hexdigest() in got
 
 
 def refuse_if_held(root: Path | None, data: bytes, name: str = "") -> None:

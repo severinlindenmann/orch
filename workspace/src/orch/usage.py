@@ -3,12 +3,15 @@
 Where they are comes from the adapter (session.transcript: dir_env, home, path such as
 projects/{folder}/{session}.jsonl). Only <dir>/<first part>/*/<session>.jsonl (and <session>/subagents/*)
 are read, one by one, in any start folder (a ticket may run in its own copy); a bad
-line is skipped. Per file the result is cached by (path, size, mtime_ns) in .orch/run/usage-cache.json."""
+line is skipped. Per file the result is cached by (path, size, mtime_ns) in .orch/run/usage-cache.json.
+A conversation that worked on several tickets is split by ticket, step by step (_Sharing, ORCH-4717)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import cache as memoize
@@ -88,7 +91,16 @@ PRICES = {
 FAMILY_PRICE = {"opus": "opus-5-5", "sonnet": "sonnet-5-5", "haiku": "haiku-5-5"}
 # Helper working time: the gaps between two lines of a conversation, a gap longer than this counts as a pause.
 PAUSE_SECONDS = 300
-CACHE_VERSION = 2
+CACHE_VERSION = 3
+
+# What says in a conversation which ticket its next steps are for (ORCH-4717): the line orch types at a start
+# or for new input, and the agent's own orch commands that work on a ticket (never one that only reads it).
+_REF = r"(t_[a-z0-9]{6,16}|[A-Za-z0-9]{2,4}-[1-9][0-9]{0,8})(?![\w-])"
+_TYPED_FOR = re.compile(r"\s*(?:Your task for|New input on|Work on) orch ticket " + _REF)
+_WORKS_ON = re.compile(
+    r"(?<![\w/.-])orch (?:check (?:start|done)|ask|run (?:input|claim)"
+    r"|ticket (?:status|summary|tidy|prepared)) " + _REF
+)
 
 
 def price(model: object) -> tuple[float, float, float] | None:
@@ -117,13 +129,43 @@ def _stamp(d: dict) -> float | None:
     return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp()
 
 
-def _read_file(path: Path) -> dict:
+def _names_ticket(d: dict) -> str | None:
+    """The ticket (id or key, lower case) this line turns the conversation to; None for most lines."""
+    m = d.get("message")
+    content = m.get("content") if isinstance(m, dict) else None
+    if d.get("type") == "user":
+        blocks = content if isinstance(content, list) else [{"type": "text", "text": content}]
+        for b in blocks:
+            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
+                hit = _TYPED_FOR.match(b["text"])
+                if hit:
+                    return hit.group(1).lower()
+    elif d.get("type") == "assistant" and isinstance(content, list):
+        found = None
+        for b in content:
+            given = b.get("input") if isinstance(b, dict) and b.get("type") == "tool_use" else None
+            command = given.get("command") if isinstance(given, dict) else None
+            if isinstance(command, str):
+                found = (_WORKS_ON.findall(command) or [found])[-1]
+        return found.lower() if found else None
+    return None
+
+
+def _nothing() -> dict:
+    return {"use": {}, "cost": 0.0, "secs": 0}
+
+
+def _read_file(path: Path, window: tuple[float, float] | None = None) -> dict:
     """One transcript: {"use": {family: {"in": n, "out": n}}, "cost": dollars at list price, "secs": working
-    seconds}. Each message id counts once (its last usage). Working time = the sum of the gaps between two
-    dated lines, a gap over PAUSE_SECONDS left out."""
-    seen: dict[str, tuple[str, int, int, float]] = {}
+    seconds, "at": its first dated line (inside `window`), "spans": [...]}. A span is a stretch of work on one
+    ticket: the same use, cost and secs, "ref" (the ticket's id or key, "" before the first one is named) and
+    "at" (when it began). Each message id counts once (its last usage), in the stretch it began in. Working
+    time = the sum of the gaps between two dated lines, a gap over PAUSE_SECONDS left out; with `window` only
+    the gaps inside (start, end)."""
+    seen: dict[str, tuple[int, str, int, int, float]] = {}
     anon = 0
-    secs, last = 0.0, None
+    first = last = None
+    spans: list[dict] = [{"ref": "", "at": None, "use": {}, "cost": 0.0, "secs": 0.0}]
     try:
         with path.open(encoding="utf-8", errors="replace") as fh:
             for line in fh:
@@ -135,38 +177,43 @@ def _read_file(path: Path) -> dict:
                     continue
                 at = _stamp(d)
                 if at is not None:
-                    if last is not None and 0 < at - last <= PAUSE_SECONDS:
-                        secs += at - last
+                    if first is None and (window is None or window[0] <= at <= window[1]):
+                        first = at
+                    inside = window is None or (last is not None and window[0] <= last and at <= window[1])
+                    if last is not None and 0 < at - last <= PAUSE_SECONDS and inside:
+                        spans[-1]["secs"] += at - last
                     last = at if last is None else max(last, at)
-                if d.get("type") != "assistant":
-                    continue
                 m = d.get("message")
-                u = m.get("usage") if isinstance(m, dict) else None
-                if not isinstance(u, dict):
-                    continue
-
-                mid = m.get("id")
-                if not isinstance(mid, str) or not mid:
-                    anon += 1
-                    mid = f"_anon{anon}"
-                plain, write = _n(u, "input_tokens"), _n(u, "cache_creation_input_tokens")
-                read, out = _n(u, "cache_read_input_tokens"), _n(u, "output_tokens")
-                seen[mid] = (
-                    family(m.get("model")),
-                    plain + write + read,
-                    out,
-                    _cost(m.get("model"), plain, write, read, out),
-                )
+                u = m.get("usage") if isinstance(m, dict) and d.get("type") == "assistant" else None
+                if isinstance(u, dict):
+                    mid = m.get("id")
+                    if not isinstance(mid, str) or not mid:
+                        anon += 1
+                        mid = f"_anon{anon}"
+                    plain, write = _n(u, "input_tokens"), _n(u, "cache_creation_input_tokens")
+                    read, out = _n(u, "cache_read_input_tokens"), _n(u, "output_tokens")
+                    seen[mid] = (
+                        seen[mid][0] if mid in seen else len(spans) - 1,
+                        family(m.get("model")),
+                        plain + write + read,
+                        out,
+                        _cost(m.get("model"), plain, write, read, out),
+                    )
+                ref = _names_ticket(d)
+                if ref and ref != spans[-1]["ref"]:
+                    spans.append({"ref": ref, "at": last, "use": {}, "cost": 0.0, "secs": 0.0})
     except OSError:
-        return {"use": {}, "cost": 0.0, "secs": 0}
-    use: dict = {}
-    cost = 0.0
-    for fam, i, o, c in seen.values():
-        t = use.setdefault(fam, {"in": 0, "out": 0})
-        t["in"] += i
-        t["out"] += o
-        cost += c
-    return {"use": use, "cost": cost, "secs": int(secs)}
+        return {**_nothing(), "at": None, "spans": []}
+    for n, fam, i, o, c in seen.values():
+        _add(spans[n]["use"], {fam: {"in": i, "out": o}})
+        spans[n]["cost"] += c
+    whole = _nothing()
+    for sp in spans:
+        _add(whole["use"], sp["use"])
+        whole["cost"] += sp["cost"]
+        whole["secs"] += sp["secs"]
+    whole["secs"] = int(whole["secs"])
+    return {**whole, "at": first, "spans": spans}
 
 
 MISS_RETRY = 600  # a session whose conversation was not found is looked for again after this many seconds
@@ -182,11 +229,11 @@ def _batch_folders(items: list[dict]) -> _Candidates:
     @memoize
     def index(proj):
         wanted = {
-            s["id"].casefold() + ".jsonl"
+            sid.casefold() + ".jsonl"
             for t in items
             if isinstance(t, dict) and isinstance(t.get("id"), str)
-            for s in t.get("sessions") or []
-            if isinstance(s, dict) and valid_session_id(s.get("id"))
+            for _, sid in _conversations(t)
+            if valid_session_id(sid)
         }
         names: dict[str, list[Path]] = {}
         unlisted = []
@@ -255,6 +302,97 @@ def _add(total: dict, part: dict) -> None:
         t["out"] += v["out"]
 
 
+def _conversations(ticket: dict) -> list[tuple[str, str]]:
+    """(agent, session id) of every conversation the ticket remembers, each once: the ones in use and the ones
+    a fresh start replaced (`earlier`), whose work was paid for too."""
+    out: dict[tuple[str, str], None] = {}
+    for s in ticket.get("sessions") or []:
+        if not isinstance(s, dict) or not isinstance(s.get("agent"), str):
+            continue
+        for e in [s, *(s.get("earlier") if isinstance(s.get("earlier"), list) else [])]:
+            if isinstance(e, dict) and isinstance(e.get("id"), str):
+                out[(s["agent"], e["id"])] = None
+    return list(out)
+
+
+class _Sharing:
+    """Whose steps are whose in a conversation that several tickets remember (ORCH-4717: each of five tickets
+    showed the whole conversation). One per pass: it looks a ticket up at most once."""
+
+    def __init__(self, root: Path, items: list[dict]):
+        self.root = Path(root)
+        self.names: dict[str, str] = {}  # id or key, lower case -> ticket id
+        self.held: dict[str, set[str]] = {}  # ticket id -> its conversations
+        self.near: dict[str, set[str]] = {}  # conversation -> tickets that may remember it
+        self.spans: dict[str, list[tuple[float | None, str | None]]] = {}  # conversation -> who, from when
+        for t in items:
+            if isinstance(t, dict) and isinstance(t.get("id"), str):
+                self._know(t)
+        try:  # the tickets of this computer's conversations that are not in `items`; read only, no lock
+            rows = json.loads((self.root / ".orch" / "run" / "own-sessions.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            rows = []
+        for r in rows if isinstance(rows, list) else []:
+            if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("ticket_id"), str):
+                self.near.setdefault(r["id"], set()).add(r["ticket_id"])
+
+    def _know(self, t: dict) -> None:
+        self.names[t["id"].lower()] = t["id"]
+        if isinstance(t.get("key"), str):
+            self.names[t["key"].lower()] = t["id"]
+        self.held[t["id"]] = {sid for _, sid in _conversations(t)}
+        for sid in self.held[t["id"]]:
+            self.near.setdefault(sid, set()).add(t["id"])
+
+    def _holders(self, sid: str) -> set[str]:
+        """The tickets that remember this conversation. Only a ticket this computer recorded it on and that is
+        not in `items` is read, once; a ticket that is gone or cannot be read holds nothing."""
+        out = set()
+        for tid in list(self.near.get(sid, ())):
+            if tid not in self.held:
+                self.held[tid] = set()
+                with contextlib.suppress(Exception):
+                    self._know(tickets.load(self.root, tid))
+            if sid in self.held[tid]:
+                out.add(tid)
+        return out
+
+    def part(self, tid: str, sid: str, hit: dict, helper: bool) -> dict:
+        """What of one file (`hit`: _read_file's answer) belongs to the ticket. `helper`: a file of a helper
+        the conversation started, which works for the ticket the conversation was on then."""
+        everyone = self._holders(sid) | {tid}
+        if len(everyone) == 1:
+            return hit
+        spans = hit.get("spans") or []
+        if not helper:
+            owners: list[str | None] = []
+            for sp in spans:  # a ticket that does not remember this conversation: work for the one before
+                who = self.names.get(sp["ref"])
+                owners.append(who if who in everyone else owners[-1] if owners else None)
+            start = next((o for o in owners if o), None)  # reading in comes before the first ticket is named
+            self.spans[sid] = [(sp["at"], o or start) for sp, o in zip(spans, owners, strict=True)]
+        marks = self.spans.get(sid) or []
+        if helper:
+            at = hit.get("at")
+            then = [o for since, o in marks if since is None or at is None or since <= at]
+            parts = [(hit, then[-1] if then else None)]
+        else:
+            parts = [(sp, o) for sp, (_, o) in zip(spans, marks, strict=True)]
+        out = _nothing()
+        turn, n = sorted(everyone).index(tid), len(everyone)
+        for sp, who in parts:
+            if who == tid:
+                _add(out["use"], sp["use"])
+                out["cost"] += sp["cost"]
+                out["secs"] += sp["secs"]
+            elif who is None:  # nothing says which ticket: equal shares, so the sum stays the real one
+                even = {f: {k: v // n + (turn < v % n) for k, v in u.items()} for f, u in sp["use"].items()}
+                _add(out["use"], even)
+                out["cost"] += sp["cost"] / n
+                out["secs"] += sp["secs"] / n
+        return out
+
+
 def _scan(
     root: Path,
     ticket: dict,
@@ -263,26 +401,27 @@ def _scan(
     live: set,
     bases: dict | None = None,
     lookup: _Candidates | None = None,
+    sharing: _Sharing | None = None,
 ) -> dict:
     """{"use": tokens per family, "cost": dollars at list price, "seconds": helper working time} of a ticket's
-    sessions. Time counts the main conversation only: helpers it starts run beside it, not after it.
+    conversations; of one that other tickets share only this ticket's part. Time counts the main conversation
+    only: helpers it starts run beside it, not after it.
     `bases`: the transcript folder per agent, shared by a pass over many tickets (ORCH-522: looking the agent
-    up again for each of 9,000 finished tickets took 4 s)."""
+    up again for each of 9,000 finished tickets took 4 s); `sharing` likewise."""
     total: dict = {}
-    cost, secs = 0.0, 0
+    cost, secs = 0.0, 0.0
     bases = {} if bases is None else bases
-    for s in ticket.get("sessions") or []:
-        if not isinstance(s, dict) or not isinstance(s.get("agent"), str):
-            continue
-        if s["agent"] not in bases:
-            bases[s["agent"]] = _base(root, s["agent"], environ)
-        base = bases[s["agent"]]
+    sharing = _Sharing(root, [ticket]) if sharing is None else sharing
+    for agent, sid in _conversations(ticket):
+        if agent not in bases:
+            bases[agent] = _base(root, agent, environ)
+        base = bases[agent]
         if base is None:
             continue
         where = cache.setdefault("_where", {})
         if not isinstance(where, dict):
             where = cache["_where"] = {}
-        for f in _files(base, s.get("id"), where, lookup):
+        for f in _files(base, sid, where, lookup):
             try:
                 st = f.stat()
             except OSError:
@@ -299,11 +438,32 @@ def _scan(
             ):
                 hit = {"sig": sig, "v": CACHE_VERSION, **_read_file(f)}
                 cache[key] = hit
-            _add(total, hit["use"])
-            cost += float(hit.get("cost") or 0)
-            if f.parent.name != "subagents":
-                secs += int(hit.get("secs") or 0)
-    return {"use": total, "cost": round(cost, 4), "seconds": secs}
+            helper = f.parent.name == "subagents"
+            mine = sharing.part(ticket.get("id") or "", sid, hit, helper)
+            _add(total, mine["use"])
+            cost += float(mine.get("cost") or 0)
+            if not helper:
+                secs += mine.get("secs") or 0
+    return {"use": total, "cost": round(cost, 4), "seconds": int(secs)}
+
+
+def worked_seconds(
+    root: Path, ticket: dict, start: float, end: float, environ: Mapping[str, str] | None = None
+) -> int | None:
+    """The helper's working time on this ticket between two moments (a run's start and end), counted as
+    `_scan` does; None when no conversation of the ticket was at work then (a tool that keeps none)."""
+    sharing = _Sharing(root, [ticket])
+    secs, found = 0.0, False
+    for agent, sid in _conversations(ticket):
+        base = _base(root, agent, environ)
+        for f in _files(base, sid) if base is not None else []:
+            if f.parent.name == "subagents":
+                continue
+            hit = _read_file(f, (start, end))
+            if hit["at"] is not None:  # at work then, though maybe with no two lines close together
+                found = True
+                secs += sharing.part(ticket["id"], sid, hit, False)["secs"]
+    return int(secs) if found else None
 
 
 def _usage(root: Path, ticket: dict, environ: Mapping[str, str] | None, cache: dict, live: set) -> dict:
@@ -319,10 +479,11 @@ def spend(root: Path, items: list[dict], environ: Mapping[str, str] | None = Non
     out = {}
     bases: dict = {}
     lookup = _batch_folders(items)
+    sharing = _Sharing(root, items)
     for t in items:
         if not isinstance(t, dict) or not t.get("sessions") or not isinstance(t.get("id"), str):
             continue
-        r = _scan(root, t, environ, cache, set(), bases, lookup)
+        r = _scan(root, t, environ, cache, set(), bases, lookup, sharing)
         if r["use"] or r["seconds"]:
             out[t["id"]] = {"cost": r["cost"], "seconds": r["seconds"]}
     if json.dumps(cache, sort_keys=True) != before:
@@ -387,6 +548,7 @@ def workspace_usage(root: Path, days: int = 30, environ: Mapping[str, str] | Non
     finished = 0
     bases: dict = {}
     counted = list(_counted(root, cutoff))  # every unfinished ticket is in it, so the Stuck count below holds
+    sharing = _Sharing(root, counted)
     # ORCH-476: the one Stuck count (the ticket rule or a stuck helper), as every page shows
     from orch import counts
 
@@ -409,7 +571,7 @@ def workspace_usage(root: Path, days: int = 30, environ: Mapping[str, str] | Non
         name = m.get("name") if isinstance(m, dict) else None
         if name:
             with_model += 1
-        r = _scan(root, t, environ, cache, live, bases)
+        r = _scan(root, t, environ, cache, live, bases, sharing=sharing)
         use = r["use"]
         if not use:
             continue
@@ -486,10 +648,12 @@ def estimate_range(root: Path, environ: Mapping[str, str] | None = None) -> dict
     mins: list[float] = []
     costs: list[float] = []
     bases: dict = {}
-    for t in tickets.list_all(root):
+    items = list(tickets.list_all(root))
+    sharing = _Sharing(root, items)
+    for t in items:
         if t.get("status") != "done" or not t.get("sessions"):
             continue
-        r = _scan(root, t, environ, cache, set(), bases)
+        r = _scan(root, t, environ, cache, set(), bases, sharing=sharing)
         if r["seconds"] >= 60:
             mins.append(r["seconds"] / 60)
             if r["cost"] > 0:
