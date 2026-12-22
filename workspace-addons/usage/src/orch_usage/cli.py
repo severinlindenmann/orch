@@ -776,7 +776,9 @@ def run(args) -> int:
     if cmd == "needs":
         rows = switching.needs_rows(root) + routing.needs_rows(root)
         said = [f"{r['title']}: {r['text']}" for r in rows] or ["Nothing needs you here."]
-        nxt = "Next: orch usage list" + ("  (the accounts, and how to change where each stops)" if rows else "")
+        nxt = "Next: orch usage list" + (
+            "  (the accounts, and how to change where each stops)" if rows else ""
+        )
         return _emit(args, rows, "\n".join([*said, nxt]))
     if cmd == "propose":
         return _propose_cmd(args, root)
