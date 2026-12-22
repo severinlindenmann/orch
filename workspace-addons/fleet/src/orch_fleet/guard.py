@@ -35,6 +35,7 @@ Description=orch fleet: protect the service ports and the metadata address
 DefaultDependencies=no
 After=local-fs.target systemd-modules-load.service nftables.service
 PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
 Before=sysinit.target network-pre.target
 Wants=network-pre.target
 
@@ -42,6 +43,7 @@ Wants=network-pre.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/nft -f {RULES}
+ExecReload=/usr/sbin/nft -f {RULES}
 
 [Install]
 WantedBy=sysinit.target
@@ -212,7 +214,9 @@ def free(sysm, ports: list[int], proc: Path = Path("/proc"), kill=os.kill) -> li
     for d in proc.glob("[0-9]*") if foreign else ():
         with contextlib.suppress(OSError):  # a program that ended meanwhile
             held = {os.readlink(fd) for fd in (d / "fd").iterdir()} & foreign.keys()
-            if held and d.stat().st_uid != 0:
+            # only the socket owner's own programs: a socket can be handed to someone else's, to have root end that
+            uid = int((d / "status").read_text().split("\nUid:")[1].split()[0])
+            if uid in {foreign[s][1] for s in held}:
                 kill(int(d.name), signal.SIGKILL)
                 freed |= {foreign[s][0] for s in held}
     if freed:

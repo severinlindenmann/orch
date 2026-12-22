@@ -2,7 +2,6 @@
 reach the admin and metadata addresses, that a firewall rollback cannot take them away and that SSH is never cut.
 What the kernel makes of the table is proven on real machines by scripts/fleet-vm/walk.sh (its "guard" lines)."""
 
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -92,6 +91,10 @@ def test_loaded_once_and_put_back_when_someone_changes_it(srv):
     assert guard.ensure(_ff(), srv, paths) == "changed" and guard.standing(srv, paths)
     unit = srv.p(f"/etc/systemd/system/{guard.UNIT}").read_text()
     assert f"nft -f {guard.RULES}" in unit and "Before=sysinit.target" in unit and "ExecStop" not in unit
+    assert (
+        "ReloadPropagatedFrom=nftables.service" in unit
+        and f"ExecReload=/usr/sbin/nft -f {guard.RULES}" in unit
+    )
     assert ["systemctl", "enable", guard.UNIT] in srv.ran
     srv.ran.clear()
     assert guard.ensure(_ff(), srv, paths) == "ok" and not any(a[:2] == ["nft", "-f"] for a in srv.ran)
@@ -169,6 +172,7 @@ def _proc(tmp_path, held):
         rows.append(f"0: 0100007F:{port:04X} 00000000:0000 0A 0:0 0:0 0 {uid} 0 {pid * 10} 1")
         (tmp_path / str(pid) / "fd").mkdir(parents=True)
         (tmp_path / str(pid) / "fd" / "3").symlink_to(f"socket:[{pid * 10}]")
+        (tmp_path / str(pid) / "status").write_text(f"Name:\tx\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
         (tmp_path / str(pid) / "comm").write_text('x",pid=77,fd=1')  # a name can say anything
     rows.append(
         f"9: 0100007F:{8103:04X} 0100007F:9999 01 0:0 0:0 0 1000 0 999 1"
@@ -187,8 +191,10 @@ def test_a_service_gets_its_port_back_from_another_user(tmp_path):
         checks.TARGET_HOST_PORT: (60, 1000),
     }
     proc, killed = _proc(tmp_path, held), []
-    if os.getuid() == 0:
-        pytest.skip("the fake programs would be root's")
+    victim = proc / "70"  # another user's program that was handed the socket: root must not end it
+    (victim / "fd").mkdir(parents=True)
+    (victim / "fd" / "9").symlink_to("socket:[500]")
+    (victim / "status").write_text("Name:\ty\nUid:\t1001\t1001\t1001\t1001\n")
     kill = lambda pid, sig: killed.append(pid)
     assert guard.free(Owners(), [8103, 8412, 2019], proc, kill) == [8103]
     assert killed == [50]  # not the service's own, not root's, not a port nobody asked about

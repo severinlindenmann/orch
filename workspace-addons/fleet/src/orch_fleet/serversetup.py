@@ -257,6 +257,12 @@ def kiri_engine(sysm, paths: Paths, wait: int = 60) -> bool:
     return True
 
 
+def _root_owned(role: str, sysm, paths: Paths) -> None:
+    """The settings folder is root's (install.sh gives it to the service user): its env file sets the environment of
+    the root steps before the service starts. The service only reads there (ProtectSystem=strict in its unit)."""
+    sysm.run(["chown", f"root:orch-{role}", str(paths(f"/etc/orch-{role}"))])
+
+
 def install_role(ff: FleetFile, role: str, private_ip: str, source: Path, sysm, store, paths: Paths,
                  steps: Steps, cache: Path) -> str:  # fmt: skip
     rel = ff.data["releases"][role]
@@ -264,6 +270,7 @@ def install_role(ff: FleetFile, role: str, private_ip: str, source: Path, sysm, 
     installed = paths(f"/opt/orch/bin/orch-{role}")
     env = paths(f"/etc/orch-{role}/env")
     if installed.is_file() and env.is_file() and pinned.sha256_file(installed) == pinned.sha256_file(binary):
+        _root_owned(role, sysm, paths)  # a run that stopped after install.sh
         save_keys(ff, role, store, paths)  # a store added later still gets the keys
         return steps(role, "ok", f"{role} {rel['version']}")
     was = pinned.upgrade_needs_backup(role, rel["version"], sysm)
@@ -277,9 +284,7 @@ def install_role(ff: FleetFile, role: str, private_ip: str, source: Path, sysm, 
         raise Refused(f"The pinned orch has no {role} install script ({script}). Check releases.orch.commit.")
     host = ff.server[role]["host"]
     sysm.run(["sh", str(script), str(binary), ff.server["private_if"], f"https://{host}"])
-    # the folder is root's again (install.sh gives it to the service user): its env file sets the environment of the
-    # root steps before the service starts; the service only reads there
-    sysm.run(["chown", f"root:orch-{role}", str(paths(f"/etc/orch-{role}"))])
+    _root_owned(role, sysm, paths)
     if upgrade:  # install.sh starts a stopped service but leaves a running one on the old program
         sysm.run(["systemctl", "restart", f"orch-{role}"])
     new = save_keys(ff, role, store, paths)
