@@ -6,7 +6,8 @@
   every running session moves with it.
 
 Exclusive: one or the other. A workspace that used Usage before this setting keeps `switch`, written as the
-setting the first time this version looks; a new one gets `start`. `start` is used only while the switcher can
+setting the first time this version looks; a new one gets `start`, also on a computer whose accounts Usage already
+knows (computer.used_before: the workspace's own traces count, never the computer's shared files). `start` is used only while the switcher can
 run one helper alone (probe(): its per-start run with the require-session option); otherwise starts go on as
 with `switch`.
 
@@ -51,18 +52,12 @@ def setting(root: Path) -> str | None:
     return v if v in ROUTES else None
 
 
-def _used_before(root: Path) -> bool:
-    """Usage kept accounts or settings here before this setting existed."""
-    d = store.usage_dir(root)
-    return any((d / n).exists() for n in ("accounts.json", "settings.json", "switching.json"))
-
-
 def ensure(root: Path) -> str:
     """The setting, written once when missing: `switch` for a workspace that used Usage before, else `start`."""
     cur = setting(root)
     if cur is not None:
         return cur
-    value = "switch" if _used_before(root) else "start"
+    value = "switch" if computer.used_before(root) else "start"
     from orch import config
     from orch.errors import Refused
 
