@@ -194,7 +194,8 @@ def test_no_room_waits_with_one_warning_and_one_needs_row(cli, fake_switcher, ws
     assert _needs_ok(row)
     assert row["id"] == "usage:no-room-helpers" and "2 tickets wait." in row["text"]
     jrun(cli, "limit", "TEAMCO", "100%", "--period", "5h")  # the owner raises a limit
-    assert routing.decide(ws, req())["account"] == "TEAMCO"
+    ans = routing.decide(ws, req())  # switching is off: TEAMCO has room, the start runs on the account in use
+    assert ans["go"] is True and ans["account"] == "first" and ans["say"].startswith("TEAMCO has room")
     assert routing.needs_rows(ws) == []
     assert store.history(ws)[0]["what"] == "room again for Helpers"
 
@@ -433,7 +434,7 @@ def test_a_follower_workspace_never_switches_before_a_start(cli, fake_switcher, 
         ans = routing.decide(ws, req(), switch=lambda slot: pytest.fail("a follower switched"))
     finally:
         owner.release()
-    assert ans["go"] is True and ans["account"] == "second"
+    assert ans["go"] is True and ans["account"] == "first" and ans["say"].startswith("second has room")
     assert "switches the accounts, so the account in use stays" in ans["say"]
 
 
