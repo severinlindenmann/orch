@@ -59,7 +59,7 @@ a person changes the setting. It reads the command as text: a script that runs `
 Any number of helpers may work at once. To allow fewer, pick a number in Settings > Limits > Helpers at
 once (2 to 20, or `orch config set workspace.live_max 3`; `none` is no limit again): the next start waits in line
 until one is finished.
-Of the helpers orch starts by itself (a repeat, a wait that is over, a problem report) at most 2 work at once, and
+Of the helpers orch starts by itself (a repeat, a wait that is over, a problem report) at most 3 work at once, and
 none starts while the computer is busy; the next waits in line. Your own starts never wait for this. Change the
 number: `orch config set workspace.auto_max 4` (1 to 20). `orch doctor` shows it and how many work now.
 
