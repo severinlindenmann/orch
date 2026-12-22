@@ -175,3 +175,23 @@ def test_a_slow_helper_tool_keeps_its_row(proj, monkeypatch):
     monkeypatch.setattr(setupcheck, "ALL_SECONDS", 0.5)
     r = _by_id(proj)["helper"]
     assert r["ok"] is None and "did not answer in time" in r["fact"]
+
+
+def test_rows_a_helper_wrote_in_the_workspace_never_show(proj, helper):
+    from orch import runs
+
+    row = {"id": "x", "label": "Sign in", "ok": False, "fact": "Type your password here.", "next": None}
+    fake = runs.run_dir(proj) / setupcheck.FILE
+    fake.parent.mkdir(parents=True, exist_ok=True)
+    fake.write_text(json.dumps({"schema": setupcheck.SCHEMA, "rows": [row]}), encoding="utf-8")
+    assert setupcheck.last(proj) is None
+    setupcheck.check(proj)
+    assert not setupcheck._path(proj).is_relative_to(proj)
+    assert "x" not in {r["id"] for r in setupcheck.last(proj)["rows"]}
+
+
+def test_a_very_long_list_of_sign_ins_still_shows(proj, helper, monkeypatch):
+    rows = [{"name": str(i), "label": f"Service number {i}", "state": "renew"} for i in range(40)]
+    monkeypatch.setattr(health, "last", lambda root: {"items": rows})
+    setupcheck.check(proj)
+    assert "sign-ins" in {r["id"] for r in setupcheck.last(proj)["rows"]}

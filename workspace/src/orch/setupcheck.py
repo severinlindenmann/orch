@@ -10,7 +10,7 @@ publishes, starts a helper or costs a token. The relay and publish are asked who
 nothing more.
 
 A row: {"id", "label", "ok": true | false | null (not yet, nothing wrong), "fact", "next"}. The last result is
-kept in .orch/run/setup-check.json for the dashboard (facts for a person to read; nothing decides on it).
+kept in the guarded home for the dashboard (facts for a person to read; nothing decides on it).
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import addons, net, procs, runs, tickets
+from orch import addons, health, net, procs, tickets
 from orch.errors import Refused
 
 SCHEMA = "orch.setup-check/1"
@@ -40,6 +40,7 @@ ASK_EVERY = 60
 
 
 def _row(id_: str, label: str, ok: bool | None, fact: str, nxt: str | None = None) -> dict:
+    fact = fact if len(fact) <= 200 else fact[:199].rstrip() + "…"
     return {"id": id_, "label": label, "ok": ok, "fact": fact, "next": None if ok else nxt}
 
 
@@ -90,8 +91,6 @@ def _first_run(root: Path) -> dict:
 def _sign_ins(root: Path) -> dict | None:
     """Every sign-in, connection and key a helper needs here that ran out, in one row (the chosen helper tool
     has its own). From the last saved check, so no tool runs here."""
-    from orch import health
-
     items = [
         x for x in (health.last(root) or {}).get("items") or []
         if isinstance(x, dict) and not x.get("chosen") and x.get("state") != "unchecked"
@@ -259,7 +258,9 @@ def rows(root: Path) -> list[dict]:
 
 
 def _path(root: Path) -> Path:
-    return runs.run_dir(root) / FILE
+    """Beside the login checks' result, in the guarded home: a helper cannot write rows a person then reads.
+    Raises Refused when there is no such place (then nothing is kept or shown)."""
+    return health._path(root).with_name(FILE)
 
 
 def check(root: Path) -> dict:
@@ -274,18 +275,22 @@ def check(root: Path) -> dict:
     }
     with contextlib.suppress(OSError, Refused):
         net.write_json(_path(root), doc)
+        os.chmod(_path(root), 0o600)
     return doc
 
 
 def last(root: Path) -> dict | None:
-    doc = net.read_json(_path(root), None)
+    try:
+        doc = net.read_json(_path(root), None)
+    except Refused:
+        return None
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or not isinstance(doc.get("rows"), list):
         return None
     good = [
         r for r in doc["rows"]
         if isinstance(r, dict) and r.get("ok") in (True, False, None)
-        and all(isinstance(r.get(k), str) for k in ("id", "label", "fact"))
-        and (r.get("next") is None or isinstance(r["next"], str))
+        and all(_words(r.get(k)) for k in ("id", "label", "fact"))
+        and (r.get("next") is None or _words(r["next"]))
     ]  # fmt: skip
     return {**doc, "rows": good}
 
