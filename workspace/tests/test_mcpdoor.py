@@ -97,6 +97,7 @@ def door(ws, new_ticket):
     tid = new_ticket("x")
     d = mcpdoor.open_for(ws, "r_1", tid, ws, dict(os.environ))
     assert isinstance(d, mcpdoor.Door)
+    d.upstreams["docs"]._whole = True  # its tool list is read (test_mcpdoor_apps.py tests that)
     yield d
     d.close()
 

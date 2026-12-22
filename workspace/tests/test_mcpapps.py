@@ -159,10 +159,8 @@ def test_what_an_app_may_not_do_is_refused_and_logged(tmp_path, app, method, nam
     assert calls == [] and [x["outcome"] for x in _log(tmp_path)] == ["refused"]
 
 
-def test_a_server_that_is_gone_an_unknown_app_and_no_door(tmp_path, app, monkeypatch):
+def test_a_server_that_is_gone_and_an_unknown_app(tmp_path, app, monkeypatch):
     calls = []
-    with pytest.raises(mcpapps.Refused, match="yet"):
-        mcpapps.call(tmp_path, app, "tools/call", "refresh")
     with pytest.raises(mcpapps.Refused, match="not kept"):
         mcpapps.call(tmp_path, "0" * 64, "tools/call", "refresh", via=_via(calls))
     monkeypatch.setattr(mcplist, "handed", lambda root: {})

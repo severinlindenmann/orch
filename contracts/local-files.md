@@ -495,6 +495,11 @@ call) and `ui` (the page's `_meta.ui`). `<id>` is the sha256 of the file's bytes
 not match its name. `.orch/local/mcp-calls.jsonl` says what became of every call an app made, one line per step: `time`, `from` (`app`),
 `server`, `tool`, `outcome` (`sent` before the call, then `ok` or `failed`; `asked`, `refused`), `why`, `yes_by` (who said yes, when the call needed a yes) and `arguments_sha256`, never the contents;
 past 1 MB it starts over and the full one stays as `mcp-calls.1.jsonl`. orch.mcpapps is the only writer.
+A tool answer that has an app belongs to its chat (the ticket it was given in):
+`.orch/local/mcp-answers/<ticket id>/<time>-<random>.json`, the newest 100 per chat: `at`, `run`, `server`, `tool`,
+`title`, `call` (the helper tool's own id of the call, when it sent one) and either `app` (the id above), `input` and
+`result` (each at most 64 KB, secret scan first), or `problem` instead of them: `page` (no usable app page),
+`too-large` or `secret`. orch's MCP door writes them (ORCH-4670); `mcpapps.answers` reads them, oldest first.
 
 The people list (several people in one workspace) lives in `.orch/local/people.json` (`orch.people/1`: `revision`,
 `people` with a fixed `pr_` id, name, rights `write`/`decide`/`start`, `owner`, `removed_at`; `devices` with `id`, `person`,
