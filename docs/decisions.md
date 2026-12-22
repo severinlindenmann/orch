@@ -3,6 +3,13 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-22 (ORCH-4721, owner picked the full version): **a helper session ends.** Ten quiet minutes after its
+  ticket reaches Review, Done or Dropped, or after a day idle; the next start is fresh from the ticket (this replaces
+  ORCH-3974, "a closed ticket's session stays until its cache runs out"). After two crashes in a row orch starts the
+  helper by itself no more until a person starts it or writes, or a day passed. Each ticket has its own helper
+  session: a helper orch started takes no second ticket, a space's lead sends helpers off, and an epic sets its
+  tickets going one after the other. A helper that stops with open tasks and asked nothing is sent on. The Manager
+  and Chat are never ended by this, and a person's own session is never refused.
 - 2026-12-12 (ORCH-4021, owner): **orch publish no longer scans what is inside shared files for secrets** (R5.2
   changed): every compressed video and some pictures were refused. The shared name, every path inside and the
   `--note` are still scanned, and secret-looking files (dot files, keys, `credentials*.json`) stay left out of a

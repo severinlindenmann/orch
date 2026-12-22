@@ -5,8 +5,9 @@ starts on its saved conversation, in one go, so the page never has a message que
 without the message.
 - Only a person; refused while a helper works on the ticket (then Send is a plain `orch run send`).
 - The continuation is the ticket's newest saved conversation on this computer (tool, session id). If there
-  is none, orch refuses with the reason; it never starts fresh by itself (the page offers Start fresh as
-  its own click).
+  is none, orch refuses with the reason (the page offers Start fresh as its own click). A conversation that
+  is over (its ticket was finished, or it was idle for a day: runs._session_over) is not refused: the helper
+  starts fresh from the ticket with the message.
 - The client id makes a retry safe: the same id never queues twice; a second tab gets "Already continuing".
 - A start that orch puts in line keeps the message queued (it goes in when the helper starts); any other
   refusal takes the message back, so its words stay in the box.
@@ -296,6 +297,8 @@ def text_of(res: dict) -> str:
         return "Your message waits; the helper starts with it when a helper place is free."
     if res.get("again"):
         return "Already sent: the helper goes on with it."
+    if res.get("resumed") is False:  # ORCH-4721: it was finished or idle for a day
+        return "The helper starts fresh from the ticket with your message."
     return "The helper goes on with the earlier conversation and your message."
 
 
