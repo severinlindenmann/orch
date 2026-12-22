@@ -8,6 +8,8 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // text for the page, with its https addresses as links that open in a new tab
+  const rich = (s) => R.linkParts(s).map((p) => (p.href ? `<a class="x-link" href="${esc(p.href)}" target="_blank" rel="noopener noreferrer">${esc(p.text)}</a>` : esc(p.text))).join('');
   const ic = (n, s) => (typeof window.icon === 'function' ? window.icon(n, s) : '');
   // The relay dedupes retries on (device, client_id); a client_id is a UUID (message.schema.json).
   const cid = () => {

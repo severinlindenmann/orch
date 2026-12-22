@@ -334,7 +334,33 @@
     return setting === 'always' || !!body.speak;
   }
 
-  const api = { ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, reviewButtons, presence, initials, FRESH_MS,
+  // A text cut into plain pieces and links (ORCH-4941). Only https addresses become links; punctuation that ends the
+  // sentence, or a bracket that was opened before the address, is not part of it.
+  function linkParts(text) {
+    const s = String(text == null ? '' : text), out = [];
+    const re = /https:\/\/[^\s<>"'`]+/gi;
+    const count = (u, c) => u.split(c).length - 1;
+    let at = 0, m;
+    while ((m = re.exec(s))) {
+      if (m.index && /[\p{L}\p{N}+]/u.test(s[m.index - 1])) continue; // inside another word or scheme
+      let url = m[0];
+      for (;;) {
+        const c = url[url.length - 1], open = { ')': '(', ']': '[', '}': '{' }[c];
+        if (/[.,;:!?*…»“”‘’]/.test(c) || (open && count(url, c) > count(url, open))) url = url.slice(0, -1);
+        else break;
+      }
+      let ok = false;
+      try { const u = new URL(url); ok = u.protocol === 'https:' && !!u.hostname && !u.username && !u.password; } catch (_) { /* not an address */ }
+      if (!ok) continue;
+      if (m.index > at) out.push({ text: s.slice(at, m.index) });
+      out.push({ text: url, href: url });
+      at = m.index + url.length;
+    }
+    if (at < s.length) out.push({ text: s.slice(at) });
+    return out;
+  }
+
+  const api = { linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };
