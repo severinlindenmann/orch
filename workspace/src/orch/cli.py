@@ -2193,6 +2193,7 @@ def run(args: argparse.Namespace) -> None:
                 folder=folder,
                 request=args.request,
                 originals=True,
+                any_type=True,  # ORCH-3941: a helper's result or the person's own file, any type
             )
             _out(args, r, f"Attached {r['name']} ({tickets._size_text(r['size'])}): {r['path']}")
     elif cmd == "ticket" and sub == "artifacts-dir":
