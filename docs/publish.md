@@ -500,6 +500,24 @@ A workspace proposes its own description and tags with `PATCH /v1/me` (see contr
 - `orch publish list` follows the server's paging, so it shows every file, not only the first 100.
 - `orch publish view --json` is the read-only "Publish" tab of the dashboard: files and apps with name and expiry, links **without** a key, and a hint to use the CLI for copy, extend and delete.
 
+## Chat previews
+
+A file link pasted in a chat shows a card. By default orch makes a preview on this computer when it shares a file: a
+photo or picture shows a cropped copy, every other file a card with its kind ("A PDF from Finance", never the file name).
+**The preview is not encrypted**: anyone with the link and some chat apps can see it. The file stays encrypted.
+
+- `--no-preview`: chats show only "A private file from …". `--preview page` shows the first page of a PDF (macOS, or with
+  `pdftoppm` installed), `--preview pixelate` a rough mosaic of a picture, `--preview-text "…"` one line of text.
+- `orch publish file` prints what chats show and where the picture is kept (`.orch/run/previews/`, the last 50).
+- `orch publish preview f_… --off` takes a preview away; chat apps that already showed it may keep it. `--replace` keeps
+  the choice made for that link.
+- Settings → Add-ons → Publish → "Show a preview in chats" (or `orch look link-previews off`) turns it off for the
+  workspace and removes the previews of links shared before. Only a person can change it. The publish admin can remove any preview.
+- An ended link shows "This link has ended"; it stays a 410 answer, and some chat apps show no card for that.
+- An older publish server has no previews: the link works, and orch says that the admin should update it.
+
+Format and rules: `contracts/publish-api.md` "Chat preview cards".
+
 ## Previews
 
 After the browser decrypts a file, `/f/<id>` shows it by type (by file name ending, not by the type the sender

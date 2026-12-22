@@ -242,7 +242,8 @@ def test_the_chat_starts_live_when_every_place_is_taken(proj, new_ticket, monkey
     assert [t for t, _ in runs_live.waiting_line(proj)] == [other]
 
 
-def test_a_chat_already_in_line_starts_first_and_needs_no_place(proj, new_ticket, monkeypatch):
+@pytest.mark.parametrize("quick", [False, True])
+def test_a_chat_already_in_line_starts_first_and_needs_no_place(proj, new_ticket, monkeypatch, quick):
     """ORCH-4785: a Chat an older orch left in the line gets out of it on the next look, the rest waits on."""
     high, chat = new_ticket("Important work"), _chat_ticket(proj, new_ticket)
     runs_live._queue_for_slot(proj, high, AUTO, "work", "high")
@@ -252,7 +253,7 @@ def test_a_chat_already_in_line_starts_first_and_needs_no_place(proj, new_ticket
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.setattr(runs_live, "auto_hold", lambda root, tid, by: "3 helpers are working at once")
     monkeypatch.setattr(runs_live, "_full", lambda root: 10)
-    assert runs_live.start_waiting(proj) == [chat] == started
+    assert runs_live.start_waiting(proj, quick=quick) == [chat] == started
 
 
 def test_a_paused_workspace_starts_no_chat_by_itself(proj, new_ticket, monkeypatch):

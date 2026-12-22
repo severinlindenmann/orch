@@ -85,7 +85,7 @@
       row.append(dot, el('div', 'grow', el('strong', null, n.title), el('p', 'meta', n.text + (n.at ? ' · ' + when(n.at) : ''))));
       if (n.fix_key) row.querySelector('.grow').append(el('p', 'meta', 'A ticket to fix it: ', el('span', 'chip', n.fix_key)));
       const acts = el('div', 'row-acts', button(n.action, i === 0 ? 'btn primary sm' : 'btn outline sm', () => n.part === 'ways' ? wayAct(n.changed ? 'way_on' : 'way_check', n.way, n.name)
-        : n.part === 'calendar' ? calNeed(n) : n.part === 'meetings' ? (location.hash = '#meetings')
+        : n.part === 'calendar' ? calNeed(n) : n.part === 'meetings' ? (location.hash = '#meetings') : n.part === 'mac' ? (location.hash = '#mac')
         : INBOX[n.part] ? (location.hash = '#' + n.part + '/' + encodeURIComponent(n.item)) : openFolder()));
       if (n.suggestion) acts.append(button('Not now', 'btn ghost sm', () => calAct('cal_decline', {id: n.suggestion}, 'Turned down.')));
       row.append(acts);
@@ -94,10 +94,10 @@
     return card;
   }
   const listWords = w => w.length < 2 ? w.join('') : w.slice(0, -1).join(', ') + ' and ' + w[w.length - 1];
-  const PART_ICON = {notes: 'file', calendar: 'calendar', meetings: 'mic', mail: 'mail', messages: 'comment'};
+  const PART_ICON = {notes: 'file', calendar: 'calendar', meetings: 'mic', mail: 'mail', messages: 'comment', mac: 'monitor'};
   // a count or date stays quiet text; a state that needs the person is a pill with its dot (never colour alone)
   function tileStatus(t) {
-    const tone = {empty: ['', 'idle'], stopped: ['failed', 'bad'], attn: ['needs', 'needs']}[t.state];
+    const tone = {empty: ['', 'idle'], stopped: ['failed', 'bad'], attn: ['needs', 'needs'], online: ['done', 'ok']}[t.state];
     if (!tone) return el('span', 'meta', t.status);
     const dot = el('span', 'dot ' + tone[1]);
     dot.setAttribute('aria-hidden', 'true');
@@ -108,6 +108,7 @@
     card.append(el('div', 'card-h', ic(PART_ICON[t.part]), el('h2', null, link('#' + t.part, 'part-tile-link', t.label)), el('span', 'grow'), tileStatus(t)));
     const body = el('div', 'part-tile-body');
     if (t.events && t.events.length) t.events.forEach(e => body.append(el('p', 'glance', el('span', 'meta when', e.at), el('strong', 'grow', e.title))));
+    else if (t.macs) t.macs.forEach((m, i) => body.append(el('p', 'glance', el(i ? 'span' : 'strong', 'grow truncate', m.name), el('span', 'meta side', m.online ? 'online' : m.last_seen ? when(m.last_seen) : ''))));
     else body.append(el('p', t.state && t.state !== 'ok' ? 'glance wraps' : 'glance', el('strong', null, t.line), t.changed ? el('span', 'side meta', (t.changed_word || 'changed') + ' ' + when(t.changed)) : null));
     // Mail and Messages: the top three that need you, a badge where a helper made a reply
     (t.rows || []).forEach(r => body.append(el('p', 'glance', el('strong', null, r.title), el('span', 'side meta', r.ready ? 'Reply ready' : (r.from && r.from !== r.title ? r.from : when(r.when))))));
@@ -147,7 +148,7 @@
     card.append(el('div', 'card-h', el('h2', null, 'What helpers did with it lately'), el('span', 'grow'), el('span', 'meta', 'Last 7 days')));
     if (!rows.length) card.append(el('p', 'pad muted', 'Helpers have not used Personal yet.'));
     for (const a of rows) {
-      card.append(el('div', 'list-row', el('span', 'meta when', when(a.at)), el('span', 'grow', ({notes: 'Notes: ', meetings: 'Meetings: ', mail: 'Mail: ', messages: 'Messages: ', ways: 'Ways in: ', calendar: 'Calendar: '}[a.part] || '') + a.what),
+      card.append(el('div', 'list-row', el('span', 'meta when', when(a.at)), el('span', 'grow', ({notes: 'Notes: ', meetings: 'Meetings: ', mail: 'Mail: ', messages: 'Messages: ', ways: 'Ways in: ', calendar: 'Calendar: ', mac: 'This Mac: '}[a.part] || '') + a.what),
         a.ticket_key ? el('span', 'chip', a.ticket_key) : null));
     }
     return card;
@@ -1157,6 +1158,232 @@
   }
   $('accounts-cancel').addEventListener('click', () => $('accounts-dialog').close());
 
+
+  // --- This Mac (ORCH-4453, owner pick A: one page of cards) ----------------------------------------------
+  // Your Macs, the code check when one waits, what helpers may do (the second lock), what they did, Turn off.
+  // The Mac decides each request by your rules there; a switch here only says no for this workspace.
+  const MAC_SUB = ws => 'Helpers in ' + ws + ' can ask your Mac for a screenshot, a link or a file. Your Mac checks your rules first.';
+  const MAC_GROUPS = [
+    ['Looks at your Mac', [['status', 'Only whether you are at the Mac or away.'], ['screenshot', 'A picture of the screen, one window or one app.'],
+      ['whats_open', 'The open apps, their window titles and the front browser tab.']]],
+    ['Opens things on your Mac', [['open_url', 'Opens a web address in your browser.'], ['open_file', 'Opens a document from a ticket, or an app from your list.'],
+      ['control', 'Only in a session you allow, at most 15 minutes.']]],
+    ['Files', [['files_read', 'Lists, searches and reads files in the folders you picked on the Mac.'], ['files_get', 'Copies one file from those folders onto the ticket.'],
+      ['files_put', 'Puts a file from a ticket into “From orch” in your Downloads.']]],
+    ['Talks to you', [['tell', 'Shows a note or a question on the Mac. You answer there.'], ['clipboard', 'Puts text on your clipboard so you can paste it, or reads it.']]],
+  ];
+  let macFail = null, macTimer = null, macRender = 0, macWrites = 0;
+  const macShort = m => m.fingerprint ? String(m.fingerprint).split(' ')[0] : '';
+  const msDay = ms => ms ? new Date(ms).toLocaleDateString([], {day: 'numeric', month: 'short'}) : '';
+  function macDot(kind) { const d = el('span', 'dot ' + kind); d.setAttribute('aria-hidden', 'true'); return d; }
+  function macPill(cls, dot, text) { return el('span', ('pill ' + cls).trim(), macDot(dot), text); }
+  function macName(m, short) { return el('p', null, el('strong', null, m.name || 'Mac'), short ? el('span', 'meta', ' · ' + short) : null); }
+  const macChanged = m => !!m.changed_ms && !m.checked;
+  function macRow(m) {
+    const seen = m.online ? 'Online' : m.last_seen ? 'Last seen ' + when(m.last_seen) : 'Not seen yet';
+    if (macChanged(m)) {
+      return el('div', 'list-row', macDot('bad'), el('div', 'grow', macName(m, macShort(m)),
+        el('p', 'meta', seen + ' · stopped ' + when(new Date(m.changed_ms).toISOString()) + (m.was ? ' · was ' + String(m.was).split(' ')[0] + (m.was_checked_at ? ' when you checked it on ' + msDay(m.was_checked_at) : '') : ''))),
+        macPill('failed', 'bad', 'Needs a new check'));
+    }
+    if (!m.checked) {
+      return el('div', 'list-row', macDot(m.online ? 'ok' : 'idle'), el('div', 'grow', macName(m),
+        el('p', 'meta', seen + ' · helpers cannot use it yet')), macPill('needs', 'needs', 'Waiting for its check'));
+    }
+    return el('div', 'list-row', macDot(m.online ? 'ok' : 'idle'), el('div', 'grow', macName(m, macShort(m)),
+      el('p', 'meta', 'Checked ' + msDay(m.checked_at) + (m.online ? '' : ' · a request waits 2 minutes for it, then is dropped'))),
+      m.online ? macPill('done', 'ok', 'Online') : macPill('', 'idle', seen));
+  }
+  function macsCard(d) {
+    const card = el('section', 'card');
+    const macs = d.macs || [], stopped = macs.filter(macChanged).length;
+    const notReady = !macs.length || !d.relay_switch;
+    const head = notReady ? macPill('needs', 'needs', 'Not ready yet') : stopped ? macPill('failed', 'bad', stopped + ' of ' + macs.length + ' stopped')
+      : el('span', 'meta', macs.length === 1 ? '1 Mac' : macs.length + ' Macs');
+    card.append(el('div', 'card-h', ic('monitor'), el('h2', null, 'Your Macs'), el('span', 'grow'), head));
+    if (d.problem) card.append(el('div', 'list-row', macDot('bad'), el('div', 'grow', el('strong', null, 'The relay does not answer'), el('p', 'meta', d.problem))));
+    if (!d.problem && !macs.length) card.append(el('div', 'list-row', macDot('needs'), el('div', 'grow', el('strong', null, 'No Mac is signed in yet'),
+      el('p', 'meta', 'On your Mac: open orch Companion, sign in with your orch account, then tick ' + d.workspace + '.'))));
+    if (!d.problem && !d.relay_switch) card.append(el('div', 'list-row', macDot('needs'), el('div', 'grow', el('strong', null, 'Your relay admin has not allowed it yet'),
+      el('p', 'meta', 'Ask them to turn on “May use a person’s Mac” for ' + d.workspace + '. It is off for every workspace at first.'))));
+    macs.forEach(m => card.append(macRow(m)));
+    if (d.check_wait_s && macs.some(m => !m.checked)) card.append(el('div', 'list-row', macDot('needs'), el('div', 'grow', el('strong', null, 'Too many key checks were started in the last hour'),
+      el('p', 'meta', 'Try again in ' + (Math.floor(d.check_wait_s / 60) + 1) + ' min.'))));
+    if (notReady) card.append(el('div', 'pad row', button('Check again', 'btn primary', () => route()), el('span', 'meta', 'This page also updates by itself.')));
+    else if (macs.some(m => m.checked || macChanged(m))) card.append(el('p', 'pad meta', 'The four characters after a name are the Mac you checked.'));
+    return card;
+  }
+  function changedBanner(m, others) {
+    const b = el('section', 'banner error');
+    b.setAttribute('role', 'alert');
+    b.append(el('div', 'grow stack-sm', el('strong', null, (m.name || 'Your Mac') + ' needs a new check'),
+      el('p', null, 'It is not the Mac you checked' + (m.was_checked_at ? ' on ' + msDay(m.was_checked_at) : '') + (m.was ? ': it was ' + String(m.was).split(' ')[0] + ' and now shows ' + macShort(m) : '') + '. Helpers cannot use it until you check the codes again.'),
+      el('p', 'meta', 'This happens when orch Companion was set up again on that Mac. If you did not do that, do not check it and tell your relay admin.'),
+      el('p', 'meta', 'To check it again: in orch Companion on that Mac, untick ' + others.ws + ' and tick it again. This page then shows the codes.'
+        + (others.ok.length ? ' ' + others.ok.join(', ') + ' still ' + (others.ok.length === 1 ? 'works.' : 'work.') : ''))));
+    return b;
+  }
+  function relayLine() {
+    return el('div', 'code-check-foot', el('p', 'meta', 'If you signed in to this dashboard through your relay, a relay admin who signs in as you could type this code too. To rule that out, type the code in this workspace’s terminal instead:',
+      el('code', null, 'orch personal mac check <code>')));
+  }
+  function codeCard(d) {
+    const c = d.code;
+    const card = el('section', 'card');
+    card.append(el('div', 'card-h', el('h2', null, 'Check the codes'), el('span', 'grow'), el('span', 'meta', (c.name || 'Your Mac') + ' · once per Mac')));
+    const a = String(c.code_a || '');
+    const big = el('p', 'code-show', a.slice(0, 3) + ' ' + a.slice(3));
+    big.setAttribute('aria-label', a.split('').join(' '));
+    const left = el('div', null, el('p', 'eyebrow', '1 · Type this workspace’s code on your Mac'), big,
+      el('p', 'meta', 'orch Companion asks for it when you tick ' + d.workspace + '.'));
+    const input = el('input', 'input door-code');
+    Object.assign(input, {id: 'mac-code', inputMode: 'numeric', autocomplete: 'one-time-code', maxLength: 7, placeholder: '000 000'});
+    input.setAttribute('aria-describedby', 'mac-code-hint');
+    const hint = el('p', 'meta', 'Six digits. Your Mac shows them after it took the first code.'); hint.id = 'mac-code-hint';
+    const err = el('p', 'door-error'); err.id = 'mac-code-err'; err.setAttribute('role', 'alert'); err.hidden = true;
+    const mins = Math.max(1, Math.ceil(((c.until_ms || 0) - Date.now()) / 60000));
+    const lab = el('label', null, 'Your Mac’s code'); lab.htmlFor = 'mac-code';
+    const go = el('button', 'btn primary', 'Check the code'); go.type = 'submit';
+    const form = el('form', null, el('p', 'eyebrow', '2 · Type your Mac’s code here'), el('div', 'field', lab, input), hint, err,
+      el('div', 'row', go, el('span', 'meta', mins === 1 ? '1 minute left' : mins + ' minutes left')));
+    form.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const code = input.value.replace(/\s/g, '');
+      const bad = t => { err.textContent = t; err.hidden = false; input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', 'mac-code-err'); input.focus(); };
+      if (!/^\d{6}$/.test(code)) return bad('Your Mac’s code has six digits. Type the code your Mac shows.');
+      if (go.disabled) return;  // one check at a time: a second press must not spend the next round
+      go.disabled = true; input.readOnly = true;
+      try {
+        const r = await act('mac_code_b', {code});
+        macFail = null; today = null;
+        say((r.name || 'Your Mac') + ' is checked. Helpers can use it now, as your switches here and your rules on the Mac allow.');
+        route();
+      } catch (e) {
+        go.disabled = false; input.readOnly = false;
+        if (/match|changed during/.test(e.message)) { macFail = {code_a: a, typed: input.value, msg: e.message, name: c.name, mac: c.mac}; route(); }
+        else bad(e.message);
+      }
+    });
+    card.append(el('div', 'code-check', left, form), relayLine());
+    return card;
+  }
+  function spentCard(f) {
+    const card = el('section', 'card');
+    card.append(el('div', 'card-h', el('h2', null, 'Check the codes'), el('span', 'grow'), el('span', 'meta', (f.name || 'Your Mac') + ' · once per Mac')));
+    const big = el('p', 'code-show is-spent', f.code_a.slice(0, 3) + ' ' + f.code_a.slice(3));
+    big.setAttribute('aria-label', f.code_a.slice(0, 3) + ' ' + f.code_a.slice(3) + ', used up');
+    const input = el('input', 'input door-code');
+    Object.assign(input, {id: 'mac-code', value: f.typed, readOnly: true});
+    input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', 'mac-code-err');
+    const err = el('p', 'door-error', f.msg); err.id = 'mac-code-err'; err.setAttribute('role', 'alert');
+    const lab = el('label', null, 'Your Mac’s code'); lab.htmlFor = 'mac-code';
+    card.append(el('div', 'code-check',
+      el('div', null, el('p', 'eyebrow', '1 · Type this workspace’s code on your Mac'), big, el('p', 'meta', 'This code is used up.')),
+      el('div', null, el('p', 'eyebrow', '2 · Type your Mac’s code here'), el('div', 'field', lab, input), err,
+        el('p', 'meta', 'The codes of this round are used up. If it happens twice, tell your relay admin.'),
+        el('div', 'row', button('Show the new code', 'btn primary', () => { macFail = null; route(); }), el('span', 'meta', 'after you started again on the Mac')))));
+    return card;
+  }
+  async function macFeature(f, sw, words) {
+    sw.disabled = true; macWrites++;
+    try {
+      await act('mac_feature', {feature: f.id, on: sw.checked});
+      words.textContent = sw.checked ? 'On' : 'Off';
+      today = null;
+      say(sw.checked ? 'Helpers may ask your Mac for ' + f.label + ' again. Your Mac still decides.' : 'Helpers cannot ask your Mac for ' + f.label + ' any more.');
+    } catch (e) { sw.checked = !sw.checked; say(e.message); }
+    sw.disabled = false; macWrites++;
+  }
+  function mayCard(d, partOn, ready) {
+    const card = el('section', 'card');
+    card.append(el('div', 'card-h', el('h2', null, 'What helpers may do'), el('span', 'grow'),
+      el('span', 'meta', !partOn ? 'Apply once This Mac is on' : ready ? 'Changes apply at once' : 'Apply once a Mac is ready')));
+    card.append(el('p', 'pad muted', 'A helper may do something only when it is on here and your Mac allows it. Your Mac may still ask you each time.'));
+    const byId = Object.fromEntries((d.features || []).map(f => [f.id, f]));
+    for (const [group, rows] of MAC_GROUPS) {
+      card.append(el('p', 'eyebrow list-group-h', group));
+      for (const [id, help] of rows) {
+        const f = byId[id];
+        if (!f) continue;
+        const sw = el('input', 'switch');
+        sw.type = 'checkbox'; sw.checked = f.on; sw.disabled = !partOn; sw.setAttribute('role', 'switch');
+        sw.setAttribute('aria-label', 'Helpers may use ' + f.label);
+        const words = el('span', 'switch-text', f.on ? 'On' : 'Off');
+        sw.addEventListener('change', () => macFeature(f, sw, words));
+        card.append(el('div', 'list-row', el('div', 'grow', el('strong', null, f.label), el('p', 'meta', help)), words, sw));
+      }
+    }
+    return card;
+  }
+  function macLatelyCard(rows) {
+    const card = el('section', 'card');
+    card.append(el('div', 'card-h', el('h2', null, 'What helpers did with it lately'), el('span', 'grow'), el('span', 'meta', 'Last 7 days')));
+    if (!rows.length) card.append(el('p', 'pad muted', 'Helpers have not asked your Mac for anything yet.'));
+    for (const a of rows) {
+      card.append(el('div', 'list-row', el('span', 'meta when', when(a.at)), el('div', 'grow', el('span', null, a.what), el('p', 'meta', a.mac + ' · ' + a.ended)),
+        a.ticket ? el('span', 'chip', a.ticket_key || a.ticket) : null));
+    }
+    card.append(el('p', 'pad meta', 'What comes back lands on the ticket, marked “from This Mac”. It stays in this workspace and is never sent on.'));
+    return card;
+  }
+  function macOffCard() {
+    const step = (n, title, text) => el('div', 'list-row', el('span', 'phase', String(n)), el('div', 'grow', el('strong', null, title), el('p', 'meta', text)));
+    const card = el('section', 'card');
+    card.append(el('div', 'card-h', ic('monitor'), el('h2', null, 'This Mac'), el('span', 'grow'), macPill('', 'idle', 'Off')));
+    card.append(el('p', 'pad muted', 'Helpers cannot reach your Mac. Turn it on to let them ask for a screenshot, open a link or read a file you allow.'),
+      step(1, 'Sign in on your Mac', 'In orch Companion, with your orch account. Then tick this workspace there.'),
+      step(2, 'Check two short codes', 'Once per Mac, so only your own Mac is ever used.'),
+      step(3, 'Your Mac asks you first', 'It does only what your rules on the Mac allow.'),
+      el('div', 'pad row', button('Turn on This Mac', 'btn primary', () => addPart('mac')), el('span', 'meta', 'Off until you turn it on. Your relay admin must allow it too.')));
+    return card;
+  }
+  async function macOff() {
+    try { await act('remove', {part: 'mac'}); macFail = null; today = null; say('This Mac is off. Helpers here cannot reach your Macs any more.'); route(); }
+    catch (e) { say(e.message); }
+  }
+  async function macScreen() {
+    clearTimeout(macTimer);
+    const mine = ++macRender;
+    const partOn = today.parts.some(p => p.part === 'mac');
+    let d, w;
+    // a switch pressed while the page was read: read again, so it never shows the old value
+    try { do { w = macWrites; d = await read('/api/mac'); } while (w !== macWrites && mine === macRender); }
+    catch (e) { return mine !== macRender ? null : [state('error', 'This Mac can’t be shown right now', e.message)]; }
+    if (mine !== macRender) return null;  // a newer render runs; it draws the page
+    if (!partOn || !d.on) return [macOffCard(), mayCard(d, false, false)];
+    d.workspace = d.workspace || 'this workspace';
+    $('page-sub').textContent = MAC_SUB(d.workspace);
+    const macs = d.macs || [];
+    // the wrong-code card stays only while no new round waits and its Mac is still unchecked
+    if (macFail && ((d.code && d.code.code_a !== macFail.code_a) || macs.some(m => m.id === macFail.mac && m.checked))) macFail = null;
+    const ready = macs.some(m => m.checked) && d.relay_switch;
+    const out = [];
+    const changed = macs.filter(macChanged);
+    if (changed.length) out.push(changedBanner(changed[0], {ws: d.workspace, ok: macs.filter(m => m.checked).map(m => m.name || 'Mac')}));
+    out.push(macsCard(d));
+    if (macFail) out.push(spentCard(macFail));
+    else if (d.code) out.push(codeCard(d));
+    out.push(mayCard(d, true, ready), macLatelyCard(d.lately || []));
+    const off = el('section', 'card');
+    off.setAttribute('aria-label', 'Turn off');
+    off.append(el('div', 'list-row', el('div', 'grow', el('strong', null, 'Turn off This Mac'),
+      el('p', 'meta', 'Helpers in ' + d.workspace + ' can no longer reach your Macs. Nothing is deleted on a Mac.')), button('Turn off This Mac', 'btn danger sm', macOff)));
+    out.push(off);
+    // while something waits on the Mac (sign-in, the admin, the codes), look again every 10 seconds; never while
+    // the person types a code
+    if (!ready || d.code || changed.length) {
+      const look = () => {
+        if (mine !== macRender || !(location.hash === '#mac' || (!location.hash && location.pathname.endsWith('/mac')))) return;
+        const typing = document.activeElement && document.activeElement.id === 'mac-code';
+        const over = d.code && Date.now() >= (d.code.until_ms || 0);  // a code past its time goes, also while typing
+        if ((typing && !over) || macFail) { macTimer = setTimeout(look, 10000); return; }
+        route();
+      };
+      macTimer = setTimeout(look, 10000);
+    }
+    return out;
+  }
+
   // --- Add a part ------------------------------------------------------------------------------------------
   function partRow(title, text, through, right) {
     return el('div', 'list-row', el('div', 'grow', el('strong', null, title), el('p', 'meta', text), through ? el('p', 'meta', 'Connects through: ' + through) : null), right);
@@ -1178,6 +1405,9 @@
     const calOn = today.parts.some(p => p.part === 'calendar');
     yours.append(partRow('Calendar', 'Work, private and family calendars in one week view.', 'the Calendar app on this computer',
       calOn ? el('span', 'badge done', 'On') : button('Add Calendar', 'btn primary sm', addCalendar)));
+    const macOn = today.parts.some(p => p.part === 'mac');
+    yours.append(partRow('This Mac', 'Helpers may ask your Mac for a screenshot, a file or to open a link. Your Mac asks you first.',
+      'orch Companion on your Mac, over the relay', macOn ? el('span', 'badge done', 'On') : button('Add This Mac', 'btn primary sm', () => addPart('mac'))));
     const soon = el('section', 'card');
     soon.append(el('div', 'card-h', el('h2', null, 'Coming next'), el('span', 'meta', 'Each through a way in on this computer')));
     today.soon.forEach(s => soon.append(partRow(s.label, s.text, null, el('span', 'badge', 'Soon'))));
@@ -1188,7 +1418,7 @@
   }
   async function addPart(part) {
     if (part === 'notes') return addNotes();
-    try { await act('add', {part}); today = null; say((INBOX[part] ? INBOX[part].label : 'Meetings') + ' is on.'); location.hash = '#' + part; route(); }
+    try { await act('add', {part}); today = null; say(part === 'mac' ? 'This Mac is on. Sign in on your Mac in orch Companion.' : (INBOX[part] ? INBOX[part].label : 'Meetings') + ' is on.'); location.hash = '#' + part; route(); }
     catch (e) { say(e.message); }
   }
   async function addNotes() {
@@ -1290,8 +1520,9 @@
   }
   async function route() {
     const start = location.pathname.split('/').pop();  // /addon/personal/notes opens Notes (the dashboard's deep link)
-    const h = decodeURIComponent(location.hash.slice(1)) || (['notes', 'meetings', 'mail', 'messages', 'calendar', 'parts'].includes(start) ? start : '');
+    const h = decodeURIComponent(location.hash.slice(1)) || (['notes', 'meetings', 'mail', 'messages', 'calendar', 'mac', 'parts'].includes(start) ? start : '');
     view.setAttribute('aria-busy', 'true');
+    macRender++;  // a This Mac read still on its way must not draw over the page opened now
     try { if (!today) today = await read('/api/today'); }
     catch (e) {
       view.replaceChildren(e.notYours ? state('empty', e.owner ? 'This is ' + e.owner + '’s Personal' : 'This Personal is not yours', e.message)
@@ -1301,11 +1532,13 @@
     const [screen, ...rest] = h.split('/');
     const head = (title, sub) => { $('page-title').firstChild.textContent = title + ' '; $('page-sub').textContent = sub; };
     if (screen === 'calendar') { head('Calendar', 'Work, private and family in one week. What helpers may see is set under Sources.'); out = await calendarScreen(); }
+    else if (screen === 'mac') { head('This Mac', MAC_SUB('this workspace')); out = await macScreen(); }
     else if (screen === 'notes') { head('Notes', 'What you and your helpers know, as linked notes. Click a link to follow it.'); out = await notesScreen(rest.join('/') || null); }
     else if (screen === 'meetings') { head('Meetings', MEET_SUB); out = await meetingsScreen(rest.join('/') || null); }
     else if (INBOX[screen]) { head(INBOX[screen].label, INBOX[screen].sub); out = await inboxScreen(screen, rest.join('/') || null); }
     else if (screen === 'parts') { head('Add a part', 'One click adds it. You choose what helpers may do before anything is read.'); out = addScreen(); }
     else { head('Personal', 'What needs you, then each part at a glance. You see everything; helpers use only what you turned on.'); out = home(); }
+    if (out === null) return;  // This Mac: an older read finished after a newer one
     // ORCH-1697: on Home with parts the grid's own Add a part tile is the one; with nothing added the header link stays
     $('add-link').hidden = !canAddPart() || screen === 'parts' || (!screen && !!(today && today.parts && today.parts.length));
     nav(screen === 'parts' ? null : (screen || ''));

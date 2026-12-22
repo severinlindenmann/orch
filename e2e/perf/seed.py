@@ -25,7 +25,8 @@ What it writes, shaped like a real workspace (measured on the orch workspace on 
   stop ended the measuring script itself (ORCH-1609: the nightly 10,000-ticket check never finished);
 - the ticket counter, so `orch ticket new` goes on after the highest number.
 
-The same --seed gives the same workspace. Prints one JSON line with what it wrote and how long it took.
+The same --seed gives the same workspace (only the waits' end and the repeats' day and last run follow the real clock,
+so nothing falls due and starts while it is measured). Prints one JSON line with what it wrote and how long it took.
 """
 
 from __future__ import annotations
@@ -238,6 +239,11 @@ class Seeder:
         self.live = live
         self.pictures_how = pictures
         self.now = now
+        # What comes due by the clock is set by the real one, also with a fixed --now (ORCH-4593): waits and weekly
+        # repeats that were weeks overdue made the automation add-on start one after the other while the pages were
+        # timed, and each one changed ticket files and had the dashboard rebuild its state under the pages.
+        self.clock = max(now, datetime.now(UTC).replace(microsecond=0))
+        self.repeat_day = (self.clock.isoweekday() + 3) % 7  # the cron weekday three days from today
         self.code = workspace_code(ws)
         self.tdir = ws / ".orch" / "tickets"
         self.tdir.mkdir(parents=True, exist_ok=True)
@@ -420,7 +426,7 @@ class Seeder:
             elif any(q["answer"] is None for q in t["questions"]):
                 t["waiting_on"] = {"kind": "question", "ref": "q1"}
             else:
-                t["waiting_on"] = {"kind": "time", "until": iso(self.now + timedelta(hours=self.rng.randint(1, 48)))}
+                t["waiting_on"] = {"kind": "time", "until": iso(self.clock + timedelta(hours=self.rng.randint(1, 48)))}
         ext = {}
         if t["refs"] and self.rng.random() < 0.6:
             ext["pull-requests"] = {"pr": "#" + t["refs"][0]["url"].rsplit("/", 1)[1],
@@ -429,7 +435,8 @@ class Seeder:
         if self.rng.random() < 0.08:
             ext["factory"] = {"role": "crew", "order": tid, "task": "stage1", "crew_role": "tester", "agent": "claude"}
         if self.rng.random() < 0.02:
-            ext["automation"] = {"recurring": True, "cron": "0 8 * * 1", "tz": "Europe/Zurich"}
+            ext["automation"] = {"recurring": True, "cron": f"0 8 * * {self.repeat_day}", "tz": "Europe/Zurich",
+                                 "last_run": iso(self.clock)}  # fmt: skip
         if ext:
             t["ext"] = ext
         if finished and self.rng.random() < 0.9:
