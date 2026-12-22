@@ -7,8 +7,8 @@ from outside must not teach a ticket a code for the next one.
 - **Clear**: 6 to 20 capital letters and digits, really mixed (55H6TA). The only thing that puts an item from
   outside on a ticket by itself (owner, 22 Dec).
 - **Likely**: a word followed by a number or the other way round (SHA256, RE20261234: often a product or a
-  standard), a technical name (AES256GCM), every code of an item that lists more than CLEAR_MAX, and a number
-  of 7 to 14 digits (customer and parcel numbers look the same). Proposed only.
+  standard), a technical name (AES256GCM), a date (14JAN2027), a size, a longer name (IPHONE17PRO), every
+  code of an item that lists more than CLEAR_MAX, and a number of 7 to 14 digits (customer and parcel numbers look the same). Proposed only.
 
 Only a match on exactly ONE ticket counts. Quoted older mail is not read.
 """
@@ -22,33 +22,44 @@ CLEAR, LIKELY = 100, 70  # the guess's score
 READ_MAX = 200_000  # characters read of one item
 CLEAR_MAX = 10  # more different codes in one item is a list, not one booking: none of them is clear
 _MIXED = re.compile(r"(?<![\w/.\-#+@])(?=[A-Z]*[0-9])(?=[0-9]*[A-Z])[A-Z0-9]{6,20}(?![\w/\-@])")
-_WORD_NUMBER = re.compile(
+# looks like a code, is mostly something else: a word and a number, a technical name, a date, a size, a time
+# stamp, and in 7 or more characters a word of 3 or more letters with a number (IPHONE17PRO; a booking code has 6)
+_LIKELY = re.compile(
     r"[A-Z]+[0-9]+|[0-9]+[A-Z]+|(?:AES|ARM|HMAC|HTTP|ISO|MD5|RSA|SHA|TLS|USB|UTF|WIN|X86|X64)[A-Z0-9]*"
+    r"|[0-9]{1,2}(?:JAN|FEB|MAR|APR|MAY|MAI|JUN|JUL|AUG|SEP|OCT|OKT|NOV|DEC|DEZ)[0-9]{1,4}"
+    r"|[0-9]+X[0-9]+[A-Z]*|[0-9]{8}T[0-9]{4,6}Z?"
+    r"|(?=.{7})(?:[A-Z]{3,}[0-9]+[A-Z]+|[A-Z]+[0-9]+[A-Z]{3,}|[0-9]+[A-Z]{3,}[0-9]+)"
 )
 # no part of a date, a phone number, an amount, an address or a longer number
 _NUMBER = re.compile(r"(?<![\w/.,:'’\-+#@])(?<![0-9] )[0-9]{7,14}(?![\w/:'’\-@]|[.,][0-9]| [0-9])")
+# "On 3 Jan, Anna <a@b.ch> wrote:" (a mail program may break it over two lines), "--- Original Message ---"
 _QUOTE_START = re.compile(
-    r"^\s*(?:(?:On|Am|Le|Il)\b.{5,200}\b(?:wrote|schrieb|écrit|scritto)\b.{0,100}:"
-    r"|-{2,}\s*(?:Original Message|Ursprüngliche Nachricht)\s*-{2,})\s*$",
-    re.IGNORECASE,
+    r"^[ \t]*(?:(?:On|Am|Le|Il)\b[^\n]{5,200}(?:\n[^\n]{0,200})?"
+    r"\b(?:wrote|schrieb|écrit|scritto)\b[^\n]{0,100}:"
+    r"|-{2,20}[ \t]*(?:Original Message|Ursprüngliche Nachricht)[ \t]*-{2,20})[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
 )
+# Outlook's head of the older mail: From, then Sent
+_OUTLOOK = re.compile(
+    r"^(?:From|Von|De|Da):[^\n]{0,300}\n(?:Sent|Gesendet|Envoyé|Inviato):", re.IGNORECASE | re.MULTILINE
+)
+_FORWARD = re.compile(r"\b(?:FW|FWD|WG|TR):", re.IGNORECASE)
 
 
 def own_words(text: str) -> str:
     """The text without the older mail it quotes. A forwarded mail is kept: it is what the sender sends."""
-    out = []
-    for line in text.splitlines():
-        if _QUOTE_START.match(line):
-            break
-        if not line.lstrip().startswith(">"):
-            out.append(line)
-    return "\n".join(out)
+    if m := _QUOTE_START.search(text):
+        text = text[: m.start()]
+    m = _OUTLOOK.search(text)
+    if m and text[: m.start()].strip() and not _FORWARD.search(text[: m.start()]):
+        text = text[: m.start()]
+    return "\n".join(x for x in text.splitlines() if not x.lstrip().startswith(">"))
 
 
 def codes(text: str) -> tuple[set[str], set[str]]:
     """(clear, likely) codes in a text."""
     mixed = set(_MIXED.findall(text))
-    likely = {c for c in mixed if _WORD_NUMBER.fullmatch(c)}
+    likely = {c for c in mixed if _LIKELY.fullmatch(c)}
     return mixed - likely, likely | set(_NUMBER.findall(text))
 
 
@@ -74,7 +85,7 @@ def item_text(root: Path, item: dict, rows: list[dict]) -> str:
         parts.append(own_words(str(text or e.get("summary") or "")[:READ_MAX]))
         for f in e.get("files") or []:
             parts.append(re.sub(r"[_\-]", " ", str(f.get("name") or "")))
-        for _name, p in inbox_drop._saved(root, e) if e.get("files") else []:
+        for _name, p in inbox_drop._saved(root, e) if inbox_drop._MID.fullmatch(e["id"]) else []:
             try:
                 if p.stat().st_size <= READ_MAX:
                     parts.append(own_words(inbox_drop._text_of(p.read_bytes()) or ""))

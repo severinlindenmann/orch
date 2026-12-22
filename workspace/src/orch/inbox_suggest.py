@@ -418,17 +418,19 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
 def _program(
     root: Path, item: dict, cands: list[dict], rows: list[dict], memo: dict
 ) -> tuple[tuple[dict | None, int, str] | None, bool]:
-    """(the guess the program can make without a model or None, whether a clear code made it). A clear code
-    comes before a ticket key. A likely number and a key are only proposals for a sender anyone can fake; for
-    the person's own items the key counts in full and a likely number is left to the model."""
+    """(the guess the program can make without a model or None, whether a clear code made it). In the person's
+    own items the key they named comes first, and a likely number is left to the model. From outside a clear code
+    comes first; a likely number and a key are only proposals, because anyone can fake the sender."""
     outside = item.get("source") in OPEN_OUTSIDE
+    known = program_knows(item, cands)
+    if known is not None and not outside:
+        return known, False
     code = inbox_codes.match(inbox_codes.item_text(root, item, rows), cands, memo) if cands else None
     if code is not None and code[1] == inbox_codes.CLEAR:
         return code, True
-    known = program_knows(item, cands)
     if known is not None:
         t, score, why = known
-        return (t, min(score, KEY_OUTSIDE) if outside and t else score, why), False
+        return (t, min(score, KEY_OUTSIDE) if t else score, why), False
     return (code if outside else None), False
 
 

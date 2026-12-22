@@ -77,6 +77,10 @@ def _notes(proj, t):
         ("uses SHA256, ISO27001 and IPHONE17", set(), {"SHA256", "ISO27001", "IPHONE17"}),
         ("Invoice RE20261234", set(), {"RE20261234"}),
         ("AES256GCM and UTF8MB4", set(), {"AES256GCM", "UTF8MB4"}),
+        ("KQ7XPL and 4ABC5D", {"KQ7XPL", "4ABC5D"}, set()),
+        ("14JAN2027 14JAN27 4MAY27", set(), {"14JAN2027", "14JAN27", "4MAY27"}),
+        ("1920X1080 20261222T101500Z", set(), {"1920X1080", "20261222T101500Z"}),
+        ("IPHONE17PRO RTX4090TI", set(), {"IPHONE17PRO", "RTX4090TI"}),
         ("Order 123456789, paid", set(), {"123456789"}),
         ("55H6 is short, a1b2c3 is small", set(), set()),
         ("on 2026-12-18 or 18.12.2026 or 18/12/2026", set(), set()),
@@ -97,6 +101,8 @@ def test_what_is_a_code(text, clear, likely):
         "On 3 Jan 2026, Anna <a@b.example> wrote:\nBooking code 55H6TA",
         "Am 03.01.2026 um 10:00 schrieb Anna Muster:\nCode 55H6TA",
         "-----Original Message-----\nBooking code 55H6TA",
+        "On 3 Jan 2026 at 10:00, Anna\n<a@b.example> wrote:\n\nCode 55H6TA",
+        "Von: Anna\nGesendet: Montag\nAn: Ben\nBetreff: Reise\n\nCode 55H6TA",
     ],
 )
 def test_quoted_older_mail_is_not_read(quote):
@@ -105,6 +111,16 @@ def test_quoted_older_mail_is_not_read(quote):
 
 def test_a_forwarded_mail_is_read():
     assert "55H6TA" in inbox_codes.own_words("FYI\n---------- Forwarded message ---------\nCode 55H6TA")
+    outlook = "From: Airline\nSent: Monday\nSubject: Trip\n\nCode 55H6TA"
+    assert "55H6TA" in inbox_codes.own_words(outlook)
+    assert "55H6TA" in inbox_codes.own_words("Subject: FW: Trip\n\n" + outlook)
+
+
+def test_the_key_a_person_names_wins_over_a_code_in_their_own_item(proj):
+    named, _other = _ticket(proj, "Kitchen"), _ticket(proj, "Vietnam trip 55H6TA")
+    r = inbox_drop.drop(proj, text=f"For {named['key']}: like booking 55H6TA", by=ME)
+    inbox_suggest.run(proj)
+    assert _row(proj, r["items"][0]["id"])["guess"]["ticket"]["id"] == named["id"]
 
 
 # ------------------------------------------------------------------ proposals
