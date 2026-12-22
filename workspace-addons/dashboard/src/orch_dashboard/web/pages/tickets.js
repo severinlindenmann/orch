@@ -404,7 +404,7 @@ function ticketSelect(label, key, choices, value, onChange) {
 function viewChips() {
   const current = savedView(), filtered = !!(ticketSearch || ticketPerson || ticketGroup);
   const chip = (label, active, attrs) => h('a', Object.assign({className:'chip view-chip' + (active ? ' active' : ''), 'aria-current':active ? 'true' : null}, attrs), label);
-  return h('div', {className:'view-chips row', role:'group', 'aria-label':'Ticket views', 'data-key':'view-chips'},
+  return h('div', {className:'view-chips row chip-scroll', role:'group', 'aria-label':'Ticket views', 'data-key':'view-chips'},
     TICKET_VIEWS.map(([id, text]) => chip(id ? (id === 'stuck' ? stuckLabel() : text) : 'All', id === current && !filtered, {href:ticketAddress({view:id}), 'data-key':'view-chip-' + (id || 'all')})));
 }
 // O-14, improved 28 Nov, then ORCH-4223 (Spaces 2, draft D2 the owner approved 15 Dec): what the list leaves out is ONE
@@ -412,26 +412,30 @@ function viewChips() {
 // line is shown. Space tickets (unticked at first) and Sub-tickets (the former Top tickets only, ticked at first), each
 // with its number; the same menu on the List, the Board and the Calendar. A line shows only where it has something to
 // do (a ticket in an open Space, a ticket with sub-tickets), or while it hides, so it can be ticked again.
-function showMenu() {
+function showLines(prefix = '') {
   const all = tickets(), parents = new Set(all.map(c => c.parent).filter(Boolean));
   const subsHere = ticketTop || all.some(t => parents.has(t.id) || (t.key && parents.has(t.key)));
   const spacesHere = all.some(t => spaceOf(t));
   if (!subsHere && !spacesHere) return null;
   const spaceN = spacesHidden(), subN = topHidden();
   const hidden = (ticketSpaces ? 0 : spaceN) + (ticketTop ? subN : 0);
-  const label = hidden ? hidden + ' hidden' : 'All tickets';
   const opt = (id, words, on, n) => {
-    const box = h('input', {type:'checkbox', checked:on ? '' : null, 'data-show-opt':id, 'data-key':'show-opt-' + id, 'aria-describedby':id === 'spaces' ? 'show-note' : null});
+    const box = h('input', {type:'checkbox', checked:on ? '' : null, 'data-show-opt':id, 'data-key':prefix + 'show-opt-' + id, 'aria-describedby':id === 'spaces' ? prefix + 'show-note' : null});
     box.addEventListener('change', event => showOption(id, !!(event?.currentTarget || event?.target)?.checked));
-    return h('label', {className:'show-opt', 'data-key':'show-' + id}, box, h('span', {}, words, ' ', h('span', {className:'meta', 'data-key':'show-count-' + id}, '(' + n + ')')));
+    return h('label', {className:'show-opt', 'data-key':prefix + 'show-' + id}, box, h('span', {}, words, ' ', h('span', {className:'meta', 'data-key':prefix + 'show-count-' + id}, '(' + n + ')')));
   };
-  return h('details', {className:'menu show-menu', 'data-key':'show-menu'},
-    h('summary', {className:'btn outline', 'aria-label':'What the list shows: ' + label, 'data-hiding':hidden ? 'true' : null, 'data-key':'show-menu-btn'}, iconEl('filter'), h('span', {'data-key':'show-menu-label'}, label), h('span', {className:'chev', 'aria-hidden':'true'})),
-    h('div', {className:'menu-pop show-pop', role:'group', 'aria-label':'What the list shows'},
-      h('p', {className:'eyebrow'}, 'Show'),
-      spacesHere ? opt('spaces', 'Space tickets', ticketSpaces, spaceN) : null,
-      subsHere ? opt('subs', 'Sub-tickets', !ticketTop, subN) : null,
-      spacesHere ? h('p', {className:'meta show-note', id:'show-note'}, 'Their questions wait in their Space\u2019s Review.') : null));
+  return {hidden, lines:[h('p', {className:'eyebrow'}, 'Show'),
+    spacesHere ? opt('spaces', 'Space tickets', ticketSpaces, spaceN) : null,
+    subsHere ? opt('subs', 'Sub-tickets', !ticketTop, subN) : null,
+    spacesHere ? h('p', {className:'meta show-note', id:prefix + 'show-note'}, 'Their questions wait in their Space\u2019s Review.') : null]};
+}
+function showMenu() {
+  const show = showLines();
+  if (!show) return null;
+  const label = show.hidden ? show.hidden + ' hidden' : 'All tickets';
+  return h('details', {className:'menu show-menu wide-only', 'data-key':'show-menu'},
+    h('summary', {className:'btn outline', 'aria-label':'What the list shows: ' + label, 'data-hiding':show.hidden ? 'true' : null, 'data-key':'show-menu-btn'}, iconEl('filter'), h('span', {'data-key':'show-menu-label'}, label), h('span', {className:'chev', 'aria-hidden':'true'})),
+    h('div', {className:'menu-pop show-pop', role:'group', 'aria-label':'What the list shows'}, show.lines));
 }
 // A tick in the Show menu: ticked = shown. The menu stays open, so both lines can be changed at once.
 function showOption(id, on) {
@@ -439,7 +443,9 @@ function showOption(id, on) {
   else if (id === 'subs') { ticketTop = !on; storeTop(!on); }
   else return;
   writeTicketAddress(); render();
-  if (typeof document === 'object') document.querySelector('[data-key="show-opt-' + id + '"]')?.focus();  // the keyboard stays on the tick after the redraw
+  if (typeof document !== 'object') return;
+  const wide = document.querySelector('[data-key="show-opt-' + id + '"]');  // the keyboard stays on the tick after the redraw
+  (wide?.offsetParent === null ? document.querySelector('[data-key="phone-show-opt-' + id + '"]') : wide)?.focus();
 }
 function stuckLabel() {
   const n = ticketParents(tickets()).filter(isStuck).length;
@@ -458,14 +464,32 @@ function changeTicketSearch(value) {
     render();
   }, 80);
 }
+// Person and Part of, where there is a choice; `prefix` names the phone's copies in its Filter menu
+function ticketSelects(prefix = '') {
+  const people = ticketOwners(tickets()), picked = ticketPerson ? ownerKey(ticketPerson) : '';
+  const person = people.length > 1 || ticketPerson ? ticketSelect('Person', prefix + 'ticket-person', [['', 'Everyone'], ...people], picked, value => { ticketPerson = value; writeTicketAddress(); render(); }) : null;
+  const all = tickets(), parents = new Set(all.map(c => c.parent).filter(Boolean)), heads = all.filter(t => parents.has(t.id) || (t.key && parents.has(t.key))).sort((a, b) => String(a.title).localeCompare(String(b.title)));
+  const group = heads.length || ticketGroup ? ticketSelect('Part of', prefix + 'ticket-group', [['', 'Any ticket'], ...heads.map(t => [t.id, boardShort(t.title, 40)])], ticketGroup, value => { ticketGroup = value; writeTicketAddress(); render(); }) : null;
+  return {group, person};
+}
+// ORCH-4802: on a phone the layout, Part of, Person and Show are one Filter menu beside the search, so tickets show
+// on the first screen; the button says how many the list hides
+function phoneFilter() {
+  const {group, person} = ticketSelects('phone-'), show = showLines('phone-');
+  const label = show?.hidden ? 'Filter \u00b7 ' + show.hidden + ' hidden' : 'Filter';
+  const narrowed = !!(show?.hidden || ticketPerson || ticketGroup || ticketView !== 'list');
+  return h('details', {className:'menu show-menu phone-only', 'data-key':'phone-filter'},
+    h('summary', {className:'btn outline', 'data-hiding':narrowed ? 'true' : null, 'data-key':'phone-filter-btn'}, iconEl('filter'), h('span', {}, label), h('span', {className:'chev', 'aria-hidden':'true'})),
+    h('div', {className:'menu-pop show-pop', role:'group', 'aria-label':'Filter the tickets'},
+      h('p', {className:'eyebrow'}, 'View'), layoutToggle('phone-view-', '', false), person, group, show?.lines));
+}
 function ticketFilters() {
   const input = h('input', {className:'input', type:'search', placeholder:'Search tickets', 'aria-label':'Search tickets', 'data-key':'ticket-search', value:ticketSearch});
   input.addEventListener('input', event => changeTicketSearch(event.currentTarget.value));
-  const people = ticketOwners(tickets()), picked = ticketPerson ? ownerKey(ticketPerson) : '';
-  const person = people.length > 1 || ticketPerson ? ticketSelect('Person', 'ticket-person', [['', 'Everyone'], ...people], picked, value => { ticketPerson = value; writeTicketAddress(); render(); }) : null;
-  const all = tickets(), parents = new Set(all.map(c => c.parent).filter(Boolean)), heads = all.filter(t => parents.has(t.id) || (t.key && parents.has(t.key))).sort((a, b) => String(a.title).localeCompare(String(b.title)));
-  const group = heads.length || ticketGroup ? ticketSelect('Part of', 'ticket-group', [['', 'Any ticket'], ...heads.map(t => [t.id, boardShort(t.title, 40)])], ticketGroup, value => { ticketGroup = value; writeTicketAddress(); render(); }) : null;
-  return [group, person, h('span', {className:'grow'}), h('label', {className:'search-field'}, input), showMenu()];
+  const {group, person} = ticketSelects();
+  // the box hides the select on a phone, together with whatever the kit draws over it
+  const wide = node => node && h('span', {className:'wide-only'}, node);
+  return [wide(group), wide(person), h('span', {className:'grow wide-only'}), h('label', {className:'search-field search-grow'}, input), showMenu()];
 }
 // The Person choices: one [key, name] per person (ownerKey), named as "You: ..." says when it is the person, else the
 // first spelling that starts with a capital letter.
@@ -643,8 +667,15 @@ let ticketView = 'list';
 try { ticketView = storedTicketView(); } catch (_) { /* no storage: the list */ }
 const boardMore = new Set();
 // Two steady rows at every width (as the mockup): layout, Part of, Person and search; then the view chips on their own row.
+const layoutToggle = (prefix, cls = '', icons = true) => h('div', {className:'view-toggle' + cls, role:'group', 'aria-label':'How to show tickets'}, [['list', 'List', 'text'], ['board', 'Board', 'table'], ['calendar', 'Calendar', 'calendar']].map(([id, label, icon]) => h('button', {type:'button', className:'btn ghost seg', 'aria-pressed':ticketView === id, 'data-action':'view', 'data-view':id, 'data-key':prefix + id}, icons ? iconEl(icon) : null, label)));
 const viewToggle = () => h('div', {className:'board-toolbar row', 'data-key':'board-tools'},
-  h('div', {className:'view-toggle', role:'group', 'aria-label':'How to show tickets'}, [['list', 'List', 'text'], ['board', 'Board', 'table'], ['calendar', 'Calendar', 'calendar']].map(([id, label, icon]) => h('button', {type:'button', className:'btn ghost seg', 'aria-pressed':ticketView === id, 'data-action':'view', 'data-view':id, 'data-key':'view-' + id}, iconEl(icon), label))), ticketFilters(), viewChips());
+  layoutToggle('view-', ' wide-only'), ticketFilters(), phoneFilter(), viewChips());
+// The Tickets heading: on a phone without its second line, with Triage beside it (ORCH-4802)
+function ticketsHeading() {
+  const head = heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())});
+  head?.classList?.add('heading-tight');
+  return head;
+}
 /* ORCH-576 (owner picked draft C, 18 Nov): every status is a row of small tiles, the most urgent row first. A tile is
    the title (2 lines) and one line: tasks, ONE signal, the ticket it is part of, one add-on icon, ⋯. Kit: .status-row,
    .ticket-tile, .parts-bar, .kind-tag, .scope-bar (widgets.css). Drag, the ⋯ menu and the moves are the same as before. */
@@ -1509,8 +1540,8 @@ function list() {
   if (!tickets().length) return fragment(heading('Tickets'), ticketsEmpty());
   // the needs-you number shows only on the Review badge of the menu (ORCH-1616, owner: less noise)
   // ORCH-4520: the Queue tab is its own page under the same heading and tabs (no views, filters or layouts)
-  if (ticketShelf === 'queue' && typeof queuePage === 'function') return fragment(heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), queuePage());
-  const top = [heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), tickets().length ? viewToggle() : null];
+  if (ticketShelf === 'queue' && typeof queuePage === 'function') return fragment(ticketsHeading(), shelfTabs(), queuePage());
+  const top = [ticketsHeading(), shelfTabs(), tickets().length ? viewToggle() : null];
   // ORCH-2581: Ongoing with nothing in it says how a ticket gets there
   if (!visible.length && ticketShelf === 'ongoing' && !(ticketSearch || ticketMine || ticketPerson || ticketGroup || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'Nothing ongoing',
     text:'Tickets that never finish land here: the ones that repeat by themselves, and the ones you keep open from a ticket’s ⋯ menu.', action:{label:'Show work', onClick:() => { location.hash = ticketAddress({shelf:''}); }}}));

@@ -5234,3 +5234,14 @@ p.queue-sep{padding-top:var(--s2)}
   .chain-row::after{left:-5px;top:16.5px;border-width:3.5px;border-left-width:5px}
   .chain-main{display:grid;gap:2px;padding-top:6px}
 }
+/* ORCH-4802: a phone's first screen belongs to the list. .heading-tight drops the heading's second line and keeps its
+   action in the heading row; .chip-scroll keeps view chips on one row that scrolls sideways; .search-grow gives a
+   search the rest of its row, beside one Filter menu. */
+@media(max-width:720px){
+  .page-heading.heading-tight{flex-wrap:nowrap}
+  .page-heading.heading-tight p{display:none}
+  .page-heading.heading-tight .page-heading-actions{width:auto}
+  .row.view-chips.chip-scroll{flex-wrap:nowrap;overflow-x:auto}
+  .row.view-chips.chip-scroll>*{flex:none}
+  .board-toolbar .search-field.search-grow{flex:1 1 0;width:auto;min-width:0}
+}
