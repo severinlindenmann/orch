@@ -4093,7 +4093,7 @@ dialog.dialog.palette[open]{display:flex;flex-direction:column}
 .palette-q{flex:1;min-width:0;min-height:40px;border:0;background:transparent;color:var(--text);font-size:var(--fs-body);outline:none}
 .palette-q::placeholder{color:var(--text-faint)}
 .palette-esc{flex:none;border:0;background:transparent;padding:var(--s1);cursor:pointer;border-radius:var(--radius)}
-.palette-esc:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+.palette-esc:focus-visible{outline:none;box-shadow:var(--focus-ring)}
 .palette-list{flex:1 1 auto;min-height:0;overflow:hidden auto;padding:var(--s1) var(--s2) var(--s2)}
 .palette-head{margin:var(--s2) var(--s2) var(--s1);font-size:var(--fs-meta);color:var(--text-muted)}
 .palette-row{display:flex;align-items:center;gap:var(--s2);min-height:36px;padding:var(--s1) var(--s2);border-radius:var(--radius);cursor:pointer;color:var(--text)}
@@ -4111,7 +4111,7 @@ dialog.dialog.palette[open]{display:flex;flex-direction:column}
 .addon-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s3)}
 .addon-tile{display:flex;align-items:center;gap:var(--s3);min-width:0;min-height:72px;padding:var(--s3);border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface);color:var(--text);text-decoration:none}
 a.addon-tile:hover{border-color:var(--border-strong)}
-a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+a.addon-tile:focus-visible{outline:none;box-shadow:var(--focus-ring)}
 .addon-tile[hidden]{display:none}
 .addon-tile-ic{display:inline-grid;place-items:center;flex:none;width:40px;height:40px;border-radius:var(--radius);background:var(--brand-soft);color:var(--brand)}
 .addon-tile-text{display:grid;gap:2px;flex:1;min-width:0}
