@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from orch import addons, brake, mergequeue, reviewer, runs, tickets, triage, triagerules
+from orch import addons, brake, mergequeue, reviewer, runs, tickets, triagerules
 from orch.errors import Refused
 
 T = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
@@ -224,30 +224,32 @@ def test_the_four_cases_end_on_one_card_and_no_second_one(proj):
     assert sum(t["title"] == triagerules.CARD_TITLE for t in tickets.list_all(proj)) == 1
 
 
-def _answer(root, r, picks):
+def _answer(root, r, k, *lines):
+    """Press answer k (from 0, -1 the last) on these lines."""
     from orch import review
 
-    c = r["card"]
-    review.decide(root, c["ticket"], c["question"], "ok", note={"ideas": picks}, by=ME, via="dashboard")
+    c, words = r["card"], _card_q(root, r)["idea_words"]
+    note = {"picks": {str(n): words[n - 1][k] for n in lines}}
+    review.decide(root, c["ticket"], c["question"], "ok", note=note, by=ME, via="dashboard")
 
 
 def test_first_answers_act_and_close_the_card(proj):
     block, w, kid, one, two, stale = _four(proj)
     r = triagerules.run(proj, ME, T)
-    _answer(proj, r, {"keep": [1, 2, 3, 4]})
+    _answer(proj, r, 0, 1, 2, 3, 4)
     assert _get(proj, block)["status"] == "ready" and _get(proj, w)["status"] == "waiting"
     assert not _get(proj, kid).get("parent")
     assert _get(proj, two)["superseded_by"] == one["id"] and _get(proj, one)["status"] == "open"
     assert _get(proj, stale)["waiting_on"]["kind"] == "time"
     card = tickets.load(proj, r["card"]["ticket"])
     assert card["status"] == "done" and card["summary"] == "Your picks are done: 4 tickets changed."
-    assert any("you picked “Move it up”" in x for x in _lines(proj, kid))
+    assert any("picked “Move it up”" in x for x in _lines(proj, kid))
 
 
 def test_second_answers(proj):
     _, w, kid, one, two, stale = _four(proj)
     r = triagerules.run(proj, ME, T)
-    _answer(proj, r, {"later": [1, 2, 4]})
+    _answer(proj, r, 1, 1, 2, 4)
     assert _get(proj, w)["status"] == "ready" and _get(proj, w)["waiting_on"] is None
     assert _get(proj, kid)["status"] == "dropped" and _get(proj, stale)["status"] == "dropped"
     assert _get(proj, two)["status"] == "open"  # not answered: stays, and is asked again
@@ -263,7 +265,7 @@ def test_leave_is_remembered_and_changes_nothing(proj, how):
     r = triagerules.run(proj, ME, T)
     c = r["card"]
     if how == "lines":
-        _answer(proj, r, {"no": [1, 2, 3, 4]})
+        _answer(proj, r, -1, 1, 2, 3, 4)
     elif how == "no":
         review.decide(proj, c["ticket"], c["question"], "no", by=ME, via="dashboard")
     else:
@@ -282,8 +284,16 @@ def test_no_line_answered_and_an_agent_are_refused(proj):
     c = r["card"]
     with pytest.raises(review.BadVerdict, match="at least one line"):
         review.decide(proj, c["ticket"], c["question"], "ok", by=ME, via="dashboard")
-    with pytest.raises(review.BadVerdict, match="only two answers"):
-        _answer(proj, r, {"later": [3]})
+    for note, says in (
+        (
+            {"ideas": {"keep": [1], "later": [2], "no": []}},
+            "older than the card",
+        ),  # a page from before an update
+        ({"picks": {"3": "Drop"}}, "no such answer"),
+        ({"picks": {"9": "Leave"}}, "from 1 to 4"),
+    ):
+        with pytest.raises(review.BadVerdict, match=says):
+            review.decide(proj, c["ticket"], c["question"], "ok", note=note, by=ME, via="dashboard")
     with pytest.raises(Refused, match="only the person"):
         tickets.answer(proj, c["ticket"], c["question"], "1a", "agent:x", "cli")
     with pytest.raises(Refused, match="Only triage"):
@@ -294,7 +304,7 @@ def test_a_line_that_cannot_be_done_never_stops_the_others(proj, monkeypatch):
     _, w, kid, _, _, stale = _four(proj)
     r = triagerules.run(proj, ME, T)
     monkeypatch.setattr(runs, "held", lambda root, tid: tid == kid["id"])
-    _answer(proj, r, {"later": [2, 4]})
+    _answer(proj, r, 1, 2, 4)
     assert _get(proj, kid)["status"] == "ready" and _get(proj, stale)["status"] == "dropped"
     card = tickets.load(proj, r["card"]["ticket"])
     assert "1 could not be changed" in card["summary"]

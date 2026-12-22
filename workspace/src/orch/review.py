@@ -1000,28 +1000,29 @@ def _ideas_sorted(q: dict, note) -> tuple[dict, object]:
 
 
 def _line_picks(q: dict, note) -> tuple[dict, object]:
-    """ORCH-4983: a card whose lines have their own answers (`idea_words`). The page sends them in the places
-    of Keep, Later and No: the first answer, a second one, and the last (which changes nothing). A line not
-    named stays unanswered; no line at all is refused, never taken as a yes to everything.
-    Returns ({"1": "Move it up"}, the note without "ideas")."""
-    sorted_note = note
+    """ORCH-4983: a card whose lines have their own answers (`idea_words`): the note's
+    {"picks": {"1": "Drop"}}, line numbers from 1 with the very words the person pressed. Anything else is
+    refused, also Keep, Later and No from a page that is older than these answers: a click never does
+    something it did not say. A line not named stays unanswered; no line at all is no answer.
+    Returns ({"1": "Move it up"}, the note without "picks")."""
     if isinstance(note, str) and note.strip():
         try:
-            sorted_note = json.loads(note)
+            note = json.loads(note)
         except ValueError as e:
             raise BadVerdict("A note must be JSON.") from e
-    got = sorted_note.get("ideas") if isinstance(sorted_note, dict) else None
-    if got is None:
+    got = note.get("picks") if isinstance(note, dict) else None
+    if isinstance(note, dict) and "ideas" in note:
+        raise BadVerdict("This page is older than the card. Reload it, then answer again.")
+    if not isinstance(got, dict) or not got:
         raise BadVerdict("Answer at least one line, then save.")
-    _, rest = _ideas_sorted(q, sorted_note)  # the same checks: known words, known numbers, once each
-    picks = {}
-    for word in IDEAS_SORT:
-        for n in got.get(word) or []:
-            words = q["idea_words"][n - 1]
-            if word == "later" and len(words) < 3:
-                raise BadVerdict(f"Line {n} has only two answers.")
-            picks[str(n)] = words[0] if word == "keep" else words[-1] if word == "no" else words[1]
-    return dict(sorted(picks.items(), key=lambda x: int(x[0]))), rest
+    words = q["idea_words"]
+    for n, w in got.items():
+        if not (isinstance(n, str) and n.isascii() and n.isdigit() and 1 <= int(n) <= len(words)):
+            raise BadVerdict(f"Line numbers go from 1 to {len(words)}.")
+        if w not in words[int(n) - 1]:
+            raise BadVerdict(f"Line {n} has no such answer. Its answers: {', '.join(words[int(n) - 1])}.")
+    picks = {str(int(n)): w for n, w in sorted(got.items(), key=lambda x: int(x[0]))}
+    return picks, {k: v for k, v in note.items() if k != "picks"}
 
 
 def ideas_summary(sorted_: dict) -> str:

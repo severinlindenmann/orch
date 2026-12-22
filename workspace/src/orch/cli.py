@@ -782,7 +782,9 @@ def _leading_parsers(sub, common):
         "changes", parents=[common], help="release notes: done tickets by kind, with their links (read-only)"
     )
     x.add_argument("--since", required=True, metavar="DATE|TAG", help="a date like 2026-11-01 or a git tag")
-    x = sub.add_parser("triage", parents=[common], help="tidy the ticket list by fixed rules, and one card for the rest")
+    x = sub.add_parser(
+        "triage", parents=[common], help="tidy the ticket list by fixed rules, with one card for the rest"
+    )
     x.add_argument("--list", action="store_true", help="only list the tickets that need a look (read-only)")
     x.add_argument(
         "--undo",

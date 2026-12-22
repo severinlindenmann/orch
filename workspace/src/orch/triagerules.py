@@ -4,7 +4,7 @@ Three rules act by themselves. Each writes a "Triage: ..." line on the ticket an
 --undo`); none closes or drops a ticket:
 - merge_left   To do, and the only open step is the Reviewer's "pull request #N is not merged yet" while that
                pull request is green or in the merge queue: the ticket waits for the pull request.
-- steps_done   To do or Waiting, every step ticked, every linked pull request merged, no open question: Review.
+- steps_done   To do or Waiting, every step ticked, every pull request merged, no open question: Review.
 - wait_passed  a wait whose day has passed: back to To do.
 
 Four cases need a person and end on ONE card (never one per ticket), one line each with its own answers:
@@ -112,7 +112,11 @@ def _rule_for(root: Path, t: dict, at: datetime, every: list[dict], queue: merge
     ):
         merged = " and its pull request is merged" if len(pulls) == 1 else ""
         merged = " and its pull requests are merged" if len(pulls) > 1 else merged
-        return {"rule": "steps_done", "sig": str(total), "line": f"every step is done{merged}, so it is in Review."}
+        return {
+            "rule": "steps_done",
+            "sig": str(total),
+            "line": f"every step is done{merged}, so it is in Review.",
+        }
     if status == "ready" and (n := _merge_step(t)):
         urls = [u for u in pulls if u.rsplit("/", 1)[1] == n]
         if len(urls) == 1 and pulls[urls[0]] not in (*RED, *tickets.PR_FINAL):
@@ -496,7 +500,7 @@ _WORDS = re.compile(r"\s*(?:\d{1,2}\s*[a-c][\s,;.]*)+", re.I)
 
 
 def picks_of(q: dict) -> dict[int, int]:
-    """{line from 0: answer from 0}: the clicks of the card, or words like "1a 2c" (terminal, phone)."""
+    """{line from 0: answer from 0}: the clicks on the card, or words like "1a 2c" (terminal, phone)."""
     words = q.get("idea_words") or []
     d = q.get("decision") if isinstance(q.get("decision"), dict) else None
     if d is not None and d.get("action") in ("dont", "none_of_these"):
@@ -568,7 +572,7 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> None:
     lines, words = act.get("triage"), q.get("idea_words")
     if not isinstance(lines, list) or not isinstance(words, list) or not str(by).startswith("human:"):
         return
-    picks = picks_of(q)
+    picks, key = picks_of(q), triage._name(tickets.load(root, tid))
     sigs, changed, failed = [], 0, []
     for i, k in sorted(picks.items()):
         x = lines[i]
@@ -578,7 +582,7 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> None:
         try:
             did = _do(root, x, k, by)
             for one in did:
-                tickets.log(root, one, f"Triage: you picked “{words[i][k]}”.", BY)
+                tickets.log(root, one, f"Triage: picked “{words[i][k]}” on {key}.", by)
             changed += len(did)
         except _ERRORS as e:
             failed.append(f"line {i + 1} ({words[i][k]}): {triage._flat(e, 160)}")
@@ -587,7 +591,7 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> None:
             now = datetime.now(UTC)
             triage._write_state(root, _remember(triage.read_state(root), sigs, now))
     for f in failed:
-        tickets.log(root, tid, f"Triage: could not do {f}.", BY)
+        tickets.log(root, tid, f"Triage: could not do {f.rstrip('.')}.", BY)
     left = len(lines) - len(picks)
     said = f"{changed} ticket{'' if changed == 1 else 's'} changed"
     said += f", {len(failed)} could not be changed" if failed else ""
