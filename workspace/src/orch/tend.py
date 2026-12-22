@@ -548,9 +548,18 @@ def _wake(root: Path, row: dict) -> str | None:
     if not tickets.wake_wait(root, tid, row["w"], BY):  # only the fired wait goes (ORCH-4656), once
         return None
     runs.pending_add(root, tid, BY, "event", wake_text(row, root), VIA)
+    from orch import spaces_work
+
     try:
-        r = runs.start(root, tid, runs_live.AUTOMATION_BY)
-        how = f"run {r['run']}"
+        # ORCH-4502: a ticket of a space keeps to its helper limit; with no room it waits for a free one
+        got = spaces_work.start_or_line(root, tid, runs_live.AUTOMATION_BY)
+        if got == "line":
+            how = f"it {spaces_work.FREE_WORDS} of its space"
+        elif got == "started":
+            how = "a helper of its space"
+        else:
+            r = runs.start(root, tid, runs_live.AUTOMATION_BY)
+            how = f"run {r['run']}"
     except runs.Busy:
         how = "it waits in line for a free slot"
     except Exception as e:  # noqa: BLE001 - the reason goes into the history
@@ -587,6 +596,16 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                 with contextlib.suppress(Exception):
                     tickets.log(root, row["ticket"], line, BY)
             done.append({**public, "done": True, "text": line})
+        if (
+            not dry_run
+        ):  # ORCH-4502: tickets waiting for a free helper of their space start once there is room
+            from orch import spaces_work
+
+            with contextlib.suppress(Exception):
+                for r in spaces_work.start_line(root):
+                    done.append(
+                        {"ticket": r["ticket"], "key": r["key"], "action": "space-line", "done": r["done"]}
+                    )
     return {"paused": False, "actions": done, "queue": []}
 
 

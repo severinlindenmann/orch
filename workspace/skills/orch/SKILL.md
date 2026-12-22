@@ -155,6 +155,8 @@ a command and names the workflow. Only the person changes the setting.
     orch space remove "<space>" <ticket|d1>   # a ticket leaves the space (stays a ticket); a to-do is deleted
     orch space notes "<space>" "<text>" --add   # also: orch space edit, orch space finish, orch space reopen
     orch space send "<space>" <ticket|d1> [--model sonnet]   # send a helper off on it (a to-do becomes a ticket first)
+    orch space run "<space>" d1 d2 d3 --after d2=d1  # start together; d2 starts after d1 reaches Review
+    orch space unrun "<space>" <ticket>             # take a waiting ticket out before it starts
     orch space hold "<space>" <ticket> ...   # the space's lead takes tickets; run it again within 30 min to keep them
     orch space release "<space>" [<ticket>]   # the lead lets one or all go (finished tickets go by themselves)
 
