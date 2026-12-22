@@ -2854,7 +2854,7 @@ function signinLoad(force) {
     if (route().kind === 'settings') render();
   });
 }
-function signinDate(sec) { const d = new Date(sec * 1000); return isNaN(d) ? '' : d.toLocaleDateString([], {day:'numeric', month:'short', year:'numeric'}); }
+function signinDate(sec) { return window.UI?.stamp ? window.UI.stamp(new Date(sec * 1000), {time:false}) : ''; }
 async function signinEnd(body, own) {
   const res = await fetch('/session/end', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).catch(() => null);
   if (!res || !res.ok) {
