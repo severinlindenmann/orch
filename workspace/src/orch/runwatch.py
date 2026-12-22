@@ -139,6 +139,42 @@ def session_watchers(agent_pid: int | None, table: list | None = None) -> list[d
     return out
 
 
+_TOOL_GIT = "protocol.ext.allow=never"  # Claude Code starts every git of its own with `-c` this
+
+
+def _is_tool_git(cmd: str) -> bool:
+    words = cmd.split()
+    return (
+        bool(words)
+        and _base(words[0]).lower().removesuffix(".exe") == "git"
+        and ("-c", _TOOL_GIT) in zip(words, words[1:], strict=False)
+    )
+
+
+def tool_git(agent_pid: int | None, table: list | None = None) -> list[dict]:
+    """ORCH-4651: the git programs Claude Code started for itself (status, fetch, its file watcher), anywhere
+    below the agent (also under a `claude -p` it runs), oldest first: [{"pid", "wrapper", "seconds"}], wrapper
+    = the parent. Never the shell around one, nor a git the helper runs; a git below a listed one goes with
+    it."""
+    if not isinstance(agent_pid, int) or agent_pid <= 0:
+        return []
+    kids: dict[int, list[tuple[int, int, int | None, str]]] = {}
+    for row in _table() if table is None else table:
+        kids.setdefault(row[1], []).append(row)
+    out, todo, seen = [], [agent_pid], {agent_pid}
+    while todo:
+        for pid, ppid, secs, cmd in kids.get(todo.pop(), []):
+            if pid in seen:
+                continue
+            seen.add(pid)
+            if _is_tool_git(cmd):
+                out.append({"pid": pid, "wrapper": ppid, "seconds": secs})
+            else:
+                todo.append(pid)
+    out.sort(key=lambda d: -(d["seconds"] or 0))
+    return out
+
+
 # The network steps that should end in minutes (review ORCH-4101: never a rebase --exec, bisect run, gc or a
 # slow clone of something big, never `gh auth login` or a download)
 _GIT_NET = {"push", "fetch", "pull", "ls-remote"}
