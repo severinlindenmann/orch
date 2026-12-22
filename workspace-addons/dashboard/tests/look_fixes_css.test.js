@@ -95,3 +95,10 @@ test('a settings pick is wide enough to show its value', () => {
   assert.match(widgets, /\.settings \.ui-select:has\(>\.copies-max\) \.ui-select-trigger\{[^}]*min-width:88px/);
   assert.ok(widgets.includes('.settings .card-row:has(>.row>.ui-select){flex-wrap:wrap}'), 'the pick drops under its words instead of past the card');
 });
+
+// ORCH-4802: the page top's Settings button takes no row of its own at phone width.
+test('at phone width Settings is a 44px gear on the title line', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(widgets, /@media\(max-width:599px\)\{:is\(\.page-heading,\.page-header\):has\(\.settings-btn\)\{position:relative\}/);
+  assert.match(widgets, /\.settings-btn\{position:absolute;top:-6px;right:0;width:44px;height:44px/);
+});
