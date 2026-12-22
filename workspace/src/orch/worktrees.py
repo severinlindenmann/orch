@@ -1408,9 +1408,7 @@ def _record_on_ticket(root: Path, ticket: str, entry: dict) -> None:
 BRING_BACK_TIMEOUT = None  # git is never killed in the middle of a merge (design fix 7)
 
 
-APPROVAL_NEEDED = (
-    "These changes are not the ones you reviewed before marking this done: they need your OK"
-)
+APPROVAL_NEEDED = "These changes are not the ones you reviewed before marking this done: they need your OK"
 NO_TIP = "none"  # --shown-tip value: the page showed no review tip
 OBJECTS_BAD = "The stored history does not check out (an object differs from its id): a person needs to look"
 NEW_CHANGES = "New changes arrived after you looked; approve them to bring them back"
