@@ -489,7 +489,9 @@ def decide(
     elif policy == "fallback":
         usable = [a for a in usable if a.get("gateway")] + [a for a in usable if not a.get("gateway")]
     subs = _Subs(root, at, clock)
-    per = any(a["type"] == "subscription" for a in usable) and route.per_start(root, at)
+    per = any(a["type"] == "subscription" for a in usable) and route.per_start(
+        root, at, seconds=clock.give(route.PROBE_SECONDS)
+    )
     reasons: list[str] = []
     wakes: list[str] = []
     passed: list[str] = []  # the gateways that did not answer, said on the start that went elsewhere

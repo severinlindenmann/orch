@@ -78,9 +78,10 @@ def _probe_path(root: Path) -> Path:
     return computer.local_dir(root) / PROBE_FILE
 
 
-def probe(root: Path, at: datetime | None = None, run=subprocess.run) -> bool:
+def probe(root: Path, at: datetime | None = None, run=subprocess.run, seconds: float = PROBE_SECONDS) -> bool:
     """The switcher can run one helper alone here: its per-start run knows the require-session option. Kept a
-    day for the same program (its path and change time), so a start does not ask every time."""
+    day for the same program (its path and change time), so a start does not ask every time. `seconds`: what the caller has left for
+    asking; without any, only a kept answer counts."""
     if os.name == "nt":
         return False  # the per-start run cannot share the conversations there
     cmd = cswap.command()
@@ -100,12 +101,14 @@ def probe(root: Path, at: datetime | None = None, run=subprocess.run) -> bool:
                 return kept.get("ok") is True
         except ValueError:
             pass
+    if seconds <= 0:
+        return False
     try:
         out = run(
             [cmd, "run", "--help"],
             capture_output=True,
             text=True,
-            timeout=PROBE_SECONDS,
+            timeout=min(PROBE_SECONDS, seconds),
             check=False,
             stdin=subprocess.DEVNULL,
         )
@@ -120,9 +123,9 @@ def probe(root: Path, at: datetime | None = None, run=subprocess.run) -> bool:
     return ok
 
 
-def per_start(root: Path, at: datetime | None = None) -> bool:
+def per_start(root: Path, at: datetime | None = None, seconds: float = PROBE_SECONDS) -> bool:
     """Helper starts go to a subscription with room one by one, never switching the computer."""
-    return ensure(root) == "start" and probe(root, at)
+    return ensure(root) == "start" and probe(root, at, seconds=seconds)
 
 
 # ---------------------------------------------------------------- starts in flight
