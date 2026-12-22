@@ -33,6 +33,7 @@ A person pressed "Report a problem" (or `orch diag report` ran). The report is a
     orch diag inspect --ticket <id>
     orch diag query --ticket <id> --around 10:00 --window 2m
     orch diag query --ev "ticket.*" --lvl warn --since 2h
+    orch diag refusals --days 7                # which commands are refused most, in every workspace here
 
 `inspect` runs the health checks now. `query` searches the debug log and the activity record. Follow one `trace_id` to see a click, its request and the helper's work together.
 
