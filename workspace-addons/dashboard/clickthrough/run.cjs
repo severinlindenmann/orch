@@ -402,10 +402,10 @@ function tools(page, srv, rec, shots = null) {
     signedOut(on = true) { rec.signedOut = !!on; },
     /** with --out: keep pictures of the page now at the UX checklist sizes, <file>-<name>-<w>.png (a state worth
      *  showing in a review), with `el` (a locator) scrolled into view; the window goes back to its size after */
-    async shot(name, el = null) {
+    async shot(name, el = null, sizes = [[1280, 800], [1920, 1080], [390, 844]]) {
       if (!shots) return;
       const was = page.viewportSize();
-      for (const [w, h] of [[1280, 800], [1920, 1080], [390, 844]]) {
+      for (const [w, h] of sizes) {
         await page.setViewportSize({ width: w, height: h });
         await page.waitForTimeout(400);
         if (el) await el.scrollIntoViewIfNeeded().catch(() => {});
