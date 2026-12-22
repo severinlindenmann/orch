@@ -254,6 +254,32 @@ test('after a click-through the lane workspace gets its seeded git folder and se
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// ORCH-4758: a Space left open took in later click-throughs' new tickets (Automatic), Away mode stayed on, and the person
+// stayed Anna: b-answer, new-ticket, p-review-propose and e-chat-work were red only when the whole part ran.
+test('after a click-through the settings, the person and the open Spaces are as seeded', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { seedState, restoreSeed } = require('../clickthrough/run.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-left-'));
+  try {
+    const orch = path.join(dir, 'Pilatus', '.orch'), space = id => path.join(orch, 'spaces', id + '.json');
+    fs.mkdirSync(path.join(orch, 'spaces'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'orch'), { recursive: true });
+    fs.writeFileSync(path.join(orch, 'config.toml'), '[workspace]\n');
+    fs.writeFileSync(space('s_seeded'), '{}');
+    const srv = { dir }, seed = seedState(srv), finished = [];
+    const restore = file => restoreSeed(srv, seed, file, () => {}, (_, ids) => finished.push(...ids));
+    assert.deepEqual(restore('quiet.cjs'), [], 'nothing changed: nothing put back');
+    fs.writeFileSync(path.join(orch, 'config.toml'), '[workspace]\n[workflow]\naway = true\n');
+    fs.writeFileSync(path.join(dir, 'orch', 'people.json'), '{"x": "Anna"}');
+    fs.writeFileSync(space('s_left'), '{}');
+    fs.writeFileSync(space('s_done'), '{"finished_at": "2026-12-22T12:00:00Z"}');
+    assert.deepEqual(restore('f-rules-page.cjs'), ['put the workspace settings back', 'put who the person is back', 'finished 1 Space it left open']);
+    assert.equal(fs.readFileSync(path.join(orch, 'config.toml'), 'utf8'), '[workspace]\n');
+    assert.ok(!fs.existsSync(path.join(dir, 'orch', 'people.json')), 'nobody is chosen again');
+    assert.deepEqual(finished, ['s_left'], 'not the seeded one, not one that is finished already');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('--part: the parts share the click-throughs out and each checks only its own features (ORCH-1118)', () => {
   const { part, partFeatures } = require('../clickthrough/run.cjs');
   const all = [{ file: 'a', covers: ['x'] }, { file: 'b', covers: ['y'] }, { file: 'c', covers: ['x', 'z'] }];

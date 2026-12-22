@@ -11,7 +11,7 @@ const idOf = out => (/\[(t_[A-Za-z0-9]+)\]/.exec(out) || [])[1];
 module.exports = {
   name: 'Pinned asks: one click answers, Run once shows its output, Allow without asking',
   covers: ['card.once', 'run.allow', 'run.allow.remove'],
-  async run({ page, open, act, must, orch, python, shot }) {
+  async run({ page, open, reload, act, must, orch, python, shot, until }) {
     const tid = idOf(orch('ticket', 'new', 'Put the picks page on the travel site'));
     must(tid, 'no ticket was made');
     // the helper ran and stopped (a saved conversation), and the workspace has the script it wants run
@@ -43,6 +43,9 @@ tickets.record_session(root, tid, adapters.chosen(root), "ct-pinned-0001", runs.
     await page.addInitScript(() => { try { Object.keys(localStorage).filter(k => k.indexOf('orch.live.') === 0).forEach(k => localStorage.removeItem(k)); } catch (e) { /* none */ } });
 
     await open('#home');
+    // the asks were written outside the page: its state can be one ask behind (the newest missing from the stack)
+    await until(s => ((s.tickets || []).find(t => t.id === tid)?.questions || []).length === 4, 'the four asks');
+    await reload();
     await page.waitForFunction(() => window.LiveLayer && document.getElementById('live-dock'), null, { timeout: 10000 });
     await page.evaluate(id => window.LiveLayer.open(id), tid);
     const pane = page.locator('#live-dock .live-pane').first();

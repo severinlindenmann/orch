@@ -452,6 +452,10 @@ function problemLine(e) {
  *  no copy could be made: red in about a second, only when both landed on the same lane) and the copy settings of
  *  this computer (orch home copies.json: when, how many, what runs in a new copy, the debug log switch).
  *  Also the workspace Chat's day files: a message one click-through wrote hides the empty Chat of the next one.
+ *  Also (ORCH-4758, group 5717 red twice) the workspace settings (f-rules-page left Away mode on: Auto Review never said
+ *  Off in p-review-propose), who the person is (c-person left Anna: e-chat-work's ticket of Anna was "mine", so nothing
+ *  was asked) and open Spaces (New ticket on Automatic put b-answer's and new-ticket's ticket into a Space an earlier
+ *  one left open, and the Tickets list hides tickets of a Space).
  *  seedState reads them right after the server started; restoreSeed puts them back after each click-through of the
  *  first round and names what it put back, so a click-through never depends on which ones ran before it on its lane
  *  (each passes alone on a fresh server: that is the second try). */
@@ -460,7 +464,42 @@ function seedState(srv) {
   const copies = path.join(srv.dir, 'orch', 'copies.json');
   const chat = path.join(srv.dir, 'Pilatus', '.orch', 'chat');
   return { git: fs.existsSync(path.join(srv.dir, 'Pilatus', '.git')), copies, copiesText: read(copies), read,
-    chat, chatDays: chatDays(chat) };
+    chat, chatDays: chatDays(chat), files: SEED_FILES.map(([what, ...at]) => ({ what, file: path.join(srv.dir, ...at), was: read(path.join(srv.dir, ...at)) })),
+    spaces: openSpaces(srv) };
+}
+
+/** small files put back whole after each click-through: [what the log calls it, path in the throw-away home] */
+const SEED_FILES = [
+  ['the workspace settings', 'Pilatus', '.orch', 'config.toml'],
+  ['who the person is', 'orch', 'people.json'],
+  ['the list of names', 'Pilatus', '.orch', 'run', 'dashboard', 'people.json'],
+];
+
+/** the ids of the workspace's open Spaces */
+function openSpaces(srv) {
+  const dir = path.join(srv.dir, 'Pilatus', '.orch', 'spaces');
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  return names.filter(n => /^s_[a-z0-9]+\.json$/.test(n)).filter(n => {
+    try { return !JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')).finished_at; } catch (_) { return false; }
+  }).map(n => n.slice(0, -5));
+}
+
+/** Finish Spaces a click-through left open. Through orch's own locked write, but not `orch space finish`: that one
+ *  refuses while a stand-in helper still runs on one of its tickets. */
+const FINISH_SPACES = `
+import sys
+from pathlib import Path
+from orch import spaces, tickets
+def end(s):
+    s["finished_at"] = tickets.now()
+    s.pop("line", None)
+for sid in sys.argv[1:]:
+    spaces.update(Path.cwd(), sid, end, "human:clickthrough", "Finished the space")
+`;
+function finishSpaces(srv, ids) {
+  execFileSync('env', [...envArgs(runEnv(srv.dir)), ...UV_RUN, 'python', '-I', '-c', FINISH_SPACES, ...ids],
+    { cwd: path.join(srv.dir, 'Pilatus'), stdio: ['ignore', 'ignore', 'pipe'], timeout: 60000 });
 }
 
 /** the workspace Chat's day files (`.orch/chat/<day>.json`, one level): name -> content */
@@ -475,7 +514,7 @@ function chatDays(dir) {
   return out;
 }
 
-function restoreSeed(srv, seed, file, log = console.log) {
+function restoreSeed(srv, seed, file, log = console.log, finish = finishSpaces) {
   const put = [];
   const dotGit = path.join(srv.dir, 'Pilatus', '.git');
   if (!seed.git && fs.existsSync(dotGit)) {
@@ -502,6 +541,18 @@ function restoreSeed(srv, seed, file, log = console.log) {
       if (!days.has(n)) { fs.mkdirSync(seed.chat, { recursive: true }); fs.writeFileSync(path.join(seed.chat, n), was); changed = true; }
     }
     if (changed) put.push('put the Chat back as it was');
+  }
+  for (const { what, file: f, was } of seed.files) {
+    const is = seed.read(f);
+    if (is === null ? was === null : was !== null && is.equals(was)) continue;
+    if (was === null) fs.rmSync(f, { force: true });
+    else { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, was); }
+    put.push(`put ${what} back`);
+  }
+  const left = openSpaces(srv).filter(id => !seed.spaces.includes(id));
+  if (left.length) {
+    finish(srv, left);
+    put.push(`finished ${left.length} Space${left.length > 1 ? 's' : ''} it left open`);
   }
   if (put.length) log(`        after ${file}: ${put.join(', ')}`);
   return put;

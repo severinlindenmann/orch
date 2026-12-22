@@ -67,6 +67,9 @@ async function pulseWalk({ page, open, reload, orch, python, must, shot }) {
     await page.locator('[data-key="pulse-mon"]').waitFor({ timeout: 20000 });
     const since = await page.locator('[data-key="pulse-since"]').innerText();
     must(/^(In the last hour|Since you left)/.test(since) && /(question waits|questions wait) for you/.test(since), 'the since-you-left line does not lead with the open question: ' + since);
+    // two rows show first: questions of other click-throughs on this server can stand before ours
+    const rest = page.locator('[data-pulse="needs-all"]');
+    if (await rest.count()) await rest.click();
     must(/Which login button should stay/.test(await page.locator('[data-key="pulse-needs"]').innerText()), 'the question is not in Needs you');
     const all = page.locator('[data-key="pulse-all"]');
     must(/All helpers/.test(await all.innerText()) && /\b9\b steps/.test(await all.innerText()), 'All helpers does not count the 9 steps: ' + await all.innerText());
