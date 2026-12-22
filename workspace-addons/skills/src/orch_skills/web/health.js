@@ -3,8 +3,8 @@
 // the list never waits for it. Every click is one of Skills' own acts (`health-…`), run by the dashboard as the person.
 // A helper wrote the titles, words and files: always text nodes. window.SkillsHealth({ask, say, h, P, embedded, onUsage})
 // gives {node, load}; onUsage(on) says whether the page with the counts is on here.
+'use strict';
 window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
-  'use strict';
   const STATE = {
     proposed: ['Not tested', ''], tested: ['Tested', ' working'], accepted: ['Accepted', ' done'],
     rolled_back: ['Undone', ' paused'], stale: ['Out of date', ' attn'], sent_to_admin: ['Sent to your admin', ''],

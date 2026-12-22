@@ -55,7 +55,7 @@ function rdDeleteRow() {
   return namedSection('recorded-delete', 'Delete the details of one ticket', h('div', {className:'card'},
     h('div', {className:'card-row', 'data-key':'set-row-recorded-delete'},
       h('div', {className:'grow'}, h('h3', {}, 'Ticket'), settingsText('p', {className:'meta'}, 'Deletes what its helpers did, step by step. The ticket and the counts stay.')),
-      h('div', {className:'acts recorded-delete'}, pick, go))));
+      h('div', {className:'row'}, pick, go))));
 }
 function recordedSection(settings) {
   const r = settings?.recorded;
