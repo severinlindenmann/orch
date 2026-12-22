@@ -89,6 +89,29 @@ def test_always_start_theirs_starts_this_one_and_the_next(proj, run, rel):
     assert len(relay.pickups(proj, waiting=True)) == 2
 
 
+def test_always_start_theirs_is_only_for_the_workspace_the_card_names(proj, run, rel):
+    """ORCH-5002: another workspace's message that waits on this card (a person moved it there) gets started
+    with it, but the Always goes to the workspace the ticket was made for, never to that other sender."""
+    other = "ws_other00001"
+    connect(run, rel)
+    _file(rel, 1, "Please check these prices")
+    rel.inbox.append(msg("m_reqfileother0001", "text", {"text": "Me too"}, frm=other))
+    run("relay", "inbox")
+    theirs = next(t for t in _made(proj) if t["ext"]["relay"]["from"] == PEER)
+    code, out, err = run("relay", "move", "m_reqfileother0001", "--ticket", theirs["key"])
+    assert code == 0, out + err
+    held = {r["from"]: r.get("hold") for r in relay.pickups(proj) if r["ticket"] == theirs["id"]}
+    assert held == {PEER: theirs["questions"][0]["id"], other: theirs["questions"][0]["id"]}
+    _answer(proj, theirs["id"], relay.REQUEST_ALWAYS, "human:me")
+    assert relay.may_give_tasks(proj, PEER)
+    assert not relay.may_give_tasks(proj, other) and grants.listing(proj, other) == []
+    assert {r["from"] for r in relay.pickups(proj, waiting=True)} == {PEER, other}, "both wait for the helper"
+    rel.inbox.append(msg("m_reqfileother0002", "text", {"text": "One more"}, frm=other))
+    run("relay", "inbox")
+    again = next(t for t in _made(proj) if t["ext"]["relay"].get("request_message") == "m_reqfileother0002")
+    assert [q["kind"] for q in again["questions"]] == ["relay:request"], "their next request asks again"
+
+
 def test_a_helpers_always_gives_nothing(proj, run, rel):
     connect(run, rel)
     _file(rel, 1, "Please check these prices")
