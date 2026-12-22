@@ -16,10 +16,6 @@
 
     orch copy update <id>        # run it inside your copy, resolve any conflicts there, then commit
 
-**A workspace of several git projects** (you start in the workspace folder; your start text names the projects)
-
-    orch copy make <id> <project>   # before you change a project: your ticket's copy of it; change it only there
-
 **End of every run**
 
     orch ticket summary <id> "<what was done and what is left>"      # at most 200 characters; details in a step note or a file

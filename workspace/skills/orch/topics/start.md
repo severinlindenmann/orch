@@ -60,3 +60,7 @@ replaced: a title a person wrote or edited is never changed. Do not copy the lon
 tidied and the title is still a placeholder: `orch ticket title <id> "<short title>" --description "<...>"`.
 
 To keep a text file, a picture or a file you made (pptx, docx, xlsx, pdf) with a ticket yourself: `orch ticket attach <id> --name <file name> < file` (orch picks the final name).
+
+**A workspace of several git projects** (you start in the workspace folder; your start text names the projects)
+
+    orch copy make <id> <project>   # before you change a project: your ticket's copy of it; change it only there

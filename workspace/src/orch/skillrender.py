@@ -68,8 +68,8 @@ def render_skill(source: Path, facts: dict[str, bool], spec: dict | None = None)
 
 
 def render_topics(source: Path, facts: dict[str, bool]) -> dict[str, str]:
-    """{file name: text} of the skill's topics/*.md pages. A page whose feature is off renders empty and is left
-    out, so nothing tells a helper about it."""
+    """{file name: text} of the skill's topics/*.md pages. A page whose feature is off renders empty and is
+    left out, so nothing tells a helper about it."""
     out = {}
     for p in sorted((source / skills.TOPICS).glob("*.md")):
         text = render(p.read_text(encoding="utf-8"), facts)

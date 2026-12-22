@@ -1,4 +1,4 @@
-"""A skill = a short SKILL.md every ticket start reads whole + topics/<page>.md read only when needed (ORCH-4714)."""
+"""A skill = a short SKILL.md read whole at every ticket start + topics/<page>.md read when needed (ORCH-4714)."""
 
 import itertools
 import re
@@ -105,6 +105,21 @@ def test_relay_pages_follow_what_is_on(proj, monkeypatch):
     facts = dict.fromkeys(facts, False)
     assert skillrender.render_installed(proj, "relay", RELAY)
     assert pages() == set()
+
+
+def test_pages_are_never_written_through_a_link(proj, tmp_path, monkeypatch):
+    from orch.errors import Refused
+
+    monkeypatch.setattr(skillrender, "facts_for", lambda *a: dict.fromkeys(("connected", *RELAY_FACTS), True))
+    dest = skills.harness_skill(proj, "orch-relay")
+    dest.mkdir(parents=True)
+    other = proj / "elsewhere"
+    other.mkdir()
+    (other / "mine.md").write_text("mine")
+    (dest / "topics").symlink_to(other, target_is_directory=True)
+    with pytest.raises(Refused, match="link"):
+        skillrender.render_installed(proj, "relay", RELAY)
+    assert [(p.name, p.read_text()) for p in other.iterdir()] == [("mine.md", "mine")]
 
 
 @pytest.mark.parametrize("name", ["SKILL.md", "AGENTS-block.md"])

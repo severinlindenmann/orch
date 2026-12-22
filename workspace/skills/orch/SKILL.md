@@ -13,13 +13,13 @@ This page is the daily part. **Read the page before you do what it is for** (`.a
 
 | Before you | Read |
 |---|---|
-| prepare a new ticket, read files that came with it, claim one you started by hand | `start` |
+| prepare a new ticket, read files that came with it, claim one you started by hand, change a project in a workspace of several | `start` |
 | finish a step with a picture, a file or a recorded check; change steps; ask for "won't do" | `evidence` |
-| ask with more than plain options: a command to run, access, a quote, a due time, ideas | `ask` |
+| ask with more than plain options (a command to run, access, a quote, a due time, ideas), take a question back, note an answer given in your window | `ask` |
 | show something to decide on: draft, options, before/after, plan, link, merge | `ask` and `cards` |
 | wait for a time, a ticket or a pull request; stand down | `wait` |
 | split big work, make sub-tickets, triage | `plan` |
-| hand over, write to the person, keep a password you made, add references, update a copy | `finish` |
+| write to the person, keep a password you made, note a plan change, use references, update your copy | `finish` |
 | change the model, work on a draft ticket | `model` |
 | start, message or look after other helpers; the dispatcher | `helpers` |
 | act for the Reviewer, or need to know what it, Away or drafts decide | `reviewer` |
@@ -85,12 +85,13 @@ Never wake up just to look whether something finished: wait on the thing itself.
 
     orch ticket status <id> done --summary "<what was done and what is left>"   # finished: moves to Review
     orch ticket summary <id> "<what was done and what is left>"                 # not finished: leave the open steps visible
+    orch ticket outcome <id> --changed "<what changed>" --why "<why>"              # shown on the Notes page
 
 When the ticket reaches Review, orch sends its summary and files to the person by itself: add no task for that and don't write that it was sent. Answering a person's message is still your job. Never wait for or claim Done.
 
 ## What gets refused most
-- Joined commands: run each `orch` command in its own call, no `;`, `&&` or pipes.
-- A question over 40 words, with no options, or that only reports a state (that goes in the summary). A question only in your reply is not seen.
+- Joined commands: run each `orch` command in its own call, no `;`, `&&` or pipes (only a value or file a page tells you to pass in).
+- A question over 40 words, with no options (`--idea` and `--run` have their own form), or that only reports a state (that goes in the summary). A question only in your reply is not seen.
 - Asking for a password, token or key, also as an option. Never put one in a ticket, note or chat text.
 - A summary (ticket or step) over 200 characters: details go in `--note` or a file.
 - `done` with a step without evidence, or a part of Done when that no step covers: name it with `--proves "<that part, quoted>"` on `orch check done`. A pull request needs a check that ran.
