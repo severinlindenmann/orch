@@ -4818,6 +4818,61 @@ a.plan-ask:hover{text-decoration:underline}
   .space-list-from .truncate{white-space:normal}
 }
 
+/* Run now (ORCH-4502, owner picked draft D on 18 Dec 2026): the box above a Space's stages. It shows only while it holds
+   something: .run-now with its head (.run-now-h: title, count, .run-now-acts with the model menu, Clear and the primary
+   Start .run-now-go), a row per task (.run-now-row: .run-now-main = .run-now-t and .run-now-sub with .run-now-say[data-say
+   now|after|free|waits], .run-now-cells with the "Run after..." menu .run-now-when and the x), a "Waiting" heading
+   (.run-now-wait-h) over what was started and waits, and .run-now-note. A row of the plan keeps its place and says
+   "In Run now" (.who-chip.run-now-in, the row gets .in-run-now and loses its tick box); one that waits says what for
+   (.who-chip.run-now-waits) with an x. .run-now-add is the "+ Run now" button of a row. On a phone the box's Start
+   moves to .run-now-bar (a .bulk-bar above the tab bar). */
+.run-now{margin:var(--s3) var(--s4) 0;padding:var(--s3);border:1px solid var(--border-strong);border-radius:var(--r2);background:var(--bg)}
+.run-now-h{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3)}
+.run-now-h h3{display:inline-flex;align-items:center;gap:var(--s1);margin:0;font-size:13px;line-height:20px;font-weight:600}
+.run-now-h h3 .ic-wrap{color:var(--brand)}
+.run-now-h .meta{margin:0}
+.run-now-h .grow{flex:1}
+.run-now-acts{display:flex;align-items:center;gap:var(--s2)}
+.run-now-list{margin-top:var(--s1)}
+.run-now-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--s2);min-height:var(--s8);padding:var(--s1) var(--s2);margin-inline:calc(var(--s1)*-1);border-radius:var(--r1)}
+.run-now-row:hover,.run-now-row:focus-within{background:var(--surface)}
+.run-now-main{min-width:0;display:grid;gap:2px}
+.run-now-h .run-now-acts{flex-wrap:wrap}
+.run-now-t{overflow-wrap:anywhere;line-height:20px;color:var(--text)}
+.run-now-sub{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;margin:0}
+.run-now-say[data-say=now]{color:var(--brand)}
+.run-now-say[data-say=after]{color:var(--text)}
+.run-now-say[data-say=free],.run-now-say[data-say=waits]{color:var(--warning)}
+.run-now-cells{display:flex;align-items:center;gap:var(--s2)}
+.run-now-when .menu-pop{min-width:calc(var(--s9)*4)}
+.run-now-when .menu-item,.run-now-model .menu-item{white-space:normal;text-align:left}
+.run-now-wait-h{margin:var(--s2) 0 0;padding-top:var(--s2);border-top:1px dashed var(--border-strong);font-size:var(--fs-meta);line-height:16px;color:var(--warning)}
+.run-now-h+.run-now-wait-h{margin-top:var(--s2);padding-top:0;border-top:0}
+.run-now-note{margin:var(--s2) 0 0}
+.plan-row.in-run-now .plan-row-tick{visibility:hidden}
+.who-chip.run-now-in{color:var(--brand)}
+.who-chip.run-now-waits{color:var(--warning);flex:0 1 auto;min-width:0}
+.plan-row-who:has(.run-now-waits){min-width:0}
+.run-now-add{white-space:nowrap}
+.run-now-bar{display:none}
+@media(max-width:720px){
+  .run-now{margin-inline:var(--s3)}
+  .run-now-acts .run-now-go{display:none}
+  .run-now-h .run-now-acts{flex:1 1 100%}
+  .run-now-row{grid-template-columns:minmax(0,1fr);row-gap:var(--s1)}
+  .run-now-cells{justify-content:space-between}
+  .run-now-row[data-say=waits]{grid-template-columns:minmax(0,1fr) auto}
+  .run-now-when>summary,.run-now-model>summary{min-height:var(--s7)}
+  .run-now-when .menu-pop{left:0;right:auto;min-width:0;width:calc(100vw - var(--s9) - var(--s5))}
+  .run-now-model .menu-pop{left:0;right:auto}
+  .run-now-bar{display:flex;flex-wrap:nowrap;bottom:calc(var(--touch) + var(--s6) + env(safe-area-inset-bottom));gap:var(--s2)}
+  .run-now-bar .run-now-go{flex:1;min-height:var(--s7)}
+  .run-now-add{min-height:var(--s7)}
+  .run-now-h .run-now-acts{flex-wrap:wrap}
+  .run-now-bar .bulk-count{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .space-work-run:has(.run-now-bar){padding-bottom:var(--s9)}
+}
+
 /* Workspace contact cards (16 Dec, ORCH-4229, owner picked draft B on ORCH-4219): the Relay page's "Workspaces you can
    talk to". .wsc-me this workspace (what the others see), .wsc-head heading with the tag filter (.segmented), .wsc-legend
    the four rights, .wsc-grid of .wsc-card (--c = the workspace's colour: tinted head .wsc-card-h, big badge .wsc-tile,
