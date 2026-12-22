@@ -179,6 +179,7 @@ def _none_has_room(m: dict, subs: list[dict], starts: dict) -> dict | None:
 
 def _full_box(m: dict, fulls: list[dict], first: str | None, until: str | None) -> dict:
     one = len(fulls) == 1
+    many = "Both accounts are full" if len(fulls) == 2 else f"All {len(fulls)} accounts are full"
     if until:
         when = "it" if one else first
         text = f"Helpers wait and go on by themselves when {when} starts again. Nothing to do."
@@ -188,7 +189,7 @@ def _full_box(m: dict, fulls: list[dict], first: str | None, until: str | None) 
     return {
         "kind": "all-full",
         "tone": "attn",
-        "title": f"{fulls[0]['label']} is full" if one else f"All {len(fulls)} accounts are full",
+        "title": f"{fulls[0]['label']} is full" if one else many,
         "until": until,
         "text": text,
         "button": {"do": "add-key", "words": "Add an API key"} if can_add else None,

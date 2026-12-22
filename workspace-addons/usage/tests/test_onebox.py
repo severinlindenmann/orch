@@ -77,7 +77,7 @@ def test_a_credit_with_room_is_not_all_full_unless_no_kind_of_work_may_use_it():
     out = m | {"forecast": {"kinds": [{"state": "out"}, {"state": "unknown"}]}}
     assert onebox.pick(out, AT, moves=True)["kind"] == "all-full"
     spent = model(acc("anna", 100, active=True), credit("Key", 50.0))
-    assert onebox.pick(spent, AT, moves=True)["title"] == "All 2 accounts are full"
+    assert onebox.pick(spent, AT, moves=True)["title"] == "Both accounts are full"
 
 
 def test_a_window_that_started_again_or_is_not_read_is_not_full():
@@ -185,7 +185,7 @@ def test_with_one_account_per_helper_the_starts_judgement_counts():
     assert onebox.pick(m, AT, moves=True, starts=room) is None
     none = {"account": None, "rooms": 0, "until": SOON}
     box = onebox.pick(m, AT, moves=True, starts=none)
-    assert (box["title"], box["until"]) == ("All 2 accounts are full", SOON) and "when anna starts" in box[
+    assert (box["title"], box["until"]) == ("Both accounts are full", SOON) and "when anna starts" in box[
         "text"
     ]
     unread = {"account": None, "rooms": 0, "until": None}
