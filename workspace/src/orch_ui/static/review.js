@@ -147,7 +147,8 @@ const verdictWord=e=>{const d=e.decision||{},k=e.card||{},n=(d.changes||[]).leng
   case 'send_back':return k.kind==='choice'?'Answered in your words':k.kind==='check'?(k.no_label||'Keep working'):'Sent back for changes';
   case 'none_of_these':return 'None of these';
   case 'dont':return k.kind==='check'?(k.no_label||'Keep working'):"Don't do";
-  case 'approve':return d.allows||k.ok_label||'Looks good';
+  /* ORCH-4884: an ideas answer says how it was sorted, in the words of the Undo strip */
+  case 'approve':if(d.ideas&&UI.ideasWord){const s=d.ideas,c=w=>(Array.isArray(s[w])?s[w].length:0);return UI.ideasWord(s,c('keep')+c('no')+c('later'))}return d.allows||k.ok_label||'Looks good';
   default:return d.summary||'Answered'}};
 const verdictClass=e=>{const a=(e.decision||{}).action;return a==='dont'||a==='none_of_these'?'no':a==='send_back'?'talk':'ok'};
 

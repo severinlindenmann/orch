@@ -3,7 +3,7 @@
 // sorted comes back as a smaller card that does not hold up the ticket. The switch is turned back off at the end.
 module.exports = {
   name: 'Review: the ideas card saves part of it and asks the rest again',
-  covers: ['page:review'],
+  covers: ['page:review', 'page:ticket'],
   async run({ page, open, reload, must, orch, orchAsPerson, shot }) {
     const IDEAS = ['Customer story, 3 posts', 'Advent calendar', 'Video with an installer', 'Podcast guest spot'];
     const tid = JSON.parse(orchAsPerson('ticket', 'new', 'December content', '--json')).id;
@@ -21,7 +21,14 @@ module.exports = {
     const questions = () => JSON.parse(orch('ticket', 'show', tid, '--json')).questions;
     orchAsPerson('config', 'set', 'workflow.decision_first', 'on');
     try {
-      await open('#review?card=' + encodeURIComponent('core:q:' + tid + ':q1'));
+      // ORCH-4884: the ticket page lists the ideas and leads to their Review card in one click
+      await open('#ticket/' + tid);
+      const box = page.locator('.ticket-page [data-key="ideas-shown-q1"]');
+      await box.waitFor();
+      const listed = await box.locator('.doc-row-title').allInnerTexts();
+      must(JSON.stringify(listed) === JSON.stringify(IDEAS), `the ticket page lists ${JSON.stringify(listed)}`);
+      await shot('ticket', page.locator('.ticket-page .next-question').first());
+      await box.getByRole('link', { name: 'Look and answer' }).click();
       await shown();
       const c = card();
       const rows = await c.locator('.swipe-idea-t').allInnerTexts();
@@ -52,6 +59,17 @@ module.exports = {
       must(/^Keep: Customer story, 3 posts\. No: Podcast guest spot\. Later: /.test(String(qs[0].answer)), `the saved answer is ${JSON.stringify(qs[0].answer)}`);
       must(qs.length === 2 && JSON.stringify(qs[1].ideas) === JSON.stringify([IDEAS[1], IDEAS[2]]) && qs[1].left_from === 'q1',
         `the rest was not asked again: ${JSON.stringify(qs.slice(1))}`);
+
+      const said = JSON.parse(orch('ticket', 'show', tid, '--json')).history.map((x) => x.text || '');
+      must(said.includes('2 ideas left for later'), `the history says ${JSON.stringify(said.slice(-3))}`);
+
+      // ORCH-4884: Answered says how the ideas were sorted, in the words of the Undo strip
+      await page.locator('[data-show="answered"]').click();
+      const row = page.locator('#answered .decision', { hasText: 'content ideas' }).first();
+      await row.waitFor();
+      const verdict = (await row.locator('.decision-verdict').innerText()).trim();
+      must(verdict === '1 kept, 1 no, 2 for later', `Answered says "${verdict}"`);
+      await shot('answered', row);
 
       // after a reload the smaller card is there with the two ideas that were left
       await open('#review?card=' + encodeURIComponent('core:q:' + tid + ':q2'));
