@@ -23,7 +23,7 @@ function node(tag) {
 const all = (n, ok, out = []) => { if (n && typeof n === 'object') { if (ok(n)) out.push(n); (n.children || []).forEach(c => all(c, ok, out)); } return out; };
 const tick = () => new Promise(r => setTimeout(r, 20));
 
-async function page(mac, {on = true, answer = () => ({result: {}}), gate = null} = {}) {
+async function page(mac, {on = true, answer = () => ({result: {}}), latch = null} = {}) {
   const ids = {}, posts = [], timers = [], hooks = {};
   const document = {documentElement: {dataset: {prefix: ''}}, getElementById: id => ids[id] || (ids[id] = node(id)), createElement: node, activeElement: null};
   const parts = on ? [{part: 'mac', label: 'This Mac', uses: 'what your Mac allows'}] : [];
@@ -35,7 +35,7 @@ async function page(mac, {on = true, answer = () => ({result: {}}), gate = null}
       const r = answer(body);
       return {ok: !r.error, status: r.error ? 409 : 200, json: async () => r};
     }
-    if (gate && url.endsWith('/api/mac')) await gate();
+    if (latch && url.endsWith('/api/mac')) await latch();
     return {ok: true, status: 200, json: async () => (url.endsWith('/api/mac') ? structuredClone(mac) : today)};
   };
   const ctx = vm.createContext({document, fetch, addEventListener(t, f) { hooks[t] = f; }, location: {pathname: '/', hash: '#mac'},
@@ -152,7 +152,7 @@ test('a code past its time goes, also while its field has the focus; before that
 
 test('a This Mac read that ends late does not draw over the page opened meanwhile', async () => {
   let open;
-  const {view, hooks, ctx} = await page(base({macs: [MAC]}), {gate: () => new Promise(r => { open = r; })});
+  const {view, hooks, ctx} = await page(base({macs: [MAC]}), {latch: () => new Promise(r => { open = r; })});
   ctx.location.hash = '#parts';
   await hooks.hashchange();
   open(); await tick();
