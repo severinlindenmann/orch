@@ -96,6 +96,8 @@ def start_held(t: dict | None) -> bool:
 
 GENERAL_NOTE = "General conversation"  # `orch relay inbox` note of a phone text in General
 DOCTOR_EVERY = 60  # seconds between two asks for the scheduled health checks (core runs them every 15 min)
+WATCHDOG_TIMEOUT = 300  # it may start a helper, which alone can wait 150 s (orchcli.RUN_START_TIMEOUT)
+WATCHDOG_EVERY = 600  # seconds between two looks for failures (core setting workflow.watchdog, no AI)
 SKILL_REVIEW_EVERY = 3600  # seconds between two looks at the skills' review-by dates (core, no AI)
 BUSY_TEXT = "More work arrived for this ticket: read the newest note on it."
 
@@ -319,6 +321,8 @@ class Scheduler:
         self.last_reports: datetime | None = None
         self.last_doctor: datetime | None = None
         self.last_skill_review: datetime | None = None
+        self.last_watchdog: datetime | None = None
+        self.crashed: dict[str, str] = {}  # parts of a pass that raised since the watchdog was last told
         self.wake = threading.Event()  # the listener sets it when something arrived
         self.watch: dict[str, dict] = {}  # tid -> {t0, at, log, hist} for runs started in the last moments
         self.last_start: dict = {}  # the last orchcli.run_start answer (its run id)
@@ -803,8 +807,7 @@ class Scheduler:
                 self.tick_ticket(t, now, state, started)
             except Exception as error:  # noqa: BLE001 - ORCH-3795: one bad ticket never stops the others
                 print(
-                    f"{t.get('id')}: pass failed: {type(error).__name__}: {' '.join(str(error).split())}",
-                    flush=True,
+                    f"{t.get('id')}: pass failed: {self.note_crash('a ticket of a round', error)}", flush=True
                 )
         started += [t for t in self.start_waits(now, rows) if t not in started]
         self.doctor_soon(now)
@@ -845,7 +848,9 @@ class Scheduler:
             self._waits_idle = None if acts else (due, now)
             return woke
         except Exception as error:  # noqa: BLE001 - ORCH-3795: one broken look never stops the pass
-            print(f"start-after waits: pass failed: {type(error).__name__}: {error}", flush=True)
+            print(
+                f"start-after waits: pass failed: {self.note_crash('start-after waits', error)}", flush=True
+            )
             return []
 
     def tick_ticket(self, t: dict, now: datetime, state: dict, started: list[str]) -> None:
@@ -986,6 +991,29 @@ class Scheduler:
             return
         self.last_doctor = now
         orchcli.call(self.root, "doctor", "soon", by=False)
+
+    def watchdog(self, now: datetime) -> None:
+        """Core's setting workflow.watchdog: every WATCHDOG_EVERY, `orch doctor watchdog` looks for failures and
+        opens (or adds to) one ticket with a helper on it. It also hears which parts of this loop's passes
+        raised since the last time; they are kept until core took them. A failure here never ends the loop."""
+        if not self.cfg.get("watchdog") or workspace_paused(self.root):
+            self.crashed.clear()
+            return
+        if self.last_watchdog and now - self.last_watchdog < timedelta(seconds=WATCHDOG_EVERY):
+            return
+        self.last_watchdog = now
+        told = dict(list(self.crashed.items())[:10])
+        args = [f"--crashed={part}: {why}" for part, why in told.items()]
+        res = orchcli.call(self.root, "doctor", "watchdog", *args, by=False, timeout=WATCHDOG_TIMEOUT)
+        if isinstance(res, dict) and not res.get("skipped"):
+            for part in told:
+                self.crashed.pop(part, None)
+
+    def note_crash(self, part: str, error: Exception) -> str:
+        """Keep a part that raised for the watchdog; returns the words for the log."""
+        why = f"{type(error).__name__}: {' '.join(str(error).split())}"
+        self.crashed[part] = why[:300]
+        return why
 
     def skill_reviews(self, now: datetime) -> None:
         """A skill whose review-by date has passed gets a ticket for its owner (core `orch skill review-due`, no AI).
@@ -1243,9 +1271,12 @@ class Scheduler:
                             self.tick(datetime.now(UTC))
                         except Exception as error:  # noqa: BLE001 - ORCH-3795: nothing a pass meets ends the loop
                             print(
-                                f"pass failed: {type(error).__name__}: {' '.join(str(error).split())}",
-                                flush=True,
+                                f"pass failed: {self.note_crash('the automation round', error)}", flush=True
                             )
+                        try:  # after the pass, so a pass that crashed whole is told too
+                            self.watchdog(datetime.now(UTC))
+                        except Exception as error:  # noqa: BLE001
+                            print(f"watchdog: {type(error).__name__}: {error}", flush=True)
                     elif once:  # the loop just takes its next turn
                         print(service.BUSY, flush=True)
                 if once:

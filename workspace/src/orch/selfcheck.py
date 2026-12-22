@@ -31,7 +31,7 @@ KEEP_DAYS = 14
 Runner = Callable[[list[str], Path], tuple[int, str]]
 
 
-def run_orch(argv: list[str], root: Path) -> tuple[int, str]:
+def run_orch(argv: list[str], root: Path, timeout: float | None = None) -> tuple[int, str]:
     try:
         from orch import procs
 
@@ -43,7 +43,7 @@ def run_orch(argv: list[str], root: Path) -> tuple[int, str]:
             text=True,
             encoding="utf-8",  # orch and its add-ons print UTF-8, whatever the code page (ORCH-2968)
             errors="replace",
-            timeout=TIMEOUT,
+            timeout=timeout or TIMEOUT,
             env={**os.environ, "NO_COLOR": "1"},
         )
     except subprocess.TimeoutExpired as e:

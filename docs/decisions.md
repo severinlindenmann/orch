@@ -375,3 +375,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
   design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
   keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.
+- 2026-12-22 (ORCH-4655, owner 18 Dec): **the watchdog.** `workflow.watchdog` (off by default, only a person turns it
+  on): a server or background part down twice in a row, a failure an add-on's `[[watch]]` check names or a crashed part
+  of the automation loop opens ONE ticket (high, Ready) with a helper; new failures go on it until it is done.
