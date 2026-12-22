@@ -242,6 +242,9 @@ def _server(args) -> int:
         from . import firewall
 
         done = firewall.confirm(serversetup.RealSystem(), serversetup.Paths())
+        if (runstate.state_dir() / "firewall-rolled-back").exists():  # the timer was first, maybe just now
+            print("Too late: the old firewall is already back. Run orch fleet server setup again.")
+            return 1
         print("The firewall change stays." if done == "changed" else "Nothing waits for a confirm.")
         return 0
     if args.server_cmd == "status":

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from orch_fleet import firewall, fleetfile, serversetup
+from orch_fleet import cli, firewall, fleetfile, serversetup
 from orch_fleet.fleetfile import Refused
 
 SAMPLE = Path(fleetfile.__file__).parent / "samples" / "fleet.yaml"
@@ -341,3 +341,17 @@ def test_kiri_gateway_from_kiri_when_kiri0_is_not_made_yet(tmp_path):
     assert firewall.kiri_gateway(fresh) is None  # not an address
     fresh.answer = SimpleNamespace(returncode=1, stdout="", stderr="no such network")
     assert firewall.kiri_gateway(fresh) is None  # rules() then refuses with its plain message
+
+
+@pytest.mark.parametrize("confirmed", ["ok", "changed"])
+def test_a_confirm_after_the_rollback_says_the_old_firewall_is_back(
+    state_dir, monkeypatch, capsys, confirmed
+):
+    """The timer can be first, also in the seconds while its script still runs: never "The firewall change stays"."""
+    monkeypatch.setattr(firewall, "confirm", lambda sysm, paths: confirmed)
+    assert cli.main(["server", "confirm"]) == 0
+    state_dir.mkdir(exist_ok=True)
+    (state_dir / "firewall-rolled-back").write_text("2026-12-22T16:11:07Z\n")
+    capsys.readouterr()
+    assert cli.main(["server", "confirm"]) == 1
+    assert "already back" in capsys.readouterr().out

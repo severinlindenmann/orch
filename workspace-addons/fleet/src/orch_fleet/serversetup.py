@@ -219,6 +219,7 @@ def apparmor(sysm, paths: Paths) -> bool:
     were installed now; a Kiri that already runs starts again to load its profile."""
     if (sysm.read(paths(APPARMOR_ON)) or "").strip() != "Y" or sysm.which("apparmor_parser"):
         return False
+    sysm.run(["apt-get", "update", "-q"])
     sysm.run(["apt-get", "install", "-y", "--no-install-recommends", "apparmor"])
     sysm.run(["systemctl", "try-restart", "kiri.service"], check=False)
     return True

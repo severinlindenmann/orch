@@ -300,6 +300,7 @@ def test_apparmor_tools_come_with_kiri_where_the_kernel_has_apparmor_on(tmp_path
     by = {x["step"]: x for x in _setup(ff, server, st, state_dir)}
     assert by["kiri"]["outcome"] == "changed" and "AppArmor's tools installed" in by["kiri"]["line"]
     assert server.ran.index(["systemctl", "try-restart", "kiri.service"]) > server.ran.index(apt)
+    assert server.ran[server.ran.index(apt) - 1] == ["apt-get", "update", "-q"]  # lists first
     server.ran.clear()
     by = {x["step"]: x for x in _setup(ff, server, st, state_dir)}
     assert by["kiri"]["outcome"] == "ok" and apt not in server.ran
