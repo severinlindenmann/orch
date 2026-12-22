@@ -20,7 +20,7 @@ function context(list) {
     iconEl:() => null, location:{hash:''}, render(){}, setTimeout:() => 0, name:v => String(v || ''), date:v => v, time:() => '',
     fetch:url => { fetched.push(url); return Promise.resolve({ok:true, json:() => Promise.resolve(list)}); },
     window:{addEventListener(){}, DashHelpers, UI:{msgMedia:(items, o) => { made.push({items, o}); return {tag:'media', items}; }}}});
-  for (const f of ['chat.js', 'ticketchat.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages', f), 'utf8'), c);
+  for (const f of ['chat.js', 'ticketchat.js', 'livepinned.js', 'livechat.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages', f), 'utf8'), c);
   return {c, made, fetched};
 }
 const LIST = {available:true, files:[{name:'Screenshot 21-09.png', size:348160, mtime:'2026-12-10T08:00:00Z'}, {name:'stand-plan.pdf', size:98304, mtime:''},
@@ -81,10 +81,11 @@ test('the helper names a ticket file: its words name it plainly and the file sho
 
 test('the line draws the words and the kit\'s media part; the click is one handler for the whole page', async () => {
   const {c, made} = context(LIST);
-  const item = {kind:'line', key:'h-1', at:'2026-12-10T08:00:00Z', e:{by:'phone', via:'phone', at:'2026-12-10T08:00:00Z', text:`From iPhone: hi\nPhoto: .orch/tickets/${TID}/files/photo-1.jpg`}};
-  c.tcLine(item, null, null, ticket);
+  const item = {kind:'line', key:'h-1', at:'2026-12-10T08:00:00Z', e:{by:'agent:relay from ph_iphone0001', via:'phone', at:'2026-12-10T08:00:00Z', text:`From iPhone: hi\nPhoto: .orch/tickets/${TID}/files/photo-1.jpg`}};
+  const draw = () => c.liveLineRow({w:'y', who:'Your phone', at:item.at, e:item.e, media:c.tcMedia(ticket, item.e, c.tcWho(item.e))}, TID, '08:00');  // ORCH-4701: one chat, drawn by the Live engine
+  draw();
   await new Promise(r => setImmediate(r));
-  c.tcLine(item, null, null, ticket);
+  draw();
   const last = made[made.length - 1];
   assert.equal(last.o.scope, true, 'a page that repaints in place opens pictures through its own click handler');
   assert.equal(last.items[0].name, 'photo-1.jpg');

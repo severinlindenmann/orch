@@ -968,7 +968,7 @@ function liveAskFill(box, id) {
   // ORCH-3274: every open ask of the ticket, newest on top (pages/livepinned.js); an answer still in its Undo window is
   // not shown again (ORCH-1359)
   // (a Review row, ORCH-1643, keeps its one question: the stack is the pane's)
-  const inPane = !!box.closest?.('#live-dock');
+  const inPane = !!box.closest?.('#live-dock, [data-one-chat]');
   const all = snapshot ? [] : (inPane && typeof window.livePinItems === 'function' ? window.livePinItems(t) : [liveAskModel(t)].filter(Boolean));
   const items = all.filter(x => !liveAskPending.has(id + '/' + x.id));
   if (!snapshot && lone && liveAskSaid.get(id) !== lone.text && !liveAskPending.has(id + '/')) items.unshift(lone);
@@ -1073,6 +1073,7 @@ function liveAskItem(box, id, q, i, started = false) {
 // The live part of a pane, written in place on every answer of the sessions API: no repaint, so the keyboard place,
 // an open menu and the scroll of the lines stay.
 function liveLayerFill() {
+  window.oneChatRefill?.();  // the same chat on the page (pages/onechat.js, ORCH-4701)
   for (const body of document.querySelectorAll('#live-dock [data-live-body]')) {
     const live = window.LiveSessions?.get(body.dataset.liveBody) || null;
     const now = body.querySelector('[data-live-now]'), pre = body.querySelector('[data-live-lines]');

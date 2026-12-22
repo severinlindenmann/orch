@@ -828,6 +828,7 @@ function render(arrived = new Set()) {
   if (r.kind === 'chat' && typeof mountChatBoxes === 'function') mountChatBoxes(main);
   if (r.kind === 'space' && typeof mountSpaceChat === 'function') mountSpaceChat(main);  // the Chat tab's panes (pages/spacechat.js, ORCH-4227)
   if (r.kind === 'ticket' && typeof mountTicketDrops === 'function') mountTicketDrops(main);  // the drop place (pages/ticket.js, ORCH-4281)  // the Chat message box (pages/chat.js)
+  if (typeof mountOneChat === 'function') mountOneChat(main);  // the one chat of the Chat page and Review (pages/onechat.js, ORCH-4701)
   if (typeof mountLiveBrowse === 'function') mountLiveBrowse(main);
   if (r.kind === 'new') mountNewTicket(main);
   if (typeof startMount === 'function') startMount(main);  // every Start button (pages/start.js)

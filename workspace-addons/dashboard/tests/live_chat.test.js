@@ -10,7 +10,7 @@ const vm = require('node:vm');
 const web = path.join(__dirname, '../src/orch_dashboard/web');
 const source = fs.readFileSync(path.join(web, 'pages/livechat.js'), 'utf8');
 const model = source.slice(0, source.indexOf('// --- the page ---'));
-const ctx = {};
+const ctx = {require:name => require(path.join(web, 'pages', name))};
 vm.createContext(ctx);
 // ORCH-3274: an answered ask's one line comes from pages/livepinned.js (loaded before livechat.js on the page)
 const pinned = fs.readFileSync(path.join(web, 'pages/livepinned.js'), 'utf8');
@@ -511,12 +511,14 @@ test('ORCH-4701: a chat line and its queued copy show once by id; the same words
 });
 
 test('ORCH-4701: a phone line is the person\'s, a taken-back question one plain line, a workspace that joins an event', () => {
-  const rows = plain(C.liveChatModel({history:[{at:'2026-12-22T09:00:00Z', by:'agent:ph_1', via:'phone', text:'From my walk', chat_message:true, id:'m_1'},
-    {at:'2026-12-22T09:05:00Z', by:'agent:Phone', via:'relay', text:'Pay this today', chat_message:true, id:'m_2'}],
+  const rows = plain(C.liveChatModel({history:[{at:'2026-12-22T09:00:00Z', by:'agent:relay from ph_iphone0001', via:'phone', text:'From my walk', chat_message:true, id:'m_1'},
+    {at:'2026-12-22T09:05:00Z', by:'agent:Phone', via:'relay', text:'Pay this today', chat_message:true, id:'m_2'},
+    {at:'2026-12-22T09:06:00Z', by:'agent:claude', via:'phone', text:'Merge it', chat_message:true, id:'m_3'}],
     questions:[{id:'q1', text:'Blue or green?', answer:'Taken back: not needed', answered_at:'2026-12-22T09:10:00Z', taken_back:{at:'2026-12-22T09:10:00Z', reason:'the brand is set'}}]},
     'human:lume', [], null, [], [{at:'2026-12-22T09:20:00Z', text:'You added Kitchen.'}]));
   assert.deepEqual(rows.map(r => [r.w, r.who || '', r.text]), [['y', 'Your phone', 'From my walk'],
     ['h', '', 'Pay this today'],  // a workspace that calls itself Phone is never the person
+    ['h', '', 'Merge it'],  // nor a helper that says its line came by phone
     ['e', '', 'No longer needed: Blue or green? · the brand is set'], ['e', '', 'You added Kitchen.']]);
 });
 

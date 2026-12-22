@@ -13,12 +13,19 @@
 //   other events    the helper started, stopped or finished, and a person moved the ticket
 // The open question is not a message: the pane shows it as its question card (live-layer.js liveAskFill).
 // Each pane chooses Chat or Terminal (its last lines until the terminal comes); the choice is kept per browser.
+// where the one chat stands (ORCH-4701): the Live panel, a page's chat (pages/onechat.js), a Space's panes
+const LIVE_PLACES = ':is(#live-dock, [data-one-chat], [data-space-chat])';
 const LIVE_CHAT_MAX = 60;       // rows kept, the newest
 const LIVE_CHAT_TEXT = 600;     // characters of one message; a longer question reads in full on the ticket
 const LIVE_CHAT_SAME = 10000;   // ms between a chat line and the queued copy of it, where the two have no linked id
 const LIVE_VIEW_KEY = 'orch.live.view';
 const LIVE_SEND_SLOW = 6000;    // ms a send may take before its line says the connection is slow (ORCH-3977)
 
+// a line from the person's paired phone (helpers.js fromPhone); unknown = not the phone
+const liveFromPhone = e => {
+  const d = typeof window === 'object' && window.DashHelpers ? window.DashHelpers : typeof require === 'function' ? require('../helpers.js') : null;
+  return !!d?.fromPhone?.(e);
+};
 function liveChatTime(at) {
   const ms = Date.parse(at || '');
   return Number.isFinite(ms) ? ms : NaN;
@@ -174,8 +181,7 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = [], events
       // O-19 (owner, 28 Nov): a helper's long chat line keeps its whole text (and its own short line when it gave
       // one), so the pane shows a short entry with Open message (pages/chat.js chatBody) instead of a silent cut
       // ORCH-4701: the row keeps its line (e): who wrote it, a phone or another workspace, and its pictures are drawn from it
-      // (the phone is known by how the line came in, which orch writes; never by a name: another workspace picks its own)
-      const person = /^human:/.test(by), phone = !person && e.via === 'phone', long = !person && !phone && liveChatLong(e.text);
+      const person = /^human:/.test(by), phone = !person && liveFromPhone(e), long = !person && !phone && liveChatLong(e.text);
       const id = typeof e.id === 'string' ? {id:e.id} : {};
       rows.push(person || phone ? {w:'y', text:liveChatCut(e.text), at:e.at, who:phone ? 'Your phone' : mine(by) ? '' : liveChatWho(by), e, ...id}
         : {w:'h', text:liveChatCut(e.text), at:e.at, e, ...id, ...(long ? {full:String(e.text), ...(clean0(e.summary) ? {summary:clean0(e.summary)} : {})} : {})});
@@ -857,7 +863,21 @@ function liveSubagentAsk(card, c) {
   box.focus();
   box.setSelectionRange?.(box.value.length, box.value.length);
 }
+// ORCH-4701: a chat line on the ticket, drawn from the line itself: who wrote it (a person, the phone, another
+// workspace's helper: ticketchat.js tcWho), its pictures and files (r.media, tcMedia) and the whole text.
+function liveLineRow(r, tid, stamp) {
+  const t = typeof ticketOf === 'function' ? ticketOf(tid) : null, who = tcWho(r.e, t ? tcGroupOf(t) : null), m = r.media || null;
+  const name = r.w === 'y' ? r.who || (who.typed ? who.typed + ' (not signed in)' : 'You') : who.name === CHAT_HELPER ? 'Helper' : who.name;
+  const text = (m ? m.text : tcPlain(r.e.text)).trim();
+  const words = !text ? [] : r.w === 'y' ? [h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(text) : text)]
+    : r.full ? [chatBody(text, {helper:true, summary:r.summary, who:name, when:stamp, key:'live-' + tid + '-' + r.at})]
+    : liveCmdParts(text).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old, r.at, p.fallback) : window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, p.text));
+  return h('div', {className:'live-chat-msg', 'data-w':r.w, 'data-message-id':r.id || null},
+    h('span', {className:'meta'}, [name, r.e.via === 'phone' && r.who !== 'Your phone' ? 'from your phone' : '', stamp].filter(Boolean).join(' · ')),
+    ...words, m?.items.length ? window.UI.msgMedia(m.items, {scope:true}) : null);
+}
 function liveChatRow(r, tid = '') {
+  if (r.w === 'day') return h('div', {className:'day-line', 'data-key':'live-day-' + r.at}, h('span', {}, r.text));
   if (r.w === 'n' && typeof window === 'object' && window.UI?.subagent) {
     let card = null;
     card = window.UI.subagent(r, {key:'live-sub-' + tid + '-' + r.sub, time:typeof time === 'function' ? time : null,
@@ -869,6 +889,7 @@ function liveChatRow(r, tid = '') {
     : h('p', {className:'live-ev meta'}, r.text);  // ORCH-4227: a space lead's report card
   if (r.w === 's' && typeof window === 'object' && window.liveStoppedRow) return window.liveStoppedRow(r, tid);
   const stamp = typeof time === 'function' ? time(r.at) : '';
+  if (r.e && typeof tcWho === 'function') return liveLineRow(r, tid, stamp);
   if (r.w === 'plan') return h('div', {className:'live-chat-msg', 'data-w':'h', 'data-key':'live-plan-' + tid}, liveChatPlan(tid));
   if (r.w === 'svc' && window.UI?.service) return h('div', {className:'live-chat-msg', 'data-w':'h'},
     window.UI.service(r.svc, {onStart:btn => liveSvcStart(r.svc, btn), href:'#addon/services'}));
@@ -911,7 +932,8 @@ function liveChatFill(box) {
     else if (s?.note?.kind === 'unqueued') queued.delete(livePrSame(s.note.url));
   }
   liveQueued.set(id, queued);
-  const base = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[id] || t?.run, liveChatSent.get(id)), talk, liveChatServices(t));
+  const base = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[id] || t?.run, liveChatSent.get(id)), talk, liveChatServices(t),
+    t && typeof tcMemberEvents === 'function' ? tcMemberEvents(t) : []);
   // ORCH-3272: a stopped helper's chat adds the "!" commands run here and the line where the helper stopped; what the
   // helper suggested before it stopped is greyed (no helper to type into)
   // (the commands stay in the chat after the helper goes on again)
@@ -919,13 +941,15 @@ function liveChatFill(box) {
   if (page && typeof window.liveJobsLoad === 'function') window.liveJobsLoad(id);
   // ORCH-4307: a chat Run here shows under its own command (liveHereSync), never as a row of its own
   const jobs = (page && typeof window.liveJobsFor === 'function' ? window.liveJobsFor(id) : []).filter(j => j?.job?.kind !== 'here');
-  const rows = stopped ? liveChatStopped(base, jobs, window.liveStoppedAt?.(id) || '') : liveChatWith(base, jobs);
+  const all = stopped ? liveChatStopped(base, jobs, window.liveStoppedAt?.(id) || '') : liveChatWith(base, jobs);
+  const rows = typeof chatDayWord === 'function' ? liveChatDays(all, chatDayWord, chatDayWord(st.now || new Date().toISOString())) : all;
+  if (t && typeof tcMedia === 'function') for (const r of rows) if (r.e) r.media = tcMedia(t, r.e, tcWho(r.e, tcGroupOf(t)));
   // the label says the chat is a summary once orch knows it cannot read the real conversation (not while it asks)
   const src = talk && !liveTalkReal(talk) ? 'summary' : '';
   // what the widgets read from the ticket (a pull request's checks, a step done, the queue) draws them again
   const tsig = [JSON.stringify((t.refs || []).map(x => x && [x.url, x.status])), JSON.stringify((t.ext || {})['pull-requests'] || {}), t.status, [...queued].join(' '),
     (t.checklist || []).map(c => c && (c.done ? 1 : 0) + (c.state || '') + (Array.isArray(c.evidence) ? c.evidence.length : 0)).join(','), (t.history || []).filter(e => /^Merged /.test(String(e?.text || ''))).length].join('\u0003');
-  const sigs = [src + '\u0003' + tsig, ...rows.map(r => [r.w, r.at, r.text, (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
+  const sigs = [src + '\u0003' + tsig, ...rows.map(r => [r.w, r.at, r.text, r.media ? JSON.stringify(r.media) : '', (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
     (r.did || []).map(s => (s.id || '') + ':' + s.state + (s.note ? ':' + JSON.stringify(s.note) : '')).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : '',
     r.old ? 'old' : '', r.pending ? 'p' + (r.slow ? 's' : '') : r.done ? 'd' : '', r.w === 'n' ? [r.state, r.end, r.name, r.teaser, r.since, r.text, JSON.stringify(r.tech || null)].join('\u0003') : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : '',
     r.w === 'r' && typeof window === 'object' && typeof window.liveReportSig === 'function' ? window.liveReportSig(r) : ''].join('\u0001'))];
@@ -1048,9 +1072,9 @@ function liveViewApply(body) {
 }
 if (typeof window === 'object' && typeof document === 'object' && !(typeof module === 'object' && module.exports)) {
   document.addEventListener('click', e => {
-    const f = e.target.closest?.('#live-dock [data-live-file]');
+    const f = e.target.closest?.(LIVE_PLACES + ' [data-live-file]');
     if (f && typeof previewFile === 'function') { previewFile(f.dataset.ticket, 'artifacts', f.dataset.liveFile); return; }
-    const here = e.target.closest?.('#live-dock [data-live-here]');
+    const here = e.target.closest?.(LIVE_PLACES + ' [data-live-here]');
     if (here && e.target.closest('[data-live-here-run]')) { e.target.closest('details')?.removeAttribute('open'); liveHereRun(here); return; }
     if (here && e.target.closest('[data-live-here-out]')) {
       const k = here.dataset.liveHere;
@@ -1059,11 +1083,11 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       here.querySelector('[data-live-here-out]')?.focus();
       return;
     }
-    const stop = e.target.closest?.('#live-dock [data-live-here-stop]');
+    const stop = e.target.closest?.(LIVE_PLACES + ' [data-live-here-stop]');
     if (stop && here) { liveHereStop(here, stop); return; }
-    const run = e.target.closest?.('#live-dock [data-live-run]');
+    const run = e.target.closest?.(LIVE_PLACES + ' [data-live-run]');
     if (run) { run.closest('details')?.removeAttribute('open'); if (typeof liveRunIn === 'function') liveRunIn(run.dataset.liveRun, run.dataset.ticket, run.dataset.cmd); return; }
-    const b = e.target.closest?.('#live-dock button[data-live-view]');  // the pane body carries data-live-view too
+    const b = e.target.closest?.(LIVE_PLACES + ' button[data-live-view]');  // the pane body carries data-live-view too
     if (!b) return;
     const id = b.dataset.session, view = b.dataset.liveView === 'term' ? 'term' : 'chat';
     liveViewSet(id, view);

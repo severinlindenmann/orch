@@ -198,7 +198,7 @@ function liveMsgComposer(sess, stopped = false) {
     sendStyle:'outline',  // a pane keeps one filled button: a question's first choice, the page's own (draft D, ORCH-1357)
     maxLength:LIVE_MSG_MAX, hint:LIVE_MSG_HINT, sendLabel:stopped && window.liveContinueWord ? window.liveContinueWord(sess.id) : 'Send',
     emptyError:'Write something or add a file.', dropLabel:'Drop to add to ' + (sess.key || sess.title || 'this ticket'), sendingText:stopped ? 'Sending…' : '', optimistic:true,  // a stopped helper's chat shows no line on the way: the box says it
-    draft:liveMsgDraft.get(sess.id) || '', onDraft:v => { if (v) liveMsgDraft.set(sess.id, v); else liveMsgDraft.delete(sess.id); },
+    draft:liveMsgDraft.get(sess.id) || '', onDraft:v => { if (window.oneDraft) window.oneDraft(sess.id, v, liveMsgBoxes.get(liveMsgKey(sess, stopped))?.composer?.field || null); else if (v) liveMsgDraft.set(sess.id, v); else liveMsgDraft.delete(sess.id); },
     fieldAttrs:{'data-live-msg-text':sess.id}, sendAttrs:{'data-key':'live-msg-send'},
     onSend:async message => {
       if (stopped) return window.liveStoppedSend(liveLayerSession(sess.id) || sess, message);  // ORCH-3272
