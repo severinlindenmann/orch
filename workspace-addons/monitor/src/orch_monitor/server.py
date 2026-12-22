@@ -19,6 +19,7 @@ import json
 import math
 import os
 import re
+import sys
 import threading
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -45,6 +46,7 @@ WEB_FILES = ("index.html", "monitor.js")
 TYPES = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript"}
 PLAIN = "text/plain; charset=utf-8"
 JSON = "application/json"
+NOT_READ = "Monitor could not read its data. Try again in a moment."  # the cause goes to the log (ORCH-4856)
 PREFIX = re.compile(r"/addon/[a-z][a-z0-9-]{1,31}")
 CSP = "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
 TID = re.compile(r"^t_[a-z0-9]{6,16}$")
@@ -168,7 +170,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 code, body = answer(self.root, path, query)
             except (RuntimeError, OSError) as e:
-                code, body = 503, {"error": str(e)[:300]}
+                print(f"monitor page: {path} could not be read ({type(e).__name__}: {e})", file=sys.stderr)
+                code, body = 503, {"error": NOT_READ}
             return self._send(code, _json(body), JSON)
         if path == "/":
             page = _web("index.html")
