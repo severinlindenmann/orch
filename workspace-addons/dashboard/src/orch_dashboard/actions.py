@@ -1936,7 +1936,7 @@ def _addon_act(a):
             if value not in ("on", "off"):
                 raise BadRequest("Quick check is on or off.")
         elif verb in ("edit", "link"):  # one line of plain text, 1 to 200 characters (Lessons: edit a lesson;
-            # Context: the ticket keys an item goes to)
+            # link: the ticket keys an add-on's item goes to)
             value = _text(a["value"], "text").strip()
             if HIDDEN_CHARS.search(value):
                 raise BadRequest("Use plain text on one line.")
