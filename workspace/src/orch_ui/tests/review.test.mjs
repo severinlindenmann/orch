@@ -94,6 +94,17 @@ test('ORCH-2186: mapCard carries the ideas (text only, at most 12); Save sends h
   await flush();
   assert.deepEqual(JSON.parse(JSON.stringify(sent[0])), {id: 'a', digest: 'd-a', verdict: 'ok', picked: null, note: {ideas: {keep: [1], no: [3], later: []}}});
 });
+test('ORCH-4983: mapCard carries the answers of each line only when they fit; Save sends the words', async () => {
+  const {UI} = load(), ideas = ['A', 'B'], idea_words = [['Drop', 'Keep'], ['Same ticket', 'Different']];
+  const map = x => JSON.parse(JSON.stringify(UI.review.mapCard(card('w', x), fakeApi([[]]), NOW).ideaWords ?? null));
+  assert.deepEqual(map({ideas, idea_words}), idea_words);
+  assert.equal(map({ideas}), null); assert.equal(map({ideas: ['A', ''], idea_words}), null); assert.equal(map({ideas, idea_words: [['Drop']]}), null);
+  const sent = [];
+  const {decks} = await mount(fakeApi([[card('a', {ideas, idea_words})]], async b => { sent.push(b); return {ok: true}; }));
+  decks[0].o.onDecide(decks[0].items[0], 'ok', {picks: {1: 'Keep'}});
+  await flush();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent[0].note)), {picks: {1: 'Keep'}});
+});
 test('ORCH-2183: mapCard carries the quote with its day; words taken away or changed are dropped', () => {
   const {UI} = load();
   const at = new Date(NOW.getTime() - 5 * 864e5);

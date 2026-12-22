@@ -222,6 +222,7 @@ function reviewWord(answer) {
   const it = answer.item || {}, note = answer.note || {};
   const own = Array.isArray(it.answers) && it.answers.find(x => x.picked === note.picked);
   if (answer.verdict === 'ok' && own) return own.label;
+  if (answer.verdict === 'ok' && note.picks && window.UI?.picksWord) return window.UI.picksWord(note.picks, (it.ideas || []).length);  // ORCH-4983
   if (answer.verdict === 'ok' && note.ideas && window.UI?.ideasWord) return window.UI.ideasWord(note.ideas, (it.ideas || []).length);  // ORCH-2186
   if (answer.verdict === 'ok') return note.picked ? 'Use ' + note.picked : it.okLabel || (it.kind === 'check' ? 'Close it' : 'Looks good');
   if (answer.verdict === 'no') return it.preview?.type === 'options' ? 'None' : it.kind === 'check' ? 'Keep working' : "Don't do";

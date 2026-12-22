@@ -2098,6 +2098,15 @@ def test_triage_start_takes_only_known_lanes():
             build_argv("triage.start", bad)
 
 
+def test_triage_by_rule_and_its_undo_take_nothing():
+    from orch_dashboard.actions import BadRequest, build_argv, needs_session
+
+    for op, argv in (("triage.run", ["triage", "--json"]), ("triage.undo", ["triage", "--undo", "--json"])):
+        assert build_argv(op, {})[: len(argv)] == argv and needs_session(op)
+        with pytest.raises(BadRequest):
+            build_argv(op, {"ticket": "t_x"})
+
+
 def test_copies_remove_orphaned_takes_one_folder_name_only():
     from orch_dashboard.actions import BadRequest, build_argv
 
