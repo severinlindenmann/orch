@@ -23,7 +23,9 @@ from .readers import SubscriptionUse
 GAP = 0.15  # the order changes only when the paces differ by this much
 SHORT_FULL = 85.0  # % of the 5 hours that counts as no room for being first
 WEEK = timedelta(days=7)
-MIN_ELAPSED = timedelta(minutes=30)  # right after a reset the even use is near 0: count at least this much
+MIN_SHARE = (
+    0.01  # right after a reset the even use is near 0: count at least this share of the week (1.7 hours)
+)
 
 
 def is_on(root: Path) -> bool:
@@ -62,8 +64,7 @@ def ratio(a: dict, use: SubscriptionUse, at: datetime) -> float | None:
     if not timedelta(0) < left <= WEEK:
         return None  # the week already started again (the use is the old week's), or a clock that jumped
     cap = next(full for w, _, full in switching._limits(a) if w == "week")
-    even = cap * (max(WEEK - left, MIN_ELAPSED) / WEEK)
-    return week.pct / max(even, 1.0)
+    return week.pct / max(cap, 1.0) / max((WEEK - left) / WEEK, MIN_SHARE)
 
 
 def _room(a: dict, use: SubscriptionUse) -> bool:
@@ -92,10 +93,11 @@ def reorder(accounts: list[dict], found: list[SubscriptionUse], rows: list[dict]
     if best is first or (_room(first, first_use) and first_pace - pace < GAP):
         return False
     old, place = best["order"], first["order"]
-    for x in accounts:
-        if place <= x["order"] < old:
-            x["order"] += 1
-    best["order"] = place
+    # only these subscriptions trade places among themselves: every other account keeps its own
+    ahead = [a for a, _, _ in subs if a["order"] < old]
+    places = [a["order"] for a in ahead] + [old]
+    for x, to in zip([best, *ahead], places, strict=True):
+        x["order"] = to
     row = store._line(store.USAGE, f"order {old} to {place}, by pace", best, old, place, at)
     row["why"] = (
         f"{best['label']} used {pace:.0%} of its even pace to its weekly reset, {first['label']} {first_pace:.0%}"

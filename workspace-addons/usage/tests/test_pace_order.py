@@ -64,6 +64,10 @@ def test_pace_counts_to_each_accounts_own_reset_and_limit():
     )  # just reset: no huge number
 
 
+def test_right_after_a_reset_a_small_limit_counts_like_a_big_one():
+    assert evenpace.ratio(acc("a", 1, week=10.0), use("a", 0.1, 7), T0) == pytest.approx(1.0)
+
+
 def test_the_account_furthest_behind_goes_first_not_the_one_used_least():
     # b used more of its week than a, but its week is nearly over: it is the one behind
     names, rows = order_after([acc("a", 1), acc("b", 2)], [use("a", 40.0, 5), use("b", 60.0, 0.7)])
@@ -119,7 +123,14 @@ def test_other_kinds_and_accounts_that_are_off_keep_their_places():
     key = {**acc("key", 1), "type": "api-key"}
     accounts = [key, acc("a", 2), acc("off", 3, on=False), acc("b", 4)]
     found = [use("a", 90.0, 3.5), use("off", 0.0, 3.5), use("b", 10.0, 3.5)]
-    assert order_after(accounts, found)[0] == ["key", "b", "a", "off"]
+    assert order_after(accounts, found)[0] == ["key", "b", "off", "a"]
+
+
+def test_an_api_key_between_two_subscriptions_keeps_its_place():
+    key = {**acc("key", 2), "type": "api-key"}
+    key["rule"].update(order=2, ends="2026-11-20T00:00:00Z")
+    found = [use("a", 90.0, 3.5), use("c", 50.0, 3.5), use("b", 10.0, 3.5)]
+    assert order_after([acc("a", 1), key, acc("c", 3), acc("b", 4)], found)[0] == ["b", "key", "a", "c"]
 
 
 def test_a_place_a_person_set_until_a_date_wins():
@@ -169,6 +180,9 @@ def test_with_the_setting_on_the_loop_puts_it_first_and_switches_to_it(cli, swit
     assert len(moves) == 1 and moves[0]["who"] == "usage" and moves[0]["label"] == "TEAMCO"
     assert "of its even pace to its weekly reset" in cli("history")[1]
 
+    jrun(cli, "switching", "off", *ME)
+    assert evenpace.is_on(ws) is True  # and the other way round
+    jrun(cli, "switching", "on", *ME)
     jrun(cli, "pace", "off", *ME)
     jrun(cli, "order", "first", "1", *ME)
     switching.look(ws, T0 + timedelta(seconds=120))
