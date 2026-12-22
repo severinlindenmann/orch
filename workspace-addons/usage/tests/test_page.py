@@ -222,7 +222,7 @@ def test_history_is_thirty_days_and_plain(ws):
     out = page.history_rows(ws)
     assert [(r["who"], r["text"]) for r in out] == [
         ("A helper", "B: turned off"),
-        ("Usage", "A: switched to B (week 97% of 98%)"),
+        ("Usage", "Switched to B (week 97% of 98%)"),
     ]
 
 
@@ -288,8 +288,8 @@ def test_history_folds_only_neighbours_with_the_same_line(ws):
     assert [(r["who"], r["text"], r["count"]) for r in out] == [
         ("A helper", "P3: limit 50%", 1),
         ("You", "P3: limit 50% (b)", 2),  # only the reason differs: one line, the newest reason
-        ("Usage", "P3: switched to P3", 1),
-        ("Usage", "P2: switched to P2", 1),  # another pair of accounts: not folded
+        ("Usage", "Switched to P3", 1),
+        ("Usage", "Switched to P2", 1),  # another pair of accounts: not folded
     ]
 
 

@@ -518,7 +518,7 @@
   function stateOf(a) {
     let [text, cls] = STATE[a.state] || STATE.ready;
     if (a.state === 'full') text = a.full_until ? 'Full until ' + stamp(a.full_until) : 'Full';
-    if (a.state === 'limit' && a.type === 'subscription' && !a.gateway) text = 'Stop reached';  // docs/wording.md: Stop
+    if (a.state === 'limit' && a.type === 'subscription' && !a.gateway) text = a.stop_until ? 'Stop reached until ' + stamp(a.stop_until) : 'Stop reached';  // docs/wording.md: Stop
     if (a.active && a.full_until) text = 'In use · full until ' + stamp(a.full_until);
     if (a.gateway) {
       const g = a.gateway, c = g.check;
@@ -837,7 +837,8 @@
   function historyRow(r) {
     const n = r.count || 1;
     return h('div', {className: 'list-row', tabindex: '-1'}, h('span', {className: 'meta usage-when', text: whenWords(r.at)}),
-      h('span', {className: 'grow'}, (r.who === 'Usage' ? '' : r.who + ': ') + r.text,
+      h('span', {className: 'grow'}, r.text,
+        r.who === 'Usage' ? null : h('span', {className: 'meta', text: ' · by ' + r.who[0].toLowerCase() + r.who.slice(1)}),
         n > 1 ? h('span', {className: 'meta', text: ' · ' + n + ' times since ' + whenWords(r.since)}) : null));
   }
   function history(rows) {

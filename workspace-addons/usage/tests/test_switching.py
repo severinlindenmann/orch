@@ -81,7 +81,7 @@ def test_switching_on_and_off_is_in_the_history(cli, ws):
         ("switching turned on", "human:owner"),
     ]
     code, out, _ = cli("history")
-    assert code == 0 and "Usage: switching turned on" in out
+    assert code == 0 and "Switching turned on" in out
 
 
 # ---------------------------------------------------------------- switching

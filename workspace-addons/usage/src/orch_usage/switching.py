@@ -541,7 +541,7 @@ def choose(
             active,
             cands,
             False,
-            f"{good[0].account['label']} is the first account in order that is under its limits",
+            "the first account in order that has room",
         )
     if active and active.under:
         return Choice(active, active, cands, True, "every account is full or near its stop; staying")
@@ -782,15 +782,14 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
     # a look that switches to an account with room warns about nothing
     stuck = _nowhere_to_go(ch)
     if stuck and not memory.get("all_at_limit"):
-        where = ch.target or ch.active
         state = "; ".join(_use_words(c) for c in ch.candidates) or "no account to read"
         hist.append(
             _row(
                 "warning: every account is full or near its stop",
-                where.account if where else None,
+                None,  # about every account, not the one in use
                 None,
                 state,
-                ch.why,
+                "",
                 at,
             )
         )
@@ -824,7 +823,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
             ch.active.account,
             mine_label,
             now_label,
-            f"Usage switched to {mine_label} at {mine.get('at')}; the account in use changed without Usage",
+            f"Usage had chosen {mine_label}",
             at,
         )
     memory.pop("switched", None)  # ORCH-591's memory, replaced by mine / outside
@@ -889,7 +888,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
                     ch.active.account,
                     t.account["label"],
                     before,
-                    f"Usage would leave {why}; it switched away and was switched back {outside.get('count')} "
+                    f"Usage would leave it ({ch.active.why or ch.why}) and was switched back {outside.get('count')} "
                     "times. Which rule should win? Usage asks once and waits for the answer",
                     at,
                 )

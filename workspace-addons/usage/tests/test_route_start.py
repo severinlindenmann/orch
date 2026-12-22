@@ -166,7 +166,7 @@ def test_existing_workspace_keeps_switch_a_new_one_gets_start(cli, per_start, ws
 def test_route_command_says_and_sets_it(cli, per_start, ws):
     code, d = jrun(cli, "route", "start", "--by", "human:owner")
     assert code == 0 and d == {"route": "start", "per_start": True}
-    assert store.history(ws)[0]["what"] == "helper starts: start"
+    assert store.history(ws)[0]["what"] == "each helper starts on an account with room by itself"
     code, d = jrun(cli, "route", "switch", "--by", "agent:helper")
     assert code == 2  # a person's choice
     code, d = jrun(cli, "route")
