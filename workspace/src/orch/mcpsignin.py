@@ -436,6 +436,8 @@ def _good(rec: dict, name: str, refused: str | None) -> tuple[dict | None, str |
     before = min(REFRESH_BEFORE, lasts / 2) if isinstance(lasts, (int, float)) else REFRESH_BEFORE
     if exp - time.time() > before:
         return rec, None
+    if exp > time.time() and (rec.get("retry_at") or 0) > time.time():
+        return rec, None  # the sign-in server did not answer just now: the old one while it lasts
     return None, None
 
 
@@ -456,9 +458,13 @@ def _renew(root: Path, rec: dict, refused: str | None) -> tuple[dict | None, str
         _save(root, {**rec, "state": AGAIN})
         return None, f"{name} refused to renew its sign-in: sign in again with orch mcp signin {name}"
     except Refused as e:  # no answer: use the old token while it lasts
-        return (rec, None) if lasts else (None, f"{name}'s sign-in could not be renewed now ({str(e)[:120]})")
+        if not lasts:
+            return None, f"{name}'s sign-in could not be renewed now ({str(e)[:120]})"
+        _save(root, {**rec, "retry_at": int(time.time()) + 60})
+        return rec, None
     rec = {**rec, "access_token": got["access_token"], "expires_at": got.get("expires_at"), "state": OK}
     rec["lasts"] = _lasts(rec["expires_at"])
+    rec.pop("retry_at", None)
     if got.get("refresh_token"):
         rec["refresh_token"] = got["refresh_token"]
     _save(root, rec)

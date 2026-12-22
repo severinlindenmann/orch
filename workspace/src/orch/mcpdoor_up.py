@@ -55,6 +55,8 @@ class Upstream:
         self._forced = 0.0
         self._lock = threading.RLock()
         self._renewing = threading.Lock()
+        self._why: str | None = None
+        self._used: str | None = None
 
     # the sign-in
 
@@ -68,25 +70,43 @@ class Upstream:
     def again(self) -> str:
         return f"{self.name} needs a new sign-in: a person runs orch mcp signin {self.name}"
 
-    def signin(self, refused: str | None = None) -> dict | None:
-        """The usable sign-in record, renewed when it is about to end, or None (the server gets none).
-        refused: the token the server just said no to; a newer one is given back, or None."""
+    def signin(self) -> dict | None:
+        """The usable sign-in record, renewed when it is about to end, or None (the server gets none)."""
         from orch import mcpsignin
 
-        root, name = self.door.root, self.name
-        if refused is None:
-            rec, why = mcpsignin.usable(root, name, self.target)
-        else:
-            with self._renewing:  # two calls refused at once: the second waits and uses the first one's token
-                if self._forced and time.monotonic() - self._forced < FORCE_EVERY:
-                    rec, why = mcpsignin.usable(root, name, self.target)
-                    rec = rec if rec and rec["access_token"] != refused else None
-                else:
-                    rec, why = mcpsignin.usable(root, name, self.target, refused=refused)
-                    self._forced = time.monotonic()
+        rec, why = mcpsignin.usable(self.door.root, self.name, self.target)
         if why:
             self.door.say(why)
         return rec
+
+    def renewed(self, refused: str) -> dict:
+        """The sign-in after the server said no to the token `refused`: a newer one, else renewed now, at most
+        once every FORCE_EVERY seconds. Refused with the reason when there is none."""
+        from orch import mcpsignin
+
+        root, name = self.door.root, self.name
+        with self._renewing:  # two calls refused at once: the second waits and uses the first one's token
+            if self._forced and time.monotonic() - self._forced < FORCE_EVERY:
+                rec, why = mcpsignin.usable(root, name, self.target)
+                if rec and rec["access_token"] != refused:
+                    return rec
+                raise Refused(self._why or why or self.again())
+            rec, self._why = mcpsignin.usable(root, name, self.target, refused=refused)
+            self._forced = time.monotonic()
+            if rec is None:
+                raise Refused(self._why or self.again())
+            return rec
+
+    def hide(self, text):
+        """What the server sent, without the sign-in in it (an error page that repeats the request)."""
+        used = self._used
+        if not used:
+            return text
+        return (
+            text.replace(used, "[hidden]")
+            if isinstance(text, str)
+            else text.replace(used.encode(), b"[hidden]")
+        )
 
     def call(self, method: str, url: str, headers: dict, body: bytes | None = None):
         """One request to the server with the sign-in added; a refused sign-in is renewed once. The open
@@ -96,7 +116,8 @@ class Upstream:
             add = {}
             if rec is not None:
                 prefix = rec.get("prefix") if isinstance(rec.get("prefix"), str) else "Bearer "
-                add[rec.get("header") or "Authorization"] = prefix + rec["access_token"]
+                self._used = rec["access_token"]
+                add[rec.get("header") or "Authorization"] = prefix + self._used
             mine = {k.lower() for k in add}  # the helper cannot put its own in place of the sign-in
             r = _send(
                 method, url, {**{k: v for k, v in headers.items() if k.lower() not in mine}, **add}, body
@@ -107,11 +128,16 @@ class Upstream:
                     raise Refused(f"{self.name} sent orch to another address. orch does not follow it.")
                 return r
             r.close()
-            rec = None if last or rec is None else self.signin(refused=rec["access_token"])
-            if rec is None:
+            why = self.again()
+            if last or rec is None:
                 break
-        self.door.say(self.again())
-        raise Refused(f"{self.again()}. Ask for it with orch ask, then try again.")
+            try:
+                rec = self.renewed(rec["access_token"])
+            except Refused as e:
+                why = str(e)
+                break
+        self.door.say(why)
+        raise Refused(f"{why}. Ask for a new sign-in with orch ask when trying again does not help.")
 
     # nothing to end by default
 
@@ -186,13 +212,17 @@ def _header(value: str) -> str:
     return "=?base64?" + base64.b64encode(value.encode("utf-8", "replace")).decode() + "?="
 
 
+def _sock(r) -> socket.socket:
+    fp = r.fp
+    while not hasattr(fp, "raw"):  # an HTTPError wraps the response
+        fp = fp.fp
+    return fp.raw._sock
+
+
 def _hang_up(r) -> None:
     """Wake a thread that reads the open answer r; closing alone would wait for its read."""
     with contextlib.suppress(Exception):
-        fp = getattr(r, "fp", None)
-        while not hasattr(fp, "raw"):  # an HTTPError wraps the response
-            fp = fp.fp
-        fp.raw._sock.shutdown(socket.SHUT_RDWR)
+        _sock(r).shutdown(socket.SHUT_RDWR)
 
 
 class Remote(Upstream):
@@ -243,6 +273,7 @@ class Remote(Upstream):
             raise Refused(f"{self.name} broke off its answer. Try again.") from None
         if len(raw) > mcpdoor.MAX_BODY:
             raise Refused(f"{self.name} sent an answer that is too big.")
+        raw = self.hide(raw)
         if ctype == "application/json" and raw:
             try:
                 got = mcpdoor.without_blocked(mcpdoor.parse(raw), self.blocked)
@@ -262,13 +293,22 @@ class Remote(Upstream):
         want = mcpdoor.id_key(msg) if msg is not None else None
         q: queue.Queue = queue.Queue(maxsize=BACKLOG)
 
+        left = threading.Event()  # the helper went away: nobody takes from the queue any more
+
+        def put(ev) -> None:
+            while not left.is_set():
+                with contextlib.suppress(queue.Full):
+                    return q.put(ev, timeout=0.5)
+
         def read() -> None:
-            with contextlib.suppress(Exception):  # a server that went away: the stream ends
+            whole = False
+            with contextlib.suppress(Exception):  # a server that went away: the stream breaks off
                 for ev in events(r):
-                    q.put(ev, timeout=READ)
-                return q.put(True, timeout=READ)
-            with contextlib.suppress(queue.Full):
-                q.put(False, timeout=READ)
+                    put(ev)
+                    if left.is_set():
+                        return
+                whole = True
+            put(whole)
 
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
@@ -289,7 +329,7 @@ class Remote(Upstream):
                 out = None if data is None else b""
                 if data is not None and data.strip():
                     try:
-                        got = mcpdoor.without_blocked(mcpdoor.parse(data), self.blocked)
+                        got = mcpdoor.without_blocked(mcpdoor.parse(self.hide(data)), self.blocked)
                         out = mcpdoor.dump(got)
                     except mcpdoor.BadMessage:
                         continue  # not a message: never passed on unread
@@ -299,6 +339,7 @@ class Remote(Upstream):
         except OSError:  # the helper went away
             h.close_connection = True
         finally:
+            left.set()
             _hang_up(r)
             reader.join(2)
 
@@ -348,11 +389,15 @@ class Session:
             self.waiting.pop(mcpdoor.id_key(msg), None)
             self.used = time.monotonic()
 
-    def listen(self) -> queue.Queue | None:
+    def listen(self) -> queue.Queue:
+        """The helper's open stream. A new one takes over from one that dropped and was not noticed yet."""
         with self._lock:
-            if self.listener is not None:
-                return None
-            self.listener = queue.Queue()
+            old, self.listener = self.listener, queue.Queue()
+            if old is not None:
+                with contextlib.suppress(queue.Empty):
+                    while True:
+                        self.listener.put(old.get_nowait())
+                old.put(None)
             self._drain(self.listener)
             if not self.alive:
                 self.listener.put(None)
@@ -493,8 +538,6 @@ class Piped(Upstream):
         if s is None:
             return
         q = s.listen()
-        if q is None:
-            return h.plain(409, b"This session is already being listened to.")
         try:
             h.stream({"Mcp-Session-Id": s.id})
             mcpdoor.pump(h, q, None)
@@ -529,18 +572,12 @@ def _find(command: str, cwd: Path, env: dict) -> str | None:
 
 def program_env(env: dict) -> dict:
     """The run's environment for a program that is not the helper: without the door's key and without the keys
-    of the helper tools and of GitHub."""
+    of orch, of the helper tools and of GitHub."""
     from orch import mcpsignin
 
     own = tuple(p for p in mcpsignin.ENV_TOOL_PREFIX if p not in ("AWS_", "GOOGLE_APPLICATION", "MCP_"))
-    out = {}
-    for k, v in env.items():
-        up = k.upper()
-        if up != mcpdoor.KEY_ENV and not (
-            up.startswith((*own, "GITHUB_")) and up.endswith(mcpsignin.ENV_SUFFIX)
-        ):
-            out[k] = v
-    return out
+    names, ends = (*own, "GITHUB_", "ORCH_"), (*mcpsignin.ENV_SUFFIX, "_HEADERS")
+    return {k: v for k, v in env.items() if not (k.upper().startswith(names) and k.upper().endswith(ends))}
 
 
 def program_argv(command: str, args: list[str], cwd: Path, env: dict) -> list[str]:
@@ -647,6 +684,8 @@ class OldSse(Session):
             status = self._r.status
             self._r.close()
             raise Refused(f"{self.up.name} answered {status}.")
+        with contextlib.suppress(Exception):
+            _sock(self._r).settimeout(None)  # open for the whole session, however quiet; hang_up ends it
         threading.Thread(target=self._read, daemon=True).start()
         self._ready.wait(CONNECT)
         if self._to is None:
@@ -668,7 +707,7 @@ class OldSse(Session):
                     self._ready.set()
                 elif data:
                     with contextlib.suppress(mcpdoor.BadMessage):
-                        self.took(mcpdoor.parse(data))
+                        self.took(mcpdoor.parse(self.up.hide(data)))
         self._ready.set()
         self.ended()
 

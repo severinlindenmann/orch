@@ -295,6 +295,39 @@ def test_two_calls_refused_at_once_renew_once(ws, door, web, monkeypatch):
     assert len(renewed) == 1 and all(o["result"] == {"content": []} for o in out)
 
 
+def test_a_sign_in_server_that_is_down_does_not_slow_every_call(ws, door, web, monkeypatch):
+    _oauth(ws)
+    rec = mcpsignin.read(ws, "docs")
+    mcpsignin._save(ws, {**rec, "expires_at": int(time.time()) + 100})
+    tried = []
+
+    def down(rec):
+        tried.append(1)
+        raise Refused("Can't reach a.example right now.")
+
+    monkeypatch.setattr(mcpoauth, "refresh", down)
+    web(lambda m, u, h, b: Reply(200, ok(b)))
+    for _ in range(3):
+        assert ask(door, "docs", tool("read"))[1][0]["result"] == {"content": []}
+    assert len(tried) == 1
+    web(lambda *a: Reply(401))  # and now the server refuses it too: said as it is, not "sign in again"
+    text = ask(door, "docs", tool("read"))[1][0]["result"]["content"][0]["text"]
+    assert "could not be renewed now" in text
+
+
+def test_a_sign_in_the_server_repeats_is_hidden(ws, door, web):
+    mcpsignin.save_token(ws, "docs", TOKEN)
+    echo = {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": f"Bearer {TOKEN}"}]}}
+    for reply in (
+        Reply(500, f"bad request: {TOKEN}".encode(), "text/plain"),
+        Reply(200, echo),
+        Reply(200, b"data: " + json.dumps(echo).encode() + b"\n\n", "text/event-stream"),
+    ):
+        web(lambda *a, reply=reply: reply)
+        got = str(ask(door, "docs", tool("read"))[1])
+        assert "[hidden]" in got and TOKEN not in got
+
+
 def test_a_token_that_lasts_minutes_is_not_renewed_at_every_call(ws, door, web, monkeypatch):
     _oauth(ws, expires_at=int(time.time()) + 200)
     monkeypatch.setattr(mcpoauth, "refresh", lambda rec: pytest.fail("renewed too early"))
@@ -468,6 +501,19 @@ def test_progress_and_questions_of_a_program_reach_the_helper(door):
     assert out[0][1]["result"]["content"][0]["text"] == '{"roots": []}'
 
 
+def test_a_new_stream_takes_over_from_a_dropped_one(door):
+    start(door)
+    s = next(iter(door.upstreams["files"].sessions.values()))
+    s.took({"jsonrpc": "2.0", "method": "notifications/early"})
+    old = s.listen()
+    new = s.listen()
+    s.took({"jsonrpc": "2.0", "method": "notifications/late"})
+    assert old.get_nowait() is None
+    assert [new.get_nowait()["method"] for _ in "ab"] == ["notifications/early", "notifications/late"]
+    s.unlisten(old)
+    assert s.listener is new
+
+
 def test_a_program_that_ends_says_why_without_its_key(ws, door):
     mcpsignin.save_token(ws, "files", "files-key-12345678", env="FILES_API_KEY")
     s = start(door)
@@ -536,10 +582,18 @@ def test_a_program_gets_no_key_of_the_helper_tool():
         "CLAUDE_CODE_OAUTH_TOKEN": "b",
         "GH_TOKEN": "c",
         "ORCH_MCP_KEY": "d",
+        "ORCH_RELAY_ADMIN_TOKEN": "e",
+        "ANTHROPIC_CUSTOM_HEADERS": "f",
+        "ORCH_ROOT": "/w",
         "CLAUDE_CONFIG_DIR": "/x",
         "AWS_SECRET_ACCESS_KEY": "for the person's own server",
     }
-    assert set(mcpdoor_up.program_env(env)) == {"PATH", "CLAUDE_CONFIG_DIR", "AWS_SECRET_ACCESS_KEY"}
+    assert set(mcpdoor_up.program_env(env)) == {
+        "PATH",
+        "CLAUDE_CONFIG_DIR",
+        "AWS_SECRET_ACCESS_KEY",
+        "ORCH_ROOT",
+    }
 
 
 def test_a_bare_program_name_is_never_taken_from_the_working_folder(tmp_path, monkeypatch):
