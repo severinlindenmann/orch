@@ -207,6 +207,7 @@ Both explicit screen reads and `read_after` collect accessibility text on a work
 watcher responsive. Every attribute or single-child fetch checks cancellation and a 1.5-second deadline; at most
 1500 nodes are visited. A read that hits a limit returns what it has, with `cut` = `slow` or `long`. A stopped or changed session, app or window discards the result. In a browser, focus must
 be inside the active page's web area, whose full address must match the active tab before and after collection.
+An element whose role does not answer is left out, and a value whose label or subrole call failed is `[hidden]`.
 Browser controls, other tabs and embedded web areas are excluded; if the page cannot be identified, no text is
 returned. Only the separate cleaned address (without user info, query or fragment) is included as page metadata.
 

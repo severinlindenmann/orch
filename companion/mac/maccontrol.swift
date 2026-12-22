@@ -242,6 +242,9 @@ func macCleanAddress(_ u: String) -> String {
     return macRedact(String((c.string ?? "").prefix(2048)))
 }
 
+/// A provider's answer when a call failed or timed out, which is not the same as "this element has no such attribute".
+struct MacReadFailed {}
+
 /// One read's bounded AX access, also used with an in-memory tree in the selftest.
 /// Each provider call checks the same deadline and cancellation; children are fetched one at a time.
 final class MacScreenTree<Node> {
@@ -255,6 +258,7 @@ final class MacScreenTree<Node> {
     private var visits = 0
     private(set) var cut = false
     private var full = false
+    private var failures = 0
     private(set) var elements: [String: Node] = [:]
 
     init(deadline: Double, attribute: @escaping (Node, String) -> Any?,
@@ -271,6 +275,7 @@ final class MacScreenTree<Node> {
         guard live() else { return nil }
         calls += 1
         let result = attribute(e, name)
+        if result is MacReadFailed { failures += 1; return nil }
         return live() ? result : nil
     }
 
@@ -327,6 +332,7 @@ final class MacScreenTree<Node> {
             guard let role = text(e, kAXRoleAttribute) else { return nil }
             // Embedded web areas can belong to a different site; never walk them under the top page's allowance.
             if address != nil, d > 0, role == "AXWebArea" { return nil }
+            let failedBefore = failures
             let title = text(e, kAXTitleAttribute) ?? text(e, kAXDescriptionAttribute) ?? ""
             var item: [String: Any] = ["role": role.replacingOccurrences(of: "AX", with: "")]
             if !title.isEmpty { item["title"] = macHideCodes(macRedact(String(title.prefix(300))), context: label) }
@@ -334,7 +340,9 @@ final class MacScreenTree<Node> {
             let str = (raw as? String) ?? (raw as? NSNumber)?.stringValue ?? ""
             if !str.isEmpty {
                 let name = [title, label, text(e, kAXPlaceholderValueAttribute) ?? "", text(e, "AXIdentifier") ?? ""].joined(separator: " ")
-                if role == "AXSecureTextField" || text(e, kAXSubroleAttribute) == "AXSecureTextField" || macLooksSecret(label: name, value: str) {
+                let secure = role == "AXSecureTextField" || text(e, kAXSubroleAttribute) == "AXSecureTextField"
+                // A label or subrole that did not answer could be the one that says "password": hide the value.
+                if secure || failures > failedBefore || macLooksSecret(label: name, value: str) {
                     item["value"] = "[hidden]"
                 } else { item["value"] = macHideCodes(macRedact(String(str.prefix(2000))), context: name) }
             }
@@ -346,7 +354,9 @@ final class MacScreenTree<Node> {
             }
             guard live() else { return nil }
             if item.count > 1 { items.append(item); size += ((try? JSONSerialization.data(withJSONObject: item))?.count ?? 0) + 1 }
-            var lastText = role == "AXStaticText" ? str : label
+            // A text that did not answer may have been the label of the next field: treat that field as a secret one.
+            let mine = failures > failedBefore && str.isEmpty ? "password" : str
+            var lastText = role == "AXStaticText" ? mine : label
             if d < depth {
                 var i = 0
                 while live(), visits < 1500 {
@@ -358,7 +368,7 @@ final class MacScreenTree<Node> {
                     guard live() else { break }
                 }
             }
-            return role == "AXStaticText" ? str : nil
+            return role == "AXStaticText" ? mine : nil
         }
         _ = walk(root, 0, "")
         if full || visits >= 1500 { out["cut"] = "long" } else if !live() { out["cut"] = "slow" }
@@ -709,7 +719,13 @@ final class MacControl: MacControlHandler {
             DispatchQueue.global(qos: .userInitiated).async {
                 let tree = MacScreenTree<AXUIElement>(deadline: macMono() + 1.5, attribute: { e, name in
                     AXUIElementSetMessagingTimeout(e, 0.05)
-                    guard let v = ax(e, name) else { return nil }
+                    var got: CFTypeRef?
+                    switch AXUIElementCopyAttributeValue(e, name as CFString, &got) {
+                    case .success: break
+                    case .noValue, .attributeUnsupported: return nil
+                    default: return MacReadFailed()
+                    }
+                    guard let v = got else { return nil }
                     if name == "AXURL" { return (v as? URL)?.absoluteString ?? (v as? String) }
                     if name == kAXPositionAttribute, CFGetTypeID(v) == AXValueGetTypeID() {
                         var p = CGPoint.zero
@@ -903,6 +919,24 @@ private func macScreenTreeSelftest(_ check: (Bool, String) -> Void) {
     let muteOut = String(data: try! JSONSerialization.data(withJSONObject: mute.read(window: "window", focus: "text", address: address, depth: 12)),
                          encoding: .utf8)!
     check(muteOut.contains("Allowed page content") && !muteOut.contains("private_"), "screen: an element without a role is left out")
+
+    // A failed label or subrole call hides the value; an attribute the element does not have does not.
+    func form(fails: String?, on: String) -> String {
+        let f: [String: [String: Any]] = [
+            "window": ["AXRole": "AXWindow"], "name": ["AXRole": "AXStaticText", "AXValue": "Customer"],
+            "field": ["AXRole": "AXTextField", "AXValue": "plain value"]]
+        let t = MacScreenTree<String>(deadline: 1.5, attribute: { e, key in e == on && key == fails ? MacReadFailed() : f[e]?[key] },
+                                      child: { e, i in e == "window" && i < 2 ? ["name", "field"][i] : nil }, same: ==)
+        t.now = { 0 }
+        return String(data: try! JSONSerialization.data(withJSONObject: t.read(window: "window", focus: nil, address: nil, depth: 12)),
+                      encoding: .utf8)!
+    }
+    check(form(fails: nil, on: "field").contains("plain value"), "screen: a field without a subrole or title is shown")
+    for key in ["AXSubrole", "AXTitle", "AXDescription", "AXPlaceholderValue", "AXIdentifier"] {
+        let o = form(fails: key, on: "field")
+        check(!o.contains("plain value") && o.contains("[hidden]"), "screen: a failed \(key) call hides the value")
+    }
+    check(!form(fails: "AXValue", on: "name").contains("plain value"), "screen: a label that did not answer hides the next field")
 
     // A slow provider occupies a worker, while a Stop scheduled on the main queue is processed.
     let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0), finished = DispatchSemaphore(value: 0)
