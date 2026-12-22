@@ -541,7 +541,10 @@ async fn an_ended_web_app_sign_in_has_one_button_back_to_the_app() {
     assert_eq!(st, 410);
     assert!(page.contains("This sign-in has ended"));
     assert_eq!(page.matches("class=\"btn").count(), 1);
-    assert!(page.contains(button) && !page.contains("workspace"), "{page}");
+    assert!(
+        page.contains(button) && !page.contains("workspace"),
+        "{page}"
+    );
     // the same when the form is sent
     let r = http()
         .post(format!("{}{}/password", t.base, s.flow_path))
@@ -731,12 +734,10 @@ async fn writes_need_the_browsers_key_and_a_proof_and_a_rekey_needs_a_fresh_code
         .await
         .unwrap();
     assert_eq!(r.status(), 403);
+    // typed the way authenticator apps show it: "123 456" (ORCH-4938)
+    let c = fresh_code(&t, &p);
     let r = app_req(&t, reqwest::Method::POST, "/app/stepup", Some(&ck))
-        .json(&json!({"code": {
-            // typed the way authenticator apps show it: "123 456" (ORCH-4938)
-            let c = fresh_code(&t, &p);
-            format!("{} {}", &c[..3], &c[3..])
-        }}))
+        .json(&json!({"code": format!("{} {}", &c[..3], &c[3..])}))
         .send()
         .await
         .unwrap();
