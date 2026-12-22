@@ -308,8 +308,9 @@ Any add-on can say which helper tool, model and account a start uses, or that th
   start run on that credit like a start on an API key (keystart.py: one step at a time, spend counted); a json key
   shaped like a model gateway (workspace/src/orch/gateway.py) runs the tool through that gateway. A key the core
   cannot use here leaves the start as usual, with a note (ORCH-2795).
-- Answer `{"go": false, "why", "until"?}`: an automatic start does not happen and is refused with "Not started: <why>";
-  the ticket shows Waiting with `why` (`waiting_on` kind `time` with `until`, so the usual time wake starts it again;
+- Answer `{"go": false, "why", "until"?}`: an automatic start waits in line with its priority, like one that finds
+  no free helper place ("<ticket> waits in line: <why>.", `pending: true`, `held`, `hold` = the add-on; ORCH-4807), and
+  starts from there once the add-on says go; the ticket shows Waiting with `why` (`waiting_on` kind `time` with `until`, so the usual time wake starts it again;
   without `until` kind `external`), one history line per reason. A person's own start goes ahead with
   "Started anyway: <why>" as a note.
 - No answer in time, exit not 0, or not an answer: the start goes on as before, with one note. No add-on with the key:
