@@ -363,3 +363,17 @@ def test_the_open_kids_come_from_the_index_not_from_every_ticket_file(proj, in_r
     assert [k["id"] for k in tickets.open_children(proj, eid)] == [kids[1]]
     assert tickets.open_children(proj, eid)[0]["title"] == "Second server"
     assert tickets.open_children(proj, kids[1]) == []
+
+
+def test_the_index_gives_one_tickets_kids_by_creation_time(proj, in_review, new_ticket):
+    from orch import ticketindex
+
+    eid, kids = in_review
+    late = new_ticket("Third server")
+    tickets.set_parent(proj, late, eid, "human:tester")
+    same = [
+        r for r in ticketindex.rows(proj) if r.get("parent") == eid
+    ]  # the order and rows of the whole list
+    assert ticketindex.children(proj, eid) == same and {r["id"] for r in same} == {*kids, late}
+    assert tickets._kids_count(proj, eid) == {"total": 3, "closed": 1, "open": 2}
+    assert ticketindex.children(proj, late) == [] and tickets._kids_count(proj, late)["total"] == 0

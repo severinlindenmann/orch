@@ -7653,10 +7653,10 @@ def open_children(root: Path, tid: str) -> list[dict]:
     from orch import ticketindex
 
     try:
-        found = ticketindex.rows(root)
+        kids = ticketindex.children(root, tid)
     except (OSError, ValueError):
-        found = list_all(root)
-    return [k for k in children_of(found, tid) if k.get("status") not in CLOSED]
+        kids = children_of(list_all(root), tid)
+    return [k for k in kids if k.get("status") not in CLOSED]
 
 
 KIDS_WAIT = (
@@ -7674,7 +7674,8 @@ def _kids_count(root: Path, tid: str) -> dict:
     from orch import ticketindex
 
     try:
-        return ticketindex.children_counts(ticketindex.rows(root)).get(tid) or ticketindex.no_children()
+        kids = ticketindex.children(root, tid)
+        return ticketindex.children_counts(kids).get(tid) or ticketindex.no_children()
     except (OSError, ValueError):
         return ticketindex.no_children()
 
