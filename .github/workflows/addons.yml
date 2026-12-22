@@ -37,9 +37,10 @@ jobs:
   dashboard:
     if: inputs.suites
     runs-on: ${{ fromJSON(inputs.checks) }}
-    # 10, not 5: on orch edge its pytest takes about 4 of them, and the job was cancelled with every step green
+    # Was 5: on orch edge its pytest takes about 4 of them, and the job was cancelled with every step green
     # (ORCH-1932, run 45906897076).
-    timeout-minutes: 10
+    # Room for a starved orch edge: green jobs were cancelled at their limit (ORCH-4765, run 51061280133).
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: workspace-addons/dashboard
@@ -60,7 +61,8 @@ jobs:
     # (scripts/ci_light.py reads them); each runs even after an earlier one failed, so every red suite shows.
     # The Insights suite includes the check that the bundled counts schema equals the contract (#590).
     runs-on: ${{ fromJSON(inputs.checks) }}
-    timeout-minutes: 12
+    # Room for a starved orch edge: green jobs were cancelled at their limit (ORCH-4765, run 51061280133).
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/edge-job-home
@@ -198,7 +200,8 @@ jobs:
   factory:
     if: inputs.suites
     runs-on: ${{ fromJSON(inputs.checks) }}
-    timeout-minutes: 8
+    # Room for a starved orch edge: green jobs were cancelled at their limit (ORCH-4765, run 51061280133).
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: workspace-addons/factory
