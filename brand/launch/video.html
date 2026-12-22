@@ -38,7 +38,7 @@ const open = t => at(M, 100, crop(...RESULT, 1500), `left:210px;${inn(t, 0)}`);
 const decide = t => at(M, 150, `<h1 style="font-size:104px">You decide only what</h1>`) + ['costs money', 'touches production', 'goes public'].map((x, i) =>
   t > .5 + i * .7 ? at(M, 330 + i * 150, `<div class="row" style="font-size:104px">${box(1)}${x}</div>`, inn(t, .5 + i * .7, .3)) : '').join('');
 const end = t => at(M, TALL ? 430 : 180, `<h1 style="font-size:${TALL ? 118 : 150}px;max-width:${FW}px">No evidence, not done.</h1>`)
-  + at(M, TALL ? 850 : 430, `<p style="font-size:${TALL ? 46 : 52}px;line-height:1.4;font-weight:500">Open source. Runs on your own computer.<br>Built and tested with Claude Code. A working prototype.</p>`, inn(t, .5))
+  + at(M, TALL ? 850 : 430, `<p style="font-size:${TALL ? 46 : 52}px;line-height:1.4;font-weight:500;max-width:${FW}px;text-wrap:balance">Open source. Runs on your own computer.<br>Built and tested with Claude Code. A working prototype.</p>`, inn(t, .5))
   + at(M, TALL ? 1240 : 720, `<p style="font-size:${TALL ? 48 : 56}px;font-weight:700">github.com/severinlindenmann/orch</p>`, inn(t, 1)) + at(M, TALL ? 1420 : 860, logo(TALL ? 90 : 84), inn(t, 1));
 
 const WIDE_CUT = [

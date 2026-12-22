@@ -24,5 +24,8 @@ FFMPEG=/path/to/ffmpeg node brand/launch/video.cjs wide out    # or: tall
 python brand/launch/numbers.py ~/my-workspace          # then change TEXT.numbers in kit.html
 ```
 
+The text uses the computer's own font: San Francisco on a Mac. The first videos were made on Linux with Inter and
+JetBrains Mono instead, which look nearly the same.
+
 GitHub has no command for the social preview: a person uploads `docs/images/social-preview.png` in the repository
 under Settings, General, Social preview.
