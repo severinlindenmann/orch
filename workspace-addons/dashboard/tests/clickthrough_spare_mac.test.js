@@ -202,7 +202,8 @@ test('where a run happens', () => {
 test('a big run whose spare Mac goes away does not start again here', posix, async t => {
   const dir = temp(t), text = [];
   assert.equal(await spareMac.run(['sh', '-c', 'echo ran'], { cwd: dir, out: dir, print: l => text.push(l), tool: tool(dir, 'exit 255'), big: true }), spareMac.NOT_RUN);
-  assert.equal(text.includes('ran'), false);
+  assert.equal(text.length, 1);
+  assert.match(text[0], /NOT FINISHED/);
 });
 
 test('a whole folder is told from named test files', () => {

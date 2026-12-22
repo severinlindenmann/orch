@@ -32,7 +32,7 @@ const FILE_MARK = '@@spare-mac-file';
 
 const onSpareMac = (env = process.env, host = os.hostname()) => Boolean(env[FROM]) && env[FROM] !== host;
 
-/** Exit code of a big run that did not happen: no spare Mac on. Never 0, and no code of pytest's. */
+/** Exit code of a big run without a verdict: no spare Mac on, or its connection broke. Never 0, and no code of pytest's. */
 const NOT_RUN = 75;
 
 /** The extra-power command, or null: EXTRA_POWER_CMD, else the skill in the orch development workspace. Never for a
@@ -126,7 +126,7 @@ function run(words, { cwd = REPO, out = null, env = process.env, print = console
   if (!tool) { print('no spare Mac set up on this computer, running here'); return start(words); }
   return start(['bash', tool, 'run', '--', ...marked]).then(code => {
     if (code !== 255) return code;   // 255 is ssh's own: the Mac was switched off or cannot be reached any more
-    if (big) { print('the spare Mac went away'); return left(print); }
+    if (big) { print('NOT FINISHED: the connection to the spare Mac broke. Start the run again.'); return NOT_RUN; }
     print('the spare Mac went away, running here');
     return start(marked);
   });
