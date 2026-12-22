@@ -96,7 +96,7 @@ def test_a_rule_is_applied_at_once_with_one_line_and_undo(cli, ws, rules, ticket
     (q,) = t["questions"]
     assert q["answer"] == "Apply" and q["answered_by"] == "agent:usage" and q["options"] == ["Apply", "Undo"]
     assert q["text"] == f'Usage rule changed as you said: "{SAID}".' and q["facts"][0].startswith(
-        "Now: first: 85%"
+        "Before: first: 85%"
     )
     assert t["status"] == status  # nothing waits for the person
     top = store.history(ws)[0]
@@ -165,6 +165,20 @@ def test_a_helper_cannot_undo(cli, ws, rules, ticket):
     with pytest.raises(CoreRefused):
         _undo(ws, ticket, "q1", by="agent:claude")
     assert sentence.act_on_answers(ws) == [] and _limit(ws) == 20
+
+
+def test_a_rule_that_cannot_be_taken_back_half_way_is_said(cli, ws, rules, ticket, monkeypatch):
+    from orch import tickets
+
+    def no(*a, **k):
+        jrun(cli, "limit", "first", "60%", "--period", "week")  # the page changed it in that moment
+        raise sentence.Refused("the ticket is closed")
+
+    monkeypatch.setattr(tickets, "did_itself", no)
+    monkeypatch.setattr(sentence, "_give_back", lambda *a: (_ for _ in ()).throw(sentence.Refused("changed")))
+    with pytest.raises(sentence.Refused, match="closed"):
+        sentence.propose(ws, SAID, ["limit first:week:20%"], "agent:claude", ticket)
+    assert "Usage stopped while it changed a rule" in tickets.load(ws, ticket)["history"][-1]["text"]
 
 
 def test_a_refused_line_leaves_the_rule_as_it_was(cli, ws, rules, ticket, monkeypatch):
@@ -422,9 +436,9 @@ def test_more_than_four_accounts_share_lines_and_none_is_hidden():
     assert all(f"acct{i}: 90% per week → 80% per week." in joined for i in range(1, 7))
 
 
-def test_one_or_two_accounts_keep_the_now_and_after_lines():
+def test_one_or_two_accounts_keep_the_before_and_after_lines():
     assert sentence._facts(["a: 1% per week."], ["a: 2% per week."]) == [
-        "Now: a: 1% per week.",
+        "Before: a: 1% per week.",
         "After: a: 2% per week.",
     ]
 

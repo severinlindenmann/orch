@@ -291,7 +291,7 @@ def _pair(now: str, after: str) -> str:
 
 
 def _facts(now: list[str], after: list[str], then: str | None = None) -> list[str]:
-    """The card's "What matters" lines (at most four of 200 characters). One or two accounts: a Now and an
+    """The card's "What matters" lines (at most four of 200 characters). One or two accounts: a Before and an
     After line each. More: one line per account with now and after; past four accounts, two or more share
     a line, so every account's change stays on the card (ORCH-3055: three accounts hid every After line).
     `then` (ORCH-3065): what it means for how long the work lasts, as the last line; it takes one of the four."""
@@ -299,7 +299,7 @@ def _facts(now: list[str], after: list[str], then: str | None = None) -> list[st
     tail = [_cut(f"Then: {then}", _FACT_LEN)] if then else []
     if len(now) * 2 <= room:
         return (
-            [_cut(f"Now: {x}", _FACT_LEN) for x in now]
+            [_cut(f"Before: {x}", _FACT_LEN) for x in now]
             + [_cut(f"After: {x}", _FACT_LEN) for x in after]
             + tail
         )
@@ -413,14 +413,19 @@ def propose(
             )  # fmt: skip
         except Exception:
             p["hash"], p["state"] = _hash(root, view["ids"]), "refused"
-            with contextlib.suppress(Refused):  # what was applied before the refusal goes back
+            try:  # what was applied before the refusal goes back
                 if p["hash"] != _hash_of(p["was"]):
                     _give_back(root, p, by, "rule not changed: taken back")
+            except Refused:
+                p["state"] = "stopped"
+                _say(
+                    root, p, "Usage stopped while it changed a rule. Look at the Usage page and its history."
+                )
             _write(root, props)
             raise
-        store._append_history(root, [_row(by, "rule changed as said", said)])
         p["question"], p["state"] = q["id"], "live"
-        _write(root, props)
+        _write(root, props)  # before the history: Undo works whatever comes after
+        store._append_history(root, [_row(by, "rule changed as said", said)])
     return {"proposal": pid, "ticket": tid, "question": q["id"], **view}
 
 

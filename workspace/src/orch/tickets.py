@@ -2483,6 +2483,7 @@ def take_back_itself(root: Path, tid: str, qid: str, by: str) -> dict:
             raise Refused(f"Ticket {tid} has no question {qid}. See it with: orch ticket show {tid}")
         if not itself_open(q):
             why = (q.get("itself") or {}).get("why") if isinstance(q.get("itself"), dict) else None
+            why = why or (f"the answer is {q['answer']}" if q.get("answer") else None)
             raise Refused(f"{qid} cannot be changed any more" + (f": {why}." if why else "."))
         q["answer"], q["answered_by"], q["via"] = q["options"][1], by, _env_via()
         q["answered_at"] = q["at"] = now()

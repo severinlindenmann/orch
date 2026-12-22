@@ -825,19 +825,20 @@ function reviewAcceptedCard() {
 // one line each (a release that waits for a security fix, a Usage rule as you said it) with its details and the one way
 // back (Release anyway, Undo). A click is the person's answer; the part of orch that did it acts on it.
 const reviewChosen = new Map();
-async function reviewTakeBack(a) {
-  if (snapshot || !a.undo) return false;
+async function reviewTakeBack(a, button) {
+  if (snapshot || !a.undo || button.disabled) return false;
+  button.disabled = true;
   const r = await act('review.undo', {ticket:a.ticket, question:a.question});
-  window.orch.toast(r.ok ? (a.undo_label === 'Undo' ? 'Undone' : clean(a.undo_label) + ': saved') : String(r.text || 'Could not save it. Try again.').slice(0, 200), r.ok ? 'ok' : 'error');
-  if (r.ok) { reviewChosen.set(reviewRowKey(a), a.undo_label); reviewUndone.add(reviewRowKey(a)); render(); }
+  window.orch.toast(r.ok ? clean(a.undo_label) + ': saved' : String(r.text || 'Could not save it. Try again.').slice(0, 200), r.ok ? 'ok' : 'error');
+  if (r.ok) { reviewChosen.set(reviewRowKey(a), a.undo_label); reviewUndone.add(reviewRowKey(a)); render(); } else button.disabled = false;
   return r.ok;
 }
 function reviewItselfRow(a) {
   const key = reviewRowKey(a), line = clean(a.why || ''), cut = line.indexOf(': ');
   const chosen = a.chosen || reviewChosen.get(key);
-  const note = chosen ? (chosen === 'Undo' ? 'Undone' : 'You chose: ' + clean(chosen)) : a.over ? 'Settled: ' + clean(a.over) : '';
+  const note = chosen ? 'You chose: ' + clean(chosen) : a.over ? 'Settled: ' + clean(a.over) : '';
   const back = !a.undo || chosen || snapshot ? null : h('button', {type:'button', className:'btn ghost sm', 'data-key':key + '-undo'}, clean(a.undo_label));
-  if (back) back.onclick = () => reviewTakeBack(a);
+  if (back) back.onclick = () => reviewTakeBack(a, back);
   return h('div', {className:'card-row', 'data-key':key},
     h('div', {className:'grow'},
       h('p', {}, cut > 0 ? h('strong', {}, line.slice(0, cut + 1)) : null, cut > 0 ? line.slice(cut + 1) : line),

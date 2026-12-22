@@ -220,6 +220,25 @@ def test_a_new_commit_ends_the_line_of_the_old_one(tmp_path):
     assert out["state"]["security"]["lines"] == {}
 
 
+def test_release_anyway_for_an_older_commit_is_said_and_does_not_count(tmp_path):
+    st, qid, v = _with_line(tmp_path)
+    q = {"id": qid, "text": "...", "answer": "Release anyway", "answered_by": "human:owner"}
+    moved = [SAFE, change(2, ["relay/src/subs.rs"], "h3")]
+    out = go(tmp_path, state=st, security_verdicts=v, changes=moved, ticket={"ORCH-79": {"questions": [q]}})
+    assert any(d.startswith("note:Pull request #2: Release anyway was for commit h2") for d in out["did"])
+    assert out["state"]["security"]["prs"]["2"].get("owner_ok") is None
+    assert out["lines"][-1].startswith("waits for every security OK: #2")
+
+
+def test_the_same_commit_with_a_problem_again_gets_a_new_line(tmp_path):
+    st, _, v = _with_line(tmp_path)
+    fine = go(tmp_path, state=st, security_verdicts={"2": {"sha": "h2", "verdict": "ok"}})
+    fine["state"]["release"] = None  # the finding comes back before anything was cut
+    assert "card_sha" not in fine["state"]["security"]["prs"]["2"]
+    again = go(tmp_path, state=fine["state"], security_verdicts=v)
+    assert "line:security #2" in again["did"]
+
+
 def test_an_ok_ends_the_line_and_lets_the_release_go(tmp_path):
     st, qid, _ = _with_line(tmp_path)
     out = go(tmp_path, state=st, security_verdicts={"2": {"sha": "h2", "verdict": "ok"}})
@@ -807,6 +826,7 @@ def test_the_line_names_the_pull_request_and_the_whole_finding():
     )
     assert len(facts) == 3 and all(len(f) <= tickets.BECAUSE_MAX for f in facts)
     assert " ".join(facts[:2]) == " ".join(finding.split()) and facts[2] == f"Pull request: {url}"
+    assert secreview.line_words(2, url, "x", "abcdef0123")[1][-1] == f"Pull request: {url} (commit abcdef01)"
     assert secreview.line_words(2, "", "token in the log")[1] == ["token in the log"]
 
 

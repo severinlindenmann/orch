@@ -1,5 +1,5 @@
-"""ORCH-4904: orch takes the suggested answer of its own repeat questions itself. One line under Answered says so
-and holds the way back; only a person takes it, and the release still waits until they do."""
+"""ORCH-4904: orch takes the suggested answer of its own repeat questions itself. One line under Answered
+says so and holds the way back; only a person takes it, and the release still waits until they do."""
 
 import json
 

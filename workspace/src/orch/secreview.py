@@ -577,7 +577,7 @@ def _start(w, sec: dict, role: str, pr: dict, hits: list[str], window: str, sinc
 FACT_MAX = 200  # one --fact line of `orch ask` (tickets.BECAUSE_MAX)
 
 
-def line_words(n: int, url: str, finding: str) -> tuple[str, list[str]]:
+def line_words(n: int, url: str, finding: str, sha: str = "") -> tuple[str, list[str]]:
     """(the line, its details) for a "problems" verdict (ORCH-4904): the line names the pull request; the
     finding (a verdict line has up to 300 characters, two details cut between words) and the address say what
     Release anyway would let out."""
@@ -587,8 +587,9 @@ def line_words(n: int, url: str, finding: str) -> tuple[str, list[str]]:
         cut = found if len(found) <= FACT_MAX else found[: FACT_MAX + 1].rsplit(" ", 1)[0][:FACT_MAX]
         facts.append(cut)
         found = found[len(cut) :].strip()
-    if url and len(url) + 14 <= FACT_MAX:
-        facts.append(f"Pull request: {url}")
+    at = f" (commit {sha[:8]})" if sha else ""  # Release anyway counts for this very commit only
+    if url and len(url) + len(at) + 14 <= FACT_MAX:
+        facts.append(f"Pull request: {url}{at}")
     return (
         f"Releases wait: the security review of pull request #{n} found a problem. "
         "They go out when it is fixed."
@@ -613,7 +614,7 @@ def _line(w, sec: dict, role: str, n: int, e: dict, v: dict) -> list[str]:
     closed = _role_closed(w, role)
     if closed:
         return [f"#{n}: security review found problems; {_closed_line(closed)}"]
-    line, facts = line_words(n, str(e.get("url") or ""), str(v.get("line") or ""))
+    line, facts = line_words(n, str(e.get("url") or ""), str(v.get("line") or ""), str(e["sha"]))
     w.did.append(f"line:security #{n}")
     try:
         qid = w.itself(role, line, KEEP_WAITING, RELEASE_ANYWAY, facts)
@@ -625,21 +626,34 @@ def _line(w, sec: dict, role: str, n: int, e: dict, v: dict) -> list[str]:
     return [f"#{n}: security review found problems; the release waits, one line on Review says so"]
 
 
-def _end_lines(w, sec: dict, role: str, verdicts: dict, listed: set[int], fixed: set[int]) -> None:
+def _end_lines(w, sec: dict, role: str, verdicts: dict, listed: set[int], fixed: set[int]) -> list[str]:
     """The lines whose Release anyway means nothing any more lose it: the finding is fixed or let out, a newer
-    commit has its own review, or the pull request is no longer in this release or open. One that comes back
-    with the same commit gets a new line."""
+    commit has its own review, or the pull request is no longer in this release or open. When the same commit
+    holds a release again, it gets a new line. A click that came for an older commit is said, never lost."""
+    from orch import releasekeeper
+
     lines = sec.get("lines") if isinstance(sec.get("lines"), dict) else {}
+    out = []
     for qid, x in list(lines.items()):
         n = int(x.get("n") or 0)
         e = sec["prs"].get(str(n)) or {}
         same = e.get("qid") == qid and e.get("sha") == x.get("sha")
         if same and n in listed and n not in fixed and _effective(e, verdicts.get(str(n))) not in OK:
             continue
-        if same and n not in listed:
+        if same:
             e.pop("card_sha", None)
         lines.pop(qid)
-        w.itself_over(role, qid, OVER_FIXED if same and n in listed else OVER_MOVED)
+        moved = not (same and n in listed)
+        ans = releasekeeper.deploy_answer(w.ticket(role), 0, qid, w.root if w.sim is None else None)
+        if moved and ans == RELEASE_ANYWAY and e.get("owner_ok") != x.get("sha"):
+            w.note(
+                role,
+                f"Pull request #{n}: Release anyway was for commit {str(x.get('sha'))[:8]}, which changed "
+                "since. The new commit gets its own review.",
+            )
+            out.append(f"#{n}: release anyway came for an older commit; it does not count for the new one")
+        w.itself_over(role, qid, OVER_MOVED if moved else OVER_FIXED)
+    return out
 
 
 def _limit_answered(w, sec: dict, role: str, window: str) -> list[str]:
@@ -1055,7 +1069,7 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
             holds.append(f"#{n} (security review {e.get('key') or ''} {what})".replace("  ", " "))
     if waiting:
         lines += _limit_card(w, sec, role, window, cap, waiting)
-    _end_lines(w, sec, role, verdicts, set(heads) | open_numbers, fixed_now)
+    lines += _end_lines(w, sec, role, verdicts, set(heads) | open_numbers, fixed_now)
     if len(sec["prs"]) > KEEP:  # only pull requests no longer in a release or open are let go
         live = {str(p["number"]) for p, _ in rows}
         old = sorted(

@@ -1372,7 +1372,7 @@ def accepted(root: Path, since: str) -> list[dict]:
                 row["undone"] = last and t.get("status") == "review" and any("send-back" in u for u in undone)
             out.append(row)
         if any(isinstance(q, dict) and isinstance(q.get("itself"), dict) for q in t.get("questions") or []):
-            out += _itself_rows(base, history.shown_ticket(root, t), start)
+            out += _itself_rows(root, base, t, start)
     out.sort(key=lambda r: str(r["at"]), reverse=True)
     seen = set()
     for r in out:  # ORCH-1719: only the newest accept or send-back of a ticket counts; older ones say so
@@ -1384,11 +1384,11 @@ def accepted(root: Path, since: str) -> list[dict]:
     return out
 
 
-def _itself_rows(base: dict, shown: dict, start: float | None) -> list[dict]:
-    """ORCH-4904: what orch did by itself instead of asking (tickets.did_itself), one row each: `why` the line,
-    `facts` its details, `undo_label` the way back while it works, `chosen` once the person took it, `over`
-    why it no longer can be taken. From `start` on, and any older one that still holds (stays)."""
-    out = []
+def _itself_rows(root: Path, base: dict, t: dict, start: float | None) -> list[dict]:
+    """ORCH-4904: what orch did by itself instead of asking (tickets.did_itself), one row each: `why` the
+    line, `facts` its details, `undo_label` the way back while it works, `chosen` once the person took it,
+    `over` why it no longer can be taken. From `start` on, and any older one that still holds (stays)."""
+    out, shown = [], history.shown_ticket(root, t)
     for q in shown.get("questions") or []:
         if (
             not isinstance(q, dict)
@@ -1537,7 +1537,8 @@ def accepted_text(rows: list[dict], word: str = "today", picks: list[dict] | Non
     if own:
         out.append(f"Done by orch itself {word}: {_n('thing', len(own))}")
         out += [f"- {r['key']} {r['question']}: {r['why']}"
-                + (f" ({r['undo_label']}: orch review undo {r['key']} {r['question']})" if r.get("undo") else "")
+                + (f" ({r['undo_label']}: orch review undo {r['key']} {r['question']})"
+                   if r.get("undo") else "")
                 + (f" (you chose: {r['chosen']})" if r.get("chosen") else "") for r in own]  # fmt: skip
     if any(r.get("undo") and not r.get("itself") for r in rows):
         out.append("Undo one: orch review undo <ticket> (an answer: orch review undo <ticket> <question>)")
