@@ -2401,7 +2401,12 @@ button.gtree-row:hover{background:var(--surface-2)}
 }
 /* the answers: one bar pinned to the bottom of the screen; "If you approve" on top, Later under the answers */
 .swipe-actions{position:sticky;bottom:0;z-index:3;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:var(--s2) var(--s3);padding:var(--s3) 0 var(--s2);background:var(--bg);box-shadow:0 -1px 0 var(--border),0 -12px 16px -12px color-mix(in srgb,var(--bg) 80%,transparent)}
-.swipe-bar-then{order:-1;flex:1 1 100%;margin:0;text-align:center;overflow-wrap:anywhere}
+.swipe-bar-then{margin:0;padding:var(--s3) var(--s5) 0;overflow-wrap:anywhere}
+.swipe-card>.swipe-bar-then:has(+.swipe-foot.empty){padding-bottom:var(--s5)}
+/* ORCH-4802: a phone keeps Review's top short so the card starts high: Auto Review beside the title, the groups as one
+   row that scrolls sideways */
+@media(max-width:720px){.page-heading:has(~.review-layout){flex-wrap:nowrap}.page-heading:has(~.review-layout)>.page-heading-actions{flex:none;width:auto;flex-wrap:nowrap;margin-left:auto}
+ .segmented.review-groups{flex-wrap:nowrap;width:100%;overflow-x:auto;scrollbar-width:none}.segmented.review-groups .btn{flex:none}}
 .swipe-bar-then[hidden]{display:none}
 .swipe-actions>.swipe-later-row{flex:1 1 100%;position:static;height:auto;margin:0;background:none}
 /* a result's files: tiles that open the file large in the page; a PDF tile shows its first page over the icon */
@@ -2513,10 +2518,11 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 .swipe-card .swipe-foot:not(.empty){padding-bottom:var(--s4)}
 /* the answers, the same in one card and on each side of Compare */
 .swipe-actions{display:grid;justify-content:stretch;gap:var(--s2);padding:var(--s3) var(--s1) max(var(--s3),env(safe-area-inset-bottom))}
-.swipe-actions .swipe-bar-then,.swipe-pair-bar .swipe-then{margin:0;max-width:70ch;font-size:14px;line-height:20px;color:var(--text-muted);text-align:left;overflow-wrap:anywhere}
-.swipe-actions .swipe-bar-then b,.swipe-pair-bar .swipe-then b{color:var(--text)}
+/* ORCH-4802: the lines stand in the card, not in the pinned bar */
+.swipe-card>.swipe-bar-then,.swipe-pair-bar .swipe-then{margin:0;max-width:70ch;font-size:14px;line-height:20px;color:var(--text-muted);text-align:left;overflow-wrap:anywhere}
+.swipe-card>.swipe-bar-then b,.swipe-pair-bar .swipe-then b{color:var(--text)}
 /* ORCH-2593 (owner picked draft C): a finished-work card says what is left above its two buttons, then what each does */
-.swipe-actions .swipe-bar-then:has(.swipe-left),.swipe-then:has(.swipe-left){display:grid;gap:var(--s2);max-width:none}
+.swipe-then:has(.swipe-left){display:grid;gap:var(--s2);max-width:none}
 .swipe-left{display:flex;align-items:flex-start;gap:var(--s2);padding:var(--s2) var(--s3);border:1px solid var(--border);border-left:2px solid var(--done);border-radius:var(--radius);background:var(--surface);color:var(--text)}
 .swipe-left.open{border-left-color:var(--warning)}
 .swipe-left svg{flex:none;margin-top:var(--space-0);color:var(--done)}
@@ -2529,7 +2535,7 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 /* a phone: the bar stays short so it never covers the card's own links (W-042): what is left on one line, smaller
    effect lines, the fill alone marks the suggested button */
 @media (max-width:480px){.swipe-left{padding:var(--s1) var(--s2)}.swipe-left-text{display:block}.swipe-left-text>span::before{content:' · '}
- .swipe-actions .swipe-bar-then:has(.swipe-left){gap:var(--s1)}.swipe-left-then{font-size:12px;line-height:16px}.swipe-act.suggested .act-sug{display:none}}
+ .swipe-card>.swipe-bar-then:has(.swipe-left){gap:var(--s1)}.swipe-left-then{font-size:12px;line-height:16px}.swipe-act.suggested .act-sug{display:none}}
 .swipe-actions>.swipe-acts-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3);position:static;height:auto;margin:0;background:none}
 .swipe-acts-row>.swipe-later{min-height:var(--touch);margin-right:auto}
 .swipe-answers{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s3);margin-left:auto}

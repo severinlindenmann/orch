@@ -564,3 +564,14 @@ def test_a_yes_marks_the_step_once_even_when_the_server_runs_under_a_helper(tk, 
     assert t["checklist"][0]["wont_do"] is True
     lines = [h["text"] for h in t["history"]]
     assert sum("as won't do" in x for x in lines) == 1, lines
+
+
+def test_check_card_puts_an_unmerged_pull_request_in_the_top_strip(tk):
+    """ORCH-4802: the pinned bar holds buttons only, so this warning stands under the card's title."""
+    root, tid = tk
+    _in_review(root, tid)
+    t = tickets.load(root, tid)
+    t["refs"] = [{"kind": "github-pr", "url": "https://github.com/a/b/pull/12", "status": "open"}]
+    card = review.check_card(t, root)
+    assert card["left"]["title"] == "Pull request #12 is not merged yet" and card["left"]["top"]
+    assert card["suggest"] == "ok"

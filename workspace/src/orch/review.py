@@ -1365,11 +1365,8 @@ def check_left(ticket: dict, uncovered: list) -> dict:
     }
 
 
-def _accept_then(ticket: dict, root: Path | None, uncovered: bool) -> str:
-    """What Close it does (ORCH-585, ORCH-2593), with what does not stop it said in the same line (ORCH-548):
-    a step still open, a pull request not merged yet, the Reviewer's second look still to come. Only the
-    pull request's number, never its changing GitHub state, so the card (and its digest) changes only when it
-    is merged."""
+def _unmerged_prs(ticket: dict) -> list[str]:
+    """The ticket's pull requests that are neither merged nor closed, as "#12"."""
     prs = []
     for r in ticket.get("refs") or []:
         if (
@@ -1380,6 +1377,15 @@ def _accept_then(ticket: dict, root: Path | None, uncovered: bool) -> str:
             m = _PR_NUMBER.search(str(r.get("url") or ""))
             if m and f"#{m.group(1)}" not in prs:
                 prs.append(f"#{m.group(1)}")
+    return prs
+
+
+def _accept_then(ticket: dict, root: Path | None, uncovered: bool) -> str:
+    """What Close it does (ORCH-585, ORCH-2593), with what does not stop it said in the same line (ORCH-548):
+    a step still open, a pull request not merged yet, the Reviewer's second look still to come. Only the
+    pull request's number, never its changing GitHub state, so the card (and its digest) changes only when it
+    is merged."""
+    prs = _unmerged_prs(ticket)
     n_open = len(_open_steps(ticket))
     if n_open:
         done = (
@@ -1652,6 +1658,11 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
                     "text": "; ".join(_clip(m, 120) for m in miss[:3]) + ("…" if n > 3 else ""),
                     "fill": "\n".join(miss[:5]),
                 }
+    prs = _unmerged_prs(ticket)
+    if prs and card["left"]["tone"] == "ok":  # ORCH-4802: this warning stands under the title, not at the card's end
+        many = len(prs) > 1
+        title = f"Pull request{'s' if many else ''} {', '.join(prs[:5])} {'are' if many else 'is'} not merged yet"
+        card["left"] = {**card["left"], "title": title, "top": True}
     _evidence_strip(card, ticket.get("proof_check"))
     if kids["open"]:
         _kids_strip(card, ticket, kids, root)
