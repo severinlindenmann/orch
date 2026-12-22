@@ -240,8 +240,9 @@ SANDBOX = ["-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="never
 FULL = ["-c", 'sandbox_mode="danger-full-access"', *SANDBOX[2:]]  # the same "never ask" pair as below full
 CODEX = {"ask": SANDBOX, "auto": SANDBOX, "full": FULL}
 REACH_NOTE = (
-    "Codex can change files only in this folder and has no network at this permission level: "
-    "no other folders, no GitHub. A person can allow it with: orch config set workspace.permissions full"
+    "Codex can change files only in this folder and has no network at this permission level "
+    "(no GitHub, printer or online tools). "
+    "A person can allow it: orch config set workspace.permissions full"
 )
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from orch import adapters, harness, net, reminder_settings, skills
@@ -272,17 +273,16 @@ _SIGNIN_NOTE: dict[str, str] = {}  # root -> the "not signed in yet" line init e
 def _login_works(name: str) -> tuple[bool | None, str | None]:
     """(signed in?, its sign-in command) for a built-in helper tool, by its own status command (health
     recipe). None: the tool has no login check or gave no readable answer."""
-    import shutil
-
     from orch import health
 
     for r in health.helper_recipes():
         if r["name"] != name:
             continue
-        binary = shutil.which(r["command"][0])
+        binary = adapters.find_binary(r["command"][0])  # as detect() found it, also outside the PATH
         if not binary:
             return None, None
-        works, _ = health.ask(binary, {**r, "timeout": 5})
+        env = adapters.with_binary_dir(dict(os.environ), [binary])
+        works, _ = health.ask(binary, {**r, "timeout": 5}, env=env)
         a = adapters.load(name)
         renew = ((a.get("login") or {}).get("renew")) or []
         how = r.get("sign_in") or (" ".join([r["command"][0], *renew]) if renew else None)
@@ -293,20 +293,35 @@ def _login_works(name: str) -> tuple[bool | None, str | None]:
 def _signed_in_first(found: list[dict]) -> tuple[dict, str | None]:
     """init --yes: the first found helper that is signed in (e2e r12: it took a signed-out helper and the
     first Home was blocked). The first found one stays when it is signed in or cannot tell; when none is
-    signed in it stays too, with the one line init ends with."""
+    signed in it stays too. The second value is the line init ends with: the pick is not signed in, or
+    another helper was passed over because it is not (ORCH-4460), and how to use that one."""
     works, how = _login_works(found[0]["name"])
     if works is not False:
         return found[0], None
-    for r in found[1:]:
-        if _login_works(r["name"])[0] is True:
-            return r, None
     label = found[0]["label"]
     run = f"run {how}" if how else "sign in to it"
+    for r in found[1:]:
+        if _login_works(r["name"])[0] is True:
+            return r, (
+                f"{label} is installed too but not signed in, so orch picked {r['label']}. To use {label}: "
+                f"{run}, then run orch config set workspace.agent {found[0]['name']}"
+            )
     return found[0], f"{label} is not signed in yet: {run}, or pick another helper in Settings > Helper."
 
 
+def reach_note(root: Path) -> str | None:
+    """What the chosen helper can not reach at this workspace's permission level (no network), or None."""
+    from orch import config
+
+    name = config.agent_name(root)
+    try:
+        return adapters.permission_note(name, root) if name else None
+    except Refused:
+        return None  # a name whose settings are gone: orch agents says so
+
+
 def signin_note(root: Path) -> str | None:
-    """The line init ends with when the helper it picked is not signed in, once."""
+    """The line init ends with when a helper it found is not signed in, once."""
     return _SIGNIN_NOTE.pop(str(root), None)
 
 
