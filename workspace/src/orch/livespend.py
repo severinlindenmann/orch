@@ -139,14 +139,21 @@ class Meter:
         self.save()
 
     def save(self) -> None:
-        """What `finish` needs to count this session once its wrapper is gone: names and paths, never a key."""
+        """What `finish` needs once the wrapper is gone: names and paths, never a key."""
         from orch import net
 
         net.write_json(
             _state_path(self.root, self.run),
-            {"ticket": self.tid, "agent": self.name, "account": self.credit["account"], "work": str(self.work),
-             "env": self._env, "sessions": self.sessions, "begin": self.begin},
-        )  # fmt: skip
+            {
+                "ticket": self.tid,
+                "agent": self.name,
+                "account": self.credit["account"],
+                "work": str(self.work),
+                "env": self._env,
+                "sessions": self.sessions,
+                "begin": self.begin,
+            },
+        )
 
     def look(self, sessions=()) -> float:
         """Read what came in, write it as one row (tokens of a model with no price as a row of unknown
@@ -194,8 +201,8 @@ class Meter:
         return out + ([{"usd": None, "tokens": unpriced}] if unpriced else [])
 
     def catch_up(self) -> None:
-        """Before the last look of a session whose wrapper is gone: what the spend log holds of it already, and
-        every line its files got since the start, so that look writes only what is missing."""
+        """Before the last look of a session whose wrapper is gone: what the spend log holds of it already
+        and every line its files got since the start, so that look writes only what is missing."""
         head = f"{self.run}:live"
         with contextlib.suppress(OSError):
             for line in keystart._log_path(self.root).read_text(encoding="utf-8").splitlines():
@@ -234,8 +241,8 @@ def forget(root: Path, run: str) -> None:
 
 
 def finish(root: Path, run: str) -> None:
-    """ORCH-4850: orch ended a live session (Stop, idle, a finished ticket): its wrapper went with the terminal,
-    before its own last look. Called once its processes are gone: count what came in since that look and write
+    """ORCH-4850: orch ended a live session (Stop, idle, a finished ticket): its wrapper went with the
+    terminal, before its own last look. Called once its processes are gone: count what came in since that look and write
     the ticket's line. Nothing to do when the wrapper did it itself, or for a session on no key."""
     from orch import net, runs
 

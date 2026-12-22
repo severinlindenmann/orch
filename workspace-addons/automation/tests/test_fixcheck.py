@@ -447,7 +447,9 @@ def test_a_file_someone_else_changed_is_not_blamed_on_the_helper(ws):
     (q,) = open_q(ws, tid)
     assert "Fix now" not in q["options"]
     assert not any("helper changed" in f.lower() for f in q["facts"])
-    assert "Changed while the helper looked: files of this workspace. So Fix now is not offered." in q["facts"]
+    assert (
+        "Changed while the helper looked: files of this workspace. So Fix now is not offered." in q["facts"]
+    )
 
 
 def _allow(ws, how, tid):

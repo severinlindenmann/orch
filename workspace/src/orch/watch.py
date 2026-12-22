@@ -149,8 +149,8 @@ def _body(text: str, part: dict) -> dict:
 
 
 def send_watch(root: Path, tid: str, w: dict | None = None) -> str:
-    """Send the watch for one wait of the ticket on another workspace's ticket: `w`, else its newest such wait.
-    The watches of its other waits stay. Returns a line for the person."""
+    """Send the watch for one wait of the ticket on another workspace's ticket: `w`, else its newest such
+    wait. The watches of its other waits stay. Returns a line for the person."""
     from orch import relay
 
     t = tickets.load(root, tid)
@@ -165,7 +165,7 @@ def send_watch(root: Path, tid: str, w: dict | None = None) -> str:
     r = {"tid": t["id"], "for": key, "ref": w["ref"], "workspace": ws, "at": w.get("at"), "mid": mid}
 
     def rec(d):
-        # one record per watched ticket (ORCH-4850); one whose wait was replaced is taken back by _unwatch_gone
+        # one record per watched ticket (ORCH-4850); _unwatch_gone takes back one whose wait was replaced
         same = ("tid", "workspace", "ref")
         d["sent"] = [x for x in d["sent"] if any(x.get(k) != r[k] for k in same)]
         d["sent"].append(r)
@@ -206,8 +206,8 @@ def _wait_for(t: dict | None, r: dict) -> dict | None:
 
 
 def _events(t: dict | None) -> list[dict]:
-    """The events that came for the ticket's waits, one per watched ticket. `watch_event`: the one an orch before
-    ORCH-4850 kept."""
+    """The events that came for the ticket's waits, one per watched ticket. `watch_event`: the one an older
+    orch kept (before ORCH-4850)."""
     r = ((t or {}).get("ext") or {}).get("relay") or {}
     evs = r.get("watch_events") if isinstance(r.get("watch_events"), list) else []
     return [e for e in [*evs, r.get("watch_event")] if isinstance(e, dict)]

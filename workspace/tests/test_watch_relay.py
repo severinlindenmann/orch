@@ -239,9 +239,7 @@ def _event(rel, ws, tid, ref, frm):
 
 
 @pytest.mark.parametrize("ref, frm", [("MKT-7", PEER), ("SAL-2", OTHER)])
-def test_two_waits_on_two_workspaces_watch_both_and_either_wakes(
-    ws, run, rel, new_ticket, starts, ref, frm
-):
+def test_two_waits_on_two_workspaces_watch_both_and_either_wakes(ws, run, rel, new_ticket, starts, ref, frm):
     """ORCH-4850: only the first was watched, so the second workspace's ticket never woke it."""
     tid = _two_waits(ws, run, new_ticket)
     assert [m["body"]["watch"]["ticket"] for m in _watch_texts(rel, "watch", to=PEER)] == ["MKT-7"]

@@ -275,7 +275,13 @@ def _line(sp: dict) -> list[dict]:
 
 def _entry(tid: str, by: str, model: str | None, agent: str | None) -> dict:
     """One place in the line. `agent` only when the person picked a tool: an older orch does not know it."""
-    return {"ticket": tid, "by": by, "model": model, **({"agent": agent} if agent else {}), "at": tickets.now()}
+    return {
+        "ticket": tid,
+        "by": by,
+        "model": model,
+        **({"agent": agent} if agent else {}),
+        "at": tickets.now(),
+    }
 
 
 def _put_in_line(root: Path, sid: str, entries: list[dict], by: str) -> None:
@@ -514,8 +520,8 @@ def _start_line_locked(root: Path, sid: str, out: list[dict]) -> None:
 
 
 def start_woken(root: Path, tid: str, by: str, w: dict) -> str:
-    """The start after a wait fired (the watcher's pass and an event from another workspace, ORCH-4850): within
-    the space's helper limit, on the tool kept with the wait. Returns how it went, for the history line."""
+    """The start after a wait fired (the watcher's pass, an event from another workspace; ORCH-4850): within the
+    space's helper limit, on the tool kept with the wait. Returns how it went, for the history line."""
     agent = w.get("agent") if isinstance(w.get("agent"), str) else None
     try:
         got = start_or_line(root, tid, by, agent)
@@ -549,7 +555,9 @@ def start_or_line(root: Path, tid: str, by: str, agent: str | None = None) -> st
         with send_lock(root, sid):
             sp = spaces.load(root, sid)
             if _has_room(root, sp):
-                runs.start(root, tid, by, agent=agent)  # under the lock: no other start of the space takes the place
+                runs.start(
+                    root, tid, by, agent=agent
+                )  # under the lock: no other start of the space takes the place
                 return "started"
             _put_in_line(root, sid, entry, by)
             return "line"
