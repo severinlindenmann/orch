@@ -159,7 +159,7 @@ def test_a_wrong_launch_token_leaves_the_pending_link(ws, monkeypatch):
 
 
 def test_an_add_on_page_gets_no_launch_token(ws):
-    """Only the dashboard signs a person in: a planted token file for another page does not count either
+    """Only the dashboard has a sign-in: a planted token file for another page does not count either
     (Insights had a sign-in of its own until ORCH-4795)."""
     with pytest.raises(orch_home.Refused):
         pagelaunch.write_launch_token(ws, "insights")

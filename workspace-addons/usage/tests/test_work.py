@@ -75,22 +75,22 @@ def test_a_failed_read_is_said_never_zeros(served):
 
 
 def test_kept_answers_share_one_read_and_an_old_one_shows_while_it_is_renewed(ws, monkeypatch):
-    gate, calls = threading.Event(), []
+    answered, calls = threading.Event(), []
 
     def read(root, argv):
         calls.append(argv)
-        gate.wait(5)
+        answered.wait(5)
         return {"n": len(calls)}
 
     kept = work.Kept(ws, work.TOKENS, read)
     assert kept.get(wait=0.01) is work.BUSY and kept.get(wait=0.01) is work.BUSY
     assert len(calls) == 1, "asks that arrive together share one read"
-    gate.set()
+    answered.set()
     assert kept.get(wait=5) == {"n": 1} and kept.get() == {"n": 1} and len(calls) == 1
-    gate.clear()
+    answered.clear()
     monkeypatch.setattr(work, "FRESH", 0)
     assert kept.get(wait=0.01) == {"n": 1}, "the last answer shows at once while a new one is read"
-    gate.set()
+    answered.set()
 
 
 def test_a_failed_read_is_not_kept(ws):
