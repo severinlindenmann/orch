@@ -1173,7 +1173,9 @@ impl Drop for Slot {
 
 /// The workspaces on the device's list as it is now, as a JSON array.
 fn device_list(c: &Connection, pid: &str) -> rusqlite::Result<String> {
-    let list: String = c.query_row("SELECT workspaces FROM phones WHERE id=?1", [pid], |r| r.get(0))?;
+    let list: String = c.query_row("SELECT workspaces FROM phones WHERE id=?1", [pid], |r| {
+        r.get(0)
+    })?;
     Ok(serde_json::to_string(&store::parse_ws_list(&list)).unwrap_or("[]".into()))
 }
 
