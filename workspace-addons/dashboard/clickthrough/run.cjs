@@ -224,6 +224,9 @@ function recorder(page, base) {
     const t = m.text();
     // Chromium logs every 4xx answer as a console error; an action a click-through expects to be refused is fine
     if (/Failed to load resource: the server responded with a status of 4\d\d/.test(t) && rec.ops.some(o => o.status >= 400 && rec.refusedOk.has(o.op))) return;
+    // Save ticket asks for the ticket's preparation; a busy computer answers 422 "is prepared when a helper is free" and
+    // the page says nothing: the ticket is saved, preparing waits (ORCH-4837)
+    if (/status of 422/.test(t) && rec.ops.at(-1)?.prepare && rec.ops.at(-1).status === 422) return;
     // a click-through that logs the browser out on purpose: every read is refused until it logs in again (ORCH-481)
     if (/Failed to load resource: the server responded with a status of 401/.test(t) && rec.signedOut) return;
     // and a wrong token it types on the login screen on purpose is refused (ORCH-1851)
@@ -237,9 +240,10 @@ function recorder(page, base) {
   page.on('response', async r => {
     const req = r.request();
     if (req.method() !== 'POST' || !r.url().startsWith(base + '/api/act')) return;
-    let op = req.headers()['x-orch-op'];
-    if (!op) try { op = JSON.parse(req.postData() || '{}').op; } catch (e) { /* not JSON */ }
-    const hit = { op, status: r.status(), text: '' };
+    let body = {};
+    try { body = JSON.parse(req.postData() || '{}'); } catch (e) { /* not JSON */ }
+    const op = req.headers()['x-orch-op'] || body.op;
+    const hit = { op, status: r.status(), text: '', prepare: op === 'run.start' && body.args?.prepare === true };
     rec.ops.push(hit);  // before any await: the console line of a 4xx comes right after the answer
     if (!ok(r.status())) try { hit.text = (await r.text()).slice(0, 200); } catch (e) { /* gone */ }
   });

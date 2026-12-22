@@ -22,9 +22,9 @@ module.exports = {
     await box.press('End');
     await box.type('lunch');
     const pick = page.locator('.chat-page [data-key="cw-pick"]');
-    // the list still shows the answer to an earlier letter for a moment: Enter only once the wanted ticket is the marked one
-    const marked = title => pick.locator('[role=option][aria-selected=true]', { hasText: title }).waitFor({ timeout: 15000 });
-    await marked('Plan the team lunch');
+    // wait for the ticket itself: the list still shows the answer to an earlier letter for a moment (ORCH-4837)
+    const listed = title => pick.locator('[role=option]', { hasText: title }).waitFor({ timeout: 15000 });
+    await listed('Plan the team lunch');
     await box.press('Enter');
     must((await page.locator('.chat-page [data-key="cw-ment"]').innerText()).includes('The helper gets the context of'), 'the pick does not say what it does');
     await box.press('End');
@@ -39,7 +39,7 @@ module.exports = {
     must(await page.locator('.chat-page .msg-bubble .chat-mchip').count() === 1, 'the sent message shows no chip for the mention');
 
     await box.fill('#table');
-    await marked('Book a table for Friday');
+    await listed('Book a table for Friday');
     await box.press('Enter');
     const ask = page.locator('.chat-page [data-key="cw-ask-own"]');
     must((await ask.innerText()).includes('This is Anna\u2019s ticket. Work on it anyway?'), 'someone else\u2019s ticket was not asked about');
