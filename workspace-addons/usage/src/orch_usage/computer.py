@@ -285,8 +285,9 @@ def import_local(root: Path, shared: Path) -> bool:
                 _write(dst, {**b, "starts": starts})
         elif n == "settings.json":
             a, b = _read(src), _read(dst)
-            if "switching" not in b and "switching" in a:
-                _write(dst, {**b, "switching": a["switching"]})
+            new = {k: a[k] for k in ("switching", "pace_order") if k in a and k not in b}
+            if new:
+                _write(dst, {**b, **new})
         # share.json and switching.json: the computer's own stay (one share, one loop memory)
     line = {
         "at": now(),
