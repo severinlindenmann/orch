@@ -62,7 +62,7 @@ its access key no longer works. The code moves the **connection**, not the files
 
 - To take the tickets along, stop orch on the old computer (`orch stop`) and copy the workspace folder **without**
   `.orch/secrets/` before you use the code. Set up other saved keys again on the new machine.
-- The new machine has a new signing key. Each workspace and phone that accepted the old one accepts the new
+- The new machine makes a new key of its own. Each workspace and phone that accepted the old one accepts the new
   fingerprint once (`orch relay key` shows it).
 
 ## 3. Keep it running after a restart
