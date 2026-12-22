@@ -29,7 +29,7 @@ class FakeRelay:
         self.offline = False  # no answer at all
         self.posts = []
 
-    def call(self, root, method, path, body=None, timeout=60):
+    def call(self, root, method, path, body=None, timeout=60, limit=None):
         if self.offline:
             e = mac.Refused("The relay can't be reached right now.")
             e.status = None
@@ -310,7 +310,7 @@ def test_a_retry_resends_the_same_bytes(ws, rig, monkeypatch):
     # the post fails after the request is stored
     real = relay.call
 
-    def flaky(root, method, path, body=None, timeout=60):
+    def flaky(root, method, path, body=None, timeout=60, limit=None):
         if path == "/v1/mac/requests" and not getattr(flaky, "done", False):
             flaky.done = True
             e = mac.Refused("no answer")
@@ -384,7 +384,7 @@ def test_a_failed_ack_brings_the_answer_again_but_the_file_lands_once(ws, rig, m
     relay.mac_answers(pub)
     real = relay.call
 
-    def no_ack(root, method, path, body=None, timeout=60):
+    def no_ack(root, method, path, body=None, timeout=60, limit=None):
         if path == "/v1/mac/results/ack":
             raise mac.Refused("The relay can't be reached right now.")
         return real(root, method, path, body, timeout)
@@ -423,6 +423,125 @@ def test_an_old_key_check_step_starts_no_round(ws, rig, monkeypatch):
     mac.collect(ws)
     assert not any(x["outer"]["action"] == "mac.check" for x in relay.requests.values())
     assert mac.status(ws).get("code") is None
+
+
+def _step(ws, relay, env, n):
+    relay.results.append({"id": f"mk_{n}", "kind": "check", "from": relay.mac.id, "to": WS, "envelope": env})
+    mac.collect(ws)
+
+
+def _start(ws, relay, pub, n):
+    """A commit from the Mac; its round id and our nonce (None when the workspace gave none)."""
+    env = relay.mac.commit(WS, pub)
+    rid = json.loads(msgsig.b64url_decode_strict(env["signed"]))["round"]
+    _step(ws, relay, env, n)
+    for r in relay.requests.values():
+        if r["outer"]["action"] == "mac.check" and not r.get("taken"):
+            r["taken"] = True
+            args = relay.mac.open_request(r["env"], ws_pub=pub)[1]["args"]
+            assert args["round"] == rid
+            return rid, msgsig.b64url_decode_strict(args["nw"])
+    return rid, None
+
+
+def test_a_new_key_check_ends_the_one_before(ws, rig):
+    """Security review ORCH-4690: a relay cannot keep several rounds and show the one whose code fits."""
+    relay, pub, _ = rig
+    first, _nw = _start(ws, relay, pub, 1)
+    second, nw = _start(ws, relay, pub, 2)
+    _step(ws, relay, relay.mac.reveal(first), 3)
+    assert mac.status(ws)["code"] is None  # the first round is over
+    _step(ws, relay, relay.mac.reveal(second), 4)
+    assert mac.status(ws)["code"]["code_a"] == relay.mac.codes(second, nw)[0]
+    _start(ws, relay, pub, 5)  # also when its code was already shown
+    assert mac.status(ws)["code"] is None
+
+
+def test_another_mac_the_relay_names_shares_the_one_open_round(ws, rig):
+    relay, pub, _ = rig
+    first, _nw = _start(ws, relay, pub, 1)
+    own = relay.mac
+    relay.mac = TestMac("ph_othermac01")
+    _start(ws, relay, pub, 2)
+    relay.mac = own
+    _step(ws, relay, own.reveal(first), 3)
+    assert mac.status(ws)["code"] is None
+    assert len(mac.load(ws)["check_starts"]) == 2
+
+
+def test_a_key_check_ends_10_minutes_after_its_first_step(ws, rig, monkeypatch):
+    relay, pub, _ = rig
+    real, shift = mac._now_ms, [0]
+    monkeypatch.setattr(mac, "_now_ms", lambda: real() + shift[0])
+    rid, _nw = _start(ws, relay, pub, 1)
+    with mac.locked(ws) as st:  # the reveal is new, the round is old
+        st["rounds"][rid]["at_ms"] -= mac.ROUND_MS
+    _step(ws, relay, relay.mac.reveal(rid), 2)
+    assert mac.status(ws)["code"] is None
+    rid, nw = _start(ws, relay, pub, 3)
+    _step(ws, relay, relay.mac.reveal(rid), 4)
+    assert mac.status(ws)["code"]
+    shift[0] = mac.ROUND_MS + 1000
+    with pytest.raises(mac.Refused, match="No key check waits"):
+        mac.check_code_b(ws, relay.mac.codes(rid, nw)[1])
+
+
+def test_only_a_few_key_checks_start_in_an_hour(ws, rig, monkeypatch):
+    relay, pub, _ = rig
+    real, shift = mac._now_ms, [0]
+    monkeypatch.setattr(mac, "_now_ms", lambda: real() + shift[0])
+    for n in range(mac.CHECKS_PER_HOUR):
+        rid, nw = _start(ws, relay, pub, n)
+        assert nw
+    assert _start(ws, relay, pub, 20)[1] is None  # over the limit: no nonce
+    _step(ws, relay, relay.mac.reveal(rid), 21)  # and the open round still works
+    assert mac.status(ws)["code"]["code_a"] == relay.mac.codes(rid, nw)[0]
+    with mac.locked(ws) as st:
+        st["rounds"][rid]["state"] = "failed"
+    assert mac.status(ws)["check_wait_s"] > 0
+    with pytest.raises(mac.Refused, match="Too many key checks"):
+        mac.check_code_b(ws, "123456")
+    shift[0] = mac.HOUR_MS + 1000
+    assert mac.status(ws)["check_wait_s"] is None
+    shift[0] = 0
+    with mac.locked(ws) as st:  # the same an hour later, for a commit made then
+        st["check_starts"] = [t - mac.HOUR_MS for t in st["check_starts"]]
+    assert _start(ws, relay, pub, 22)[1]
+    assert len(mac.load(ws)["check_starts"]) == 1
+
+
+def test_a_failed_send_still_counts_and_an_older_state_file_works(ws, rig, monkeypatch):
+    relay, pub, _ = rig
+    p = mac._state_path(ws)
+    st = json.loads(p.read_text(encoding="utf-8")) if p.exists() else mac._empty()
+    st.pop("check_starts", None)  # written before the limit existed
+    p.write_text(json.dumps(st), encoding="utf-8")
+
+    def lost(*a, **k):
+        raise mac.Refused("The relay can't be reached right now.")
+
+    monkeypatch.setattr(mac, "_post", lost)
+    for n in range(mac.CHECKS_PER_HOUR + 3):  # the relay may have the nonce although it says no
+        _step(ws, relay, relay.mac.commit(WS, pub), n)
+    st = mac.load(ws)
+    assert len(st["check_starts"]) == len(st["rounds"]) == mac.CHECKS_PER_HOUR
+
+
+def test_a_long_answer_list_is_cut_and_read_with_a_limit(ws, rig, monkeypatch):
+    relay, _pub, _ = rig
+    seen = {}
+
+    def call(root, method, path, body=None, timeout=60, limit=None):
+        if path.startswith("/v1/mac/results?"):
+            seen["limit"] = limit
+            return 200, {"items": ["odd"] + [{"id": f"mr_{i}", "kind": "relay"} for i in range(200)]}
+        if path == "/v1/mac/results/ack":
+            seen["acked"] = len(body["ids"])
+        return relay.call(root, method, path, body, timeout)
+
+    monkeypatch.setattr(mac, "_call", call)
+    mac.collect(ws)
+    assert seen == {"limit": mac.RESULTS_BYTES, "acked": mac.RESULTS_MAX - 1}
 
 
 def test_files_put_takes_only_the_own_tickets_files_or_plain_workspace_files(ws, monkeypatch):

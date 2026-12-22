@@ -73,7 +73,10 @@ raw 32-byte Ed25519 key, the Mac's its 33-byte compressed P-256 key.
    workspace accepts the Mac's sign key only when B matches its own B for that round, within 10 minutes. A wrong B ends the
    round on the workspace side too, and both sides list the failed round.
 
-The relay gets one guess per round (1 in a million) on each side. A Mac that shows "does not match" never shows a code B,
+The relay gets one guess per round (1 in a million) on each side. So that it cannot collect rounds and pick the one that
+fits, the workspace keeps **one** round open, whatever Mac it is for (a new commit ends the one before), counts the 10
+minutes from the commit it received (a later reveal shows no code), and answers at most 5 commits an hour; a commit over
+that gets no nonce and leaves the open round as it is. A Mac that shows "does not match" never shows a code B,
 so there is nothing to type into the workspace by mistake, and two Macs cannot be mixed up (each round has its id). A
 changed sign key on either side stops all requests between the two until the person checks again. The result is kept by
 fingerprint: on the Mac per workspace, on the workspace per Mac. Vectors (`mac-check-v1.json`): four rounds, with a

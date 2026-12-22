@@ -201,8 +201,9 @@ def call_json(
     timeout: float = 120,
     redirects: bool = True,
     retry: bool = True,
+    limit: int | None = None,
 ):
-    status, raw = call(method, url, headers, body, timeout, redirects=redirects, retry=retry)
+    status, raw = call(method, url, headers, body, timeout, limit=limit, redirects=redirects, retry=retry)
     if not raw:
         return status, None
     try:

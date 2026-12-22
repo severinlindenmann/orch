@@ -2,6 +2,11 @@
 by Personal's This Mac part is refused at the one door every relay upload passes (relay.scan_blob), also
 as a copy under another name, and the phone view keeps it as on the computer only."""
 
+import io
+import tarfile
+import tomllib
+from types import SimpleNamespace
+
 import pytest
 
 from orch import macheld, phone_view, relay
@@ -77,3 +82,78 @@ def test_a_file_from_this_mac_is_never_shared_by_link(tmp_path):
         publish.pack(copy.parent, root=tmp_path, name="demo")
     copy.write_bytes(PNG + b"x")  # other bytes: shared as before
     assert publish.check(tmp_path, copy)["kind"] == "file"
+
+
+@pytest.mark.parametrize("reach", [None, "private", "public"])
+@pytest.mark.parametrize("auth", [None, True, False])
+def test_an_app_manifest_from_this_mac_is_held_with_every_override(tmp_path, reach, auth):
+    """Security review ORCH-4688: --reach and the sign-in options rewrite app.toml; the file as it came from
+    the Mac is checked before that, also when the override changes nothing."""
+    from orch import publish
+
+    (tmp_path / ".orch").mkdir()
+    app = tmp_path / "site"
+    app.mkdir()
+    (app / "index.html").write_text("hello", encoding="utf-8")
+    manifest = b'name = "demo"\r\nstack = "static"\r\nreach = "private"\r\n# a private line\r\n'
+    (app / "app.toml").write_bytes(manifest)
+
+    def packed():
+        return publish.pack(app, reach, auth, root=tmp_path, name="demo")
+
+    with tarfile.open(fileobj=io.BytesIO(packed())) as tar:  # not held: goes, with the override
+        sent = tomllib.loads(tar.extractfile("app.toml").read().decode("utf-8"))
+    assert sent["reach"] == (reach or "private") and sent.get("auth") == auth
+    macheld.add(tmp_path, manifest, "app.toml")
+    with pytest.raises(Refused, match="app.toml: This file came from your Mac") as e:
+        packed()
+    assert getattr(e.value, "mac_held", False)
+    (tmp_path / ".orch" / "local" / "mac-held.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(Refused, match="cannot read its list"):
+        packed()
+
+
+def test_values_of_an_env_file_from_this_mac_are_held(tmp_path, monkeypatch):
+    """`orch publish env set --from <file>` sends values out of the file: the file is checked first."""
+    from orch import cli_clients, publish
+
+    (tmp_path / ".orch").mkdir()
+    env = tmp_path / "settings.env"
+    env.write_bytes(b"COLOR=blue\r\nSIZE=big\r\n")
+
+    def values(names):
+        return publish.env_values(names, str(env), None, None, tmp_path)
+
+    assert values([]) == {"COLOR": "blue", "SIZE": "big"}
+    macheld.add(tmp_path, env.read_bytes(), env.name)
+    for names in ([], ["COLOR"]):
+        with pytest.raises(Refused, match="came from your Mac"):
+            values(names)
+    sent = []
+    monkeypatch.setattr(publish, "_api", lambda *a, **k: sent.append(a))
+    args = SimpleNamespace(esub="set", app="demo", names=[], from_file=str(env))
+    with pytest.raises(Refused, match="came from your Mac"):  # the command itself checks too
+        cli_clients._run_env(args, tmp_path, None)
+    assert not sent
+    (tmp_path / ".orch" / "local" / "mac-held.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(Refused, match="cannot read its list"):
+        values([])
+
+
+@pytest.mark.parametrize("data", [b"one private line\r\n", b"one private line\n", b"one private line"])
+def test_a_mac_file_piped_as_a_value_is_held(tmp_path, data):
+    from orch import publish
+
+    (tmp_path / ".orch").mkdir()
+
+    def value():
+        pipe = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8")
+        return publish.env_values(["NOTE"], None, pipe, None, tmp_path)
+
+    assert value() == {"NOTE": "one private line"}
+    macheld.add(tmp_path, data, "note.txt")
+    with pytest.raises(Refused, match="came from your Mac"):
+        value()
+    (tmp_path / ".orch" / "local" / "mac-held.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(Refused, match="cannot read its list"):
+        value()
