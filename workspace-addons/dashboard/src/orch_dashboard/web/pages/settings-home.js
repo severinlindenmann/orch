@@ -320,6 +320,12 @@ async function ownClick(el) {
   }
   render();
 }
+// A Turn on elsewhere (All add-ons, its settings page, its page while it is off) comes here, to its card (ORCH-4743).
+async function ownOpenCard(name) {
+  shFilter = 'all'; shQuery = '';  // its row is never hidden by an old filter
+  if (location.hash !== '#settings/addons') location.hash = '#settings/addons';
+  await ownClick({dataset:{ownAct:'open', name}});
+}
 if (typeof document === 'object' && document?.addEventListener) {
   document.addEventListener('click', e => { const el = e.target?.closest?.('[data-own-act]'); if (el && !el.disabled) { e.preventDefault(); ownClick(el); } });
 }
