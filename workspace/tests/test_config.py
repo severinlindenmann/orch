@@ -153,6 +153,17 @@ def test_init_yes_says_when_no_helper_is_signed_in(proj, run, fake_path):
     line = "is not signed in yet: run claude auth login, or pick another helper in Settings > Helper."
     body = [x for x in out.splitlines() if not x.startswith("Next:")]
     assert body[-1].endswith(line), out
+    assert out.rstrip().endswith("Next: sign in to your helper first: claude auth login")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="shell script stubs")
+def test_init_names_the_sign_in_before_the_starter_task(proj, run, fake_path):
+    """ORCH-4887: "Next: ... orch run start" stood right under "is not signed in yet"."""
+    _signed_out_claude(fake_path)
+    code, out, err = run("init", "--yes", "--starter")
+    assert code == 0 and "Starter task" in out, (code, out, err)
+    assert "orch run start" not in out
+    assert out.rstrip().endswith("Next: sign in to your helper first: claude auth login")
 
 
 def test_init_nothing_found(proj, run, fake_path):

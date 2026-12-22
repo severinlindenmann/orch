@@ -162,6 +162,11 @@ def _init(data, args) -> str:
     from orch import config
     from orch import init as init_mod
 
+    if getattr(args, "_signin_first", False):  # the starter task is named above; its helper cannot start yet
+        from orch import health
+
+        how = health.sign_in_command(config.agent_name(args.orch_root) or "")
+        return f"sign in to your helper first: {how}" if how else "sign in to your helper first"
     # local tickets work after any init; the dashboard is an optional line, never the next step
     if (data or {}).get("starter") and config.agent_name(args.orch_root):  # dashboard Start, or the helper
         return f"start the starter task to fill in the workspace profile: orch run start {data['starter']}"

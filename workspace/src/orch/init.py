@@ -283,10 +283,7 @@ def _login_works(name: str) -> tuple[bool | None, str | None]:
         if not binary:
             return None, None
         works, _ = health.ask(binary, {**r, "timeout": 5})
-        a = adapters.load(name)
-        renew = ((a.get("login") or {}).get("renew")) or []
-        how = r.get("sign_in") or (" ".join([r["command"][0], *renew]) if renew else None)
-        return works, how
+        return works, health.sign_in_command(name)
     return None, None
 
 

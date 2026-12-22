@@ -1674,6 +1674,7 @@ def run(args: argparse.Namespace) -> None:
             if note := init_mod.signin_note(root):  # ORCH-4159: the picked helper is not signed in yet
                 more.append(note)
                 text.append(note)
+                args._signin_first = True  # Next: the sign-in, not a start that is refused (ORCH-4887)
         except (EOFError, KeyboardInterrupt):  # Ctrl-D / Ctrl-C at a question: no traceback
             raise init_mod.stopped(
                 "Stopped. orch is set up in this folder; the rest was skipped. Run orch init again to finish."
