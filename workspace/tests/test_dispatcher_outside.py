@@ -1,12 +1,10 @@
 """Security review of the Backlog refill (ORCH-4799, ORCH-4803): work from outside never starts by itself.
 
-With `workflow.ready_low` set, a dispatcher pass moves tickets from Backlog to Ready and may start them. A ticket
-that was made from outside, or holds words from outside, stays in Backlog until a person starts it. One test per way
-in, each through the code that really makes the ticket."""
+With `workflow.ready_low` set, a dispatcher pass moves tickets from Backlog to Ready and may start them. A
+ticket that was made from outside, or holds words from outside, stays in Backlog until a person starts it. One
+test per way in, each through the code that really makes the ticket."""
 
 from __future__ import annotations
-
-import json
 
 import pytest
 from test_dispatcher import NOW, _refill_on, _status, calm, starts  # noqa: F401 - fixtures
@@ -186,12 +184,22 @@ def test_a_task_taken_from_the_relay_is_marked_in_its_first_write(proj, run, rel
     assert made == [True]
 
 
-def test_a_problem_report_from_the_relay_is_marked(proj, monkeypatch, made, tmp_path):
+def test_a_finished_ticket_a_workspace_writes_to_again_stays_in_backlog(proj, run, rel, calm, starts):  # noqa: F811
+    connect(run, rel)
+    _refill_on(proj)
+    tid = _backlog(proj, status="done")
+    relay._route_peer_text(proj, msg("m_again00000000001", "text", {"text": "One more thing"}), force=tid)
+    assert _status(proj, tid) == "open" and tickets.load(proj, tid)["ext"]["relay"]["outside"] is True
+    assert _pass(proj) == [] and _status(proj, tid) == "open"
+
+
+@pytest.mark.parametrize("sender", ['{"id": "p_1", "from_name": "Rigi"}', "broken"])
+def test_a_problem_report_from_the_relay_is_marked(proj, monkeypatch, made, tmp_path, sender):
     from orch import relay_problems, report_tickets
 
     folder = tmp_path / "r-1222-1400-ab"
     folder.mkdir()
-    (folder / relay_problems.FROM).write_text(json.dumps({"id": "p_1", "from_name": "Rigi"}))
+    (folder / relay_problems.FROM).write_text(sender)
     monkeypatch.setattr(report_tickets, "find", lambda root: [folder])
     monkeypatch.setattr(report_tickets, "_relay_pass", lambda *a: {})
     monkeypatch.setattr(report_tickets, "_manifest", lambda f: {"about": "feature"})

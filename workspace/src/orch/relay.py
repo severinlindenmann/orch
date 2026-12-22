@@ -6211,6 +6211,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
         if mid in r.get("messages", []):
             return tickets.NO_WRITE
         r["messages"] = [*r.get("messages", []), mid][-50:]
+        r["outside"] = True  # stays when the id drops off the list (dispatcher.refill)
         _keep_line(r, got)
         tickets.add_history(t, by, line, "relay")
         if t.get("status") == "done":  # Review/Done: the other workspace has more on it
