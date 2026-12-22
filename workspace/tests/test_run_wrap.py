@@ -371,14 +371,16 @@ def test_a_continued_conversation_counts_as_used_now(proj, run, tmp_path, monkey
     old = "f88ec2ca-0930-42dd-9d5e-00fbbd59067d"
     tickets.record_session(proj, tid, "claude", old, runs.host())
 
+    before = runs._iso(time.time() - 3 * 3600)  # over a day old it would start fresh (ORCH-4721)
+
     def stamp(t):
-        t["sessions"][0]["last_used"] = "2026-01-01T00:00:00Z"
+        t["sessions"][0]["last_used"] = before
 
     tickets.apply_op(proj, tid, stamp, by=tickets.SYSTEM)
     assert run("run", "start", tid, "--mode", "oneshot")[0] == 0
     _wait(proj, tid)
     s = tickets.load(proj, tid)["sessions"][0]
-    assert s["id"] == old and s["last_used"] > "2026-01-01T00:00:00Z"
+    assert s["id"] == old and s["last_used"] > before
 
 
 def test_a_stop_we_asked_for_is_not_logged_as_an_error(proj, run, tmp_path, monkeypatch):
