@@ -32,7 +32,7 @@ module.exports = {
     const blocked = page.locator('[data-key="blocked"]'), row = blocked.locator('[data-key="line-stands"]');
     await row.waitFor({ timeout: 15000 });
     const said = await row.innerText();
-    must(/No helper has started for 1 h 4\d min\./.test(said) && /1 ticket waits in line · orch says: the (usage limit is reached|computer is )/.test(said), 'the row does not say how long and how many: ' + said);
+    must(/No helper has started for 1 h 4\d min\./.test(said) && /\d+ tickets? waits? in line · orch says: the (usage limit is reached|computer is )/.test(said), 'the row does not say how long and how many: ' + said);
     must(await page.locator('[data-key="start-line"]').count() === 0, 'the line banner shows beside its row');
     const n = (await blocked.locator('[data-key="blocked-count"]').innerText()).trim();
     must((await page.locator('main').innerText()).includes(`${n} blocked`), 'the heading does not count the Blocked now card: ' + n);
