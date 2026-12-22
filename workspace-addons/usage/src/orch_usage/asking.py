@@ -100,7 +100,7 @@ def ask(
     allowed = [
         a
         for a in accounts
-        if (a["on"] or (spends and a["type"] == "api-key"))
+        if ((a["on"] and not a.get("removed")) or (spends and a["type"] == "api-key"))
         and (not a["rule"].get("for") or kind in a["rule"]["for"])
     ]
     if provider is not None:
