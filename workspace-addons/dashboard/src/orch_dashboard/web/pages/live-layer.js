@@ -454,6 +454,11 @@ function liveLayerModel() {
   if (!liveLayer || (ws && liveLayerWs !== ws)) { liveLayer = liveLayerRead(liveLayerStore(), ws, liveLayerFirstPlace(window.innerWidth, window.matchMedia('(max-width: 720px)').matches)); liveLayerWs = ws; }  // a state without its name (an answer in between) keeps the layer
   return liveLayer;
 }
+// Where the panel stands on this page: put away while the page itself shows its chat (chatfollow.js, ORCH-4701).
+function liveLayerAt(s) {
+  const where = liveLayerWhere(s, liveLayerPhone());
+  return typeof chatFollowAside === 'function' && chatFollowAside(s, where) ? 'bar' : where;
+}
 function liveLayerPage() {
   return addons().find(a => a.page?.live_session === true) || null;
 }
@@ -560,6 +565,7 @@ function liveDockHost() {
   return host;
 }
 function liveLayerDo(act, after) {
+  if (['open', 'place', 'select', 'split'].includes(act.type) && typeof chatFollowOpened === 'function') chatFollowOpened();
   const before = liveLayerModel(), stepped = liveLayerStep(before, act, liveLayerPhone());
   if (stepped === before) return;
   liveLayerActed = Date.now();
@@ -578,7 +584,7 @@ function liveLayerDo(act, after) {
 // gets its own chip there (ORCH-1684). Told after every change of the layer, and when a paint changes what fits.
 let liveLayerTold = '';
 function liveLayerTell(s, always) {
-  const mode = liveLayerWhere(s, liveLayerPhone());
+  const mode = liveLayerAt(s);
   const shown = s.panes.length && mode !== 'bar' && mode !== 'side' ? [...liveLayerView(s, mode).shown] : null;
   const detail = {mode, panes:[...s.panes], shown}, key = JSON.stringify(detail);
   if (!always && key === liveLayerTold) return;
@@ -588,7 +594,7 @@ function liveLayerTell(s, always) {
 // After Add beside: the panes that found no room are named (ORCH-1659: at 1280 the third quietly hid one). Said to a
 // screen reader only: the bar shows each of them as a chip, so no toast lies over the page's cards (ORCH-1684).
 function liveBesideSay(s) {
-  const where = liveLayerWhere(s, liveLayerPhone());
+  const where = liveLayerAt(s);
   if (liveLayerPhone() || where === 'bar' || where === 'side' || !s.panes.length) return;
   const v = liveLayerView(s, where);
   // a quiet pane folded because the page behind has cards to answer (ORCH-261) did not lose its place for lack of room
@@ -964,11 +970,13 @@ function liveOkFill(box, id, live) {
   if (!term) btns.push(h('button', {type:'button', className:'btn ghost sm', 'data-live-view':'term', 'data-session':id, 'data-key':'live-ok-term'}, 'Open terminal'));
   if (btns.length) box.append(h('div', {className:'live-ask-opts'}, ...btns));
 }
-// the page beside the panel is this ticket's own and shows its question card (not on a phone: the panel covers the page)
+// the page beside the panel shows this ticket's question card: the ticket's own page, or Review with its question on
+// top (not on a phone: the panel covers the page)
 function liveAskOnPage(id) {
   if (typeof liveLayerPhone === 'function' && liveLayerPhone()) return false;
-  if (typeof chatFollowPage !== 'function' || route().kind !== 'ticket' || chatFollowPage() !== id) return false;
-  const card = document.querySelector('main .next-question');
+  if (typeof chatFollowPage !== 'function' || chatFollowPage() !== id) return false;
+  const onTicket = route().kind === 'ticket', onReview = typeof reviewListCur === 'string' && reviewListCur.startsWith('core:q:' + id + ':');
+  const card = onTicket ? document.querySelector('main .next-question') : onReview ? document.querySelector('main .swipe-card:not(.under):not(.under2)') : null;
   return !!card && card.getClientRects().length > 0;
 }
 function liveAskFill(box, id) {
@@ -1240,7 +1248,7 @@ function liveLayerView(s, where) {
 // Paints the dock when something it shows changed; a state poll that changes nothing leaves it alone (no flicker, the
 // keyboard place and any open menu stay).
 function liveLayerPaint() {
-  const host = liveDockHost(), s = liveLayerModel(), where = liveLayerWhere(s, liveLayerPhone());
+  const host = liveDockHost(), s = liveLayerModel(), where = liveLayerAt(s);
   const shown = s.panes.map(liveLayerSession).map(x => x && [x.key, x.title, x.running, x.pill?.textContent || '', !!x.ended, x.live?.status || '', typeof liveEndModel === 'function' ? (m => [m.busy, m.hung])(liveEndModel(x.live)) : null, x.ended && typeof liveHistData === 'object' ? JSON.stringify(liveHistData.get(x.id)?.data || null) : '']);
   const v = s.panes.length && where !== 'bar' && where !== 'side' ? liveLayerView(s, where) : null;
   const key = JSON.stringify([where, typeof chatFollowSig === 'function' ? chatFollowSig() : '', typeof oneChatSpoken === 'function' ? s.panes.map(k => oneChatSpoken(ticketOf(k))) : '', s.menu, s.panes, s.tree, s.cur, shown, liveRen, v && [v.shown, v.narrow, v.compact, v.tight, v.crowded, v.pins.filter(k => s.panes.includes(k)), v.others], liveLayerName(), liveLayerPage()?.name, typeof liveHistKey === 'function' ? liveHistKey() : null, typeof window.liveStartKey === 'function' ? window.liveStartKey() : null, typeof window.liveModelKey === 'function' ? window.liveModelKey(s.panes) : null, typeof window.livePermKey === 'function' ? window.livePermKey() : null, typeof liveGroupKey === 'function' ? liveGroupKey(s.panes) : null, typeof window.liveVoiceKey === 'function' ? window.liveVoiceKey() : null, typeof window.liveEndKey === 'function' ? window.liveEndKey() : null, typeof window.liveStoppedKey === 'function' ? window.liveStoppedKey(s.panes) : null, liveBootPaintKey()]);
@@ -1282,7 +1290,7 @@ function liveLayerPaint() {
     if (shared) {
       // the shared bar goes after the panel in the dock (on top in full screen) and carries Open and Place at its end
       if (!keepBar || keepBar.parentNode !== host) shared.mount(host, {docked:true});
-      shared.end(() => [liveBarEnd(liveLayerWhere(liveLayerModel(), liveLayerPhone()), liveLayerModel())]);
+      shared.end(() => [liveBarEnd(liveLayerAt(liveLayerModel()), liveLayerModel())]);
     }
     if (typing) {
       const box = host.querySelector(`[data-live-msg-text="${typing.replace(/["\\]/g, '')}"]`);
@@ -1494,7 +1502,7 @@ window.LiveLayer = {
   place(mode) { liveLayerDo({type:'place', mode}); },
   beside(key) { const id = liveLayerSession(key)?.id || key; liveLayerFromTile(id); liveLayerDo({type:liveLayerPhone() ? 'open' : 'beside', key:id}); },  // a wall tile's Add beside
   pin(key) { return liveLayerPin(liveLayerSession(key)?.id || key); },
-  get mode() { return liveLayerWhere(liveLayerModel(), liveLayerPhone()); },
+  get mode() { return liveLayerAt(liveLayerModel()); },
   get panes() { return [...liveLayerModel().panes]; },
   get pins() { return liveLayerPins(); },
 };

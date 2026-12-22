@@ -60,6 +60,14 @@ function chatFollow() {
   chatFollowWas = want; chatFollowHeld = held; chatFollowLook = step.look;
   if (step.go) liveLayerDo({type:'follow', key:step.go, open:step.open});
 }
+// A chat stands once on a page: where the page shows the same conversation itself (the Chat page, Review's Chat tab, a
+// Space's Chat tab) the panel is put away, and it is back on the next page. Opened by the person there, it stays.
+let chatOpenedAt = '';
+const chatFollowOpened = () => { chatOpenedAt = location.hash; };
+function chatFollowAside(s, where) {
+  if (snapshot || where !== 'right' || s.panes.length !== 1 || chatOpenedAt === location.hash || liveViewOf(s.cur) === 'term') return false;
+  return !!document.querySelector('main [data-live-body="' + CSS.escape(s.cur) + '"]');
+}
 const chatFollowSig = () => chatFollowLook + '|' + chatFollowWas;
 // The line under the panel's head: what the chat does (follows, pinned), the other chats and Pin; or what the page shows.
 function chatFollowBar(key, menu) {

@@ -108,6 +108,7 @@ module.exports = {
     await words.fill('One draft everywhere');
     await open('#chat/' + a.id);
     await page.locator('.chat-page [data-one-chat]', { hasText: a.text }).waitFor({ timeout: 15000 });
+    await panel.waitFor({ state: 'detached', timeout: 10000 }).catch(() => { throw new Error('the same chat stands twice on the Chat page'); });
     must(await page.locator('.chat-page [data-live-msg-text]').inputValue() === 'One draft everywhere', 'the words typed in the panel are not on the Chat page');
     await page.locator('.chat-page [data-live-msg-text]').fill('');
     await page.locator('.chat-list [data-chat-filter="spaces"]').click();
@@ -117,6 +118,7 @@ module.exports = {
     await shot('chat-page-filter', page.locator('.chat-page'));
     await page.locator('.chat-list [data-chat-filter="all"]').click();
     await go(a);
+    await shows(a, 'the panel did not come back after the Chat page');
 
     // a phone: Chat in the top bar opens the page's chat over the whole screen
     await page.setViewportSize({ width: 390, height: 844 });
