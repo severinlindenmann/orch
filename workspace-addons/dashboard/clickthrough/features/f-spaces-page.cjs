@@ -42,12 +42,12 @@ module.exports = {
     must((await later.innerText()).includes('Ask the parents for the forms'), 'the to-do is not under Later after a reload');
 
     // open it in place and write its note (saved when the box is left)
-    await page.getByRole('button', { name: 'Ask the parents for the forms' }).click();
+    await page.getByRole('button', { name: 'Ask the parents for the forms', exact: true }).click();
     const note = page.locator('textarea[data-sp-note]');
     await note.fill('Forms are on the school website.');
     await act('space.todo', () => note.evaluate(n => n.blur()));
     await reload();
-    await page.getByRole('button', { name: 'Ask the parents for the forms' }).click();
+    await page.getByRole('button', { name: 'Ask the parents for the forms', exact: true }).click();
     must(await page.locator('textarea[data-sp-note]').inputValue() === 'Forms are on the school website.', 'the note is gone after a reload');
 
     // rename the space from its ⋯ menu

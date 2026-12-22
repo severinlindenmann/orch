@@ -1,5 +1,5 @@
 /* The shared file viewer: one wide dialog for every kind of ticket file (picture, PDF, web page, table, spreadsheet,
-   note, code, text or log, sound, video, archive). × Close and Esc close it (a click beside it does nothing, O-02); ← → move between the
+   note, code, notebook, text or log, sound, video, archive). × Close and Esc close it (a click beside it does nothing, O-02); ← → move between the
    files of the list; Open in new tab, Download and Copy link are always there. Text is only ever added with
    textContent, a web page only inside a sandboxed frame. */
 (() => {
@@ -7,12 +7,12 @@
   const EXT = {
     image: /^(png|jpe?g|gif|webp|svg)$/, pdf: /^pdf$/, page: /^html?$/, table: /^(csv|tsv)$/, xlsx: /^xlsx$/,
     md: /^(md|markdown)$/, code: /^(json|jsonl|py|js|ts|css|xml|ya?ml|toml|ini|sh|sql|cfg|conf)$/, text: /^(txt|log)$/,
-    audio: /^(m4a|aac|mp3|wav|caf|ogg|oga)$/, video: /^(mp4|webm|mov|m4v|ogv)$/, zip: /^zip$/
+    audio: /^(m4a|aac|mp3|wav|caf|ogg|oga)$/, video: /^(mp4|webm|mov|m4v|ogv)$/, zip: /^zip$/, notebook: /^ipynb$/
   };
   const extOf = name => (/\.([^./]+)$/.exec(String(name || ''))?.[1] || '').toLowerCase();
   const kindOf = name => Object.keys(EXT).find(k => EXT[k].test(extOf(name))) || 'other';
   const WORD = {image:'Picture', pdf:'PDF', page:'Website', table:'Table', xlsx:'Spreadsheet', md:'Note', code:'Code', text:'Text',
-    audio:'Sound', video:'Video', zip:'Archive', other:'File'};
+    audio:'Sound', video:'Video', zip:'Archive', notebook:'Notebook', other:'File'};
   // ORCH-524: the file's time and size go in the link, so the browser keeps the file and never asks again (the
   // server says so for a link with `v`); a new version of the file has another time or size and so a new link.
   const stampOf = f => [f?.mtime || '', Number.isFinite(f?.size) && f.size >= 0 ? String(f.size) : ''].filter(Boolean).join('~').slice(0, 64);
@@ -334,6 +334,60 @@
     stage.append(wrap);
     ctx.facts(i.count + (i.count === 1 ? ' file inside' : ' files inside'));
   };
+  // ORCH-3941: a Jupyter notebook (.ipynb) as its cells: Markdown cells rendered (renderMd: HTML stays text), code
+  // cells highlighted with their run number, outputs as plain text and PNG, JPEG or GIF pictures. Nothing in it runs:
+  // an HTML or script output is never rendered, only its plain-text form when the notebook has one.
+  const NB_CELLS = 500, NB_OUT = 20000, NB_PIC = /^image\/(png|jpeg|gif)$/;
+  const nbText = v => (Array.isArray(v) ? v.map(String).join('') : typeof v === 'string' ? v : '');
+  function renderNotebook(nb, f = {}) {
+    const root = el('article', 'fv-md fv-nb');
+    const cells = Array.isArray(nb?.cells) ? nb.cells : [];
+    const lang = String(nb?.metadata?.kernelspec?.language || nb?.metadata?.language_info?.name || 'python').toLowerCase();
+    const hl = lang.startsWith('py') ? 'py' : /^(bash|sh|shell)$/.test(lang) ? 'sh' : 'js';
+    const out = text => { const pre = el('pre', 'fv-nb-out'); pre.textContent = text.length > NB_OUT ? text.slice(0, NB_OUT) + '\n…' : text; return pre; };
+    cells.slice(0, NB_CELLS).forEach(c => {
+      const src = nbText(c?.source).slice(0, NB_OUT * 5);  // a huge cell never freezes the page
+      if (c?.cell_type === 'markdown') { const md = renderMd(src, f); md.className = 'fv-nb-md'; root.append(md); return; }
+      const cell = el('section', 'fv-nb-cell');
+      if (c?.cell_type === 'code') {
+        const n = Number.isInteger(c.execution_count) ? String(c.execution_count) : ' ';
+        cell.append(el('p', 'meta fv-nb-n', 'In [' + n + ']'));
+        const pre = el('pre', 'fv-nb-in');
+        src.replace(/\r\n?/g, '\n').split('\n').forEach((l, i) => { if (i) pre.append('\n'); pre.append(highlight(l, hl)); });
+        cell.append(pre);
+        (Array.isArray(c.outputs) ? c.outputs : []).forEach(o => {
+          if (o?.output_type === 'stream') { cell.append(out(nbText(o.text))); return; }
+          if (o?.output_type === 'error') { cell.append(out(String(o.ename || 'Error') + ': ' + String(o.evalue || ''))); return; }
+          const data = o?.data && typeof o.data === 'object' ? o.data : {};
+          const pic = Object.keys(data).find(k => NB_PIC.test(k));
+          const b64 = pic ? nbText(data[pic]).replace(/\s+/g, '') : '';
+          if (b64 && /^[A-Za-z0-9+/]+=*$/.test(b64)) { const img = el('img', 'fv-nb-pic'); img.alt = 'Output picture'; img.src = 'data:' + pic + ';base64,' + b64; cell.append(img); }
+          else if (data['text/plain'] !== undefined) cell.append(out(nbText(data['text/plain'])));
+          else if (Object.keys(data).length) cell.append(el('p', 'meta', 'This output shows only in Jupyter.'));
+        });
+      } else cell.append(out(src));
+      root.append(cell);
+    });
+    if (!cells.length) root.append(el('p', 'meta', 'This notebook has no cells.'));
+    if (cells.length > NB_CELLS) root.append(el('p', 'meta', 'Showing the first ' + NB_CELLS + ' cells. Download the notebook to see all of them.'));
+    return root;
+  }
+  R.notebook = async (f, stage, ctx) => {
+    const text = await fetchText(urlOf(f));
+    let nb;
+    try { nb = JSON.parse(text); } catch (_) { codeView(stage, text, f, 'json'); return; }  // not a notebook after all: its text
+    const n = Array.isArray(nb?.cells) ? nb.cells.length : 0;
+    ctx.facts(n + (n === 1 ? ' cell' : ' cells'));
+    const bar = el('div', 'fv-bar'), body = el('div', 'fv-panel');
+    let source = false;
+    const toggle = btn('Source', 'outline sm', () => {
+      source = !source; toggle.textContent = source ? 'Rendered' : 'Source';
+      body.replaceChildren(source ? Object.assign(el('pre', 'fv-source'), {textContent: JSON.stringify(nb, null, 1)}) : renderNotebook(nb, f));
+    });
+    bar.append(toggle);
+    body.append(renderNotebook(nb, f));
+    stage.append(bar, body);
+  };
   function fail(stage, f, large, plain) {
     stage.replaceChildren();
     const box = el('div', 'fv-fallback');
@@ -530,5 +584,5 @@
     if (!render) { fail(body, f, f.size > 25 * 1048576, true); ready(); return; }
     Promise.resolve().then(() => render(f, body, ctx)).then(ready).catch(e => { if (host._fvToken !== mine) return; const b = el('div', 'fv-body'); fail(b, f, e && e.large); host.replaceChildren(b); });
   }
-  window.FileViewer = {open: show, inline, thumb, kindOf, word: k => WORD[k], urlOf, stampOf, extOf, parseDelimited, renderMd, linkText, linkify, webUrl};
+  window.FileViewer = {open: show, inline, thumb, kindOf, word: k => WORD[k], urlOf, stampOf, extOf, parseDelimited, renderMd, renderNotebook, linkText, linkify, webUrl};
 })();

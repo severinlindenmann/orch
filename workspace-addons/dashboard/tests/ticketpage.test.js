@@ -117,7 +117,9 @@ test('Send back on the ticket page opens the feedback box: words, screenshots, f
   assert.ok(opts, 'the shared feedback box opens');
   assert.equal(opts.sendLabel, 'Keep working');
   assert.equal(opts.voice, true, 'a Record button');
-  for (const kind of ['png', 'webm', 'm4a', 'ogg', 'md']) assert.ok(opts.accept.includes(kind), kind);
+  assert.equal(opts.accept, '*', 'any type (ORCH-3941)');
+  for (const kind of ['png', 'webm', 'm4a', 'ogg', 'md', 'html', 'zip']) assert.ok(!opts.refuse.includes(kind), kind);
+  for (const kind of ['exe', 'docm', 'doc']) assert.ok(opts.refuse.includes(kind), kind);
   assert.equal(opts.maxBytes, 25 * 1024 * 1024, 'the same limit as every ticket file');
   assert.ok(nodes(editor).some(n => n.tag === 'p' && n.children.includes('What should change?')));
   // words only: one ticket.changes, nothing attached

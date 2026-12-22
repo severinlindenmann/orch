@@ -356,6 +356,16 @@ def test_the_same_name_from_another_workspace_is_refused(ws, run, tmp_path, monk
     assert code == 2, out + err
 
 
+def test_the_cards_hash_for_a_name_that_is_not_here_says_so(ws, run):
+    """ORCH-4743: not the words about a git link; an add-on orch ships keeps its own answer."""
+    for flags in (("--yes", "--expect", "a" * 64), ("--preview",)):
+        code, _, err = run("addon", "add", "printer", *flags)
+        assert code == 2 and "There is no add-on named printer in this workspace" in err, err
+        assert "git link" not in err
+    code, _, err = run("addon", "add", "lessons", "--yes", "--expect", "a" * 64)
+    assert code == 2 and "no add-on named" not in err, err
+
+
 def test_off_then_uninstall(ws, run):
     _make(run, ws)
     assert run("addon", "add", "printer", "--yes", "--expect", _hash(run))[0] == 0

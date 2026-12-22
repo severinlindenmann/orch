@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import struct
+import sys
 import tarfile
 import tomllib
 from pathlib import Path
@@ -17,7 +18,7 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from orch import macheld, net, secretscan, term
+from orch import locks, macheld, net, secretscan, term
 from orch.errors import Refused
 
 MAGIC = b"OPF1"
@@ -1670,12 +1671,20 @@ def deploy(
 ) -> dict:
     m = read_manifest(folder)
     q = [x for x in (_life(days, permanent), "new_token=1" if new_token else "") if x]
-    res = _api(
-        root,
-        "PUT",
-        f"/v1/apps/{m['name']}" + (f"?{'&'.join(q)}" if q else ""),
-        pack(folder, reach, auth, root, m["name"]),
-    )
+    # helpers take turns per app (ORCH-4723). app.toml is read again once it is this helper's turn: another
+    # helper may have changed it during the wait, and the answer must say who can open the app that went up
+    with locks.during(root, f"deploy:{m['name']}", say=lambda line: print(line, file=sys.stderr, flush=True)):
+        name, m = m["name"], read_manifest(folder)
+        if m["name"] != name:
+            raise Refused(
+                f"The app's name changed from {name} to {m['name']} while waiting. Deploy it again."
+            )
+        res = _api(
+            root,
+            "PUT",
+            f"/v1/apps/{m['name']}" + (f"?{'&'.join(q)}" if q else ""),
+            pack(folder, reach, auth, root, m["name"]),
+        )
     needs_link = auth if auth is not None else manifest_auth(m)
     res.setdefault("reach", reach or m.get("reach", "public"))
     res["auth"] = needs_link
