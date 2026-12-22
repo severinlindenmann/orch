@@ -5553,9 +5553,21 @@ def ask(
         for cid in cids:
             _item(ticket, cid)
         plain = kind in (None, "plain") and act is None and card is None and not ideas
-        if plain and reuse_answer and (old := standing_answer(ticket, text, options, cids)) is not None:
-            same.append(old)
-            return NO_WRITE
+        shown_facts = facts
+        if plain and cids and not facts and _wont_do_canon(cids).fullmatch(text.strip()):
+            shown_facts = _step_names(ticket, cids)
+        if plain and reuse_answer:
+            new = {
+                "text": text,
+                "options": options,
+                "because": because,
+                "if_wait": if_wait,
+                "facts": shown_facts,
+            }
+            new |= {"said": said_ref, "check": cids[0] if cids else None, "checks": cids}
+            if (old := standing_answer(ticket, new)) is not None:
+                same.append(old)
+                return NO_WRITE
         if plain and _agent_actor(by):  # the same question with other answers takes the place of the open one
             for old in ticket["questions"]:
                 own = old.get("asked_by") == by and checks_of(old) == cids
@@ -5595,8 +5607,8 @@ def ask(
             q["because"] = because
         if if_wait:  # RULE A, as because (ORCH-2182)
             q["if_wait"] = if_wait
-        if facts:
-            q["facts"] = facts
+        if shown_facts:
+            q["facts"] = shown_facts
         if quoted:  # RULE A, as because (ORCH-2183)
             q["said"] = quoted
         if due_at:  # RULE A (ORCH-2184)
@@ -5641,43 +5653,49 @@ def _same_words(a, b) -> bool:
     return words(a) == words(b)
 
 
+def _step_names(ticket: dict, cids: list[str]) -> list[str]:
+    """What the steps of a won't-do question are ("c2: Print it on paper"), as its facts, so nobody has to
+    look up a number (ORCH-4722). At most FACTS_MAX lines; more steps share the last one."""
+    rows = [f"{c}: " + " ".join(str(_item(ticket, c).get("text") or "").split()) for c in cids]
+    if len(rows) > FACTS_MAX:
+        rows = [*rows[: FACTS_MAX - 1], "; ".join(rows[FACTS_MAX - 1 :])]
+    return [r if len(r) <= BECAUSE_MAX else r[: BECAUSE_MAX - 1].rstrip() + "\u2026" for r in rows]
+
+
 def _plain_question(q: dict) -> bool:
     """A helper's plain question: no card, no add-on's own kind, nothing that happens on its answer."""
     return q.get("kind") in (None, "plain") and not any(q.get(k) for k in ("action", "card", "ideas"))
 
 
-def standing_answer(
-    ticket: dict, text: str, options: list[str], cids: list[str] | None = None
-) -> dict | None:
-    """ORCH-4722: the question on this ticket in the same words and with the same options that was answered
-    with one of them less than ANSWER_STANDS ago, else None. Words of the person's own ("ask me later") are no
-    such answer, nor is one a helper gave itself; the same words about another step are another question; a
-    ticket that runs on a schedule asks for each run anew (yesterday's yes is not today's)."""
+def standing_answer(ticket: dict, asked: dict) -> dict | None:
+    """ORCH-4722: the question on this ticket that was the same as `asked` (text, options, steps, because,
+    if_wait, facts, said) and was answered with one of its options less than ANSWER_STANDS ago, else None.
+    Only the newest one in the same words counts, and only when the person saw all of it as it is asked now:
+    a yes never covers new facts. Words of the person's own ("ask me later") are no such answer, nor is one a
+    helper gave itself, and a ticket on a schedule asks for each run anew (yesterday's yes is not today's)."""
     from orch import addons
 
-    if not options or addons.scheduled_by_addon(ticket):
+    def seen(q: dict) -> tuple:
+        opts = frozenset(str(o).strip().casefold() for o in q.get("options") or [])
+        return (opts, checks_of(q), *(q.get(k) or None for k in ("because", "if_wait", "facts")))
+
+    if not asked.get("options") or asked.get("said") or addons.scheduled_by_addon(ticket):
         return None
-    want = {o.strip().casefold() for o in options}
-    for q in reversed(ticket.get("questions") or []):
-        if not _plain_question(q) or not _same_words(q.get("text"), text) or checks_of(q) != list(cids or []):
-            continue
-        if q.get("answer") is None or q.get("taken_back") is not None:
-            continue
-        if {str(o).strip().casefold() for o in q.get("options") or []} != want:
-            continue
-        if not (str(q.get("answered_by") or "").startswith("human:") or q.get("answered_by") == REVIEWER):
-            continue
-        d = q.get("decision")
-        said = d.get("picked") if isinstance(d, dict) and d.get("action") == "use" else q["answer"]
-        if not isinstance(said, str) or said.strip().casefold() not in want:
-            return None  # the newest answer is in the person's own words: asking again is right
-        at = q.get("answered_at")
-        try:
-            age = (_parse_utc(now()) - _parse_utc(at)).total_seconds()
-        except (TypeError, ValueError):
-            return None
-        return q if age < ANSWER_STANDS else None
-    return None
+    rows = [q for q in ticket.get("questions") or [] if _same_words(q.get("text"), asked["text"])]
+    q = next((q for q in reversed(rows) if q.get("answer") is not None and not q.get("taken_back")), None)
+    if q is None or not _plain_question(q) or q.get("said") or seen(q) != seen(asked):
+        return None
+    if not (str(q.get("answered_by") or "").startswith("human:") or q.get("answered_by") == REVIEWER):
+        return None
+    d = q.get("decision")
+    said = d.get("picked") if isinstance(d, dict) and d.get("action") == "use" else q["answer"]
+    if not isinstance(said, str) or said.strip().casefold() not in seen(asked)[0]:
+        return None
+    try:
+        age = (_parse_utc(now()) - _parse_utc(q.get("answered_at"))).total_seconds()
+    except (TypeError, ValueError):
+        return None
+    return q if age < ANSWER_STANDS else None
 
 
 def _parse_utc(at: str) -> datetime:

@@ -2001,8 +2001,14 @@ function ticketQuestion(t, q, next = false) {
   const words = clean(window.DashHelpers.questionWords ? window.DashHelpers.questionWords(q.text) : q.text);
   return h('section', {className:next ? 'card next-step next-question' : 'ticket-question'},
     h('div', {className:'meta ticket-eyeline'}, ticketEyeline(clean((card && card.title) || q.title || ''), words, next), ticketPhone(q)),
-    h('h2', {}, words), typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, card ? ticketCardShown(t, q, card) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
+    h('h2', {}, words), typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, card ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
     card || snapshot ? null : ticketAfterAnswer(t));
+}
+// ORCH-4722: what the person should know for the answer (`orch ask --fact`; the names of the tasks a won't-do
+// question is about), as the Review card and the phone show it.
+function ticketQuestionFacts(q) {
+  const facts = array(q.facts).filter(x => typeof x === 'string' && x.trim());
+  return facts.length ? h('ul', {className:'found-facts', 'aria-label':'Key facts', 'data-key':'facts-' + q.id}, ...facts.map(x => h('li', {}, clean(x)))) : null;
 }
 // ORCH-2140 W3: what happens after the answer, true with and without a running helper.
 function ticketAfterAnswer(t) {

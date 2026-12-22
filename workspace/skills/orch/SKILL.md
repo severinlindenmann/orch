@@ -267,7 +267,7 @@ switches when its turn ends.
     orch ask <id> --take-back <q> "<why>"          # the question no longer matters: take it back (it leaves the person's list); do it at once when new input, a merge or your own work settled it
     orch ask <id> --in-conversation <q> "<their words>"  # the person answered you in your window, not on the card: write their words on it, it closes
 
-One card per decision, with every variant as an option. `orch ask` keeps the list short by itself: the same question answered less than 12 hours ago is not asked again (it prints the answer: go on with it), the same question with other options replaces the open one, and a question tied to a step (`--check`) is taken back when that step is finished.
+One card per decision, with every variant as an option. `orch ask` keeps the list short by itself: the very same question (words, options, facts) answered less than 12 hours ago is not asked again (it prints the answer: go on with it), the same question with other options replaces the open one, and a question tied to a step (`--check`) is taken back when that step is finished.
 
 Limits of `orch ask`:
 - The question is one short sentence of at most 40 words; the rest goes in --fact, --because or a card.

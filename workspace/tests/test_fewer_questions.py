@@ -72,21 +72,36 @@ def test_a_newer_answer_in_own_words_beats_an_older_pick(tk, run, monkeypatch):
     assert len(questions(root, tid)) == 3
 
 
-def test_an_old_answer_other_options_or_a_repeat_ask_anew(tk, run, monkeypatch):
+def test_an_old_answer_or_a_repeat_asks_anew(tk, run, monkeypatch):
     root, tid = tk
-    ask(run, tid, "Publish the post?", ("Yes", "No"))
+    same = {"text": "Publish the post?", "options": ["Yes", "No"]}
+    ask(run, tid, *same.values())
     answer(root, tid, "q1", "Yes")
-    ask(run, tid, "Publish the post?", ("Yes", "Tomorrow"))
-    assert len(questions(root, tid)) == 2
-    answer(root, tid, "q2", "Tomorrow")
     t = tickets.load(root, tid)
+    assert tickets.standing_answer(t, same)["id"] == "q1"
     # a ticket on a schedule: the yes of the last run is not the yes of this one
-    assert tickets.standing_answer(t, "Publish the post?", ["Yes", "No"])["id"] == "q1"
-    t["ext"] = {"some-addon": {"recurring": True}}
-    assert tickets.standing_answer(t, "Publish the post?", ["Yes", "No"]) is None
+    assert tickets.standing_answer({**t, "ext": {"some-addon": {"recurring": True}}}, same) is None
     monkeypatch.setattr(tickets, "now", lambda: "2099-01-01T00:00:00Z")
-    t.pop("ext")
-    assert tickets.standing_answer(t, "Publish the post?", ["Yes", "No"]) is None
+    assert tickets.standing_answer(t, same) is None
+
+
+def test_a_yes_never_covers_what_the_person_did_not_see(tk, run):
+    root, tid = tk
+    same = {"text": "Publish the post?", "options": ["Yes", "No"], "facts": ["One picture"]}
+    ask(run, tid, same["text"], same["options"], "--fact", "One picture")
+    answer(root, tid, "q1", "Yes")
+    t = tickets.load(root, tid)
+    assert tickets.standing_answer(t, same)["id"] == "q1"
+    for new in (
+        {"facts": ["Two pictures"]},
+        {"because": "It is late"},
+        {"if_wait": "It waits"},
+        {"said": "m_1"},
+    ):
+        assert tickets.standing_answer(t, {**same, **new}) is None
+    ask(run, tid, same["text"], ("Yes", "Tomorrow"))
+    answer(root, tid, "q2", "Tomorrow")  # the newest answer to these words had other options
+    assert tickets.standing_answer(tickets.load(root, tid), same) is None
 
 
 def test_another_step_or_a_helpers_own_answer_asks_the_person(tk, run):
@@ -159,6 +174,20 @@ def test_one_yes_marks_every_step(tk, run):
     assert "Test on Windows" in card["about"] and "Test on Linux" in card["about"]
     answer(root, tid, "q1", "yes")
     assert [c.get("wont_do", False) for c in tickets.load(root, tid)["checklist"]] == [False, True, True]
+
+
+def test_the_card_says_what_the_steps_are(tk, run):
+    root, tid = tk
+    ask(run, tid, BOTH, WONT, "--check", "c2", "--check", "c3")
+    assert questions(root, tid)[0]["facts"] == ["c2: Test on Windows", "c3: Test on Linux"]
+    answer(root, tid, "q1", WONT[1])
+    assert "Not asked again" in ask(run, tid, BOTH, WONT, "--check", "c2", "--check", "c3")
+    for n in range(3):
+        run("check", "add", tid, f"Step {n} " + "x" * 90, "--by", "agent:x")
+    names = tickets._step_names(tickets.load(root, tid), ["c1", "c2", "c3", "c4", "c5", "c6"])
+    assert len(names) == tickets.FACTS_MAX and all(len(x) <= tickets.BECAUSE_MAX for x in names)
+    ask(run, tid, "Mark step c1 as won't do?", WONT, "--check", "c1", "--fact", "Too late for it")
+    assert questions(root, tid)[-1]["facts"] == ["Too late for it"]
 
 
 def test_the_review_card_marks_every_step_too(tk, run):
