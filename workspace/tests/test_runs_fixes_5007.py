@@ -125,6 +125,24 @@ def test_a_message_whose_words_only_occur_inside_a_shown_line_stays_waiting(
     assert [i["id"] for i in runs.undelivered(proj, tid)] == [item["id"]]
 
 
+def test_a_change_request_the_helper_saw_in_the_footer_is_not_handed_over_again(
+    proj, new_ticket, monkeypatch
+):
+    """ORCH-1775 still holds for a change request: History shows it as "Asked for changes: <note>", the queue
+    holds the note alone. The helper at work saw that line, so `orch run input` must not repeat the note."""
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)  # a person asks, whoever runs the tests
+    tid = new_ticket()
+    rec = runs.claim(proj, tid, "human:t", "claude", mode="live", pid=os.getpid())
+    tickets.apply_op(proj, tid, lambda t: t.update(status="review"), by="agent:x")
+    tickets.ask_for_changes(proj, tid, "Make the header blue", "human:t")
+    assert [i["text"] for i in runs.undelivered(proj, tid)] == ["Make the header blue"]
+    monkeypatch.setenv("ORCH_RUN", rec["run"])
+    monkeypatch.setenv("ORCH_TICKET", tid)
+    shown = runs.footer(proj, None)
+    assert shown and "Asked for changes: Make the header blue" in shown
+    assert runs.undelivered(proj, tid) == []
+
+
 # 3 ---------------------------------------------------------------- an agent that cannot start is tried once
 
 
