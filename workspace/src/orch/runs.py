@@ -948,11 +948,11 @@ def claim(
                 if queued or st == "maybe-stale":
                     _write(root, cur)
                 raise _busy(cur, why, queued)
-            # dead pid, or maybe-stale with --take-over: the old claim is replaced
-            if st == "dead":  # its files go with it (the env file may hold key values; ORCH-3725)
-                _drop_run_files(root, cur["run"])
         if prepare and (ticket.get("status") != "open" or ticket.get("started")):
             raise Refused("Only a ticket in Backlog that no helper started yet can be prepared.")
+        if cur:  # dead pid, or maybe-stale with --take-over: the old claim is replaced. It ended when it
+            # was last seen; its files go with it (the env file may hold key values; ORCH-3725)
+            _end_locked(root, tid, cur, _last_seen(cur))
         _drop_start_prompts_locked(root, tid)
         rec = _new_record(tid, by, agent, mode, ticket, reason, Path(folder) if folder else root)
         if pid:
@@ -976,6 +976,8 @@ def claim(
         if any(not i.get("delivered_at") for i in _pending_read(root, tid)):
             rec["pending"] = True
         _write(root, rec)
+    if cur:
+        _say_ended(root, tid, cur)
     runhooks.fire("run_start", root=root, tid=tid, run=rec["run"], by=by)
     try:
         label = adapters.load(agent, root)["label"]
@@ -1067,8 +1069,28 @@ def renew(root: Path, tid: str, run: str, ticket: dict | None = None, seen: bool
         return rec
 
 
+# A claim goes in one way only (ORCH-4932): _end_locked under the run lock, then _say_ended once the lock is
+# free. Every caller (release, a claim that replaces a dead one, a start that ran out of time, a hand claim
+# whose session is gone, the clean-up of killed helpers) decides under the same lock that this run is over.
+
+
+def _end_locked(root: Path, tid: str, rec: dict, ended: float | None = None) -> None:
+    """This run is over (the caller holds the run lock). ended: when it ended, when that is not now.
+    The ticket's record of the run gets its end (history.md 'Runs') BEFORE the claim goes: whoever sees the
+    claim gone reads a finished record (ORCH-2215). The ticket write waits 5 s at most for its own lock and
+    nothing that holds that lock waits for this one."""
+    with contextlib.suppress(Exception):
+        tickets.run_ended(root, tid, rec["run"], None if ended is None else _iso(ended))
+    _release_locked(root, tid, rec)
+
+
+def _say_ended(root: Path, tid: str, rec: dict) -> None:
+    """The second half of an end, after the run lock is released: whoever listens hears it once."""
+    runhooks.fire("run_end", root=root, tid=tid, run=rec["run"], by=rec.get("by"))
+
+
 def _release_locked(root: Path, tid: str, rec: dict) -> None:
-    """Delete the claim and the files made for this run (the caller holds the run lock)."""
+    """Delete the claim and the files made for this run. Only _end_locked calls it."""
     _drop_start_prompts_locked(root, tid)
     _delete(root, tid)
     _drop_run_files(root, rec["run"])
@@ -1088,13 +1110,8 @@ def release(root: Path, tid: str, run: str | None = None, keep_if_pending: bool 
         waiting = bool(undelivered(root, tid))
         if keep_if_pending and waiting:
             return {"released": False, "pending": True}
-        # The ticket's record of this run gets its end (history.md 'Runs') BEFORE the claim goes: whoever sees
-        # the claim gone reads a finished record (ORCH-2215). The ticket write waits 5 s at most for its own
-        # lock and nothing that holds that lock waits for this one.
-        with contextlib.suppress(Exception):
-            tickets.run_ended(root, tid, rec["run"])
-        _release_locked(root, tid, rec)
-    runhooks.fire("run_end", root=root, tid=tid, run=rec["run"], by=rec["by"])  # after the lock is released
+        _end_locked(root, tid, rec)
+    _say_ended(root, tid, rec)
     from orch import worktrees
 
     worktrees.on_run_ended(root, tid)  # B12: a closed ticket's copy goes once its last run is over
@@ -1286,10 +1303,8 @@ def stale_hand_claim(root: Path, tid: str, at: float | None = None) -> str | Non
             if quiet < UNKNOWN_CLAIM_SECONDS:
                 return None
             why = f"nothing was done under its claim for {UNKNOWN_CLAIM_SECONDS // 3600} hours"
-        with contextlib.suppress(Exception):
-            tickets.run_ended(root, tid, rec["run"])
-        _release_locked(root, tid, rec)
-    runhooks.fire("run_end", root=root, tid=tid, run=rec["run"], by=rec.get("by"))
+        _end_locked(root, tid, rec)
+    _say_ended(root, tid, rec)
     by = str(rec.get("by") or "someone")
     return f"Freed the ticket from the claim of {by} (started {rec.get('started_at') or '?'}): {why}."
 
@@ -1321,11 +1336,8 @@ def clear_dead(root: Path, tid: str, by: str, at: float | None = None) -> bool:
         cur = read(root, tid)
         if not old(cur) or cur["run"] != rec["run"]:
             return False  # started again meanwhile
-        with contextlib.suppress(Exception):  # it ended when it was last seen, not now
-            tickets.run_ended(root, tid, cur["run"], _iso(_last_seen(cur)))
-        _delete(root, tid)
-        _drop_run_files(root, cur["run"])
-    runhooks.fire("run_end", root=root, tid=tid, run=cur["run"], by=cur.get("by"))
+        _end_locked(root, tid, cur, _last_seen(cur))  # it ended when it was last seen, not now
+    _say_ended(root, tid, cur)
     return True
 
 
@@ -1594,8 +1606,8 @@ def check_start_timeout(root: Path, tid: str, at: float | None = None) -> str | 
             diag_incident.capture(
                 root, "start_failed", ticket=tid, run=rec["run"], fingerprint=text
             )  # before the claim goes
-            _release_locked(root, tid, cur)
-        runhooks.fire("run_end", root=root, tid=tid, run=rec["run"], by=rec["by"])
+            _end_locked(root, tid, cur)
+        _say_ended(root, tid, cur)
         _stop_leftovers(root, tid, rec)  # only after the claim is really gone
         if reason == TIMED_OUT and _retry_start(root, tid, rec, at):
             return None  # a new start is going: nothing failed for the person yet
