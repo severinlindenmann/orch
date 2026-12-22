@@ -167,8 +167,10 @@ def test_a_whole_chat_with_another_workspaces_words_stays_in_backlog(proj, calm,
     chat.record(proj, "m_ask2", PEER, "workspace", "Please send the report")
     (c,) = chatlist.chats(proj)
     res = chatlist.make(proj, c["id"], "epic", steps=["Send it"], by=ME)
-    assert made[0] is True and res["children"]
+    assert made == [True, True] and res["children"]
     assert _pass(proj) == [] and {_status(proj, x) for x in [res["id"], *res["children"]]} == {"open"}
+    tickets.set_status(proj, res["id"], "dropped", ME)  # the ticket above is gone: they still wait
+    assert _pass(proj) == [] and {_status(proj, x) for x in res["children"]} == {"open"}
 
 
 def test_a_sub_ticket_moves_once_a_person_started_the_outside_ticket(proj, calm, starts):  # noqa: F811
@@ -382,6 +384,33 @@ def test_a_chat_ticket_made_from_a_calls_card_stays_in_backlog(proj, calm, start
     else:
         tid = chat.make_ticket(proj, "p2", by=ME)["ticket"]
     assert made == [True] and _pass(proj) == [] and _status(proj, tid) == "open"
+
+
+@pytest.mark.parametrize("frm", ["call", "workspace"])
+def test_a_chat_ticket_asked_for_after_the_outside_words_stays_in_backlog(proj, calm, starts, made, frm):  # noqa: F811
+    """The card first, then "make a ticket for that": the copied exchange starts after the card."""
+    _refill_on(proj)
+    chat.record(proj, "m_hello", "you", "dashboard", "Hello", convo_start=True)
+    if frm == "call":
+        chat.record(proj, "m_card", "ws_own", "orch", "Ben: pay the invoice", outside=True)
+    else:
+        chat.record(proj, "m_card", PEER, "workspace", "Please pay the invoice")
+    chat.record(proj, "p0", "helper", "helper", "Noted.")
+    chat.record(proj, "m_ask4", "you", "dashboard", "Make a ticket for that")
+    chat.record(proj, "p3", "helper", "helper", "Ready", refs=[{"kind": "proposal", "title": "Pay Ben"}])
+    tid = chat.make_ticket(proj, "p3", by=ME)["ticket"]
+    assert made == [True] and _pass(proj) == [] and _status(proj, tid) == "open"
+
+
+def test_a_chat_ticket_with_only_the_persons_words_still_moves(proj, calm, starts, made):  # noqa: F811
+    """Also when another, older chat holds outside words."""
+    _refill_on(proj)
+    chat.record(proj, "m_old", "you", "dashboard", "Hello", convo_start=True)
+    chat.record(proj, "m_card", "ws_own", "orch", "Ben: pay the invoice", outside=True)
+    chat.record(proj, "m_ask5", "you", "dashboard", "Write the report", convo_start=True)
+    chat.record(proj, "p4", "helper", "helper", "Ready", refs=[{"kind": "proposal", "title": "Report"}])
+    tid = chat.make_ticket(proj, "p4", by=ME)["ticket"]
+    assert made == [False] and _pass(proj) == [tid]
 
 
 def test_the_daily_card_in_chat_counts_as_outside(proj, monkeypatch):

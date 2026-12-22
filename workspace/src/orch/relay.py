@@ -6671,6 +6671,8 @@ def _ticket_for(root: Path, msg: dict) -> str:
             if commands.is_open_chat(root, msg):  # Add to this chat (ORCH-2814)
                 who = commands._names(root, (commands.record(root, msg) or {}).get("members") or [])
                 line = f"{peer} asked to add {who or 'a workspace'} to this chat"
+            if mark:
+                tickets.mark_outside(root, on)  # before their words are on it
             tickets.apply_op(
                 root,
                 on,
@@ -6678,7 +6680,7 @@ def _ticket_for(root: Path, msg: dict) -> str:
                 by=by,
             )
             more = [*t.get("ext", {}).get("relay", {}).get("messages", []), msg["id"]]
-            tickets.ext_set(root, on, "relay", json.dumps({"messages": more[-20:], **mark}), by)
+            tickets.ext_set(root, on, "relay", json.dumps({"messages": more[-20:]}), by)
             return on
     if msg["type"] == "start" and not v2:
         for t in tickets.list_all(root):
@@ -6688,10 +6690,12 @@ def _ticket_for(root: Path, msg: dict) -> str:
                 and r.get("from") == msg["from"]
                 and t.get("status") not in tickets.CLOSED
             ):  # remember this message too, so a second `done` finds the same ticket
+                if mark:
+                    tickets.mark_outside(root, t["id"])
                 if (atid := _allow_ticket(root, msg["id"])) is not None and atid != t["id"]:
                     _merge_allow(root, atid, t["id"], by)  # before the record below: safe to run twice
                 more = [*r.get("messages", []), msg["id"]]
-                tickets.ext_set(root, t["id"], "relay", json.dumps({"messages": more[-20:], **mark}), by)
+                tickets.ext_set(root, t["id"], "relay", json.dumps({"messages": more[-20:]}), by)
                 return t["id"]
         # outside text is data: the key is cleaned and cut as the inbox line and the allow question show it
         title = f"Relay task {' '.join(clean_untrusted(str(b['key']), 48).split()) or 'without a name'}"
@@ -6705,6 +6709,8 @@ def _ticket_for(root: Path, msg: dict) -> str:
             r = copy.get("ext", {}).get("relay", {})
             if (atid := _allow_ticket(root, msg["id"])) is not None and atid != copy["id"]:
                 _merge_allow(root, atid, copy["id"], by)
+            if mark:
+                tickets.mark_outside(root, copy["id"])
             more = [*r.get("messages", []), msg["id"]]
             tickets.apply_op(
                 root,
@@ -6712,7 +6718,7 @@ def _ticket_for(root: Path, msg: dict) -> str:
                 lambda tk: tickets.add_history(tk, by, f"{peer} handed this task over again", "relay"),
                 by=by,
             )
-            upd: dict = {"messages": more[-20:], **mark}
+            upd: dict = {"messages": more[-20:]}
             if card := _shared_card(msg):
                 upd["shared_card"] = card
                 _note_shared(root, copy["id"], by)
@@ -6725,6 +6731,8 @@ def _ticket_for(root: Path, msg: dict) -> str:
     atid = _allow_ticket(root, msg["id"])  # the allow question's ticket becomes the task's ticket
     if atid is not None:
         tid = atid
+        if mark:
+            tickets.mark_outside(root, tid)
 
         def retitle(tk):
             tk["title"] = title

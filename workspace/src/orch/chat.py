@@ -949,6 +949,19 @@ def _outside_words(m: dict) -> bool:
     return _from_workspace(m) or m.get("outside") is True
 
 
+def _outside_before(entries: list[dict], boundary: int) -> bool:
+    """Could the helper's proposal (the last entry) repeat words from outside? Looks at all it answers from, not
+    only at the exchange the ticket copies: everything since `boundary` and the whole chat it is in. A call's
+    card often comes before the person's "make a ticket for that"."""
+    from orch import chatlist
+
+    rows = chatlist.group(entries)
+    here = rows[-1]["chat"] if rows else None
+    return any(map(_outside_words, entries[boundary:])) or any(
+        m["chat"] == here and _outside_words(m) for m in rows
+    )
+
+
 def _asks(m: dict) -> bool:
     """A Chat line that asks for something: the person's, or another workspace's. Never the helper's own."""
     return m.get("by") == "you" or _from_workspace(m)
@@ -1020,6 +1033,8 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
                 i -= 1
             conversation = entries[max(i, start) : end + 1]
             making = {"id": tickets.new_id(root), "messages": [m["id"] for m in conversation]}
+            if _outside_before(entries[: end + 1], boundary):
+                making["outside"] = True  # kept: a second try after a crash marks it the same
             message["making"] = making
             proposal_document = next(d for d in documents if any(m is message for m in d["messages"]))
             net.write_json(_day_path(root, proposal_document["day"]), proposal_document, True)
@@ -1039,7 +1054,9 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
                 tickets.placeholder_title(title if title is not None else proposals[0]["title"]),
                 who,
                 fields={"note": note[:2000]},
-                ext=tickets.outside_ext() if any(map(_outside_words, conversation)) else None,
+                ext=tickets.outside_ext()
+                if making.get("outside") or any(map(_outside_words, conversation))
+                else None,
                 tid=making["id"],
                 title_auto=title is None,
             )
