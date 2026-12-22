@@ -15,7 +15,9 @@ from . import index, service
 from .server import DEFAULT_PORT, make_server
 
 SEARCH_TEXT_SECONDS = 3.0  # the very first search reads at most this long of the files' text
-SEARCH_WAIT = 3.0  # later ones wait at most this long for the check for changed files, which then goes on by itself
+SEARCH_WAIT = (
+    3.0  # later ones wait at most this long for the check for changed files, which then goes on by itself
+)
 
 
 def find_workspace(start: Path) -> Path | None:
@@ -115,8 +117,16 @@ def _look_for_changes(root: Path) -> bool:
     longer in the computer's memory the check took 21 to 46 s, the search itself 0.02 s (ORCH-4755). True when every
     file is listed as it is now; False when the check goes on in the background and the index answers as it was."""
     asked = time.time()
-    if not index.status(root)["ready"] or not service.refresh_in_background(root):
+    if not index.status(root)["ready"]:  # the very first search: there is nothing to answer from yet
         index.refresh(root, text_seconds=SEARCH_TEXT_SECONDS)
+        return True
+    if not service.refresh_in_background(
+        root
+    ):  # enough background work already: here, unless another one does it
+        try:
+            index.refresh(root, text_seconds=SEARCH_TEXT_SECONDS, wait=SEARCH_WAIT)
+        except index.Busy:
+            return False
         return True
     end = time.monotonic() + SEARCH_WAIT
     while True:

@@ -421,7 +421,7 @@ def test_a_refresh_that_waited_for_a_newer_pass_does_not_walk_again(built, monke
     monkeypatch.setattr(walk, "walk", lambda *a, **k: (walks.append(1), real(*a, **k))[1])
 
     @contextlib.contextmanager
-    def waited(root):  # while this one waits for the lock, another process begins and ends a pass
+    def waited(root, wait):  # while this one waits for the lock, another process begins and ends a pass
         con = index.connect(root, write=True)
         con.execute("INSERT OR REPLACE INTO meta VALUES('texts_from', ?)", (str(time.time() + 1),))
         con.commit()
@@ -436,9 +436,9 @@ def test_a_refresh_that_waited_for_a_newer_pass_does_not_walk_again(built, monke
 def test_a_refresh_says_when_another_one_never_ends(built, monkeypatch):
     from orch.procs import file_lock
 
-    monkeypatch.setattr(index, "PASS_WAIT", 0.05)
+    monkeypatch.setattr(index, "REFRESH_WAIT", 0.05)
     with file_lock(index.cache_dir(built) / "refresh.lock") as got:
         assert got
-        with pytest.raises(RuntimeError, match="another search"):
+        with pytest.raises(index.Busy, match="another search"):
             index.refresh(built)
     assert index.refresh(built).total > 0

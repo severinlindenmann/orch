@@ -120,3 +120,15 @@ def test_a_check_that_cannot_start_in_the_background_runs_here(built, capsys, mo
     code, out, _ = run(capsys, "--dir", str(built), "search", "muffins", "--json")
     res = json.loads(out)
     assert code == 0 and res["checking"] is False and len(res["items"]) == 1
+
+
+def test_a_search_never_waits_long_for_another_check_when_none_can_start(built, capsys, monkeypatch):
+    from orch.procs import file_lock
+
+    monkeypatch.setattr(service, "refresh_in_background", lambda root: False)
+    monkeypatch.setattr(cli, "SEARCH_WAIT", 0.1)
+    with file_lock(index.cache_dir(built) / "refresh.lock") as got:
+        assert got
+        code, out, _ = run(capsys, "--dir", str(built), "search", "muller", "--json")
+    res = json.loads(out)
+    assert code == 0 and res["checking"] is True and res["items"][0]["path"] == "Finance/summary.md"

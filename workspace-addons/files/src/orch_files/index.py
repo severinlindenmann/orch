@@ -248,6 +248,10 @@ def _name_text(path: str, title: str | None, ticket: dict | None) -> str:
 
 
 # ---- refresh
+class Busy(RuntimeError):
+    """Another process still brings the index up to date."""
+
+
 @dataclass
 class Progress:
     total: int = 0
@@ -273,16 +277,19 @@ def leave_out(root: Path) -> tuple[str, ...]:
         return ()
 
 
-def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> Progress:
+def refresh(
+    root: Path, text_seconds: float | None = None, on_progress=None, wait: float | None = None
+) -> Progress:
     """Bring the index up to date. Names of every file first; then the text of files not read yet, newest first,
-    for at most `text_seconds` (None: all of them). Returns what was done."""
+    for at most `text_seconds` (None: all of them). `wait`: seconds to wait for a refresh another process runs
+    (REFRESH_WAIT); Busy after that. Returns what was done."""
     root = Path(root).resolve()
     t0 = time.monotonic()
     asked = time.time()
     pr = Progress()
-    with _LOCK, _one_pass(root) as got:
+    with _LOCK, _one_pass(root, REFRESH_WAIT if wait is None else wait) as got:
         if not got:
-            raise RuntimeError("The files are still being read by another search. Try again in a minute.")
+            raise Busy("The files are still being read by another search. Try again in a minute.")
         con = connect(root, write=True)
         try:
             if _covered(con, asked):  # a pass that began after this one was asked for has just done it all
@@ -376,19 +383,19 @@ def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> 
     return pr
 
 
-PASS_WAIT = 120.0  # seconds a refresh waits for another process's one
+REFRESH_WAIT = 120.0  # seconds a refresh waits for another process's one
 
 
 @contextlib.contextmanager
-def _one_pass(root: Path):
+def _one_pass(root: Path, wait: float):
     """One refresh of this workspace at a time, over all processes (the page's server, searches). Yields False when
-    another one still runs after PASS_WAIT."""
+    another one still runs after `wait` seconds."""
     try:
         from orch.procs import file_lock
     except ImportError:  # no core here: only the lock inside this process
         yield True
         return
-    with file_lock(cache_dir(root) / "refresh.lock", wait=PASS_WAIT) as got:
+    with file_lock(cache_dir(root) / "refresh.lock", wait=wait) as got:
         yield got
 
 

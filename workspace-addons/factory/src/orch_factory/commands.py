@@ -93,7 +93,7 @@ def idea_act(root, text, by):
     try:  # the agent writes the first real draft; when no agent can start, the idea is still saved
         # signed out: no run that fails minutes later; core starts it after the sign-in (ORCH-4755)
         answer = orchcli.call(root, "run", "start", ticket["id"], "--wait-signin", write=True, by=by)
-        signin = answer.get("signin") is True
+        signin = isinstance(answer, dict) and answer.get("signin") is True
         started = not signin
     except Refused:
         started = False

@@ -768,8 +768,8 @@ def test_page_script_never_writes_html():
 
     js = (Path(__file__).resolve().parents[1] / "src/orch_factory/web/factory.js").read_text(encoding="utf-8")
     assert not re.search(r"innerHTML|outerHTML|insertAdjacent|document\.write|srcdoc|eval\(|new Function", js)
-    for target in re.findall(r"""['"](/#[a-z]+)""", js):
-        assert target in ("/#ticket", "/#chat", "/#settings", "/#sign"), target
+    for target in re.findall(r"""['"](/#[a-z-]+)""", js):
+        assert target in ("/#ticket", "/#chat", "/#settings", "/#sign-in"), target
     # the one Settings link goes to Factory's own part of Settings (D6, ORCH-2315)
     assert "'/#settings/addons/factory'" in js
 
