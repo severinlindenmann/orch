@@ -80,7 +80,7 @@ def _home(user: str) -> str:
 
 
 ADMIN_GROUPS = {"sudo", "adm", "wheel", "admin", "root", "kiri", "docker", "lxd", "incus-admin", "incus", "libvirt",
-                "disk", "shadow", "kmem", "systemd-journal", "orch-relay", "orch-publish", "caddy"}  # fmt: skip
+                "disk", "shadow", "staff", "ssl-cert", "kmem", "systemd-journal", "orch-relay", "orch-publish", "caddy"}  # fmt: skip
 
 
 def linux_user(w: dict, sysm, paths, steps, state: dict) -> str:

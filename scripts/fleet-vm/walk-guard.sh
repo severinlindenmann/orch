@@ -12,6 +12,31 @@ listen() {  # <user> <address> <port>: a web server of that user, up when this r
   echo "FAIL guard: the test's own listener on $2:$3 did not start"
 }
 
+SIMOPEN=$(cat <<'PY'
+import socket, struct, time
+def sock():
+    s = socket.socket()
+    for o in (socket.SO_REUSEADDR, socket.SO_REUSEPORT):
+        s.setsockopt(socket.SOL_SOCKET, o, 1)
+    return s
+port, end = 8103, time.time() + 12
+ls = sock(); ls.bind(("127.0.0.1", port))
+peer = struct.pack("=H2x4s120x", socket.AF_INET, socket.inet_aton("127.0.0.1"))  # packets without a signature are
+ls.setsockopt(socket.IPPROTO_TCP, 14, peer + struct.pack("=BBHi80s", 0, 0, 1, 0, b"k"))  # dropped: the client waits
+ls.listen(5)
+while time.time() < end:
+    for ln in open("/proc/net/tcp").read().splitlines()[1:]:
+        c = ln.split()
+        if c[3] == "02" and c[2].endswith(f":{port:04X}"):  # a client that still waits for the service
+            s = sock(); s.settimeout(1)
+            try:
+                s.bind(("127.0.0.1", port)); s.connect(("127.0.0.1", int(c[1].split(":")[1], 16)))
+                s.recv(4096); s.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n"); s.close(); raise SystemExit
+            except OSError:
+                s.close()
+    time.sleep(0.05)
+PY
+)
 t "ufw is off for this test" "$(ufw status | head -1)" "Status: inactive"
 
 # 1. the metadata address (a stand-in here): root gets it, a workspace user never
@@ -28,6 +53,13 @@ for at in 127.0.0.1:8103 "$IP:8412" 127.0.0.1:8102 "$IP:8411" "$IP:8410" 127.0.0
   listen walk-b "${at%:*}" "${at##*:}"
   t "no answer from a workspace user's listener on ${at##*:}" "$(asks root "http://$at/")" 000
 done
+# the other way round: a client that waits for the service gets a connect out of the service's port (review of ORCH-4881)
+systemctl stop orch-relay; for p in $(ss -Hltnp "sport = :8103" | grep -o 'pid=[0-9]*' | cut -d= -f2); do kill "$p"; done
+sleep 1
+runuser -u walk-b -- /usr/bin/python3 -c "$SIMOPEN" &
+sleep 1
+ss -Hltn "sport = :8103" | grep -q . || echo "FAIL guard: the test's own program on 8103 did not start"
+t "no connect out of a service port to a waiting client" "$(asks root http://127.0.0.1:8103/)" 000
 listen walk-b "$IP" 9999
 t "the same listener on a free port does answer" "$(asks root "http://$IP:9999/")" 200
 

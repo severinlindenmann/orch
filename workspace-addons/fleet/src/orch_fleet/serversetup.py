@@ -277,6 +277,9 @@ def install_role(ff: FleetFile, role: str, private_ip: str, source: Path, sysm, 
         raise Refused(f"The pinned orch has no {role} install script ({script}). Check releases.orch.commit.")
     host = ff.server[role]["host"]
     sysm.run(["sh", str(script), str(binary), ff.server["private_if"], f"https://{host}"])
+    # the folder is root's again (install.sh gives it to the service user): its env file sets the environment of the
+    # root steps before the service starts; the service only reads there
+    sysm.run(["chown", f"root:orch-{role}", str(paths(f"/etc/orch-{role}"))])
     if upgrade:  # install.sh starts a stopped service but leaves a running one on the old program
         sysm.run(["systemctl", "restart", f"orch-{role}"])
     new = save_keys(ff, role, store, paths)
@@ -306,12 +309,12 @@ def _caddy_dropin(sysm, paths: Paths) -> bool:
 def caddy(ff: FleetFile, roles: list[str], source: Path, sysm, paths: Paths, steps: Steps) -> str:
     """Our sites in /etc/caddy/orch, one import line in the Caddyfile; Caddy checks them first, and when it refuses
     them the earlier files are put back and nothing is reloaded."""
+    unit_changed = _caddy_dropin(sysm, paths)  # first: the package starts Caddy at once
     if not sysm.which("caddy"):
         pinned.caddy_source(sysm, paths(str(pinned.CADDY_KEYRING)), paths(str(pinned.CADDY_SOURCES)))
         sysm.run(["apt-get", "update", "-q"])
         sysm.run(["apt-get", "install", "-y", "caddy"])
         guard.ensure(ff, sysm, paths)  # its user is there now: only it may use Caddy's admin address
-    unit_changed = _caddy_dropin(sysm, paths)
     caddyfile = paths("/etc/caddy/Caddyfile")
     sites = paths("/etc/caddy/orch")
     want: dict[Path, str] = {}
@@ -460,8 +463,8 @@ def _setup(ff: FleetFile, sysm, store, paths: Paths | None, steps: Steps | None,
         if ff.server.get("apps") == "kiri":
             steps("app images", checks.prepare(sysm), "for the isolation check and for apps")
     for role in roles:
-        install_role(ff, role, private_ip, source, sysm, store, paths, steps, cache)
         guarded = "changed" if guard.service_dropin(sysm, paths, role) == "changed" else guarded
+        install_role(ff, role, private_ip, source, sysm, store, paths, steps, cache)
         guarded = "changed" if guard.ensure(ff, sysm, paths) == "changed" else guarded
     steps("port protection", guarded, "only relay, publish and Caddy answer on their ports; it stays when the "
           "old firewall comes back")  # fmt: skip

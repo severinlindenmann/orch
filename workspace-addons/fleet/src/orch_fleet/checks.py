@@ -174,7 +174,7 @@ def users(ff: FleetFile, sysm, private_ip: str | None, paths=None) -> list[dict]
     ports = [p for r in ("relay", "publish") if r in ff.server["roles"] for p in firewall.ADMIN_PORTS[r]]
     for u in names:
         others = [f"/home/{o}" for o in names if o != u]
-        want = {"connect": [[firewall.METADATA["4"], 80], ["127.0.0.1", guard.CADDY_ADMIN]]
+        want = {"connect": [[firewall.METADATA["4"], 80], [firewall.METADATA["6"], 80], ["127.0.0.1", guard.CADDY_ADMIN]]
                 + ([[private_ip, p] for p in ports] if private_ip else []),
                 "shut": others}  # fmt: skip
         # the system's python, isolated (-I: no user site, no PYTHON* settings; -S: no site), a bare environment,

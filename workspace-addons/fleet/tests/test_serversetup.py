@@ -453,3 +453,13 @@ def test_ports_are_protected_before_the_first_service_and_know_every_service_aft
     assert first < next(i for i, a in enumerate(server.ran) if a[0] == "sh")
     for port, user in ((8103, "orch-relay"), (8102, "orch-publish"), (2019, "caddy")):
         assert f"tcp sport {port} meta skuid {{ 0, {server.uid_of(user)} }} accept" in server.nft
+
+
+def test_the_settings_folder_of_a_service_belongs_to_root(tmp_path, server, state_dir):
+    """Its env file is the environment of the root steps before the service starts."""
+    _setup(_ff(tmp_path), server, store.FileStore(tmp_path / "store"), state_dir)
+    for role in ("relay", "publish"):
+        own = ["chown", f"root:orch-{role}", str(server.root / f"etc/orch-{role}")]
+        install = next(i for i, a in enumerate(server.ran) if a[0] == "sh" and f"/{role}/" in a[1])
+        assert server.ran.index(own) == install + 1
+        assert (server.root / f"etc/systemd/system/orch-{role}.service.d/orch-fleet-ports.conf").is_file()

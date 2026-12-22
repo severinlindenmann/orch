@@ -436,7 +436,7 @@ tx ufw --force disable >/dev/null 2>&1
 tx sh -s "$T_IP" < "$HERE/walk-guard.sh" > "$W/guard.txt" 2>&1
 grep -c . "$W/guard.txt" >/dev/null || echo "FAIL guard: no output" > "$W/guard.txt"
 while read -r line; do case "$line" in ok*|FAIL*) R "$line" ;; esac; done < "$W/guard.txt"
-R "$([ "$(grep -c '^ok' "$W/guard.txt")" = 13 ] && echo ok || echo FAIL) guard: $(grep -c '^ok' "$W/guard.txt") of 13 points"
+R "$([ "$(grep -c '^ok' "$W/guard.txt")" = 14 ] && echo ok || echo FAIL) guard: $(grep -c '^ok' "$W/guard.txt") of 14 points"
 R "$(tx sh -c "$SERVERPY server check --file /etc/orch-fleet/fleet.yaml isolation" > "$W/guard-isolation.txt" 2>&1 && echo ok || echo FAIL) guard: apps kept apart with ufw off: $(tail -1 "$W/guard-isolation.txt")"
 tx ufw --force enable >/dev/null 2>&1
 collect rollback

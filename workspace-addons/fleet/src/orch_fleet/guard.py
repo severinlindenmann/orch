@@ -3,8 +3,9 @@ that a timer may put back, and there from early boot on (security review ORCH-48
 
 What it holds:
 - listening: on the ports of relay, publish, Caddy's admin address and each dashboard only the program's own user (or
-  root) can answer. The kernel drops the first answer of anyone else's listener, so a workspace user who takes a port
-  while the real service is down gets no connection: no request, no token. Works for every way a process can start
+  root) can answer. The kernel drops every packet that opens a connection from there for anyone else (the listener's
+  first answer, and a connect out of that port to a waiting client), so a workspace user who takes a port while the
+  real service is down gets no connection: no request, no token. Works for every way a process can start
   (ssh, cron, user services), unlike systemd's SocketBindDeny, which Debian 12 and Ubuntu 24.04 build without.
 - connecting: the admin ports, Caddy's admin address, the cloud metadata address and the apps' own network are for
   root and the services; workspace users are refused.
@@ -17,8 +18,10 @@ never dropped (test_guard.py), so this table needs no rollback. ufw decides abou
 from __future__ import annotations
 
 import contextlib
-import re
+import os
+import signal
 import sys
+from pathlib import Path
 
 from .fleetfile import FleetFile, Refused
 
@@ -30,7 +33,8 @@ UNIT_TEXT = f"""# orch fleet: port and sign-in protection, before the network an
 [Unit]
 Description=orch fleet: protect the service ports and the metadata address
 DefaultDependencies=no
-After=local-fs.target systemd-modules-load.service
+After=local-fs.target systemd-modules-load.service nftables.service
+PartOf=nftables.service
 Before=sysinit.target network-pre.target
 Wants=network-pre.target
 
@@ -88,7 +92,7 @@ delete table inet {TABLE}
 table inet {TABLE} {{
   chain output {{
     type filter hook output priority -10; policy accept;
-    tcp flags & (syn | ack) == syn | ack jump listen
+    tcp flags & syn == syn jump listen
     ip daddr {METADATA["ip"]} jump metadata
     ip6 daddr {METADATA["ip6"]} jump metadata
     tcp dport {{ {", ".join(map(str, sorted(ADMIN)))} }} meta skuid != {services} reject with tcp reset
@@ -114,6 +118,7 @@ table inet {TABLE} {{
     tcp dport {{ {ports} }} drop
 {public}    ct state established,related accept
     iifname "kiri0" tcp dport 22 drop
+    iifname "kiri0" tcp dport != {{ 80, 443 }} fib daddr . iif type != local drop
     iifname "kiri0" accept
     ip saddr {APP_NET} udp dport 53 accept
     ip saddr {APP_NET} tcp dport {{ 53, 80, 443 }} accept
@@ -181,25 +186,38 @@ def ensure(ff: FleetFile, sysm, paths) -> str:
 # --- a port someone else holds ----------------------------------------------------------------------------------------
 
 
-def free(sysm, ports: list[int]) -> list[int]:
-    """Ends every program that listens on one of these ports as another user than its owner (or root), so a service
-    that comes back always gets its port. Runs before relay, publish and Caddy start; returns the ports it freed."""
-    freed = []
-    for ln in sysm.run(["ss", "-H", "-ltnp"], check=False).stdout.splitlines():
-        cols = ln.split()
-        port = cols[3].rsplit(":", 1)[-1] if len(cols) >= 4 else ""
-        if not port.isdigit() or int(port) not in ports:
+def _listeners(proc: Path, ports: list[int]) -> dict[str, tuple[int, int]]:
+    """Socket inode -> (port, user id) of every listener on these ports, from the kernel's own tables (never from a
+    program's name, which its user chooses)."""
+    out = {}
+    for name in ("tcp", "tcp6"):
+        try:
+            rows = (proc / "net" / name).read_text().splitlines()[1:]
+        except OSError:
             continue
-        owner = LISTENERS.get(int(port))
-        allowed = {0, _uid(sysm, owner) if owner else 0}
-        for pid in sorted(set(re.findall(r"pid=(\d+)", ln))):
-            uid = sysm.run(["ps", "-o", "uid=", "-p", pid], check=False).stdout.strip()
-            if uid.isdigit() and int(uid) not in allowed:
-                sysm.run(["kill", "-KILL", pid], check=False)
-                freed.append(int(port))
+        for c in (ln.split() for ln in rows):
+            port = int(c[1].rsplit(":", 1)[1], 16)
+            if c[3] == "0A" and port in ports:
+                out[c[9]] = (port, int(c[7]))
+    return out
+
+
+def free(sysm, ports: list[int], proc: Path = Path("/proc"), kill=os.kill) -> list[int]:
+    """Ends every program that listens on one of these ports as another user than its owner (or root), so a service
+    that comes back gets its port. Runs before relay, publish and Caddy start; returns the ports it freed."""
+    owners = {p: _uid(sysm, LISTENERS[p]) for p in ports if p in LISTENERS}
+    foreign = {f"socket:[{ino}]": (port, uid) for ino, (port, uid) in _listeners(proc, ports).items()
+               if uid not in (0, owners.get(port))}  # fmt: skip
+    freed = set()
+    for d in proc.glob("[0-9]*") if foreign else ():
+        with contextlib.suppress(OSError):  # a program that ended meanwhile
+            held = {os.readlink(fd) for fd in (d / "fd").iterdir()} & foreign.keys()
+            if held and d.stat().st_uid != 0:
+                kill(int(d.name), signal.SIGKILL)
+                freed |= {foreign[s][0] for s in held}
     if freed:
         sysm.sleep(1)
-    return freed
+    return sorted(freed)
 
 
 def free_line(user: str) -> str:

@@ -2,6 +2,7 @@
 reach the admin and metadata addresses, that a firewall rollback cannot take them away and that SSH is never cut.
 What the kernel makes of the table is proven on real machines by scripts/fleet-vm/walk.sh (its "guard" lines)."""
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -31,8 +32,8 @@ def test_only_a_ports_own_user_or_root_answers_there():
         assert f"tcp sport {port} meta skuid {{ 0, {uid} }} accept" in listen
     last = "tcp sport { 2019, 8102, 8103, 8410, 8411, 8412, 8421 } drop"
     assert max(i for i, ln in enumerate(listen) if ln.endswith("accept")) < listen.index(last)
-    # looked at before every other rule of the chain, also for a port of the server's own address
-    assert _chain(_table(), "output")[1] == "tcp flags & (syn | ack) == syn | ack jump listen"
+    # every packet that opens a connection: a listener's first answer and a connect out of the port to a waiting client
+    assert _chain(_table(), "output")[1] == "tcp flags & syn == syn jump listen"
 
 
 def test_every_port_of_the_services_is_covered():
@@ -64,6 +65,10 @@ def test_workspace_users_reach_no_admin_port_metadata_or_app():
 
 def test_no_rule_can_ever_cut_ssh():
     """This table has no rollback, so nothing in it may drop SSH from the private network or the public side."""
+    kiri = 'iifname "kiri0" tcp dport != { 80, 443 } fib daddr . iif type != local drop'
+    assert kiri in _chain(
+        _table(), "input"
+    )  # a build container reaches Kiri's mirror, nothing else of the server
     for public in ("eth0", None):
         text = _table(public_if=public)
         inp = _chain(text, "input")
@@ -146,12 +151,7 @@ def test_the_dashboard_port_belongs_to_its_user(srv):
     assert "tcp sport 8421 meta skuid { 0, 1000 } accept" in srv.nft
 
 
-class Holders:
-    """ss, ps and kill: port -> (pid, uid) of who listens."""
-
-    def __init__(self, held):
-        self.held, self.killed = held, []
-
+class Owners:
     def user_exists(self, u):
         return True
 
@@ -161,25 +161,38 @@ class Holders:
     def sleep(self, s):
         pass
 
-    def run(self, argv, check=True):
-        out = ""
-        if argv[0] == "ss":
-            out = "\n".join(f'LISTEN 0 5 127.0.0.1:{port} 0.0.0.0:* users:(("python3",pid={pid},fd=3))'
-                            for port, (pid, _) in self.held.items())  # fmt: skip
-        elif argv[0] == "ps":
-            out = next(f" {uid}\n" for pid, uid in self.held.values() if str(pid) == argv[-1])
-        elif argv[0] == "kill":
-            self.killed.append(int(argv[-1]))
-        return subprocess.CompletedProcess(argv, 0, out, "")
+
+def _proc(tmp_path, held):
+    """A /proc with one listener per port: port -> (pid, uid)."""
+    rows = ["  sl  local_address rem_address   st tx rx tr tm retr uid timeout inode"]
+    for port, (pid, uid) in held.items():
+        rows.append(f"0: 0100007F:{port:04X} 00000000:0000 0A 0:0 0:0 0 {uid} 0 {pid * 10} 1")
+        (tmp_path / str(pid) / "fd").mkdir(parents=True)
+        (tmp_path / str(pid) / "fd" / "3").symlink_to(f"socket:[{pid * 10}]")
+        (tmp_path / str(pid) / "comm").write_text('x",pid=77,fd=1')  # a name can say anything
+    rows.append(
+        f"9: 0100007F:{8103:04X} 0100007F:9999 01 0:0 0:0 0 1000 0 999 1"
+    )  # a connection, no listener
+    (tmp_path / "net").mkdir()
+    (tmp_path / "net" / "tcp").write_text("\n".join(rows) + "\n")
+    return tmp_path
 
 
-def test_a_service_gets_its_port_back_from_another_user():
-    h = Holders({8103: (50, 1000), 8412: (51, 991), 8102: (52, 1000), 2019: (53, 0)})
-    assert guard.free(h, [8103, 8412, 2019]) == [8103] and h.killed == [
-        50
-    ]  # not its own, not root's, not 8102
-    h = Holders({checks.TARGET_HOST_PORT: (60, 1000)})
-    assert guard.free(h, [checks.TARGET_HOST_PORT]) == [checks.TARGET_HOST_PORT]
+def test_a_service_gets_its_port_back_from_another_user(tmp_path):
+    held = {
+        8103: (50, 1000),
+        8412: (51, 991),
+        8102: (52, 1000),
+        2019: (53, 0),
+        checks.TARGET_HOST_PORT: (60, 1000),
+    }
+    proc, killed = _proc(tmp_path, held), []
+    if os.getuid() == 0:
+        pytest.skip("the fake programs would be root's")
+    kill = lambda pid, sig: killed.append(pid)
+    assert guard.free(Owners(), [8103, 8412, 2019], proc, kill) == [8103]
+    assert killed == [50]  # not the service's own, not root's, not a port nobody asked about
+    assert guard.free(Owners(), [checks.TARGET_HOST_PORT], proc, kill) == [checks.TARGET_HOST_PORT]
 
 
 def test_relay_publish_and_caddy_free_their_ports_before_they_start(srv):
