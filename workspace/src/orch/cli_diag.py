@@ -73,6 +73,11 @@ def add_parsers(sub, common) -> None:
     r.add_argument("--no-content", dest="content", action="store_false")
     t = d.add_parser("tickets", parents=[common], help="save: turn new problem reports into tickets (no AI)")
     t.add_argument("--dry-run", action="store_true", help="say what would happen, change nothing")
+    f = d.add_parser(
+        "refusals", parents=[common], help="look: how often each command was refused, in every workspace here"
+    )
+    f.add_argument("--days", type=int, default=30, help="how far back (default 30)")
+    f.add_argument("--limit", type=int, default=10, help="how many to show (default 10)")
     x = d.add_parser("delete", parents=[common], help="delete: the saved reports or the saved debug notes")
     x.add_argument("what", choices=["reports", "notes"])
 
@@ -155,6 +160,13 @@ def dispatch(args, root: Path) -> bool:
 
         res = report_tickets.run_pass(root, dry_run=args.dry_run)
         print(report_tickets.dumps(res) if args.json else report_tickets.text(res))
+    elif args.sub == "refusals":
+        from orch import refusals
+
+        if not 1 <= args.days <= 3650 or not 1 <= args.limit <= 500:
+            raise Refused("Give --days from 1 to 3650 and --limit from 1 to 500.")
+        res = refusals.summary(args.days, args.limit)
+        print(json.dumps(res, ensure_ascii=False) if args.json else refusals.text(res))
     elif args.sub == "delete":
         gone = diag_report.delete_all(root) if args.what == "reports" else diag.delete_notes(root)
         label = "report" if args.what == "reports" else "file of notes"
