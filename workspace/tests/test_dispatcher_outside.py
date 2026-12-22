@@ -9,9 +9,9 @@ from __future__ import annotations
 import json
 
 import pytest
-from test_dispatcher import NOW, _refill_on, _status, calm, starts  # noqa: F401 - fixtures
 from test_companion_summary import _delivered, model  # noqa: F401 - fixture
 from test_companion_ws import _wid, fake, rec_home  # noqa: F401 - fixtures
+from test_dispatcher import NOW, _refill_on, _status, calm, starts  # noqa: F401 - fixtures
 from test_inbox_place import _item
 from test_relay_client import PEER, PHONE, connect, msg
 

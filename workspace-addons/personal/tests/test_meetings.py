@@ -516,6 +516,7 @@ def test_a_next_step_of_a_call_becomes_a_ticket_marked_as_from_outside(cli, ws, 
 def test_orch_takes_the_mark_as_personal_writes_it(ws, tmp_path, monkeypatch):
     """The real `orch ticket new`, not the stand-in: the ticket is marked."""
     import orch
+
     from orch_personal import api
 
     run = tmp_path / "real_orch.py"
