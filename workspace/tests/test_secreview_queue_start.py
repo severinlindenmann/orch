@@ -1,5 +1,5 @@
-"""ORCH-4786: the merge queue starts the security review when a pull request joins the line (secreview.queue_start),
-by the release keeper's own rules, and the two never start one twice or lose one."""
+"""ORCH-4786: the merge queue starts the security review when a pull request joins the line
+(secreview.queue_start), by the release keeper's own rules, and the two never start one twice or lose one."""
 
 import pytest
 from test_secreview_queue_hold import HEAD, OLD, PLAIN, REPO, SECRET, _entry, _verdict, held, keeper  # noqa: F401
@@ -87,3 +87,6 @@ def test_a_keeper_pass_that_began_before_takes_it_over_and_starts_no_second_one(
     secreview._take_started(w, fresh, "after-release-30")
     assert fresh["prs"]["7"]["tid"] == seen[0] and "window" not in fresh["prs"]["7"]
     assert secreview._used(fresh, "after-release-30") == 1
+    fresh["prs"].clear()  # let go later: neither taken back nor counted again
+    secreview._take_started(w, fresh, "after-release-30")
+    assert fresh["prs"] == {} and secreview._used(fresh, "after-release-30") == 1

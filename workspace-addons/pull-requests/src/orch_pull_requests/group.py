@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 from .store import Refused
@@ -20,6 +21,9 @@ from .store import Refused
 SHA = re.compile(r"[0-9a-f]{40}")
 NO_GIT = "The merge queue needs git (2.38 or newer) on this computer to build a group."
 NAME, EMAIL = "orch merge queue", "merge-queue@orch.invalid"
+
+
+_PREPARE = threading.Lock()
 
 
 class Git:
@@ -55,10 +59,13 @@ class Git:
         return got
 
     def prepare(self) -> None:
-        if not (self.dir / "HEAD").is_file():
-            self.dir.mkdir(parents=True, exist_ok=True)
-            self.run("init", "--bare", "-q", str(self.dir))
-        self.run("config", "remote.origin.url", self.url)
+        with (
+            _PREPARE
+        ):  # the side look and a group may both prepare it: git refuses two writes of its config at once
+            if not (self.dir / "HEAD").is_file():
+                self.dir.mkdir(parents=True, exist_ok=True)
+                self.run("init", "--bare", "-q", str(self.dir))
+            self.run("config", "remote.origin.url", self.url)
 
     def fetch(self, base: str, numbers: list[int]) -> dict[str, str]:
         """Fetch the base branch and the pull request heads. Returns {"base": sha, "<n>": sha}."""

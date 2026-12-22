@@ -302,7 +302,7 @@ class Runner:
         finally:  # a side-by-side check never outlives its runner
             end.set()
             if looker is not None:
-                looker.join(STOP_WAIT_SECS)
+                looker.join()  # the look at one entry ends by its own time limits; never two runners on one line
             if self._shadow is not None:
                 self._shadow.end(RUNNER_ENDS)
 
@@ -688,7 +688,7 @@ class Runner:
                 why = f"its own check {_names(failed)} failed; the merge queue runs it again once"
                 if cancelled:
                     why = "its checks were cancelled; the merge queue runs them again once"
-                store.set_state(self.root, u, WAITING, why, not_before=self.clock() + PAUSE_SECS)
+                store.set_state(self.root, u, WAITING, why, not_before=self.clock() + LOOK_SECS)
                 self.log(f"{u}: {why}.")
                 return False
             if len(refused) < len(fresh):  # no room in the write limit for the rest now
@@ -726,10 +726,12 @@ class Runner:
         store.set_state(self.root, r["url"], WAITING, why, not_before=self.clock() + LOOK_SECS)
 
     def _runs_on(self, repo: str, head: str, runs: set[str]) -> bool:
-        """One of these workflow runs of head still goes (False too when GitHub did not say)."""
+        """One of these workflow runs of head still goes (True too when GitHub did not say: looked at again)."""
         look = getattr(self.gh, "pr_runs", None)
-        got = look(repo, head) if look is not None else None
-        return any(str(x.get("id")) in runs and x.get("status") != "completed" for x in got or [])
+        if look is None:
+            return False
+        got = look(repo, head)
+        return got is None or any(str(x.get("id")) in runs and x.get("status") != "completed" for x in got)
 
     def rerun_own(self, repo: str, url: str, runs: list[str]) -> tuple[list[str], list[str]]:
         """Run the failed jobs of these workflow runs again (a GitHub write each: a slot first). Returns (started,
@@ -907,9 +909,9 @@ class Runner:
             both = mine & own[m]
             if m == n or not both:
                 continue
-            if rows[m]["headRefOid"] in mine:
-                out.append(m)
-            elif head not in own[m] and m < n and not any(t < m and both <= own[t] for t in own if t != n):
+            whole = rows[m]["headRefOid"] in mine
+            built_on = m < n and head not in own[m]
+            if whole or (built_on and not any(t < m and both <= own[t] for t in own if t != n)):
                 out.append(m)
         return out
 
@@ -2360,8 +2362,8 @@ def _found_problems(why: str) -> bool:
 
 def fixer(root: Path, e: dict, line: str) -> str | None:
     """The open ticket whose helper fixes this pull request (ORCH-4786: its ticket is often Done by then): its own
-    when open; else another open one that links it (a follow-up made before, or one a person made); else its own
-    opened again (_reopen_for_fix); else one new follow-up ticket. None: its ticket is Won't do, or cannot be
+    when open; else its own opened again when it links the pull request (_reopen_for_fix); else another open one
+    that links it (a follow-up made before, or one a person made); else one new follow-up ticket. None: its ticket is Won't do, or cannot be
     read; then nobody is started for it as before."""
     from orch import tickets
     from orch.errors import Refused as CoreRefused
@@ -2371,7 +2373,14 @@ def fixer(root: Path, e: dict, line: str) -> str | None:
     if t.get("status") != "done":
         return None if t.get("status") in tickets.CLOSED else tid
 
+    with contextlib.suppress(CoreRefused):
+        _reopen_for_fix(root, tid, url)
+        if tickets.load(root, tid).get("status") not in tickets.CLOSED:
+            return tid
+
     def links(x: dict) -> bool:
+        if str(x.get("note") or "").startswith(f"{url} of "):  # a follow-up whose link could not be written
+            return True
         return pr_key(url) in {
             pr_key(str(r.get("url") or "")) for r in x.get("refs") or [] if isinstance(r, dict)
         }
@@ -2380,10 +2389,6 @@ def fixer(root: Path, e: dict, line: str) -> str | None:
         review = str(x.get("title") or "").startswith("Security review: pull request")
         if x.get("status") not in tickets.CLOSED and links(x) and not review:
             return x["id"]
-    with contextlib.suppress(CoreRefused):
-        _reopen_for_fix(root, tid, url)
-        if tickets.load(root, tid).get("status") not in tickets.CLOSED:
-            return tid
     from .checks import _plain
 
     key = t.get("key") or tid
@@ -2395,7 +2400,8 @@ def fixer(root: Path, e: dict, line: str) -> str | None:
             "done_when": f"Pull request #{e['number']} is merged",
         },
     )  # fmt: skip
-    tickets.ref_add(root, new["id"], url, BY)
+    with contextlib.suppress(CoreRefused, OSError):
+        tickets.ref_add(root, new["id"], url, BY)
     return new["id"]
 
 

@@ -200,9 +200,9 @@ def _keeper_entry(root: Path, n: int) -> dict | None:
     return entries(root).get(str(n))
 
 
-# ORCH-4786: the merge queue starts a review when a pull request joins the line, while the keeper may be in the
-# middle of a pass (it writes its state only at the end). Every start is noted here at once, under one lock, so the
-# two never start the same review twice and the keeper's write never loses one.
+# ORCH-4786: the merge queue starts a review when a pull request joins the line, while the keeper may be in
+# the middle of a pass (it writes its state only at the end). Every start is noted here at once, under one
+# lock, so the two never start the same review twice and the keeper's write never loses one.
 STARTED_LOCK = "security-started"
 
 
@@ -248,9 +248,12 @@ def _take_started(w, sec: dict, window: str) -> None:
     """The keeper takes over what the merge queue started since its last write, and counts it."""
     if w.sim is not None:
         return
+    taken = [x for x in sec.get("taken") or [] if isinstance(x, str)]
     for k, e in started(w.root).items():
-        if not _newer(e, sec["prs"].get(k)):
+        mark = f"{k} {e.get('at')}"  # taken over once: one let go later (KEEP) is not counted again
+        if mark in taken or not _newer(e, sec["prs"].get(k)):
             continue
+        sec["taken"] = taken = [*taken, mark][-KEEP:]
         sec["prs"][k] = {x: y for x, y in e.items() if x != "window"}
         if e.get("window") == window:
             sec["starts"] = {window: _used(sec, window) + 1}
@@ -567,7 +570,8 @@ def start_helper(root: Path, tid: str) -> dict:
 def _start(
     w, sec: dict, role: str, pr: dict, hits: list[str], window: str, since: str | None = None, tries: int = 1
 ) -> str:
-    """Start one review; one the merge queue (or the keeper) started for this very commit meanwhile is taken over."""
+    """Start one review; one the merge queue or the keeper started for this very commit meanwhile is taken
+    over."""
     if w.sim is not None or w.dry or w.root is None:
         return _start_one(w, sec, role, pr, hits, window, since)
     n, head = int(pr["number"]), str(pr.get("headRefOid") or "")
@@ -1165,10 +1169,10 @@ def _review_busy(root: Path, tid: str, n: int) -> bool:
 
 
 def queue_start(root: Path, repo: str, base: str, pr: dict, world=None) -> str | None:
-    """ORCH-4786: start the review a pull request in the merge queue waits for now, not at the keeper's next pass
-    (every 30 minutes). pr: {number, title, url, headRefOid, files}. The keeper's own rules count: its paths, the
-    limit per release, an OK kept when only develop came in, two tries. Returns what it did, None: nothing to start
-    here (the keeper is off or paused, a review runs already, the limit is used up)."""
+    """ORCH-4786: start the review a pull request in the merge queue waits for now, not at the keeper's next
+    pass (every 30 minutes). pr: {number, title, url, headRefOid, files}. The keeper's own rules count: its
+    paths, the limit per release, an OK kept when only develop came in, two tries. Returns what it did, None:
+    nothing to start here (the keeper is off or paused, a review runs already, the limit is used up)."""
     from orch import brake, releasekeeper
 
     cfg = releasekeeper.Cfg(root)
@@ -1215,7 +1219,8 @@ def queue_hold(root: Path, repo: str, base: str, number: int, head: str, files) 
     finding) until an OK (or the owner's "Release anyway") is recorded for exactly `head`. A "problems"
     verdict with a linked fix lets it in: the fix needs it merged first, and the release still waits for the
     fix. Nothing here starts a review: the queue does (queue_start), and the keeper for every such open pull
-    request at each pass; the reason says what it waits for. With the keeper off here, nothing is held (no review would come)."""
+    request at each pass; the reason says what it waits for. With the keeper off here, nothing is held (no
+    review would come)."""
     from orch import releasekeeper
 
     cfg = releasekeeper.Cfg(root)

@@ -29,7 +29,7 @@ def test_a_red_second_run_is_said_while_another_group_is_still_checked(ws, woke)
     r, _ = make(ws, gh, FakeGit())
     batch = r.next_batch()
     assert [e["number"] for e in batch] == [2] and len(gh.reruns) == 1
-    r.sleep(runner.PAUSE_SECS + 1)
+    r.sleep(runner.LOOK_SECS + 1)
     r.side_look()  # the group of #2 still runs: no new round
     row = rows(ws)[1]
     assert row["state"] == "out" and "failed again after one rerun: lint" in row["why"]
@@ -42,11 +42,15 @@ def test_a_second_run_that_still_goes_keeps_its_place(ws):
     r, _ = make(ws, gh, FakeGit())
     r.next_batch()
     gh.pr_runs = lambda repo, sha: [{"id": 77, "status": "in_progress"}]
-    r.sleep(runner.PAUSE_SECS + 1)
+    r.sleep(runner.LOOK_SECS + 1)
     r.side_look()
     assert rows(ws)[1]["state"] == "waiting" and "run a second time" in rows(ws)[1]["why"]
+    gh.pr_runs = lambda repo, sha: None  # GitHub did not say: never called red on that
+    r.sleep(runner.LOOK_SECS + 1)
+    r.side_look()
+    assert rows(ws)[1]["state"] == "waiting"
     gh.pr_runs = lambda repo, sha: [{"id": 77, "status": "completed"}]
-    r.sleep(runner.PAUSE_SECS + 1)
+    r.sleep(runner.LOOK_SECS + 1)
     r.side_look()
     assert rows(ws)[1]["state"] == "out"
 
@@ -57,7 +61,7 @@ def test_a_green_second_run_goes_back_in_line_and_an_entry_in_a_group_is_left_al
     r, _ = make(ws, gh, FakeGit())
     r.next_batch()
     store.set_state(ws, url(2), store.RUNNING, "its own check is not looked at here")
-    r.sleep(runner.PAUSE_SECS + 1)
+    r.sleep(runner.LOOK_SECS + 1)
     r.side_look()
     assert rows(ws)[1]["why"] == runner.IN_LINE and rows(ws)[2]["state"] == "running"
 
@@ -285,6 +289,34 @@ def test_an_open_ticket_that_links_it_is_used_before_a_new_one(ws, woke):
     for x in (review, other):
         tickets.ref_add(ws, x["id"], url(1), "agent:t")
     assert _red(ws, t["id"], woke) == [other["id"]]
+
+
+def test_its_own_ticket_is_opened_again_before_another_that_links_it(ws, woke):
+    from orch import tickets
+
+    t = tickets.create(ws, "Fix the page", "human:p")
+    other = tickets.create(ws, "Page work goes on", "human:p")
+    for x in (t, other):
+        tickets.ref_add(ws, x["id"], url(1), "agent:t")
+    tickets.set_status(ws, t["id"], "done", "human:p", person=True)
+    assert _red(ws, t["id"], woke) == [t["id"]] and tickets.load(ws, t["id"])["status"] == "ready"
+
+
+def test_a_follow_up_whose_link_could_not_be_written_is_found_again(ws, monkeypatch):
+    from orch import tickets
+    from orch.errors import Refused as CoreRefused
+
+    t = tickets.create(ws, "Fix the page", "human:p")
+    tickets.set_status(ws, t["id"], "done", "human:p", person=True)
+
+    def refuse(*a, **k):
+        raise CoreRefused("busy")
+
+    monkeypatch.setattr(tickets, "ref_add", refuse)
+    e = {"ticket": t["id"], "url": url(1), "number": 1}
+    new = runner.fixer(ws, e, "red")
+    assert new != t["id"] and runner.fixer(ws, e, "red") == new
+    assert runner.fixer(ws, {**e, "url": url(12), "number": 12}, "red") != new
 
 
 def test_a_wont_do_ticket_gets_no_follow_up(ws, woke):

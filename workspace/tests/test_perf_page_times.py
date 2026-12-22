@@ -207,8 +207,8 @@ def test_the_reads_share_one_running_dashboard():
     assert src.count('baseline.sh([orch, "stop"]') == 2
 
 
-# ORCH-4786: the single reads of queue group #5739 (run 51050391308), red on Factory and, run again, on Personal;
-# develop's slowest middle of its three newest runs was 1.07 s and 1.01 s.
+# ORCH-4786: the single reads of queue group #5739 (run 51050391308), red on Factory and, run again, on
+# Personal; develop's slowest middle of its three newest runs was 1.07 s and 1.01 s.
 _DEV_5739 = {"dash": {"rows": [_row("Factory", 1069), _row("Personal", 1012)]}}
 _FIRST = {"Factory": (833, 2139, 1740, 1108, 2143), "Personal": (898, 1161, 1407, 769, 1506)}
 _SECOND = {"Factory": (912, 2574, 911, 2333, 1120), "Personal": (771, 1817, 2159, 1860, 2262)}
