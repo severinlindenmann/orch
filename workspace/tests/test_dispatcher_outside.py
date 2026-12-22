@@ -6,6 +6,8 @@ test per way in, each through the code that really makes the ticket."""
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from test_dispatcher import NOW, _refill_on, _status, calm, starts  # noqa: F401 - fixtures
 from test_inbox_place import _item
@@ -193,8 +195,9 @@ def test_a_finished_ticket_a_workspace_writes_to_again_stays_in_backlog(proj, ru
     assert _pass(proj) == [] and _status(proj, tid) == "open"
 
 
-@pytest.mark.parametrize("sender", ['{"id": "p_1", "from_name": "Rigi"}', "broken"])
-def test_a_problem_report_from_the_relay_is_marked(proj, monkeypatch, made, tmp_path, sender):
+@pytest.mark.parametrize("sender,marks", [('{"id": "p_1", "from_name": "Rigi"}', [True]), ("broken", [])])
+def test_a_relay_report_is_marked_or_waits(proj, monkeypatch, made, tmp_path, sender, marks):
+    """One whose sender cannot be read makes no ticket: it is never taken for a report made here."""
     from orch import relay_problems, report_tickets
 
     folder = tmp_path / "r-1222-1400-ab"
@@ -205,4 +208,27 @@ def test_a_problem_report_from_the_relay_is_marked(proj, monkeypatch, made, tmp_
     monkeypatch.setattr(report_tickets, "_manifest", lambda f: {"about": "feature"})
     monkeypatch.setattr(report_tickets, "_words", lambda f, m: ("A wish", ""))
     monkeypatch.setattr(report_tickets, "_close", lambda root, state: [])
-    assert len(report_tickets._pass(proj, False, NOW)["opened"]) == 1 and made == [True]
+    assert len(report_tickets._pass(proj, False, NOW)["opened"]) == len(marks) and made == marks
+
+
+def test_a_fetched_report_says_who_sent_it_before_it_is_unpacked(proj, run, rel, monkeypatch):
+    import hashlib
+
+    from orch import net, relay_problems
+    from orch.errors import Refused
+
+    connect(run, rel)
+    data, seen = b"archive", []
+    meta = {"ref": "r-1222-1400-ab", "size": 7, "sha256": hashlib.sha256(data).hexdigest(), "from": PEER}
+    monkeypatch.setattr(relay, "_api", lambda *a, **kw: (200, meta))
+    monkeypatch.setattr(net, "call", lambda *a, **kw: (200, data))
+    monkeypatch.setattr(relay_problems, "_pid", lambda pid: pid)
+
+    def unpack(data, ref, folder):
+        seen.append(json.loads((folder / relay_problems.FROM).read_text())["from"])
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(relay_problems, "_unpack", unpack)
+    with pytest.raises(Refused, match="Nothing was kept"):
+        relay_problems.fetch(proj, "p_1")
+    assert seen == [PEER]
