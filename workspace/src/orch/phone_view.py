@@ -1102,6 +1102,8 @@ _OFFICE_EXT = {
 
 def _away_why(data: bytes, name: str, verdict: str) -> str:
     """Why a file of a full view stays on the computer (ticket_view.away[].why)."""
+    if verdict == "mac":
+        return "local"  # from This Mac: never through the relay (the phone lists it as on the computer only)
     if verdict == "secret":
         return "secret"
     if Path(name).suffix.lower() in _OFFICE_EXT or any(data.startswith(m) for m in _PACKED_MAGIC):
@@ -1167,6 +1169,8 @@ def result_candidates(root: Path, ticket: dict) -> list[dict]:
     evidence file `<name>.json` holding an orch.blocks/1 document, role result or check). `from` is set here
     to agent (the core overwrites a producer's own value), `checked` only for a step that is done with proof.
     Job results (j_ ids) and results computed by orch have no store yet: nothing to add for them."""
+    from orch import macheld
+
     tid = ticket["id"]
     at0 = ticket["updated_at"] if _TIME.fullmatch(str(ticket.get("updated_at"))) else tickets.now()
     out: list[dict] = []
@@ -1177,6 +1181,8 @@ def result_candidates(root: Path, ticket: dict) -> list[dict]:
             f = _proof_file(root, tid, ev)
             if not f or not f[0].lower().endswith(".json") or len(f[1]) > 256 * 1024:
                 continue  # a valid document is at most 64 KB
+            if macheld.held(root, f[1]):
+                continue  # check original bytes before parsing or rewriting the document
             try:
                 doc = json.loads(f[1].decode("utf-8"))
             except Exception:  # ValueError, UnicodeDecodeError, RecursionError: never a failed send
@@ -1333,7 +1339,12 @@ def _photo_verdict(data: bytes) -> str:
 
 
 def _scan_verdict(root: Path, data: bytes, name: str, photo_ok: bool = False) -> str:
-    """ok / secret / unknown: the verdict of the one secret check (_scan), with no side effect."""
+    """ok / secret / unknown / mac: the verdict of the one secret check (_scan), with no side effect.
+    `mac`: the file came from This Mac and stays on the workspace (mac.md §2.1, ORCH-4452)."""
+    from orch import macheld
+
+    if macheld.held(root, data):
+        return "mac"
     try:
         verdict, texts = _scan_texts(data, name)
     except Exception:  # a malformed file skips only itself, never the whole view
@@ -1346,6 +1357,8 @@ def _scan_verdict(root: Path, data: bytes, name: str, photo_ok: bool = False) ->
 
 
 def _skip_why(verdict: str) -> str:
+    if verdict == "mac":
+        return "it came from your Mac, so it stays on the workspace (open it on the dashboard)"
     return (
         "it looks like it holds a password or key"
         if verdict == "secret"
@@ -3082,6 +3095,7 @@ _PROBLEM_WORDS = {
     "too_large": "the card's pictures are over the 20 MB the phone takes",
     "unknown": "it can't be checked for passwords; save it as a plain PNG or JPEG screenshot",
     "secret": "it looks like it holds a password or key",
+    "mac": "it came from your Mac, so it stays on the workspace (open it on the dashboard)",
 }
 
 
@@ -3106,7 +3120,7 @@ def _card_files(root: Path, tid: str, card: dict, shown: dict, state: dict) -> t
     refs: dict = {}
     files: list[dict] = []
     for src, name, mime, data, verdict in _card_verdicts(root, tid, card, shown):
-        if verdict in ("secret", "unknown"):
+        if verdict in ("secret", "unknown", "mac"):
             _note_skipped(root, tid, data, name, verdict, state)
         if verdict != "ok":
             refs[src] = "too_large" if verdict == "too_large" else "held_back"
