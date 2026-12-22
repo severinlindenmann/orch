@@ -75,7 +75,7 @@ never orch's own line (the page chose them, ORCH-3854/ORCH-3873).
   forms, beacons, redirects, prefetch, workers, WebRTC and tricky address spellings: zero hits. Runs on Linux, macOS
   and Windows wherever the pinned browser is downloaded (`PLAYWRIGHT_BROWSERS_PATH`).
 - Linux test world with network namespaces, no test-only name map (`wall/linux-world.sh`, `wall/servers.py`,
-  `tests/test_wall_linux.py`, CI job `browse-wall`; run `sudo -E bash wall/linux-world.sh` in
+  `tests/test_wall_linux.py`, CI workflow `browse-wall`; run `sudo -E bash wall/linux-world.sh` in
   `workspace-addons/browse` after `uv sync` and the browser download). "This computer" is a namespace with canaries
   on 127.0.0.1, ::1, 10.0.0.5, 192.168.1.5, 169.254.169.254 and fd00::5 (TCP 80/443, UDP 3478); site.test
   (203.0.113.10) and the attacker evil.test (203.0.113.66) sit behind a router in a second one. Names come from a

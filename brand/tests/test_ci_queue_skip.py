@@ -88,7 +88,7 @@ def test_windows_parts_run_in_os_code_groups_and_on_every_develop_push():
     assert line(ws, "linux") == "${{ needs.changes.outputs.proven != 'true' }}"
     assert "needs.changes.outputs.proven != 'true'" in line(ws, "full")
     plan = (WORKFLOWS / "workspace.yml").read_text()
-    assert 'parts = {"ubuntu-latest": 3} if os.environ["LINUX"] == "true" else {}' in plan
+    assert 'parts = {"ubuntu-latest": 4} if os.environ["LINUX"] == "true" else {}' in plan
 
 
 def test_both_still_count_for_the_final_check():
@@ -128,3 +128,77 @@ def test_queue_groups_that_touch_orch_run_perf_against_develop_and_the_final_che
     wf = (WORKFLOWS / "perf.yml").read_text()
     assert "against_develop:" in wf.split("\njobs:", 1)[0]
     assert '--against "$AGAINST"' in wf and "--branch develop" in wf
+
+
+def _expr(cond: str, ctx: dict[str, object]) -> bool:
+    """Works a GitHub `if:` out for one kind of run: ==, !=, &&, || and brackets over the names in ctx."""
+    text = re.sub(r"[a-z_]+(?:\.[a-z_]+)+", lambda m: f"ctx[{m.group(0)!r}]", cond)
+    return bool(eval(text.replace("&&", " and ").replace("||", " or "), {"ctx": ctx}))  # our own workflow file
+
+
+def _wall_runs(event: str, *, base: str = "", nightly: bool = False, **changes: str) -> bool:
+    ctx: dict[str, object] = {"github.event_name": event, "github.base_ref": base, "inputs.nightly": nightly}
+    ctx |= {f"needs.changes.outputs.{k}": changes.get(k, "") for k in ("wall", "light", "proven")}
+    return _expr(line(CI_JOBS["browse-wall"], "if"), ctx)
+
+
+def _wall_filter() -> list[str]:
+    m = re.search(r"^            wall: \[(.+)\]$", CI, re.MULTILINE)
+    assert m, "no filter wall in ci.yml"
+    return re.findall(r"'([^']+)'", m.group(1))
+
+
+def test_a_group_that_changes_the_browser_add_on_runs_the_browser_wall():
+    """ORCH-4971: the wall left every group; one that changes what the wall reads still runs it, and it counts."""
+    assert "workspace-addons/browse/**" in _wall_filter()
+    assert "wall: ${{ steps.f.outputs.wall }}" in CI_JOBS["changes"]
+    assert line(CI_JOBS["browse-wall"], "uses") == "./.github/workflows/browse-wall.yml"
+    assert _wall_runs("pull_request", base="develop", wall="true", light="false")
+    assert not _wall_runs("pull_request", base="develop", wall="false", light="false")
+    assert _wall_runs("push", wall="true", proven="false")  # a merge no group proved
+    assert "browse-wall" in [n.strip() for n in line(CI_JOBS["gate"], "needs").strip("[]").split(",")]
+    wall = (WORKFLOWS / "browse-wall.yml").read_text()
+    assert "bash wall/linux-world.sh" in wall and "continue-on-error" not in wall
+    assert not re.search(r"^    if: ", jobs(wall)["wall"], re.MULTILINE)  # called = run
+
+
+def test_the_wall_filter_names_every_orch_module_the_browser_add_on_imports():
+    src = ROOT / "workspace-addons" / "browse" / "src"
+    used: set[str] = set()
+    for f in src.rglob("*.py"):
+        text = f.read_text(encoding="utf-8")
+        for names in re.findall(r"^\s*from orch import \(?([\w, ]+)", text, re.MULTILINE):
+            used |= {n.split(" as ")[0].strip() for n in names.split(",") if n.strip()}
+        used |= set(re.findall(r"^\s*(?:from|import) orch\.(\w+)", text, re.MULTILINE))
+    assert used, "the add-on imports nothing from orch any more?"
+    missing = {f"workspace/src/orch/{m}.py" for m in used} - set(_wall_filter())
+    assert not missing, f"add to the filter wall in ci.yml: {sorted(missing)}"
+    for path in _wall_filter():
+        assert (ROOT / path.removesuffix("/**")).exists(), path  # a renamed file would silently match nothing
+
+
+def test_the_nightly_and_the_release_check_always_run_the_browser_wall():
+    nothing = {"wall": "", "light": "false", "proven": ""}  # the nightly skips the paths filter: no output at all
+    assert _wall_runs("workflow_dispatch", nightly=True, **nothing)
+    assert _wall_runs("schedule", **nothing)
+    assert _wall_runs("workflow_dispatch", **nothing)  # the release keeper's manual run on release-test/...
+    assert _wall_runs("pull_request", base="main", **nothing)
+
+
+def test_the_docs_say_when_the_browser_wall_runs():
+    doc = (ROOT / "docs" / "ci-checks.md").read_text()
+    row = next(r for r in doc.splitlines() if r.startswith("| browser wall "))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert cells[2].startswith("required, when it touches what the wall reads"), row  # queue group
+    assert cells[4:] == ["runs, always", "required, always"], row  # nightly, release
+
+
+def test_the_longest_jobs_of_a_group_run_in_parts_and_the_docs_say_how_many():
+    addons = jobs((WORKFLOWS / "addons.yml").read_text())
+    assert 'part: ["1/3", "2/3", "3/3"]' in addons["dashboard-clickthroughs"]
+    relay = jobs((WORKFLOWS / "relay.yml").read_text())
+    assert "tests/browser-page/run.sh" in relay["browser-page"] and "tests/browser-page" not in relay["test"]
+    assert "cargo test" in relay["test"] and "needs:" not in relay["browser-page"]
+    doc = " ".join((ROOT / "docs" / "ci-checks.md").read_text().split())
+    assert "the Linux workspace tests in 4 parts, the dashboard click-throughs in 3, and relay in 2 jobs" in doc
+    assert "| workspace, Linux (4 parts) |" in doc
