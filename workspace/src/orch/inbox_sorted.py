@@ -243,6 +243,7 @@ def place(root: Path, item: dict, ticket: dict | None, reason: str, *, by: str) 
         "batch",
         "secret",
         "sent_for",
+        "relay_message",
     ):
         if k in item:
             entry[k] = item[k]
@@ -274,6 +275,7 @@ def add_drop(root: Path, entry: dict) -> dict | None:
         "batch",
         "secret",
         "sent_for",
+        "relay_message",
     ):
         if k in entry:
             line[k] = entry[k]
