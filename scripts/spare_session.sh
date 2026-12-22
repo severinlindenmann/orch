@@ -12,8 +12,9 @@
 #   the session's standard input, and the value of each --env NAME. Those values travel on standard input, never as
 #   a command word (a word shows in process lists and in the spare Mac's job list), and are not written to a file.
 # What comes back: the session's output as it runs, its exit code, and its commits (work it left uncommitted comes
-#   as one last commit), put on your branch with `git am`. Look at them before you push: they are the agent's work. Push and pull request stay here: the spare Mac gets no
-#   GitHub sign-in, no ticket store and no secret of this computer.
+#   as one last commit), put on your branch with `git am`. Look at them before you push: they are the agent's work.
+#   Push and pull request stay here: the spare Mac gets no GitHub sign-in, no ticket store and no secret of this
+#   computer.
 # No spare Mac on: the session runs here, as extra-power does for every job.
 # The agent is any command (R1.5). A bridge script (R4.6): its job moves into orch with ORCH-4747.
 set -u
