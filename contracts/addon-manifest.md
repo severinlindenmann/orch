@@ -40,6 +40,7 @@ Lives inside the add-on's top-level Python package, next to `__init__.py`
 | `requires` | Add-on names that must be active first; `orch addon add` refuses and names the missing ones (nothing is turned on by itself) |
 | `needs` | `true` = implements `orch <name> needs --json` → rows of `needs.schema.json` for `orch needs` (only rows that are not ticket questions: those come from the tickets) |
 | `leave` | `true` = implements `orch <name> leave --json`: `orch uninstall` runs it first, before anything else changes, and the add-on stops and removes everything it put on the computer outside the workspace folder for this workspace (a service entry, a scheduled task, the processes it started). Exit 0 = done (`next` is shown in the uninstall list); exit 2 = `orch uninstall` refuses with its `error` line, the one next step (ORCH-3664) |
+| `ticket_text` | `true` = implements `orch <name> ticket-text --json <ticket> [--again]`: up to 1 KB the core adds to the text a run of that ticket starts with (Text for a ticket's run). |
 | `before_start` | `true` = implements `orch <name> before-start --json`: the core asks it before every helper start which tool, model and account to use, or to wait (Before a helper starts, below) |
 | `[merge_queue]` | Optional workspace merge queue. `read` and `add` are command argument lists after `orch <name>`, e.g. `read = ["queue", "snapshot"]`, `add = ["queue", "add"]`. Only an active, installed provider counts. |
 | `chat_notes` | Optional, at most 8 (ORCH-3365). The add-on's own commands the Chat of a live session shows as a note when a helper ran them, so the core never names an add-on command: `args` (the command after `orch <name>`, matched as the start of what ran), `kind` (the note's kind the Chat draws, a short lowercase word; never a core kind: `refused`, `handover`, `ticket`, `review`, `push`, `sent`, `secret`), `take`: `url` = the pull request link among its words, note `{kind, url}` (exit 0; the link also counts as a pull request it named); `text` = its first word that is no flag, note `{kind, text}` (exit 0); `line` = the output line that holds `line` (plain words, case does not matter), note `{kind, why}` (any exit). Read from every installed add-on (entry point `orch.addons`) and from the shipped add-ons' catalog (`shipped_addons.json`), so a shipped add-on's line reads the same before it is installed; a bad entry refuses the add-on |
@@ -150,7 +151,7 @@ Labelled "Made here, not checked by orch" (CLI `orch addon list`, Settings › A
 - **Where:** `.orch/own-addons/<name>/` inside the workspace (in its git, so the team has it): `orch-addon.toml`,
   `main.py` (ONE file, standard library only), `skill/SKILL.md` and `skill/AGENTS-block.md`. No `pyproject.toml`, no
   packages, nothing is installed. The folder name is the `name`; `run = "main"`.
-- **What it may have:** every key above except `event_formats`, `before_start`, `merge_queue`, `[page]`, `setup`,
+- **What it may have:** every key above except `event_formats`, `before_start`, `ticket_text`, `merge_queue`, `[page]`, `setup`,
   `api-credits`, and `background`, `runs_agents`, `needs`, `leave` set to true (`orch addon check` refuses them).
 - **Make and try:** `orch addon new <name> [--from-skill <skill>] [--title <words>]` writes the template;
   `orch addon try <name> <args...>` runs the folder's `main.py` once (cleaned environment, 30 s, turns nothing on) and
@@ -320,6 +321,18 @@ Any add-on can say which helper tool, model and account a start uses, or that th
   `account` are not used.
 - The add-on does any switching itself before it answers. It cannot change a running session: an answer counts for
   this start only.
+
+## Text for a ticket's run (`ticket_text = true`)
+
+An add-on may add lines to the text a run of one ticket starts with (Lessons: what earlier helpers learned that fits
+this ticket). Core: `workspace/src/orch/tickettext.py`, tests `test_tickettext.py`.
+
+- For each active add-on with the key, in name order: `<orch's python> -m <run> ticket-text --json <ticket>`; with
+  `--again` when the same conversation goes on, so the add-on says only what is new. Stdout: `{"text": "<lines>"}`,
+  empty = nothing to say.
+- At most **1024 bytes** UTF-8 per add-on, cut at the last whole line; characters that do not print are removed.
+- 10 seconds at most. Not in time, exit not 0 or another answer: nothing is added and the start goes on, without a note.
+- The text is data for the helper; the add-on's first line says so.
 
 ## Act (the buttons and switches of a dashboard tab)
 

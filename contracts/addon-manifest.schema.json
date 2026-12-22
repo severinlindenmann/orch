@@ -179,6 +179,7 @@
         "else": { "not": { "required": ["line"] } }
       }
     },
+    "ticket_text": { "type": "boolean", "default": false, "description": "true = the add-on has `orch <name> ticket-text --json <ticket> [--again]`: text for the start of a run of that ticket (addon-manifest.md, Text for a ticket's run)." },
     "before_start": { "type": "boolean", "default": false, "description": "true = the add-on has `orch <name> before-start --json` (before-start.schema.json): the core asks it before every helper start which tool, model and account to use, or to wait." },
     "ticket_links": {
       "type": "array", "maxItems": 16,

@@ -44,6 +44,7 @@ from orch import (
     services,
     sessionmode,
     tickets,
+    tickettext,
 )
 from orch.errors import LockBusy, Refused
 from orch.procs import pid_started, same_start
@@ -1980,6 +1981,7 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
     out.extend(found_text(ticket))
     out.extend(_description_plan(ticket))
     out.extend(_drafts_plan(ticket, root))
+    out.extend(tickettext.lines(root, tid))
     todo = [c for c in ticket.get("checklist") or [] if not c.get("done") and not c.get("wont_do")]
     if todo:
         out.append(
@@ -2171,6 +2173,7 @@ def resume_prompt(ticket: dict, items: list[dict], since: str | None, agent: str
     parts[:0] = _plan_first_plan(ticket) + prepared
     parts.extend(_done_when_plan(ticket) + _launcher_plan() + holders.family_plan(root, ticket))
     parts.extend(_ios_builds_plan(root) + copies_plan(root, tid))
+    parts.extend(tickettext.lines(root, tid, again=True))
     return "\n\n".join(parts)[:12000]
 
 
