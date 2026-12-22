@@ -1,4 +1,4 @@
-"""Six bugs in the MCP server list and its sign-ins, found by reading the code (mcplist.py, mcpsignin.py,
+"""Six bugs in the MCP server list and each sign-in, found by reading the code (mcplist.py, mcpsignin.py,
 cli_mcp.py). Each test failed on develop before its fix."""
 
 import json
