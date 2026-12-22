@@ -1,0 +1,130 @@
+#!/usr/bin/env node
+// Heavy test runs on the owner's spare Macs (skill extra-power of the orch development workspace), else here (ORCH-4789).
+//
+//   node scripts/spare_mac.cjs pytest workspace tests/test_x.py -k word      pytest in that folder, in a throw-away home
+//
+// This computer busy (load above its number of processors) and a spare Mac on: the tests run there. Else they run
+// here. --spare-mac as the first word after `pytest` asks for a spare Mac even when this computer is quiet.
+// Workers: -n 4 on a spare Mac, -n 2 here, unless the call names its own -n. The exit code is pytest's.
+//
+// The browser click-throughs have their own option: workspace-addons/dashboard/clickthrough/run.cjs --spare-mac.
+// Both use run() below. A spare Mac is a Linux machine with a copy of this checkout and no git history, no secrets.
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const readline = require('node:readline');
+const { spawn } = require('node:child_process');
+
+const REPO = path.resolve(__dirname, '..');
+/** Set for the command run() starts: the computer that asked. Another name there = we are on the spare Mac. */
+const FROM = 'ORCH_SPARE_MAC_FROM';
+/** A file sent back through the output: `<mark> <path> <base64>`. extra-power's own fetch picks a Mac anew, which can
+ *  be another one than the run was on; the output always comes from the right one. */
+const FILE_MARK = '@@spare-mac-file';
+
+const onSpareMac = (env = process.env, host = os.hostname()) => Boolean(env[FROM]) && env[FROM] !== host;
+
+/** The extra-power command, or null: EXTRA_POWER_CMD, else the skill in the orch development workspace. */
+function extraPower(env = process.env, home = os.userInfo().homedir) {
+  const own = env.EXTRA_POWER_CMD || path.join(home, 'workspace-orch', '.agents', 'skills', 'extra-power', 'extra-power');
+  return fs.existsSync(own) ? own : null;
+}
+
+/** More work waiting than processors. */
+const busy = (load = os.loadavg()[0], cpus = os.cpus().length) => load > cpus;
+
+/** Print every file of dir for the asking computer (called on the spare Mac). */
+function sendFiles(dir, print = console.log) {
+  if (!fs.existsSync(dir)) return 0;
+  const files = fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => e.isFile());
+  for (const e of files) {
+    const full = path.join(e.parentPath || e.path, e.name);
+    print(`${FILE_MARK} ${encodeURIComponent(path.relative(dir, full))} ${fs.readFileSync(full).toString('base64')}`);
+  }
+  return files.length;
+}
+
+/** A line of the run: a file is written under out (never outside it) and true comes back; other text is not ours. */
+function takeFile(line, out) {
+  if (!line.startsWith(`${FILE_MARK} `)) return false;
+  const [, name, data] = line.split(' ');
+  const to = path.resolve(out, decodeURIComponent(name));
+  if (!to.startsWith(path.resolve(out) + path.sep)) return true;
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.writeFileSync(to, Buffer.from(data || '', 'base64'));
+  return true;
+}
+
+/** Stopped from outside (Ctrl-C, kill): stop the child with everything it started; its end then ends us as usual.
+ *  The child leads its own process group (detached), because bash waits for its ssh before it obeys a signal. */
+function stopWith(child) {
+  const stop = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch (e) { /* gone */ } };
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, stop);
+  child.once('close', () => { for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.off(s, stop); });
+}
+
+/** Run words (a command that works in cwd on both computers) on a spare Mac; with none on, or when it goes away in
+ *  the middle, here. Files it sends land in out. Resolves the exit code. */
+function run(words, { cwd = REPO, out = null, env = process.env, print = console.log, tool = extraPower(env) } = {}) {
+  const marked = ['env', `${FROM}=${os.hostname()}`, ...words];
+  const start = (argv, more = {}) => new Promise((ok, no) => {
+    const child = spawn(argv[0], argv.slice(1), { cwd, env: { ...env, ...more }, stdio: ['ignore', out ? 'pipe' : 'inherit', 'inherit'], detached: true });
+    stopWith(child);
+    child.once('error', no);
+    let read = null;   // with no files to take out, the output goes straight through (pytest's dots have no line end)
+    if (out) {
+      const lines = readline.createInterface({ input: child.stdout });
+      lines.on('line', l => { if (!takeFile(l, out)) print(l); });
+      read = new Promise(done => lines.once('close', done));
+    }
+    child.once('close', async code => { await read; ok(code === null ? 1 : code); });
+  });
+  if (!tool) { print('no spare Mac set up on this computer, running here'); return start(marked); }
+  return start(['bash', tool, 'run', '--', ...marked]).then(code => {
+    if (code !== 255) return code;   // 255 is ssh's own: the Mac was switched off or cannot be reached any more
+    print('the spare Mac went away, running here');
+    return start(marked);
+  });
+}
+
+/** pytest in folder (of this checkout) with a throw-away home, so the orch of this computer is never touched. */
+async function pytestHere(folder, words) {
+  const home = os.userInfo().homedir;
+  const root = path.join(home, '.orch-test');
+  fs.mkdirSync(root, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(root, 'pytest-'));
+  fs.mkdirSync(path.join(dir, 'tmp'));
+  const vars = { PATH: process.env.PATH, LANG: 'en_US.UTF-8', HOME: dir, USERPROFILE: dir, TMPDIR: path.join(dir, 'tmp'),
+    ORCH_HOME: path.join(dir, 'orch'), ORCH_HOME_STRICT: '1',
+    // downloads are kept between runs: packages, and the Python uv installed
+    UV_CACHE_DIR: process.env.UV_CACHE_DIR || path.join(home, '.cache', 'uv'),
+    UV_PYTHON_INSTALL_DIR: process.env.UV_PYTHON_INSTALL_DIR || path.join(home, '.local', 'share', 'uv', 'python') };
+  const workers = words.some(w => /^(-n|--numprocesses)/.test(w)) ? [] : ['-n', onSpareMac() ? '4' : '2'];
+  try {
+    return await new Promise((ok, no) => {
+      const child = spawn('uv', ['run', 'python', '-m', 'pytest', '-q', ...workers, ...words],
+        { cwd: path.join(REPO, folder), env: vars, stdio: ['ignore', 'inherit', 'inherit'], detached: true });
+      stopWith(child);   // the throw-away home below still goes
+      child.once('error', no);
+      child.once('close', code => ok(code === null ? 1 : code));
+    });
+  } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); }
+}
+
+async function main(argv) {
+  const [what, ...rest] = argv;
+  const asked = rest[0] === '--spare-mac';
+  if (asked) rest.shift();
+  const [folder, ...words] = rest;
+  if (what !== 'pytest' || !folder || !fs.existsSync(path.join(REPO, folder))) {
+    console.error('usage: node scripts/spare_mac.cjs pytest [--spare-mac] <folder, for example workspace> <pytest words...>');
+    return 2;
+  }
+  if (process.env[FROM] || !(asked || busy())) return pytestHere(folder, words);
+  return run(['node', 'scripts/spare_mac.cjs', 'pytest', folder, ...words]);
+}
+
+module.exports = { FROM, REPO, busy, extraPower, onSpareMac, run, sendFiles, takeFile };
+
+if (require.main === module) main(process.argv.slice(2)).then(c => process.exit(c), e => { console.error(e.message); process.exit(1); });
