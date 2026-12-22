@@ -118,9 +118,8 @@ def _settle(doc: dict, now: float) -> bool:
 
 
 def settle(root: Path, now: float | None = None) -> int:
-    """Drop every kept value whose time is over, read or not; how many went. The helper watcher's pass
-    (tend.run) and every pass of the background scheduler call it, so a value never stays only because its
-    chat is not opened again."""
+    """Drop every kept value whose time is over, read or not; how many went. Called by every background
+    pass, so a value never stays only because its chat is not opened again."""
     n = 0
     with contextlib.suppress(Refused, OSError):
         d = _dir(root, create=False)
