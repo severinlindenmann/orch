@@ -273,13 +273,18 @@ def _line(sp: dict) -> list[dict]:
     return [x for x in sp.get("line") or [] if isinstance(x, dict)]
 
 
+def _picked(agent: str | None) -> dict:
+    """The tool a person picked, for runs.start and a line entry; nothing when none was."""
+    return {"agent": agent} if agent else {}
+
+
 def _entry(tid: str, by: str, model: str | None, agent: str | None) -> dict:
     """One place in the line. `agent` only when the person picked a tool: an older orch does not know it."""
     return {
         "ticket": tid,
         "by": by,
         "model": model,
-        **({"agent": agent} if agent else {}),
+        **_picked(agent),
         "at": tickets.now(),
     }
 
@@ -529,7 +534,7 @@ def start_woken(root: Path, tid: str, by: str, w: dict) -> str:
             return f"it {FREE_WORDS} of its space"
         if got == "started":
             return "a helper of its space"
-        return f"run {runs.start(root, tid, by, agent=agent)['run']}"
+        return f"run {runs.start(root, tid, by, **_picked(agent))['run']}"
     except runs.Busy:
         return "it waits in line for a free slot"
     except Exception as e:  # noqa: BLE001 - the reason goes into the history
@@ -556,7 +561,7 @@ def start_or_line(root: Path, tid: str, by: str, agent: str | None = None) -> st
             sp = spaces.load(root, sid)
             if _has_room(root, sp):
                 runs.start(
-                    root, tid, by, agent=agent
+                    root, tid, by, **_picked(agent)
                 )  # under the lock: no other start of the space takes the place
                 return "started"
             _put_in_line(root, sid, entry, by)
