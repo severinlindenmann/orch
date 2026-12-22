@@ -157,6 +157,9 @@ def _refuse(msg: str):
 SLOT_MAX = 200  # characters of one {slot} value of an add-on's card command (a folder path)
 
 
+COMMAND_WORDS = 10  # an orch command a card takes is shorter: how far command_in looks into a question
+
+
 FOLDER_SLOT = "folder"  # a free slot with this name is a folder: the card shows its full path (ORCH-1911)
 
 
@@ -251,6 +254,20 @@ def _orch_op(argv: list[str], root: Path | None = None) -> dict:
         return {"verb": "addon", "addon": rest[0], "args": rest[1:]}
     _refuse(f"This orch command cannot run from a card. A card runs only: {allowed}.")
     return {}  # unreachable
+
+
+def command_in(root: Path, text: str) -> str | None:
+    """The orch command a run card takes at the start of `text` (more words may follow it), or None."""
+    words = text.split()[:COMMAND_WORDS]
+    for n in range(len(words), 1, -1):
+        for tail in (".,;:!?)", ".,;:!?)\"'"):  # the sentence's own marks; a quote may be the command's
+            command = " ".join(words[:n]).rstrip(tail)
+            if "'" in command or any(c in _SHELL for c in command):
+                continue
+            with contextlib.suppress(Refused, ValueError):
+                _orch_op(shlex.split(command), root)
+                return command
+    return None
 
 
 def op_words(root: Path | None, op: dict) -> tuple[str, str | None]:

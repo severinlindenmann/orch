@@ -1,6 +1,8 @@
 """The Focus add-on (ORCH-816): the dashboard draws Focus; this package names it and keeps two commands."""
 
 import json
+import re
+import shlex
 from pathlib import Path
 
 import pytest
@@ -536,3 +538,15 @@ def test_setup_says_ready_when_tmux_is_there_and_how_to_get_it_when_not(ws, monk
     assert cli._setup(argparse.Namespace(json=False), root) == 0
     monkeypatch.undo()
     assert capsys.readouterr().out == "ready.\n"
+
+
+def test_the_docs_page_names_only_commands_focus_takes(ws, monkeypatch, capsys):
+    """ORCH-4855: the page named `orch focus status`, which does not exist."""
+    root, _ = ws
+    monkeypatch.setattr(cli, "_open", lambda args, root: 0)
+    monkeypatch.setattr(cli, "_setup", lambda args, root: 0)
+    named = re.findall(r"orch focus ([^\"]+)", (PKG / "docs.json").read_text(encoding="utf-8"))
+    assert named
+    for words in named:
+        argv = shlex.split(re.sub(r"<[^>]+>", "x", words))
+        assert cli.main(["--dir", str(root), *argv]) == 0, words

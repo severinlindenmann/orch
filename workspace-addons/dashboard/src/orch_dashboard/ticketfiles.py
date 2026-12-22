@@ -193,7 +193,7 @@ def preview_kind(name: str) -> str:
     return "text" if ext in TEXT else "image" if ext in IMAGES else "none"
 
 
-# A reviewed copy of a card (.orch/tickets/<tid>/reviewed/<sha12>/<name>, written by `orch review add`): the
+# A reviewed copy of a card (.orch/tickets/<tid>/reviewed/<sha12>/<name>, written by `orch ask` for a card): the
 # name is "<sha12>/<name>", exactly two plain parts. Only what a card may show; a page runs sandboxed and inert.
 REVIEWED_SHA = re.compile(r"[0-9a-f]{12}")
 REVIEWED_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,119}")
