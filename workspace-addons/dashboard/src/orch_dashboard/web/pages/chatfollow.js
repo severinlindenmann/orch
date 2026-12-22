@@ -119,7 +119,7 @@ function chatFollowList(key) {
   const rows = chatFollowRows().filter(r => r.id !== key && chatFilterRow(r, chatFilterAt));
   return h('div', {className:'live-pop chat-along-pop', role:'group', 'aria-label':'Other chats', 'data-key':'chat-follow-menu'}, chatFilterBar(),
     rows.length ? rows.map(r => h('button', {type:'button', className:'live-opt', 'data-chat-follow':'pick', 'data-id':r.id, 'data-key':'chat-pick-' + r.id},
-      h('span', {className:'live-opt-t'}, h('span', {}, r.sess.title), h('span', {className:'meta'}, [r.sess.key, r.state === 'you' ? 'Waiting for your answer' : r.state === 'working' ? 'Working' : ''].filter(Boolean).join(' · ')))))
+      h('span', {className:'live-opt-t'}, h('span', {}, r.sess.title), h('span', {className:'meta'}, r.sess.key, r.state ? ' · ' : null, r.state === 'you' ? h('span', {className:'chat-waits'}, 'Waiting for your answer') : r.state === 'working' ? 'Working' : null))))
       : h('p', {className:'meta'}, 'No chats here.'));
 }
 // The phone's Chat button in the top bar: the chat of what the page shows, over the whole screen; else the Chat page.

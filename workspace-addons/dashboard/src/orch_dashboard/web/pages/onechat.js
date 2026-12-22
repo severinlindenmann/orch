@@ -107,7 +107,7 @@ function oneChatMake(host) {
     else {  // the card beside the chat asks it
       const n = oneChatAsks(t).length;
       ask.hidden = !n;
-      if (n && !ask.firstChild) ask.append(h('p', {className:'meta', 'data-key':'one-answer-on-card'}, 'A question waits. Answer it on the card.'));
+      if (n && !ask.firstChild) ask.append(h('p', {className:'live-ask-why', 'data-key':'one-answer-on-card'}, 'A question waits. Answer it on the card.'));
     }
   };
   const update = () => {

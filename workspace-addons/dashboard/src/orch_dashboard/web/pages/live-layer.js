@@ -1006,7 +1006,7 @@ function liveAskFill(box, id) {
     if (box.dataset.sig === 'on-page') return;
     box.dataset.sig = 'on-page'; box.textContent = ''; box.hidden = false;
     box.setAttribute('aria-label', 'Question for you');
-    box.append(h('p', {className:'meta', 'data-key':'one-answer-on-card'}, 'A question waits. Answer it on the card.'));
+    box.append(h('p', {className:'live-ask-why', 'data-key':'one-answer-on-card'}, 'A question waits. Answer it on the card.'));
     return;
   }
   const started = q => q.run && typeof window.liveJobsFor === 'function' && window.liveJobsFor(id).some(r => r.job.card === q.id && r.job.state === 'running');
