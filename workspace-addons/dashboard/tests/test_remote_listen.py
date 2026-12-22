@@ -605,3 +605,24 @@ def test_150_connections_to_the_remote_port_are_taken_while_its_loop_is_held(liv
             p.wait()
     assert p.returncode == 0, err
     assert out.split(" ", 2)[:2] == ["150", "0"], out  # before: 128-131 answered
+
+
+def test_the_mcp_client_description_needs_no_sign_in_and_an_https_name(live):
+    """ORCH-4620: a sign-in server reads it, whatever host it says it asked."""
+    root, port, rport = live
+    vec = json.loads(
+        (Path(__file__).parents[3] / "contracts" / "vectors" / "mcp-return-v1.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    v = vec["workspace"][0]
+    ask = {"Host": "evil.example"}
+    assert req(rport, "GET", v["path"], ask)[0] == 404
+    (root / ".orch" / "config.toml").write_text(
+        f'[dashboard]\nlisten = "127.0.0.1"\nlisten_port = 8791\nlisten_url = "{v["base"]}"\n'
+    )
+    for at in (port, rport):
+        st, cookie, body = req(at, "GET", v["path"], ask)
+        assert st == 200 and cookie is None and json.loads(body) == v["document"]
+        for path in vec["workspace_404"]:
+            assert req(at, "GET", path, ask)[0] != 200, path

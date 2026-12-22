@@ -1,0 +1,96 @@
+{
+  "about": "contracts/mcp-return.md: ids of sign-in servers, client descriptions, paths that are 404",
+  "servers": [
+    {
+      "issuer": "https://accounts.google.com",
+      "server": "89a8000a68d759c68bfaeab5056d6734"
+    },
+    {
+      "issuer": "https://auth.example/tenant",
+      "server": "b2264e9ed36651ab4ef24a420a00ddd1"
+    },
+    {
+      "issuer": "https://auth.example",
+      "server": "644d89f1ac9a1487c291e0772e4faa7a"
+    }
+  ],
+  "relay": [
+    {
+      "base": "https://relay.example.org",
+      "path": "/mcp/client/ws_abc1234567/89a8000a68d759c68bfaeab5056d6734",
+      "document": {
+        "client_id": "https://relay.example.org/mcp/client/ws_abc1234567/89a8000a68d759c68bfaeab5056d6734",
+        "client_name": "orch",
+        "redirect_uris": [
+          "https://relay.example.org/mcp/return/ws_abc1234567/89a8000a68d759c68bfaeab5056d6734"
+        ],
+        "grant_types": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "response_types": [
+          "code"
+        ],
+        "token_endpoint_auth_method": "none"
+      }
+    },
+    {
+      "base": "https://relay.example.org:8443",
+      "path": "/mcp/client/ws_abc1234567/b2264e9ed36651ab4ef24a420a00ddd1",
+      "document": {
+        "client_id": "https://relay.example.org:8443/mcp/client/ws_abc1234567/b2264e9ed36651ab4ef24a420a00ddd1",
+        "client_name": "orch",
+        "redirect_uris": [
+          "https://relay.example.org:8443/mcp/return/ws_abc1234567/b2264e9ed36651ab4ef24a420a00ddd1"
+        ],
+        "grant_types": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "response_types": [
+          "code"
+        ],
+        "token_endpoint_auth_method": "none"
+      }
+    }
+  ],
+  "workspace": [
+    {
+      "base": "https://ws-orch.internal.example.org",
+      "path": "/mcp/client/89a8000a68d759c68bfaeab5056d6734",
+      "document": {
+        "client_id": "https://ws-orch.internal.example.org/mcp/client/89a8000a68d759c68bfaeab5056d6734",
+        "client_name": "orch",
+        "redirect_uris": [
+          "https://ws-orch.internal.example.org/mcp/return/89a8000a68d759c68bfaeab5056d6734"
+        ],
+        "grant_types": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "response_types": [
+          "code"
+        ],
+        "token_endpoint_auth_method": "none"
+      }
+    }
+  ],
+  "relay_404": [
+    "/mcp/client/89a8000a68d759c68bfaeab5056d6734",
+    "/mcp/client/ws_abc1234567/89a8000a68d759c68bfaeab5056d673",
+    "/mcp/client/ws_abc1234567/89A8000A68D759C68BFAEAB5056D6734",
+    "/mcp/client/ws_abc1234567/89a8000a68d759c68bfaeab5056d67340",
+    "/mcp/client/ws_ABC1234567/89a8000a68d759c68bfaeab5056d6734",
+    "/mcp/client/ws_abc/89a8000a68d759c68bfaeab5056d6734",
+    "/mcp/client/ws_abc1234567/89a8000a68d759c68bfaeab5056d6734/x",
+    "/mcp/client/ws_abc1234567/%228000a68d759c68bfaeab5056d6734",
+    "/mcp/client/ws_abc1234567/%FF%FE"
+  ],
+  "workspace_404": [
+    "/mcp/client/89a8000a68d759c68bfaeab5056d673",
+    "/mcp/client/89A8000A68D759C68BFAEAB5056D6734",
+    "/mcp/client/ws_abc1234567/89a8000a68d759c68bfaeab5056d6734",
+    "/mcp/client/89a8000a68d759c68bfaeab5056d6734/",
+    "/mcp/client/"
+  ]
+}
