@@ -392,6 +392,18 @@ function tools(page, srv, rec, shots = null) {
       t.orchAsPerson('addon', 'remove', name);
       return t.until(s => !(s.addons || []).some(a => a.name === name), `${name} off again`);
     },
+    /** wait until the server's view of the add-on page `name` lists a row titled `title`. After a change made by a
+     *  command the server still serves its kept view and the open page asks again only every 15 s, so a row can
+     *  come later than a wait on the page allows (ORCH-4802); open the page after this */
+    async viewHas(name, title) {
+      for (let i = 0; i < 60; i++) {
+        const r = await page.request.get(`${srv.base}/api/addon/${name}`).catch(() => null);
+        const got = r && r.ok() ? await r.json().catch(() => null) : null;
+        if ((got?.view?.blocks || []).some(x => (x.items || []).some(it => it.title === title))) return;
+        await page.waitForTimeout(500);
+      }
+      throw new Error(`the ${name} page's view never listed "${title}"`);
+    },
     /** the page's own GET at `address` (such as '/addon/factory/api/home') may answer 503 while its first answer is
      *  still being built (the page says Try again); the click-through waits that out, so those 503s are no error.
      *  A RegExp names every address it matches (an order whose id is known only later) */

@@ -7,7 +7,7 @@ const path = require('node:path');
 module.exports = {
   name: 'Publish: an app\'s own domain, added with the DNS guide, checked and removed in its settings',
   covers: ['app.domain.set', 'app.domain.check', 'app.domain.remove'],
-  async run({ page, open, reload, act, must, orch, standins, home, until, addonOff, shot }) {
+  async run({ page, open, reload, act, must, orch, standins, home, until, viewHas, addonOff, shot }) {
     const p = standins.publish;
     orch('addon', 'add', 'publish', '--yes');
     orch('publish', 'connect', p.url, '--workspace', p.workspace, '--token', p.token);
@@ -16,6 +16,7 @@ module.exports = {
     orch('publish', 'app', folder);
     await open('#home');
     await until(s => (s.addons || []).some(a => a.name === 'publish'), 'Publish turned on and connected');
+    await viewHas('publish', 'trip-plan');  // not the view kept from the click-through before
     await open('#addon/publish');
     // Settings is in the row's "…" menu (ORCH-3484): open the menu, then its Settings
     const more = () => page.getByRole('button', { name: 'More for trip-plan', exact: true }).first();
