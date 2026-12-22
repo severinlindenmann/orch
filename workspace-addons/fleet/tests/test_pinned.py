@@ -242,6 +242,19 @@ def test_a_missing_program_is_an_answer_not_a_crash():
         sysm.run(["orch-fleet-no-such-program", "show"])
 
 
+def test_a_workspace_users_command_always_starts_in_the_root_folder(tmp_path, monkeypatch):
+    """ORCH-5003: whatever a caller passes, root does not change into a folder before runuser."""
+    seen = {}
+
+    def fake(argv, **kw):
+        seen.update(kw)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(pinned.subprocess, "run", fake)
+    pinned.System().run(pinned.as_user("kunde-a", str(tmp_path), ["true"]), cwd=tmp_path)
+    assert seen["cwd"] == Path("/") and seen["start_new_session"] is True
+
+
 def test_a_missing_folder_is_said_as_such(tmp_path):
     with pytest.raises(Refused, match="folder .* is missing"):
         pinned.System().run(["true"], cwd=tmp_path / "gone", check=False)

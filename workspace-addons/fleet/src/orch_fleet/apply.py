@@ -33,8 +33,20 @@ class AsUser:
                 "XDG_RUNTIME_DIR": f"/run/user/{self.sysm.uid_of(self.user)}"}  # fmt: skip
 
     def run(self, argv: list[str], cwd: str | None = None, stdin: str | None = None, check: bool = True):
-        return self.sysm.run([pinned.RUNUSER, "-u", self.user, "--", *argv], cwd=Path(cwd or self.home),
-                             env=self.env(), stdin=stdin, check=check)  # fmt: skip
+        # root stays in "/": the user's side changes into the folder (pinned.USER_CD, ORCH-5003)
+        folder = str(cwd or self.home)
+        r = self.sysm.run(pinned.as_user(self.user, folder, argv), cwd=Path("/"), env=self.env(), stdin=stdin,
+                          check=False)  # fmt: skip
+        if r.returncode == pinned.NO_FOLDER:
+            raise Refused(
+                f"{self.user} cannot open the folder {folder}: it is missing, closed to that user or a link to "
+                "somewhere else. Make it a plain folder of that user, then run again."
+            )
+        if check and r.returncode != 0:
+            last = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or [""]
+            shown = " ".join(a for a in argv[:4] if not a.startswith("-"))[:120]
+            raise Refused(f"{shown} failed for {self.user} (exit {r.returncode}): {last[0][:300]}")
+        return r
 
     def read(self, path: str) -> str | None:
         """A file of the user's, read as the user (root never opens it: no link, pipe or huge file can steer or

@@ -71,9 +71,11 @@ class FakeServer:
             f.parent.mkdir(parents=True, exist_ok=True)
             f.touch()
         elif argv[0] == pinned.RUNUSER:
-            u, cmd = argv[2], argv[4:]
+            # root starts in "/" and the user's side changes folder (ORCH-5003)
+            assert argv[3:8] == ["--", "/bin/sh", "-c", pinned.USER_CD, "sh"] and str(cwd) == "/", argv
+            u, folder, cmd = argv[2], argv[8], argv[9:]
             assert env["HOME"] == f"/home/{u}" and "SUDO_USER" not in env
-            out, rc = self._as_user(u, cmd, str(cwd), stdin)
+            out, rc = self._as_user(u, cmd, folder, stdin)
         if check and rc:
             raise Refused(f"{' '.join(argv[4:7])} failed (exit {rc})")
         return subprocess.CompletedProcess(argv, rc, out, "")
@@ -178,10 +180,10 @@ def test_two_workspaces_then_nothing_to_change(srv, st, state_dir):
         a
         for a in srv.ran
         if a[0] == pinned.RUNUSER
-        and a[5:7] not in (["usage", "list"], ["usage", "only-keys"])
-        and a[4:6] != ["sh", "-c"]
-    ]  # reads (sh -c ... head) change nothing
-    assert all(a[5:7] in (["usage", "only-keys"],) for a in writes) or writes == []
+        and a[10:12] not in (["usage", "list"], ["usage", "only-keys"])
+        and a[9:11] != ["sh", "-c"]
+    ]  # reads (sh -c ... head) change nothing; a[9:] is the user's command (pinned.as_user)
+    assert all(a[10:12] in (["usage", "only-keys"],) for a in writes) or writes == []
 
 
 def test_a_user_manager_that_failed_to_start_is_started_again(srv, st, state_dir):
@@ -315,7 +317,7 @@ def test_user_files_are_read_as_the_user_never_by_root(srv, st, state_dir, monke
     monkeypatch.setattr(Path, "read_text", spy)
     srv.ran.clear()
     _run(_ff(), srv, st, state_dir)
-    reads = [a for a in srv.ran if a[0] == pinned.RUNUSER and a[4:6] == ["sh", "-c"]]
+    reads = [a for a in srv.ran if a[0] == pinned.RUNUSER and a[9:11] == ["sh", "-c"]]
     assert any(a[-1].endswith("/.orch/addons.json") for a in reads)
     assert [o for o in opened if "fake" not in o and not o.endswith("addons.json")] == []
 
@@ -352,3 +354,52 @@ def test_an_existing_user_in_a_powerful_group_is_not_plain(srv, st, state_dir, g
     srv.info["kunde-a"] = (1000, "/home/kunde-a", ["kunde-a", group])
     failed, lines = _run(_ff(), srv, st, state_dir)
     assert failed == ["kunde-a"] and any(f"in group {group}" in x["line"] for x in lines)
+
+
+def test_root_never_changes_into_a_workspace_users_folder(tmp_path):
+    """ORCH-5003: the folder is the user's; a link in its place would take root into another user's closed home
+    and leave the user's program there. Root starts in "/" and the user's side does the cd."""
+    seen = []
+
+    class Sys:
+        def uid_of(self, u):
+            return 1001
+
+        def run(self, argv, *, cwd=None, env=None, check=True, stdin=None):
+            seen.append((list(argv), str(cwd)))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+    au = apply.AsUser(Sys(), "kunde-a", "/home/kunde-a")
+    au.run(["true"])
+    au.orch_cmd("/home/kunde-a/workspace", "addon", "list")
+    au.read("/home/kunde-a/workspace/.orch/addons.json")
+    assert [cwd for _, cwd in seen] == ["/", "/", "/"]
+    for argv, _ in seen:
+        assert argv[:8] == [pinned.RUNUSER, "-u", "kunde-a", "--", "/bin/sh", "-c", pinned.USER_CD, "sh"]
+    assert [argv[8] for argv, _ in seen] == ["/home/kunde-a", "/home/kunde-a/workspace", "/home/kunde-a"]
+
+
+def test_the_users_side_changes_folder_and_a_folder_it_cannot_enter_is_said(tmp_path):
+    inside = tmp_path / "ws"
+    inside.mkdir()
+    cd = ["/bin/sh", "-c", pinned.USER_CD, "sh"]
+    r = subprocess.run([*cd, str(inside), "pwd", "-P"], cwd="/", capture_output=True, text=True, check=False)
+    assert r.returncode == 0 and Path(r.stdout.strip()) == inside.resolve()
+    r = subprocess.run(
+        [*cd, str(tmp_path / "gone"), "pwd"], cwd="/", capture_output=True, text=True, check=False
+    )
+    assert r.returncode == pinned.NO_FOLDER and r.stdout == ""
+
+    class Sys:
+        def uid_of(self, u):
+            return 1001
+
+        def run(self, argv, *, cwd=None, env=None, check=True, stdin=None):
+            return subprocess.run(argv[4:], cwd="/", capture_output=True, text=True, check=False)
+
+    with pytest.raises(Refused, match="kunde-a cannot open the folder .*gone"):
+        apply.AsUser(Sys(), "kunde-a", str(tmp_path)).orch_cmd(
+            str(tmp_path / "gone"), "addon", "list", check=False
+        )
+    with pytest.raises(Refused, match=r"false failed for kunde-a \(exit 1\)"):
+        apply.AsUser(Sys(), "kunde-a", str(tmp_path)).run(["false"])

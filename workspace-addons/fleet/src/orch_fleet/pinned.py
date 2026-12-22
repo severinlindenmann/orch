@@ -49,6 +49,16 @@ DEB_ARCH = {"x86_64": "amd64", "aarch64": "arm64"}
 # by its path: the commands that run as a workspace user get a bare PATH (/usr/bin:/bin) and runuser is in
 # /usr/sbin on Debian 13 and Ubuntu 24.04 (harness VM, ORCH-4481)
 RUNUSER = "/usr/sbin/runuser"
+# Root never changes into a workspace user's folder itself. The folder is the user's: a link put in its place would
+# take root, and with it the user's program, into another user's closed home (ORCH-5003). Root starts in "/" and the
+# user's own side changes folder, after runuser has dropped root; a folder that user cannot enter ends with NO_FOLDER.
+NO_FOLDER = 96
+USER_CD = f'cd -- "$1" || exit {NO_FOLDER}; shift; exec "$@"'
+
+
+def as_user(user: str, folder: str, argv: list[str]) -> list[str]:
+    """The command line that runs argv as this user inside folder (run it with cwd="/")."""
+    return [RUNUSER, "-u", user, "--", "/bin/sh", "-c", USER_CD, "sh", str(folder), *argv]
 
 
 class System:
@@ -59,6 +69,8 @@ class System:
         # a workspace user's program gets a session of its own and an empty stdin, never root's terminal (it could
         # type into it on kernels that still allow that)
         apart = argv[0] == RUNUSER
+        if apart:
+            cwd = Path("/")  # never a folder a workspace user owns: see USER_CD
         try:
             r = subprocess.run(argv, cwd=cwd, env=env, input="" if apart and stdin is None else stdin,
                                capture_output=True, text=True, timeout=1800, check=False,
