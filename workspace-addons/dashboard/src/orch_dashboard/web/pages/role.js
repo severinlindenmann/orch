@@ -241,8 +241,12 @@ function roleChatPanel(t, data, openQs) {
   form.onsubmit = async e => {
     e.preventDefault();
     const input = e.currentTarget.querySelector('input'), text = input.value.trim(); if (!text) return;
-    const result = await liveNextRunSend(t.id, text);
-    if (result.ok) { input.value = ''; oneDraft(t.id, ''); window.orch.toast('Saved. It reads this when the next run starts.', 'ok'); }
+    const send = e.currentTarget.querySelector('button');
+    if (send.disabled) return;  // Enter twice: one line
+    send.disabled = true;
+    let result;
+    try { result = await liveNextRunSend(t.id, text); } finally { send.disabled = false; }
+    if (result.ok) { if (input.value.trim() === text) { input.value = ''; oneDraft(t.id, ''); } window.orch.toast('Saved. It reads this when the next run starts.', 'ok'); }
     else window.orch.toast(typeof changeError === 'function' ? changeError(result) : 'Not saved. Try again.', 'error');
   };
   const next = data?.schedule?.next?.[0];

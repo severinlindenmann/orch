@@ -365,6 +365,14 @@ test('a pending message with the same words as an older one still shows', () => 
   assert.equal(mine[1].pending, true);
 });
 
+test('a message just sent with the same words as an older chat line still shows as Sent', () => {
+  const t = at => ({id:'t_1', status:'active', history:[{by:'human:lume', text:'yes', at, chat_message:true, id:'m_1'}]});
+  const sent = [{text:'yes', at:'2026-11-19T15:00:00Z', done:true}];
+  const rows = x => C.liveChatModel(x, 'human:lume', sent).filter(r => r.w === 'y').length;
+  assert.equal(rows(t('2026-11-19T14:00:00Z')), 2);
+  assert.equal(rows(t('2026-11-19T15:00:02Z')), 1, 'orch lists it: once');
+});
+
 // ORCH-3977: after the terminal, Chat shows the newest messages at once: the conversation is read on in the background
 // while the pane shows the terminal, and a read that hangs on a bad connection is given up so the next one can go.
 const pageOf = (over = {}) => {

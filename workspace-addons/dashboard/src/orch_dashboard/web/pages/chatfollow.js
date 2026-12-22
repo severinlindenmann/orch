@@ -53,7 +53,7 @@ function chatFollowTalk(id) {
 function chatFollow() {
   if (snapshot || !liveLayerPage()) return;
   const s = liveLayerModel(), want = chatFollowPage(), pinned = liveLayerPins().includes(s.cur);
-  const held = !!s.cur && (pinned || !!String(liveMsgDraft.get(s.cur) || '').trim());
+  const held = !!s.cur && (pinned || !!String(liveMsgDraft.get(s.cur) || '').trim() || !!window.liveMsgFiles?.(s.cur));
   // let go (unpinned, or the words were sent): the chat follows the page again
   const was = chatFollowHeld && !held ? '' : chatFollowWas;
   const step = chatFollowStep({want, was, cur:s.cur, panes:s.panes, mode:s.mode, last:s.last, held, fresh:!!s.fresh, wide:window.innerWidth >= CHAT_FOLLOW_WIDE, phone:liveLayerPhone(), talk:chatFollowTalk(want)});
@@ -138,7 +138,7 @@ if (typeof document === 'object') document.addEventListener('click', e => {
     if (!id || !(chatFollowTalk(id) || liveLayerModel().cur === id)) return;
     e.preventDefault();
     window.LiveLayer.open(id);
-    requestAnimationFrame(() => document.querySelector('#live-dock [data-live-msg-text="' + CSS.escape(id) + '"], #live-dock [data-live-msg-text]')?.focus());
+    requestAnimationFrame(() => document.querySelector('#live-dock [data-live-msg-text="' + CSS.escape(id) + '"]')?.focus());
     return;
   }
   const b = e.target.closest?.('#live-dock [data-chat-follow]');

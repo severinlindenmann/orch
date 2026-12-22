@@ -13,6 +13,8 @@ const oneChatAsks = t => (Array.isArray(t?.questions) ? t.questions : []).filter
 const oneChatSpoken = t => (Array.isArray(t?.history) ? t.history : []).some(e => e && (e.chat_message === true || e.in_chat === true));
 const oneChatClosed = t => ['done', 'dropped'].includes(t?.status);
 // What the box says it does: everyone in a shared chat reads it, else the ticket's helper.
+// Others read this chat: the box says so, and only words go out.
+const oneChatShared = t => { const g = t ? tcGroupOf(t) : null; return !!g && tcShared(g) && !g.closed; };
 function oneChatWords(shared, next = false) {
   if (next && !shared) return {label:'Tell it something for the next run', hint:'It reads this when the next run starts', send:'Send to next run'};
   return shared ? {label:'Message everyone in this chat', hint:'Everyone in this chat sees this'} : {label:'Message your helper about this ticket', hint:'Enter to send'};
@@ -43,12 +45,13 @@ function oneChatAsk(id, words = '') {
   if (words && !String(liveMsgDraft.get(id) || '').trim()) oneDraft(id, words);
   const field = document.querySelector('[data-one-chat="' + CSS.escape(id) + '"] [data-live-msg-text]');
   if (!field) { oneChatWant = id; return; }
+  field.value = liveMsgDraft.get(id) || '';  // also when the cursor is in it already
   field.focus(); field.setSelectionRange?.(field.value.length, field.value.length);
 }
 async function oneChatSend(id, message) {
   const t = ticketOf(id), text = String(message?.text || '').trim(), files = Array.isArray(message?.files) ? message.files : [];
   if (!t) return {ok:false, text:'Not sent. Open the ticket and try again.'};
-  const shared = tcShared(tcGroupOf(t)), note = liveChatNote(id, text || files.map(f => f.name).join(', '), {pending:true});
+  const shared = oneChatShared(t), note = liveChatNote(id, text || files.map(f => f.name).join(', '), {pending:true});
   oneChatRefill(id);
   const next = !shared && !files.length && !!window.liveNextRun?.(id);
   const slow = setTimeout(() => oneChatRefill(id), LIVE_SEND_SLOW + 100);  // a slow connection says so on the line
@@ -84,7 +87,8 @@ function oneChatMake(host) {
     foot.replaceChildren(root);
     const kit = typeof FEEDBACK_BOX === 'object' ? FEEDBACK_BOX : {};
     // into a shared chat go words only (files go through the ticket page)
-    const composer = window.UI.composer(root, {...kit, voice:false, layout:'row', attach:!shared && !next, interrupt:false, enterSends:true, sendLabel:words.send || 'Send', hint:words.hint,
+    let composer = null;
+    composer = window.UI.composer(root, {...kit, voice:false, layout:'row', attach:!shared && !next, interrupt:false, enterSends:true, sendLabel:words.send || 'Send', hint:words.hint,
       label:words.label, placeholder:words.label, maxLength:ONE_CHAT_MAX, attachLabel:'Attach', emptyError:shared || next ? 'Write something first.' : 'Write something or add a file.',
       dropLabel:'Drop to add to your message', dropTarget:shared || next ? undefined : host, sendingText:'', optimistic:true,
       sendStyle:'outline',  // the page keeps one filled button: the question's first choice, or Review's card
@@ -107,7 +111,7 @@ function oneChatMake(host) {
     }
   };
   const update = () => {
-    const t = ticketOf(id), shared = !!t && tcShared(tcGroupOf(t)) && !tcGroupOf(t).closed;
+    const t = ticketOf(id), shared = oneChatShared(t);
     const names = shared ? tcOthers(tcGroupOf(t)).map(m => m.ws).join(' ') : '';
     const want = snapshot ? 'copy' : !t || oneChatClosed(t) ? 'closed' : shared ? 'shared ' + names : window.liveNextRun?.(id) ? 'next' : 'own';
     if (want !== kind) {

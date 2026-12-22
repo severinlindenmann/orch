@@ -92,6 +92,13 @@ test('a shared chat takes words only and names whom to ask; a closed ticket has 
   assert.match(closed.root.text, /closed/);
 });
 
+test('a chat others left is the helper\'s again, in what the box says and in what a send does', async () => {
+  const {calls} = page({group:{closed:true, members:[{ws:'ws_1', name:'Kitchen'}]}});
+  assert.equal(calls.boxes[0].opt.attach, true);
+  await calls.boxes[0].opt.onSend({text:'hello', files:[]});
+  assert.ok(calls.notes.some(n => n.done), 'it shows as Sent, as in the helper\'s own chat');
+});
+
 test('a ticket that closes while its chat is open loses its box; one that is opened again gets it back', () => {
   const {c, calls, root, ticket} = page();
   ticket.status = 'done'; c.mountOneChat(root);

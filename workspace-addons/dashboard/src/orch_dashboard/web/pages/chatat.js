@@ -1,6 +1,6 @@
 'use strict';
 // @ in a ticket's chat (ORCH-4701): typing @ and a few letters in any message box of a ticket (the Chat page, Review,
-// the chat at the side, a Space) lists tickets and Spaces, and in a shared chat its workspaces first. Picking one puts
+// the chat at the side, a Space) lists tickets and Spaces; in a shared chat only its workspaces. Picking one puts
 // plain words into the message (a ticket's key and title, a Space's name, "@Kitchen"), which every helper can read;
 // nothing else is sent. The free helper chats keep their own list (chatwork.js), which also brings context along.
 const CHAT_AT_MAX = 8;
@@ -30,7 +30,7 @@ if (typeof document === 'object' && document.addEventListener) {
   let at = null;  // {field, box, items, idx}
   const close = () => { at?.box.remove(); at?.field.removeAttribute('aria-activedescendant'); at?.field.removeAttribute('aria-controls'); at = null; };
   const draw = () => {
-    at.box.replaceChildren(h('div', {className:'chat-pick-l', role:'listbox', id:'chat-at-list', 'aria-label':'Tickets and Spaces'}, at.items.map((it, n) =>
+    at.box.replaceChildren(h('div', {className:'chat-pick-l', role:'listbox', id:'chat-at-list', 'aria-label':'What you can name'}, at.items.map((it, n) =>
       h('button', {type:'button', className:'menu-item chat-opt', role:'option', id:'chat-at-' + n, tabindex:'-1', 'aria-selected':String(n === at.idx), 'data-chat-at':String(n)},
         h('span', {className:'chat-opt-t'}, h('strong', {className:'truncate'}, it.label), it.key ? h('span', {className:'meta key'}, it.key) : null), h('span', {className:'chip'}, it.kind)))));
     at.field.setAttribute('aria-controls', 'chat-at-list'); at.field.setAttribute('aria-activedescendant', 'chat-at-' + at.idx);
@@ -39,7 +39,8 @@ if (typeof document === 'object' && document.addEventListener) {
   const look = field => {
     const word = chatAtWord(field.value, field.selectionStart), id = field.dataset.liveMsgText, form = field.closest('form') || field.parentElement;
     const t = word ? ticketOf(id) : null, g = t ? tcGroupOf(t) : null;
-    const items = word ? chatAtItems(word.q, {tickets:array(state?.tickets), spaces:array(state?.spaces), members:tcShared(g) ? tcOthers(g).map(m => clean(m.name)).filter(Boolean) : []}, id) : [];
+    const shared = tcShared(g);  // other workspaces read it: this workspace's ticket titles and Spaces are not offered
+    const items = word ? chatAtItems(word.q, {tickets:shared ? [] : array(state?.tickets), spaces:shared ? [] : array(state?.spaces), members:shared ? tcOthers(g).map(m => clean(m.name)).filter(Boolean) : []}, id) : [];
     if (!items.length) return close();
     if (at?.field !== field) { close(); at = {field, box:h('div', {className:'menu-pop chat-pick', 'data-key':'chat-at'}), items, idx:0}; form.classList.add('chat-at-host'); form.append(at.box); }
     at.items = items; at.idx = Math.min(at.idx, items.length - 1); draw();
@@ -54,6 +55,7 @@ if (typeof document === 'object' && document.addEventListener) {
   };
   document.addEventListener('input', e => { if (e.target.matches?.('textarea[data-live-msg-text]')) look(e.target); });
   document.addEventListener('keydown', e => {  // before the box sends on Enter
+    if (at && !at.box.isConnected) close();  // the page was drawn again
     if (!at || e.target !== at.field || e.isComposing) return;
     const n = at.items.length;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') at.idx = (at.idx + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;

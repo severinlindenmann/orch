@@ -206,7 +206,7 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = [], events
   const lines = (Array.isArray(t.history) ? t.history : []).filter(e => e && e.chat_message === true && /^human:/.test(String(e.by || '')));
   const ids = new Set(lines.map(e => String(e.id || '')).filter(x => x.startsWith('m_')).map(x => 'p_' + x.slice(2)));
   const twice = m => (typeof m.id === 'string' && ids.has(m.id))
-    || lines.some(e => clean0(e.text) === clean0(m.text) && (typeof m.id !== 'string' || Math.abs(liveChatTime(e.at) - liveChatTime(m.at)) < LIVE_CHAT_SAME));
+    || lines.some(e => clean0(e.text) === clean0(m.text) && ((typeof m.id !== 'string' && !m.done) || Math.abs(liveChatTime(e.at) - liveChatTime(m.at)) < LIVE_CHAT_SAME));
   for (const m of Array.isArray(sent) ? sent : []) {
     if (!m || !clean0(m.text) || !Number.isFinite(liveChatTime(m.at)) || (!m.pending && twice(m))) continue;
     const part = liveChatSplit(m.text), who = m.by && !mine(m.by) ? liveChatWho(m.by) : '';

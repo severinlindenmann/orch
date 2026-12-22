@@ -222,6 +222,8 @@ function liveMsgComposer(sess, stopped = false) {
   liveMsgBoxes.set(liveMsgKey(sess, stopped), kept);
   return kept;
 }
+// Files waiting in a ticket's box: they hold the panel as unsent words do (chatfollow.js).
+if (typeof window === 'object') window.liveMsgFiles = id => ['', 'stopped'].some(k => liveMsgBoxes.get(liveMsgKey({id}, !!k))?.composer?.files?.().length > 0);
 function liveMsgBox(sess, o = {}) {
   // a helper without a ticket (Manager, empty or chat helper) gets one too (ORCH-817); a plain terminal has no helper;
   // a stopped helper's chat keeps its box (ORCH-3272): Send continues it
