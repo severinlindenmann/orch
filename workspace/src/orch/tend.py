@@ -774,12 +774,28 @@ def _resume(root: Path, row: dict) -> str:
     except runs.Busy:
         how = "it waits in line for a free slot"
     except Exception as e:  # noqa: BLE001 - the reason goes into the history
+        if row.get("w"):
+            _wait_again(root, tid, row["w"])
         if row["why"] == "elsewhere":  # no other account has room: it goes on when its own one does
             wait = tickets.load(root, tid).get("waiting_on")
             limitstop.kept(root, tid, entry, wait if isinstance(wait, dict) else {})
             return f"No other account could take it yet: {e}"
         how = f"it could not start: {e}"
     return f"Started the helper again: {words} ({how})."
+
+
+def _wait_again(root: Path, tid: str, w: dict) -> None:
+    """The start failed after its wait was cleared: the wait is back (unless the start set its own), so its
+    time still wakes the ticket and it is never left with nothing that starts it."""
+
+    def op(t):
+        if t.get("waiting_on") or t.get("status") in FINISHED:
+            return tickets.NO_WRITE
+        t["status"], t["waiting_on"] = "waiting", w
+        tickets.add_history(t, BY, "Waiting again: the helper could not start")
+
+    with contextlib.suppress(Exception):
+        tickets.apply_op(root, tid, op, by=BY)
 
 
 def run(root: Path, dry_run: bool = False, now: float | None = None) -> dict:

@@ -208,13 +208,14 @@ def _more(root: Path, now: float) -> bool:
     return bool(budget_accounts(root, now, "more"))
 
 
-def budget_hold(root: Path, now: float | None = None) -> str | None:
+def budget_hold(root: Path, now: float | None = None, own_login: bool = False) -> str | None:
     """ORCH-2878: why no helper may start by itself now because every account is at its weekly or 5-hour limit
-    (plain words, with the first reset when known), else None. Unknown budget never holds."""
+    (plain words, with the first reset when known), else None. Unknown budget never holds.
+    own_login: the start asks no add-on (Prepare), so an account beside the subscriptions is no way out."""
     now = time.time() if now is None else now
     accounts = budget_accounts(root, now)
     p = pace(accounts, now)
-    if p is None or not p["none_free"] or _more(root, now):
+    if p is None or not p["none_free"] or (not own_login and _more(root, now)):
         return None
     when = free_at(accounts, now)
     tail = f" until {datetime.fromtimestamp(when).astimezone().strftime('%a %H:%M')}" if when else ""

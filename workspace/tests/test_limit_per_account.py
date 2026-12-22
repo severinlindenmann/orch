@@ -100,7 +100,7 @@ def test_the_line_goes_past_a_ticket_whose_tool_is_used_up(proj, new_ticket, cla
     assert runs_live.start_waiting(proj) == [second] and starts == [second]
 
 
-def test_an_old_file_with_one_hold_for_all_holds_no_start(proj, new_ticket, claude):
+def test_an_old_file_with_one_hold_for_all_holds_no_start(proj, new_ticket, claude, monkeypatch):
     tid, until = new_ticket(), time.time() + 86400
     runs.run_dir(proj).mkdir(parents=True, exist_ok=True)
     (runs.run_dir(proj) / limitstop.FILE).write_text(
@@ -108,6 +108,22 @@ def test_an_old_file_with_one_hold_for_all_holds_no_start(proj, new_ticket, clau
     )
     assert limitstop.active(proj) is None and limitstop.empties(proj) == []
     assert limitstop.due(proj) == [] and limitstop.due(proj, until + 600) == [tid]
+    # a switch from before the stop does not end it; one after it does
+    monkeypatch.setattr(limitstop, "computer_switch", lambda: {"n": 1, "at": "1970-01-01T00:00:00Z"})
+    (runs.run_dir(proj) / limitstop.FILE).write_text(
+        json.dumps({"until": until, "tickets": {tid: {"at": time.time() - 60}}})
+    )
+    assert limitstop.due(proj) == []
+    monkeypatch.setattr(limitstop, "computer_switch", lambda: {"n": 2, "at": _iso(time.time())})
+    assert limitstop.due(proj) == [tid]
+
+
+def test_a_damaged_file_never_stops_the_watcher(proj, new_ticket, claude):
+    runs.run_dir(proj).mkdir(parents=True, exist_ok=True)
+    (runs.run_dir(proj) / limitstop.FILE).write_text(
+        json.dumps({"holds": {"claude|": []}, "tickets": {new_ticket(): {"source": []}, "t_x": 1}})
+    )
+    assert tend.run(proj)["actions"] == [] and limitstop.empties(proj) == []
 
 
 @wrap_only
@@ -151,6 +167,7 @@ def test_every_subscription_full_does_not_hold_a_start_while_a_credit_may_have_r
     assert "every account" in dispatcher.budget_hold(proj)
     _budget(proj, time.time(), [full], more=[{"account": "Key 1"}])
     assert dispatcher.budget_hold(proj) is None
+    assert "every account" in dispatcher.budget_hold(proj, own_login=True)  # Prepare asks no add-on
 
 
 # ---------------------------------------------------------------- a stopped ticket goes on elsewhere
@@ -187,6 +204,25 @@ def test_with_no_other_account_it_waits_and_goes_on_when_there_is_room(proj, new
     monkeypatch.setattr(runs, "start", lambda root, t, by, **kw: calls.append(t) or {"run": "r_1"})
     assert [a["action"] for a in tend.wakes(proj)["actions"]] == ["resume"]
     assert calls == [tid, tid] and tickets.load(proj, tid)["waiting_on"] is None
+
+
+def test_a_start_that_fails_after_its_wait_ended_waits_again(proj, new_ticket, claude, monkeypatch):
+    """The wait was cleared for the start; when that fails the ticket must not be left with nothing."""
+    tid, now = new_ticket(), time.time()
+    limitstop.note(proj, tid, {"until": now + 86400}, now - 600)
+    at = limitstop.until(limitstop.read(proj), tid)
+    wait = {"kind": "time", "until": _iso(at)}
+    tickets.apply_op(proj, tid, lambda t: t.update(status="waiting", waiting_on=wait), by="agent:x")
+    _budget(proj, now, [{"week_used": 2.0, "active": True}])
+
+    def broken(root, t, by, **kw):
+        assert tickets.load(root, t)["waiting_on"] is None
+        raise Refused("the disk is full")
+
+    monkeypatch.setattr(runs, "start", broken)
+    tend.wakes(proj)
+    t = tickets.load(proj, tid)
+    assert t["status"] == "waiting" and t["waiting_on"] == wait
 
 
 def test_a_one_step_run_still_closing_is_left_for_the_next_pass(

@@ -2909,7 +2909,7 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None, an
         tickets.set_prepare(root, tid, "not_prepared", "orch", why=prepare.LIMIT_WHY)
         return {"ticket": tid, "prepare": True, "skipped": prepare.LIMIT_WHY}
     counted: float | None = None
-    from orch import limitstop
+    from orch import dispatcher, limitstop
 
     try:
         brake.check_start(root, tid, runs_live.AUTOMATION_BY, count=False)  # like an automatic start (R8.6)
@@ -2921,6 +2921,7 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None, an
             else runs_live._held(root)
             # Prepare asks no add-on: it runs on the tool's own login (ORCH-4784)
             or limitstop.held_words(root, limitstop.source(agent) if agent else limitstop.usual(root))
+            or dispatcher.budget_hold(root, own_login=True)
             or runs_live.auto_hold(root, tid, runs_live.AUTOMATION_BY)
         )
         if hit or held:

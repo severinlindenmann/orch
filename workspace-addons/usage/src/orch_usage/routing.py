@@ -357,7 +357,8 @@ class _Subs:
             elif a["type"] == "subscription":
                 # no switcher here says which login is in use: the provider's subscription is the one
                 here = f.active if f is not None else not any(x.active for x in self.found or [])
-                mine = here and self.providers.get(e.get("agent")) == a.get("provider")
+                whose = self.providers.get(e.get("agent"))
+                mine = here and whose is not None and whose == a.get("provider")
             else:
                 mine = a.get("tool") == e.get("agent") and not a.get("keyname") and not a.get("gateway")
             if mine:

@@ -314,10 +314,12 @@ def read(root: Path) -> dict:
         # written before ORCH-4784, one hold for everything: whose limit it was is not known, so it only says
         # when its tickets go on and holds no start
         old = {k: data[k] for k in ("until", "window", "text", "noted_at") if k in data}
+        old["last_at"] = max([_num(v.get("at")) or 0 for v in ticks.values()], default=0)
         return {
             "holds": {OLD: old} if ticks else {},
             "tickets": {t: {**v, "source": OLD} for t, v in ticks.items()},
         }
+    ticks = {t: v for t, v in ticks.items() if isinstance(v.get("source"), str)}  # a file edited by hand
     return {"holds": {k: h for k, h in holds.items() if isinstance(h, dict)}, "tickets": ticks}
 
 
