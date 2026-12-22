@@ -188,3 +188,9 @@ def test_extra_output_from_a_user_probe_counts_as_failed(host, state_dir):
     host.user_extra = '\n{"open": [], "ipv6": [], "readable": []}'
     lines = checks.run(_ff(), host, PRIV, ["users"], state_dir)
     assert not any(x["ok"] for x in lines)
+
+
+def test_the_app_image_is_the_one_publish_runs():
+    """A new Python image in publish's runner must come here too, or the first app delete is slow again."""
+    runner = Path(__file__).resolve().parents[3] / "publish" / "src" / "runner.rs"
+    assert f'"{checks.APP_IMAGE}"' in runner.read_text(encoding="utf-8")

@@ -61,13 +61,17 @@ def _download(sysm, version: str, platform: str, pin: str, dest: Path) -> None:
         os.replace(got, dest)
 
 
+def _not_ours(link: Path, base: Path) -> bool:
+    """A program or link someone else put there; npm -g makes a link too."""
+    if link.is_symlink():
+        return not Path(os.readlink(link)).is_relative_to(base)
+    return link.exists()
+
+
 def _point(link: Path, target: Path) -> bool:
     """link points at target (swapped in one step); True when it changed."""
     if link.is_symlink() and os.readlink(link) == str(target):
         return False
-    if link.exists() and not link.is_symlink():
-        raise Refused(f"{link} is a program someone else installed. Remove it (fleet installs the pinned helper "
-                      "tool there), then run again.")  # fmt: skip
     link.parent.mkdir(parents=True, exist_ok=True)
     tmp = link.with_name(f".{link.name}.fleet")
     tmp.unlink(missing_ok=True)
@@ -76,19 +80,26 @@ def _point(link: Path, target: Path) -> bool:
     return True
 
 
-def _no_self_update(managed: Path) -> bool:
-    """DISABLE_AUTOUPDATER=1 in the settings all users get; other settings in that file are kept. True when it
-    changed."""
+def _settings(managed: Path) -> dict:
+    """The settings all users get, as they are now."""
     try:
         data = json.loads(managed.read_text()) if managed.exists() else {}
     except ValueError:
         raise Refused(f"{managed} is not valid JSON. Fix or remove it, then run again.") from None
     if not isinstance(data, dict) or not isinstance(data.get("env", {}), dict):
         raise Refused(f"{managed} is not a settings file fleet can read. Fix or remove it, then run again.")
+    return data
+
+
+def _no_self_update(managed: Path, data: dict) -> bool:
+    """DISABLE_AUTOUPDATER=1 in the settings all users get; other settings in that file are kept. True when it
+    changed."""
     if data.get("env", {}).get("DISABLE_AUTOUPDATER") == "1":
         return False
     data.setdefault("env", {})["DISABLE_AUTOUPDATER"] = "1"
-    managed.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    if not managed.parent.is_dir():
+        managed.parent.mkdir(parents=True)
+        os.chmod(managed.parent, 0o755)  # also under a strict umask: a user who cannot read it keeps updating
     tmp = managed.with_name(f".{managed.name}.fleet")
     tmp.write_text(json.dumps(data, indent=2) + "\n")
     os.chmod(tmp, 0o644)
@@ -112,15 +123,20 @@ def install(
         raise Refused(f"The helper tool has no build for this server's processor ({arch}).")
     pin = pinned._pin("helper_tool", release["sha256"], arch)
     dest = base / version / "claude"
+    # everything that can refuse comes before the download and before users get the new version
+    if _not_ours(link, base):
+        raise Refused(f"{link} is a program someone else installed. Remove it (fleet installs the pinned helper "
+                      "tool there), then run again.")  # fmt: skip
+    data = _settings(managed)
     did = []
     if not pinned._checked(dest, pin):
         _download(sysm, version, platform, pin, dest)
         did.append(f"installed {version}")
     os.chmod(base, 0o755)
+    if _no_self_update(managed, data):
+        did.append("self-update off for all users")
     if _point(link, dest):
         did.append(f"{link} points at {version}")
-    if _no_self_update(managed):
-        did.append("self-update off for all users")
     for old in base.iterdir():  # versions no longer pinned
         if old.name != version and old.is_dir() and not old.is_symlink():
             shutil.rmtree(old)

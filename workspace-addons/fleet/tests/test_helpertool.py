@@ -158,3 +158,39 @@ def test_no_helper_tool_in_the_file_is_skipped(where):
 def test_a_version_that_is_not_a_version_never_names_a_folder(where):
     with pytest.raises(Refused, match="is not a version"):
         helpertool.install({"version": "../x", "sha256": {"x86_64": sha(PROG)}}, Sys(), Steps(), **where)
+
+
+def test_npms_link_is_someone_elses_program_too(where):
+    """npm -g makes /usr/local/bin/claude a link into its node_modules: never replaced without a word."""
+    s = Sys()
+    s.publish("2.1.352", PROG)
+    where["link"].parent.mkdir(parents=True)
+    where["link"].symlink_to("../lib/node_modules/@anthropic-ai/claude-code/cli.js")
+    with pytest.raises(Refused, match="someone else installed"):
+        helpertool.install(rel("2.1.352", PROG), s, Steps(), **where)
+    assert "node_modules" in os.readlink(where["link"]) and s.fetched == []  # said before the big download
+
+
+@pytest.mark.parametrize("text", ["{broken", "[]", '{"env": 3}'])
+def test_a_broken_settings_file_stops_before_anything_changes(where, text):
+    s = Sys()
+    s.publish("2.1.352", PROG)
+    where["managed"].parent.mkdir(parents=True)
+    where["managed"].write_text(text)
+    with pytest.raises(Refused, match="Fix or remove it"):
+        helpertool.install(rel("2.1.352", PROG), s, Steps(), **where)
+    assert not where["link"].is_symlink() and s.fetched == [] and where["managed"].read_text() == text
+
+
+def test_every_user_can_read_it_under_a_strict_umask(where):
+    s = Sys()
+    s.publish("2.1.352", PROG)
+    old = os.umask(0o077)
+    try:
+        helpertool.install(rel("2.1.352", PROG), s, Steps(), **where)
+    finally:
+        os.umask(old)
+    prog = where["base"] / "2.1.352" / "claude"
+    for d in (where["base"], prog.parent, where["managed"].parent, prog):
+        assert stat.S_IMODE(d.stat().st_mode) == 0o755, d
+    assert stat.S_IMODE(where["managed"].stat().st_mode) == 0o644
