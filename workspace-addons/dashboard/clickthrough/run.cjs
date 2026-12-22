@@ -676,8 +676,17 @@ async function main() {
   if (o.only && picked.length !== o.only.size) throw new Error(`no such click-through: ${[...o.only].filter(n => !all.some(c => c.file === n + '.cjs')).join(', ')}`);
   if (o.quarantined && !picked.length) { console.log('No click-through is quarantined.'); return 0; }
   if (o.spareMac) return spare.send(o.words, o.out);
-  const away = spareMac.onSpareMac();
-  if (away) o.out = spare.prepare();
+  if (!spareMac.onSpareMac()) return browse(all, picked, o, started);
+  o.out = spare.prepare();
+  // also after a crash: its pictures are the ones to look at
+  try { return await browse(all, picked, o, started); } finally {
+    spareMac.sendFiles(o.out);
+    await new Promise(done => process.stdout.write('', done));
+  }
+}
+
+/** The run itself, on this computer: the picked click-throughs in the browser. Resolves the exit code. */
+async function browse(all, picked, o, started) {
   const todo = o.part ? part(picked, o.part) : picked;
   if (o.part) console.log(`part ${o.part.n} of ${o.part.of}: ${todo.length} of ${picked.length} click-throughs`);
   if (o.out) fs.mkdirSync(o.out, { recursive: true });
@@ -752,7 +761,6 @@ async function main() {
   if (secondTry.length) console.log(`passed on second try: ${secondTry.join(', ')}`);
   for (const r of v.unsteady) console.log(`FAILED (known unsteady, does not count): ${r.c.file} (${UNSTEADY[r.c.file]} fixes it)`);
   if (v.failed.length) console.log(`failed: ${v.failed.map(r => r.c.file).join(', ')}`);
-  if (away) { spareMac.sendFiles(o.out); await new Promise(done => process.stdout.write('', done)); }
   return v.code;
 }
 

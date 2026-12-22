@@ -56,16 +56,28 @@ function takeFile(line, out) {
   return true;
 }
 
+/** Stopped from outside (Ctrl-C, kill): stop the child with everything it started; its end then ends us as usual.
+ *  The child leads its own process group (detached), because bash waits for its ssh before it obeys a signal. */
+function stopWith(child) {
+  const stop = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch (e) { /* gone */ } };
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, stop);
+  child.once('close', () => { for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.off(s, stop); });
+}
+
 /** Run words (a command that works in cwd on both computers) on a spare Mac; with none on, or when it goes away in
  *  the middle, here. Files it sends land in out. Resolves the exit code. */
 function run(words, { cwd = REPO, out = null, env = process.env, print = console.log, tool = extraPower(env) } = {}) {
   const marked = ['env', `${FROM}=${os.hostname()}`, ...words];
   const start = (argv, more = {}) => new Promise((ok, no) => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, env: { ...env, ...more }, stdio: ['ignore', 'pipe', 'inherit'] });
+    const child = spawn(argv[0], argv.slice(1), { cwd, env: { ...env, ...more }, stdio: ['ignore', out ? 'pipe' : 'inherit', 'inherit'], detached: true });
+    stopWith(child);
     child.once('error', no);
-    const lines = readline.createInterface({ input: child.stdout });
-    lines.on('line', l => { if (!(out && takeFile(l, out))) print(l); });
-    const read = new Promise(done => lines.once('close', done));
+    let read = null;   // with no files to take out, the output goes straight through (pytest's dots have no line end)
+    if (out) {
+      const lines = readline.createInterface({ input: child.stdout });
+      lines.on('line', l => { if (!takeFile(l, out)) print(l); });
+      read = new Promise(done => lines.once('close', done));
+    }
     child.once('close', async code => { await read; ok(code === null ? 1 : code); });
   });
   if (!tool) { print('no spare Mac set up on this computer, running here'); return start(marked); }
@@ -92,7 +104,8 @@ async function pytestHere(folder, words) {
   try {
     return await new Promise((ok, no) => {
       const child = spawn('uv', ['run', 'python', '-m', 'pytest', '-q', ...workers, ...words],
-        { cwd: path.join(REPO, folder), env: vars, stdio: ['ignore', 'inherit', 'inherit'] });
+        { cwd: path.join(REPO, folder), env: vars, stdio: ['ignore', 'inherit', 'inherit'], detached: true });
+      stopWith(child);   // the throw-away home below still goes
       child.once('error', no);
       child.once('close', code => ok(code === null ? 1 : code));
     });

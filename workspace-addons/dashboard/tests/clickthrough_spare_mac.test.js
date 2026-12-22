@@ -58,7 +58,7 @@ test('no spare Mac set up, or one that goes away: the run happens here', posix, 
   const dir = temp(t);
   for (const [use, says] of [[null, /no spare Mac set up/], [tool(dir, 'exit 255'), /went away/]]) {
     const text = [];
-    assert.equal(await spareMac.run(['sh', '-c', 'echo ran; exit 1'], { cwd: dir, print: l => text.push(l), tool: use }), 1);
+    assert.equal(await spareMac.run(['sh', '-c', 'echo ran; exit 1'], { cwd: dir, out: dir, print: l => text.push(l), tool: use }), 1);
     assert.match(text[0], says);
     assert.equal(text[1], 'ran');
   }
@@ -84,4 +84,20 @@ test('the pictures go to the folder asked for, else to a new one that is named a
 test('this computer is busy when more waits than it has processors', () => {
   assert.equal(spareMac.busy(24, 16), true);
   assert.equal(spareMac.busy(12, 16), false);
+});
+
+test('stopped from outside, nothing it started stays behind', posix, async t => {
+  const dir = temp(t), pid = path.join(dir, 'pid');
+  const code = `require(${JSON.stringify(path.join(spareMac.REPO, 'scripts', 'spare_mac.cjs'))})`
+    + `.run(['true'], { cwd: ${JSON.stringify(dir)}, tool: ${JSON.stringify(tool(dir, `sleep 60 & echo $! > '${pid}'; wait; sleep 60`))} })`
+    + '.then(c => process.exit(c))';
+  const child = require('node:child_process').spawn(process.execPath, ['-e', code], { stdio: 'ignore' });
+  const ended = new Promise(done => child.once('close', done));
+  while (!fs.existsSync(pid) || !fs.readFileSync(pid, 'utf8').trim()) await new Promise(r => setTimeout(r, 20));
+  child.kill('SIGTERM');
+  assert.equal(await ended, 1);
+  const sleeper = Number(fs.readFileSync(pid, 'utf8'));
+  const alive = () => { try { process.kill(sleeper, 0); return true; } catch (e) { return false; } };
+  for (let i = 0; i < 50 && alive(); i++) await new Promise(r => setTimeout(r, 20));
+  assert.equal(alive(), false);
 });
