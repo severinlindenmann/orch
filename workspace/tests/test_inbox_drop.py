@@ -9,11 +9,12 @@ new ticket from items; Delete moves to a 7-day bin (Undo: restore); outside item
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from orch import config, inbox_drop, inbox_place, inbox_sorted, inbox_suggest, runs, tickets
+from orch import config, inbox_drop, inbox_place, inbox_sorted, inbox_suggest, phone_inbox, runs, tickets
 from orch.errors import Refused
 
 # a JPEG with an Exif block holding a place: kept byte for byte (owner 11 Dec, ORCH-3998)
@@ -493,3 +494,18 @@ def test_a_program_stays_in_the_inbox_and_the_whole_reason_is_shown(proj):
     with pytest.raises(Refused, match=r"zip the file\.\)$"):
         inbox_drop.put(proj, [r["items"][0]["id"]], tid, how="person", by=ME)
     assert _row(proj, r["items"][0]["id"])["ticket"] is None
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the zone of a running test is set with tzset")
+def test_today_is_the_day_on_this_computer_not_the_utc_day(monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    time.tzset()
+    try:
+        # 23:30 UTC on the 22nd is 00:30 on the 23rd in Zurich
+        assert tickets.local_day("2026-12-22T23:30:00Z") == "2026-12-23"
+        monkeypatch.setattr(tickets, "now", lambda: "2026-12-22T23:30:00Z")
+        assert inbox_suggest._today() == "2026-12-23"
+        assert phone_inbox._today("2026-12-22T23:10:00Z") and not phone_inbox._today("2026-12-22T22:00:00Z")
+    finally:
+        monkeypatch.undo()
+        time.tzset()

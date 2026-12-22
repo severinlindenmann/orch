@@ -250,7 +250,7 @@ MODEL_PROMPT = (
 
 def _day(root: Path) -> dict:
     d = net.read_json(_p(root, CAP_FILE), {})
-    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    today = tickets.local_day()
     if not isinstance(d, dict) or d.get("day") != today:
         d = {"day": today, "calls": 0, "usd": 0.0}
     return d

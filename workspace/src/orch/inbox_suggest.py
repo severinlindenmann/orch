@@ -70,7 +70,7 @@ BRIEF = (
 
 
 def _today() -> str:
-    return tickets.now()[:10]
+    return tickets.local_day()
 
 
 def waiting(root: Path, rows: list[dict] | None = None) -> list[dict]:

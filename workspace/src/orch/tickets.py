@@ -132,6 +132,17 @@ def now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def local_day(at: str | None = None) -> str:
+    """ORCH-4802: the date on this computer's clock ('2026-12-22') of a stored UTC time (left out: now).
+    "Today" for a person ends at midnight here, not at UTC midnight. A text that is no time: its first ten
+    characters."""
+    try:
+        dt = datetime.fromisoformat((at or now()).replace("Z", "+00:00"))
+        return (dt.astimezone() if dt.tzinfo else dt).strftime("%Y-%m-%d")
+    except (ValueError, OverflowError, OSError):  # OSError: Windows and odd or very old times
+        return str(at)[:10]
+
+
 def parse_time(text: str) -> str:
     """Any ISO 8601 time -> UTC RFC 3339 ending in Z. Without offset = local time (ORCH-619)."""
     t = text.strip()
