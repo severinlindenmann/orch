@@ -281,3 +281,7 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 - 17 Dec (ORCH-2408, owner said yes): the decision-first card is the default here and in the product
   (`workflow.decision_first` on by default; `orch config set workflow.decision_first off` brings the old card back).
   `review.html` shows it without a parameter; `?decide=0` shows the old card.
+- 22 Dec (ORCH-4905, owner picked A): on a phone the card comes first. One row stands above it ("Review · 2 of 13 need
+  you", ← →, and Undo while it works); the title, the tabs (Waiting, the groups, Answered) and Auto Review moved into the
+  sheet the row opens, above the list. The row stands in every state: Answered, a group, one card, no card. From 721 px
+  nothing changed. Kit `UI.reviewBar`; open this page at 390 px, also with `?one=1` and `?empty=1`.
