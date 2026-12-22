@@ -334,8 +334,9 @@ class Door:
         with self._lock:
             if self.closed or len(self._keeping) >= MAX_KEEPING:
                 return
-            self._keeping.add(t)
-            t.start()
+            with contextlib.suppress(RuntimeError):  # no thread to be had: this answer is not kept
+                t.start()
+                self._keeping.add(t)
 
     def _kept(self) -> None:
         """Give app pages still being read a moment before their servers end."""

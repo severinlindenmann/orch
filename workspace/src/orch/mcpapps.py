@@ -206,10 +206,11 @@ def answer(
         line["problem"] = "too-large"
     else:
         try:
-            secretscan.refuse_if_secret_in(root, shown, "answer", verb="saved", strict=True)
+            scan = {**shown, "title": line["title"]}  # the title is the server's own text too
+            secretscan.refuse_if_secret_in(root, scan, "answer", verb="saved", strict=True)
             line.update(app=app, **shown)
         except secretscan.Refused:
-            line["problem"] = "secret"
+            line.update(problem="secret", title=tool["name"])
     folder = _answers_dir(root, tid)
     name = f"{time.time_ns():020d}-{secrets.token_hex(4)}.json"  # sorts by time
     net.write_atomic(folder / name, json.dumps(line, ensure_ascii=False).encode(), private=True)
@@ -273,13 +274,13 @@ def _write_line(root: Path, server: str, tool: str, args: str, outcome: str, why
 def _same_server(root: Path, server: str, at: dict | None) -> bool:
     """Is the server of this name still the one the app came from? (The door checks it again as it connects,
     and takes no app without `at`.)"""
-    from orch import errors, mcpsignin
+    from orch import mcpsignin
 
     if at is None:
         return True
     try:
         now = mcpsignin.target(root, server)
-    except errors.Refused:
+    except Exception:  # noqa: BLE001 - not known: not the same (refused, and logged)
         return False
     return at == {"source": now["source"], "where": now["where"]}
 

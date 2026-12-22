@@ -2,6 +2,7 @@
 answer lands in the chat of the ticket with its app page. `_send` is a fake web server for the https side."""
 
 import http.client
+import io
 import json
 import os
 import sys
@@ -340,6 +341,12 @@ def test_a_secret_or_too_much_is_never_kept(opened, result, args, why):
     assert kept and not any(KEY.encode() in p.read_bytes() for p in kept)
 
 
+def test_a_secret_in_a_tools_title_is_not_kept(proj, new_ticket):
+    tid = new_ticket("x")
+    line = mcpapps.answer(proj, tid, "r_1", "w", {"name": "show", "title": KEY}, app="0" * 64, result={})
+    assert (line["problem"], line["title"]) == ("secret", "show")
+
+
 def test_the_newest_answers_of_a_chat_are_kept(proj, new_ticket, monkeypatch):
     monkeypatch.setattr(mcpapps, "KEEP_ANSWERS", 3)
     tid = new_ticket("x")
@@ -398,6 +405,22 @@ def test_an_https_servers_app_lands_in_the_chat(docs, web, sse):  # noqa: F811
     assert app["html"] == PAGE and set(app["tools"]) == {"show", "refresh", "hidden"}  # none that is blocked
     read = next(c for c in calls if c[3] and c[3]["method"] == "resources/read")
     assert read[2]["mcp-session-id"] == "s-9" and "last-event-id" not in {k.lower() for k in read[2]}
+
+
+def test_a_change_said_beside_orchs_own_request_counts(docs, web):  # noqa: F811
+    real = _server(None, sse=True)
+    note = b'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n'
+
+    def answer(method, url, headers, body):
+        r = real(method, url, headers, body)
+        if body["method"] == "resources/read":
+            r._io = io.BytesIO(note + r._io.read())
+        return r
+
+    calls = web(answer)
+    ask(docs, "docs", tool("show"))
+    in_chat(docs)
+    assert [c[3]["method"] for c in calls].count("tools/list") == 2
 
 
 def test_the_newer_protocols_headers_say_what_orch_asks(docs, web):  # noqa: F811

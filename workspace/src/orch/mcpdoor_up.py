@@ -504,6 +504,7 @@ class Remote(Upstream):
             got = mcpdoor.parse(text)
             if mcpdoor.is_answer(got) and got["id"] == msg["id"]:
                 return self.clean(got)
+            self.for_the_helper(got)  # it may say that the tools changed
         raise Refused(f"{self.name} sent no answer.")
 
     def begin(self, until: float):
