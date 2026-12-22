@@ -58,7 +58,7 @@ function frame(entry, names, base) {
     const e = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, composedPath: () => [{}, a, document, window],
       stopPropagation() { stopped = true; }, stopImmediatePropagation() { stopped = true; } };
     on.capture.slice().forEach((f) => f(e));
-    if (pageCode) pageCode(e);
+    if (pageCode) pageCode(e, a);
     await null;
     await null;
     if (!stopped) on.bubble.slice().forEach((f) => f(e));
@@ -130,6 +130,9 @@ test("links to other sites open in a new tab; javascript:, blob: and data: links
 
 test("the page's own click code goes first; code that only stops the click does not bring the grey page back", async () => {
   const f = frame("site/index.html", FILES);
+  const shown = await f.click({ href: "a.png" }, (e, a) => { if (/\.png$/.test(a.getAttribute("href"))) e.preventDefault(); });
+  assert.deepStrictEqual(shown, { followed: false, attrs: { href: "a.png" } }); // a page's own picture viewer
+  assert.match((await f.click({ href: "a.png" }, (e) => e.stopPropagation())).attrs.href, /^blob:/);
   await f.click({ href: "#tab" }, (e) => e.preventDefault());
   await f.click({ href: "gone.html" }, (e) => { e.stopPropagation(); e.preventDefault(); });
   assert.deepStrictEqual([f.seen.jumps, f.seen.notes], [[], []]);

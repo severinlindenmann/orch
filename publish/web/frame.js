@@ -104,25 +104,24 @@
   }
   const link = (e) => e.composedPath().find((n) => n.matches && n.matches("a[href],area[href]"));
 
-  // Before the page's own click code: what the browser then follows by itself. An outside link opens in a new tab with
-  // no handle on this frame. A file of the folder downloads; a tab of its own would inherit this frame's sandbox, and
-  // Chrome shows no PDF in there.
+  // Before the page's own click code: an outside link opens in a new tab with no handle on this frame.
   function prepare(path, e) {
     const a = link(e);
     const to = a && sort(path, a);
-    if (!to) return;
-    if (to.kind === "outside") newTab(a);
-    else if (to.kind === "file") {
-      a.setAttribute("download", a.getAttribute("download") || to.path.slice(dir(to.path).length));
-      a.setAttribute("href", URL.createObjectURL(new Blob([files[to.path].bytes], { type: TYPES[ext(to.path)] || "application/octet-stream" })));
-      a.removeAttribute("target");
-    }
+    if (to && to.kind === "outside") newTab(a);
   }
-  // After the page's own click code, unless that handled the click: pages, jumps and missing files stay in the frame.
+  // After the page's own click code (which sees the link as written), unless that handled the click. A file of the
+  // folder downloads; a tab of its own would inherit this frame's sandbox, and Chrome shows no PDF in there.
   function follow(path, e) {
     const a = !e.defaultPrevented && link(e);
     const to = a && sort(path, a);
-    if (!to || to.kind === "outside" || to.kind === "file") return;
+    if (!to || to.kind === "outside") return;
+    if (to.kind === "file") { // the browser follows the link as it is now
+      a.setAttribute("download", a.getAttribute("download") || to.path.slice(dir(to.path).length));
+      a.setAttribute("href", URL.createObjectURL(new Blob([files[to.path].bytes], { type: TYPES[ext(to.path)] || "application/octet-stream" })));
+      a.removeAttribute("target");
+      return;
+    }
     e.preventDefault();
     if (to.kind === "page") render(to.path, to.hash);
     else if (to.kind === "jump") jump(to.hash);
