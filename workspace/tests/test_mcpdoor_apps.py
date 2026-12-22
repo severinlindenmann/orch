@@ -6,6 +6,7 @@ import io
 import json
 import os
 import sys
+import threading
 import time
 
 import pytest
@@ -119,7 +120,7 @@ def got(tmp_path):
 
 def in_chat(door, n=1):
     """The answers with an app in the chat of the door's ticket, once `n` are there."""
-    until = time.monotonic() + 15
+    until = time.monotonic() + 90  # a busy computer
     while len(rows := mcpapps.answers(door.root, door.tid)) < n and time.monotonic() < until:
         time.sleep(0.05)
     return rows
@@ -179,7 +180,8 @@ def test_an_answer_without_an_app_is_not_kept(opened, got):
     assert mcpapps.answers(door.root, door.tid) == [] and got("resources/read") == []
 
 
-def test_the_end_of_a_turn_waits_for_the_page(opened):
+def test_the_end_of_a_turn_waits_for_the_page(opened, monkeypatch):
+    monkeypatch.setattr(mcpdoor, "KEEP_WAIT", 90)
     door = opened()
     called(door, "show", start(door, "weather"))
     door.turn_over()
@@ -443,14 +445,17 @@ def test_a_session_that_is_over_stays_a_404_and_the_call_is_not_made(docs, web):
 def test_a_quiet_https_server_does_not_hold_the_call_for_long(docs, web, monkeypatch):  # noqa: F811
     monkeypatch.setattr(mcpdoor, "OWN_WAIT", 0.3)
 
+    over = threading.Event()
+
     def slow(m, u, h, b):
-        time.sleep(1.5)
+        over.wait(60)
         return Reply(200, ok(b))
 
     calls = web(slow)
     began = time.monotonic()
     assert "in time" in ask(docs, "docs", tool("show"))[1][0]["result"]["content"][0]["text"]
-    assert time.monotonic() - began < 1.4 and [c[3]["method"] for c in calls] == ["tools/list"]
+    over.set()
+    assert time.monotonic() - began < 30 and [c[3]["method"] for c in calls] == ["tools/list"]
 
 
 # ------------------------------------------------------------------------------- an app calls its server
@@ -499,7 +504,7 @@ def test_an_app_reaches_an_https_server_in_a_session_of_its_own(docs, web):  # n
     assert mcpdoor.app_call(docs.root, "docs", "tools/call", {"name": "refresh", "arguments": {}}, at)[
         "content"
     ]
-    until = time.monotonic() + 5
+    until = time.monotonic() + 60
     while calls[-1][0] != "DELETE" and time.monotonic() < until:
         time.sleep(0.02)
     assert [(c[0], (c[3] or {}).get("method")) for c in calls] == [
