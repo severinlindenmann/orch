@@ -22,7 +22,7 @@ test('the phone top bar has a Search icon and keeps only Home, Search and New ti
   assert.match(kit, /body:has\(>\.tabbar\):not\(:has\(\.sidebar\[data-open=true\]\)\) \.topbar-search:not\(\[hidden\]\)\{display:inline-flex\}/);
   assert.match(kit, /\n\.topbar-search\{display:none\}/);
   // a full-height add-on frame ends under the slim top bar too
-  assert.match(kit, /body:has\(>\.tabbar\) iframe\.embed\.embed-shell\{height:calc\(100dvh - var\(--topbar-height\) - /);
+  assert.match(kit, /body:has\(>\.tabbar\) iframe\.embed\{height:calc\(100dvh - var\(--topbar-height\) - /);
 });
 
 test('the Search icon opens the palette, Home has no phone-only New ticket, the menu measures the bar again', () => {
