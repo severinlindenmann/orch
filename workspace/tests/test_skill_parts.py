@@ -1,4 +1,4 @@
-"""A skill = a short SKILL.md read whole at every ticket start + topics/<page>.md read when needed (ORCH-4714)."""
+"""A skill = a short SKILL.md read whole at every start + topics/<page>.md read when needed (ORCH-4714)."""
 
 import itertools
 import re
