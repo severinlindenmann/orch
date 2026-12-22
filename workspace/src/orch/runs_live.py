@@ -41,7 +41,20 @@ import time
 import unicodedata
 from pathlib import Path
 
-from orch import adapters, brake, diag, history, holders, modelpick, people, procs, runhooks, runs, tickets
+from orch import (
+    adapters,
+    brake,
+    diag,
+    history,
+    holders,
+    modelpick,
+    parked,
+    people,
+    procs,
+    runhooks,
+    runs,
+    tickets,
+)
 from orch.errors import Refused
 from orch.launchenv import TMUX_DIRS, person_dirs  # where a person's tmux sits (Homebrew, /usr/local)
 
@@ -2250,11 +2263,14 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     the answer goes to that helper's session, never to a helper of the ticket it was asked on.
     ORCH-2510: a live session outside orch's runs that works the ticket (holders.py) gets the answer from the
     ticket itself; no helper is started next to it.
-    An agent's own answer, or an add-on's question, starts nothing. Returns the start result, if any.
+    An agent's own answer, or an add-on's question, starts nothing. ORCH-4859: nor does the answer to a question
+    of a session outside orch's runs, nor one on a ticket that waits on something else; whoever asked reads it on
+    the ticket. Returns the start result, if any.
     wait=False (a person's answer command): the start runs in a detached `orch run _resume`, so the answer
     returns right after it is saved; a start can take minutes (filling the ticket's copy, a slow disk)."""
     if by.startswith("agent:"):
         return None
+    q = _stored(root, tid, q)
     target = answer_target(root, tid, q)
     if target != tid:
         return _pass_to_asker(root, tid, target, q, by, wait)
@@ -2301,6 +2317,15 @@ def answer_target(root: Path, tid: str, q: dict) -> str:
         return tickets.load(root, other)["id"]
     except Exception:  # noqa: BLE001 - the asking ticket is gone: the answer stays on this one
         return tid
+
+
+def _stored(root: Path, tid: str, q: dict) -> dict:
+    """q with what the ticket keeps of the same question (who asked, from which ticket): a card's answer is
+    passed on with only its id, answer and decision."""
+    for x in tickets.load(root, tid).get("questions") or []:
+        if x.get("id") == q.get("id"):
+            return {**x, **q}
+    return q
 
 
 def _answer_words(root: Path, tid: str, q: dict) -> str:
@@ -2384,6 +2409,13 @@ def _asker(root: Path, ticket: dict, qid: str) -> str | None:
 def _resume_asker(root: Path, tid: str, q: dict) -> str | None:
     """The agent to start again after this answer, or None when the answer starts nothing."""
     ticket = history.shown_ticket(root, tickets.load(root, tid))  # every person field as proven here
+    q = _stored(root, tid, q)
+    if q.get("by_run") is False:  # ORCH-4859: no helper run asked; absent = asked by an older orch
+        return None
+    if any(w.get("ref") != parked.NOT_NOW for w in tickets.active_waits(ticket)):
+        return None  # it waits on something else too: that wakes it ("Not now" only put the question off)
+    if tickets.waits_for_kids(ticket):
+        return None
     asker = _asker(root, ticket, q["id"]) if q.get("kind") in (None, "plain") else None
     if not asker or ticket.get("status") in ("done", "dropped") or tickets._open_questions(ticket):
         return None  # tickets.answer left it Ready (not Working): nobody works on it
@@ -2420,6 +2452,7 @@ def resume_soon(root: Path, tid: str, qid: str, by: str) -> None:
 
 
 def resume_after_answer(root: Path, tid: str, q: dict, by: str) -> dict | None:
+    q = _stored(root, tid, q)
     target = answer_target(root, tid, q)
     if target != tid:  # ORCH-2509: the helper that asked from another ticket (the answer waits there)
         rec = runs.read(root, target)

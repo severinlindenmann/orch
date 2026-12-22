@@ -37,7 +37,11 @@ def _ask(run, tid, text="Which colour?", *opts, by="agent:fake"):
     args = ["ask", tid, text, "--recommend", opts[0]]
     for o in opts:
         args += ["--option", o]
-    code, out, err = run(*args, "--by", by, "--json")
+    with pytest.MonkeyPatch.context() as env:
+        if by.startswith("agent:"):  # asked inside a helper run on the ticket, as orch starts it (ORCH-4859)
+            env.setenv("ORCH_RUN", "r_asker12345")
+            env.setenv("ORCH_TICKET", tid)
+        code, out, err = run(*args, "--by", by, "--json")
     assert code == 0, err
     return json.loads(out)["id"]
 

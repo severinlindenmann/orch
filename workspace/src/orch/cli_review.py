@@ -726,6 +726,7 @@ def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
         facts=getattr(args, "fact", None),
         due=getattr(args, "due", None),
         said=getattr(args, "said", None),
+        from_ticket=tickets.asking_ticket(root),  # ORCH-2509: a card's answer too goes to who asked
     )
 
 

@@ -5550,6 +5550,7 @@ def ask(
         raise Refused(needs_answers)
 
     preparing = _preparing_agent(root, tid, by)  # ORCH-741: asked during Prepare
+    run_ticket = asking_ticket(root) if by.startswith("agent:") else None
 
     said_ref = (said or "").strip() or None
     due_at = parse_time(due) if due and due.strip() else None
@@ -5607,6 +5608,8 @@ def ask(
             q["due"] = due_at
         if from_ticket and from_ticket != ticket["id"]:  # RULE A (ORCH-2509): the asking helper's ticket
             q["from_ticket"] = from_ticket
+        if by.startswith("agent:"):  # ORCH-4859: only a helper run of orch is started again by the answer
+            q["by_run"] = bool(preparing or (run_ticket and run_ticket in (ticket["id"], from_ticket)))
         if ideas:  # RULE A (ORCH-2186)
             q["ideas"] = ideas
         if card is not None:  # RULE A: only a card question carries these (old digests stay the same)
@@ -5620,8 +5623,8 @@ def ask(
         if preparing and ticket["status"] == "open":  # Prepare's one question: the ticket stays in Backlog
             add_history(ticket, by, f"Asked {q['id']}")
             return q
+        ticket["waiting_on"] = _question_wait(ticket, q)
         ticket["status"] = "waiting"
-        ticket["waiting_on"] = {"kind": "question", "ref": q["id"]}
         add_history(ticket, by, f"Asked {q['id']}, waiting")
         return q
 
@@ -5723,20 +5726,77 @@ def question_digest(q) -> str:
         return QUESTION_UNENCODABLE
 
 
+def asking_ticket(root: Path) -> str | None:
+    """ORCH-2509: the ticket of the helper run this command comes from (ORCH_RUN + ORCH_TICKET)."""
+    mine = os.environ.get("ORCH_TICKET")
+    if not os.environ.get("ORCH_RUN") or not mine:
+        return None
+    try:
+        return resolve(root, mine)
+    except Refused:
+        return None
+
+
+def _question_wait(ticket: dict, q: dict) -> dict:
+    """The `waiting_on` of a ticket that now waits on q. ORCH-4859: it keeps what the question interrupts, so
+    the answer can put it back: `wait` = the wait the ticket had, `was` = "open" for a ticket in Backlog that a
+    session outside orch's runs asked on. An add-on's or orch's own question settles its ticket itself."""
+    out = {"kind": "question", "ref": q["id"]}
+    cur = ticket.get("waiting_on")
+    if ticket["status"] == "waiting" and isinstance(cur, dict):
+        if cur.get("kind") == "question":  # one more question: what the first one interrupted stays kept
+            out.update({k: cur[k] for k in ("wait", "was") if k in cur})
+        elif _own_question(q) and (plain_wait(cur) or cur.get("kind") == "tickets"):
+            out["wait"] = dict(cur)
+    elif ticket["status"] == "open" and _own_question(q) and q.get("by_run") is False:
+        out["was"] = "open"
+    return out
+
+
+def _own_question(q: dict) -> bool:
+    """A question of the ticket's own work: not an add-on's (`kind`), nor the watcher's about its wait."""
+    return q.get("kind") in (None, "plain") and "start_when" not in (q.get("action") or {})
+
+
+def _kept_waits(root: Path, ticket: dict, q: dict | None) -> list[dict]:
+    """The waits an open question interrupted that still count now it is settled (ORCH-4859)."""
+    kept = (ticket.get("waiting_on") or {}).get("wait")
+    if not isinstance(kept, dict) or hidden_kind(ticket) is not None:
+        return []
+    if kept.get("kind") == "tickets":  # all sub-tickets finished meanwhile: nothing would end this wait
+        return [kept] if _kids_count(root, ticket["id"])["open"] else []
+    ws = waits_of(ticket)
+    if (q or {}).get("by_run"):  # its helper goes on after the answer: a time that has come holds nothing
+        ws = [w for w in ws if w.get("kind") != "time" or str(w.get("until") or "") > now()]
+    return ws
+
+
 def _release_wait(root: Path, tid: str, ticket: dict, qid: str) -> None:
-    """A question is settled (answered or taken back): a ticket that waited on it stops waiting."""
+    """A question is settled (answered or taken back): a ticket that waited on it stops waiting on it, and
+    waits again on what the question interrupted (ORCH-4859)."""
     from orch import runs  # runs imports tickets
 
     w = ticket.get("waiting_on")
     if w and w.get("kind") == "question" and w.get("ref") == qid:
         still = _open_questions(ticket)
         if still:  # more questions wait: the ticket keeps waiting, on the oldest of them
-            ticket["waiting_on"] = {"kind": "question", "ref": still[0]}
+            ticket["waiting_on"] = {**w, "ref": still[0]}
         else:
+            q = next((x for x in ticket.get("questions") or [] if x.get("id") == qid), None)
+            left = _kept_waits(root, ticket, q)
             ticket["waiting_on"] = None
             if ticket["status"] == "waiting":  # Working only while an agent runs; else Ready to go on
                 chat = hidden_kind(ticket) is not None  # the Chat and Manager tickets are never Working
-                ticket["status"] = "ready" if chat or not runs.running(root, tid) else "active"
+                if not chat and runs.running(root, tid):
+                    ticket["status"] = "active"
+                    if left and plain_wait(left[0]):  # they count again when the run ends (agent_stopped)
+                        ticket["waits"], ticket[AFTER_RUN] = left, True
+                elif left:
+                    ticket["waiting_on"] = wait_head(left)
+                    if len(left) > 1 or "waits" in ticket:
+                        ticket["waits"] = left
+                else:
+                    ticket["status"] = "open" if w.get("was") == "open" else "ready"
 
 
 PICKED_UP = "Picked up the answer to "
@@ -5890,8 +5950,8 @@ def reopen_question(root: Path, tid: str, qid: str, by: str, line: str) -> bool:
         q.pop("taken_back", None)
         ticket.get("ext", {}).get("relay", {}).pop("moved_off", None)
         q["answer"], q["answered_by"], q["via"] = None, None, None
+        ticket["waiting_on"] = _question_wait(ticket, q)
         ticket["status"] = "waiting"
-        ticket["waiting_on"] = {"kind": "question", "ref": qid}
         add_history(ticket, by, line)
         return q
 
@@ -6401,13 +6461,14 @@ def _clear_one(
 
     t = load(root, tid)
     ws = waits_of(t)
+    asked = t.get("status") == "waiting" and (t.get("waiting_on") or {}).get("kind") == "question"
     if not any(match(x) for x in ws):
         raise Refused(
             f"{t.get('key') or t['id']} does not wait on that. It waits "
             + ("; ".join(wait_words(x) for x in ws) if ws else "on nothing")
             + "."
         )
-    if all(match(x) for x in ws):
+    if all(match(x) for x in ws) and not asked:
         return wait(root, tid, None, None, by, clear=True)
 
     def op(ticket):
@@ -6415,8 +6476,14 @@ def _clear_one(
         gone = [x for x in waits_of(ticket) if match(x)]
         if not gone:
             return NO_WRITE
-        ticket["waits"] = left
         cur = ticket.get("waiting_on")
+        if isinstance(cur, dict) and cur.get("kind") == "question" and not left:
+            # ORCH-4859: the wait its open question keeps goes; the ticket still waits for the answer
+            ticket.pop("waits", None)
+            cur.pop("wait", None)
+            add_history(ticket, by, f"Wait {'; '.join(wait_words(x) for x in gone)} removed")
+            return
+        ticket["waits"] = left
         if ticket["status"] == "waiting" and (not isinstance(cur, dict) or plain_wait(cur)):
             ticket["waiting_on"] = wait_head(left)
         add_history(
@@ -6454,6 +6521,8 @@ def waits_of(ticket: dict) -> list[dict]:
     if isinstance(ws, list) and ws:
         return [w for w in ws if plain_wait(w)]
     w = ticket.get("waiting_on")
+    if isinstance(w, dict) and w.get("kind") == "question":
+        w = w.get("wait")  # ORCH-4859: the wait its open question interrupted, back after the answer
     return [w] if ticket.get("status") == "waiting" and plain_wait(w) else []
 
 

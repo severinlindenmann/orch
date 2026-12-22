@@ -166,7 +166,10 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   helper starts on the ticket (`orch run start` refuses with one line, the line of waiting starts skips it, an answer
   wakes nothing) unless the start says `--take-over`, and the helper watcher sends no reminder to a helper on it.
 - **Answers and input** (ORCH-2509): a question a helper asks on another ticket keeps that helper's ticket
-  (`from_ticket`); the answer goes to that helper's session, never to a helper of the ticket it was asked on. A tool
+  (`from_ticket`); the answer goes to that helper's session, never to a helper of the ticket it was asked on. The answer to a
+  question of a session outside orch's runs (`by_run` false, ORCH-4859) starts no helper; it stays on the ticket for
+  who asked. A question keeps the wait it interrupts (`waiting_on.wait`; `was` for a ticket in Backlog) and the answer
+  puts it back; while the ticket waits on something else, an answer starts no helper on it. A tool
   whose adapter has `live.notice_context` gets the waiting input printed by its prompt-submit hook when orch's notice
   line goes in (it is marked delivered then); any other tool reads it with `orch run input`. A live helper idle with
   open steps is sent on by its own session's wrapper (the same rules as `orch run tend`, at most 3 times a run, lock

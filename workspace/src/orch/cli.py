@@ -2448,7 +2448,7 @@ def run(args: argparse.Namespace) -> None:
                 needs_answers=cardkinds.ASK_NEEDS_ANSWERS
                 if not args.kind and not args.action and tickets._agent_actor(by())
                 else None,
-                from_ticket=_asking_ticket(root),
+                from_ticket=tickets.asking_ticket(root),
             )
         lone = False
         pic_warn: list[str] = []
@@ -2970,17 +2970,6 @@ def _questions_to_phone(root, tid: str, q: dict) -> bool:
     if onesend.relay_ready(root):
         notify.hold_question(root, tid, q["id"])  # a failure here is said; the question is still saved
     return False
-
-
-def _asking_ticket(root) -> str | None:
-    """ORCH-2509: the ticket of the helper run this question comes from (ORCH_RUN + ORCH_TICKET)."""
-    mine = os.environ.get("ORCH_TICKET")
-    if not os.environ.get("ORCH_RUN") or not mine:
-        return None
-    try:
-        return tickets.resolve(root, mine)
-    except Refused:
-        return None
 
 
 def _after_command(args, root: Path) -> None:

@@ -264,6 +264,8 @@ def test_an_answer_for_a_live_outside_session_starts_no_helper(
     tid = new_ticket()
     code, _, err = run("ask", tid, "Ship it?", "--option", "Yes", "--option", "No", "--by", "agent:copilot")
     assert code == 0, err
+    # as an older orch asked it: without `by_run` (ORCH-4859) the live session is what holds the start
+    tickets.apply_op(proj, tid, lambda t: t["questions"][0].pop("by_run") and None, by=tickets.SYSTEM)
     _person(monkeypatch)
     monkeypatch.setattr(runs_live, "resume_after_answer", _real_resume)
     assert run("answer", tid, "q1", "Yes", "--via", "cli", "--by", "human:tester")[0] == 0

@@ -1,0 +1,33 @@
+{
+  "schema": "orch.ticket/1",
+  "id": "t_w4k8qz",
+  "title": "Watch the December release",
+  "status": "waiting",
+  "created_at": "2026-12-22T08:00:00Z",
+  "updated_at": "2026-12-22T09:00:00Z",
+  "checklist": [],
+  "refs": [],
+  "questions": [
+    {
+      "id": "q1",
+      "text": "Ship it before or after the holidays?",
+      "options": ["Before", "After"],
+      "recommended": "After",
+      "answer": null,
+      "answered_by": null,
+      "via": null,
+      "asked_at": "2026-12-22T09:00:00Z",
+      "asked_by": "agent:claude",
+      "by_run": false
+    }
+  ],
+  "history": [
+    { "at": "2026-12-22T08:00:00Z", "by": "human:severin", "text": "Created" },
+    { "at": "2026-12-22T09:00:00Z", "by": "agent:claude", "text": "Asked q1, waiting" }
+  ],
+  "waiting_on": {
+    "kind": "question",
+    "ref": "q1",
+    "wait": { "kind": "time", "until": "2027-01-04T08:00:00Z" }
+  }
+}
