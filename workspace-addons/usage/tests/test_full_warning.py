@@ -109,14 +109,6 @@ def test_a_credit_for_other_work_keeps_its_own_warning(ws):
     assert got.text == "Key used $45.00 of its own monthly limit of $50." and got.button is None
 
 
-def _data(back, **use):
-    d = switcher_data(**use)
-    for a in d["accounts"]:
-        a["usage"]["fiveHour"]["resetsAt"] = back
-        a["usage"]["sevenDay"]["resetsAt"] = back
-    return d
-
-
 @pytest.fixture
 def back():
     return (datetime.now(UTC) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -124,7 +116,7 @@ def back():
 
 def test_the_list_follows_switching_and_says_all_full_once(cli, switcher, ws, back, tmp_path):
     def answer(**use):
-        (tmp_path / "switcher.json").write_text(json.dumps(_data(back, **use)), encoding="utf-8")
+        (tmp_path / "switcher.json").write_text(json.dumps(switcher_data(back=back, **use)), encoding="utf-8")
 
     answer(first=(100.0, 20.0), second=(5.0, 20.0), third=(23.0, 44.0))
     assert jrun(cli, "list")[1]["near"].endswith(
