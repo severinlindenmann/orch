@@ -35,7 +35,7 @@ def test_load_addons_passes_the_places_and_drops_bad_ones(ws):
             "name": "printer",
             "active": True,
             "home_card": [
-                {"title": "Printer", "args": ["card", "--json"]},
+                {"title": "Printer", "args": ["card", "--json"], "optional": True},
                 {"title": "<b>x</b>", "args": ["card"]},  # markup in the title
                 {"title": "Bad", "args": ["../x"]},
                 {"title": "Many", "args": ["a"] * 7},
@@ -50,7 +50,7 @@ def test_load_addons_passes_the_places_and_drops_bad_ones(ws):
     ]
     (a,) = load_addons(ws, None, raw)
     assert a["home_card"] == [
-        {"title": "Printer", "args": ["card", "--json"], "size": "small", "refresh": 300},
+        {"title": "Printer", "args": ["card", "--json"], "size": "small", "refresh": 300, "optional": True},
     ]
     assert a["ticket_panel"] == [{"title": "Jobs", "args": ["panel", "{ticket}"], "when": "ext"}]
 
