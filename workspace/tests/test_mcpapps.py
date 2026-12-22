@@ -115,6 +115,29 @@ def test_any_other_tool_asks_first_every_time(tmp_path, app):
     assert [x["outcome"] for x in _log(tmp_path)] == ["asked", "asked", "sent", "ok", "asked"]
 
 
+def test_the_log_names_who_said_yes(tmp_path, app):
+    def broken(*a):
+        raise OSError
+
+    def run(name, via, **kw):
+        mcpapps.call(tmp_path, app, "tools/call", name, by="human:anna", via=via, **kw)
+
+    run("refresh", _via([]))  # needs no yes: nobody said one
+    run("book", _via([]))  # only asked
+    run("book", _via([]), yes=True)
+    with pytest.raises(mcpapps.Refused):
+        run("book", broken, yes=True)
+    assert [(x["outcome"], x.get("yes_by")) for x in _log(tmp_path)] == [
+        ("sent", None),
+        ("ok", None),
+        ("asked", None),
+        ("sent", "human:anna"),
+        ("ok", "human:anna"),
+        ("sent", "human:anna"),
+        ("failed", "human:anna"),
+    ]
+
+
 @pytest.mark.parametrize(
     "method,name,args",
     [

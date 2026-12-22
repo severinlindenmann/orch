@@ -74,6 +74,21 @@ def test_policy_without_declared_domains_reaches_nothing_outside():
     assert mcpapps.policy(None) == p == mcpapps.policy({"csp": "junk"})
 
 
+def test_the_connection_list_holds_the_declared_domains_only():
+    """ORCH-4754: the page policy does not stop a prerender link, this list does."""
+    assert mcpapps.allowlist({}) == mcpapps.allowlist(None) == mcpapps.allowlist({"csp": "junk"}) == "()"
+    ui = {
+        "csp": {
+            "connectDomains": ["https://api.example.org", 'https://x.example.org" "https://evil.example'],
+            "resourceDomains": ["https://*.cdn.example.org", "https://api.example.org"],
+            "frameDomains": ["https://frame.example.org"],
+        }
+    }
+    assert mcpapps.allowlist(ui) == (
+        '("https://*.cdn.example.org" "wss://*.cdn.example.org" "https://api.example.org" "wss://api.example.org")'
+    )
+
+
 def test_policy_ignores_frame_and_base_domains():
     p = mcpapps.policy(
         {"csp": {"frameDomains": ["https://x.example.org"], "baseUriDomains": ["https://x.example.org"]}}
@@ -87,6 +102,7 @@ def test_page_answers_a_kept_app_with_its_own_policy(tmp_path):
     assert code == 200 and body.decode() == mcpapps.OPENING + APP and ctype.startswith("text/html")
     assert extra["Referrer-Policy"] == "no-referrer" and extra["Cache-Control"] == "no-store"
     assert "camera=()" in extra["Permissions-Policy"]
+    assert extra["Connection-Allowlist"] == '("https://api.example.org" "wss://api.example.org")'
     assert "connect-src https://api.example.org wss://api.example.org" in csp
     assert mcpapps.page(tmp_path, "../" + app)[0] == 404
     assert mcpapps.page(tmp_path, "0" * 64)[0] == 404
@@ -108,7 +124,10 @@ def test_the_click_passes_the_core_answer_on_and_needs_the_person(tmp_path, monk
         run(args, session=False)
     assert run(args) == (200, "", {"ask": {"tool": "book", "title": "Book a trip"}})
     assert run({**args, "yes": "true"})[2].get("ask")  # only a real yes counts
+    monkeypatch.setattr(actions, "actor", lambda root: "human:anna")
     assert run({**args, "yes": True})[2] == {"result": {"content": [], "of": "weather"}}
+    log = (tmp_path / ".orch" / "local" / "mcp-calls.jsonl").read_text().splitlines()
+    assert json.loads(log[-1])["yes_by"] == "human:anna"
     for bad in ({**args, "name": "other"}, {**args, "app": "x"}, {}, "text"):
         with pytest.raises(actions.BadRequest):
             run(bad)
@@ -127,6 +146,22 @@ def test_the_click_passes_the_core_answer_on_and_needs_the_person(tmp_path, monk
 )
 def test_frame_request_ok(headers, ok):
     assert mcpapps.frame_request_ok(headers) is ok
+
+
+@pytest.mark.parametrize(
+    "agent,ok",
+    [
+        ("Mozilla/5.0 AppleWebKit/537.36 Chrome/151.0.0.0 Safari/537.36", False),
+        ("Mozilla/5.0 AppleWebKit/537.36 Chrome/99.0.0.0 Safari/537.36 Edg/99.0.0.0", False),
+        ("Mozilla/5.0 AppleWebKit/537.36 Chrome/152.0.0.0 Safari/537.36", True),
+        ("Mozilla/5.0 AppleWebKit/537.36 HeadlessChrome/156.0.8078.4 Safari/537.36", True),
+        ("Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15", True),  # no Chromium
+    ],
+)
+def test_a_chromium_without_the_connection_list_gets_no_app(agent, ok):
+    frame = {"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin", "User-Agent": agent}
+    assert mcpapps.frame_request_ok(frame) is ok
+    assert mcpapps.frame_request_ok({"User-Agent": agent}) is ok
 
 
 class Person:
@@ -169,6 +204,7 @@ def test_route_serves_the_page_sandboxed_only_to_a_frame(tmp_path):
         assert hdr["Content-Security-Policy"].startswith("sandbox allow-scripts;")
         assert hdr["Referrer-Policy"] == "no-referrer" and hdr["Cache-Control"] == "no-store"
         assert hdr["Cross-Origin-Resource-Policy"] == "same-origin"
+        assert hdr["Connection-Allowlist"] == "()"
         tab = {"Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "none", "Host": base[7:]}
         assert _get(f"{base}/api/mcp-app/{sha}", tab)[0] == 403
         inside = {"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site", "Host": base[7:]}

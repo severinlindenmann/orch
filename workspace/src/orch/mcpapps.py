@@ -11,8 +11,8 @@ shows it locked in (the dashboard's mcpapps.py).
 `call` is the only way an app reaches its server. It checks, in this order: the app is kept, its server
 is still one helpers get here, the tool is one the server offers to apps, at most RATE calls a minute,
 and the person's yes for a tool that is not marked read-only. Every call, also a refused one, is one line
-in `.orch/local/mcp-calls.jsonl` (time, server, tool, outcome, sha256 of the arguments), never what was
-in it.
+in `.orch/local/mcp-calls.jsonl` (time, server, tool, outcome, sha256 of the arguments, and who said yes
+when a yes was needed), never what was in it.
 """
 
 from __future__ import annotations
@@ -116,15 +116,17 @@ def load(root: Path, app) -> dict | None:
 # -------------------------------------------------------------------------------- an app's own calls
 
 
-def _log(root: Path, server: str, tool: str, args: str, outcome: str, why: str = "") -> None:
+def _log(
+    root: Path, server: str, tool: str, args: str, outcome: str, why: str = "", yes_by: str = ""
+) -> None:
     """One line. A call that cannot be written down is not made (Refused)."""
     try:
-        _write_line(root, server, tool, args, outcome, why)
+        _write_line(root, server, tool, args, outcome, why, yes_by)
     except (OSError, ValueError):
         raise Refused("The call could not be written down, so it was not made.") from None
 
 
-def _write_line(root: Path, server: str, tool: str, args: str, outcome: str, why: str) -> None:
+def _write_line(root: Path, server: str, tool: str, args: str, outcome: str, why: str, yes_by: str) -> None:
     p = Path(root) / ".orch" / "local" / "mcp-calls.jsonl"
     line = {
         "time": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -136,6 +138,8 @@ def _write_line(root: Path, server: str, tool: str, args: str, outcome: str, why
     }
     if why:
         line["why"] = why
+    if yes_by:
+        line["yes_by"] = yes_by
     with _LOCK:
         if not p.is_file():
             from orch import net
@@ -161,10 +165,20 @@ def _in_rate(root: Path, app: str, now: float) -> bool:
 
 
 def call(
-    root: Path, app, method, name, args=None, *, yes: bool = False, via: Via | None = None, now=None
+    root: Path,
+    app,
+    method,
+    name,
+    args=None,
+    *,
+    yes: bool = False,
+    by: str = "",
+    via: Via | None = None,
+    now=None,
 ) -> dict:
     """One call of an app to its own server: {"result": <MCP result>}, or {"ask": {"tool", "title"}} when the
-    person must say yes first (then again with `yes`). Raises Refused. `name`: the tool, or ui:// address."""
+    person must say yes first (then again with `yes`, and `by`: who said it, for the log). Raises Refused.
+    `name`: the tool, or ui:// address."""
     from orch import mcplist
 
     via = via or VIA
@@ -202,19 +216,21 @@ def call(
     if tool is not None and not tool["read_only"] and yes is not True:
         _log(root, server, shown, sent, "asked")
         return {"ask": {"tool": name, "title": tool["title"]}}
+    said = by if tool is not None and not tool["read_only"] else ""  # only a call that needed a yes has one
     params = {"name": name, "arguments": args} if tool is not None else {"uri": name}
-    _log(root, server, shown, sent, "sent")  # before the call: what ran is written down whatever comes after
+    # before the call: what ran is written down whatever comes after
+    _log(root, server, shown, sent, "sent", yes_by=said)
     try:
         result = via(root, server, method, params)
         ok = isinstance(result, dict) and len(json.dumps(result)) <= MAX_ANSWER
     except Exception as e:  # noqa: BLE001 - whatever the server or the way there did: one logged line, a plain text
         with contextlib.suppress(Refused):
-            _log(root, server, shown, sent, "failed", type(e).__name__)
+            _log(root, server, shown, sent, "failed", type(e).__name__, said)
         raise Refused("The server did not answer.") from None
     if not ok:
         with contextlib.suppress(Refused):
-            _log(root, server, shown, sent, "failed", "answer not usable")
+            _log(root, server, shown, sent, "failed", "answer not usable", said)
         raise Refused("The server's answer is not usable.")
     with contextlib.suppress(Refused):
-        _log(root, server, shown, sent, "ok")
+        _log(root, server, shown, sent, "ok", yes_by=said)
     return {"result": result}

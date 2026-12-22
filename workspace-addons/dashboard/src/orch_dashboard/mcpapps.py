@@ -10,10 +10,17 @@ inside the Chat page's locked frame:
   server declared it, and only plain https host names pass (`domains`);
 - the app cannot take its frame elsewhere either: the dashboard page's own policy lets a frame load only this server.
 
-- no policy covers peer connections (WebRTC), which reach any address: `OPENING` runs before the app and takes them
+- the page policy does not cover every request: a `<link rel="prerender">` fetches any address, with what the app knows
+  in it (ORCH-4754). So the answer carries a second list, `Connection-Allowlist` (`allowlist`), which the browser holds
+  against every connection of the page, before it is made: the declared domains, no redirects, nothing else. Chromium
+  has it since version 152 (tried: 151 lets the link out, 152 does not, also over plain http from another computer);
+  an older one gets no app page (`frame_request_ok`, by the version it says it is). Firefox and Safari do not know the
+  list; they were not tried.
+- no page policy covers peer connections (WebRTC), which reach any address: `OPENING` runs before the app and takes them
   away, and removes every frame the app makes before it loads, since a new frame would have them again.
 
-The browser test (clickthrough f-chat-mcp-app-sandbox) tries every way out in Chromium; no other browser was tried.
+The browser test (clickthrough f-chat-mcp-app-sandbox) tries every way out in Chromium, and the prerender link in full
+Chromium with a control run without the list (the headless shell never prerenders); no other browser was tried.
 Known limits: an app can make the browser look up a host name or open a bare connection to it (preconnect), without a
 request; and a declared name is checked as text only, so one that points to an address of this network passes. The
 person sees the names before saying yes (ORCH-4673).
@@ -76,6 +83,8 @@ OPENING = """<!doctype html><script>(() => {
   for (const o of [Element.prototype, ShadowRoot.prototype, Document])
     for (const k of Object.getOwnPropertyNames(o)) if (/HTML/.test(k) && !/^(inner|outer|get|insertAdjacent)HTML$/.test(k)) delete o[k];
 })();</script>"""
+ALLOWLIST_SINCE = 152  # the first Chromium that holds a page to its Connection-Allowlist
+_CHROMIUM = re.compile(r"Chrom(?:e|ium)/([0-9]{1,6})")  # Edge, Opera and the headless one say it too
 _SHADOW = re.compile("shadowrootmode", re.IGNORECASE)
 
 
@@ -133,6 +142,15 @@ def policy(ui: dict | None) -> str:
     )
 
 
+def allowlist(ui: dict | None) -> str:
+    """The Connection-Allowlist of one app page: the same declared domains as `policy`, `()` = no connection at all."""
+    csp = (ui or {}).get("csp") if isinstance(ui, dict) else None
+    csp = csp if isinstance(csp, dict) else {}
+    named = [d for k in ("resourceDomains", "connectDomains") for d in domains(csp.get(k))[0]]
+    both = [u for d in dict.fromkeys(named) for u in (d, d.replace("https://", "wss://", 1))]
+    return "(" + " ".join(f'"{u}"' for u in both) + ")"
+
+
 def page(root: Path, app: str) -> tuple[int, bytes, str, dict, str | None]:
     """(code, body, content type, headers, policy) of one kept app."""
     from orch import mcpapps
@@ -141,13 +159,23 @@ def page(root: Path, app: str) -> tuple[int, bytes, str, dict, str | None]:
     if doc is None:
         return (*NOT_FOUND, None)
     html = OPENING + _SHADOW.sub("data-no-shadow", doc["html"])
-    return 200, html.encode(), "text/html; charset=utf-8", dict(HEADERS), policy(doc["ui"])
+    return (
+        200,
+        html.encode(),
+        "text/html; charset=utf-8",
+        {**HEADERS, "Connection-Allowlist": allowlist(doc["ui"])},
+        policy(doc["ui"]),
+    )
 
 
 def frame_request_ok(headers) -> bool:
     """Only the Chat page's own frame loads an app page: an iframe, from this app. A tab, a link, a script or a
     sandboxed page (cross-site) gets nothing. A browser sends no Sec-Fetch headers to a plain-http address of another
-    computer: then the page still runs only sandboxed (its policy says so), opened in a tab too."""
+    computer: then the page still runs only sandboxed (its policy says so), opened in a tab too. A Chromium too old
+    for the Connection-Allowlist gets nothing: a prerender link would get out of it."""
+    old = _CHROMIUM.search(headers.get("User-Agent") or "")
+    if old and int(old[1]) < ALLOWLIST_SINCE:
+        return False
     dest, site = headers.get("Sec-Fetch-Dest"), headers.get("Sec-Fetch-Site")
     if dest is None and site is None:
         return True
