@@ -1478,11 +1478,15 @@ final class AppModel {
         haptic(.tick)
         let before = workspace(workspaceId)?.hidden
         setLocalHidden(workspaceId, hidden)
+        let tap = hideTaps
+        hideLast[workspaceId] = tap
         do {
             let w = try await client.setHidden(workspace: workspaceId, hidden: hidden)
+            guard hideLast[workspaceId] == tap else { return }   // tapped again meanwhile: that tap decides
             setLocalHidden(w.id, w.hidden ?? hidden)
             message = nil; tapProblem = nil
         } catch {
+            guard hideLast[workspaceId] == tap else { return }
             setLocalHidden(workspaceId, before)
             tapFailed(error, TapRules.hideNotSaved) { [weak self] in await self?.setHidden(workspaceId, hidden) }
         }
@@ -1501,6 +1505,7 @@ final class AppModel {
     var teamAsked: [String: [String: Date]] = [:]
     /// Counts Hide and Show taps: a list that was on its way meanwhile keeps what the person tapped (ORCH-4525).
     @ObservationIgnored private var hideTaps = 0
+    @ObservationIgnored private var hideLast: [String: Int] = [:]
     func teamPending(_ workspace: String, _ ticket: String, members: [GroupMember], now: Date = Date()) -> Set<String> {
         TeamChatRules.pending(teamAsked[Self.teamKey(workspace, ticket)] ?? [:], members: members, now: now)
     }
