@@ -112,7 +112,7 @@ def test_list_shows_key_first_and_old_tickets_none(proj, run):
 
 def test_init_code_option_and_suggestion(proj, run):
     code, out, _ = run("init", "--yes", "--code", "mec")
-    assert code == 0 and config.workspace_code(proj) == "MEC" and "Ticket keys MEC-1" in out
+    assert code == 0 and config.workspace_code(proj) == "MEC" and "keys MEC-1, MEC-2" in out
     assert run("init", "--yes")[0] == 0 and config.workspace_code(proj) == "MEC"  # kept on a rerun
     code, _, err = run("init", "--yes", "--code", "TOOLONG")
     assert code == 2 and "2 to 4 letters or digits" in err and "e.g. TOO." in err
