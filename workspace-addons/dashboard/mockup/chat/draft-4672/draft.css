@@ -1,0 +1,82 @@
+/* ORCH-4672 drafts A, B, C, D: the app card and the allow card in a Chat answer, and Apps in Chat on the Skills page.
+   The one draft sheet (DESIGN.md rule 3): master tokens and components, every rule under the drafts' body class. */
+
+/* Light: orch has no light look today (tokens.css is dark only). These values exist only for this draft. */
+.d4672.light { color-scheme: light; --bg: #f6f7f9; --sidebar: #eef0f3; --surface: #ffffff; --surface-2: #f0f2f5; --surface-3: #e2e6eb; --border: #d3d9e0; --border-strong: #76808c; --text: #171a1f; --text-muted: #4a5460; --text-faint: #5a6470; --brand: #0b6b56; --brand-strong: #085443; --on-brand: #ffffff; --brand-soft: #d8efe8; --info: #1c5a9e; --info-soft: #dce9f8; --warning: #855000; --warning-soft: #f9ecd2; --success: #216b33; --success-soft: #dcefe0; --danger: #ac2f35; --danger-soft: #f9e0e1; background: var(--bg); color: var(--text); }
+
+/* draft switcher (draft chrome, not part of the product) */
+.d4672 .d-bar { position: fixed; z-index: 90; top: var(--s1); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: var(--s1); max-width: calc(100vw - var(--s4)); overflow-x: auto; padding: var(--s1) var(--s2); border: 1px dashed var(--border-strong); border-radius: var(--radius-card); background: var(--surface); font-size: var(--fs-meta); white-space: nowrap; }
+.d4672 .d-bar a { padding: var(--s1) var(--s2); border-radius: var(--s1); color: var(--text-muted); text-decoration: none; }
+.d4672 .d-bar a[aria-current] { background: var(--surface-3); color: var(--text); }
+.d4672 .d-bar select { height: var(--s6); border: 1px solid var(--border-strong); border-radius: var(--s1); background: var(--surface-2); color: var(--text); font: inherit; }
+
+/* shared */
+.d4672 .app-frame { display: block; width: 100%; height: 264px; border: 0; background: var(--surface); }
+.d4672 .app-load { display: grid; gap: var(--s3); padding: var(--s4); }
+.d4672 .app-load .skeleton:nth-child(2) { height: calc(var(--s9) * 2); }
+.d4672 .app-load p { margin: 0; }
+.d4672 .app-title { display: grid; min-width: 0; flex: 1; }
+.d4672 .app-title strong { overflow-wrap: anywhere; }
+.d4672 .app-quiet { display: flex; align-items: center; gap: var(--s2); margin: 0; color: var(--text-muted); font-size: var(--fs-body); }
+.d4672 .app-quiet .btn { flex: none; }
+.d4672 .app-quiet .ic { flex: none; }
+.d4672 .app-addr { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.d4672 .app-addr li { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--fs-meta); }
+.d4672 .app-addr li + li { border-top: 1px solid var(--border); }
+.d4672 .app-addr .chip { margin-left: auto; font-family: var(--font-ui); }
+.d4672 .app-allow p { margin: 0; }
+.d4672 .app-btns { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+
+/* A: a framed card with its own head */
+.d4672 .app-a { width: 100%; max-width: calc(var(--s9) * 11); gap: 0; padding: 0; overflow: hidden; }
+.d4672 .app-a > header { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s2) var(--s2) var(--s3); border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.d4672 .app-a > header > .ic { flex: none; color: var(--text-muted); }
+.d4672 .app-allow-a { width: 100%; max-width: calc(var(--s9) * 9); gap: var(--s3); }
+
+/* B: part of the answer, no frame; the question stands where the app will be */
+.d4672 .app-b { display: grid; gap: var(--s2); width: 100%; max-width: calc(var(--s9) * 11); }
+.d4672 .app-b .app-frame { background: transparent; }
+.d4672 .app-b-foot { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1); padding-top: var(--s1); border-top: 1px solid var(--border); }
+.d4672 .app-b-foot .meta { margin-right: auto; }
+.d4672 .app-allow-b { display: grid; justify-items: center; align-content: center; gap: var(--s3); min-height: 264px; padding: var(--s5) var(--s4); border: 1px dashed var(--border-strong); border-radius: var(--radius-card); text-align: center; }
+.d4672 .app-allow-b p { max-width: 52ch; }
+.d4672 .app-allow-b .app-btns { justify-content: center; }
+
+/* C: a slim tile in the answer; the app opens beside the chat */
+.d4672 .app-c { display: flex; align-items: center; gap: var(--s3); width: 100%; max-width: calc(var(--s9) * 8); padding: var(--s3); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.d4672 .app-c > .ic { flex: none; color: var(--text-muted); }
+.d4672 .app-allow-c { width: 100%; max-width: calc(var(--s9) * 8); gap: var(--s3); }
+.d4672 .app-pick { display: grid; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.d4672 .app-pick button { display: grid; gap: var(--space-0); min-height: var(--touch); padding: var(--s2) var(--s3); border: 0; background: var(--surface-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.d4672 .app-pick button + button { border-top: 1px solid var(--border); }
+.d4672 .app-pick button:hover { background: var(--surface-3); }
+.d4672 .app-pick button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.d4672 .app-side { display: flex; flex-direction: column; flex: 0 0 46%; min-width: 0; border-left: 1px solid var(--border); background: var(--surface); }
+.d4672 .app-side > header, .d4672 .app-large > header { display: flex; align-items: center; gap: var(--s2); padding: var(--s3); border-bottom: 1px solid var(--border); }
+.d4672 .app-side > .app-frame { flex: 1; height: auto; }
+.d4672:is([data-draft=c], [data-draft=d]) .chat-page.with-app { grid-template-columns: 0 minmax(0, 1fr) minmax(0, 1fr); }
+.d4672:is([data-draft=c], [data-draft=d]) .chat-page.with-app > .chat-list { display: none; }
+.d4672:is([data-draft=c], [data-draft=d]) .chat-page.with-app > .chat-main { grid-column: 1 / 3; }
+
+/* D: A's frame with C's question and C's place for Open larger; no rules of its own */
+
+/* A and B: Open larger */
+.d4672 dialog.app-large { width: min(1100px, calc(100% - var(--s6))); max-width: none; height: min(720px, calc(100dvh - var(--s8))); padding: 0; overflow: hidden; }
+.d4672 dialog.app-large[open] { display: flex; flex-direction: column; }
+.d4672 .app-large > .app-frame { flex: 1; height: auto; }
+
+/* Skills page */
+.d4672 .app-word { display: none; }
+.d4672 .app-sw { display: flex; align-items: center; gap: var(--s2); }
+.d4672 .switch-table .app-cell { width: 1%; white-space: nowrap; }
+
+@media (max-width: 720px) {
+  .d4672 .d-bar { left: var(--s2); right: var(--s2); transform: none; }
+  .d4672 .app-frame { height: 264px; }
+  .d4672 .app-allow :is(.btn), .d4672 .app-quiet .btn, .d4672 .app-c .btn, .d4672 .app-b-foot .btn, .d4672 .app-a > header .btn { min-height: var(--touch); }
+  .d4672 .app-a > header .btn.icon { min-width: var(--touch); }
+  .d4672 .app-allow-a .app-btns .btn { flex: 1 1 100%; }
+  .d4672 dialog.app-large, .d4672 .app-side { position: fixed; inset: 0; z-index: 80; width: 100%; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; }
+  .d4672 .switch-table td.app-cell { grid-column: 2; width: auto; padding-top: 0; }
+  .d4672 .switch-table td.app-cell .app-word { display: inline; }
+}
