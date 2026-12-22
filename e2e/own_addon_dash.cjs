@@ -48,8 +48,10 @@ async function card(page, key) {
 
 // ORCH-4743: Turn on anywhere else opens the same card in Settings, and the click there turns it on. Starts and ends on.
 async function fromElsewhere(base, page, key, dir) {
-  const places = [['#addons', 'addons-on-printer'], ['#settings/addons/printer', 'settings-switch-printer'], ['#addon/printer', 'addon-off-on']];
-  for (const [hash, button] of places) {
+  const places = [['#addons', 'addons-on-printer', 1280, 800], ['#settings/addons/printer', 'settings-switch-printer', 1920, 1080],
+    ['#addon/printer', 'addon-off-on', 390, 844], ['#addons', 'addons-on-printer', 390, 844]];
+  for (const [hash, button, width, height] of places) {
+    await page.setViewportSize({ width, height });
     await page.goto(base + '/#settings/addons', { waitUntil: 'commit', timeout: WAIT });
     await key('settings-switch-printer').click({ timeout: WAIT });  // off first
     await key('own-open-printer').or(key('own-on-printer')).first().waitFor({ timeout: WAIT });
@@ -59,10 +61,14 @@ async function fromElsewhere(base, page, key, dir) {
     await page.waitForFunction(() => document.querySelector('[data-key="own-on-printer"]')?.disabled === false, null, { timeout: WAIT });
     if (!page.url().endsWith('#settings/addons')) throw new Error('Turn on from ' + hash + ' ended on ' + page.url());
     if (await key('own-error-printer').count()) throw new Error('Turn on from ' + hash + ' shows: ' + await key('own-error-printer').innerText());
-    if (hash === '#addons') await shoot(page, dir, 'c6b-from-all-add-ons', null, [[1280, 800], [1920, 1080], [390, 844]]);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(dir, `c6b-from-${hash.replace(/[^a-z]+/g, '-').slice(1)}-${width}.png`) });
+    const top = await key('settings-row-printer').evaluate(el => el.getBoundingClientRect().top);
+    if (top < 0 || top > height / 2) throw new Error(`Turn on from ${hash} at ${width}: its card is out of view (top ${top})`);
     await key('own-on-printer').click();
     await page.waitForFunction(() => document.querySelector('[data-key="settings-switch-printer"]')?.getAttribute('aria-checked') === 'true', null, { timeout: WAIT });
   }
+  await page.setViewportSize({ width: 1280, height: 800 });
   return true;
 }
 
