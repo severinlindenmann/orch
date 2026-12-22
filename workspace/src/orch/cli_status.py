@@ -228,7 +228,9 @@ def _services_cmd(args, root: Path) -> None:
             lines.append(f"{w['name']}  ({_home_path(w['workspace'])})")
             width = addons.name_width(a["addon"] for a in w["addons"])
             lines += [_service_line(a, width) for a in w["addons"]] or ["  nothing running"]
-        if (root / ".orch").is_dir() and not args.json:  # ORCH-4920: do helpers start and does work get merged?
+        if (
+            root / ".orch"
+        ).is_dir() and not args.json:  # ORCH-4920: do helpers start and does work get merged?
             from orch import standstill
 
             with contextlib.suppress(Exception):  # an unreadable run record: the rest still shows

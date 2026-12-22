@@ -689,7 +689,8 @@ def test_line_status_says_why_tickets_wait(proj, new_ticket, monkeypatch):
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.setattr(runs_live, "_full", lambda root: 3)
     assert runs_live.line_status(proj) == {
-        "waiting": [a], "why": "3 helpers are working at once, the most you allowed", "limit": 3, "stands": None,
+        "waiting": [a], "why": "3 helpers are working at once, the most you allowed", "limit": 3,
+        "stands": None,
     }  # fmt: skip
     monkeypatch.setattr(runs_live, "_full", lambda root: None)
     assert runs_live.line_status(proj)["why"] is None  # only the short pause between starts: no reason shown

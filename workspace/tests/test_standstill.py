@@ -1,4 +1,5 @@
-"""ORCH-4920: the helper line stands still when tickets wait, a place is free and nobody started for 15 minutes."""
+"""ORCH-4920: the helper line stands still when tickets wait, a place is free and nobody started for 15
+minutes."""
 
 import json
 import time
@@ -31,7 +32,11 @@ def _queue(proj, tid, by="agent:tend", ago=0):
 def _started(monkeypatch, *ago):
     now = time.time()
     recs = [
-        {"ticket": f"t_run{i:04}", "run": f"r_{i}", "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - a))}
+        {
+            "ticket": f"t_run{i:04}",
+            "run": f"r_{i}",
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - a)),
+        }
         for i, a in enumerate(ago)
     ]
     monkeypatch.setattr(runs_live, "records", lambda root: recs)
@@ -64,7 +69,9 @@ def test_the_line_stands_with_how_long_how_many_and_the_reason(proj, new_ticket,
     assert (up["next"], up["waiting"]) == (a, 2)
 
 
-@pytest.mark.parametrize("wait,start,stands", [(14, 300, False), (16, 300, True), (300, 14, False), (300, 16, True)])
+@pytest.mark.parametrize(
+    "wait,start,stands", [(14, 300, False), (16, 300, True), (300, 14, False), (300, 16, True)]
+)
 def test_fifteen_minutes_from_the_last_start_or_the_first_in_line(
     proj, new_ticket, monkeypatch, wait, start, stands
 ):
@@ -113,7 +120,9 @@ def test_the_blocked_number_counts_it(proj, new_ticket, monkeypatch):
 def test_orch_status_says_both_lines(proj, run, new_ticket, monkeypatch):
     check = {"label": "Merge queue", "fails": "x", "args": ["queue", "standstill"], "status": True}
     other = {"label": "Slow", "fails": "x", "args": ["queue", "base-check"]}
-    monkeypatch.setattr(addons, "active_manifests", lambda root: {"beta": {"background": False, "watch": [other, check]}})
+    monkeypatch.setattr(
+        addons, "active_manifests", lambda root: {"beta": {"background": False, "watch": [other, check]}}
+    )
     new_ticket("first")  # the folder is a workspace now
     asked, answer = [], [0, "6 waiting, last merge 12 min ago\n"]
 

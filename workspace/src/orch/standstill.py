@@ -1,11 +1,12 @@
 """Does the helper line stand still? (ORCH-4920) One answer, read by Home, `orch status` and the watchdog.
 
-The line stands when tickets wait in it, a place is free and no helper has started for LINE_AFTER. The time counts
-from the last start, or from when the oldest ticket joined the line when that was later: a ticket that joined a
-minute ago after a quiet day waits a minute. Paused automation is a person's choice, not a standstill.
+The line stands when tickets wait in it, a place is free and no helper has started for LINE_AFTER. The time
+counts from the last start, or from when the oldest ticket joined the line when that was later: a ticket
+that joined a minute ago after a quiet day waits a minute. Paused automation is a person's choice, not a
+standstill.
 
-An add-on says the same of its own work with a `[[watch]]` check in its manifest; with `status = true` that check
-also gives `orch status` its line (status_lines). No AI call, nothing is stored.
+An add-on says the same of its own work with a `[[watch]]` check in its manifest; with `status = true` that
+check also gives `orch status` its line (status_lines). No AI call, nothing is stored.
 """
 
 from __future__ import annotations
@@ -45,8 +46,8 @@ def _time(stamp) -> float | None:
 
 
 def _eligible(root: Path, waiting: list[str]) -> list[tuple[str, float, str]]:
-    """(ticket, since when it waits, who asked) of the tickets only a place holds up, in the order they start. One
-    that a session outside orch works on starts after that session, not when a place is free."""
+    """(ticket, since when it waits, who asked) of the tickets only a place holds up, in the order they
+    start. One that a session outside orch works on starts after that session, not when a place is free."""
     from orch import holders, runs
 
     out = []
@@ -59,8 +60,8 @@ def _eligible(root: Path, waiting: list[str]) -> list[tuple[str, float, str]]:
 
 
 def _places(root: Path, own: bool) -> tuple[int, int] | None:
-    """(free, of) for the next start, None = no limit. own: every ticket in line was put there by orch itself, so
-    its own limit (Helpers working at once) counts too."""
+    """(free, of) for the next start, None = no limit. own: every ticket in line was put there by orch
+    itself, so its own limit (Helpers working at once) counts too."""
     from orch import config, runs_live
 
     caps = []
@@ -87,8 +88,8 @@ def _last_start(root: Path) -> float:
 
 
 def line(root: Path, waiting: list[str], why: str | None, now: float | None = None) -> dict | None:
-    """The standing line, None while it moves: {"since", "waiting", "next" (the ticket that starts next), "title",
-    "text"}. For runs_live.line_status, which knows who waits and orch's reason."""
+    """The standing line, None while it moves: {"since", "waiting", "next" (the ticket that starts next),
+    "title", "text"}. For runs_live.line_status, which knows who waits and orch's reason."""
     from orch import brake
 
     now = time.time() if now is None else now

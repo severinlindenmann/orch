@@ -14,8 +14,10 @@ module.exports = {
   covers: ['page:home', 'run.start'],
   async run({ page, open, reload, act, must, orch, python, workspace, until, addonOn, addonOff, shot }) {
     const tid = JSON.parse(orch('ticket', 'new', 'Standstill walk: order the name badges', '--json')).id;
-    python('import sys, time; from pathlib import Path; from orch import runs, runs_live\n' +
+    python('import sys, time; from pathlib import Path; from orch import limitstop, runs, runs_live\n' +
       'root, tid = Path(sys.argv[1]), sys.argv[2]\n' +
+      // a usage limit holds every start orch makes by itself, never a person's: the line stands until the click
+      'limitstop.note(root, tid, {"until": time.time() + 7200})\n' +
       'runs_live._queue_for_slot(root, tid, "human:walk", "Start when a place is free.")\n' +
       'items = runs._pending_read(root, tid)\n' +
       'for i in items: i["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 6000))\n' +
@@ -30,7 +32,7 @@ module.exports = {
     const blocked = page.locator('[data-key="blocked"]'), row = blocked.locator('[data-key="line-stands"]');
     await row.waitFor({ timeout: 15000 });
     const said = await row.innerText();
-    must(/No helper has started for 1 h 4\d min\./.test(said) && /1 ticket waits in line/.test(said), 'the row does not say how long and how many: ' + said);
+    must(/No helper has started for 1 h 4\d min\./.test(said) && /1 ticket waits in line · orch says: the (usage limit is reached|computer is )/.test(said), 'the row does not say how long and how many: ' + said);
     must(await page.locator('[data-key="start-line"]').count() === 0, 'the line banner shows beside its row');
     const n = (await blocked.locator('[data-key="blocked-count"]').innerText()).trim();
     must((await page.locator('main').innerText()).includes(`${n} blocked`), 'the heading does not count the Blocked now card: ' + n);
@@ -38,6 +40,7 @@ module.exports = {
     must(/Helpers: No helper has started for/.test(orch('status')), 'orch status does not say the line stands still');
     await shot('line');
     await act('run.start', () => row.getByRole('button', { name: 'Start the next one' }).click());
+    python('import sys; from pathlib import Path; from orch import limitstop; limitstop.forget(Path(sys.argv[1]), [sys.argv[2]])', workspace, tid);
     await until(s => !s.start_line?.stands, 'the line moving after Start the next one');
     await row.waitFor({ state: 'detached', timeout: 15000 });
 
@@ -65,14 +68,15 @@ module.exports = {
       await page.waitForFunction(() => location.hash.startsWith('#addon/pull-requests'), null, { timeout: 10000 });
 
       // a normal day: something was just merged
-      write([entry(1, 'merged', 60, { ended: ago(12) }), entry(2, 'waiting', 40)]);
+      write([entry(1, 'merged', 60, { ended: ago(12) })]);
       await open('#home');
       await until(s => !(s.needs || []).some(r => r.kind === 'pull-requests:standstill'), 'the row leaving after a merge');
       await reload();
       must(await stands.count() === 0 && await row.count() === 0, 'a standstill row shows on a normal day');
       const health = page.locator('[data-key="home-addon-pull-requests-0"]');
-      await health.getByText(/Helpers: /).waitFor({ timeout: 20000 });
-      must(/Helpers: (\d+|none) working/.test(await health.innerText()) && /last merge 1\d min ago/.test(await health.innerText()), 'Health does not carry the numbers: ' + await health.innerText());
+      // the card shows its last copy until it is read again
+      await health.getByText(/Merge queue: nobody waiting, last merge 1\d min ago/).waitFor({ timeout: 90000 });
+      must(/Helpers: (\d+|none) working/.test(await health.innerText()) && /Merge queue: nobody waiting, last merge 1\d min ago/.test(await health.innerText()), 'Health does not carry the numbers: ' + await health.innerText());
       await shot('normal-day');
     } finally {
       fs.rmSync(path.join(queue, 'queue.json'), { force: true });

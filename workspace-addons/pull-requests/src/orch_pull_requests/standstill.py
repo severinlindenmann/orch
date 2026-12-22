@@ -60,10 +60,16 @@ def look(root: Path, now: float | None = None) -> dict:
             continue
         wait = [r for r in mine if _open(r)]
         n, longest = len(wait), words(_longest(wait, at))
-        facts = [f"{n} pull requests wait", f"the longest for {longest}"] if n > 1 else [f"1 pull request waits for {longest}"]
+        facts = (
+            [f"{n} pull requests wait", f"the longest for {longest}"]
+            if n > 1
+            else [f"1 pull request waits for {longest}"]
+        )
         back = sum(1 for g in _finished_groups(mine) if g["ended"] > since.timestamp())
         if back:
-            facts.append("the last group was sent back" if back == 1 else f"the last {back} groups were sent back")
+            facts.append(
+                "the last group was sent back" if back == 1 else f"the last {back} groups were sent back"
+            )
         name = "The merge queue" + (f" of {repo.rsplit('/', 1)[-1]}" if len(branches) > 1 else "")
         stands.append(
             {

@@ -99,12 +99,13 @@ def space_of(ticket) -> str | None:
 
 
 def quiet(root, tickets: list[dict]) -> dict:
-    """ORCH-1741: {"queue": [ids], "folded": [ids], "queue_since": time or None}: the tickets in Review whose Check card does not show.
-    queue = a linked pull request is open and waits or runs in the merge queue, or a helper is at work on it
-    (the queue woke it to repair the pull request), or its checks only just passed (FX-04: it waits to be
-    merged); it comes back once the queue gives up on it or the usual wait is over. folded = the
-    ticket has another card already: an open question (the Check card follows once it is answered) or the
-    "passed its checks but was not merged" row. Never raises: what cannot be read shows its card."""
+    """ORCH-1741: {"queue": [ids], "folded": [ids], "queue_since": time or None}: the tickets in Review
+    whose Check card does not show. queue = a linked pull request is open and waits or runs in the merge
+    queue, or a helper is at work on it (the queue woke it to repair the pull request), or its checks only
+    just passed (FX-04: it waits to be merged); it comes back once the queue gives up on it or the usual
+    wait is over. folded = the ticket has another card already: an open question (the Check card follows
+    once it is answered) or the "passed its checks but was not merged" row. Never raises: what cannot be
+    read shows its card."""
     from orch import mergequeue, stuck
     from orch import tickets as core
 
@@ -354,8 +355,8 @@ def blocked(
     """ORCH-3401, the ONE Blocked count: Home's Blocked now card and its "N blocked", Insights' "Blocked
     now" and `orch counts` "Blocked:" all read it. One item per thing that stops work, in Home's order: a
     login or tool that stopped (logins: the last login check), the background add-ons that stopped (one item,
-    as Home's one row), the helper line that stands still (line: standstill.line), an add-on's broken row, a helper that could not start, work that stopped (need:
-    needs_you), then each
+    as Home's one row), the helper line that stands still (line: standstill.line), an add-on's broken row, a
+    helper that could not start, work that stopped (need: needs_you), then each
     blocked ticket (stuck_ids) that is not already one of those. A ticket is counted once.
     {count, items: [{kind, text?, ticket?, why?, row?, names?}], tickets: [the blocked tickets' ids]}."""
     items: list[dict] = []
@@ -414,8 +415,9 @@ def now(root) -> dict:
 
 
 def blocked_inputs(root) -> dict:
-    """{logins, services, line}: the last login check, the background add-ons and the standing helper line of this
-    workspace, the parts of the Blocked count no ticket holds (ORCH-3401). What cannot be read counts nothing."""
+    """{logins, services, line}: the last login check, the background add-ons and the standing helper line
+    of this workspace, the parts of the Blocked count no ticket holds (ORCH-3401). What cannot be read
+    counts nothing."""
     from orch import health, services, standstill
 
     logins = running = line = None

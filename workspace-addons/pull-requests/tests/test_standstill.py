@@ -65,7 +65,14 @@ def test_a_normal_day(ws, queue):
         # a quiet day, then one joins: it waits ten minutes, not since yesterday's merge
         ([row(1, store.MERGED, added=2000, ended=1900), row(2, added=10)], False),
         # everything that comes is sent back and added again: still nothing merged
-        ([row(1, store.OUT, added=200, ended=60), row(2, store.OUT, added=100, ended=20), row(3, added=30)], True),
+        (
+            [
+                row(1, store.OUT, added=200, ended=60),
+                row(2, store.OUT, added=100, ended=20),
+                row(3, added=30),
+            ],
+            True,
+        ),
         # the group being checked now is in line too
         ([row(1, store.RUNNING, added=100, taken=95)], True),
         # it waits for a person's review, not for the queue
@@ -102,8 +109,12 @@ def test_the_row_on_home_and_the_health_card_read_the_same(ws, queue, monkeypatc
 def test_the_helpers_chip_is_red_while_the_line_stands(ws, queue, monkeypatch):
     from orch import standstill as core
 
-    monkeypatch.setattr(core, "helpers", lambda root: {"label": "Helpers: 4 working, 9 in line", "stands": {"title": "x"}})
-    assert {"label": "Helpers: 4 working, 9 in line", "tone": "bad"} in health.view(ws, NOW)["blocks"][0]["items"]
+    monkeypatch.setattr(
+        core, "helpers", lambda root: {"label": "Helpers: 4 working, 9 in line", "stands": {"title": "x"}}
+    )
+    assert {"label": "Helpers: 4 working, 9 in line", "tone": "bad"} in health.view(ws, NOW)["blocks"][0][
+        "items"
+    ]
 
 
 def test_the_manifest_names_the_check_for_the_watchdog_and_orch_status():
