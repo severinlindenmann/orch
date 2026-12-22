@@ -1059,8 +1059,8 @@ NEW = "b" * 40
 GREEN = [{"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]
 
 
-def _moved(gh, rollup, state="OPEN"):
-    gh.head, gh.rollup, gh.state = NEW, rollup, state
+def _moved(gh, rollup, state="OPEN", files=()):
+    gh.head, gh.rollup, gh.state, gh.files = NEW, rollup, state, list(files)
     gh.summary = {"title": "Release 27", "baseRefName": "main", "headRefOid": NEW, "commits": [],
                   "statusCheckRollup": rollup}  # fmt: skip
 
@@ -1092,7 +1092,7 @@ def test_a_new_green_commit_replaces_the_open_merge_card(tk, run, gh):
     assert len(_look(root, 30_000.0)["questions"]) == 2 and gh.merges == []  # once, and nothing merged
 
 
-@pytest.mark.parametrize("how", ["release", "same", "answer lost", "merged"])
+@pytest.mark.parametrize("how", ["release", "same", "answer lost", "files unread", "merged"])
 def test_a_merge_card_that_must_stay_is_left_alone(tk, run, gh, how):
     root, tid = tk
     FakeGh.tid = tid
@@ -1102,27 +1102,64 @@ def test_a_merge_card_that_must_stay_is_left_alone(tk, run, gh, how):
         gh.head = HEAD
     if how == "answer lost":
         gh.summary = None
+    if how == "files unread":  # else the new card would lack the warning about a CI workflow
+        gh.files = None
     assert [q["id"] for q in _open(_look(root))] == ["q1"]
 
 
-def test_the_new_card_keeps_what_the_old_one_said_but_not_a_passed_deadline(tk, run, gh, monkeypatch):
+def test_the_new_card_says_nothing_the_helper_said_about_the_old_commit(tk, run, gh, monkeypatch):
     root, tid = tk
     FakeGh.tid = tid
-    assert (
-        _ask(run, tid, "--fact", "Two fixes", "--if-wait", "It waits", "--due", "2099-01-01T08:00:00Z")[0]
-        == 0
-    )
-    _moved(gh, GREEN)
-    real = tickets.now
-    monkeypatch.setattr(tickets, "now", lambda: "2099-02-01T08:00:00Z")
-    (q,) = _open(_look(root))
-    monkeypatch.setattr(tickets, "now", real)
-    assert q["id"] == "q2" and "due" not in q
-    assert (q["facts"], q["if_wait"], q["card"]["then"]) == (
-        ["Two fixes"],
+    said = (
+        "--fact",
+        "Two fixes",
+        "--suggest",
+        "ok",
+        "--if-wait",
         "It waits",
-        "Release 27 goes to main.",
+        "--due",
+        "2099-01-01T08:00:00Z",
     )
+    assert _ask(run, tid, *said)[0] == 0
+    _moved(gh, GREEN)
+    with monkeypatch.context() as m:
+        m.setattr(tickets, "now", lambda: "2099-02-01T08:00:00Z")
+        (q,) = _open(_look(root))
+    assert q["id"] == "q2" and "due" not in q  # a passed deadline is not asked for again
+    assert (q["if_wait"], q["card"]["then"]) == ("It waits", "Release 27 goes to main.")
+    assert q["recommended"] is None and len(q["facts"]) == 1 and "New commits" in q["facts"][0]
+
+
+def test_the_new_card_warns_about_a_workflow_the_new_commit_changes(tk, run, gh):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+    patch = "@@ -1 +1 @@\n-old\n+new"
+    file = {"filename": ".github/workflows/ci.yml", "status": "modified", "additions": 1, "deletions": 1}
+    _moved(gh, GREEN, files=[{**file, "patch": patch}])
+    (q,) = _open(_look(root))
+    assert "CI workflow" in q["card"]["why"] and [x["label"] for x in q["links"]] == ["Workflow changes"]
+    assert "ci.yml" in json.dumps(q["card"]["preview"]["rows"])
+
+
+def test_a_renewal_that_fails_or_comes_too_late_changes_nothing(tk, run, gh, monkeypatch):
+    from orch import mergecards
+
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+    q = mergecards.open_cards([tickets.load(root, tid)])[0][1]
+    _moved(gh, GREEN)
+
+    def stops(*a, **kw):
+        raise OSError("the disk is full")
+
+    with monkeypatch.context() as m:
+        m.setattr(tickets, "add_history", stops)
+        assert [x["id"] for x in _open(_look(root))] == ["q1"]
+    tickets.take_back(root, tid, "q1", "Not needed", "agent:x")  # settled after the look read it
+    seen = {"state": "OPEN", "green": True, "head": NEW}
+    assert mergecards.renew(root, tid, q, PR, seen) is False and _open(tickets.load(root, tid)) == []
 
 
 def test_needs_looks_at_the_pull_request_of_an_open_merge_card(tk, run, gh, monkeypatch):

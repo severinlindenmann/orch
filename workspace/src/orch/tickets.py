@@ -5405,9 +5405,12 @@ def ask(
     from_ticket: str | None = None,
     start_when: dict | None = None,
     reuse_answer: bool = False,
+    instead_of: tuple[str, str, str] | None = None,
 ) -> tuple[dict, dict]:
     """reuse_answer (ORCH-4722, only the CLI for a helper's plain question): the same question the person
     answered a short while ago is not asked again; the answered question is returned (standing_answer).
+    instead_of (ORCH-4722, only mergecards.renew): (question id, its digest, why): that open question is taken
+    back in the same write, so the person always has exactly one of the two; refused when it changed.
     check: the step the question belongs to; several only for the one won't-do question about all of them.
     start_when (ORCH-4060): only from startwhen.ask (the watcher's own question); a caller's --action
     can never carry it, so a person's Drop it too never drops a ticket under other words.
@@ -5541,6 +5544,12 @@ def ask(
     same: list[dict] = []
 
     def op(ticket):
+        if instead_of is not None:
+            qid, digest, why = instead_of
+            old = next((x for x in ticket["questions"] if x["id"] == qid), None)
+            if old is None or old["answer"] is not None or question_digest(old) != digest:
+                raise Refused(QUESTION_CHANGED.format(qid=qid))
+            _settle_taken_back(ticket, old, why, by, None)
         for old in ticket["questions"]:  # the same open question is not asked twice
             if (
                 old["answer"] is None

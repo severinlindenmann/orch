@@ -8,7 +8,6 @@ the detached look at the pull requests (stuck.look).
 
 from __future__ import annotations
 
-import contextlib
 import json
 from pathlib import Path
 
@@ -16,7 +15,7 @@ from orch import ghmerge, tickets
 from orch.errors import Refused
 
 NEW_COMMIT = "The pull request has a new commit; a new card replaces this one."
-NO_NEW_CARD = "The Merge card of {url} was outdated and a new one could not be made: ask again with orch ask."
+SINCE = "New commits came after the first card; its checks have passed."
 
 
 def open_cards(tickets_: list[dict]) -> list[tuple[str, dict, str]]:
@@ -37,42 +36,42 @@ def open_cards(tickets_: list[dict]) -> list[tuple[str, dict, str]]:
 
 
 def renew(root: Path, tid: str, q: dict, url: str, seen: dict) -> bool:
-    """Replace the card when GitHub (`seen`, ghmerge.checks) shows a newer commit with green checks.
-    Everything is read and prepared first, so a card never goes away without its successor being ready."""
+    """Replace the card when GitHub (`seen`, ghmerge.checks) shows a newer commit with green checks. The new
+    card takes the old one's place in one write, so there is always exactly one. What the helper said about
+    the old commit (its suggestion and facts) is not repeated for the new one."""
     from orch import cli_review, review
 
     head = seen.get("head")
     if seen.get("state") != "OPEN" or seen.get("green") is not True or head == q["action"].get("head"):
         return False
-    info = ghmerge.summary(url, head)
-    if info is None:  # GitHub did not answer, or yet another commit came: the next look tries again
-        return False
-    by = q.get("asked_by") or "agent:orch"
     try:
-        wf = ghmerge.workflow_check(url, head)
+        info = ghmerge.summary(url, head)
+        if info is None:  # GitHub did not answer, or yet another commit came: the next look tries again
+            return False
+        wf = ghmerge.workflow_check(url, head, must_read=True)  # not readable: no card without its warning
         new = {**q["card"], "preview": cli_review.merge_preview(root, url, head, info, wf)}
+        if new.get("why") in cli_review.MERGE_WHY.values():  # orch's own words, not the helper's
+            new["why"] = cli_review.MERGE_WHY[bool(wf)]
         card, shown = review.prepare_card(root, tid, new)
-        tickets.take_back(root, tid, q["id"], NEW_COMMIT, by, None, tickets.question_digest(q))
-    except (Refused, OSError, ValueError):
-        return False  # answered, changed or not readable now: nothing was touched
-    try:
+        links = [x for x in q.get("links") or [] if x.get("label") != cli_review.WORKFLOW_LINK]
+        kept = {k: q[k] for k in ("group", "if_wait") if q.get(k)}
+        if str(q.get("due") or "") > tickets.now():  # a passed one is refused
+            kept["due"] = q["due"]
         tickets.ask(
             root,
             tid,
             q["text"],
             q.get("options"),
-            q.get("recommended"),
-            by,
+            None,
+            q.get("asked_by") or "agent:orch",  # the answer goes to the helper that asked
             action=json.dumps({**q["action"], "head": head}),
             card=card,
             shown=shown,
-            **{k: q[k] for k in ("group", "links", "if_wait", "facts") if q.get(k)},
-            **(
-                {"due": q["due"]} if str(q.get("due") or "") > tickets.now() else {}
-            ),  # a passed one is refused
+            facts=[SINCE],
+            links=cli_review.merge_links(links, url, wf) or None,
+            instead_of=(q["id"], tickets.question_digest(q), NEW_COMMIT),
+            **kept,
         )
-    except (Refused, OSError, ValueError):
-        with contextlib.suppress(Refused, OSError):
-            tickets.log(root, tid, NO_NEW_CARD.format(url=url), "orch")
-        return False
+    except (Refused, OSError, ValueError, KeyError, TypeError):
+        return False  # not readable now, answered or changed meanwhile: nothing was written
     return True
