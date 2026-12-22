@@ -36,13 +36,13 @@ def test_idle_simulator_daemons_are_not_a_storm(monkeypatch, cores, simulator_da
     monkeypatch.setattr(runs_live.os, "getloadavg", lambda: (40.0, 35.0, 30.0), raising=False)
     _ps(monkeypatch, simulator_daemons)
     assert runs_live._storm(simulator_daemons) is None
-    assert runs_live._load_words() is None
+    assert runs_live.busy_words(own=False) is None
 
 
 def test_real_overload_does_not_name_a_simulator_storm(monkeypatch, cores, simulator_daemons):
     monkeypatch.setattr(runs_live.os, "getloadavg", lambda: (40.0, 35.0, 30.0), raising=False)
     _ps(monkeypatch, [*simulator_daemons, (900.0, "cargo")])
-    assert runs_live._load_words() == "the computer is very busy"
+    assert runs_live.busy_words(own=False) == "the computer is very busy"
 
 
 @pytest.mark.parametrize("program", ["xcodebuild", "/usr/bin/xcodebuild", "/usr/bin/other"])
@@ -54,46 +54,46 @@ def test_real_repetitions_still_count(monkeypatch, cores, simulator_daemons, pro
     _ps(monkeypatch, procs)
     name = program.rsplit("/", 1)[-1]
     assert runs_live._storm(procs) == (name, 20)
-    assert runs_live._load_words() == f"the computer is very busy (20 '{name}' at once)"
+    assert runs_live.busy_words(own=False) == f"the computer is very busy (20 '{name}' at once)"
 
 
 def test_simulator_cpu_usage_still_blocks(monkeypatch, cores, simulator_daemons):
     monkeypatch.setattr(runs_live.os, "getloadavg", lambda: (40.0, 35.0, 30.0), raising=False)
     _ps(monkeypatch, [(3.0, cmd) for _, cmd in simulator_daemons])
-    assert runs_live._load_words() == "the computer is very busy"
+    assert runs_live.busy_words(own=False) == "the computer is very busy"
 
 
 def test_a_low_load_holds_nothing(monkeypatch, cores):
     monkeypatch.setattr(runs_live.os, "getloadavg", lambda: (12.0, 10.0, 8.0), raising=False)
     _ps(monkeypatch, [(1200.0, "work")])
-    assert runs_live._load_words() is None
+    assert runs_live.busy_words(own=False) is None
 
 
 def test_a_high_load_from_a_stream_of_short_commands_is_not_work(monkeypatch, cores):
     monkeypatch.setattr(runs_live.os, "getloadavg", lambda: (31.0, 28.0, 22.0), raising=False)
     _ps(monkeypatch, [*STORM, (40.0, "Claude")])
-    assert runs_live._load_words() is None
+    assert runs_live.busy_words(own=False) is None
 
 
 def test_a_high_load_with_real_work_holds_and_names_a_storm(monkeypatch, cores):
     monkeypatch.setattr(runs_live.os, "getloadavg", lambda: (40.0, 35.0, 30.0), raising=False)
     _ps(monkeypatch, [*STORM, (900.0, "cargo")])
-    assert runs_live._load_words() == "the computer is very busy (54 'orch record tail' at once)"
+    assert runs_live.busy_words(own=False) == "the computer is very busy (54 'orch record tail' at once)"
     _ps(monkeypatch, [(900.0, "cargo"), (100.0, "rustc")])
-    assert runs_live._load_words() == "the computer is very busy"
+    assert runs_live.busy_words(own=False) == "the computer is very busy"
 
 
 def test_unknown_cpu_use_falls_back_to_the_load(monkeypatch, cores):
     monkeypatch.setattr(runs_live.os, "getloadavg", lambda: (40.0, 35.0, 30.0), raising=False)
     _ps(monkeypatch, None)
-    assert runs_live._load_words() == "the computer is very busy"
+    assert runs_live.busy_words(own=False) == "the computer is very busy"
 
 
 def test_a_big_machine_takes_more_load(monkeypatch):
     monkeypatch.setattr(runs_live.os, "cpu_count", lambda: 32)
     monkeypatch.setattr(runs_live.os, "getloadavg", lambda: (60.0, 50.0, 40.0), raising=False)
     _ps(monkeypatch, [(3200.0, "work")])
-    assert runs_live._load_words() is None  # 2.5 per core = 80
+    assert runs_live.busy_words(own=False) is None  # 2.5 per core = 80
 
 
 def test_command_names_never_carry_arguments():
@@ -110,6 +110,6 @@ def test_processes_reads_ps():
 def test_the_end_to_end_switch_never_holds(monkeypatch, cores):
     monkeypatch.setattr(runs_live.os, "getloadavg", lambda: (40.0, 35.0, 30.0), raising=False)
     _ps(monkeypatch, [(900.0, "cargo")])
-    assert runs_live._load_words() == "the computer is very busy"
+    assert runs_live.busy_words(own=False) == "the computer is very busy"
     monkeypatch.setenv("ORCH_NO_LOAD_HOLD", "1")
-    assert runs_live._load_words() is None
+    assert runs_live.busy_words(own=False) is None

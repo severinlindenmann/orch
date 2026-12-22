@@ -83,7 +83,7 @@ def calm(monkeypatch):
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.setattr(runs_live, "_full", lambda root: None)
     monkeypatch.setattr(runs_live, "_held", lambda root, by="": None)
-    monkeypatch.setattr(dispatcher, "_load", lambda: (1.0, 8))
+    monkeypatch.setattr(runs_live, "_load", lambda: (1.0, 8))
 
 
 def _on(proj):

@@ -39,6 +39,7 @@ import stat
 import subprocess
 import time
 import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
 
 from orch import adapters, brake, diag, history, holders, modelpick, people, procs, runhooks, runs, tickets
@@ -48,9 +49,11 @@ from orch.launchenv import TMUX_DIRS, person_dirs  # where a person's tmux sits 
 CROWDED_AT = 5  # with no limit set: this many open sessions make idle ones on finished tickets close early
 IDLE_SECONDS = 60 * 60
 FINISHED_IDLE_SECONDS = 10 * 60  # a session on a ticket in Review, Done or Dropped closes after this
-LOAD_STOP = 30.0  # no new helper while the 1-minute load average is above this (also with no limit set)
-LOAD_PER_CORE = 2.5  # ... or above this many per core, when that is higher (a big machine takes more)
-CPU_BUSY = 0.6  # ... and only while the running programs really use this share of all cores: a stream of
+# The one rule for a busy computer (busy_words, ORCH-4929), by the 1-minute load per processor core: above
+# "own" orch starts no helper by itself; above "any" (and above LOAD_STOP in all) nobody's start goes.
+LOAD_PER_CORE = {"own": 1.25, "any": 2.5}
+LOAD_STOP = 30.0
+CPU_BUSY = 0.6  # "any" holds only while the running programs really use this share of all cores: a stream of
 #                 short commands raises the load with almost no work (ORCH-266), that alone holds nothing
 STORM_AT = 20  # this many copies of one command at once are named in the reason
 DISK_STOP_GB = 5.0  # ... or while less than this much disk is free
@@ -495,19 +498,32 @@ def _storm(procs: list[tuple[float, str]]) -> tuple[str, int] | None:
     return (name, n) if n >= STORM_AT else None
 
 
-def _load_words() -> str | None:
-    """'the computer is very busy' while the load is high AND the programs really use the cores; a high load
-    from a stream of short commands is not work and holds nothing. Unknown CPU use: the load alone counts.
-    ORCH_NO_LOAD_HOLD=1 (set by the end-to-end runners only): never held by the machine's load, so a busy
-    computer does not fail a test that has nothing to do with load."""
-    if os.environ.get("ORCH_NO_LOAD_HOLD") == "1":
-        return None
+def _load() -> tuple[float, int] | None:
+    """(1-minute load average, processor cores); None where there is no load (Windows). Tests replace it."""
     try:
-        load = os.getloadavg()[0]
+        return os.getloadavg()[0], os.cpu_count() or 1
     except (OSError, AttributeError):
         return None
-    cores = os.cpu_count() or 1
-    if load <= max(LOAD_STOP, LOAD_PER_CORE * cores):
+
+
+def busy_words(own: bool, load=None) -> str | None:
+    """The one rule for a busy computer (ORCH-4929): why it takes no new helper now, else None. own: a start
+    orch makes by itself, held above LOAD_PER_CORE["own"]. Every start, a person's too, is held while the load
+    is above LOAD_PER_CORE["any"] (and LOAD_STOP) AND the programs really use the cores; a high load from a
+    stream of short commands is not work and holds no person. Unknown CPU use: the load alone counts.
+    ORCH_NO_LOAD_HOLD=1 (set by the end-to-end runners only): never held by the machine's load, so a busy
+    computer does not fail a test that has nothing to do with load. load: tests."""
+    if os.environ.get("ORCH_NO_LOAD_HOLD") == "1":
+        return None
+    got = (load or _load)()
+    if got is None:
+        return None
+    if own:
+        if got[0] > LOAD_PER_CORE["own"] * got[1]:
+            return f"the computer is busy (load {got[0]:.1f} on {got[1]} cores)"
+        return None
+    load_now, cores = got
+    if load_now <= max(LOAD_STOP, LOAD_PER_CORE["any"] * cores):
         return None
     procs = _processes()
     if procs is not None and sum(c for c, _ in procs) / (100.0 * cores) < CPU_BUSY:
@@ -520,7 +536,7 @@ def _load_words() -> str | None:
 
 def _pressure(root: Path) -> str | None:
     """Plain reason the machine cannot take another helper now (load or disk), else None."""
-    words = _load_words()
+    words = busy_words(own=False)
     if words:
         return words
     with contextlib.suppress(OSError):
@@ -545,7 +561,11 @@ def _too_soon(root: Path) -> bool:
     return False
 
 
-def _held(root: Path, by: str = "agent:tend") -> str | None:
+LINE_BY = "agent:tend"  # who starts the tickets waiting in line
+JUST_STARTING = "other helpers are just starting"
+
+
+def _held(root: Path, by: str = LINE_BY) -> str | None:
     """Why a new helper must wait in line right now, although no limit was reached; None = go ahead.
     A person's own start is not paced (R8.6), but a machine that is out of load or disk holds every start."""
     why = _pressure(root)
@@ -564,7 +584,7 @@ def _held(root: Path, by: str = "agent:tend") -> str | None:
         limit = dispatcher.budget_hold(root)
     if limit:
         return limit
-    return "other helpers are just starting" if _too_soon(root) else None
+    return JUST_STARTING if _too_soon(root) else None
 
 
 AUTO_WHERE = "Settings > Limits > Helpers working at once"
@@ -602,7 +622,7 @@ def auto_hold(root: Path, tid: str, by: str) -> str | None:
     """ORCH-2502: why a start no person made must wait in line right now, else None. orch never overloads
     the computer it runs on, so of the helpers it starts by itself
       - none while `workspace.auto_max` (default 3) helpers work at once, a person's own counted too,
-      - none starts while the 5-minute load per processor core is high (procs.helpers_busy),
+      - none starts while the computer is busy (busy_words, own),
       - and one starts at a time, AUTO_PACE_SECONDS apart: after `orch resume` (or a night's worth of due
         repeats) the work that became due starts one after the other, never all at once.
       - and none starts while an automatic update waits for the helpers at work to finish (ORCH-2660,
@@ -617,9 +637,9 @@ def auto_hold(root: Path, tid: str, by: str) -> str | None:
         wait = autoupdate.start_hold()
         if wait:
             return wait
-    load = procs.helpers_busy(root)
-    if load is not None:
-        return f"the computer is busy (load {load:.1f} per processor core over the last 5 minutes)"
+    busy = busy_words(own=True)
+    if busy:
+        return busy
     from orch import config
 
     mine = [r for r in auto_alive(root) if r.get("ticket") != tid]
@@ -639,12 +659,49 @@ def auto_hold(root: Path, tid: str, by: str) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class Hold:
+    """Why a helper may not start now (may_start). limit: the helper limit a person set, when that is it."""
+
+    why: str
+    limit: int | None = None
+    whole_line: bool = True  # it holds every start in the line, not only this one
+
+
+def may_start(root: Path, tid: str, by: str, *, line: bool = False, free: bool = False) -> Hold | None:
+    """ORCH-4929: may a helper start on this ticket now? None = yes, else why it waits. The one answer for
+    every door: a live and a one-step start, Prepare, the line, the dispatcher, and the words Home and
+    `orch run status` show. In this order: the helper limit, the computer (busy, disk), a usage limit and the
+    pace, then orch's own limits for the starts no person made (auto_hold).
+    line: a place in the line; the line starts one after the other, a person's start in it too.
+    free: a start that takes no new place (the Manager, an urgent start): only the computer and a usage limit
+    hold it."""
+    limit = None if free else _full(root)
+    if limit:
+        return Hold(f"{limit} helpers are working at once, the most you allowed", limit)
+    why = _held(root, LINE_BY if line else by)
+    if why:
+        return Hold(why)
+    if free or tickets.is_general(root, tid):
+        return None
+    why = auto_hold(root, tid, by)
+    return Hold(why, whole_line=False) if why else None
+
+
 def line_hold(root: Path, tid: str) -> str | None:
     """Why the start waiting in line on this ticket is held by auto_hold right now (it was no person's), else
     None: `orch run status` and Home say it instead of "a place is free now"."""
     with contextlib.suppress(Exception):
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         return auto_hold(root, tid, str(items[0].get("by") or "")) if items else None
+    return None
+
+
+def line_why(root: Path, tid: str) -> Hold | None:
+    """Why the ticket waiting in line does not start now (may_start for its place), else None."""
+    with contextlib.suppress(Exception):
+        items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
+        return may_start(root, tid, str(items[0].get("by") or ""), line=True) if items else None
     return None
 
 
@@ -663,14 +720,22 @@ def auto_place(root: Path, tid: str, by: str, queue, skip: bool = False):
         )
         if why:
             queue(why)
-            raise runs.Busy(
-                f"{ref(root, tid)} waits in line: {why}. It starts by itself when that passes.",
-                {"pending": True, "held": why},
-            )
+            raise wait_in_line(root, tid, Hold(why))
         yield
 
 
-def busy_words(n: int, ticket: str) -> str:
+def wait_in_line(root: Path, tid: str, hold: Hold) -> runs.Busy:
+    """What a start that waits in line (put there by the caller) says."""
+    if hold.limit:
+        extra = {"pending": True, "limit": hold.limit, "change": WHERE_TO_CHANGE}
+        return runs.Busy(limit_words(hold.limit, ref(root, tid)), extra)
+    return runs.Busy(
+        f"{ref(root, tid)} waits in line: {hold.why}. It starts by itself when that passes.",
+        {"pending": True, "held": hold.why},
+    )
+
+
+def limit_words(n: int, ticket: str) -> str:
     return (
         f"{n} helpers are working at once, the most you allowed. {ticket} waits in line and starts when one "
         f"is finished. To allow more: {WHERE_TO_CHANGE}."
@@ -775,25 +840,18 @@ def start_live(
     cur = runs.read(root, tid)
     mine = cur is not None and runs.state(cur) == "alive"
     # the Manager and an urgent start (red develop, ORCH-699) never wait in line
-    hit = None if mine or over_limit or tickets.is_manager(root, tid) else _full(root)
-    held = None if (mine or hit) else _held(root, by)
+    free = over_limit or tickets.is_manager(root, tid)
     slot_text = busy_text or f"{by} asked for more work on this ticket."
-    if held:
+    hold = None if mine else may_start(root, tid, by, free=free)
+    if hold:
         _queue_for_slot(root, tid, by, slot_text, priority, start=start)
-        raise runs.Busy(
-            f"{ref(root, tid)} waits in line: {held}. It starts by itself when that passes.",
-            {"pending": True, "held": held},
-        )
-    if hit:
-        _queue_for_slot(root, tid, by, slot_text, priority, start=start)
-        extra = {"pending": True, "limit": hit, "change": WHERE_TO_CHANGE}
-        raise runs.Busy(busy_words(hit, ref(root, tid)), extra)
+        raise wait_in_line(root, tid, hold)
     if not mine and session_exists(root, tid):
         tmux(root, "kill-session", "-t", target(tid))  # left over from a crash: the claim is gone
     with auto_place(
         root, tid, by,
         lambda why: _queue_for_slot(root, tid, by, slot_text, priority, start=start),
-        skip=mine or over_limit or tickets.is_manager(root, tid) or tickets.is_general(root, tid),
+        skip=mine or free or tickets.is_general(root, tid),
     ):  # fmt: skip
         rec, copy_notes = runs.claim_routed(
             root, tid, by, name, "live", take_over=take_over, busy_text=busy_text, start_opts=start_opts,
@@ -3105,12 +3163,13 @@ def start_waiting(root: Path) -> list[str]:
         with contextlib.suppress(Exception):
             leave_line(root, tid)
     for tid, _ in line:
-        if _full(root) or _held(root):
-            break
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items or runs.held(root, tid):
             continue
-        if auto_hold(root, tid, items[0]["by"]):
+        hold = may_start(root, tid, items[0]["by"], line=True)
+        if hold and hold.whole_line:
+            break
+        if hold:
             continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go
         if _status(root, tid) in ("done", "dropped"):
             continue  # a Done ticket never gets a run by itself (ORCH-247); the person starts it by hand
@@ -3152,15 +3211,10 @@ def line_status(root: Path) -> dict | None:
     waiting = [tid for tid, _ in waiting_line(root)]
     if not waiting:
         return None
-    from orch import limitstop
-
-    why, limit = _pressure(root) or limitstop.held_words(root), None
-    if why is None:
-        limit = _full(root)
-        why = f"{limit} helpers are working at once, the most you allowed" if limit else None
-    if why is None:  # ORCH-2502: orch's own limit, load check and pace for the starts no person made
-        why = line_hold(root, waiting[0])
-    return {"waiting": waiting, "why": why, "limit": limit}
+    hold = line_why(root, waiting[0])
+    if hold and hold.why == JUST_STARTING:
+        return {"waiting": waiting, "why": line_hold(root, waiting[0]), "limit": None}
+    return {"waiting": waiting, "why": hold.why if hold else None, "limit": hold.limit if hold else None}
 
 
 def hold_text(rec: dict) -> str | None:

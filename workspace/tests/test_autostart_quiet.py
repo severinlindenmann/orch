@@ -31,7 +31,7 @@ def _live(proj, run, state, age_min, by=AUTO):
 
 @pytest.fixture
 def calm(monkeypatch):
-    monkeypatch.setattr(runs_live.procs, "helpers_busy", lambda root: None)
+    monkeypatch.setattr(runs_live, "busy_words", lambda own, load=None: None)
     monkeypatch.setattr(runs_live, "_keeps_busy", lambda root, rec: False)
 
 
@@ -55,7 +55,7 @@ def test_a_long_quiet_session_frees_an_automatic_place(proj, run, calm, state, a
 
 
 def test_a_quiet_session_with_background_helpers_still_counts(proj, run, monkeypatch):
-    monkeypatch.setattr(runs_live.procs, "helpers_busy", lambda root: None)
+    monkeypatch.setattr(runs_live, "busy_words", lambda own, load=None: None)
     monkeypatch.setattr(runs_live, "_keeps_busy", lambda root, rec: True)
     _live(proj, run, "idle", 45)
     _live(proj, run, "idle", 45)
