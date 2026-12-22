@@ -252,3 +252,4 @@ so the CLI, the page and the phone say the same thing.
 
 ## ORCH-4802
 - Triage menu: says a start uses paid helper time; with a signed-out helper it says why and Start triage is off (uxcore-17).
+- List: Due and Time · cost show only when some loaded ticket has one (`list.html?columns=plain`, uxcore-19).

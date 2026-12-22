@@ -583,7 +583,7 @@ function dueCell(t) {
 }
 function spendCell(t) { const words = window.DashHelpers.spendWords(t.spend); return h('span', {className:'meta', title:words ? undefined : 'Not recorded'}, words || '–'); }
 // One table row (a ticket or a part under its parent). `section` is the group it sits in.
-function treeBranch(rows, index, section) {
+function treeBranch(rows, index, section, cols) {
   const row = rows[index], t = row.ticket;
   if (!treeSeen.has(t.id)) { treeSeen.add(t.id); treeExpanded.add(t.id); }
   const open = treeExpanded.has(t.id), children = [];
@@ -599,9 +599,9 @@ function treeBranch(rows, index, section) {
     pickCell(t), h('td', {className:'ticket-cell title-cell'}, h('div', {className:'ticket-line'},
       row.children ? h('button', {type:'button', className:'btn ghost icon sm', 'data-action':'tree', 'data-ticket':t.id, 'aria-expanded':open, 'aria-label':(open ? 'Collapse ' : 'Expand ') + clean(t.title)}, iconEl('down')) : null,
       h('a', {href:ticketOpenHref(t), className:'truncate', title:clean(t.title)}, window.DashHelpers.keyTag(t, h), clean(t.title)), window.DashHelpers.kindTag(t, h), titleTag(t), spaceChip(t), prepareWord(t), row.parentMissing && !inRelease ? partOfTag(t) : null), sub),
-    h('td', {className:'due-cell'}, dueCell(t)),
+    cols.due ? h('td', {className:'due-cell'}, dueCell(t)) : null,
     h('td', {className:'steps'}, stepsCell(t, row)),
-    h('td', {className:'numeric spend-cell'}, spendCell(t)),
+    cols.spend ? h('td', {className:'numeric spend-cell'}, spendCell(t)) : null,
     h('td', {className:'meta when' + (t.quiet_since ? ' quiet' : ''), title:whenTitle(at)}, t.quiet_since ? window.DashHelpers.quietWords(t.quiet_since, now()) : at && window.DashHelpers.ago ? (shown(t).status === 'done' ? 'Finished ' : '') + window.DashHelpers.ago(at, Date.now()) : ''),
     h('td', {className:'ticket-mark nowrap'}, ticketMark(t)),
     h('td', {className:'ticket-actions'}, h('div', {className:'ticket-actions-row'}, ticketMenu(t, 'tree'))));
@@ -609,7 +609,7 @@ function treeBranch(rows, index, section) {
   node.classList.add('row-click');
   // the ⋯ menu (a details with its summary) is not a click on the row: it opens the menu, never the ticket (ORCH-2581)
   node.addEventListener('click', e => { if (!e.target.closest('a,button,select,input,label,summary,details,[role="menu"]')) location.hash = ticketOpenHref(ticketOf(t.id) || t); });
-  return fragment(node, open ? children.map(i => treeBranch(rows, i, section)) : null);
+  return fragment(node, open ? children.map(i => treeBranch(rows, i, section, cols)) : null);
 }
 // ORCH-742 (look B): a saved ticket in Backlog says quietly where Prepare stands; Prepared means described, not checked
 function prepareWord(t) {
@@ -1154,7 +1154,11 @@ const searchMore = () => searchServed() && hits.next != null ? () => searchPage(
 function ticketTable(visible) {
   const rel = shelfReleases(visible), groups = ticketGroups(visible.filter(t => !rel.inRelease.has(t.id)));
   if (!foldSeen) { foldSeen = true; if (groupCount('done', groups.find(g => g.status === 'done')?.tickets.length || 0) > 5) foldedGroups.add('done'); }
-  const body = [], cols = picking() ? 8 : 7;
+  // ORCH-4802: Due and Time · cost are columns only when some loaded ticket has one; a column of dashes takes the
+  // title's room
+  const loaded = [...tickets(), ...visible];
+  const has = {due:loaded.some(t => t.due), spend:loaded.some(t => window.DashHelpers.spendWords(t.spend))};
+  const body = [], cols = (picking() ? 8 : 7) - (has.due ? 0 : 1) - (has.spend ? 0 : 1);
   releaseFolds(rel.groups);
   for (const group of rel.groups) {
     const status = group.status, rows = window.DashHelpers.treeRows(group.tickets);
@@ -1164,7 +1168,7 @@ function ticketTable(visible) {
     body.push(h('tr', {className:'group-row', 'data-key':'group-' + status}, h('th', {colSpan:cols}, h('div', {className:'group-head'}, toggle, folded ? null : releaseOpen(group)))));
     if (folded) continue;
     const roots = rows.map((row, i) => ({row, i})).filter(({row}) => row.depth === 0), cap = capOf('list-' + status);
-    for (const {i} of roots.slice(0, cap)) body.push(treeBranch(rows, i, status));
+    for (const {i} of roots.slice(0, cap)) body.push(treeBranch(rows, i, status, has));
     if (roots.length > cap) body.push(h('tr', {className:'group-row', 'data-key':'more-row-' + status}, h('td', {colSpan:cols}, moreMark('list-' + status, roots.length - cap))));
   }
   for (const status of groupOrder()) {
@@ -1179,18 +1183,18 @@ function ticketTable(visible) {
     body.push(h('tr', {className:'group-row', 'data-key':'group-' + status}, h('th', {colSpan:cols}, h('div', {className:'group-head'}, toggle))));
     if (folded) continue;
     const cap = capOf('list-' + status), fetchMore = status === 'done' && moreFinished(group.tickets.length) ? loadFinished : null;
-    for (const {i} of roots.slice(0, cap)) body.push(treeBranch(rows, i, status));
+    for (const {i} of roots.slice(0, cap)) body.push(treeBranch(rows, i, status, has));
     if (roots.length > cap || fetchMore) body.push(h('tr', {className:'group-row', 'data-key':'more-row-' + status}, h('td', {colSpan:cols}, moreMark('list-' + status, roots.length - cap, fetchMore))));
   }
   const more = searchMore();
   if (more) body.push(h('tr', {className:'group-row', 'data-key':'more-row-search'}, h('td', {colSpan:cols}, moreMark('search', 0, more))));
   // This week: one total line of helper time and money under the table
-  if (savedView() === 'this-week') {
+  if (savedView() === 'this-week' && has.spend) {
     const total = window.DashHelpers.spendTotal(visible);
-    body.push(h('tr', {className:'group-row', 'data-key':'week-total'}, h('th', {colSpan:cols - 4}, h('span', {className:'meta'}, 'This week')),
+    body.push(h('tr', {className:'group-row', 'data-key':'week-total'}, h('th', {colSpan:(picking() ? 1 : 0) + (has.due ? 3 : 2)}, h('span', {className:'meta'}, 'This week')),
       h('th', {className:'numeric'}, h('span', {className:'meta'}, window.DashHelpers.spendWords(total) || '–')), h('th', {colSpan:3})));
   }
-  const heads = [[searchHead(unfiltered() ? Math.max(0, workCount() - (ticketSpaces ? 0 : spacesHidden())) : visible.length), ''], ['Due', ''], ['Tasks', ''], ['Time · cost', 'numeric'], ['Last change', ''], ['State', '']];
+  const heads = [[searchHead(unfiltered() ? Math.max(0, workCount() - (ticketSpaces ? 0 : spacesHidden())) : visible.length), ''], ...(has.due ? [['Due', '']] : []), ['Tasks', ''], ...(has.spend ? [['Time · cost', 'numeric']] : []), ['Last change', ''], ['State', '']];
   return h('div', {className:'table-wrap wide-only', 'data-key':'ticket-table'}, h('table', {className:'ticket-table'},
     h('thead', {}, h('tr', {}, pickAll(visible), heads.map(([label, cls]) => h('th', {scope:'col', className:cls || null}, label)), h('th', {scope:'col'}, h('span', {className:'sr-only'}, 'Actions')))),
     h('tbody', {}, body)));
