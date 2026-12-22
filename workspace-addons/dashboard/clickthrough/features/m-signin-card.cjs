@@ -71,7 +71,8 @@ module.exports = {
       // 1. an old bookmark
       await page.goto(`${base}/go/${'b'.repeat(43)}`);
       const door = page.locator('[data-testid="login-door"]');
-      await door.waitFor({ timeout: 20000 });
+      // the card can open a moment before its note and is then replaced by the one with the note
+      await door.locator('.door-notice').waitFor({ timeout: 20000 }).catch(() => {});
       const text = await door.innerText();
       must(/This sign-in bookmark no longer works/.test(text), 'an old bookmark gives no note');
       must(/Ask that person/.test(text) && /sign-in link/.test(text), 'the sign-in card does not say whom to ask');

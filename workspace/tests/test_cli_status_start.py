@@ -117,8 +117,8 @@ def test_no_remote_link_for_a_bad_or_missing_setting(tmp_path):
 
 
 def test_start_and_status_name_orch_login_beside_the_dashboard_address(tmp_path, monkeypatch, capsys):
-    """ORCH-4897: the bare address only shows the Sign in page. Only this workspace's dashboard gets the words:
-    orch login opens the workspace of the folder it runs in; other add-ons and a stopped dashboard never do."""
+    """ORCH-4897: the bare address only shows the Sign in page. Only this workspace's dashboard gets the
+    words: orch login opens the workspace of the folder it runs in. Never other add-ons or a stopped one."""
     root, other = tmp_path / "mine", tmp_path / "other"
     for ws in (root, other):
         (ws / ".orch").mkdir(parents=True)

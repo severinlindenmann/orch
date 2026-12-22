@@ -81,8 +81,8 @@ def _home_path(p: str) -> str:
 
 
 def _service_line(r: dict, w: int = 12, here: bool = False) -> str:
-    """One background add-on. here: a row of the workspace the person is in, so its dashboard says how to open it
-    signed in; the bare address only shows the Sign in page (ORCH-4897)."""
+    """One background add-on. here: a row of the workspace the person is in, so its dashboard says how to
+    open it signed in; the bare address only shows the Sign in page (ORCH-4897)."""
     w = max(w, len(r["addon"]) + 2)
     if r.get("error"):
         return f"  {r['addon']:<{w}}did not start: {r['error']}"
