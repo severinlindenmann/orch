@@ -168,7 +168,7 @@ release check; a red one on develop opens the red-develop ticket. The click-thro
 20 to 22 Nov (ORCH-1106) and run and count there again since ORCH-1107 (24 develop runs in a row green with them);
 `brand/tests/test_ci_queue_skip.py` keeps `ci.yml`, `addons.yml` and this table in step.
 
-⁴ `workspace-addons/browse/`, the four orch modules the add-on imports (`procs`, `tickets`, `term`, `rulelog` in
+⁴ `workspace-addons/browse/`, the four orch modules the add-on imports itself (`procs`, `tickets`, `term`, `rulelog` in
 `workspace/src/orch/`), `browse-wall.yml` and the setup actions it uses: the filter `wall` in `ci.yml`. Before
 (to 22 Dec) every queue group ran it for 8.5 minutes, though 15 of 211 groups changed the add-on (ORCH-4971). The nightly,
 the release check (the keeper's manual `ci` run) and a pull request into main run it whatever files changed, so a break

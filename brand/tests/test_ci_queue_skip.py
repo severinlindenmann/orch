@@ -8,6 +8,7 @@ merge on every push to develop (our own Windows VM, ORCH-1127, or GitHub's machi
 Plain text over the workflow files (no YAML package), like test_ci_known_red.py.
 """
 
+import ast
 import re
 from pathlib import Path
 
@@ -166,10 +167,13 @@ def test_the_wall_filter_names_every_orch_module_the_browser_add_on_imports():
     src = ROOT / "workspace-addons" / "browse" / "src"
     used: set[str] = set()
     for f in src.rglob("*.py"):
-        text = f.read_text(encoding="utf-8")
-        for names in re.findall(r"^\s*from orch import \(?([\w, ]+)", text, re.MULTILINE):
-            used |= {n.split(" as ")[0].strip() for n in names.split(",") if n.strip()}
-        used |= set(re.findall(r"^\s*(?:from|import) orch\.(\w+)", text, re.MULTILINE))
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and node.module == "orch":
+                used |= {n.name for n in node.names}
+            elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("orch."):
+                used.add(node.module.split(".")[1])
+            elif isinstance(node, ast.Import):
+                used |= {n.name.split(".")[1] for n in node.names if n.name.startswith("orch.")}
     assert used, "the add-on imports nothing from orch any more?"
     missing = {f"workspace/src/orch/{m}.py" for m in used} - set(_wall_filter())
     assert not missing, f"add to the filter wall in ci.yml: {sorted(missing)}"

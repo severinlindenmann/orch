@@ -124,7 +124,7 @@ jobs:
             # automation that carries every message, and the flows themselves. scripts/ci_light.py W2W is the same list.
             w2w: ['relay/**', 'workspace/src/orch/builtin/relay/**', 'workspace/src/orch/relay*.py', 'workspace/src/orch/chat*.py', 'workspace/src/orch/cli_chat.py', 'workspace/src/orch/msg*.py', 'workspace/src/orch/phone_*.py', 'workspace/src/orch/people.py', 'workspace/src/orch/cli_people.py', 'workspace/src/orch/ticketchats.py', 'workspace-addons/automation/src/**', 'contracts/relay-api*', 'contracts/message*', 'contracts/phone-api*', 'e2e/scenarios_w2w.py', 'e2e/fixtures/w2w-agent/**', '.github/workflows/e2e-w2w.yml']
             addons: ['workspace-addons/**', 'workspace/**', 'contracts/**', 'e2e/focus_insights*', 'e2e/scenarios_services.py', 'e2e/dash_services_tab.cjs', '.github/workflows/addons.yml']
-            # what the browser add-on's network wall reads (ORCH-4971): the add-on, the four orch modules it imports, the
+            # what the browser add-on's network wall reads (ORCH-4971): the add-on, the four orch modules it imports itself, the
             # job and the actions it sets itself up with
             wall: ['workspace-addons/browse/**', 'workspace/src/orch/procs.py', 'workspace/src/orch/tickets.py', 'workspace/src/orch/term.py', 'workspace/src/orch/rulelog.py', '.github/workflows/browse-wall.yml', '.github/actions/setup-uv/**', '.github/actions/playwright-chromium/**', '.github/actions/apt-install/**']
             publish: ['publish/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch/templates/**', '.github/workflows/publish.yml']
