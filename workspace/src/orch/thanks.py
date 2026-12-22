@@ -44,7 +44,7 @@ def only_thanks(text) -> bool:
     if len(raw) > MAX or "?" in raw or "¿" in raw:
         return False
     raw = raw.lower().replace("ß", "ss").replace("’", "'")
-    # emoji and their joiners say nothing to act on; every other sign stays and so fails the match below
+    # emoji and their joiners say nothing to act on; every other character stays and so fails the match below
     raw = "".join(" " if unicodedata.category(c) == "So" else "" if c in "\ufe0f\u200d" else c for c in raw)
     parts = [" ".join(p.split()) for p in _PARTS.split(raw)]
     parts = [p for p in parts if p]

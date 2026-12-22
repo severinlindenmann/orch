@@ -306,7 +306,7 @@ def test_another_webhook_or_a_running_helper_is_not_held_up(ws):
     relay_on(ws, [_ping("m_1", "one")])
     Scheduler(ws).tick(T(8))
     (ws / "ended-t_ping0001").write_text("")
-    _inbox(ws, [_ping("m_2", "signed", wid="wh_oncecall00")])
+    _inbox(ws, [_ping("m_2", "form filled in", wid="wh_oncecall00")])
     assert Scheduler(ws).tick(T(8, 2)) == ["t_ping0001"]
     (ws / "ended-t_ping0001").unlink()
     (ws / "busy-t_ping0001").write_text("")
