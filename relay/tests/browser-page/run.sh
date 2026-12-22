@@ -45,4 +45,6 @@ curl -fs "$PUB/health" > /dev/null || { echo "the relay did not answer on $PUB/h
 node --test "$here/../../web/app/rules.test.js"
 # the worker's push check (ORCH-4142): plain cases, no browser
 node --test "$here/../../web/sw.test.js"
+# the setup page's script: what it keeps and says when the relay refuses (no browser)
+node --test "$here/../signin-setup.test.cjs"
 for s in ${ONLY:-webapp clickthrough screens install more walk places continue}; do node "$here/$s.mjs"; done
