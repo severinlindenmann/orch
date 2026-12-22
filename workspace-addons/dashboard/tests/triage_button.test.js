@@ -172,9 +172,14 @@ test('Triage now says what moved and offers Undo; Undo says what went back', asy
 });
 test('an open card is linked and not made twice; a failed look offers Try again', async () => {
   const ctx = context(DEMO, {ok:true}), menu = ctx.triageButton();
-  ctx.look = {...LOOK, counts:{parent_closed:1}, tickets:1, card:{key:'A-9'}};
+  ctx.look = {...LOOK, counts:{parent_closed:1}, tickets:1, card:{key:'A-9'}, on_card:{parent_closed:1}};
   await ctx.loadTriage();
+  assert.equal(words(find(menu, 'triage-row-parent_closed')), '1 belongs to a ticket that is closedon your card');
   assert.equal(find(menu, 'triage-card').attrs.href, '#review'); assert.equal(find(menu, 'triage-run'), null);
+  ctx.look = {...ctx.look, counts:{parent_closed:3, stale:2}, tickets:5};
+  await ctx.loadTriage();
+  assert.match(words(find(menu, 'triage-row-parent_closed')), /1 on your card, 2 on a later one$/);
+  assert.match(words(find(menu, 'triage-row-stale')), /on a later card$/);
   ctx.look = null;
   await ctx.loadTriage();
   assert.match(words(find(menu, 'triage-rules')), /could not look at the tickets\.Try again/);

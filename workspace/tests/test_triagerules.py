@@ -219,6 +219,10 @@ def test_the_four_cases_end_on_one_card_and_no_second_one(proj):
     assert [x["case"] for x in q["action"]["triage"]] == list(triagerules.CASES)
     assert [w[-1] for w in q["idea_words"]] == ["Leave", "Leave", "Different", "Keep"]
     assert len(q["ideas"]) == 4 and "Nobody touched this had no change for 51 days" in q["ideas"][3]
+    seen = triagerules.look(proj, T)  # the menu: all four are on the open card, a new one is not
+    assert (
+        seen["on_card"] == {c: seen["counts"][c] for c in triagerules.CASES} and seen["on_card"]["stale"] == 1
+    )
     again = triagerules.run(proj, ME, T)
     assert again["asked"] == 0 and again["card"] == r["card"]
     assert sum(t["title"] == triagerules.CARD_TITLE for t in tickets.list_all(proj)) == 1

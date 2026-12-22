@@ -238,7 +238,8 @@ def _cases(root: Path, rows: list[dict], every: list[dict], at: datetime, left: 
 
 def look(root: Path, at: datetime | None = None) -> dict:
     """Read-only: {"acts": what the rules would do, "asks": the card's lines, "counts": {rule or case:
-    tickets}, "tickets": tickets to act on or ask about, "open": open tickets, "card", "last"}."""
+    tickets}, "tickets": tickets to act on or ask about, "open": open tickets, "card", "on_card": {case:
+    tickets the open card already asks about}, "last"}."""
     at = at or datetime.now(UTC)
     state = triage.read_state(root)
     left = state.get("left") if isinstance(state.get("left"), dict) else {}
@@ -271,6 +272,11 @@ def look(root: Path, at: datetime | None = None) -> dict:
         counts[a["rule"]] += 1
     for a in asks:
         counts[a["case"]] += len(a["tickets"])
+    asked = _asked(root, card)
+    on_card = dict.fromkeys(CASES, 0)
+    for a in asks:
+        if asked.issuperset(a["sigs"]):
+            on_card[a["case"]] += len(a["tickets"])
     last = _last_moves(root, state)
     return {
         "acts": acts,
@@ -279,6 +285,7 @@ def look(root: Path, at: datetime | None = None) -> dict:
         "tickets": sum(counts.values()),
         "open": sum(1 for t in rows if t.get("status") in triage.OPEN),
         "card": card,
+        "on_card": on_card,
         "last": {"at": last[0]["at"], "tickets": [m["key"] for m in last]} if last else None,
     }
 
@@ -299,6 +306,15 @@ def _card(root: Path, state: dict) -> dict | None:
     if t.get("status") in tickets.CLOSED or not q or q.get("answer") is not None:
         return None
     return {"ticket": t["id"], "key": triage._name(t), "question": q["id"]}
+
+
+def _asked(root: Path, card: dict | None) -> set[str]:
+    """What the open card asks about already (the sigs of its lines)."""
+    if not card:
+        return set()
+    q = next(q for q in tickets.load(root, card["ticket"])["questions"] if q["id"] == card["question"])
+    lines = (q.get("action") or {}).get("triage") or []
+    return {s for x in lines for s in x.get("sigs") or []}
 
 
 def _move(root: Path, a: dict) -> dict:
@@ -367,7 +383,7 @@ def _ask(root: Path, lines: list[dict], at: datetime) -> dict:
     """The one card, on a ticket of its own (closed again by the answer)."""
     n = sum(len(x["tickets"]) for x in lines)
     text = f"Triage: what should happen with {'this ticket' if n == 1 else f'these {n} tickets'}?"
-    facts = ["Lines you do not answer stay as they are; a later card asks again."]
+    facts = ["A later card asks again about lines you do not answer."]
     if any(x["case"] == "stale" for x in lines):
         facts.append("A parked ticket starts again on its day.")
     said = [x["line"] for x in lines]

@@ -1569,9 +1569,18 @@ const triageTotal = n => [...triagePicked].reduce((sum, id) => sum + (n[id] || 0
 const triageTitle = total => total ? (total === 1 ? '1 ticket' : total + ' tickets') + ' for a helper' : 'Pick a lane with tickets';
 // ORCH-4983: orch tidies the list by fixed rules (orch triage, core triagerules.py): the menu shows the numbers before
 // the click (/api/triage, read when it opens), Triage now does it, Undo takes it back. A helper only where a person asks.
-const TRIAGE_ROWS = [['merge_left', 'built, only the merge is left', 'wait for their pull request'], ['steps_done', 'have every step ticked but are still open', 'go to Review'],
-  ['wait_passed', 'waited for a day that has passed', 'go back to To do'], ['waits_backlog', 'wait for a ticket in Backlog'], ['parent_closed', 'belong to a ticket that is closed'],
-  ['look_alike', 'have titles that look alike'], ['stale', 'had no change for two weeks']];
+// [rule, words for several, words for one, what happens to several, to one]; the last four go on the card
+const TRIAGE_ROWS = [['merge_left', 'built, only the merge is left', 'built, only the merge is left', 'wait for their pull request', 'waits for its pull request'],
+  ['steps_done', 'have every step ticked but are still open', 'has every step ticked but is still open', 'go to Review', 'goes to Review'],
+  ['wait_passed', 'waited for a day that has passed', 'waited for a day that has passed', 'go back to To do', 'goes back to To do'],
+  ['waits_backlog', 'wait for a ticket in Backlog', 'waits for a ticket in Backlog'], ['parent_closed', 'belong to a ticket that is closed', 'belongs to a ticket that is closed'],
+  ['look_alike', 'have titles that look alike', 'looks like another ticket'], ['stale', 'had no change for two weeks', 'had no change for two weeks']];
+// Where a line of the card is: on the open card, on the one after it, or on both.
+function triageWhere(look, id) {
+  if (!look.card) return 'one card for you';
+  const on = look.on_card?.[id] || 0, later = look.counts[id] - on;
+  return !on ? 'on a later card' : later > 0 ? on + ' on your card, ' + later + ' on a later one' : 'on your card';
+}
 let triageLook = null, triageState = '', triageBusyRule = '';  // the last answer · '' | loading | error · the click under way: run | undo
 let triageBody = null;  // one element for every redraw of the page, made with the first menu
 function drawTriage() {
@@ -1595,8 +1604,8 @@ function drawTriage() {
       acts || asks ? btn('Triage now', 'triage-run', 'run', 'outline sm') : null),
     rows.length ? h('p', {className:'meta'}, 'orch does this by rule, with a line on each ticket and Undo. No helper, no cost.')
       : h('p', {className:'meta'}, 'Every ticket is where it belongs.'),
-    ...rows.map(([id, what, then]) => h('div', {'data-key':'triage-row-' + id}, h('strong', {}, String(look.counts[id])), ' ' + what,
-      h('p', {className:'meta'}, then || (look.card ? 'on a later card' : 'one card for you')))),
+    ...rows.map(([id, many, one, then, thenOne]) => h('div', {'data-key':'triage-row-' + id}, h('strong', {}, String(look.counts[id])), ' ' + (look.counts[id] === 1 ? one : many),
+      h('p', {className:'meta'}, (look.counts[id] === 1 ? thenOne : then) || triageWhere(look, id)))),
     look.card ? h('a', {className:'btn outline sm', href:'#review', 'data-key':'triage-card'}, 'Answer the card on Review') : null,
     look.last?.tickets?.length ? btn(look.last.tickets.length === 1 ? 'Undo the last triage (1 ticket)' : 'Undo the last triage (' + look.last.tickets.length + ' tickets)', 'triage-undo', 'undo', 'ghost sm') : null,
   ].filter(Boolean));

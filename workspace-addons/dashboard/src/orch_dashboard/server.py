@@ -1861,7 +1861,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 d = triagerules.look(self.root)
             except Exception:  # noqa: BLE001 - the menu says it could not look and offers Try again
                 return self._send(503, b"triage could not be read", "text/plain")
-            d = {k: d[k] for k in ("counts", "tickets", "open", "card", "last")}
+            d = {k: d[k] for k in ("counts", "tickets", "open", "card", "on_card", "last")}
             return self._send(200, json.dumps(d).encode(), "application/json", {"Cache-Control": "no-store"})
         if path == "/api/spaces":  # ORCH-4224: the Spaces page (every space, its counts and ticket ids)
             from .data import load_spaces_page
