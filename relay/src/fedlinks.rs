@@ -84,7 +84,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     )?;
     // which link and which message an outbox or inbox row belongs to
     for t in ["fed_outbox", "fed_inbox"] {
-        for col in ["link", "msg_id"] {
+        for col in ["link", "msg_id", "digest"] {
             let _ = c.execute(&format!("ALTER TABLE {t} ADD COLUMN {col} TEXT"), []);
         }
     }
@@ -242,7 +242,9 @@ fn between(
 ) -> rusqlite::Result<Vec<(Row, Link)>> {
     let mut out = vec![];
     for l in query(c, "local_ws=?1 AND remote_ws=?2", params![local, remote])? {
-        if let Some(p) = partners::get_row(c, app_key, &l.partner_id)?.filter(|p| p.state != "removed") {
+        if let Some(p) =
+            partners::get_row(c, app_key, &l.partner_id)?.filter(|p| p.state != "removed")
+        {
             out.push((p, l));
         }
     }
@@ -263,11 +265,16 @@ fn shown_name(p: &Row, l: &Link) -> String {
 }
 
 /// The directory entries (workspaces.schema.json) of the partner workspaces linked to `me`.
-pub fn directory(c: &Connection, key: &crate::crypto::Key, me: &str) -> rusqlite::Result<Vec<Value>> {
+pub fn directory(
+    c: &Connection,
+    key: &crate::crypto::Key,
+    me: &str,
+) -> rusqlite::Result<Vec<Value>> {
     let mut seen = std::collections::HashSet::new();
     let mut out = vec![];
     for l in query(c, "local_ws=?1 AND remote_ws IS NOT NULL", [me])? {
-        let Some(p) = partners::get_row(c, key, &l.partner_id)?.filter(|p| p.state == "active") else {
+        let Some(p) = partners::get_row(c, key, &l.partner_id)?.filter(|p| p.state == "active")
+        else {
             continue;
         };
         let remote = l.remote_ws.clone().unwrap_or_default();
@@ -275,7 +282,8 @@ pub fn directory(c: &Connection, key: &crate::crypto::Key, me: &str) -> rusqlite
             continue;
         }
         let paused = p.paused_us || p.paused_them;
-        let can = |text: bool| json!({"text": text, "files": false, "delegate": false, "start": false});
+        let can =
+            |text: bool| json!({"text": text, "files": false, "delegate": false, "start": false});
         let kid = msgsig::b64url_decode_strict(&l.remote_key)
             .map(|k| msgsig::key_id(&k))
             .unwrap_or_default();
@@ -383,7 +391,12 @@ pub enum Got {
 }
 
 /// Check an opened item (its addresses already name the partner's relay and ours) against our link.
-pub fn receive(c: &Connection, p: &Row, item: &Map<String, Value>, now_ms: i64) -> rusqlite::Result<Got> {
+pub fn receive(
+    c: &Connection,
+    p: &Row,
+    item: &Map<String, Value>,
+    now_ms: i64,
+) -> rusqlite::Result<Got> {
     let ws = |k: &str| {
         item[k]
             .as_str()
@@ -403,7 +416,8 @@ pub fn receive(c: &Connection, p: &Row, item: &Map<String, Value>, now_ms: i64) 
     let Some(link) = link else {
         return Ok(Got::Refused("no_link"));
     };
-    let Some(key) = msgsig::b64url_decode_strict(&link.remote_key).and_then(|k| k.try_into().ok()) else {
+    let Some(key) = msgsig::b64url_decode_strict(&link.remote_key).and_then(|k| k.try_into().ok())
+    else {
         return Ok(Got::Refused("no_link"));
     };
     let v = match msgsig::verify(&item["envelope"], "msg", &[(from.clone(), key)]) {
@@ -432,9 +446,10 @@ pub fn receive(c: &Connection, p: &Row, item: &Map<String, Value>, now_ms: i64) 
         return Ok(Got::Refused("not_allowed"));
     }
     let signed_digest = sha256_hex(&v.signed);
+    // also in our own line per received text: a clean-up of messages never opens a replay
     let old: Option<Option<String>> = c
         .query_row(
-            "SELECT sig_digest FROM messages WHERE id=?1",
+            "SELECT sig_digest FROM messages WHERE id=?1 UNION ALL SELECT digest FROM fed_inbox WHERE msg_id=?1",
             [m["id"].as_str()],
             |r| r.get(0),
         )
@@ -657,13 +672,18 @@ fn take(c: &Connection, p: &Row, st: Stmt) -> rusqlite::Result<Result<(), &'stat
 pub async fn link_note(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
     let partner = {
         let c = app.db.lock().unwrap();
-        let (p, m) = partners::partner_statement(&app, &c, &body, "link", "relay-link", &LINK_FIELDS)?;
+        let (p, m) =
+            partners::partner_statement(&app, &c, &body, "link", "relay-link", &LINK_FIELDS)?;
         let no = |status, code: &'static str, m: &str| {
             partners::log(&c, Some(&p.id), "in", "link", "refused", code);
             Err(refuse(status, code, m))
         };
         if p.state != "active" {
-            return no(StatusCode::CONFLICT, "wrong_state", "Both admins have not confirmed yet.");
+            return no(
+                StatusCode::CONFLICT,
+                "wrong_state",
+                "Both admins have not confirmed yet.",
+            );
         }
         let Some(st) = read_fields(&m) else {
             return no(
@@ -675,7 +695,11 @@ pub async fn link_note(State(app): State<AppState>, body: Bytes) -> Res<Json<Val
         let tx = c.unchecked_transaction()?;
         if let Err(code) = take(&tx, &p, st)? {
             drop(tx);
-            return no(StatusCode::CONFLICT, code, "This link statement cannot be taken.");
+            return no(
+                StatusCode::CONFLICT,
+                code,
+                "This link statement cannot be taken.",
+            );
         }
         partners::log(&tx, Some(&p.id), "in", "link", "ok", "");
         hint(&app, &tx, &p.id)?;
@@ -891,7 +915,8 @@ async fn change(app: &AppState, partner_id: &str, link: Option<&str>, body: &Byt
     let (send, recv) = (on("send")?, on("receive")?);
     let id = {
         let c = app.db.lock().unwrap();
-        let p = partners::get_row(&c, &app.key, partner_id)?.ok_or_else(|| not_found("No such partner."))?;
+        let p = partners::get_row(&c, &app.key, partner_id)?
+            .ok_or_else(|| not_found("No such partner."))?;
         if p.state != "active" {
             return Err(conflict(
                 "Links need a connected partner: both admins confirm the codes first.",
@@ -907,7 +932,9 @@ async fn change(app: &AppState, partner_id: &str, link: Option<&str>, body: &Byt
                     |r| r.get(0),
                 )?;
                 if n >= MAX_LINKS {
-                    return Err(conflict("This partner has 100 links, the most there can be."));
+                    return Err(conflict(
+                        "This partner has 100 links, the most there can be.",
+                    ));
                 }
                 blank(partner_id, &rand_id("fl_", 20), true)
             }
@@ -915,7 +942,8 @@ async fn change(app: &AppState, partner_id: &str, link: Option<&str>, body: &Byt
         let off = !send && !recv;
         if l.local_ws.is_none() && !off {
             let ws = b["workspace"].as_str().unwrap_or("");
-            let name = store::ws_name(&c, ws).ok_or_else(|| invalid("Pick one of your workspaces."))?;
+            let name =
+                store::ws_name(&c, ws).ok_or_else(|| invalid("Pick one of your workspaces."))?;
             if crate::idle::unlinked(&c, ws) {
                 return Err(conflict(crate::idle::unlinked_refusal(&c, ws)));
             }

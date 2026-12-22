@@ -170,7 +170,11 @@ pub fn read_statement(
         let ok = match k.as_str() {
             "v" | "created_ms" => true,
             // ORCH-3386: the number of a link statement
-            "ver" => v.is_i64() && v.as_i64().is_some_and(|n| (1..=msgsig::MAX_SAFE_INT).contains(&n)),
+            "ver" => {
+                v.is_i64()
+                    && v.as_i64()
+                        .is_some_and(|n| (1..=msgsig::MAX_SAFE_INT).contains(&n))
+            }
             _ => v.is_string(),
         };
         if !ok {
@@ -718,7 +722,11 @@ async fn fetch_card(inv: &InviteText) -> Result<(Card, Vec<u8>), ApiError> {
 }
 
 /// POST a statement to the other relay. `Ok((status, answer))` when it answered at all.
-pub(crate) async fn post_to(origin: &str, path: &str, body: &Value) -> Result<(u16, Value), String> {
+pub(crate) async fn post_to(
+    origin: &str,
+    path: &str,
+    body: &Value,
+) -> Result<(u16, Value), String> {
     // ORCH-3988: a refusal before anything went out is marked, so a caller knows it changed nothing there
     let not_sent = |e: String| format!("{NOT_SENT} ({e})");
     let u = reachable(&format!("{origin}{path}")).map_err(not_sent)?;

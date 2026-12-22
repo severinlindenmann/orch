@@ -31,16 +31,24 @@ async fn a_text_goes_from_one_relay_to_its_partner_signed_and_sealed_and_both_lo
     assert_eq!(got.len(), 1, "{got:?}");
     assert_eq!(got[0]["id"], id.as_str());
     assert_eq!(got[0]["body"]["text"], SECRET_TEXT);
-    assert_eq!((&got[0]["from"], &got[0]["to"]), (&json!(WS_A), &json!(WS_B)));
+    assert_eq!(
+        (&got[0]["from"], &got[0]["to"]),
+        (&json!(WS_A), &json!(WS_B))
+    );
     // stored at rest sealed with B's master key, and no second copy with the partner's records
     {
         let c = b.app.db.lock().unwrap();
         let blob: Vec<u8> = c
-            .query_row("SELECT payload FROM messages WHERE id=?1", [&id], |r| r.get(0))
+            .query_row("SELECT payload FROM messages WHERE id=?1", [&id], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert!(!String::from_utf8_lossy(&blob).contains("Offer"));
     }
-    assert_eq!(b.count("SELECT COALESCE(SUM(LENGTH(body)),0) FROM fed_inbox"), 0);
+    assert_eq!(
+        b.count("SELECT COALESCE(SUM(LENGTH(body)),0) FROM fed_inbox"),
+        0
+    );
     // the audit log on both sides: who, to whom, size, result; never the content
     let out = a
         .log()

@@ -853,7 +853,7 @@ fn take_one(
     crate::signgate::mark(c, &mid, &signed_digest)?;
     c.execute(
         "INSERT INTO fed_inbox(id, partner_id, relay_id, from_addr, to_addr, type, created_ms, received_at, size, body,
-            link, msg_id) VALUES(?1,?2,?3,?4,?5,'text',?6,?7,?8,x'',?9,?10)",
+            link, msg_id, digest) VALUES(?1,?2,?3,?4,?5,'text',?6,?7,?8,x'',?9,?10,?11)",
         params![
             id,
             row.id,
@@ -864,7 +864,8 @@ fn take_one(
             now(),
             size,
             link,
-            mid
+            mid,
+            signed_digest
         ],
     )?;
     room.items += 1;
@@ -1184,7 +1185,17 @@ fn live_links(app: &AppState, c: &Connection, row: &Row) -> rusqlite::Result<Str
         .collect::<Result<_, _>>()?;
     for (id, from, to, size) in &off {
         end_item(c, id, "link_off")?;
-        log_item(c, &row.id, "out", "text", from, to, *size, "stopped", "the link is off");
+        log_item(
+            c,
+            &row.id,
+            "out",
+            "text",
+            from,
+            to,
+            *size,
+            "stopped",
+            "the link is off",
+        );
     }
     if !off.is_empty() {
         tell_senders(app, c)?;

@@ -326,7 +326,13 @@ impl Relay {
     }
 
     /// A call of a workspace on the public address.
-    pub async fn ws_call(&self, ws: &str, method: &str, path: &str, b: Option<Value>) -> (u16, Value) {
+    pub async fn ws_call(
+        &self,
+        ws: &str,
+        method: &str,
+        path: &str,
+        b: Option<Value>,
+    ) -> (u16, Value) {
         let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
         let mut r = reqwest::Client::new()
             .request(m, format!("{}{}", self.base, path))
@@ -370,13 +376,22 @@ impl Relay {
     }
 
     pub async fn links(&self, partner: &str) -> Vec<Value> {
-        let (s, v) = self.call("GET", &format!("/partners/{partner}"), None).await;
+        let (s, v) = self
+            .call("GET", &format!("/partners/{partner}"), None)
+            .await;
         assert_eq!(s, 200, "{v}");
         v["links"].as_array().unwrap().clone()
     }
 
     /// Share (`link` None), answer or change a link as the admin; the answer must be a yes.
-    pub async fn link(&self, partner: &str, link: Option<&str>, ws: &str, send: bool, receive: bool) -> Value {
+    pub async fn link(
+        &self,
+        partner: &str,
+        link: Option<&str>,
+        ws: &str,
+        send: bool,
+        receive: bool,
+    ) -> Value {
         let path = match link {
             None => format!("/partners/{partner}/links"),
             Some(l) => format!("/partners/{partner}/links/{l}"),
@@ -501,7 +516,11 @@ pub fn sign_call(
 }
 
 /// POST a call with these headers and body; (status, headers, body).
-pub async fn post(to: &Relay, s: &Signed, body: &[u8]) -> (u16, reqwest::header::HeaderMap, Vec<u8>) {
+pub async fn post(
+    to: &Relay,
+    s: &Signed,
+    body: &[u8],
+) -> (u16, reqwest::header::HeaderMap, Vec<u8>) {
     let r = reqwest::Client::new()
         .post(format!("{}{}", to.base, fed::DELIVER_PATH))
         .header("content-type", "application/json")
@@ -556,4 +575,3 @@ pub fn to_axum(h: &reqwest::header::HeaderMap) -> axum::http::HeaderMap {
     }
     out
 }
-
