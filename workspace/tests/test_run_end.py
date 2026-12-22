@@ -110,6 +110,28 @@ def test_a_refused_prepare_leaves_the_dead_record_as_it_was(proj, new_ticket, en
     assert runs.read(proj, tid)["run"] == rec["run"] and ends == []
 
 
+def test_a_replaced_claim_is_never_gone_in_between(proj, new_ticket, ends, monkeypatch):
+    """The new claim is written over the old one: a page or the dispatcher that looks at that moment still
+    sees the ticket held. When the new one cannot be written, the old one stands; the next claim ends it."""
+    tid = new_ticket()
+    rec = runs.claim(proj, tid, "agent:t", "generic", pid=os.getpid())
+    quiet = {k: v for k, v in rec.items() if k != "pid"}
+    runs._write(proj, {**quiet, "renewed_at": _iso(H)})
+    monkeypatch.setattr(runs, "_delete", lambda root, t: pytest.fail("the claim was taken away first"))
+    real = runs._write
+
+    def full_disk(root, r):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(runs, "_write", full_disk)
+    with pytest.raises(OSError):
+        runs.claim(proj, tid, "agent:next", "generic", pid=os.getpid(), take_over=True)
+    assert runs.read(proj, tid)["run"] == rec["run"] and ends == []
+    monkeypatch.setattr(runs, "_write", real)
+    new = runs.claim(proj, tid, "agent:next", "generic", pid=os.getpid(), take_over=True)
+    assert runs.read(proj, tid)["run"] == new["run"] and ends == [(rec["run"], False)]
+
+
 def test_a_run_never_ends_before_it_started(proj, new_ticket):
     tid = new_ticket()
     start = _iso(60)

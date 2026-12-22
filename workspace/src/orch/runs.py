@@ -950,9 +950,6 @@ def claim(
                 raise _busy(cur, why, queued)
         if prepare and (ticket.get("status") != "open" or ticket.get("started")):
             raise Refused("Only a ticket in Backlog that no helper started yet can be prepared.")
-        if cur:  # dead pid, or maybe-stale with --take-over: the old claim is replaced. It ended when it
-            # was last seen; its files go with it (the env file may hold key values; ORCH-3725)
-            _end_locked(root, tid, cur, _last_seen(cur))
         _drop_start_prompts_locked(root, tid)
         rec = _new_record(tid, by, agent, mode, ticket, reason, Path(folder) if folder else root)
         if pid:
@@ -975,7 +972,11 @@ def claim(
             rec["prepare"] = True
         if any(not i.get("delivered_at") for i in _pending_read(root, tid)):
             rec["pending"] = True
-        _write(root, rec)
+        if cur:  # dead pid, or maybe-stale with --take-over: the old claim is replaced. It ended when it
+            # was last seen; its files go with it (the env file may hold key values; ORCH-3725)
+            _end_locked(root, tid, cur, _last_seen(cur), new=rec)
+        else:
+            _write(root, rec)
     if cur:
         _say_ended(root, tid, cur)
     runhooks.fire("run_start", root=root, tid=tid, run=rec["run"], by=by)
@@ -1074,14 +1075,20 @@ def renew(root: Path, tid: str, run: str, ticket: dict | None = None, seen: bool
 # whose session is gone, the clean-up of killed helpers) decides under the same lock that this run is over.
 
 
-def _end_locked(root: Path, tid: str, rec: dict, ended: float | None = None) -> None:
-    """This run is over (the caller holds the run lock). ended: when it ended, when that is not now.
+def _end_locked(root: Path, tid: str, rec: dict, ended: float | None = None, new: dict | None = None) -> None:
+    """This run is over (the caller holds the run lock). ended: when it ended, when that is not now. new: the
+    claim that takes its place, written over the old one: nobody ever sees the ticket free in between, and
+    when it cannot be written the old claim still stands.
     The ticket's record of the run gets its end (history.md 'Runs') BEFORE the claim goes: whoever sees the
     claim gone reads a finished record (ORCH-2215). The ticket write waits 5 s at most for its own lock and
     nothing that holds that lock waits for this one."""
     with contextlib.suppress(Exception):
         tickets.run_ended(root, tid, rec["run"], None if ended is None else _iso(ended))
-    _release_locked(root, tid, rec)
+    if new is None:
+        _release_locked(root, tid, rec)
+    else:
+        _write(root, new)
+        _drop_run_files(root, rec["run"])
 
 
 def _say_ended(root: Path, tid: str, rec: dict) -> None:

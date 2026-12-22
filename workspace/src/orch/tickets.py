@@ -6822,7 +6822,7 @@ def run_ended(root: Path, tid: str, run: str, ended: str | None = None) -> None:
         r = _run_entry(t, run)
         if r is None or r.get("ended"):
             return NO_WRITE
-        r["ended"] = max(ended, str(r["started"]))  # last seen just before its first line: never before it
+        r["ended"] = max(ended, str(r.get("started") or ""))  # last seen before its first line: not before it
         if minutes is not None:
             r["minutes"] = minutes
 
