@@ -353,15 +353,19 @@ def test_a_red_background_step_fails_the_check_by_its_name(tmp_path):
     assert "broke" in "\n".join(lines) and failed.read_text(encoding="utf-8") == "smoke\n"
 
 
-def _gone(pid: int) -> bool:
+def _gone(pid: int, secs: float = 5.0) -> bool:
     import os
+    import time
 
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    except PermissionError:
-        return False
+    end = time.monotonic() + secs  # a killed child is listed until init has collected it (seen on a spare Mac's Linux)
+    while time.monotonic() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        time.sleep(0.05)
     return False
 
 
