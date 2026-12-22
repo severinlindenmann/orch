@@ -14,7 +14,7 @@ import pytest
 from orch import cardkinds, cli, limits, msgsummary, tickets
 from orch.errors import Refused
 
-SKILL = Path(__file__).resolve().parents[1] / "skills" / "orch" / "SKILL.md"
+SKILL = Path(__file__).resolve().parents[1] / "skills" / "orch"  # SKILL.md and its topics/ pages
 
 
 def _flat(text: str) -> str:
@@ -37,11 +37,21 @@ def _named(refusal: str) -> set[str]:
 
 @pytest.mark.parametrize("path", sorted(limits.LIMITS))
 def test_each_limit_is_in_the_help_and_the_skill(path):
-    skill = _flat(SKILL.read_text(encoding="utf-8"))
+    pages = [SKILL / "SKILL.md", *sorted((SKILL / "topics").glob("*.md"))]
+    skill = next(
+        (
+            s
+            for s in (_flat(p.read_text(encoding="utf-8")) for p in pages)
+            if f"Limits of `orch {path}`:" in s
+        ),
+        "",
+    )
     help_text = _flat(_screen(path))
     assert f"Limits of `orch {path}`:" in skill
     for line in limits.LIMITS[path]:
-        assert _flat(line) in skill, f"say it in skills/orch/SKILL.md next to orch {path}: {line}"
+        assert _flat(line) in skill, (
+            f"say it in skills/orch (SKILL.md or topics/) next to orch {path}: {line}"
+        )
         assert _flat(line) in help_text, f"orch {path} --help misses: {line}"
 
 

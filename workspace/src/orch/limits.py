@@ -3,7 +3,8 @@
 Helpers learned these limits only by hitting their refusals (124 refusals in 7 days, ORCH-3543). ONE table,
 keyed by the command path like `helptext.EXAMPLES`: every line is built from the constant the refusal itself
 checks, shows under "Limits:" in that command's `--help`, and stands word for word in the shipped orch skill
-next to the command (tests/test_limits.py keeps all three in step and probes each limit at its edge).
+(SKILL.md or one of its topics/ pages) next to the command (tests/test_limits.py keeps all three in step and
+probes each limit at its edge).
 """
 
 from __future__ import annotations
