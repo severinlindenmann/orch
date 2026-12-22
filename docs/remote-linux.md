@@ -98,6 +98,6 @@ step 1.
 ## 6. Check it
 
 - `orch relay status` says Connected.
-- Restart the machine. After a minute `orch status` shows the dashboard running without anyone signing in.
+- Restart the machine. After a minute `orch status` shows the dashboard running with nobody at the machine.
 - Each dashboard address opens the sign-in and brings you back signed in.
 - Send the workspace a message from your computer: `orch relay send "My workspace" "Hello"`.
