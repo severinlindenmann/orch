@@ -648,6 +648,8 @@ function reviewListModel(deck, follow = false) {
   const at = rows.findIndex(r => r.now), id = at >= 0 ? String((rows[at].group ? rows[at].rows.find(x => x.now) : rows[at]).it.id) : '';
   if (follow) {  // a new card on screen: the five rows that hold it
     if (id && id !== reviewListCur && !reviewListAll) reviewListFrom = Math.floor(at / REVIEW_PAGE) * REVIEW_PAGE;
+    // the chat beside the page comes along with the card (chatfollow.js, ORCH-4701): the deck draws it after the page
+    if (id !== reviewListCur && typeof liveDockSync === 'function' && typeof requestAnimationFrame === 'function') requestAnimationFrame(liveDockSync);
     reviewListCur = id;
   }
   if (reviewListFrom >= rows.length) reviewListFrom = Math.max(0, Math.floor((rows.length - 1) / REVIEW_PAGE) * REVIEW_PAGE);

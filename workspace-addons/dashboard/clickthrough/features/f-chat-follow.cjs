@@ -120,6 +120,17 @@ module.exports = {
     await go(a);
     await shows(a, 'the panel did not come back after the Chat page');
 
+    // Review: the chat comes along with the card, and the card alone asks the question
+    orch('ask', b.id, 'Which shop makes the signs?', '--option', 'The cheaper one', '--option', 'The faster one', '--recommend', 'The cheaper one');
+    await open('#review?card=' + encodeURIComponent('core:q:' + b.id + ':q1'));
+    await page.locator('.swipe-card:not(.under):not(.under2)', { hasText: 'Which shop makes the signs?' }).waitFor({ timeout: 20000 });
+    await shows(b, 'the chat did not come along to the card on Review');
+    await panel.locator('[data-key="one-answer-on-card"]').waitFor({ timeout: 10000 });
+    must(!(await panel.locator('.live-pin').count()), 'the question is asked twice on Review');
+    await shot('review', panel);
+    await open('#ticket/' + a.id);
+    await shows(a, 'the chat did not come back to the ticket');
+
     // a phone: Chat in the top bar opens the page's chat over the whole screen
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('#open-agent').click();

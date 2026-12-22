@@ -1350,6 +1350,8 @@ button.live-pt:hover{color:var(--brand)}
 .chat-along-say{flex:1 1 12ch;min-width:0}
 .chat-along-pop{top:calc(100% + var(--s1));right:var(--s2);bottom:auto;width:min(360px,calc(100% - var(--s4)));max-height:60vh;overflow-y:auto}
 .chat-filter{flex-wrap:wrap}
+.chat-list>.chat-filter{flex:none;margin:0 var(--s2) var(--s2)}
+.chat-list>.chat-filter>.btn{flex:1 1 auto;padding-inline:var(--s1)}
 /* ORCH-4701, one chat everywhere (draft C): your words are a bubble at the right, the helper's are plain text at the left */
 .live-chat-msg[data-w=y]{align-self:flex-end;justify-items:end;max-width:min(85%,var(--reading-width))}
 .live-chat-msg[data-w=y] p{padding:var(--s2) var(--s3);border-radius:var(--radius);background:var(--brand-soft)}

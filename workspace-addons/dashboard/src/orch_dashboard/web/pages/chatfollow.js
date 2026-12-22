@@ -65,7 +65,7 @@ function chatFollow() {
 let chatOpenedAt = '';
 const chatFollowOpened = () => { chatOpenedAt = location.hash; };
 function chatFollowAside(s, where) {
-  if (snapshot || where !== 'right' || s.panes.length !== 1 || chatOpenedAt === location.hash || liveViewOf(s.cur) === 'term') return false;
+  if (snapshot || ['bar', 'side'].includes(where) || s.panes.length !== 1 || chatOpenedAt === location.hash || liveViewOf(s.cur) === 'term') return false;
   return !!document.querySelector('main [data-live-body="' + CSS.escape(s.cur) + '"]');
 }
 const chatFollowSig = () => chatFollowLook + '|' + chatFollowWas;
