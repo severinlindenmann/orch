@@ -12,8 +12,8 @@ keep    the person said "use this account". Only now does the sign-in go to the 
 cancel  the worker ends; an answer that waited for the person is thrown away.
 
 Between the answer and `keep` the sign-in is HELD: nobody can finish a sign-in of their own into this
-workspace without a person here seeing whose account it is. Every call names the attempt (`id`), so an old window can
-neither confirm nor cancel a newer sign-in.
+workspace without a person here seeing whose account it is. Every call names the attempt (`id`), so an old
+window can neither confirm nor cancel a newer sign-in.
 
 A person only (renew.person_only: the grant of the dashboard's signed-in page), and only in the guarded orch
 home:
@@ -269,7 +269,7 @@ def cancel(root: Path, name: str, sid: str | None, by: str | None = None) -> dic
 
 def _take(root: Path, d: Path, name: str, sid: str, address: str) -> None:
     """The browser's answer, from the worker or pasted: exchange the code and hold the sign-in for `keep`.
-    One at a time (`checking`), never under the lock while the sign-in server is asked: Cancel works then too."""
+    One at a time (`checking`), never under the lock while the sign-in server is asked, so Cancel works."""
     from orch import mcpoauth, mcpsignin
 
     with _lock(d):

@@ -175,7 +175,7 @@ def test_a_registration_forgotten_before_a_renewal_is_made_again(two, web):  # n
     f.routes[("POST", AS + "/token")] = (401, {}, {"error": "invalid_client"})
     rec = mcpsignin.read(two, "docs")
     mcpsignin._save(two, {**rec, "expires_at": 1})
-    assert mcpsignin.fresh(two, "docs")[0] is None
+    assert mcpsignin.usable(two, "docs", mcpsignin.target(two, "docs"))[0] is None
     mcpoauth.start(two, "docs", via="workspace")
     assert len(_registrations(f)) == 2
 
