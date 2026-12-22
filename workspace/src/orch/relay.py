@@ -6103,11 +6103,110 @@ LANDED = {
     "new": "a new request",
     "chat": "no ticket found",
     "put": "moved here by hand",
+    "together": "it came with their message",
 }
 
 
 def landed_why(rule: str | None) -> str:
     return LANDED.get(str(rule or ""), "")
+
+
+TOGETHER_S = 10 * 60  # ORCH-4720: a file and a text one workspace sends this close together are one thing
+THANKS_WHY = "a thank-you needs no helper"
+
+
+def _sent_together(a: dict, b: dict) -> bool:
+    """Two messages of one sender about the same ticket of theirs (or both about none), minutes apart."""
+    ta, tb = _peer_ticket(a), _peer_ticket(b)
+    if a.get("from") != b.get("from") or (ta and ta[0]) != (tb and tb[0]):
+        return False
+    at, bt = _epoch(a.get("created_at")), _epoch(b.get("created_at"))
+    return bool(at and bt) and abs(at - bt) <= TOGETHER_S
+
+
+def _ticket_of_its_text(root: Path, msg: dict) -> str | None:
+    """ORCH-4720: the ticket the text sent together with this file landed on. Only when exactly one fits."""
+    found: set[str] = set()
+    for r in pickups(root):
+        if r.get("from") != msg["from"] or r.get("general") or r.get("not_started") == THANKS_WHY:
+            continue
+        with contextlib.suppress(Refused, OSError, ValueError):
+            other = load_message(root, r["id"])
+            if other.get("type") != "text" or not _sent_together(msg, other):
+                continue
+            if tickets.load(root, r["ticket"]).get("status") != "dropped":
+                found.add(r["ticket"])
+    return found.pop() if len(found) == 1 else None
+
+
+def _take_its_files(root: Path, msg: dict, tid: str) -> list[str]:
+    """ORCH-4720: files that came just before their text wait in the Inbox: they go on the text's ticket.
+    Best effort: a file that cannot go (or holds a secret: a person decides, ORCH-4172) stays in the Inbox."""
+    from orch import inbox_drop, relay_view
+
+    names: list[str] = []
+    try:
+        rows = list(inbox_drop._rows(root).values())
+        files = [m for m in relay_view._received(root) if m["type"] == "file" and _sent_together(msg, m)]
+    except (Refused, OSError, ValueError):
+        return names
+    for m in files:
+        batch = _inbox_batch(m)
+        items = [e for e in rows if e.get("batch") == batch and e.get("reason") == "drop"]
+        if not items or any(e.get("secret") for e in items):
+            continue
+        with contextlib.suppress(Refused, OSError, ValueError):
+            by = _by_relay(msg["from"])
+            names += inbox_drop.put(root, [batch], tid, how="named", by=by, reason="together")["files"]
+    return names
+
+
+def _may_be_their_answer(root: Path, msg: dict, tid: str | None) -> bool:
+    """Our last message to them (the one theirs answers, else the newest on this ticket) asks for something
+    and has no answer yet: "OK, thanks" may be the answer, so a helper reads it."""
+    from orch import relay_view, thanks
+
+    mine = [e for e in relay_view._sent(root) if e.get("to") == msg["from"] and not e.get("update")]
+    e = next((x for x in reversed(mine) if x.get("id") == msg.get("reply_to")), None)
+    if e is None:
+        e = next((x for x in reversed(mine) if tid is None or x.get("ticket") == tid), None)
+    if e is None:
+        return False
+    said = e.get("text") or e.get("preview")
+    return thanks.asks(said) and not _answered(root, e, pickups(root))
+
+
+def _note_thanks(root: Path, msg: dict, hit: tuple[str, bool, str] | None, who: str, words: str):
+    """ORCH-4720: a message that only says thank you: one line on the ticket it answers, no new ticket, no
+    question, no helper. None when it may be more than that; then it goes the normal way."""
+    from orch import thanks
+
+    if msg.get("type") != "text" or _update_kind(msg["body"]) or not thanks.only_thanks(words):
+        return None
+    tid = hit[0] if hit else None
+    if _may_be_their_answer(root, msg, tid):
+        return None
+    if hit is None:
+        return "a thank-you, for no ticket here", ""
+    mid, frm, (_, general, rule) = msg["id"], msg["from"], hit
+    if not general and _open_no_answer(root, tid, frm):
+        return None  # the person was asked about the missing answer: the helper settles that
+    line = f"Message from {who}: {' '.join(words.split())}"
+
+    def op(t):
+        r = t.setdefault("ext", {}).setdefault("relay", {})
+        if mid in r.get("messages", []):
+            return tickets.NO_WRITE
+        r["messages"] = [*r.get("messages", []), mid][-50:]
+        tickets.add_history(t, _by_relay(frm), line, "relay")
+
+    tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
+    rec = {"from": frm, "ticket": tid, "general": general, "at": tickets.now(), "rule": rule}
+    _pickups_edit(root, lambda data: data.setdefault(mid, {**rec, "not_started": THANKS_WHY}))
+    note = f"noted {'in Chat' if general else 'on ' + str(tickets.load(root, tid).get('key') or tid)}"
+    note += f": {THANKS_WHY}"
+    _sorted(root, msg, tid, rule, who, note)
+    return note, tid
 
 
 def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[str, str]:
@@ -6123,6 +6222,10 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
     hold: str | None = None
     new = False
     hit = (force, False, "put") if force else _answered_ticket_why(root, msg)
+    if not force and (quiet := _note_thanks(root, msg, hit, who, words)):
+        return quiet
+    if hit is None and msg.get("type") == "file" and (its := _ticket_of_its_text(root, msg)):
+        hit = (its, False, "together")
     if hit is None and msg.get("type") == "file":
         return _peer_file_drop(
             root, msg, who, words
@@ -6198,7 +6301,6 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
         )
     if not general and not new and (why := landed_why(rule)):
         text += f"\nIt landed on this ticket because: {why}."  # ORCH-3932
-    runs.pending_add(root, tid, by, "message", text, "relay", "p_" + mid[2:])
     said = " ".join(words.split())[:300]
     if is_file:
         line = f"File from {who}: {fname}" + (f" - {said}" if said else "")
@@ -6219,6 +6321,9 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
             tickets.add_history(t, by, f"Opened again by a message from {who}", "relay")
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
+    if not is_file and not general and (names := _take_its_files(root, msg, tid)):
+        text += "\nFiles they sent with it are on this ticket: " + ", ".join(names) + "."
+    runs.pending_add(root, tid, by, "message", text, "relay", "p_" + mid[2:])
 
     def add(data):
         if mid not in data or force:  # a move gives it to the new ticket's helper (a fresh pickup)
