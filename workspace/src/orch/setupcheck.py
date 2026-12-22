@@ -1,6 +1,6 @@
 """ORCH-4729: the setup check, `orch doctor workspace`: is this workspace ready for its helpers?
 
-One row per part, each a plain fact and at most one next step: the helper tool, a first finished run, sign-ins
+One row per part, each a plain fact and at most one next step: the helper tool, a first finished run, each sign-in
 that ran out, the folder, the relay, publish, paired phones, and one row per add-on that brings its own
 ([[setup_check]] in its manifest: core names no add-on). A part that is off has no row and no word
 (R1.1).
@@ -88,7 +88,7 @@ def _first_run(root: Path) -> dict:
     return _row("first-run", "First run", None, "No helper has finished a run here yet.")
 
 
-def _sign_ins(root: Path) -> dict | None:
+def _sign_in(root: Path) -> dict | None:
     """Every sign-in, connection and key a helper needs here that ran out, in one row (the chosen helper tool
     has its own). From the last saved check, so no tool runs here."""
     items = [
@@ -99,9 +99,9 @@ def _sign_ins(root: Path) -> dict | None:
         return None
     out = [str(x.get("label") or x.get("name")) for x in items if x.get("state") == "renew"]
     if not out:
-        return _row("sign-ins", "Sign-ins", True, "No sign-in that helpers use here has run out.")
+        return _row("sign-in", "Sign-in", True, "No sign-in that helpers use here has run out.")
     return _row(
-        "sign-ins", "Sign-ins", False, f"Not signed in: {', '.join(out)}.",
+        "sign-in", "Sign-in", False, f"Not signed in: {', '.join(out)}.",
         "Sign in again before work needs them (orch logins shows how).",
     )  # fmt: skip
 
@@ -218,7 +218,7 @@ def _parts(root: Path) -> list[tuple[str, Callable[[], dict | None]]]:
     parts: list[tuple[str, Callable[[], dict | None]]] = [
         (n, lambda f=f: f(root))
         for n, f in (
-            ("helper", _helper), ("first-run", _first_run), ("sign-ins", _sign_ins), ("folder", _folder),
+            ("helper", _helper), ("first-run", _first_run), ("sign-in", _sign_in), ("folder", _folder),
             ("relay", _relay), ("publish", _publish), ("phones", _phones),
         )
     ]  # fmt: skip

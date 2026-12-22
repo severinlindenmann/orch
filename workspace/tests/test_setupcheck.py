@@ -51,7 +51,7 @@ def test_the_first_run_counts_only_an_ended_one(proj, helper, new_ticket):
     assert _by_id(proj)["first-run"]["ok"] is True
 
 
-def test_run_out_sign_ins_are_one_row(proj, helper, monkeypatch):
+def test_run_out_sign_in_are_one_row(proj, helper, monkeypatch):
     rows = [
         {"name": "a", "label": "Azure", "state": "renew"},
         {"name": "b", "label": "GitHub", "state": "works"},
@@ -59,7 +59,7 @@ def test_run_out_sign_ins_are_one_row(proj, helper, monkeypatch):
         {"name": "t", "label": "The tool", "state": "renew", "chosen": True},
     ]
     monkeypatch.setattr(health, "last", lambda root: {"items": rows})
-    r = _by_id(proj)["sign-ins"]
+    r = _by_id(proj)["sign-in"]
     assert r["ok"] is False and r["fact"] == "Not signed in: Azure, Portal."
 
 
@@ -190,8 +190,8 @@ def test_rows_a_helper_wrote_in_the_workspace_never_show(proj, helper):
     assert "x" not in {r["id"] for r in setupcheck.last(proj)["rows"]}
 
 
-def test_a_very_long_list_of_sign_ins_still_shows(proj, helper, monkeypatch):
+def test_a_very_long_list_of_sign_in_still_shows(proj, helper, monkeypatch):
     rows = [{"name": str(i), "label": f"Service number {i}", "state": "renew"} for i in range(40)]
     monkeypatch.setattr(health, "last", lambda root: {"items": rows})
     setupcheck.check(proj)
-    assert "sign-ins" in {r["id"] for r in setupcheck.last(proj)["rows"]}
+    assert "sign-in" in {r["id"] for r in setupcheck.last(proj)["rows"]}

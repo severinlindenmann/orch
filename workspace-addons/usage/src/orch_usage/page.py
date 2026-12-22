@@ -490,7 +490,7 @@ def build(data: dict, root: Path) -> dict:
     subs = [a for a in accounts if a["type"] == "subscription"]
     on_subs = [a for a in subs if a["on"]]
     all_at_limit = bool(memory.get("all_at_limit")) and len(on_subs) > 0
-    signed = signedin.row(root, data["accounts"])
+    tool = signedin.row(root, data["accounts"])
     return {
         "schema": "orch.usage-page/1",
         "at": store.now(),
@@ -515,7 +515,7 @@ def build(data: dict, root: Path) -> dict:
             for k, h in sorted(routing.held(root).items(), key=lambda kv: store.KINDS.index(kv[0]))
         ],
         "accounts": accounts,
-        "status": status_line(accounts, all_at_limit, signed),
+        "status": status_line(accounts, all_at_limit, tool),
         "removed": removed,
         "spread": spread.build(root, accounts),
         # one money limit over every account of a provider (one row per provider with a money account)
@@ -541,7 +541,7 @@ def build(data: dict, root: Path) -> dict:
         "share": share.view(root, data["accounts"]),
         # ORCH-4398: a ChatGPT plan and GitHub Copilot shown only (never a start's account), and the ones that can be turned on
         "others": others_view(data.get("others") or [], root),
-        "signed_in": signed,  # ORCH-4729: no switcher, but the tool is signed in
+        "signed_in": tool,  # ORCH-4729: no switcher, but the tool is signed in
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)
     }
 
