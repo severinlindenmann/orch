@@ -251,7 +251,12 @@ async fn a_change_of_the_phones_wakes_the_waiting_inbox() {
         .unwrap()
         .to_string();
     let second: std::sync::Mutex<Option<P>> = std::sync::Mutex::new(None);
-    let steps = ["pairs", "says what it reads", "drops the workspace", "signs out"];
+    let steps = [
+        "pairs",
+        "says what it reads",
+        "drops the workspace",
+        "signs out",
+    ];
     let mut late = vec![];
     for step in steps {
         t.app
@@ -450,7 +455,11 @@ async fn the_purge_removes_the_taken_back_mark_of_a_purged_question() {
         store::purge(&c, t.dir.path(), now()).unwrap();
     }
     assert_eq!(
-        count(&t, "SELECT COUNT(*) FROM messages WHERE from_addr=?1", &a.id),
+        count(
+            &t,
+            "SELECT COUNT(*) FROM messages WHERE from_addr=?1",
+            &a.id
+        ),
         0
     );
     assert_eq!(marks(&t), 0, "the mark goes with its question");
@@ -489,5 +498,9 @@ async fn a_removed_phone_leaves_no_workspace_mute_behind() {
             .unwrap();
         store::purge(&c, t.dir.path(), now()).unwrap();
     }
-    assert_eq!(mutes(&t, &gone), 0, "the purge removes a mute without a phone");
+    assert_eq!(
+        mutes(&t, &gone),
+        0,
+        "the purge removes a mute without a phone"
+    );
 }
