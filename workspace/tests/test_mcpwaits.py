@@ -202,6 +202,11 @@ def test_a_broken_record_never_stops_a_sign_out(ws, door):  # noqa: F811
         os.mkfifo(d / "pipe.json")
         (d / "link.json").symlink_to(d / "0.json")
     assert mcpwaits.rows(ws) == []
+    if os.path.isdir("/dev/fd"):  # nothing stays open, however often the page looks
+        before = len(os.listdir("/dev/fd"))
+        for _ in range(50):
+            mcpwaits.rows(ws)
+        assert len(os.listdir("/dev/fd")) < before + 50
     assert mcpsignin.forget(ws, "docs") is True
     assert mcpsignin.read(ws, "docs") is None
 

@@ -71,10 +71,13 @@ def _records(root: Path):
     for p in files:
         try:
             fd = os.open(p, _OPEN)
-            with os.fdopen(fd, "rb") as f:
+            try:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     continue
-                doc = json.loads(f.read(SIZE))  # a longer one is cut, so it is no JSON
+                raw = os.read(fd, SIZE)  # a longer one is cut, so it is no JSON
+            finally:
+                os.close(fd)
+            doc = json.loads(raw)
         except (OSError, ValueError, RecursionError):
             continue
         if (
