@@ -151,6 +151,14 @@ test('Home A: blocked work first, one line and one action each; Needs you lists 
   assert.deepEqual(order, order.slice().sort((a, b) => a - b)); assert.ok(order.every(i => i > -1));
   assert.ok(!key(page, 'tiles') && !key(page, 'review-line') && !key(page, 'finished-today'), 'the number row, the Review line and Finished are gone');
 });
+test('ORCH-4802: an open question stands before finished results, so the three rows never hide what holds up work', () => {
+  const list = [{id:'t1', key:'PIL-1', title:'Newsletter', status:'waiting', questions:[{id:'q1', text:'Which colour for 1?', options:['Blue', 'Green']}]},
+    ...['r1', 'r2', 'r3'].map(id => ({id, key:'PIL-' + id, title:'Result ' + id, status:'review'}))];
+  const c = homeCtx(list, [ask(1, 't1')], {review:cards(qcard('t1', true), rcard('r1'), rcard('r2'), rcard('r3')),
+    counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r1'}, {ticket:'r2'}, {ticket:'r3'}, {ticket:'t1', question:'q1'}]}, in_progress:[], not_started:[]}});
+  const needs = key(c.home(), 'needs-card');
+  assert.deepEqual(keys(needs, /^need-core:/).map(n => n.attrs['data-key']), ['need-core:q:t1:q1', 'need-core:review:r1', 'need-core:review:r2']);
+});
 test('Home A: with nothing blocked there is no Blocked card; the first row fills its suggested answer; nothing waiting says so', () => {
   const {tickets, rows} = BUSY();
   const calm = rows.filter(r => r.kind === 'question'), list = tickets.filter(t => !['t7'].includes(t.id));

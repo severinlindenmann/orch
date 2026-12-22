@@ -576,7 +576,8 @@ function spaceWaitRow({space:sp, n}) {
 }
 function needsCard(items, waiting, filled, spaces = []) {
   const rows = [];
-  for (const i of items) {
+  // ORCH-4802: an open question holds up work, so it stands before the finished results (each kept in the core's order)
+  for (const i of [...items].sort((a, b) => !!b.question - !!a.question)) {
     if (rows.length >= NEEDS_SHOWN) break;
     const fill = filled && !rows.length;
     // a result the Reviewer left for the person (stopped: reviewer:unsure) is its Check card on Review: a result row too

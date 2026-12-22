@@ -139,3 +139,7 @@ Home: the question is body text; answering moves the card out, the next one in, 
   update has waited six hours): how many changes, that it updates itself at the next quiet moment, why not now, and one
   "Update now" that opens Settings > About & updates. Same banner as the note after an update; it has no "Got it" and
   goes away when the update ran.
+
+## ORCH-4802
+
+- Needs you: an open question stands before finished results, so the three rows never hide what holds up work (uxcore-1).
