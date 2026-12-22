@@ -222,3 +222,17 @@ def test_only_the_cli_calls_take_back():
         p.name for p in src.rglob("*.py") if "take_back" in p.read_text(encoding="utf-8", errors="ignore")
     }
     assert hits <= {"tickets.py", "cli.py"}, hits
+
+
+def test_the_asker_settles_its_own_question_on_a_closed_ticket_and_nothing_else(tk, run):
+    """ORCH-4727: an alert whose ticket was closed moves to an open ticket; the old question is settled there.
+    The ticket stays closed, and another agent still changes nothing on it."""
+    root, tid = tk
+    q = _ask(run, tid)
+    assert run("ticket", "status", tid, "dropped", "--by", "human:x")[0] == 0
+    code, out, err = run("ask", tid, "--take-back", q["id"], "moved", "--json", "--by", "agent:y")
+    assert code == 2 and "closed" in out + err
+    assert _take(run, tid, q["id"], "moved")[0] == 0
+    t = tickets.load(root, tid)
+    assert t["status"] == "dropped" and t["questions"][0]["taken_back"]["reason"] == "moved"
+    assert run("log", tid, "more", "--by", "agent:x")[0] == 2
