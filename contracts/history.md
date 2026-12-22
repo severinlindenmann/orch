@@ -114,7 +114,9 @@ pages show it as a small tag with the add-on's name. Older lines have none and s
 `id`, `agent`, `started`; `ended` and `minutes` when the run ends (`runs.release`); `tasks` = the checklist items
 `orch check done` finished inside the run (`ORCH_RUN` names it). Only the core writes it (`tickets.run_started`,
 `tickets.run_ended`, `tickets.check_done`), without a new revision (a background note nobody edits); the last 50
-are kept. A run whose process died keeps no `ended`. Tickets from before have no `runs`; readers never require it.
+are kept. `minutes` is the helper's working time (pauses over 5 minutes left out, only this ticket's part of a shared
+conversation); where the agent tool keeps no conversation, the time from `started` to `ended`. A run whose process
+died keeps no `ended`. Tickets from before have no `runs`; readers never require it.
 
 ## The reserved label
 

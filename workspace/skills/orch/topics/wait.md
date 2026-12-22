@@ -21,3 +21,13 @@ time just to look whether a pull request merged or a ticket finished: every such
 Told to stand down or to stay out of a ticket: stop working on it and say so in one line. While another live
 session works on that ticket, orch sends you no reminders and starts no second helper on it. When nobody else
 does, mark it: `orch wait <id> --on "external:<who does it>"` (quiet, no reminders until it is cleared).
+
+**Take turns on a shared thing** (a signed-in browser, a mailbox, an app other helpers also change)
+
+    orch lock take browser:<name> --ticket <id>   # waits up to 90 s for its turn; exit 2 = still taken: do other steps, try again
+    orch lock free browser:<name>                 # right after the step, not at the end of the ticket
+    orch lock list                                # what is in use now; use the name that is already there
+
+Names: `browser:<name>`, `mailbox:<name>`, `deploy:<app>`. Take `deploy:<app>` before your first edit of an app's shared
+files and keep it until the deploy is out, so nobody ships your half-done files. A lock ends by itself after 15 minutes
+(`--for 1h`, at most 2h; take it again to keep it), when your session ends or when the ticket goes to Review.

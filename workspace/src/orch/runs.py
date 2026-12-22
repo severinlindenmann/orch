@@ -1742,6 +1742,18 @@ def _epic_plan(ticket: dict, root: Path) -> list[str]:
     ]
 
 
+def _model_plan(ticket: dict, root: Path) -> list[str]:
+    """ORCH-4716: a helper on orch's small pick judges its own plan (plan() picked just before, so read it
+    fresh)."""
+    from orch import modelpick
+
+    try:
+        line = modelpick.start_line(tickets.load(root, ticket["id"]), config.model_rules(root))
+    except Exception:  # the start goes on without the line rather than failing
+        return []
+    return [line] if line else []
+
+
 DRAFTS_MIN = 3
 
 
@@ -1958,7 +1970,8 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
     # gather first, then the tidy-up fills the ticket (ORCH-740)
     out[1:1] = _launcher_plan() + _prepare_plan(ticket, root)
     out[1:1] = (
-        _plan_first_plan(ticket)
+        _model_plan(ticket, root)
+        + _plan_first_plan(ticket)
         + _prepared_fresh_plan(ticket, root, agent)
         + _epic_plan(ticket, root)
         + _done_when_plan(ticket)
