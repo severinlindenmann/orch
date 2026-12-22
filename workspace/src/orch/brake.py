@@ -164,11 +164,17 @@ def check_start(root: Path, tid: str, by: str, count: bool = True) -> None:
     """Called by runs.start before anything is planned: refuse an automatic start while paused or over the
     cap; with count, count an automatic start that goes ahead (runs.start counts later, with count_start,
     once the start really began). A person's start passes untouched."""
+    from orch import crashstop
+
     if is_person(by):
+        with contextlib.suppress(Exception):  # ORCH-4721: a person's start ends the stop after two crashes
+            crashstop.clear(root, tid)
         return
     rec = paused(root)
     if rec is not None:
         raise Refused(paused_words(rec))
+    if crashstop.held(root, tid):
+        raise Refused(crashstop.REFUSED)
     msg = (
         f"This ticket already ran {CAP_PER_DAY} times on its own today; "
         "start it yourself or wait until tomorrow."
