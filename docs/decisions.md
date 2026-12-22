@@ -375,3 +375,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
   design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
   keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.
+- 2026-12-22 (ORCH-4914, owner pick A on q1): **one word and one place for where a subscription stops.** A percent of a
+  subscription is a stop ("stops at 90%", "no stop"), dollars of an API credit stay a limit. The stop is set in Change
+  rules on the Usage page; Settings, Your helper only links there. "How work is spread" is not shown until helper
+  starts use it. The command keeps its name (`orch usage limit`).
