@@ -277,6 +277,18 @@ function liveSubagentRow(x) {
     teaser:str(x.teaser), text:str(x.text), ...(tech && Object.keys(tech).length ? {tech} : {}),
     sub:str(x.key) || str(x.tech?.tool) || str(x.tech?.task) || str(x.at)};
 }
+// A command gets Run here only in the words of this workspace's own helper (ORCH-4701, security review): a ticket line
+// from another workspace, the relay or the phone is text, never something to run on this computer. Both signs must be
+// clean: how the line came in (chat_groups.py writes every other workspace's line with via "relay") and its writer (no
+// member of the shared chat, also one that left). A line without a known writer counts as foreign.
+function liveOwnHelper(e, g) {
+  const by = String(e?.by || '');
+  if (!/^agent:./.test(by) || /^agent:relay\b/.test(by) || ['relay', 'phone'].includes(e.via)) return false;
+  const name = by.slice(6).trim().toLowerCase();
+  return !(Array.isArray(g?.members) ? g.members : []).some(m => m && !m.host && String(m.name || '').trim().toLowerCase() === name);
+}
+// The parts of a row's words: commands only where they may be run (a row without a ticket line is the helper's own screen)
+function liveRowParts(r, text, g) { return !r.e || liveOwnHelper(r.e, g) ? liveCmdParts(text) : [{t:'text', text}]; }
 // ---- Run here (ORCH-4307, owner picked draft A on ORCH-4303): a command in a helper's message runs in a small
 // terminal right under it. These are the plain parts the page draws from (tested in tests/live_chat.test.js).
 // The parts of a helper's words with each command marked when the helper offers it only as a fallback: the words
@@ -868,12 +880,12 @@ function liveSubagentAsk(card, c) {
 // ORCH-4701: a chat line on the ticket, drawn from the line itself: who wrote it (a person, the phone, another
 // workspace's helper: ticketchat.js tcWho), its pictures and files (r.media, tcMedia) and the whole text.
 function liveLineRow(r, tid, stamp) {
-  const t = typeof ticketOf === 'function' ? ticketOf(tid) : null, who = tcWho(r.e, t ? tcGroupOf(t) : null), m = r.media || null;
+  const t = typeof ticketOf === 'function' ? ticketOf(tid) : null, group = t ? tcGroupOf(t) : null, who = tcWho(r.e, group), m = r.media || null;
   const name = r.w === 'y' ? r.who || (who.typed ? who.typed + ' (not signed in)' : 'You') : who.name === CHAT_HELPER ? 'Helper' : who.name;
   const text = (m ? m.text : tcPlain(r.e.text)).trim();
   const words = !text ? [] : r.w === 'y' ? [h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(text) : text)]
     : r.full ? [chatBody(text, {helper:true, summary:r.summary, who:name, when:stamp, key:'live-' + tid + '-' + r.at})]
-    : liveCmdParts(text).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old, r.at, p.fallback) : window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, p.text));
+    : liveRowParts(r, text, group).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old, r.at, p.fallback) : window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, p.text));
   return h('div', {className:'live-chat-msg', 'data-w':r.w, 'data-message-id':r.id || null},
     h('span', {className:'meta'}, [name, r.e.via === 'phone' && r.who !== 'Your phone' ? 'from your phone' : '', stamp].filter(Boolean).join(' · ')),
     ...words, m?.items.length ? window.UI.msgMedia(m.items, {scope:true}) : null);
@@ -908,7 +920,7 @@ function liveChatRow(r, tid = '') {
       : r.done ? h('span', {className:'meta msg-state sent', role:'status'}, 'You · Sent' + (stamp ? ' · ' + stamp : ''))
       : h('span', {className:'meta'}, (r.w === 'y' ? r.who || 'You' : 'Helper') + (stamp ? ' · ' + stamp : '')),
     ...(r.w === 'h' && r.full && typeof chatBody === 'function' ? [chatBody(r.full, {helper:true, summary:r.summary, who:'Your helper', when:stamp, key:'live-' + tid + '-' + r.at})]
-      : (r.w === 'h' && r.text ? liveCmdParts(r.text) : r.text ? [{t:'text', text:r.text}] : []).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old, r.at, p.fallback) : r.w === 'h' && window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text))),
+      : (r.w === 'h' && r.text ? liveRowParts(r, r.text, null) : r.text ? [{t:'text', text:r.text}] : []).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old, r.at, p.fallback) : r.w === 'h' && window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text))),
     r.ask ? h('span', {className:'meta'}, 'Answered: ' + r.ask) : null,
     liveChatFiles(tid, r.files),
     links.length ? h('div', {className:'live-links'}, links) : null,
