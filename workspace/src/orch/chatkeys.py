@@ -9,7 +9,7 @@ needles), so a log, a run's screen, a diagnose report or a chat text that holds 
 
 States: ready (the value is kept), ended (its time ran out, or the helper ended it: the value is gone),
 deleted (the person deleted it; Undo brings it back for UNDO_S seconds, after that the value is gone for
-good). A value whose time is over goes when its card is read, and at the helper watcher's next pass
+good). A value whose time is over goes when its card is read, and at the next background pass
 (`settle`, ORCH-4845) when nobody opens the chat."""
 
 from __future__ import annotations
@@ -118,8 +118,9 @@ def _settle(doc: dict, now: float) -> bool:
 
 
 def settle(root: Path, now: float | None = None) -> int:
-    """Drop every kept value whose time is over, read or not; how many went. The helper watcher's passes call
-    it (tend.run, tend.wakes), so a value never stays only because its chat is not opened again."""
+    """Drop every kept value whose time is over, read or not; how many went. The helper watcher's pass
+    (tend.run) and every pass of the background scheduler call it, so a value never stays only because its
+    chat is not opened again."""
     n = 0
     with contextlib.suppress(Refused, OSError):
         d = _dir(root, create=False)

@@ -42,9 +42,10 @@
   also while automation is paused.
 
 Every action is a line in the ticket's history. Nothing else happens while automation is paused
-(`orch pause`). No daemon: a repeating script runs the pass. A session with input still waiting to go in, a running
-command (a CI watcher, a test run), helpers of its own still running in the background, a question on its
-screen, or a person who typed to it in its window in the last bgwork.TALK_MINUTES is never touched (ORCH-267).
+(`orch pause`). No daemon: a repeating script runs the pass. A session with input still waiting to go in, a
+running command (a CI watcher, a test run), helpers of its own still running in the background, a question on
+its screen, or a person who typed to it in its window in the last bgwork.TALK_MINUTES is never touched
+(ORCH-267).
 """
 
 from __future__ import annotations
@@ -582,8 +583,6 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
     (a repeat set up by hand) started them, so in most workspaces a start-after wait never fired. The same
     rules as the full pass: nothing while paused or while the usage limit holds, a ticket starts once."""
     now = time.time() if now is None else now
-    if not dry_run:
-        chatkeys.settle(root, now)  # as in the full pass: also while paused
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": []}
     if limitstop.active(root, now) is not None:

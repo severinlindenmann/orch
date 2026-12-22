@@ -207,8 +207,7 @@ def _file(proj, cid):
     return (chatkeys._dir(proj, create=False) / f"{cid}.json").read_text()
 
 
-@pytest.mark.parametrize("look", [tend.run, tend.wakes])
-def test_the_watcher_drops_values_whose_time_is_over(proj, run, monkeypatch, look):
+def test_the_watcher_drops_values_whose_time_is_over(proj, run, monkeypatch):
     """ORCH-4845: nobody opens the chat again; the next watcher pass still takes the value out of the store,
     also while automation is paused."""
     _helper(proj, monkeypatch)
@@ -218,12 +217,12 @@ def test_the_watcher_drops_values_whose_time_is_over(proj, run, monkeypatch, loo
     _person(monkeypatch)
     chatkeys.delete(proj, deleted, "human:marco")
     brake.pause(proj, "human:marco")
-    look(proj)  # within the minute for Undo: nothing goes
+    tend.run(proj)  # within the minute for Undo: nothing goes
     assert PW in _file(proj, deleted) and PW in _file(proj, ended)
     later = time.time() + chatkeys.UNDO_S + 1
-    look(proj, dry_run=True, now=later)
+    tend.run(proj, dry_run=True, now=later)
     assert PW in _file(proj, deleted)  # a dry run changes nothing
-    look(proj, now=later)
+    tend.run(proj, now=later)
     assert PW not in _file(proj, deleted) and PW in _file(proj, ended)
-    look(proj, now=4100000000.0)
+    tend.run(proj, now=4100000000.0)
     assert PW not in _file(proj, ended) and PW in _file(proj, kept)
