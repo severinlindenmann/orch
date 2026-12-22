@@ -18,7 +18,7 @@
   // what the menu shows: the list, or one step; renaming and the "…" menu belong to the list
   const S = {step: null, form: null, renaming: null, renameText: null, rowMenu: null, arrived: [], find: '', hiddenOpen: false};
   let shownRows = [];  // the merged rows as drawn last (the row menu finds its row here)
-  let rel = null, relAt = 0, relBusy = false, lastState = null;  // the relay's list for this sign-in (/api/places)
+  let rel = null, relAt = 0, relBusy = false, relChange = 0, lastState = null;  // the relay's list for this sign-in (/api/places)
   const n = (tag, attrs = {}, ...kids) => {
     const node = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -110,9 +110,11 @@
   async function loadRel(force) {
     if (!P || relBusy || (!force && rel && now() - relAt < 60000)) return;
     relBusy = true;
+    const before = relChange;
     try {
       const res = await fetch('/api/places', {cache: 'no-store'});
-      if (res.ok) { rel = takeRel(await res.json()); relAt = rel && Array.isArray(rel.relay) ? now() : 0; if (menu) draw(); }  // no list yet: ask again at the next open
+      if (res.ok && before === relChange) {  // a Hide or Show ran meanwhile: this list may be from before it
+        rel = takeRel(await res.json()); relAt = rel && Array.isArray(rel.relay) ? now() : 0; if (menu) draw(); }  // no list yet: ask again at the next open
     } catch (_) { /* no list: the menu stays as it is */ } finally { relBusy = false; }
   }
   const relayMode = () => !!(P && rel && Array.isArray(rel.relay) && rel.relay.length);
@@ -183,6 +185,7 @@
     if (r.hide.local) return P.hideHere(null, r.hide.local, hidden);
     const row = rel && Array.isArray(rel.relay) ? rel.relay.find(x => x.id === r.hide.relay) : null;
     if (row) row.hidden = hidden;
+    relChange++;
     return true;
   }
   async function setHidden(r, hidden) {
@@ -190,10 +193,11 @@
     if (!mark(r, hidden)) { refused(); return; }
     draw();
     if (menu) (menu.querySelector('[data-testid=ws-hidden]') || menu.querySelector('[role=menuitem]'))?.focus();
-    if (r.hide.relay && !(await sendHidden(r.hide.relay, hidden))) {
+    const why = r.hide.relay ? await sendHidden(r.hide.relay, hidden) : null;
+    if (why) {
       mark(r, !hidden);
       draw();
-      toast('Could not ' + (hidden ? 'hide ' : 'show ') + r.name + '. Try again.');
+      toast(why);
       return;
     }
     if (hidden) {
@@ -204,8 +208,8 @@
   async function sendHidden(id, hidden) {
     try {
       const res = await fetch('/api/places/hidden', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id, hidden})});
-      return res.ok;
-    } catch (_) { return false; }
+      return res.ok ? null : ((await res.text()).slice(0, 200) || 'The change was not saved. Try again.');
+    } catch (_) { return 'The change was not saved. Try again.'; }
   }
 
   // The menu for a relay sign-in: one list, the find field from 7 rows on (the + beside it adds a place).

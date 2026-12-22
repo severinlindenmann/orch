@@ -345,3 +345,31 @@ test('merge: review guards: two relay workspaces on one address stay two; a save
   assert.equal(byName.length, 2);
   assert.equal(byName.filter(r => r.here).length, 1);
 });
+
+// ---- Hide (ORCH-4525)
+test('merge: hidden follows the relay, an older relay offers no Hide, and the current one is never hidden', () => {
+  const R = (id, name, extra) => Object.assign({id, name, current: false, online: true, dashboard_url: 'https://' + id + '.example.org'}, extra);
+  const rows = P.merge([R('a', 'Alpha', {current: true, hidden: true}), R('b', 'Beta', {hidden: true}), R('c', 'Gamma', {hidden: false}), R('d', 'Delta', {hidden: null})], [], [], {});
+  const by = Object.fromEntries(rows.map(r => [r.name, r]));
+  assert.equal(by.Alpha.hidden, false);
+  assert.equal(by.Alpha.shownAgain, true);
+  assert.deepEqual([by.Beta.hidden, by.Beta.hide, by.Beta.href], [true, {relay: 'b'}, 'https://b.example.org']);
+  assert.deepEqual([by.Gamma.hidden, by.Gamma.hide], [false, {relay: 'c'}]);
+  assert.deepEqual([by.Delta.hidden, by.Delta.hide], [false, null]);
+});
+
+test('merge: a workspace only this computer knows is hidden in this browser, until the relay lists it', () => {
+  const store = {v: {}, getItem(k) { return this.v[k] ?? null; }, setItem(k, v) { this.v[k] = v; }};
+  const local = [{name: 'Viki', folder: 'viki-invite', url: null}];
+  const key = P.merge([], local, [], {})[0].hide.local;
+  assert.equal(P.hideHere(store, key, true), true);
+  P.hideHere(store, key, true);
+  assert.deepEqual(P.hiddenHere(store), [key]);
+  assert.equal(P.merge([], local, [], {hiddenHere: P.hiddenHere(store)})[0].hidden, true);
+  const relay = [{id: 'v', name: 'Viki', current: false, online: true, dashboard_url: null, hidden: false}];
+  const rows = P.merge(relay, local, [], {hiddenHere: P.hiddenHere(store)});
+  assert.deepEqual([rows.length, rows[0].hidden, rows[0].hide], [1, false, {relay: 'v'}]);
+  P.hideHere(store, key, false);
+  assert.deepEqual(P.hiddenHere(store), []);
+  assert.deepEqual(P.hiddenHere({getItem: () => '{broken'}), []);
+});

@@ -44,6 +44,7 @@ class FakeRelay:
         self.down = False
         self.handover = "sh_test123"  # None: an older relay
         self.places_asked = []
+        self.hides = []
 
     def call_json(self, method, url, headers=None, body=None, timeout=120, redirects=True, retry=True):
         assert headers["X-Orch-Workspace"] == WS
@@ -73,6 +74,9 @@ class FakeRelay:
             row = {"id": "ws_a", "name": "Alpha", "icon": None, "color": "teal", "current": True}
             row.update(dashboard_url="https://alpha.example.org", online=True, last_seen=None, web_app=False)
             return 200, {"items": [row]}
+        if path == "/v1/signin/places/hidden":
+            self.hides.append(body)
+            return 200, {"id": body["workspace"], "hidden": body["hidden"]}
         if path == "/v1/signin/check":
             return 200, {"people": {pid: self.people.get(pid) for pid in body["people"]}}
         raise AssertionError(path)
@@ -663,7 +667,7 @@ def test_places_lists_the_relay_workspaces_for_a_relay_session(live):
     assert relay.places_asked == [{"handover": "sh_test123"}]
     assert "sh_test123" not in out.decode()  # the hand-over never reaches the page
     b.req("GET", "/api/places")
-    assert len(relay.places_asked) == 1  # kept for ten minutes
+    assert len(relay.places_asked) == 1  # kept for a minute
 
 
 def test_places_reads_with_the_session_cookie_alone(live):
@@ -709,3 +713,25 @@ def test_places_is_refused_from_another_site(live):
     }
     c.request("GET", "/api/places", None, h)
     assert c.getresponse().status == 403
+
+
+def test_hide_is_sent_for_the_signed_in_person_only_with_the_page_key(live):
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    _back(b, relay)
+    r, out = b.req("POST", "/api/places/hidden", {"id": "ws_a", "hidden": True})
+    assert (r.status, json.loads(out)) == (200, {"id": "ws_a", "hidden": True})
+    sent = [{"handover": "sh_test123", "workspace": "ws_a", "hidden": True}]
+    assert relay.hides == sent
+    for bad in ({}, {"id": "ws_a"}, {"id": "ws_a", "hidden": 1}, {"id": "../x", "hidden": True}):
+        r, _ = b.req("POST", "/api/places/hidden", bad)
+        assert r.status == 400, bad
+    r, _ = b.req("POST", "/api/places/hidden", {"id": "ws_a", "hidden": False}, origin=False)
+    assert r.status == 403
+    b.page = None  # the cookie alone is not enough to change something
+    r, _ = b.req("POST", "/api/places/hidden", {"id": "ws_a", "hidden": False})
+    assert r.status == 403
+    r, _ = Browser(port).req("POST", "/api/places/hidden", {"id": "ws_a", "hidden": False})
+    assert r.status in (401, 403)
+    assert relay.hides == sent
