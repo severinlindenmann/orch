@@ -55,6 +55,27 @@ def test_a_service_the_person_stopped_stays_stopped(cli, ws, fake, code):
     assert afterupdate.run(ws, first=True) == [] and fake.calls == []
 
 
+def test_a_copied_workspace_starts_nothing_by_itself(cli, ws, fake, code):
+    """Its state file says running, but this computer has no entry for it (another computer, a cloned folder)."""
+    _add(cli, "web")
+    _down(fake, "web")
+    fake.entry_path(fake.entries["web"]["spec"]).unlink()
+    code["id"] = "new"
+    assert afterupdate.run(ws, first=True) == [] and afterupdate.run(ws) == [] and fake.calls == []
+
+
+def test_windows_asks_task_scheduler_whether_it_is_set_up_here(monkeypatch):
+    from types import SimpleNamespace
+
+    from orch_services.drivers import windows
+
+    drv = windows.Windows.__new__(windows.Windows)
+    monkeypatch.setattr(windows, "task_name", lambda spec: "orch-x")
+    for rc, want in ((0, True), (1, False)):
+        monkeypatch.setattr(drv, "_run", lambda *a, r=rc: SimpleNamespace(returncode=r))
+        assert drv.installed(None) is want
+
+
 def test_a_job_that_finished_by_itself_is_not_run_again(cli, ws, fake, code):
     _add(cli, "once")
     fake.entries["once"]["running"] = False

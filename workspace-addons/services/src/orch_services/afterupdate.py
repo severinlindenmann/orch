@@ -9,7 +9,8 @@ with the code each service was last started or looked at with (`code` in the ser
   old code. Any other program is not orch's and keeps running untouched.
 A start or restart that did not work is tried again in the next rounds (`again` = tries left, `renew` = it still
 runs the old code). A service the person stopped is
-never started, and an adopted one ("Manage with orch") is the person's own entry and left alone."""
+never started, nor one that was never set up on this computer (a copied, synced or cloned workspace), and an adopted
+one ("Manage with orch") is the person's own entry and left alone."""
 
 from __future__ import annotations
 
@@ -85,6 +86,9 @@ def _one(root: Path, drv, rec: dict, wid: str, code: str | None) -> str | None:
         return None
     cli._same_kind(drv, rec)
     spec = cli._spec(root, rec, wid, strict=False)
+    if not drv.installed(spec):  # never set up on this computer: a copied workspace starts nothing by itself
+        settled()
+        return None
     st = drv.status(spec)
     up = st.running or st.starting
     if up and not renew:

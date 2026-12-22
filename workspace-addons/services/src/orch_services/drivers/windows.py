@@ -170,6 +170,10 @@ class Windows(Driver):
     def entry_path(self, spec: Spec) -> Path:
         return settings_path(spec)
 
+    def installed(self, spec: Spec) -> bool:
+        # the settings file lies in the workspace and may be a copy: ask Task Scheduler
+        return self._run("/Query", "/TN", task_name(spec)).returncode == 0
+
     def install(self, spec: Spec) -> None:
         self._write(spec)
 
