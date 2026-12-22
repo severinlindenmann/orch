@@ -1092,7 +1092,9 @@ def test_a_new_green_commit_replaces_the_open_merge_card(tk, run, gh):
     assert len(_look(root, 30_000.0)["questions"]) == 2 and gh.merges == []  # once, and nothing merged
 
 
-@pytest.mark.parametrize("how", ["release", "same", "answer lost", "files unread", "merged"])
+@pytest.mark.parametrize(
+    "how", ["release", "same", "answer lost", "files unread", "too many files", "merged"]
+)
 def test_a_merge_card_that_must_stay_is_left_alone(tk, run, gh, how):
     root, tid = tk
     FakeGh.tid = tid
@@ -1104,6 +1106,8 @@ def test_a_merge_card_that_must_stay_is_left_alone(tk, run, gh, how):
         gh.summary = None
     if how == "files unread":  # else the new card would lack the warning about a CI workflow
         gh.files = None
+    if how == "too many files":  # GitHub cuts the list at 300: a workflow may be behind it
+        gh.files = [{"filename": f"docs/{n}.md"} for n in range(300)]
     assert [q["id"] for q in _open(_look(root))] == ["q1"]
 
 

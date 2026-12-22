@@ -768,6 +768,11 @@ def _whole_texts(read, gh: str, repo: str, head: str, files: list) -> dict:
     return out
 
 
+COMPARE_MAX = (
+    300  # GitHub's compare lists no more files than this: a workflow file may be missing from a full list
+)
+
+
 def workflow_check(url: str, head: str, own: bool = False, must_read: bool = False) -> dict | None:
     """check_workflows() for exactly the commit `head` of the pull request at `url` (GitHub's compare of its
     base branch with that commit, and each changed workflow read whole at that commit), read-only with
@@ -797,7 +802,7 @@ def workflow_check(url: str, head: str, own: bool = False, must_read: bool = Fal
             isinstance(f, dict) and (_is_ci(f.get("filename")) or _is_ci(f.get("previous_filename")))
             for f in files
         ):
-            return None
+            return unread() if len(files) >= COMPARE_MAX else None
         whole = _whole_texts(read, gh, repo, head, files)
     except GitHubUnreachable:
         if own or must_read:  # ORCH-1415: a blip here would skip the review and make the merge look refused
