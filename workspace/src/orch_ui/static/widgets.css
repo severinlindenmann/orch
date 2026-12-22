@@ -986,6 +986,12 @@ a.helper-title:hover{text-decoration:underline}
   body:has(>.tabbar):not(:has(.sidebar[data-open=true])) .topbar .menu-open-only{display:none}
   body:has(>.tabbar):not(:has(.sidebar[data-open=true])) .topbar-actions{margin-left:auto}
   body:has(>.tabbar):not(:has(.sidebar[data-open=true])) .topbar-search:not([hidden]){display:inline-flex}
+  /* ORCH-4802: More does not repeat what is a tab below it, so the pages only it reaches come first */
+  body:has(>.tabbar [data-tab=home]) .sidebar a.nav-item[data-tab-twin=home],
+  body:has(>.tabbar [data-tab=tickets]) .sidebar a.nav-item[data-tab-twin=tickets],
+  body:has(>.tabbar [data-tab=inbox]) .sidebar a.nav-item[data-tab-twin=inbox],
+  body:has(>.tabbar [data-tab=review]) .sidebar a.nav-item[data-tab-twin=review],
+  body:has(>.tabbar [data-tab=live]) .sidebar a.nav-item[data-tab-twin=live]{display:none}
   body:has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s7) + env(safe-area-inset-bottom))}
   body:has(>.tabbar) .toasts{bottom:calc(var(--touch) + var(--s4) + env(safe-area-inset-bottom))}
 }

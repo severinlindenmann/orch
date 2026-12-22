@@ -146,3 +146,4 @@ Home: the question is body text; answering moves the card out, the next one in, 
 - A result row is headed by its ticket; the second line says what waits ("Result ready" and its first sentence, or the card's own need) (uxcore-5).
 - Comment opens the result's card on Review with the comment box open and focused (uxcore-9).
 - Monitor's hold row says why new helpers wait and what happens next, with Open Monitor (uxcore-12).
+- Phone: More leaves out the pages that are tabs at the bottom (uxcore-13, open home.html at 390 and tap More).

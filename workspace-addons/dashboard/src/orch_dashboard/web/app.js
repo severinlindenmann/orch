@@ -277,7 +277,8 @@ const inboxWaitingWords = () => { const n = state?.inbox?.waiting || 0; return n
 function navEntry(here, url, text, glyph, tail = null) {
   // The spoken name starts with the words on screen and then says the count ("Review, 1 needs you"; label in name, #2243)
   const said = tail ? (tail.getAttribute?.('aria-label') || tail.textContent || '').trim() : '';
-  return h('a', {className:'nav-item', href:url, 'aria-label':said ? text + ', ' + said : text, 'aria-current':here === url ? 'page' : null}, NAV_ICON[glyph] ? navIcon(glyph) : iconEl(glyph), h('span', {className:'nav-label'}, text), tail);
+  const twin = ['#home', '#tickets', '#inbox', '#review'].includes(url) ? url.slice(1) : null;  // ORCH-4802: a phone tab too
+  return h('a', {className:'nav-item', 'data-tab-twin':twin, href:url, 'aria-label':said ? text + ', ' + said : text, 'aria-current':here === url ? 'page' : null}, NAV_ICON[glyph] ? navIcon(glyph) : iconEl(glyph), h('span', {className:'nav-label'}, text), tail);
 }
 // The menu before the state is there (report r-1118-2330, ORCH-692): on a busy machine the first state can take
 // seconds after 'orch start', and the menu stayed empty until then. Home, Tickets and Review never depend on the
@@ -646,7 +647,9 @@ function pulseNav(navLink) {
 }
 function liveNav(navLink) {
   const live = menuPages().find(a => a.page?.live_session === true);
-  return live ? navLink('#addon/' + encodeURIComponent(live.name), addonLabel(live), live.dashboard?.icon || live.icon || 'target', liveWorkingTail()) : null;
+  const link = live ? navLink('#addon/' + encodeURIComponent(live.name), addonLabel(live), live.dashboard?.icon || live.icon || 'target', liveWorkingTail()) : null;
+  link?.setAttribute?.('data-tab-twin', 'live');  // ORCH-4802: on a phone More leaves it out while Live is a tab
+  return link;
 }
 // Add-ons in the menu (ORCH-1184, D2 A; O-34): the ones the person keeps, in their order, then More (n) that unfolds
 // the rest in place. No row edits the list: each row can be dragged and has its own '…' (a snapshot shows plain rows).

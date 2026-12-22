@@ -171,3 +171,13 @@ test('E2E r12 #24: a workspace thread header wraps its description above the tag
   const chatCss = fs.readFileSync(path.join(WEB, 'pages', 'chat.css'), 'utf8');
   assert.match(chatCss, /@media\(max-width:899px\)\{[\s\S]*\.chat-page \.chat-head-meta\{flex-direction:column;align-items:flex-start;white-space:normal\}/);
 });
+
+test('ORCH-4802: More leaves out the pages that are tabs, only while each is a tab and only on a phone', () => {
+  const phone = widgetsCss.slice(widgetsCss.indexOf('More does not repeat'));
+  for (const tab of ['home', 'tickets', 'inbox', 'review']) assert.ok(phone.includes(`body:has(>.tabbar [data-tab=${tab}]) .sidebar a.nav-item[data-tab-twin=${tab}],`), tab);
+  assert.ok(phone.includes('a.nav-item[data-tab-twin=live]{display:none}'));
+  assert.match(appSrc, /'data-tab-twin':twin/);
+  assert.match(appSrc, /setAttribute\?\.\('data-tab-twin', 'live'\)/);
+  const before = widgetsCss.slice(0, widgetsCss.indexOf('More does not repeat'));
+  assert.ok(before.lastIndexOf('@media(max-width:720px)') > before.lastIndexOf('@media(min-width'), 'the rule sits in the phone block');
+});
