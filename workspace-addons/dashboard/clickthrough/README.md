@@ -39,7 +39,7 @@ because the page never sends it.
   Start an add-on's page server from the page (its Start button), not with `orch(...)`: a server started by a
   short-lived orch would call an orch that is already gone;
 - an `orch` program first on PATH that is this checkout's orch (an add-on page such as Factory's calls orch by name);
-- an MCP server that wants a sign-in, with its own sign-in server (https on 127.0.0.1, a certificate only this run
+- an MCP server that wants a sign-in, with its own sign-in server (https on 127.0.0.1, a key pair only this run
   trusts; address in `standins.mcp`): the click-through plays its sign-in page in the browser;
 - `ORCH_REPO` is this checkout, so "the newest orch" is read from here. An update or an uninstall then stops with
   a plain reason (this demo runs orch from its source folder, not from an installed tool folder).
