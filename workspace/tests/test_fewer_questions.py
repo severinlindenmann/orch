@@ -141,6 +141,105 @@ def test_a_taken_back_question_can_be_asked_again(tk, run):
     assert questions(root, tid)[1]["answer"] is None
 
 
+@pytest.mark.parametrize("said", ["Once", "Always", "No"])
+def test_a_permission_is_asked_each_time(tk, run, said):
+    """ORCH-4792: a one-time yes counts once, not for the next 12 hours."""
+    root, tid = tk
+    for n in (1, 2):
+        out = ask(run, tid, "May I post it?", ("Once", "Always", "No"))
+        assert f"Asked q{n}" in out and "Not asked again" not in out
+        answer(root, tid, f"q{n}", said)
+
+
+@pytest.fixture
+def phone(monkeypatch):
+    """The phone question as `orch ask --phone` sends it, without a relay: (question id, previews, scope)."""
+    from orch import addons, cli_clients, relay
+
+    sent = []
+    real = addons.active
+    monkeypatch.setattr(addons, "active", lambda root, *a, **kw: {**dict.fromkeys(real(root)), "relay": None})
+    monkeypatch.setattr(relay, "no_phone", lambda *a, **kw: False)
+    monkeypatch.setattr(
+        cli_clients,
+        "send_phone_question",
+        lambda root, tid, q, previews=None, scope=None: sent.append((q["id"], previews, scope)),
+    )
+    return sent
+
+
+def test_a_yes_never_covers_a_preview_the_person_did_not_see(tk, run, phone, validate):
+    root, tid = tk
+    a, b = ("--phone", "--preview", "Yes=a_" + "a" * 12), ("--phone", "--preview", "Yes=a_" + "b" * 12)
+    post = ("Publish the post?", ("Yes", "No"))
+    ask(run, tid, *post)
+    answer(root, tid, "q1", "Yes")
+    assert "Not asked again: q1" in ask(run, tid, *post, "--phone")  # no preview: as any answered question
+    ask(run, tid, *post, *a)
+    answer(root, tid, "q2", "Yes")
+    ask(run, tid, *post, *b)  # another preview
+    answer(root, tid, "q3", "Yes")
+    ask(run, tid, *post)  # the yes was to what the preview showed
+    assert [(q["id"], q.get("previewed")) for q in questions(root, tid)] == [
+        ("q1", None),
+        ("q2", True),
+        ("q3", True),
+        ("q4", None),
+    ]
+    assert [(i, p) for i, p, _ in phone] == [("q2", [a[2]]), ("q3", [b[2]])]
+    validate(tickets.load(root, tid))
+
+
+@pytest.mark.parametrize(
+    ("options", "permission"),
+    [
+        (("Allow once", "Always", "No"), True),
+        (("Allow this task", "Decline"), True),
+        (("Yes, just once", "No"), True),
+        (("Once", "Daily", "Weekly"), False),
+        (("Yes", "No"), False),
+    ],
+)
+def test_which_questions_are_a_permission(options, permission):
+    assert tickets._permission_question(options) is permission
+
+
+def test_an_answer_stripped_of_its_preview_mark_does_not_count(tk, run, phone):
+    root, tid = tk
+    same = {"text": "Publish the post?", "options": ["Yes", "No"]}
+    ask(run, tid, *same.values(), "--phone", "--preview", "Yes=a_" + "a" * 12)
+    answer(root, tid, "q1", "Yes")
+    q = questions(root, tid)[0]
+    bare = {k: v for k, v in q.items() if k != "previewed"}
+    assert tickets.history._digest("answers", q) != tickets.history._digest("answers", bare)
+
+
+def test_a_plain_ask_does_not_wait_on_an_open_preview(tk, run, phone):
+    root, tid = tk
+    post = ("Publish the post?", ("Yes", "No"))
+    ask(run, tid, *post, "--phone", "--preview", "Yes=a_" + "a" * 12)
+    ask(run, tid, *post)
+    q1, q2 = questions(root, tid)
+    assert q1["taken_back"] and q2["answer"] is None and "previewed" not in q2
+
+
+def test_an_open_question_with_another_preview_makes_room(tk, run, phone):
+    root, tid = tk
+    post = ("Publish the post?", ("Yes", "No"), "--phone", "--preview")
+    ask(run, tid, *post, "Yes=a_" + "a" * 12)
+    ask(run, tid, *post, "Yes=a_" + "b" * 12)
+    q1, q2 = questions(root, tid)
+    assert q1["taken_back"] and q2["answer"] is None and [i for i, *_ in phone] == ["q1", "q2"]
+
+
+def test_a_scope_is_asked_each_time(tk, run, phone):
+    root, tid = tk
+    for n, scope in enumerate(("this post", "every post"), 1):
+        ask(run, tid, "May I post it?", ("Once", "Always", "No"), "--phone", "--scope", scope)
+        answer(root, tid, f"q{n}", "Once")
+    assert [s for *_, s in phone] == ["this post", "every post"]
+
+
 # ---- outdated questions leave by themselves
 
 

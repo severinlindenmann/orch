@@ -5420,10 +5420,14 @@ def ask(
     from_ticket: str | None = None,
     start_when: dict | None = None,
     reuse_answer: bool = False,
+    previewed: bool = False,
     instead_of: tuple[str, str, str] | None = None,
 ) -> tuple[dict, dict]:
     """reuse_answer (ORCH-4722, only the CLI for a helper's plain question): the same question the person
     answered a short while ago is not asked again; the answered question is returned (standing_answer).
+    previewed (ORCH-4792, only the CLI for --preview and --scope): the phone shows more than the question
+    holds. It is asked anew each time (an open one of the same helper makes room) and marked, so its answer
+    never stands for a later question.
     instead_of (ORCH-4722, only mergecards.renew): (question id, its digest, why): that open question is taken
     back in the same write, so the person always has exactly one of the two; refused when it changed.
     check: the step the question belongs to; several only for the one won't-do question about all of them.
@@ -5568,6 +5572,7 @@ def ask(
         for old in ticket["questions"]:  # the same open question is not asked twice
             if (
                 old["answer"] is None
+                and not (previewed or old.get("previewed"))  # another preview, or none (ORCH-4792)
                 and old["text"] == text.strip()
                 and old["options"] == list(options)
                 and old.get("ideas") == ideas
@@ -5580,7 +5585,7 @@ def ask(
         shown_facts = facts
         if plain and cids and not facts and _wont_do_canon(cids).fullmatch(text.strip()):
             shown_facts = _step_names(ticket, cids)
-        if plain and reuse_answer:
+        if plain and reuse_answer and not previewed:
             new = {
                 "text": text,
                 "options": options,
@@ -5635,6 +5640,8 @@ def ask(
             q["facts"] = shown_facts
         if quoted:  # RULE A, as because (ORCH-2183)
             q["said"] = quoted
+        if previewed:  # RULE A (ORCH-4792)
+            q["previewed"] = True
         if due_at:  # RULE A (ORCH-2184)
             q["due"] = due_at
         if from_ticket and from_ticket != ticket["id"]:  # RULE A (ORCH-2509): the asking helper's ticket
@@ -5691,12 +5698,28 @@ def _plain_question(q: dict) -> bool:
     return q.get("kind") in (None, "plain") and not any(q.get(k) for k in ("action", "card", "ideas"))
 
 
+def _permission_question(options) -> bool:
+    """A question for a permission: a one-time answer next to an always or a no, in the words of the allow
+    questions (relay.allow_choice: Once, Allow once, Allow this task, Decline, ...) or a helper's own ("Yes,
+    just once"). Each time is its own."""
+    from orch import relay
+
+    once = lasting = False
+    for o in options or []:
+        kind, words = relay.allow_choice(o), set(re.findall(r"\w+", str(o).casefold()))
+        once = once or kind == "once" or "once" in words
+        lasting = lasting or kind in ("always", "no") or bool(words & {"always", "no", "never"})
+    return once and lasting
+
+
 def standing_answer(root: Path, ticket: dict, asked: dict) -> dict | None:
     """ORCH-4722: the question on this ticket that was the same as `asked` (text, options, steps, because,
     if_wait, facts, said) and was answered with one of its options less than ANSWER_STANDS ago, else None.
     Only the newest one in the same words counts, and only when the person saw all of it as it is asked now:
     a yes never covers new facts. Words of the person's own ("ask me later") are no such answer, nor is one a
-    helper gave itself, and a ticket on a schedule asks for each run anew (yesterday's yes is not today's)."""
+    helper gave itself, and a ticket on a schedule asks for each run anew (yesterday's yes is not today's).
+    A permission counts for the one time it was given, and a question whose phone card showed a preview does
+    not count: what the preview was is not known here (ORCH-4792)."""
     from orch import addons
 
     def seen(q: dict) -> tuple:
@@ -5705,12 +5728,16 @@ def standing_answer(root: Path, ticket: dict, asked: dict) -> dict | None:
 
     if not asked.get("options") or asked.get("said") or addons.scheduled_by_addon(ticket):
         return None
+    if _permission_question(asked["options"]):
+        return None
     ticket = history.shown_ticket(
         root, ticket
     )  # who answered, as proven: a synced or forged name is no person
     rows = [q for q in ticket.get("questions") or [] if _same_words(q.get("text"), asked["text"])]
     q = next((q for q in reversed(rows) if q.get("answer") is not None and not q.get("taken_back")), None)
     if q is None or not _plain_question(q) or q.get("said") or seen(q) != seen(asked):
+        return None
+    if q.get("previewed"):
         return None
     if not (str(q.get("answered_by") or "").startswith("human:") or q.get("answered_by") == REVIEWER):
         return None

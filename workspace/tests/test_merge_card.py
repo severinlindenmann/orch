@@ -1126,6 +1126,8 @@ def test_the_new_card_says_nothing_the_helper_said_about_the_old_commit(tk, run,
         "It waits",
         "--due",
         "2099-01-01T08:00:00Z",
+        "--why",
+        "It only fixes the export",
     )
     assert _ask(run, tid, *said)[0] == 0
     _moved(gh, GREEN)
@@ -1135,6 +1137,7 @@ def test_the_new_card_says_nothing_the_helper_said_about_the_old_commit(tk, run,
     assert q["id"] == "q2" and "due" not in q  # a passed deadline is not asked for again
     assert (q["if_wait"], q["card"]["then"]) == ("It waits", "Release 27 goes to main.")
     assert q["recommended"] is None and len(q["facts"]) == 1 and "New commits" in q["facts"][0]
+    assert q["card"]["why"].startswith("Your click merges it")  # orch's own reason (ORCH-4792)
 
 
 def test_the_new_card_warns_about_a_workflow_the_new_commit_changes(tk, run, gh):

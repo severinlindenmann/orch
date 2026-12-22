@@ -2457,6 +2457,7 @@ def run(args: argparse.Namespace) -> None:
                 else None,
                 from_ticket=_asking_ticket(root),
                 reuse_answer=not args.kind and not args.action and tickets._agent_actor(by()),
+                previewed=bool(args.preview or args.scope),
             )
             if q.get("answer") is not None:  # ORCH-4722: the person said it already: no second card
                 _out(

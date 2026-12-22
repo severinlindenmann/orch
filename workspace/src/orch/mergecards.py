@@ -38,7 +38,7 @@ def open_cards(tickets_: list[dict]) -> list[tuple[str, dict, str]]:
 def renew(root: Path, tid: str, q: dict, url: str, seen: dict) -> bool:
     """Replace the card when GitHub (`seen`, ghmerge.checks) shows a newer commit with green checks. The new
     card takes the old one's place in one write, so there is always exactly one. What the helper said about
-    the old commit (its suggestion and facts) is not repeated for the new one."""
+    the old commit (its reason, suggestion and facts) is not repeated for the new one."""
     from orch import cli_review, review
 
     head = seen.get("head")
@@ -50,8 +50,7 @@ def renew(root: Path, tid: str, q: dict, url: str, seen: dict) -> bool:
             return False
         wf = ghmerge.workflow_check(url, head, must_read=True)  # not readable: no card without its warning
         new = {**q["card"], "preview": cli_review.merge_preview(root, url, head, info, wf)}
-        if new.get("why") in cli_review.MERGE_WHY.values():  # orch's own words, not the helper's
-            new["why"] = cli_review.MERGE_WHY[bool(wf)]
+        new["why"] = cli_review.MERGE_WHY[bool(wf)]  # orch's own reason, never the helper's old one
         card, shown = review.prepare_card(root, tid, new)
         links = [x for x in q.get("links") or [] if x.get("label") != cli_review.WORKFLOW_LINK]
         kept = {k: q[k] for k in ("group", "if_wait") if q.get(k)}
