@@ -92,16 +92,15 @@ class Handler(SimpleHTTPRequestHandler):
         asked = super().translate_path(self.path)
         path = os.path.realpath(asked)
         bad = not self._allowed(asked)
-        served = path
+        served = [path]
         if not bad and os.path.isdir(path):
-            for index in self.index_pages:
-                page = os.path.join(path, index)
-                if os.path.lexists(page):
-                    bad = not self._allowed(page)
-                    served = os.path.realpath(page)
-                    break
-        if not bad and os.path.isfile(served):  # mac.md §2.1: a file from the person's Mac is not shared
-            bad = from_mac(self.workspace, Path(served))
+            # every index page there, not only the first: which one is sent is decided below, by Python's server
+            pages = [os.path.join(path, index) for index in self.index_pages]
+            pages = [page for page in pages if os.path.lexists(page)]
+            bad = not all(self._allowed(page) for page in pages)
+            served = [os.path.realpath(page) for page in pages]
+        if not bad:  # mac.md §2.1: a file from the person's Mac is not shared
+            bad = any(from_mac(self.workspace, Path(p)) for p in served if os.path.isfile(p))
         if bad:
             self.send_error(404)
             return None

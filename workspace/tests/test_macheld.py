@@ -232,12 +232,15 @@ def test_the_output_of_a_check_is_no_mac_file(proj, run, new_ticket):
     assert run(*args)[0] == 0
 
 
-@pytest.mark.parametrize("cmd", ["new", "edit", "found"])
+@pytest.mark.parametrize("cmd", ["new", "edit", "found", "inbox"])
 def test_a_mac_file_piped_into_a_ticket_is_held(proj, run, new_ticket, monkeypatch, cmd):
     tid = new_ticket()
     if cmd == "found":
         doc = {"sources": [{"name": "notes", "lines": "one line"}], "facts": [SECRET_WORDS]}
         args = ("ticket", "found", tid)
+    elif cmd == "inbox":
+        doc = {"words": SECRET_WORDS}
+        args = ("inbox", "drop", "--text-stdin")
     else:
         doc = {"title": "A title", "note": SECRET_WORDS}
         args = (
