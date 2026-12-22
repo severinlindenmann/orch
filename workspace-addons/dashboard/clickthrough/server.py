@@ -192,6 +192,7 @@ def seed() -> dict:
         "browse",
         "insights",
         "skills",
+        "usage",
     ]
     addons.registry_path().write_text(
         json.dumps([{"name": n, "source": "built-in", "version": "0.1.0"} for n in names])
@@ -361,6 +362,25 @@ def standin_relay() -> fakes.Fake:
     f.snapshot["workspaces"]["workspaces"] += [keyed_workspace(*w) for w in KEYED]
     f.snapshot["workspaces"]["phones"] = [{"id": "ph_anna000001", "name": "Anna's phone", "online": True}]
     f.route("POST", "/v1/heartbeat", lambda m, q, b: (200, {}))
+    # ORCH-4577: one receiver of this workspace's updates (Going out on the Webhooks page): its last delivery failed
+    ago = lambda secs: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - secs))
+    f.subscribers = [
+        {
+            "id": "sub_report0001",
+            "name": "Reporting script",
+            "kinds": {"updates": True, "questions": False, "results": True, "files": False},
+            "created_at": ago(20 * 86400),
+            "mode": "push",
+            "state": "failing",
+            "fails_in_a_row": 1,
+            "last_ok_at": ago(5 * 3600),
+            "last_at": ago(2 * 3600),
+            "deliveries": [
+                {"at": ago(2 * 3600), "what": "Update on a ticket", "ok": False, "status": "no_answer"},
+                {"at": ago(5 * 3600), "what": "Result of a ticket", "ok": True, "status": "ok"},
+            ],
+        }
+    ]
     return f
 
 

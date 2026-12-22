@@ -95,7 +95,7 @@ def test_an_empty_title_is_refused(ws, run):
 
 
 def test_too_long_is_refused(ws, run):
-    big = _texts(title="T", note="x" * (1024 * 1024))
+    big = _texts(title="T", note="x" * (3 * 1024 * 1024))  # ORCH-4312: 3 MB for a new ticket (a long text)
     code, out, err = run("ticket", "new", "--texts-stdin", stdin=big)
     assert code == 2 and "too long" in out + err
 

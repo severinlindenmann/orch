@@ -103,7 +103,7 @@ def set_name_ok(var: str) -> bool:
 
 # allowlist: the other files of the key folder have other owners; checks = login checks (health.py),
 # watch = the scheduled health checks and clean-up (doctorpass.py)
-RECORDS = frozenset({"relay", "dev", "checks", "watch"})
+RECORDS = frozenset({"relay", "dev", "checks", "watch", "mcp"})  # mcp: a person's OKs (mcplist.py)
 
 TOO_SHORT = "This key is too short to hide safely in records: at least 8 characters."
 BAD_NAME = "A key name uses letters, digits, dot, dash and underscore, and starts with a letter or digit."
@@ -812,4 +812,10 @@ def all_needles(root: Path) -> dict[str, str | dict | list]:
     from orch import signkey  # this workspace's signing key: never shown, never sent (signkey.py)
 
     out.update(signkey.needles(root))
+    from orch import mcpsignin  # MCP sign-in tokens (ORCH-4406): tokens in the key store's mcp/ folder
+
+    out.update(mcpsignin.needles(root))
+    from orch import chatkeys  # passwords and keys a helper kept for a card in Chat (ORCH-4590)
+
+    out.update(chatkeys.needles(root))
     return out

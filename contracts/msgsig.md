@@ -28,7 +28,7 @@ of the list).
 
 **What is signed.** The sender writes the message once as UTF-8 JSON bytes (the *signed bytes*) and signs
 `"orch-sig-v1" 0x00 <purpose> 0x00 <signed bytes>`, purpose one of `msg`, `report`, `key-rotate`,
-`key-withdraw`. Nothing is put into a canonical form: the receiver checks the exact bytes and then reads only them.
+`key-withdraw`, and `seal-key` (ORCH-4450, version 2 below). Nothing is put into a canonical form: the receiver checks the exact bytes and then reads only them.
 Bodies for `report`, `key-rotate` and `key-withdraw` are defined with their tickets. They use the same envelope
 and strict reading rules.
 
@@ -181,3 +181,74 @@ A state the relay wrote itself (`relay`, no envelope) about another workspace's 
 workspace's unsigned message: it is never counted against that workspace. A held v2 command is dropped on Accept
 like a held `delegate` or `start`. Code: `msgtrust._check_v2`; tests: `workspace/tests/test_msgtrust.py`, e2e
 MSG-N.
+
+## Version 2 (P-256, a Mac's keys; ORCH-4450)
+
+orch Companion keeps a Mac's keys in the Secure Enclave, which holds only P-256 keys. So signed messages get a second
+version for the Mac, `sig_v` 2. Everything else of this file stays as it is: the signed bytes, the purposes, the
+strict reading, the order of the checks and the codes. Only the key and the signature differ. Code:
+`relay/src/macsig.rs` (the workspace and the app follow with their tickets). Shared test examples:
+`vectors/msgsig-v2-p256.json`, made by `scripts/gen_mac_vectors.py` (never edited by hand; the expected result is
+written per case, so each side is tested against this contract and not against another side). The keys in the file
+are test keys made from public labels.
+
+**Key.** ECDSA on P-256 (secp256r1), the **sign key** of the Mac, 33 bytes SEC1 **compressed** (prefix `02` or `03`),
+on the wire as base64url without padding. Refused: any other length, an uncompressed key (65 bytes), a prefix other
+than `02`/`03`, an x with no point on the curve. The Mac has a second P-256 key, the **seal key** (key agreement, 65
+bytes SEC1 uncompressed, prefix `04`, on the curve). It never signs; it appears only in a seal-key statement.
+- `key_id` = the first 8 bytes of SHA-256("p256" ‖ key) as 16 lowercase hex characters (the tag takes the place of
+  "ed25519"). It only finds the key; trust is always the full key.
+- Fingerprint = the first 160 bits of the same hash in Crockford base32, 8 groups of 4, as in v1.
+
+**Signature.** ECDSA with SHA-256 over the signing input of v1 (`"orch-sig-v1" 0x00 <purpose> 0x00 <signed bytes>`).
+64 bytes `r ‖ s`, each 32 bytes big-endian (the P1363 form, never DER), base64url without padding (86 characters).
+`r` and `s` must be in 1 to n-1, and **s must be low** (`s ≤ n/2`): the signer turns a high `s` into `n - s`, the
+verifier refuses a high `s`. So one message has one valid signature, and a retry that resends the same bytes is a
+`duplicate`, never a `replayed` (step 6 of the table above). Wycheproof's `ecdsa_secp256r1_sha256_p1363_test.json` is the library test; the
+vectors file adds the cases of this contract (`raw`: `high_s`, `r_zero`, `s_zero`, `r_equals_n`, `r_above_n`, lengths
+63 and 65, a key not on the curve, an uncompressed key, a bad prefix, and more).
+
+**Envelope.** As v1 with `"sig_v": 2` and the v2 `key_id`: exactly the fields `sig_v`, `key_id`, `signed`, `sig`.
+There is **no `relay_meta`**: any other field is `bad_envelope`. `sig_v` 1 for a P-256 key id, `sig_v` 3, an 85 or 87
+character `sig`, padding, characters outside base64url, an uppercase or short `key_id` → `bad_envelope`. The signed bytes
+are 2..262144 bytes as in v1. Order of the checks as in v1: envelope, key id (`unknown_key`), signature
+(`bad_signature`), then the strict reading (`bad_json`, `bad_field`).
+
+**Who may use it.** The relay accepts `sig_v` 2 **only from `computer` devices** (a Mac), on the Mac routes of
+relay-api.md "A person's Mac", and only with the sign key the relay registered at the Mac's sign-in. Everywhere else
+`sig_v` 1 stays the only version (`bad_envelope` for `sig_v` 2). A Mac's messages use the purposes `msg` and
+`seal-key`. A workspace keeps its Ed25519 key.
+
+**Purpose `seal-key`** (new, both versions) signs a **statement** that certifies a seal key, so a key for sealing
+(`mac.md` §1) is always vouched for by a key a person checked. Strict reading, exactly these fields, `v` 1,
+`created_ms` an integer > 0, `seal` 65 bytes SEC1 uncompressed on the curve (base64url):
+
+| Side | Signed by | Signed bytes |
+|---|---|---|
+| a Mac | its P-256 sign key, `sig_v` 2 | `{"v":1,"device":"ph_…","seal":"<65 bytes>","created_ms":…}` (`device` = the Mac) |
+| a workspace | its Ed25519 key, `sig_v` 1 | `{"v":1,"ws":"ws_…","name":"<1-80 characters, no control characters>","seal":"<65 bytes>","created_ms":…}` (`ws` = the workspace; the name is signed, so the relay cannot rename a workspace) |
+
+A statement signed for another purpose (`msg`), for another `device` or `ws`, with a compressed or off-curve seal key,
+or by a P-256 key for a workspace is refused. A receiver takes only a statement with a **higher** `created_ms` than
+the one it holds (no rollback); the same bytes again are a no-op. Vectors: `seal_statements` (`mac_good`,
+`mac_changed_after_signing`, `mac_signed_by_other_device`, `mac_seal_compressed`, `mac_seal_not_on_curve`,
+`mac_wrong_purpose`, `workspace_good`, `workspace_name_swapped`, `workspace_signed_by_p256`).
+
+**Signed calls (`X-Orch-Mac-Sig`).** Every call of a Mac to the relay carries `X-Orch-Mac-Sig: t=<unix seconds>,sig=<base64url, 64 bytes>`.
+The signature is ECDSA P-256 / SHA-256 (low S) **directly** over these bytes, joined by one `0x00` byte, **without** the
+`orch-sig-v1` prefix (a call text can never be read as a message):
+
+```
+"orch-mac-req" 0x00 <relay origin> 0x00 <method> 0x00 <path and query> 0x00 <SHA-256 of the body, 64 lowercase hex> 0x00 <t>
+```
+
+`<relay origin>` = the relay's public address with no trailing `/`; `<method>` as sent (`GET`, `POST`, `PUT`);
+`<path and query>` exactly as sent; the body hash of a call without a body is that of the empty text
+(`e3b0c442…b855`); `<t>` the same decimal number as in the header. The relay refuses a `t` more than 60 s from its
+clock, a wrong signature and a signature it saw in the last 2 minutes (relay-api.md). Vectors: `mac_req` (a good `GET`
+and `POST` with a query; changed method, path, query, body, time, origin, key; a signature by another key; high S).
+
+**Sign-in proof.** In `POST /v1/computer/signin` the Mac proves it holds the sign key it sends: the same signature
+form over
+`"orch-mac-signin" 0x00 <relay origin> 0x00 <code_challenge> 0x00 <state>`, base64url in `proof`. No prefix either.
+Vectors: `signin_proof` (a good one; other origin, challenge, state; a key the caller does not hold).

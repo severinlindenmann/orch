@@ -70,7 +70,8 @@ final class SignedTwoWorkspacesE2ETests: XCTestCase {
         for n in ('Pilatus', 'Reports'):
             fp[n] = json.loads(e.orch(n, 'relay', 'status', '--json')[1]).get('fingerprint') or ''
             assert fp[n], n + ' has no signing key'
-        a = e.rel.admin.call('POST', '/admin/api/phones', {'name': 'Signed phone', 'workspaces': [ids['Pilatus'], ids['Reports']]})
+        p = e.rel.admin.call('POST', '/admin/api/people', {'name': 'Signed phone ' + __import__('uuid').uuid4().hex[:6], 'workspaces': {w: 'member' for w in [ids['Pilatus'], ids['Reports']]}}).json()  # ORCH-4504: a phone belongs to a person
+        a = e.rel.admin.call('POST', '/admin/api/phones', {'name': 'Signed phone', 'person': p['id']})
         assert a.status == 201, a
         S['signed_fp'] = fp
         out = json.dumps({'link': a.json()['link'], 'pilatus': ids['Pilatus'], 'reports': ids['Reports'], 'fp': fp})

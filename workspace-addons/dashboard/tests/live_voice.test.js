@@ -33,3 +33,10 @@ test('every refusal is one plain sentence; at most two minutes, the relay limit'
   assert.equal(V.LIVE_VOICE_DONE, 'From your voice. Check the words, change what is wrong, then send.');
   assert.equal(V.LIVE_VOICE_MAX_SECS, 120);
 });
+// ORCH-4587: the Chat box (words by our own speech service through the relay after Done, owner's answer q1: B).
+test('Chat box: every problem says what to do next, in plain words', () => {
+  for (const [k, line] of Object.entries(V.VOICE_BOX_SAY)) {
+    assert.match(line, /^[A-Z].*\.$/, k);
+    assert.doesNotMatch(line, /relay|whisper|server|error|API/i, k + ' names no machinery');
+  }
+});

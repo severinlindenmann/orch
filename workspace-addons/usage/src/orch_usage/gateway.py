@@ -261,6 +261,11 @@ def has_key(root: Path, a: dict) -> bool:
     name = (a.get("gateway") or {}).get("keyname")
     if not name:
         return False
+    if a.get("admin"):  # only the admin's own key of that name, never a workspace key named like it
+        try:
+            return name in _admin_offered(root)
+        except Exception:  # noqa: BLE001 - no guarded home, a damaged key file: not here
+            return False
     try:
         return any(
             r.get("name") == name and r.get("type") == "json" and r.get("state") != "shadowed"
@@ -304,6 +309,8 @@ def setup(
         (a for a in doc["accounts"] if a["label"].lower() == label.lower() and a.get("gateway")), None
     )
     if have is not None:
+        if have.get("admin"):
+            raise store.Refused(ADMIN_ONLY)
         if kind is not None and kind != kind_of(have):
             raise store.Refused(
                 f"{have['label']} is a {KIND_WORDS[kind_of(have)]}. Remove it and add it again as another kind."
@@ -430,6 +437,8 @@ def check(root: Path, a: dict) -> dict:
     out = {"account": a["label"], "ok": False}
     if not a.get("gateway"):
         return {**out, "fact": f"{a['label']} is not a gateway.", "next": ""}
+    if not has_key(root, a) and a.get("admin"):
+        return {**out, "fact": ADMIN_GONE, "next": ""}
     if not has_key(root, a):
         return {
             **out,
@@ -560,6 +569,7 @@ def page_view(root: Path, a: dict, checks: dict) -> dict:
     return {
         "kind": kind_of(a),
         "kind_words": KIND_WORDS[kind_of(a)],
+        "admin": bool(a.get("admin")),  # shared by the relay admin: address, key and models are not set here
         "here": has_key(root, a),
         "check": entry if "ok" in entry else None,
         "item": item(a["id"]),
@@ -602,6 +612,8 @@ def save(root: Path, who: str, target: str, rev: str, text: str) -> dict:
     have = next((a for a in gws if item(a["id"]) == target), None)
     if have is None and target != item(None):
         raise store.Refused("That gateway is not there any more. Reload the page.")
+    if have is not None and have.get("admin"):
+        raise store.Refused(ADMIN_ONLY)
     label = have["label"] if have else str(form.get("label") or "").strip()
     url = str(form.get("url") or "").strip() or None
     token = str(form.get("token") or "").strip() or None
@@ -630,3 +642,147 @@ def save(root: Path, who: str, target: str, rev: str, text: str) -> dict:
     )
     r = check(root, a)
     return {"saved": True, "revision": revision(root), "changed": True, "added": added, "check": r}
+
+
+# ---- gateways the relay admin shares with this workspace (ORCH-4377) ------------------------------------------
+#
+# The relay admin adds a model gateway and gives a workspace its own key for it. The relay refresh stores it as the
+# ADMIN json key `gateway-<name>` ({kind, url, token, models, headers}; orch.keystore.set_admin, read-only here).
+# Usage turns each one into a gateway account of this workspace by itself, first in the order, so helpers start on
+# it with nothing typed. The person can set its limits, kinds of work, order, turn it off or remove it; the address,
+# the key and the model names stay the admin's. When the admin takes the key back, the next refresh drops the key
+# and Usage removes the account.
+
+ADMIN_PREFIX = "gateway-"
+ADMIN_ONLY = "This gateway is shared by your admin: its address, key and models cannot be changed here."
+ADMIN_GONE = "Your admin took this gateway back; helpers here do not start on it."
+ADMIN_SUFFIX = " (from your admin)"
+
+
+def _admin_offered(root: Path) -> dict[str, dict]:
+    """The admin keys here named `gateway-<name>` that read as a gateway key and are not shadowed by a workspace
+    key of the same name: {key name: {"kind", "name"}}. Raises when the key store cannot be read (the caller then
+    changes nothing)."""
+    from orch import gateway as core
+    from orch import keystore
+
+    rows = keystore.list_keys(root)
+    mine = {r.get("name") for r in rows if r.get("source") == "workspace"}
+    out: dict[str, dict] = {}
+    for r in rows:
+        n = r.get("name") or ""
+        if (
+            r.get("source") != "admin"
+            or r.get("type") != "json"
+            or r.get("state") != "active"
+            or n in mine
+            or not n.startswith(ADMIN_PREFIX)
+            or len(n) == len(ADMIN_PREFIX)
+        ):
+            continue
+        try:
+            cfg = core.parse(keystore.get_value(root, n))
+        except (_core_refused(), OSError):
+            continue
+        out[n] = {"kind": cfg["kind"], "name": n[len(ADMIN_PREFIX) :]}
+    return out
+
+
+def admin_label(name: str) -> str:
+    return (name[: 64 - len(ADMIN_SUFFIX)] + ADMIN_SUFFIX).strip()
+
+
+def from_admin(root: Path) -> dict:
+    """Add a gateway account for each admin gateway key that has none, and remove the admin gateway accounts whose
+    key is gone (the admin took it back). Never raises: a key store or account file that cannot be read changes
+    nothing. Returns {"added": [labels], "removed": [labels]}."""
+    done: dict = {"added": [], "removed": []}
+    try:
+        offered = _admin_offered(root)
+        from orch import keystore
+
+        # an admin key that is still there but shadowed or unreadable keeps its account (and the person's rules):
+        # only a key the admin took back removes it
+        present = {r.get("name") for r in keystore.list_keys(root) if r.get("source") == "admin"}
+    except Exception:  # noqa: BLE001 - no guarded home, a damaged key file, an older orch: nothing changes
+        return done
+    try:
+        doc = store.load(root)["accounts"]
+        have = {(a.get("gateway") or {}).get("keyname"): a for a in doc if a.get("gateway")}
+        stale = [
+            a for a in doc if a.get("admin") and a.get("gateway") and a["gateway"]["keyname"] not in present
+        ]
+        drift = [
+            a
+            for a in doc
+            if a.get("admin")
+            and a.get("gateway")
+            and a["gateway"]["keyname"] in offered
+            and kind_of(a) != offered[a["gateway"]["keyname"]]["kind"]
+        ]
+        if not stale and not drift and all(n in have for n in offered):
+            return done
+        with store.change(root) as (accounts, rows):
+            for a in [a for a in accounts if a.get("admin") and a.get("gateway")]:
+                g = a["gateway"]
+                if g["keyname"] not in present:  # taken back: the account goes (its spend history stays)
+                    accounts.remove(a)
+                    rows.append(
+                        store._line(
+                            "usage", f"gateway taken back by your admin ({g['keyname']})", a, None, None
+                        )
+                    )
+                    done["removed"].append(a["label"])
+                    continue
+                if g["keyname"] not in offered:  # shadowed or unreadable: kept, has_key says it is not usable
+                    continue
+                kind = offered[g["keyname"]]["kind"]
+                if kind != kind_of(a):  # the admin changed its kind: the helper tool follows
+                    tools = _admin_tools(root, kind)
+                    if not tools:
+                        continue
+                    g["kind"], a["provider"] = kind, PROVIDERS[kind]
+                    if a.get("tool") not in tools:
+                        a["tool"] = tools[0]
+            store._renumber(accounts)
+            keys = {(a.get("gateway") or {}).get("keyname") for a in accounts if a.get("gateway")}
+            for name in sorted(offered):  # again inside the lock: one account even from two starts
+                if name in keys:
+                    continue
+                kind = offered[name]["kind"]
+                tools = _admin_tools(root, kind)
+                if not tools:
+                    continue  # no helper tool here speaks this kind: nothing to start on
+                label = admin_label(offered[name]["name"])
+                if any(a["label"].lower() == label.lower() for a in accounts):
+                    continue  # the person has an account of that name: theirs stays, nothing is renamed
+                try:
+                    a = store.add_gateway(
+                        accounts,
+                        rows,
+                        "usage",
+                        label=label,
+                        provider=PROVIDERS[kind],
+                        keyname=name,
+                        spend_log=spend_log(root),
+                        tool=tools[0],
+                        first=True,
+                        **store.owner(root),
+                    )
+                except store.Refused:
+                    continue
+                a["gateway"]["kind"] = kind
+                a["admin"] = True
+                done["added"].append(label)
+        return done
+    except Exception:  # noqa: BLE001 - never stop a start or the list for this
+        return done
+
+
+def _admin_tools(root: Path, kind: str) -> list[str]:
+    from orch import gateway as core
+
+    try:
+        return list(core.tools(root, kind))
+    except Exception:  # noqa: BLE001
+        return []

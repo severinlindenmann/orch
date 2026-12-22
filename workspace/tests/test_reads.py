@@ -188,9 +188,10 @@ def test_the_worker_keeps_its_pipes_from_the_command(three, subprocess_home):
     root, _ = three
     try:
         env = _env(root)
-        assert readworker.run(root, ["--version"], environ=env)[0] == 0
-        assert readworker.run(root, ["no-such-command", "--json"], environ=env)[0] == 2
-        code, out = readworker.run(root, ["needs", "--json"], environ=env)
+        # a busy Windows VM took over the 10 s default for a first command (ORCH-4557): the answer counts here
+        assert readworker.run(root, ["--version"], timeout=60, environ=env)[0] == 0
+        assert readworker.run(root, ["no-such-command", "--json"], timeout=60, environ=env)[0] == 2
+        code, out = readworker.run(root, ["needs", "--json"], timeout=60, environ=env)
         assert code == 0 and isinstance(json.loads(out), list)
     finally:
         readworker.stop_all()

@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 use std::future::IntoFuture;
 use std::sync::Arc;
 
+static PERSON_N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
 pub const ADMIN: &str = "admin-token-for-tests-0123456789abcdef";
 
 pub struct T {
@@ -183,16 +185,67 @@ impl T {
             .clone()
     }
 
-    /// Admin adds a phone, the phone pairs. Returns (phone id, token).
-    pub async fn pair_phone(&self, ws: &[&Ws]) -> (String, String) {
-        let ids: Vec<&str> = ws.iter().map(|w| w.id.as_str()).collect();
+    /// A new person (unique name) with a member right on each workspace id. Returns the person id.
+    pub async fn add_person_on(&self, ws: &[&str]) -> String {
+        let n = PERSON_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let rights: serde_json::Map<String, Value> = ws
+            .iter()
+            .map(|w| (w.to_string(), json!("member")))
+            .collect();
         let (s, v) = self
             .admin_json(
                 "POST",
-                "/admin/api/phones",
-                Some(json!({"name": "Test iPhone", "workspaces": ids})),
+                "/admin/api/people",
+                Some(json!({"name": format!("Person {n}"), "workspaces": rights})),
             )
             .await;
+        assert_eq!(s, 201, "{v}");
+        v["id"].as_str().unwrap().to_string()
+    }
+
+    /// ORCH-4504: a phone belongs to a person. The admin makes a new person with a right on each workspace id and
+    /// a phone code for them (`extra` merged into the body, e.g. a name or kind). Returns (status, reply).
+    pub async fn phone_code(&self, ws: &[&str], extra: Value) -> (u16, Value) {
+        let person = self.add_person_on(ws).await;
+        let mut body = json!({"name": "Test iPhone", "person": person});
+        if let Some(o) = extra.as_object() {
+            for (k, v) in o {
+                body[k] = v.clone();
+            }
+        }
+        self.admin_json("POST", "/admin/api/phones", Some(body))
+            .await
+    }
+
+    /// The person a phone belongs to.
+    pub fn person_of(&self, phone: &str) -> String {
+        let c = self.app.db.lock().unwrap();
+        c.query_row("SELECT person_id FROM phones WHERE id=?1", [phone], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    }
+
+    /// Admin gives a person exactly these member rights (the phone follows).
+    pub async fn set_rights(&self, person: &str, ws: &[&str]) {
+        let rights: serde_json::Map<String, Value> = ws
+            .iter()
+            .map(|w| (w.to_string(), json!("member")))
+            .collect();
+        let (s, v) = self
+            .admin_json(
+                "PATCH",
+                &format!("/admin/api/people/{person}"),
+                Some(json!({ "workspaces": rights })),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+    }
+
+    /// Admin adds a phone, the phone pairs. Returns (phone id, token).
+    pub async fn pair_phone(&self, ws: &[&Ws]) -> (String, String) {
+        let ids: Vec<&str> = ws.iter().map(|w| w.id.as_str()).collect();
+        let (s, v) = self.phone_code(&ids, json!({})).await;
         assert_eq!(s, 201, "{v}");
         let link = v["link"].as_str().unwrap();
         let code = link.split("code=").nth(1).unwrap();

@@ -429,3 +429,43 @@ test('words typed while a message is being sent stay in the box', async () => {
   assert.equal(vm.runInContext('chatUi.drafts.chat', c), '');
   assert.equal(box.value, ''); assert.equal(other.value, 'a');
 });
+// ORCH-4590: a connection or key card. The value is never in the card until Show; Copy never puts it on the page.
+test('a connection card hides its password until Show, Copy never shows it, Delete asks first', async () => {
+  const c = context();
+  c.URL = URL; c.CSS = {supports:() => false, escape:v => v}; c.chatFocus = () => {};
+  const ref = {kind:'connection', id:'ck_0123456789abcdef', card:'screen', title:'Remote screen', state:'ready', label:'Password',
+    rows:[['Address', 'vnc://test-machine.example:5901'], ['User', 'demo-user']]};
+  const card = () => c.chatRefs([ref], 'm')[0];
+  const by = (n, what) => nodes(n, x => x.attrs?.['data-chat-key'] === what)[0];
+  const press = n => c.chatKeyClick({dataset:{id:n.attrs['data-id'], chatKey:n.attrs['data-chat-key'], title:n.attrs['data-title'], value:n.attrs['data-value']}});
+  assert.equal(card().attrs['data-state'], 'ready');
+  assert.match(card().textContent, /demo-user/); assert.match(card().textContent, /••••/);
+  assert.doesNotMatch(card().textContent, /not-a-real-password/);
+  assert.equal(nodes(card(), n => n.tag === 'a' && /^vnc:/.test(n.attrs?.href || '')).length, 1, 'Open on the address');
+  const asked = [];
+  c.fetch = async (path, init) => { asked.push([path, JSON.parse(init.body)]); return {ok:true, json:async () => ({value:'not-a-real-password'})}; };
+  let copied = null;
+  c.UI = {copyText:async v => { copied = v; return true; }};
+  c.window.DashHelpers = {answerText:(s, t) => t};
+  c.setInterval = () => 1; c.clearInterval = () => {};
+  await press(by(card(), 'copy'));
+  assert.equal(copied, 'not-a-real-password');
+  assert.doesNotMatch(card().textContent, /not-a-real-password/, 'Copy does not show it');
+  await press(by(card(), 'show'));
+  assert.deepEqual(asked.map(a => a[1].how), ['copy', 'show']); assert.equal(asked[0][0], '/api/chat/key');
+  assert.match(card().textContent, /not-a-real-password/); assert.match(card().textContent, /Hide/);
+  await press(by(card(), 'show'));
+  assert.doesNotMatch(card().textContent, /not-a-real-password/, 'Hide drops it at once');
+  c.document.querySelector = () => null;
+  await press(by(card(), 'delete'));
+  assert.ok(by(card(), 'delete-yes') && by(card(), 'delete-no'), 'it asks first');
+  let op = null;
+  c.window.orchAct = async (o, a) => { op = [o, a]; return {ok:true}; };
+  await press(by(card(), 'delete-yes'));
+  assert.deepEqual(JSON.parse(JSON.stringify(op)), ['chat.key.delete', {id:'ck_0123456789abcdef'}]);
+  const gone = c.chatRefs([{...ref, state:'deleted', undo_until:Date.now() / 1000 + 50}], 'm')[0];
+  assert.ok(by(gone, 'undo')); assert.equal(nodes(gone, n => n.tag === 'dl').length, 0);
+  const ended = c.chatRefs([{...ref, state:'ended'}], 'm')[0];
+  assert.match(ended.textContent, /Ended/); assert.match(ended.textContent, /No longer valid/);
+  assert.ok(by(ended, 'new')); assert.equal(by(ended, 'show'), undefined);
+});

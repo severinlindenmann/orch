@@ -480,28 +480,34 @@ def _wakes(root: Path) -> list[dict]:
     Nothing else is read: no helper looks before the thing changed (ORCH-815)."""
     out = []
     for t in tickets.list_all(root):
-        w = t.get("waiting_on") if t.get("status") == "waiting" else None
         if tickets.waits_for_kids(t) and tickets.children_wait(root, {**t, "status": "active"}) is None:
             out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
             continue
-        if not isinstance(w, dict) or w.get("kind") not in ("ticket", "pr") or runs.read(root, t["id"]):
+        ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
+        if not ws or runs.read(root, t["id"]):
             continue
-        if w["kind"] == "pr":
-            url = str(w.get("ref") or "")
-            r = tickets.pr_ref(t, url)
-            st = (r or {}).get("status") or ""
-            if st in tickets.PR_FINAL:
-                out.append(
-                    {
-                        "ticket": t["id"], "key": _key(t), "action": "wake", "t": t,
-                        "other": f"pull request {url}", "other_status": st, "kind": "pr",
-                    }
-                )  # fmt: skip
-            continue
-        seen = startwhen.look(root, t, w)  # ORCH-4060: Review or Done as the wait asks, never Dropped
-        if seen is not None:
-            out.append({"ticket": t["id"], "key": _key(t), "t": t, "w": w, **seen})
+        # ORCH-4656: any one of several waits wakes it; one that fired wins over one that only asks
+        rows = [r for r in (_wake_row(root, t, w) for w in ws) if r is not None]
+        row = next((r for r in rows if r["action"] == "wake"), rows[0] if rows else None)
+        if row is not None:
+            out.append(row)
     return out
+
+
+def _wake_row(root: Path, t: dict, w: dict) -> dict | None:
+    """The row of _wakes for one wait on a ticket or a pull request that fired, else None."""
+    if w["kind"] == "pr":
+        url = str(w.get("ref") or "")
+        r = tickets.pr_ref(t, url)
+        st = (r or {}).get("status") or ""
+        if st not in tickets.PR_FINAL:
+            return None
+        return {
+            "ticket": t["id"], "key": _key(t), "action": "wake", "t": t, "w": w,
+            "other": f"pull request {url}", "other_status": st, "kind": "pr",
+        }  # fmt: skip
+    seen = startwhen.look(root, t, w)  # ORCH-4060: Review or Done as the wait asks, never Dropped
+    return None if seen is None else {"ticket": t["id"], "key": _key(t), "t": t, "w": w, **seen}
 
 
 def _wake(root: Path, row: dict) -> str | None:
@@ -513,9 +519,7 @@ def _wake(root: Path, row: dict) -> str | None:
             if startwhen.ask(root, row["t"], row["w"], row["why"], row["other"], BY):
                 return ""
         return None
-    if row.get("kind") == "pr":
-        tickets.wait(root, tid, None, None, BY, clear=True)  # it is Working again: never woken twice
-    elif not tickets.clear_wait_if(root, tid, row["w"], BY):
+    if not tickets.wake_wait(root, tid, row["w"], BY):  # only the fired wait goes (ORCH-4656), once
         return None
     runs.pending_add(root, tid, BY, "event", wake_text(row, root), VIA)
     from orch import spaces_work

@@ -113,6 +113,10 @@ window.SWIPE_ITEMS=[
  {id:'s4',kind:'question',kindLabel:'Question',icon:'comment',ticket:'DT-47',ticketId:'DT-47',ticketTitle:'Friday newsletter',when:'today 10:31',need:'Sends Friday 08:00',title:'Send the newsletter on Friday?',
   text:'The text was checked yesterday. It goes to 312 people at 08:00.',preview:{type:'doc'},
   answers:[{label:'No',picked:'No'},{label:'Yes',picked:'Yes'}]},
+ /* ORCH-4566: a failed script after the helper check: cause, change and Fix now (only a person's click counts) */
+ {id:'f1',kind:'question',kindLabel:'Question',icon:'comment',ticket:'MGMT-79',ticketId:'MGMT-79',ticketTitle:'Offsite copy',when:'today 10:01',need:'The offsite copy stopped',title:'The script offsite-copy did not work. Fix it now?',
+  facts:['Cause: the backup folder on the other disk was renamed, so the copy found no place to write to.','Fix: use the new folder name in the copy settings.','Changes: offsite-target.txt (+1 \u22121). All of it: offsite-copy-fix.diff under the ticket\'s files.'],preview:{type:'doc'},
+  answers:[{label:'Fix now',picked:'Fix now'},{label:'Try again',picked:'Try again'},{label:'Leave it',picked:'Leave it'}]},
  /* ORCH-477 round 2 (owner sent it back, 18 Nov): cards that stress sizes and text lengths, so the owner sees they fit:
     a 2-word title with a one-line summary and no files, a 114-character title, an unbroken web address in a title and a
     summary, 15 paragraphs, 1, 2 and 12 files (a very wide banner, a very tall phone screenshot, a tiny icon, a PDF), a
@@ -296,7 +300,7 @@ window.SWIPE_ONE={id:'one1',kind:'choice',kindLabel:'Choose',icon:'cards',ticket
 
 /* Focused review E (ORCH-2186): with ?decide=1 one ideas card (orch ask --idea): Keep / Later / No per idea, Save in the
    bar; saving part is fine. In Take your time (you sort the ideas yourself), in the Look at the result lane. */
-(()=>{if(!/[?&]decide\b/.test(location.search))return;const L=window.SWIPE_ITEMS,at=L.findIndex(it=>it.lane==='proposed');
+(()=>{if(/[?&]decide=0\b/.test(location.search))return;/* on by default since ORCH-2408 */const L=window.SWIPE_ITEMS,at=L.findIndex(it=>it.lane==='proposed');
  const ideas=['One winter with a heat pump: the Meier family, 3 short posts','Advent calendar with 24 saving tips','Answer the 5 most asked questions, one per week','60-second video with an installer (CHF 900 for the filming)','Live question hour on LinkedIn'];
  L.splice(at<0?L.length:at,0,{id:'i1',kind:'draft',kindLabel:'Document',icon:'file',lane:'look',laneName:'Look at the result',ticket:'NOR-76',ticketId:'t_nor76',ticketTitle:'Content ideas for December',
   title:'Content ideas for December',text:'Which content ideas should the helper work out?',ifWait:'Nothing is held up. December planning starts next week.',

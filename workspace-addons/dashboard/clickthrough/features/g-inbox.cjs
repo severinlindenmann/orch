@@ -1,7 +1,8 @@
 // The Inbox page and Settings › Inbox (ORCH-4002, the owner's look M on ORCH-3997). Drops are seeded with this
 // checkout's orch (inbox_drop, as the phone and `orch inbox drop` write them), one with a proposal. The person:
 // sees the waiting number in the menu, picks two tiles of a drop ("2 of 3 selected"), puts all of the drop on the
-// proposed ticket with the one main button and takes it back with the toast's Undo; makes a new ticket from a note;
+// proposed ticket with the one main button and takes it back with the toast's Undo; makes a new ticket from a note
+// and finds it, with what went on tickets by hand before, under Put on tickets (ORCH-4548);
 // deletes a drop (bin) and puts it back from the bin; drops a file onto the page; opens Settings › Inbox, where the
 // phone is unlocked (30 decisions) and the computer is not, turns the phone on and sets its level.
 module.exports = {
@@ -35,6 +36,8 @@ module.exports = {
     await reload();  // the state the page had came before the seed
     await page.locator('[data-inbox-page]').waitFor();
     const count = page.locator('.sidebar a[href="#inbox"] .count');
+    // the first read of the state can come a moment before the seed shows in it; the menu takes the next one
+    await page.waitForFunction(() => document.querySelector('.sidebar a[href="#inbox"] .count')?.textContent.trim() === '5', null, { timeout: 5000 }).catch(() => {});
     must(Number((await count.innerText()).trim()) === 5, 'the menu does not show the 5 waiting items beside Inbox: ' + await count.innerText().catch(() => 'no number'));
     const card = page.locator(`article[data-drop="${seeded.group}"]`);
     await card.waitFor();
@@ -63,6 +66,17 @@ module.exports = {
     await act('inbox.new', () => page.locator(`article[data-drop="${seeded.note}"]`).getByRole('button', { name: 'New ticket' }).click());
     await reload();
     must(await page.locator(`article[data-drop="${seeded.note}"]`).count() === 0, 'the note still waits after New ticket');
+
+    // ORCH-4548: Put on tickets shows what a person put on a ticket too, with the ticket (before: only guesses)
+    await page.locator('[data-key=inbox-views]').getByRole('link', { name: /^Put on tickets/ }).click();
+    must(page.url().endsWith('#inbox/put'), 'Put on tickets has no address of its own: ' + page.url());
+    const madeNew = page.locator(`article[data-drop="${seeded.note}"]`);
+    await madeNew.waitFor();
+    must(/Put there by you/.test(await madeNew.innerText()), 'the note put on a new ticket does not say it was put there by you');
+    const earlier = page.locator('article.drop-card', { hasText: 'earlier note 0' }).first();
+    must(/Kitchen offer Meier/.test(await earlier.innerText()) && /Put there by you/.test(await earlier.innerText()), 'a note put by hand does not show its ticket');
+    await shot('inbox-put-on-tickets');
+    await page.locator('[data-key=inbox-views]').getByRole('link', { name: /^Waiting/ }).click();
 
     // Delete (… menu) moves the drop to the bin; Put back in the Inbox from the Bin
     const old = page.locator(`article[data-drop="${seeded.bin}"]`);

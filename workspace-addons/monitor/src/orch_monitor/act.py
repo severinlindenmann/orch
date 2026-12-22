@@ -1,6 +1,7 @@
 """What happens when a rule fires, inside the guard rails (concept §4, §10, §11.3; owner q3, q4, q10).
 
-    tell         an alert on Home (and the phone for holds and nearly-full disks); a line on the ticket it names
+    tell         an alert on Home (and the phone for nearly-full disks; never for holds, ORCH-4565); a line on the
+                 ticket it names
     suggest      a proposal card on Home with one button (stop these programs / clean this entry), a line on the
                  starter's ticket; nothing changes until a person (or the helper, for its own run) presses it
     hold_starts  new helper starts wait (`orch monitor before-start`), lifted by itself when the rule clears;
@@ -497,7 +498,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             "text": f"{target['label']}: {value_text(rule['when']['metric'], value)}",
             "since": alerts.get(key, {}).get("since", now),
             "ticket": starter,
-            "phone": do == "hold_starts",
+            "phone": False,  # ORCH-4565: helpers that wait are Home-only news, never a phone message
             "computer": target.get("computer", "this"),
         }
         if do == "suggest":

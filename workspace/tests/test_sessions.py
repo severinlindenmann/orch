@@ -247,7 +247,7 @@ def test_the_plain_terminal_runs_in_orchs_own_terminal_host(proj, monkeypatch):
         at = runs_live.target(d["id"])
         assert runs_live.tmux(proj, "send-keys", "-t", at, "-l", "echo pl''ain-ok").returncode == 0
         runs_live.tmux(proj, "send-keys", "-t", at, "Enter")
-        end = time.monotonic() + 20
+        end = time.monotonic() + 90  # a busy Windows VM still showed a blank screen after 20 s (ORCH-4557)
         while time.monotonic() < end and "plain-ok" not in runs_live._pane_text(proj, d["id"]):
             time.sleep(0.1)
         assert "plain-ok" in runs_live._pane_text(proj, d["id"])

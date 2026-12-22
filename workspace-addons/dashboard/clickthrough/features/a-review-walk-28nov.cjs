@@ -106,13 +106,20 @@ module.exports = {
     const card = page.locator('.swipe-card:not(.under):not(.under2)').first();
     const title = (await card.locator('h3, .swipe-lead').first().innerText()).trim();
     await page.evaluate(() => window.scrollTo(0, 60));
+    // the focused review (on by default since ORCH-2408) folds Open ticket into the card's More menu as a menuitem
+    let opener = card.getByRole('link', {name:/^Open ticket/});
+    if (await card.locator('.swipe-more > summary').count()) {
+      await card.locator('.swipe-more > summary').click();
+      opener = card.getByRole('menuitem', {name:/^Open ticket/});
+    }
+    // the click itself scrolls a menu item below the fold into view; W-039 is about the panel, so measure after that
+    await opener.scrollIntoViewIfNeeded();
     const y0 = await page.evaluate(() => window.scrollY);
-    const link = card.getByRole('link', {name:/^Open ticket/});
-    if (!(await link.isVisible())) await card.locator('.swipe-more summary').click();
-    await link.click();
+    await opener.click();
     await page.locator('.review-ticket').waitFor();
     await page.waitForTimeout(700);
-    must(Math.abs(await page.evaluate(() => window.scrollY) - y0) <= 2, 'opening the ticket scrolled the page');
+    const y1 = await page.evaluate(() => window.scrollY);
+    must(Math.abs(y1 - y0) <= 2, `opening the ticket scrolled the page (${y0} to ${y1})`);
     must(await page.locator('[data-key="review-main"] > :first-child').getAttribute('data-key') === 'review-nav', 'something was pushed in above the card');
     await page.keyboard.press('Escape');
     await page.locator('.review-ticket').waitFor({state:'detached'});

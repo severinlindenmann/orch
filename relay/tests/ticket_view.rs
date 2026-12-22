@@ -344,14 +344,7 @@ async fn phone_blob_other_phone_and_workspace_removed_from_the_list_get_404() {
     assert_eq!(phone_blob(&t, &mine, &bid).await, (200, b"chart".to_vec()));
     assert_eq!(phone_blob(&t, &other, &bid).await.0, 404, "another phone");
     // the admin takes A off this phone's list after the texts were sent: gone at once
-    let (s, v) = t
-        .admin_json(
-            "PATCH",
-            &format!("/admin/api/phones/{}", mine.0),
-            Some(json!({"workspaces": [b.id]})),
-        )
-        .await;
-    assert!(s < 300, "{s} {v}");
+    t.set_rights(&t.person_of(&mine.0), &[&b.id]).await; // ORCH-4504: rights of the phone's person
     assert_eq!(
         phone_blob(&t, &mine, &bid).await.0,
         404,

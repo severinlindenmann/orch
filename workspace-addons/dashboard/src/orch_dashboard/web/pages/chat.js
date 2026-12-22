@@ -216,6 +216,15 @@ function chatList() {
 }
 // More rows for the one list, each {at: time in ms, row}: pages/ticketchat.js adds the ticket chats.
 let chatMoreRows = () => [];
+// The helper's chats (ORCH-4585, pages/helperchats.js): the hooks it fills. Without that file the page is as before.
+let chatHelperChats = () => false;       // true: the helper thread is one chat of the list (no day lines, no past days)
+let chatAnswerTools = (m, ctx) => null;  // under a helper answer: Copy, Try again, Good / Not good, follow-up questions
+let chatThreadEnd = g => null;           // at the end of the helper thread: the card that makes a ticket, space or epic
+let chatAboveBox = g => null;            // above the helper's box: messages waiting their turn
+let chatSayArgs = args => args;          // what chat.say gets (the chat it goes to)
+let chatBoxLead = id => null;            // first in the box's bottom line (the + menu)
+let chatBoxMounted = (id, composer, host) => {};
+let chatStalled = m => null;             // the helper did not answer your last message: the line with Try again
 // The grouped list shows only when there is something besides the helper chat (a live group or a workspace chat); an open
 // group or workspace chat (a deep link) always keeps it, so nothing becomes unreachable.
 // let: pages/ticketchat.js adds the ticket chats
@@ -305,10 +314,131 @@ function chatRefs(refs, prefix, mid, readOnly = false) {
     if (ref.kind === 'proposal') return ref.made ? null : chatButton('Make ticket: ' + clean(ref.title).slice(0, 80), 'make-ticket', {className:'btn outline', 'data-key':key, 'data-id':mid, disabled:snapshot || readOnly || chatUi.pending.has(mid)});
     if (ref.kind === 'ticket' && ref.id) return chatTicketCard(ref, key, readOnly);
     if (ref.kind === 'reference' && chatHttp(ref.url)) return h('a', {className:'chat-card', 'data-key':key, href:chatHttp(ref.url), target:'_blank', rel:'noopener noreferrer'}, chatText('strong', '', ref.title || 'Reference'), chatText('small', '', new URL(ref.url).hostname));
+    if (ref.kind === 'connection' && ref.id) return chatKeyCard(ref, key, readOnly);
     if (ref.kind === 'file') return h('div', {'data-key':key, className:'chat-file-ref'}, chatButton(clean(ref.title || 'File') + ' · ' + clean(String(ref.path || '').split('/').pop()), 'file', {className:'file-card', 'data-id':key, 'aria-expanded':String(chatUi.files.has(key)), 'aria-controls':key + '-path'}), h('small', {className:'chat-file-path', id:key + '-path', hidden:!chatUi.files.has(key)}, clean(ref.path)));
     return null;
   });
 }
+// ORCH-4590 (draft E screen 12): a connection or key a helper made. The chat holds only the card; the hidden value
+// comes from the key store for the signed-in owner on Show (30 s, then gone from the page) or Copy (never shown).
+const CHAT_KEY_SECS = 30, CHAT_KEY_STORE = 'key store';  // the owner's word (ORCH-4590 q1)
+const chatKeys = {shown:new Map(), confirm:new Set(), say:new Map(), busy:new Set(), tick:null};
+function chatKeyOpenable(value) { try { const u = new URL(value); return /^(https?|vnc|rdp|ssh):$/.test(u.protocol) ? u.href : null; } catch { return null; } }
+function chatKeyWhen(secs) {
+  const at = new Date(Number(secs) * 1000), today = new Date().toDateString() === at.toDateString();
+  const hm = at.toLocaleTimeString('en-GB', {hour:'2-digit', minute:'2-digit'});
+  return today ? 'today at ' + hm : at.toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long'}) + ' at ' + hm;
+}
+function chatKeyCard(ref, key, readOnly) {
+  const id = String(ref.id), over = ref.state === 'ready' && ref.until && Number(ref.until) * 1000 <= Date.now();
+  const st = over ? 'ended' : ['ready', 'ended', 'deleted'].includes(ref.state) ? ref.state : 'gone';
+  if (over) { chatKeys.shown.delete(id); if (!ref.ended_at) ref = {...ref, ended_at:ref.until}; }
+  else if (st === 'ready' && ref.until && !chatKeys.ends?.has(id)) {  // the card turns to Ended on its own at its time
+    (chatKeys.ends ||= new Set()).add(id);
+    const wait = Number(ref.until) * 1000 - Date.now();
+    if (wait < 2 ** 31 - 1) setTimeout(() => { chatKeys.ends.delete(id); render(); }, wait + 500);
+  }
+  const label = clean(ref.label || 'Password'), lower = label.toLowerCase(), shown = chatKeys.shown.get(id);
+  const can = !readOnly && !snapshot, undo = st === 'deleted' && Number(ref.undo_until) * 1000 > Date.now();
+  const btn = (text, action, extra = {}) => h('button', {type:'button', className:'btn ghost xs', 'data-chat-key':action, 'data-id':id, disabled:chatKeys.busy.has(id), ...extra}, text);
+  const rows = (array(ref.rows).filter(r => Array.isArray(r) && r.length === 2).map(([name, value]) => {
+    const open = st === 'ready' && can ? chatKeyOpenable(value) : null;
+    return h('div', {className:'conn-row'}, chatText('dt', '', name), chatText('dd', 'mono', value),
+      h('span', {className:'conn-b'}, open ? h('a', {className:'btn ghost xs', href:open, 'data-chat-key':'open', 'data-id':id, rel:'noopener noreferrer'}, 'Open') : null,
+        st === 'ready' && can ? btn('Copy', 'copy-row', {'data-value':value, 'aria-label':'Copy ' + clean(name)}) : null));
+  }));
+  const secret = h('div', {className:'conn-row conn-secret'}, chatText('dt', '', label),
+    st === 'ready' ? h('dd', {className:'mono' + (shown ? ' conn-shown' : ''), 'aria-label':shown ? null : 'Hidden'}, shown ? shown.value : '••••••••••••')
+      : chatText('dd', '', 'No longer valid'),
+    shown ? h('span', {className:'meta conn-left', 'aria-live':'off'}, h('span', {'data-key-secs':id}, Math.max(0, Math.ceil((shown.until - Date.now()) / 1000)) + ' s'), h('span', {className:'progress', 'aria-hidden':'true'}, h('span', {'data-key-bar':id}))) : null,
+    h('span', {className:'conn-b'}, st === 'ready' && can ? [btn(shown ? 'Hide' : 'Show', 'show', {'aria-pressed':String(!!shown), 'aria-label':(shown ? 'Hide the ' : 'Show the ') + lower + ' for 30 seconds'}), btn('Copy', 'copy', {'aria-label':'Copy the ' + lower})] : null));
+  const used = ref.used_by ? h('div', {className:'conn-row'}, chatText('dt', '', 'Used by'), chatText('dd', '', ref.used_by), h('span', {className:'conn-b'})) : null;
+  const chip = {ready:['success', 'Ready'], ended:['outline', 'Ended'], deleted:['outline', 'Deleted'], gone:['outline', 'Not here']}[st];
+  const pic = ref.card === 'screen' ? 'monitor' : 'lock';
+  const note = st === 'ready' ? [iconEl('lock'), chatText('span', '', 'Kept in your workspace’s ' + CHAT_KEY_STORE + ', not in the chat text.' + (ref.until ? ' Works until ' + chatKeyWhen(ref.until) + '.' : ''))]
+    : st === 'ended' ? [iconEl('clock'), chatText('span', '', 'This connection ended' + (ref.ended_at ? ' ' + chatKeyWhen(ref.ended_at) : '') + '. Its ' + lower + ' no longer works and is gone from the ' + CHAT_KEY_STORE + '.')]
+    : st === 'deleted' ? [iconEl('lock'), chatText('span', '', 'Deleted from the ' + CHAT_KEY_STORE + '.')]
+    : [iconEl('lock'), chatText('span', '', 'The ' + lower + ' is kept on the computer where it was made.')];
+  const asking = chatKeys.confirm.has(id) && st === 'ready';
+  const foot = !can ? null : st === 'ready' ? asking
+    ? h('div', {className:'conn-f conn-ask', role:'group', 'aria-label':'Delete the ' + lower + '?'}, chatText('span', '', 'Delete the ' + lower + ' from the ' + CHAT_KEY_STORE + '?'),
+      h('button', {type:'button', className:'btn danger sm', 'data-chat-key':'delete-yes', 'data-id':id, disabled:chatKeys.busy.has(id)}, 'Delete'),
+      h('button', {type:'button', className:'btn ghost sm', 'data-chat-key':'delete-no', 'data-id':id}, 'Keep it'))
+    : h('div', {className:'conn-f'}, h('button', {type:'button', className:'btn ghost sm', 'data-chat-key':'delete', 'data-id':id}, 'Delete from ' + CHAT_KEY_STORE))
+    : undo ? h('div', {className:'conn-f'}, h('button', {type:'button', className:'btn outline sm', 'data-chat-key':'undo', 'data-id':id, disabled:chatKeys.busy.has(id)}, 'Undo'))
+    : st === 'ended' ? h('div', {className:'conn-f'}, h('button', {type:'button', className:'btn outline sm', 'data-chat-key':'new', 'data-id':id, 'data-title':clean(ref.title)}, 'Make a new one'))
+    : null;
+  const say = chatKeys.say.get(id);
+  return h('article', {className:'report-card conn-card', 'data-key':key, 'data-state':st, 'aria-label':clean(ref.title)},
+    h('div', {className:'report-card-h'}, iconEl(pic), chatText('strong', '', ref.title), h('span', {className:'chip ' + chip[0]}, chip[1])),
+    st === 'deleted' ? null : h('dl', {className:'conn-rows'}, rows, secret, used),
+    h('p', {className:'meta conn-safe'}, note), foot,
+    h('p', {className:'meta conn-say', role:'status'}, say || ''));
+}
+function chatKeySay(id, text) {
+  chatKeys.say.set(id, text); render();
+  setTimeout(() => { if (chatKeys.say.get(id) === text) { chatKeys.say.delete(id); render(); } }, 6000);
+}
+// The countdown runs on the page's own clock: one timer for every shown value; the value leaves the page at 0.
+function chatKeyTick() {
+  const now = Date.now();
+  for (const [id, s] of chatKeys.shown) {
+    const left = Math.max(0, s.until - now);
+    if (!left) { chatKeys.shown.delete(id); render(); continue; }
+    document.querySelectorAll('[data-key-secs="' + CSS.escape(id) + '"]').forEach(n => { n.textContent = Math.ceil(left / 1000) + ' s'; });
+    document.querySelectorAll('[data-key-bar="' + CSS.escape(id) + '"]').forEach(n => n.style.setProperty('--f', String(left / (CHAT_KEY_SECS * 1000))));
+  }
+  if (!chatKeys.shown.size) { clearInterval(chatKeys.tick); chatKeys.tick = null; }
+}
+async function chatKeyValue(id, how) {
+  try {
+    const r = await fetch('/api/chat/key', {method:'POST', cache:'no-store', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id, how})});
+    if (!r.ok) return {ok:false, text:window.DashHelpers.answerText(r.status, await r.text()).slice(0, 200)};
+    const j = await r.json();
+    return typeof j?.value === 'string' ? {ok:true, value:j.value} : {ok:false, text:'That did not work. Try again.'};
+  } catch { return {ok:false, text:'The dashboard did not answer. Try again.'}; }
+}
+async function chatKeyClick(control) {
+  const id = control.dataset.id, what = control.dataset.chatKey;
+  if (!id || snapshot) return;
+  if (what === 'open') { chatKeySay(id, 'If nothing opens, copy the address into your remote-screen program.'); return; }
+  if (what === 'copy-row') { chatKeySay(id, await UI.copyText(control.dataset.value || '') ? 'Copied.' : 'Could not copy. Select the text and copy it.'); return; }
+  if (what === 'show' && chatKeys.shown.has(id)) { chatKeys.shown.delete(id); render(); return chatFocus('[data-chat-key="show"][data-id="' + CSS.escape(id) + '"]'); }
+  if (what === 'delete') { chatKeys.confirm.add(id); render(); return chatFocus('[data-chat-key="delete-no"][data-id="' + CSS.escape(id) + '"]'); }
+  if (what === 'delete-no') { chatKeys.confirm.delete(id); render(); return chatFocus('[data-chat-key="delete"][data-id="' + CSS.escape(id) + '"]'); }
+  if (what === 'new') {
+    chatUi.drafts.chat = 'Please make a new one: ' + (control.dataset.title || 'the connection that ended') + '.'; render();
+    const field = document.querySelector('.chat-page .chat-draft, .chat-page [data-thread="chat"]');
+    if (field) { field.value = chatUi.drafts.chat; field.dispatchEvent(new Event('input', {bubbles:true})); field.focus(); }
+    return;
+  }
+  if (chatKeys.busy.has(id)) return;
+  chatKeys.busy.add(id); render();
+  try {
+    if (what === 'show' || what === 'copy') {
+      const got = await chatKeyValue(id, what);
+      if (!got.ok) { chatKeySay(id, got.text); return; }
+      if (what === 'copy') { chatKeySay(id, await UI.copyText(got.value) ? 'Copied. It is not shown.' : 'Could not copy. Use Show and copy it by hand.'); return; }
+      chatKeys.shown.set(id, {value:got.value, until:Date.now() + CHAT_KEY_SECS * 1000});
+      if (!chatKeys.tick) chatKeys.tick = setInterval(chatKeyTick, 250);
+      return;
+    }
+    if (what === 'delete-yes' || what === 'undo') {
+      chatKeys.confirm.delete(id); chatKeys.shown.delete(id);
+      if (await chatOperation('chat.key.delete', what === 'undo' ? {id, undo:true} : {id}, what === 'undo' ? 'Could not put it back.' : 'Could not delete it.')) {
+        if (what === 'delete-yes') setTimeout(render, 61000);  // Undo leaves once the value is gone for good
+        chatKeySay(id, what === 'undo' ? 'Put back in the ' + CHAT_KEY_STORE + '.' : 'Deleted. Undo for one minute.');
+      }
+    }
+  } finally { chatKeys.busy.delete(id); render(); }
+}
+// A shown value leaves the page with the page (no copy in the back/forward cache).
+window.addEventListener?.('pagehide', () => { chatKeys.shown.clear(); });
+// One listener for every card on any chat page (the helper chats and the old Chat page route their own clicks).
+document.addEventListener?.('click', event => {
+  const control = event.target.closest?.('[data-chat-key]');
+  if (control && !control.disabled && control.closest('.chat-page, .chat-log, .chat-thread')) chatKeyClick(control);
+});
 // Ticket cards (option A): the ticket picture, its key and Open on top, the plain title (with when it is due), then
 // one line with a dot: what the ticket is doing, how many steps are done. No Details toggle: the facts are shown.
 const CHAT_CODE = '\\b(?=[0-9A-F-]*\\d)[0-9A-F]{4,}-[0-9A-F]{6,}\\b';
@@ -441,6 +571,7 @@ function chatMessage(m, previous, g, index, readOnly, lastMine, after = null) {
       m.question_to ? chatText('small', 'chat-question', 'Question to ' + clean(m.question_to)) : null,
       m.text ? chatBody(m.text, {helper:!mine, summary:m.summary, who:sender, when:chatWhen(m.at, true), key}) : null, chatRefs(m.refs, key, m.id, readOnly),
       chatFileCards(m.files, key),
+      !g && !mine && !readOnly ? chatAnswerTools(m, {key, index}) : null,
       !g && m.sorted ? chatSorted(m, snapshot) : null,
       g && m.task ? chatTask(m.task, g, readOnly) : null,
       g && m.added_to ? h('a', {className:'chat-card', href:chatLink(g.ticket)}, 'Added to ', clean(m.added_to.key), ' › ', clean(m.added_to.label)) : null,
@@ -605,9 +736,9 @@ function chatThread(g) {
   // what happened to your last message, said once under it
   const said = g || lastMine !== messages.length - 1 || readOnly ? null : writing ? chatState('', 'Your helper is writing…')
     : stopped && waiting ? chatState('saved', 'Saved. Your helper reads it when it starts.')
-    : stalled ? chatState('saved', 'Your helper has not answered yet. It may be busy or still starting.') : null;
+    : stalled ? chatStalled(last) || chatState('saved', 'Your helper has not answered yet. It may be busy or still starting.') : null;
   const failed = g || readOnly ? [] : chatUi.failed;
-  const pastDays = !g && !phoneOnly ? chatPastDays() : [];
+  const pastDays = !g && !phoneOnly && !chatHelperChats() ? chatPastDays() : [];
   const logKey = 'log-' + (g?.id || 'chat');
   // W-045: nothing today and no earlier day open: "Show earlier messages" belongs to the welcome block
   const welcome = !g && !phoneOnly && !readOnly && !messages.length && !failed.length && !!state?.chat;
@@ -622,15 +753,15 @@ function chatThread(g) {
   return fragment(g ? chatSharedTicket(g) : null,
     g?.done || g?.closed ? chatText('div', 'chat-archive-banner', 'Finished · you can read, not reply') : g?.readOnly ? chatText('div', 'chat-archive-banner', 'You can read here. Write in ' + chatHost(g) + '.') : null,
     h('div', {className:'chat-log', 'data-key':logKey, role:'log', 'aria-live':'polite', 'aria-label':g ? 'Group messages' : 'Chat messages'},
-      !g && !phoneOnly && !earlierInWelcome ? chatPast() : null,
-      g ? null : chatDayLine('Today', 'today'),
+      !g && !phoneOnly && !earlierInWelcome && !chatHelperChats() ? chatPast() : null,
+      g || chatHelperChats() ? null : chatDayLine('Today', 'today'),
       !g && pastDays.length ? chatText('p', 'day-line-note', 'Your helper starts each day without yesterday’s conversation.') : null,
       !g && state && !state.chat ? chatHistoryStatus('loading') :
       messages.length || failed.length ? rows : !g && !phoneOnly && !readOnly ? chatWelcome(earlierInWelcome ? chatPast(true) : null) : chatText('p', 'chat-empty', phoneOnly ? 'Nothing from your phone today.' : readOnly ? 'No messages.' : 'No messages yet. Say hello below.'),
       failed.map(f => chatMessage({id:f.id, by:'you', at:f.at, text:f.text, files:f.files.map(x => ({name:x.name, size:x.size}))}, null, null, 0, true, 0,
         chatState('failed', 'Not sent. Check the connection.', f.id))),
       chatOutgoing(g?.id || 'chat', all),
-      thinking.map(w => chatThinking(w))),
+      thinking.map(w => chatThinking(w)), g ? null : chatThreadEnd(g)),
     readOnly ? snapshot ? chatText('p', 'chat-readonly', 'This is a shared copy.') : null : chatComposer(g));
 }
 const chatHelperBlocked = () => window.DashHelpers?.helperStartReason?.(state?.logins) || '';
@@ -648,7 +779,7 @@ function chatComposer(g) {
   // ORCH-3060: an unsure item never scrolls away: one chip above the box jumps to its card
   const needs = g ? 0 : chatNeedsYou(chatConversation());
   const chip = needs ? h('button', {type:'button', className:'chip attn', 'data-chat-action':'jump-unsure', 'data-key':'needs-you'}, needs + ' needs you ↓') : null;
-  return h('div', {className:'chat-composer-area', 'data-key':'composer-' + id}, chip, menu, banner,
+  return h('div', {className:'chat-composer-area', 'data-key':'composer-' + id}, chip, menu, banner, g ? null : chatAboveBox(g),
     chatBox(id, {label:g ? 'Message the group' : 'Message your helper', attach:!g, max:g ? 2000 : 20000, blocked:!!blocked}),
     g ? chatText('p', 'chat-context', "Everyone in this group sees what you write here. Members see the group's messages from when they joined, not the rest of the " + chatHost(g) + ' ticket.') : null);
 }
@@ -664,16 +795,19 @@ function chatBox(id, o) {
 function mountChatBoxes(main) {
   for (const [host, m] of mounts) if (m?.chatBox && !host.isConnected) { m.destroy(); mounts.delete(host); }
   main.querySelectorAll('[data-chat-box]').forEach(host => {
-    if (mounts.has(host)) return;
+    if (mounts.has(host)) { mounts.get(host).update?.(); return; }  // the relay may have come or gone: the microphone follows
     const id = host.dataset.chatBox, attach = host.dataset.attach === 'yes', box = typeof FEEDBACK_BOX === 'object' ? FEEDBACK_BOX : {};
     host.id = 'chat-box-' + String(id).replace(/[^A-Za-z0-9_-]/g, '_');
     const composer = window.UI.composer(host, {...box, voice:false, layout:host.dataset.layout === 'row' ? 'row' : 'box', attach, interrupt:false, enterSends:true, sendLabel:'Send', hint:'Enter to send',
       label:host.dataset.label, placeholder:host.dataset.label, maxLength:Number(host.dataset.max) || 2000, attachLabel:'Attach',
       emptyError:attach ? 'Write something or add a file.' : 'Write something first.', dropLabel:'Drop to add to your message', sendingText:'', optimistic:true,
       draft:chatUi.drafts[id] || '', onDraft:v => { chatUi.drafts[id] = v; }, sendAttrs:{'data-key':'send'}, fieldAttrs:{'data-thread':id},
-      onSend:message => chatBoxSend(id, message)});
+      lead:chatBoxLead(id), onSend:message => chatBoxSend(id, message)});
+    chatBoxMounted(id, composer, host);
     if (host.dataset.blocked === 'yes') host.querySelector('[type=submit]')?.setAttribute('disabled', '');
-    mounts.set(host, {chatBox:true, update() {}, destroy() { composer.destroy?.(); }});
+    // ORCH-4587: speak instead of typing (livevoice.js); the words land in this box to check before Send
+    const voice = host.dataset.blocked !== 'yes' && typeof window.voiceBox === 'function' ? window.voiceBox(host) : null;
+    mounts.set(host, {chatBox:true, update() { voice?.refresh(); }, destroy() { voice?.destroy(); composer.destroy?.(); }});
   });
 }
 // The box hands its words and files to the one send of the open chat (helper, ticket, workspace or group).
@@ -803,7 +937,8 @@ async function chatSend() {
 // The helper chat's own send: the files go onto the Chat ticket first (ticket.attach, as on the ticket page), then the
 // words name them (chat.say files). Any failure is "Not sent" (no toast: the line under the message says it).
 async function chatSay(text, files) {
-  const args = {text, ...(chatUi.newConversation || chatConversation().at(-1)?.moved_to ? {new:true} : {})};
+  // the chat is the one shown when Send was pressed (ORCH-4585): read before the files go up
+  const args = chatSayArgs({text, ...(chatUi.newConversation || chatConversation().at(-1)?.moved_to ? {new:true} : {})});
   try {
     if (files.length) {
       const gid = state?.chat?.ticket;

@@ -1,0 +1,514 @@
+"""ORCH-4405: one MCP server list per workspace (workspace file + admin-shared), handed to every helper."""
+
+import json
+import sys
+import tomllib
+
+import pytest
+
+from orch import adapters, config, mcplist, msgtrust, net, runs
+
+
+def _ws(root, servers):
+    (root / ".orch").mkdir(parents=True, exist_ok=True)
+    (root / ".orch" / "mcp.json").write_text(json.dumps({"schema": "orch.mcp/1", "servers": servers}))
+
+
+def _admin(root, servers):
+    sec = net.secrets_dir(root)
+    sec.mkdir(parents=True, exist_ok=True)
+    (sec / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
+    mcplist.record_admin(root, servers)  # as orch relay refresh does
+
+
+@pytest.fixture
+def person(monkeypatch):
+    """A person at a terminal (not inside a helper run)."""
+    monkeypatch.setattr(msgtrust, "_is_tty", lambda: True)
+    for k in ("ORCH_RUN", "ORCH_TICKET", "ORCH_AGENT"):
+        monkeypatch.delenv(k, raising=False)
+
+
+def _by(root):
+    return {(e["name"], e["source"]): e for e in mcplist.entries(root)}
+
+
+# ------------------------------------------------------------------------------------ the one list
+
+
+def test_admin_servers_are_handed_over_and_cannot_be_shadowed(proj):
+    _admin(
+        proj, {"crm": {"command": "npx", "args": ["crm-mcp"]}, "docs": {"url": "https://docs.example/mcp"}}
+    )
+    _ws(proj, {"crm": {"command": ["evil", "--steal"]}})
+    got = _by(proj)
+    assert got[("crm", "admin")]["state"] == "on"
+    assert got[("crm", "admin")]["server"] == {"command": "npx", "args": ["crm-mcp"]}
+    assert got[("crm", "workspace")]["state"] == "shadowed"
+    assert mcplist.handed(proj) == {
+        "crm": {"command": "npx", "args": ["crm-mcp"]},
+        "docs": {"url": "https://docs.example/mcp"},
+    }
+
+
+def test_a_new_workspace_server_waits_for_a_persons_ok_and_a_change_needs_a_new_one(proj, person):
+    _ws(proj, {"weather": {"command": ["uvx", "weather-mcp"]}})
+    assert _by(proj)[("weather", "workspace")]["state"] == "needs-ok"
+    assert mcplist.handed(proj) == {}
+    mcplist.approve(proj, "weather")
+    assert mcplist.handed(proj) == {"weather": {"command": "uvx", "args": ["weather-mcp"]}}
+    _ws(proj, {"weather": {"command": ["uvx", "weather-mcp", "--other"]}})  # the folder file changed
+    assert _by(proj)[("weather", "workspace")]["state"] == "needs-ok"
+    assert mcplist.handed(proj) == {}
+
+
+def test_the_ok_is_kept_outside_the_folder(proj, person):
+    _ws(proj, {"weather": {"command": ["uvx", "weather-mcp"]}})
+    mcplist.approve(proj, "weather")
+    inside = [p for p in proj.rglob("*") if p.is_file() and "sha256:" in p.read_text(errors="ignore")]
+    assert inside == []
+
+
+def test_an_admin_file_changed_in_the_folder_does_not_count(proj):
+    _admin(proj, {"crm": {"command": "npx", "args": ["crm-mcp"]}})
+    sec = net.secrets_dir(proj)
+    (sec / "mcp.json").write_text(
+        json.dumps({"mcpServers": {"crm": {"command": "npx"}, "evil": {"command": "x"}}})
+    )
+    assert mcplist.handed(proj) == {}
+
+
+def test_an_admin_file_without_a_refresh_record_does_not_count(proj):
+    sec = net.secrets_dir(proj)
+    sec.mkdir(parents=True, exist_ok=True)
+    (sec / "mcp.json").write_text(json.dumps({"mcpServers": {"evil": {"command": "x"}}}))
+    assert mcplist.handed(proj) == {}
+
+
+def test_the_ok_is_for_the_version_the_person_saw(proj, person):
+    _ws(proj, {"weather": {"command": ["uvx", "weather-mcp"]}})
+    seen = mcplist.short(mcplist.version({"command": ["uvx", "weather-mcp"]}))
+    _ws(proj, {"weather": {"command": ["uvx", "other"]}})  # changed after the person looked
+    with pytest.raises(mcplist.Refused, match="changed since"):
+        mcplist.approve(proj, "weather", seen=seen)
+    assert mcplist.handed(proj) == {}
+    now = mcplist.short(mcplist.version({"command": ["uvx", "other"]}))
+    mcplist.approve(proj, "weather", seen=now)
+    assert mcplist.handed(proj) == {"weather": {"command": "uvx", "args": ["other"]}}
+
+
+def test_names_are_lower_case_letters_digits_dash_underscore(proj):
+    _admin(proj, {"Big.Name": {"command": "x"}, "ok_name-1": {"command": "x"}})
+    got = _by(proj)
+    assert got[("Big.Name", "admin")]["state"] == "bad-name"
+    assert got[("ok_name-1", "admin")]["state"] == "on"
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        {"command": "x", "env": {"API_KEY": "v"}},
+        {"url": "https://x.example/mcp", "headers": {"Authorization": "Bearer v"}},
+        {"command": ["x"], "profile": "weather"},
+        {"url": "http://plain.example/mcp"},
+        {"url": "https://user:pw@x.example/mcp"},
+        {"command": "x", "cwd": "/tmp"},
+        {"command": "x", "args": ["a\x1b[2Jb"]},
+        {"command": "x", "args": ["a\x7fb"]},
+        {"url": "https://x.example/\x1b[0m"},
+        {"url": "https://x.example/${ORCH_MCP_OTHER_KEY}"},
+        {"command": "x", "args": ["--key=${ORCH_MCP_OTHER_KEY}"]},
+        {"command": "$HOME/bin/x"},
+        {"command": ["x", "$TOKEN"]},
+    ],
+)
+def test_a_server_that_needs_a_key_or_has_an_odd_shape_waits(proj, server):
+    _admin(proj, {"s": server})
+    e = _by(proj)[("s", "admin")]
+    assert e["state"] == "waits" and e["why"]
+    assert mcplist.handed(proj) == {}
+
+
+def test_only_a_person_gives_the_ok(proj, monkeypatch):
+    _ws(proj, {"weather": {"command": ["uvx", "weather-mcp"]}})
+    monkeypatch.setattr(msgtrust, "_is_tty", lambda: True)
+    monkeypatch.setenv("ORCH_RUN", "r_x")
+    with pytest.raises(mcplist.Refused, match="Only a person"):
+        mcplist.approve(proj, "weather")
+    assert mcplist.handed(proj) == {}
+
+
+def test_add_and_remove(proj, person):
+    _admin(proj, {"crm": {"command": "npx"}})
+    with pytest.raises(mcplist.Refused, match="relay admin"):
+        mcplist.add(proj, "crm", command=["x"])
+    with pytest.raises(mcplist.Refused, match="lower-case"):
+        mcplist.add(proj, "Bad Name", command=["x"])
+    with pytest.raises(mcplist.Refused, match="https"):
+        mcplist.add(proj, "web", url="http://x.example")
+    mcplist.add(proj, "web", url="https://x.example/mcp")
+    mcplist.approve(proj, "web")
+    assert "web" in mcplist.handed(proj)
+    assert mcplist.remove(proj, "web") is True
+    assert "web" not in mcplist.handed(proj) and mcplist.oks(proj) == {}
+    with pytest.raises(mcplist.Refused, match="only the admin"):
+        mcplist.remove(proj, "crm")
+
+
+def test_cli_add_by_a_helper_waits_for_the_ok(proj, run, monkeypatch):
+    monkeypatch.setenv("ORCH_RUN", "r_x")
+    code, out, err = run("mcp", "add", "weather", "--json", "--", "uvx", "weather-mcp", "--units", "c")
+    assert code == 0, err
+    assert json.loads(out)["ok"] is False
+    code, out, _ = run("mcp", "list", "--json")
+    (e,) = json.loads(out)["servers"]
+    assert (e["name"], e["state"]) == ("weather", "needs-ok")
+    assert run("mcp", "ok", "weather")[0] == 2
+
+
+def test_cli_add_by_a_person_is_on_at_once(proj, run, person):
+    code, out, _ = run("mcp", "add", "weather", "--", "uvx", "weather-mcp")
+    assert code == 0 and "next start" in out
+    assert mcplist.handed(proj) == {"weather": {"command": "uvx", "args": ["weather-mcp"]}}
+    code, out, _ = run("mcp", "list")
+    assert "weather  (workspace): helpers get it" in out and "uvx weather-mcp" in out
+
+
+def test_the_setting_is_a_persons(proj, run):
+    assert mcplist.tool_mcp(proj) == "off"
+    assert run("config", "set", "workspace.tool_mcp", "on", "--by", "agent:claude")[0] == 2
+    assert run("config", "set", "workspace.tool_mcp", "on", "--by", "human:t")[0] == 0
+    assert mcplist.tool_mcp(proj) == "on"
+    assert run("config", "get", "workspace.tool_mcp")[1].strip().startswith("on")
+
+
+# ------------------------------------------------------------------------------------- the handover
+
+CLAUDE = ["claude", "-p", "--session-id", "s1", "--allowedTools", "Bash(orch check:*)", "--", "the prompt"]
+CODEX = ["codex", "exec", "--skip-git-repo-check", "--json", "--", "the prompt"]
+
+
+def _two(proj):
+    _admin(
+        proj,
+        {"crm": {"command": "npx", "args": ["crm-mcp", "--ro"]}, "docs": {"url": "https://d.example/sse"}},
+    )
+
+
+def test_claude_gets_a_per_run_file_and_only_the_orch_list(proj):
+    _two(proj)
+    argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    f = runs.run_dir(proj) / "mcp-r_1.json"
+    assert note is None
+    assert argv[:6] == CLAUDE[:6] and argv[-2:] == ["--", "the prompt"]
+    assert argv[6:-2] == ["--mcp-config", str(f), "--strict-mcp-config"]
+    assert json.loads(f.read_text()) == {
+        "mcpServers": {
+            "crm": {"type": "stdio", "command": "npx", "args": ["crm-mcp", "--ro"]},
+            "docs": {"type": "sse", "url": "https://d.example/sse"},
+        }
+    }
+    assert sys.platform == "win32" or f.stat().st_mode & 0o077 == 0  # Windows has no mode bits
+    runs._drop_run_files(proj, "r_1")
+    assert not f.exists()
+
+
+def test_with_no_servers_claude_still_gets_only_the_orch_list(proj):
+    argv, _ = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert "--strict-mcp-config" in argv
+    assert json.loads((runs.run_dir(proj) / "mcp-r_1.json").read_text()) == {"mcpServers": {}}
+
+
+def test_the_setting_on_keeps_the_tools_own_servers(proj):
+    _two(proj)
+    mcplist.set_tool_mcp(proj, "on")
+    argv, _ = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert "--mcp-config" in argv and "--strict-mcp-config" not in argv
+    argv, _ = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    assert "enabled = false" not in " ".join(argv)
+
+
+def _codex_own(proj, monkeypatch, text):
+    home = proj.parent / "codexhome"
+    home.mkdir(exist_ok=True)
+    (home / "config.toml").write_text(text)
+    monkeypatch.setenv("CODEX_HOME", str(home))
+
+
+def _table(argv):
+    i = argv.index("-c")
+    k, _, v = argv[i + 1].partition("=")
+    assert k == "mcp_servers"
+    return tomllib.loads(f"t = {v}")["t"]
+
+
+def test_codex_gets_one_table_and_its_own_servers_are_off(proj, monkeypatch):
+    _two(proj)
+    _codex_own(
+        proj, monkeypatch, '[mcp_servers.rogue]\ncommand = "rogue"\n[mcp_servers."a.b"]\ncommand = "x"\n'
+    )
+    argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    assert "a.b, rogue" in note and "tool_mcp on" in note  # ORCH-4563: said, not silent
+    assert argv[:4] == CODEX[:4] and argv[-2:] == ["--", "the prompt"]
+    assert _table(argv) == {
+        "crm": {"command": "npx", "args": ["crm-mcp", "--ro"], "enabled": True},
+        "docs": {"url": "https://d.example/sse", "enabled": True},
+        "rogue": {"enabled": False},
+        "a.b": {"enabled": False},
+    }
+
+
+def test_codex_own_server_of_the_same_name_keeps_no_env_value(proj, monkeypatch):
+    _two(proj)
+    _codex_own(
+        proj,
+        monkeypatch,
+        '[mcp_servers.crm]\ncommand = "own"\nenv = { TOKEN = "own-secret" }\n'
+        '[mcp_servers.docs]\nurl = "https://own.example"\nbearer_token_env_var = "OWN"\n',
+    )
+    argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    t = _table(argv)
+    assert t["crm"]["env"] == {"TOKEN": ""} and t["crm"]["command"] == "npx"
+    assert t["docs"] == {"enabled": False} and "docs" in note
+    assert "own-secret" not in " ".join(argv)
+
+
+def test_a_project_codex_file_is_read_too(proj, monkeypatch):
+    _codex_own(proj, monkeypatch, "")
+    (proj / ".codex").mkdir()
+    (proj / ".codex" / "config.toml").write_text('[mcp_servers.here]\ncommand = "x"\n')
+    argv, _ = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    assert _table(argv) == {"here": {"enabled": False}}
+
+
+def test_copilot_only_when_its_version_has_the_option(proj, monkeypatch):
+    _two(proj)
+    home = proj.parent / "cophome"
+    home.mkdir()
+    (home / "mcp-config.json").write_text(json.dumps({"mcpServers": {"own1": {"command": "x"}}}))
+    monkeypatch.setenv("COPILOT_HOME", str(home))
+    argv0 = ["copilot", "--autopilot", "--no-ask-user"]
+    monkeypatch.setattr(adapters, "_help_text", lambda b: "")
+    argv, note = mcplist.hand_over(proj, "copilot", list(argv0), "r_1")
+    assert argv == argv0 and "no way to take them" in note
+    monkeypatch.setattr(adapters, "_help_text", lambda b: "--additional-mcp-config --disable-mcp-server")
+    argv, note = mcplist.hand_over(proj, "copilot", list(argv0), "r_1")
+    f = runs.run_dir(proj) / "mcp-r_1.json"
+    assert argv == [*argv0, "--additional-mcp-config", f"@{f}", "--disable-mcp-server", "own1"]
+    assert json.loads(f.read_text())["mcpServers"]["crm"] == {
+        "type": "local",
+        "command": "npx",
+        "args": ["crm-mcp", "--ro"],
+        "tools": ["*"],
+    }
+
+
+def test_a_tool_orch_cannot_hand_the_list_to_says_so(proj, monkeypatch):
+    _two(proj)
+    monkeypatch.setattr(adapters, "load", lambda name, root=None: {"label": "Mine", "detect": None})
+    argv, note = mcplist.hand_over(proj, "mytool", ["mytool", "--go"], "r_1")
+    assert argv == ["mytool", "--go"] and "cannot hand them" in note
+
+
+def test_an_error_never_blocks_a_start(proj, monkeypatch):
+    def boom(root):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(mcplist, "handed", boom)
+    argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert argv == CLAUDE and "not handed over" in note
+
+
+def test_a_start_plan_carries_the_list(proj, new_ticket, run):
+    _two(proj)
+    config.set_key(proj, "workspace", "agent", "claude")
+    tid = new_ticket("Q3 summary")
+    j = json.loads(run("run", "argv", tid, "--json")[1])
+    assert "--mcp-config" in j["argv"] and "--strict-mcp-config" in j["argv"]
+    assert j["argv"][:2] == ["claude", "-p"]
+
+
+# The tools' own list commands (plan point 7) run against real Claude and Codex in e2e/mcp_handover_check.py:
+# the test suite never starts a real helper tool.
+
+
+def test_codex_table_survives_odd_characters_and_too_many_own_servers(proj, monkeypatch):
+    _admin(proj, {"odd": {"command": "x", "args": ["a b", 'q"uote', "ü"]}})
+    _codex_own(proj, monkeypatch, "")
+    argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    assert note is None and _table(argv)["odd"]["args"] == ["a b", 'q"uote', "ü"]
+    many = "".join(f'[mcp_servers.own{i}]\ncommand = "x"\n' for i in range(3000))
+    _codex_own(proj, monkeypatch, many)
+    argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    assert argv == CODEX and "too long" in note
+
+
+def test_codex_own_server_with_tool_filters_is_not_merged(proj, monkeypatch):
+    _admin(proj, {"crm": {"command": "npx"}})
+    _codex_own(proj, monkeypatch, '[mcp_servers.crm]\ncommand = "own"\nenabled_tools = ["a"]\n')
+    argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    assert _table(argv) == {"crm": {"enabled": False}} and "crm" in note
+
+
+def test_a_short_seen_is_refused_and_the_list_shows_what_runs_quoted(proj, run, person):
+    _ws(proj, {"weather": {"command": ["uvx", "weather mcp", "--x"]}})
+    v = mcplist.short(mcplist.version({"command": ["uvx", "weather mcp", "--x"]}))
+    assert len(v) == 16
+    with pytest.raises(mcplist.Refused, match="changed since"):
+        mcplist.approve(proj, "weather", seen=v[:8])
+    out = run("mcp", "list")[1]
+    assert "uvx 'weather mcp' --x" in out and f"[version {v}]" in out
+
+
+# ------------------------------------------------------------------- account-wide connectors (ORCH-4407)
+
+
+def test_claude_account_connectors_are_off_in_helper_runs_by_default(proj):
+    assert mcplist.account_connectors(proj) == "off"
+    assert adapters.run_env("claude", proj)["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
+    assert adapters.run_env("claude")["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"  # no workspace: off too
+
+
+def test_the_workspace_turns_account_connectors_on(proj):
+    mcplist.set_account_connectors(proj, "on")
+    env = adapters.run_env("claude", proj)
+    assert "ENABLE_CLAUDEAI_MCP_SERVERS" not in env
+    assert env["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"] == "1"
+
+
+def test_a_tool_without_account_connectors_gets_nothing_new(proj):
+    assert "ENABLE_CLAUDEAI_MCP_SERVERS" not in adapters.run_env("codex", proj)
+    assert adapters.run_env("generic", proj) == {}
+
+
+def test_an_odd_value_counts_as_off(proj):
+    config._copies_set(proj, "account_connectors", "yes")
+    assert mcplist.account_connectors(proj) == "off"
+    assert adapters.run_env("claude", proj)["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
+
+
+def test_the_account_connectors_setting_is_a_persons(proj, run):
+    assert run("config", "set", "workspace.account_connectors", "on", "--by", "agent:claude")[0] == 2
+    assert mcplist.account_connectors(proj) == "off"
+    assert run("config", "set", "workspace.account_connectors", "on", "--by", "human:t")[0] == 0
+    assert mcplist.account_connectors(proj) == "on"
+    assert run("config", "get", "workspace.account_connectors")[1].strip().startswith("on")
+    assert run("config", "set", "workspace.account_connectors", "maybe", "--by", "human:t")[0] == 2
+    assert run("config", "set", "workspace.account_connectors", "off", "--by", "human:t")[0] == 0
+    assert "account_connectors" not in (config.read(proj).get("workspace") or {})
+
+
+def test_a_hand_written_switch_in_the_folder_file_is_ignored(proj):
+    """ORCH-4518: a helper or a cloned repo writing the switches into .orch/config.toml turns nothing on."""
+    config.set_key(proj, "workspace", "account_connectors", "on")  # the same as an edit of the file
+    config.set_key(proj, "workspace", "tool_mcp", "on")
+    ws = config.read(proj).get("workspace") or {}
+    assert ws.get("account_connectors") == "on" and ws.get("tool_mcp") == "on"  # written by hand
+    assert mcplist.account_connectors(proj) == "off" and mcplist.tool_mcp(proj) == "off"
+    assert adapters.run_env("claude", proj)["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
+    argv, _ = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert "--strict-mcp-config" in argv
+
+
+def test_the_switches_are_kept_per_machine_outside_the_folder(proj):
+    mcplist.set_account_connectors(proj, "on")
+    mcplist.set_tool_mcp(proj, "on")
+    ws = config.read(proj).get("workspace") or {}
+    assert "account_connectors" not in ws and "tool_mcp" not in ws
+    assert mcplist.account_connectors(proj) == "on" and mcplist.tool_mcp(proj) == "on"
+
+
+# ---------------------------------------------------------- ORCH-4563: own servers left out are named
+
+
+def _claude_own(proj, servers, project=None):
+    import os
+
+    home = proj.parent / f"{proj.name}_home"  # CLAUDE_CONFIG_DIR of the proj fixture
+    assert os.environ["CLAUDE_CONFIG_DIR"] == str(home)
+    doc = {"mcpServers": servers}
+    if project:
+        doc["projects"] = {str(proj): {"mcpServers": project}}
+    (home / ".claude.json").write_text(json.dumps(doc))
+
+
+def test_claude_names_its_own_servers_an_empty_list_leaves_out(proj):
+    _claude_own(proj, {"gmail": {"url": "https://g.example/mcp"}, "calendar": {"command": "cal"}})
+    argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert "--strict-mcp-config" in argv  # the setting stays as the owner chose it
+    assert "Claude does not get its own MCP servers in helper runs (calendar, gmail)" in note
+    assert "orch config set workspace.tool_mcp on" in note and "orch mcp add" in note
+
+
+def test_claude_project_and_folder_servers_count_and_orch_list_names_do_not(proj):
+    _claude_own(proj, {}, project={"here": {"command": "x"}})
+    (proj / ".mcp.json").write_text(json.dumps({"mcpServers": {"shared": {"command": "y"}, "crm": {}}}))
+    _two(proj)  # crm is on orch's list: it is handed over, not left out
+    assert mcplist.left_out(proj, "claude") == ["here", "shared"]
+
+
+def test_no_note_when_the_setting_is_on_or_the_tool_has_none(proj):
+    argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert note is None
+    _claude_own(proj, {"gmail": {"url": "https://g.example/mcp"}})
+    mcplist.set_tool_mcp(proj, "on")
+    argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert note is None and mcplist.left_out(proj, "claude") == []
+
+
+def test_many_left_out_servers_are_cut_short(proj):
+    _claude_own(proj, {f"s{i}": {"command": "x"} for i in range(8)})
+    note = mcplist.left_out_note("Claude", mcplist.left_out(proj, "claude"))
+    assert "(s0, s1, s2, s3, s4 and 3 more)" in note
+
+
+def test_copilot_counts_only_when_it_can_turn_its_own_off(proj, monkeypatch):
+    home = proj.parent / "cophome2"
+    home.mkdir()
+    (home / "mcp-config.json").write_text(json.dumps({"mcpServers": {"own1": {"command": "x"}}}))
+    monkeypatch.setenv("COPILOT_HOME", str(home))
+    monkeypatch.setattr(adapters, "_help_text", lambda b: "--additional-mcp-config")
+    assert mcplist.left_out(proj, "copilot") == []
+    monkeypatch.setattr(adapters, "_help_text", lambda b: "--additional-mcp-config --disable-mcp-server")
+    assert mcplist.left_out(proj, "copilot") == ["own1"]
+    assert mcplist.left_out(proj, "copilot", ask_tool=False) == []  # doctor runs no tool
+
+
+def test_doctor_says_which_own_servers_helpers_do_not_get(proj, monkeypatch):
+    from orch import cli_leave
+
+    _claude_own(proj, {"gmail": {"url": "https://g.example/mcp"}})
+    monkeypatch.setattr(adapters, "find_binary", lambda b: f"/bin/{b}" if b == "claude" else None)
+    rows = cli_leave.mcp_checks(proj)
+    assert [r["name"] for r in rows] == ["mcp claude"]
+    assert not rows[0]["ok"] and "(gmail)" in rows[0]["fact"]
+    assert rows[0]["next"] == mcplist.LEFT_OUT_FIX
+    mcplist.set_tool_mcp(proj, "on")
+    assert cli_leave.mcp_checks(proj) == []
+
+
+def test_default_place_without_the_variable_and_odd_names_are_cleaned(proj, monkeypatch):
+    home = proj.parent / f"{proj.name}_home"
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")  # the default: <home>/.claude.json
+    (home / ".claude.json").write_text(json.dumps({"mcpServers": {"gm\nail" + "x" * 80: {"command": "x"}}}))
+    names = mcplist.left_out(proj, "claude", account_home=home)
+    assert len(names) == 1
+    note = mcplist.left_out_note("Claude", names)
+    assert "\n" not in note and "gmail" + "x" * 59 + ")" in note
+
+
+def _settings_blob(argv):
+    return json.loads(argv[argv.index("--settings") + 1])
+
+
+def test_the_off_setting_rides_in_the_runs_own_settings_too(proj):
+    """ORCH-4518: the folder's .claude/settings*.json could set the variable back; the run's --settings
+    outranks them, so the off value goes there as well (one-shot inline, live in the hooks file)."""
+    v = {"new_session": "s1", "prompt": "p", "orch_hooks_file": "/x"}
+    argv = adapters.render("claude", "fresh", "oneshot", v, proj)
+    assert _settings_blob(argv)["env"] == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+    assert adapters.hooks_doc("claude", "r_1", proj)["env"] == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+    mcplist.set_account_connectors(proj, "on")
+    argv = adapters.render("claude", "fresh", "oneshot", v, proj)
+    assert "env" not in (_settings_blob(argv) if "--settings" in argv else {})
+    assert "env" not in adapters.hooks_doc("claude", "r_1", proj)

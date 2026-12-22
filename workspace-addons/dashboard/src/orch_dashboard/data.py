@@ -124,7 +124,33 @@ def _addon_files_mark(root: Path) -> tuple:
                 mark.append((st.st_mtime_ns, st.st_size))
             except OSError:
                 mark.append(None)
+    mark.append(_own_files_mark(root))
     return tuple(mark)
+
+
+def _own_files_mark(root: Path) -> tuple:
+    """The add-ons made in this workspace (ORCH-4321): a helper makes or changes one while the page is open, and
+    the Made here row, its banner and a changed card show at the next poll, not after the 120 s rebuild."""
+    top = root / ".orch" / "own-addons"
+    out = []
+    with contextlib.suppress(OSError):
+        for d in sorted(top.iterdir())[:50]:
+            if not d.is_dir() or d.is_symlink():
+                continue
+            seen = 0
+            # stops after 200 files, never follows links
+            for parent, dirs, files in os.walk(d, followlinks=False):
+                dirs[:] = sorted(x for x in dirs if not os.path.islink(os.path.join(parent, x)))
+                for name in sorted(files):
+                    seen += 1
+                    with contextlib.suppress(OSError):
+                        st = os.lstat(os.path.join(parent, name))
+                        out.append(
+                            (os.path.relpath(os.path.join(parent, name), top), st.st_mtime_ns, st.st_size)
+                        )
+                if seen >= 200:
+                    break
+    return tuple(out)
 
 
 def _argv0(orch_bin):
@@ -1193,7 +1219,210 @@ def load_space(root: Path, sid: str) -> dict | None:
         }
     except Exception:  # noqa: BLE001 - an older core: the page counts as before
         places = None
-    return {**view, "tickets": tickets_out, "files": files, "places": places}
+    todo_notes = [(d["id"], str(d.get("note") or "")) for d in sp.get("todos") or [] if d.get("id")]
+    return {
+        **view,
+        "tickets": tickets_out,
+        "files": files,
+        "places": places,
+        "links": space_links(members, todo_notes, root),
+        "lead": _space_lead(root, sp),
+    }
+
+
+# ORCH-4511: a Space's Links tab: every web address of its tickets, one row per address
+_URL_RE = re.compile(r"https?://[^\s<>\"'`\]]+")
+_DOC_HOSTS = (
+    "docs.google.com",
+    "drive.google.com",
+    "sheets.google.com",
+    "onedrive.live.com",
+    "sharepoint.com",
+    "notion.so",
+    "dropbox.com",
+    "box.com",
+)
+SPACE_LINKS_MAX = 500
+
+
+def _link_kind(url: str, ref_kind: str = "") -> str:
+    """pr, document, published or page: the icon and the words the page shows for a link."""
+    try:
+        parts = urlsplit(url)
+        host, path = (parts.hostname or "").lower(), parts.path
+    except ValueError:  # "http://[x" in a note: a page, never a broken Space
+        return "page"
+    if ref_kind in ("github-pr", "pr") or re.search(r"/(pull|merge_requests)/\d+", path):
+        return "pr"
+    if host.startswith("publish.") or "/published/" in path:
+        return "published"
+    if any(host == h or host.endswith("." + h) for h in _DOC_HOSTS) or re.search(
+        r"\.(pdf|docx?|xlsx?|pptx?)$", path
+    ):
+        return "document"
+    return "page"
+
+
+def _link_by(who) -> str:
+    """'helper', a person's name, or '' when nobody is named."""
+    w = str(who or "")
+    if w.startswith("agent:"):
+        return "helper"
+    return w.split(":", 1)[1] if w.startswith("human:") and ":" in w else ""
+
+
+def space_links(
+    members: list[dict], todo_notes: list[tuple[str, str]] = (), root: Path | None = None
+) -> list[dict]:
+    """Every link of the space's tickets, newest first: links on a ticket (refs), evidence links on a step (evidence of
+    type url or pr) and web addresses written in a ticket's note or description or in a to-do's note. One row per
+    address: the first place it was seen keeps where it came from, the other tickets go to `also`. With `root`, each
+    ticket is read through shown(...) first, so a `by` this machine cannot prove is never shown as that person."""
+    try:
+        from orch import history
+    except ImportError:  # no core: nothing can be proven, every person field demoted (fail closed)
+        history = None
+    if root is not None:
+        members = [history.shown_ticket(root, t) if history else _demote_all(t) for t in members]
+
+    def step_by(t, c, e) -> str:
+        """'helper' for a helper's evidence; '' for a person's (history.evidence_author names no one)."""
+        if history is None:
+            return ""
+        return "helper" if history.evidence_author(t, c, e) == "agent" else ""
+
+    by_url: dict[str, dict] = {}
+
+    def add(url, tid, came, at, by="", title="", status="", step="", ref_kind=""):
+        url = str(url or "").strip().rstrip(".,;:*_")
+        if url.endswith(")") and url.count("(") < url.count(")"):
+            url = url[:-1]  # "(see https://x.ch/a)": the bracket is the sentence's
+        if not re.match(r"https?://", url, re.IGNORECASE) or len(url) > 2000:
+            return
+        same = re.sub(r"^(https?://[^/?#]+)", lambda m: m.group(1).lower(), url).rstrip(
+            "/"
+        )  # one row per address
+        row = by_url.get(same)
+        if row is None:
+            by_url[same] = {
+                "url": url,
+                "kind": _link_kind(url, ref_kind),
+                "title": str(title or ""),
+                "status": str(status or ""),
+                "from": came,
+                "step": step,
+                "by": by,
+                "at": at or "",
+                "ticket": tid,
+                "also": [],
+            }
+            return
+        if tid != row["ticket"] and tid not in row["also"]:
+            row["also"].append(tid)
+        if title and not row["title"]:
+            row["title"] = str(title)
+        if status and not row["status"]:
+            row["status"] = str(status)
+        if at and str(at) > str(row["at"]):
+            row["at"] = at
+
+    for t in members:
+        tid, born = t["id"], t.get("created_at") or ""
+        for r in t.get("refs") or []:
+            if isinstance(r, dict) and r.get("kind") != "ticket":
+                add(
+                    r.get("url"),
+                    tid,
+                    "ticket",
+                    r.get("at") or born,
+                    _link_by(r.get("by")),
+                    r.get("title"),
+                    r.get("status"),
+                    ref_kind=str(r.get("kind") or ""),
+                )
+        for c in t.get("checklist") or []:
+            for e in (c.get("evidence") or []) if isinstance(c, dict) else []:
+                if isinstance(e, dict) and e.get("type") in ("url", "pr"):
+                    add(
+                        e.get("ref"),
+                        tid,
+                        "step",
+                        e.get("at") or born,
+                        step_by(t, c, e),
+                        step=str(c.get("text") or ""),
+                        ref_kind=str(e.get("type")),
+                    )
+        for text in (t.get("note"), t.get("description")):
+            for u in _URL_RE.findall(str(text or "")):
+                add(u, tid, "note", born)
+    for item, note in todo_notes:
+        for u in _URL_RE.findall(note):
+            add(u, item, "todo", "")
+    out = sorted(by_url.values(), key=lambda x: str(x["at"]), reverse=True)
+    return out[:SPACE_LINKS_MAX]
+
+
+SPACE_LEAD_LINES = (
+    200  # the newest lines of the lead's chat the Chat tab gets (talk adds its real conversation)
+)
+
+
+def _space_lead(root: Path, sp: dict) -> dict | None:
+    """ORCH-4227: the Chat tab's lead helper: its state (orch.spacelead.state), its report cards with the question
+    read from each ticket now, and its hidden ticket in the shape the Live chat reads (chat lines and report lines
+    only: the hidden ticket shows nowhere else). None with a core before the lead (ORCH-4225)."""
+    try:
+        from orch import history, runs, spacelead
+        from orch import tickets as core
+    except ImportError:
+        return None
+    try:
+        st = spacelead.state(root, sp)
+        cards = spacelead.reports(root, sp["id"])["cards"] if st.get("id") else []
+    except Exception:  # noqa: BLE001 - an unreadable lead: the tab offers to start it
+        return {
+            "state": {"id": None, "running": False, "agent": None, "model": None, "waiting": 0},
+            "cards": [],
+            "ticket": None,
+        }
+    ticket = None
+    if st.get("id"):
+        try:
+            t = core.load(root, st["id"])
+            keep = ("at", "by", "text", "chat_message", "summary", "report")
+            lines = [
+                {k: x[k] for k in keep if k in x}
+                for x in history.lines(root, t)
+                if isinstance(x, dict)
+                and (x.get("chat_message") is True or isinstance(x.get("report"), dict))
+            ]
+            ticket = {
+                "id": t["id"],
+                "key": "",
+                "title": t.get("title") or "",
+                "status": t.get("status"),
+                "space": sp["id"],
+                "lead": True,
+                "checklist": [],
+                "questions": [],
+                "refs": [],
+                "history": lines[-SPACE_LEAD_LINES:],
+            }
+            # the person's own messages to the lead, read or not: the chat shows them after a reload
+            ticket["run"] = {
+                "sent_input": [
+                    {
+                        "id": i.get("id"),
+                        "text": str(i.get("text") or "")[:2000],
+                        "at": i.get("at"),
+                        "by": i.get("by"),
+                    }
+                    for i in runs.human_sent(root, t["id"])
+                ][-20:]
+            }
+        except Exception:  # noqa: BLE001 - no chat lines yet
+            ticket = None
+    return {"state": st, "cards": cards, "ticket": ticket}
 
 
 def load_places(root: Path) -> dict | None:
@@ -1468,7 +1697,9 @@ def shape_sessions(sessions: list[dict], runs: dict) -> list[dict]:
 
 def load_chat(root: Path, orch_bin: str | None) -> dict | None:
     """`orch chat status --json`: {helper, ticket, day, messages, activity, days, running}. None = not readable."""
-    d = run_orch(orch_bin, ["chat", "status", "--json"], root)
+    d = run_orch(
+        orch_bin, ["chat", "status", "--by", _me(root), "--json"], root
+    )  # by: whose tickets (ORCH-4588)
     return d if isinstance(d, dict) else None
 
 
@@ -1530,6 +1761,23 @@ def load_chat_day(root: Path, orch_bin: str | None, day: str) -> dict | None:
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
         return None
     d = run_orch(orch_bin, ["chat", "day", day, "--json"], root)
+    return d if isinstance(d, dict) else None
+
+
+def load_chat_pick(root: Path, orch_bin: str | None, q: str, purpose: str) -> dict | None:
+    """ORCH-4588: `orch chat pick`: the @ list (purpose at) or the tickets and spaces to work on (work)."""
+    if purpose not in ("at", "work"):
+        return None
+    q = " ".join(str(q or "").split())[:60]
+    d = run_orch(orch_bin, ["chat", "pick", "--for", purpose, "--by", _me(root), "--json", "--", q], root)
+    return d if isinstance(d, dict) else None
+
+
+def load_chat_one(root: Path, orch_bin: str | None, cid: str) -> dict | None:
+    """One chat of the list, read only (`orch chat show <chat> --json`, ORCH-4585)."""
+    if not re.fullmatch(r"m_[a-z0-9]{10,64}", cid):
+        return None
+    d = run_orch(orch_bin, ["chat", "show", cid, "--by", _me(root), "--json"], root)
     return d if isinstance(d, dict) else None
 
 
@@ -1976,6 +2224,16 @@ def _budget(root) -> dict | None:
         return None
 
 
+def _helpers_now(root) -> dict | None:
+    """Settings > Limits > Helpers working at once (ORCH-4530): the line under it, "Now: 2 of 3 working, ..."."""
+    try:
+        from orch import dispatcher
+
+        return dispatcher.helpers_now(root)
+    except Exception:  # noqa: BLE001  an older core: no line
+        return None
+
+
 def _ws_tags(root: Path) -> list[str]:
     """The workspace's own tags; [] with an older core that has none."""
     from orch import config
@@ -2010,6 +2268,17 @@ def _prepare_cost(root: Path) -> str:
         return prepare.cost_words(root)
     except Exception:  # noqa: BLE001 - the switch still shows without the cost
         return ""
+
+
+def _usage_stops(root: Path, orch_bin: str | None, rows) -> dict | None:
+    """ORCH-4397: Settings > Your helper, Subscriptions: where each subscription stops taking new helpers, per window
+    and per model (`orch usage stops`), only while the Usage add-on is on; None when it is off or cannot say."""
+    on = any(
+        isinstance(r, dict) and r.get("name") == "usage" and r.get("active") is True
+        for r in _addon_rows(rows)
+    )
+    d = run_orch(orch_bin, ["usage", "stops", "--json"], root, timeout=10.0) if on else None
+    return d if isinstance(d, dict) and isinstance(d.get("accounts"), list) else None
 
 
 def load_settings(root: Path, orch_bin: str | None) -> dict:
@@ -2103,7 +2372,9 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "live_max": live_max(root),  # Settings > Helper > Helpers at once: None = no limit (the default)
         "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
+        "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why
         "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
+        "usage_stops": _usage_stops(root, orch_bin, rows),  # ORCH-4397: Your helper, Subscriptions
         "copy_setup": copy_setup(root) or "",
         "ws_name": workspace_name(root) or "",
         "ws_description": workspace_description(root) or "",
@@ -2139,6 +2410,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
                 "detail": _addon_detail(root, r["name"]),
                 **_tier(r),
                 **_link(r),
+                **_own(r),
                 # core says: part of orch, only turned off; so does the Built in tier of the marketplace index
                 "removable": r["name"] not in _core_addons() and r.get("tier") != "built-in",
                 # the add-on page of a live-session add-on carries the Typing switch
@@ -2202,6 +2474,37 @@ def _link(r: dict) -> dict:
                 for k in ("network", "reads", "programs", "secrets")
             },
             "can_go_back": r.get("can_go_back") is True,
+        }
+    }
+
+
+def _own(r: dict) -> dict:
+    """An add-on made in this workspace (ORCH-4321): its state here (on, off, new = ready to turn on, changed =
+    needs a new yes, broken), who made or last changed it, the content hash the Turn on click binds to."""
+    if r.get("source") != "own" or not isinstance(r.get("own"), dict):
+        return {}
+    o, made = r["own"], r["own"].get("made") if isinstance(r["own"].get("made"), dict) else {}
+    st = o.get("state") if o.get("state") in ("on", "off", "new", "changed", "broken") else "broken"
+    perms = r.get("permissions") if isinstance(r.get("permissions"), dict) else {}
+    h = o.get("hash")
+    return {
+        "own": {
+            "state": st,
+            "version": str(r.get("version") or "")[:20],
+            "hash": h if isinstance(h, str) and re.fullmatch(r"[0-9a-f]{64}", h) else None,
+            "problem": str(o.get("problem") or "")[:300],
+            "made": {k: str(made.get(k) or "")[:120] for k in ("by", "commit", "when", "subject")}
+            | {"saved": made.get("saved") is True, "git": made.get("git") is True},
+            "permissions": {
+                k: [str(x)[:120] for x in perms.get(k, []) if isinstance(x, str)][:20]
+                for k in ("network", "reads", "programs", "secrets")
+            },
+            "home_card": [
+                str(c.get("title") or "")[:40] for c in r.get("home_card") or [] if isinstance(c, dict)
+            ][:3],
+            "tab": str((r.get("dashboard") or {}).get("label") or "")[:24]
+            if isinstance(r.get("dashboard"), dict)
+            else "",
         }
     }
 

@@ -978,11 +978,7 @@ async fn old_browser_links_obey_the_switch_and_rights_and_stop_by_the_admins_but
     assert_eq!(ol["ended"], false);
     // no new browser links: New phone code refuses the browser kind, and an unused one cannot be paired
     let (s, _) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "X", "workspaces": [a.id], "kind": "browser"})),
-        )
+        .phone_code(&[&a.id], json!({"name": "X", "kind": "browser"}))
         .await;
     assert_eq!(s, 422);
     // Stop all old browser links now
@@ -1968,4 +1964,33 @@ async fn your_workspaces_lists_every_right_with_address_pins_and_local_port_and_
         .unwrap();
     assert_eq!(r.status(), 303);
     assert_eq!(r.headers()["location"], "/app#start");
+}
+
+// ORCH-4504: the person's "Phones and browsers" switch off: no browser signs in, a signed-in one reaches nothing
+#[tokio::test]
+async fn the_person_switch_off_stops_the_web_app() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Dora", rights(&[(&a, "member")])).await;
+    let cookie = sign_in(&t, &p).await;
+    assert_eq!(reach(&t, &cookie).await.1, vec![a.id.clone()]);
+    let (s, v) = t
+        .admin_json(
+            "PATCH",
+            &format!("/admin/api/people/{}", p.id),
+            Some(json!({"devices": false})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert!(
+        reach(&t, &cookie).await.1.is_empty(),
+        "the signed-in browser reaches nothing"
+    );
+    let s2 = app_start(&t).await;
+    let code = pages(&t, &s2, &p).await;
+    let r = finish(&t, &s2, &code, &s2.verifier, Some(&s2.flow_cookie)).await;
+    assert_eq!(r.status(), 403);
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v["error"], "devices_off", "{v}");
 }

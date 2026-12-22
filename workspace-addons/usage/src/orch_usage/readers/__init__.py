@@ -30,6 +30,7 @@ class SubscriptionUse:
     fetched_at: str | None = None
     status: str = "ok"
     disabled: bool = False  # turned off in the switcher itself: never a target
+    note: str | None = None  # plain words when status is not "ok" (ORCH-4398: ChatGPT plan, Copilot)
     models: dict[str, Window] = field(
         default_factory=dict
     )  # ORCH-2382: week window per model family ("fable")

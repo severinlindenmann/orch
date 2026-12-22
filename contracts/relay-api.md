@@ -5,6 +5,7 @@ Messages follow `message.schema.json` (`orch.msg/1`). The proposed v2 for every 
 
 **Workspace auth:** `X-Orch-Workspace: ws_…` + `Authorization: Bearer orn_<43 chars>`.
 **Phone auth:** `X-Orch-Phone: ph_…` + `Authorization: Bearer orn_<43 chars>`.
+**Mac auth (ORCH-4450):** `X-Orch-Computer: ph_…` + `Authorization: Bearer mc_<43 chars>` + `X-Orch-Mac-Sig: t=<unix>,sig=<base64url>`; works only on `/v1/computer/` (see "A person's Mac"). A Mac token is refused on every phone route.
 Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1/phone/`.
 **Client version (optional):** `X-Orch-Version: 33` (workspaces send what `orch --version` names, e.g. `develop b2f532fb`; the phone app sends `iOS 1.4 (212)`). The relay keeps the last one per workspace and phone and shows it on the admin page (`orch_version` in `GET /admin/api/workspaces` and `/admin/api/phones`, `null` until one was sent). Printable text up to 60 characters; anything else is ignored and never fails the call.
 
@@ -70,8 +71,9 @@ rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors
 | POST | `/v1/webhooks` | `{mode: "once"\|"permanent", ticket?, verify?: "github"\|"stripe", secret?, inbox?: true}` | `201 {id, url, verify?, secret?, inbox?}`; `url` = `https://relay.severin.io/webhook/<id>?token=whk_…` (shown once). `inbox: true` makes an Inbox address (see `/inbox/<id>` below): its `url` is `https://relay.severin.io/inbox/<id>?token=whk_…`; `inbox` that is not true or false, or together with `verify` → `422`; at most 20 Inbox addresses per workspace (more → `422`). `verify` makes a verified webhook (Message standard v2, Webhooks in): `github` without `secret` gets a `whs_…` secret made by the relay, returned once as `secret` (paste it into GitHub's Secret field); `stripe` needs the endpoint's secret from Stripe as `secret` (16 to 200 visible characters), never echoed. A `secret` without `verify` → `422` |
 | GET | `/v1/webhooks` | – | list of `{id, mode, ticket, created_at, last_call_at, verify, inbox}` (own only; `verify` null = plain; the secret is never listed) |
 | DELETE | `/v1/webhooks/<id>` | – | `204` |
+| GET | `/v1/subscribers` | – | `{items: [{id, name, kinds: {updates, questions, results, files}, created_at, mode: "push"\|"pull", state: "ok"\|"failing"\|"reading", fails_in_a_row, last_ok_at, last_at, deliveries: [{at, what, ok, status}]}], next: null}`: the subscribers whose **current** scope holds the calling workspace (read-only; see "Subscribers seen by a workspace") |
 | POST | `/v1/transcribe` | Same as `/v1/phone/transcribe`, with workspace auth (agents transcribe audio files) | Same as `/v1/phone/transcribe` |
-| GET | `/v1/refresh` | – | Full snapshot of everything assigned to this workspace now: `{version, skills: [{name, version, files: {"<relative path>": "<base64>"}}], mcp: {"<name>": {…server config…}}, credentials: {"<NAME>": "<value>"} (the reserved `orch-transcription` is `{url, token}`, see below), workspaces: <workspaces.schema.json>}` (its `phones` = the paired phones that may reach this workspace). What is missing was unassigned and gets removed locally (local-files.md) |
+| GET | `/v1/refresh` | – | Full snapshot of everything assigned to this workspace now: `{version, skills: [{name, version, files: {"<relative path>": "<base64>"}}], mcp: {"<name>": {…server config…}}, credentials: {"<NAME>": "<value>"} (the reserved `orch-transcription` is `{url, token}`, see below); a model gateway the admin shared with this workspace is `gateway-<name>`: `{kind, url, token, models, headers?}` with THIS workspace's own key only, see Model gateways below), workspaces: <workspaces.schema.json>}` (its `phones` = the paired phones that may reach this workspace). What is missing was unassigned and gets removed locally (local-files.md) |
 | DELETE | `/v1/phones/<ph_id>` | – | `204`. The calling workspace takes itself off that phone's list (ORCH-1162: the owner cut a lost phone or removed its person): the same as the phone dropping it (`DELETE /v1/phone/workspaces/<ws>`) or the admin unticking it, mutes included, and the workspace gets a refresh-hint. Every phone read is filtered by the list at read time, so the phone sees nothing of this workspace any more, old messages included, and can't send to it. It only takes access away: only the admin ticks the workspace again (while the workspace keeps the phone cut, its next refresh takes itself off again: the workspace's cut wins). An unknown phone, a phone without this workspace on its list and a second call all answer `404` (no phone id is confirmed) |
 
 ### Who wrote a text (ORCH-2458)
@@ -708,11 +710,13 @@ load: true}` and nothing else (no text, files, voice, location, feedback, genera
 `422 invalid` otherwise). The relay copies `{load}` (and `client_id`) into the body, signed by the phone like every send; a
 workspace message with `load` → `422 invalid`. Never a bubble, never pushed. The workspace answers at most 5 loads per pull
 (one per ticket and phone, oldest first; one older than 2 minutes is dropped), only for a ticket it already listed on that
-phone or that the phones follow, with the ticket's full `ticket_view` as a quiet `note`
+phone or that the phones follow, with the ticket's full `ticket_view` as a quiet `note` (the same ticket to the same phone
+again within 30 seconds, the ticket unchanged, is answered with nothing: that page was just sent; ORCH-3689)
 to that phone, which with §12 is the ticket's newest snapshot for all of the person's devices (Newest ticket snapshot
 only). The full page lists every file of the ticket. Only the files meant for the phone can go (proof with role `result`
 or `check`, artifacts the ticket's text names; the rule of every snapshot), as attachments when they pass the secret check
-(a PNG or a plain JPEG photo as it is, with its metadata such as Exif, XMP and location, text and html; uploaded once, cached 30 days;
+(a PNG, a plain JPEG photo given as proof (a JPEG artifact stays `unreadable`, as in every snapshot; ORCH-3689) as it is,
+with its metadata such as Exif, XMP and location, text and html; uploaded once, cached 30 days;
 proof and artifacts together at most 50 files and 20 MB). Every other file is only named in `away` (`{name, size?, at?,
 why}`; `why` = `local` not meant for the phone (never read or uploaded), `kind` PDF/Office/zip, `unreadable` the secret
 check cannot read it, `secret` (the name is kept so the person knows which file to open on the computer; no content goes),
@@ -937,6 +941,19 @@ checked address; redirects are never followed; connect timeout 5 s, total 10 s; 
 **Activity log.** The relay logs every pull call, stream, file, answer, push attempt and admin change per subscriber
 (`GET /admin/api/subscribers/<id>/log`): the newest 200 entries, kept 30 days.
 
+**Subscribers seen by a workspace** (ORCH-4577, `GET /v1/subscribers`, workspace auth). A workspace sees the
+subscribers that listen to it, so its Webhooks page can show what goes out. Listed: only subscribers whose scope
+(its `workspaces` plus the current members of its `groups`, read at call time) holds the caller. Each shows `name`,
+`kinds`, `created_at`, `mode` (`push` when the admin set a push address, else `pull`) and the deliveries of the
+caller's **own** events of the last 3 days, newest first, at most 50 (`deliveries[].what` = the event label, e.g.
+`DM1-12 result`; `ok`; `status` = a class: `ok`, `http_4xx`, `http_5xx`, `http_other`, `refused`, `timeout`,
+`no_answer`, never the receiver's answer or error text). `state`, `fails_in_a_row`, `last_ok_at` and `last_at` are
+worked out from those rows only (`reading` for pull). Never shown: the token, the push address or secret, the
+subscriber's workspace and group lists, `can_answer`, `can_download`, `last_seen`, the activity log, or anything of
+another workspace's events. One delivery row per event and way (`push`, or `pull` for `/events` and streams); a retry or a
+re-read updates it. Only the rows of the way the subscriber uses now are shown. Rows go with the subscriber, the
+workspace and after 3 days. Example: `vectors/workspace-subscribers-v1.json`.
+
 ## Problems (shared problem reports)
 
 A workspace may share one problem report (diag.md, `.orch/diag/reports/r-…`) with its relay, as an explicit step of the
@@ -1015,14 +1032,17 @@ Auth: `X-Orch-Admin: <admin token>` (file `/etc/orch-relay/admin-token`); the po
 | PUT | `/admin/api/shared/credentials/orch-transcription` | `{value: {url, token}}` | `200`. The transcription service for orch Companion in the workspaces the admin picks (ORCH-2903): a service address and a service key made for workspaces (`orch-transcription token add workspaces`; not the relay's own, so phones and meetings stay apart). The same checks as `/admin/api/voice/service`, else `422`. Assigned and refreshed like any secret; the workspace uses it for Meetings when the person set no own service. Unassigning stops handing it out on the next refresh; it does not revoke the key: a key that may have leaked is removed on the service (`token remove`, which also ends its open jobs) and a new one saved here |
 | DELETE | `/admin/api/shared/{skills\|mcp\|credentials}/<name>` | – | `204` |
 | PUT | `/admin/api/shared/assign/<ws>` | `{skills: [], mcp: [], credentials: []}` | `200` |
+| GET | `/admin/api/gateways` | – | `{items: [{name, credential: "gateway-<name>", kind, url, models, headers: [header names], updated_at, keys: [{ws, set_at}]}], kinds}`. Model gateways (ORCH-4377): never a key, never a header value |
+| PUT / DELETE | `/admin/api/gateways/<name>` | PUT: `{kind: anthropic\|databricks\|foundry\|openai, url, models: {opus?, sonnet?, haiku?}, headers?: {name: value}}` | PUT `200` + the list; DELETE `204` (`404` when none). `name`: letters, digits, `.` `_` `-`, at most 56. `url`: https only, no login, `?` or `#`, and never a loopback, private, shared (100.64/10) or link-local address written as a number, nor `localhost` or a name without a dot (a host name is not looked up: the relay never calls it). At least one model name unless `openai`. Headers: at most 16 plain lines; sign-in headers (`Authorization`, `X-Api-Key`, `Api-Key`, `Cookie`, `Proxy-Authorization`) and client headers are refused (`422`). `databricks` adds `x-databricks-use-coding-agent-mode: true` unless given. Headers are sealed with the master key (AAD `gatewayhead:<name>`). A PUT without `headers` keeps the ones saved before. A change raises `version` + refresh-hint for the workspaces with a key; DELETE also removes every key. Each is a line in `/admin/api/history` (kind `gateway`) |
+| PUT / DELETE | `/admin/api/gateways/<name>/keys/<ws>` | PUT: `{token}` (one line, at most 4096) | PUT `200` + the list; DELETE `204` (`404` when that workspace has no key). One key per workspace, sealed per gateway and workspace (AAD `gatewaykey:<name>:<ws>`). The workspace's refresh carries `credentials["gateway-<name>"]` with its own key only; DELETE is the revoke: its next refresh no longer carries it, and its Usage removes the account. Removing the workspace removes its keys. A plain shared secret named `gateway-…` is refused (`422`). History line per set and revoke, never the key |
 | GET / PUT / DELETE | `/admin/api/voice` | PUT: `{deepgram_key}` (sets or replaces the one relay-wide Deepgram key, used only for reading aloud) | `{deepgram: {set: bool, last4: string \| null}, service: {set, url}, tts_enabled}` (`service`: see the next row); DELETE `204`. The key is never returned in full, never sent to phones or workspaces, and is not part of `/admin/api/shared`; it does not raise `version` |
 | GET / PUT / DELETE | `/admin/api/voice/service` | PUT: `{url, token}`: our transcription service (transcription-api.md): `url` = `http(s)://host[:port]` (no path, query, user or fragment; a trailing `/` is dropped), `token` = `ort_` + 43 characters | `{set: bool, url: string \| null}` (`broken: true` when it cannot be read); DELETE `204` (also when none was set). One place since ORCH-3437: it is the shared credential `orch-transcription` (the same item as `PUT /admin/api/shared/credentials/orch-transcription`, sealed with the master key; the workspaces picked for meeting transcripts get it, phones never). PUT keeps who has it; DELETE removes it and who had it. An older relay's own setting (AAD `setting:transcription_service`) is read only while that credential does not exist and is deleted when either is saved or removed. `/v1/phone/transcribe` and `/v1/transcribe` use only this service |
 | GET | `/admin/api/webhooks` | – | list of all webhooks with workspace |
 | DELETE | `/admin/api/webhooks/<id>` | – | `204` |
-| GET / POST | `/admin/api/phones` | POST: `{name, workspaces: [ws…], kind?: "phone"\|"browser"}` (default `phone`, anything else `422`) | list (each item has `kind`, `paired`, `online` and `last_seen`: the time of its last call, `null` before pairing; additive, PCX-02 28 Nov) / `201 {phone_id, kind, link, qr_svg}`. A phone's `link` is `orch://pair?relay=…&code=pc_…`; a browser's is `<public origin>/app#code=pc_…` (the code after `#` is never sent to a server). See **Browser sign-in** |
+| GET / POST | `/admin/api/phones` | POST: `{name, person: "rp_…", kind?: "phone"}` (ORCH-4504: a phone belongs to a person and reaches the workspaces the person has a right on while the person's `devices` switch is on; no `person`, an unknown one or a `workspaces` list → `422`; kind `browser` or anything else `422`) | list (each item has `kind`, `paired`, `online` and `last_seen`: the time of its last call, `null` before pairing; additive, PCX-02 28 Nov) / `201 {phone_id, kind, link, qr_svg}`. A phone's `link` is `orch://pair?relay=…&code=pc_…`; a browser's is `<public origin>/app#code=pc_…` (the code after `#` is never sent to a server). See **Browser sign-in** |
 | GET | `/admin/api/phones?limit=&offset=&q=&kind=&state=` | – | One page (ORCH-3440, additive: only when `limit` is given; `limit` 1–100): the list answer plus `total`, `offset`, `limit`, `counts: {all, online, waiting, away}` (under the same `q` and `kind`). `q` finds the phone's name or its person's name, `kind` = `phone` \| `browser`, `state` = `online` \| `waiting` (not set up yet) \| `away` (set up, last seen more than 7 days ago or never). Sorted by name. Every item, paged or not, also carries `person_name` (`null` when it belongs to nobody) |
 | GET | `/admin/api/messages/busiest?days=` | – | `{items: [{from, to, messages}]}`: the five workspace → workspace pairs with the most messages in the last `days` (1–31, default 7), for the Overview (ORCH-3440). Shared-tools pings are not counted |
-| PATCH | `/admin/api/phones/<id>` | `{workspaces: [ws…]}` | `200`. Workspaces added or removed get a refresh-hint |
+| PATCH | `/admin/api/phones/<id>` | `{workspaces: [ws…]}` | `200`. Workspaces added or removed get a refresh-hint. ORCH-4504: `422` for a phone with a person (its list follows the person's rights) and for a list that adds a workspace to a phone paired before (no person yet; its list can only shrink until it gets a person) |
 | DELETE | `/admin/api/phones/<id>` | – | `204` (same effect as sign-out). Its workspaces get a refresh-hint |
 | GET / POST | `/admin/api/subscribers` | POST: `{name, workspaces?: [ws…], groups?: [grp…], kinds?: {updates?, questions?, results?, files?}, can_answer?, can_download?, push_url?, format?: 1\|2}` (`format` new in §12: the event format, default 1; anything else → `422`; the subscriber shows it) | `{items: [subscriber], next: null}` by name / `201 {subscriber, token, link, push_secret}`. subscriber = `{id: "sub_…", name, workspaces, groups, kinds: {updates, questions, results, files}, can_answer, can_download, push: null \| {url, state: ok\|retrying\|failing, fails, next_try_at, last_ok_at}, created_at, last_seen, streams}` (`streams` = open streams now). `name`: one line of plain text (description rule), 1–40 characters. At least one workspace or group, all existing (else `422`). `kinds` default: questions and results on, updates and files off; `can_answer` and `can_download` default `false` (read-only). `can_answer: true` needs `kinds.questions` on (else `422`, also on PATCH). `link` = `<public origin>/v1/sub/<token>` and `token` are shown once; `push_secret` (`whsec_…`) only when `push_url` is set, else `null`. A `push_url` that is not `https://`, has a user name or password, or names a non-public IP → `422 invalid` (host names are checked on every delivery, see Subscribers) |
 | PATCH | `/admin/api/subscribers/<id>` | any of the POST fields; `push_url: null` turns push off | `200 {subscriber, push_secret}`. `push_secret` is new and shown once only when push goes from off to on (it starts with the next new event), else `null`; a changed URL keeps the secret and resets the state to `ok`. Scope changes apply on the next call and to open streams at once. `404` unknown |
@@ -1093,14 +1113,218 @@ turns the web app off (or on again) for this workspace alone; the admin's switch
 **Admin** (admin listener only): `PUT /admin/api/workspaces/<id>/web-app {on}` → `200 {on, by, at, off_here, url}`;
 `POST /admin/api/browsers/<id>/signout` → `204`; `GET /admin/api/old-browser-links` → `{count, url, ends, ended}`;
 `POST /admin/api/old-browser-links/stop` → `200`; `GET /admin/api/history` → `{items: [{seq, at, kind, who, what}]}`
-(switch, workspace off, sign-in, key, sign-out, old links). The workspace list carries `web_app` and
-`people_with_right`; a person carries `browsers: [{id, name, last_seen, online}]`. `POST /admin/api/phones` with
+(switch, workspace off, sign-in, key, sign-out, old links). The workspace list carries `web_app`, `mac` (ORCH-4450) and
+`people_with_right`; a person carries `browsers: [{id, name, last_seen, online}]`, `macs` and `mac_blocks` (ORCH-4450, "A person's Mac"). `POST /admin/api/phones` with
 kind `browser` → `422` (browsers no longer get a link).
+
+**Phones belong to a person** (ORCH-4504). A phone's stored list is the person's rights (any access; the workspace
+Web app switch and veto are for browsers only) and is rewritten with a refresh-hint whenever a right, the person's
+`devices` switch or the phone's person changes (and once at relay start); every check keeps reading that list. A
+pairing code whose phone has no person (made before this version) → `410`. `POST /v1/phone/invitations/redeem`: a
+code for the phone's own person adds nothing; any other code → `403`. Phones without a person are removed once at
+relay start (`phone_removed` history line); they are paired again. Each phone whose list changes writes a `phone_reach` history line. A workspace a device dropped itself
+(`DELETE /v1/phone/workspaces/<id>`) or that dropped the device (`DELETE /v1/phones/<id>`) stays off its list
+whatever the rights say, until the device is removed.
 
 **Old browser links** (kind `browser`, ORCH-1197). They keep working for 7 days after this relay version first
 starts (`old_browser_links_end`), and only for workspaces of their old list that have Web app on (and the person's
 rights when tied to one). Then their token gets `401 gone`. The admin page offers "Stop all old browser links now".
 An unused invitation can no longer be paired (`410`).
+
+## A person's Mac (ORCH-4450)
+
+orch Companion on a person's Mac can be asked by the helpers of the workspaces that person **owns**: take a
+screenshot, read a file, open a link. The relay is the post office between the two. It checks who may reach whom and
+how often, and it carries sealed messages; it never opens them. Design: ORCH-4449 (`companion-mac-design-note`),
+code: `relay/src/mac.rs`, `relay/src/macsig.rs`. The other contracts that belong to it: `msgsig.md` "Version 2",
+`relay-signin.md` "A Mac signs in", `mac.md` §2 (the `mac` messages), `mac.md` §1 (sealing and key
+check). Test examples: `vectors/msgsig-v2-p256.json`, `vectors/mac-seal-v1.json`, `vectors/mac-check-v1.json`
+(made by `scripts/gen_mac_vectors.py`).
+
+**A Mac is a device of kind `computer`.** It is stored with the phones and browsers (`ph_…` id, tied to one person
+`rp_…` from the start) and shown as "Mac" on the admin page. It never joins the chat feed: its list of workspaces is
+always empty, so it is in no `phones` list of `GET /v1/refresh`, gets no fan-out, no push and no subscriber event.
+Its token is refused on every phone route (`401`). It only takes `mac` requests and sends `mac_result` and
+`mac_check` messages. Removing the person, a Reset (higher `gen`), Block or Sign out ends it at once.
+
+**Mac auth** (every route `/v1/computer/*` except `signin` and `token`): three headers.
+
+| Header | Value |
+|---|---|
+| `X-Orch-Computer` | `ph_…`, the device id (`token` answer) |
+| `Authorization` | `Bearer mc_<43 chars>` (SHA-256 hash only is kept) |
+| `X-Orch-Mac-Sig` | `t=<unix seconds>,sig=<base64url, 64 bytes>` |
+
+The signature is made with the Mac's sign key (ECDSA P-256, `msgsig.md` "Version 2") over
+`"orch-mac-req" 0x00 <relay origin> 0x00 <method> 0x00 <path and query> 0x00 <SHA-256 hex of the body> 0x00 <t>`
+(`<relay origin>` = the relay's public address without a trailing `/`; the body hash of a call without a body is
+that of the empty text). `t` must be within 60 s of the relay's clock. The relay keeps every signature it saw for
+2 minutes and refuses one it has seen. So a token read from a log gives nothing. Answers for a bad call:
+
+| Status, error | When |
+|---|---|
+| `401 unauthorized` | no or wrong id or token; the Mac is signed out, blocked, removed or its person was Reset |
+| `401 bad_proof` | no `X-Orch-Mac-Sig`, `t` more than 60 s off, or the signature does not fit the call |
+| `409 replayed` | this signature was already used (the same call must be made again with a new `t` and signature) |
+
+Every call also sets the Mac's `last_seen` and keeps its `X-Orch-Version`. A call that fails after the signature
+check has still used the signature.
+
+**Reach.** A workspace may reach a Mac only when all of these hold. The relay checks them on every request, every
+delivery and every answer (not only once):
+
+1. the Mac's person has the right **owner** on the workspace (members may come later);
+2. the relay admin's switch **May use a person's Mac** is on for the workspace (default off);
+3. the workspace turned **This Mac** on for itself (`PUT /v1/mac/on`, default off) and the person's `devices` switch
+   is on (`relay-signin.md`, `PATCH /admin/api/people/<id>`);
+4. the person ticked the workspace on the Mac (`PUT /v1/computer/workspaces`).
+
+Rules 1-3 are "before ticking": they decide what the Mac may be offered (`places`) and what may be ticked. The key
+check (`mac.check`, `mac_check`) needs only rules 1-3, so it can run before the tick; everything else needs all four.
+A failed rule is `403 not_reachable` ("This Mac cannot be reached from this workspace now.").
+
+### Sign-in (no Mac auth)
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| POST | `/v1/computer/signin` | `{code_challenge, code_challenge_method: "S256", state, name, sign_key, proof}`. `code_challenge`: 43 of base64url; `state`: 22-128 of `[A-Za-z0-9_-]`; `name`: the Mac's name, 1-60 printable characters (no control, direction or zero-width characters); `sign_key`: 33 bytes SEC1 compressed P-256, base64url; `proof`: base64url of 64 bytes, the sign key's signature over `"orch-mac-signin" 0x00 <relay origin> 0x00 <code_challenge> 0x00 <state>` (msgsig.md "Version 2"). The seal key is not sent here: the device id is not known yet (see `PUT /v1/computer/seal-key`) | `201 {flow: "sf_…", url: "<public origin>/signin/sf_…", expires}` (10 min). `422 invalid` for a bad field; `401 bad_proof` when the proof does not match the key (a flow cannot carry a key the caller does not hold); `429 rate_limited` after 10 starts per address in an hour (no `retry_after`) |
+| POST | `/v1/computer/token` | `{code, code_verifier}` | `200 {device: "ph_…", token: "mc_…", person: {id, name}}`. The code works once, for 60 s, only with the verifier; it is spent on the first try. Any problem with the code (unknown, used, ended, not a Mac flow, wrong verifier, no authenticator code typed in this sign-in): `400 invalid_grant`. After a good code: `403 devices_off` (the person's phones and browsers are off), `403 blocked` (the admin blocked this key), `409 other_person` (this key is signed in for another person) |
+
+The sign key is registered here and nowhere else. Signing in again with a known key of the same person **keeps the
+device id** (new token, new name, the old token ends), so the key checks stay valid. A Mac that was removed earlier
+and signs in again is a new device. A `mac_signin` line goes into the admin history. The browser part (pages, code
+step, callback `orch-companion://signin/back`) is in `relay-signin.md` "A Mac signs in".
+
+### The Mac side
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| PUT | `/v1/computer/seal-key` | `{envelope}`: the Mac's seal key, certified by its sign key: `sig_v` 2, purpose `seal-key`, signed bytes `{"v":1,"device":"ph_…","seal":"<65 bytes SEC1 uncompressed, base64url>","created_ms":<int > 0, at most 5 minutes ahead of the relay's clock>}` (exactly these four fields; `device` = this Mac) | `201` stored, `200` the same statement again, `409 stale` when a newer one is stored (a statement with a lower `created_ms`, or the same `created_ms` with other bytes, is never taken: no rollback). `422` with the msgsig code (`bad_envelope`, `missing_signature`, `unknown_key`, `bad_signature`, `bad_json`, `bad_field`), `403 wrong_sender` (`device` is another Mac). The Mac is sent requests only after this call: before it a workspace gets `409 not_ready` |
+| GET | `/v1/computer/places` | – | `{items: [{id: "ws_…", name, online, ticked, sign_key, seal}]}` sorted by name: the workspaces that pass rules 1-3. `sign_key` = the workspace's Ed25519 key as in `GET /v1/me/signing-key` (`{alg, public_key, key_id, registered_at}` or `null`); `seal` = the workspace's newest signed seal-key statement (the envelope as sent, or `null`). The Mac checks both itself; the relay's word is never enough |
+| PUT | `/v1/computer/workspaces` | `{items: ["ws_…", …]}` (at most 50): the whole list of ticked workspaces | `200 {items}` (duplicates dropped). A workspace that does not pass rules 1-3 → `403 not_reachable` and nothing changes. `422 invalid` for a bad list |
+| GET | `/v1/computer/live` | `Last-Event-ID` (optional) | An event stream (`text/event-stream`), see below |
+| POST | `/v1/computer/ack` | `{id: "mq_…"}` | `200 {id, status: "taken"}` (also when called again). `404 not_found` (no such request for this Mac), `410 gone` (it ran out before the Mac took it: the workspace was told `not_delivered`), `403 not_reachable` |
+| POST | `/v1/computer/results` | `{envelope}`: a `mac_result` or a `mac_check`, `sig_v` 2, purpose `msg`, signed with the Mac's sign key (fields: `mac.md` §2) | `201 {id, status: "stored"}`; `200 {id, status: "duplicate"}` for the same bytes again; `409 replayed` for the same id with other bytes; `409 no_request` (a `mac_result` whose `reply_to` is no open request from that workspace to this Mac, or one that was answered already); `403 not_reachable`; `422` with the msgsig codes (`bad_envelope`, `missing_signature`, `unknown_key`, `bad_signature`, `bad_json`, `bad_field`), `403 wrong_sender` (`from` is not this Mac) |
+| POST | `/v1/computer/signout` | – | `204`. The token ends, the keys stay for a new sign-in, every request still waiting gets `not_delivered` |
+| POST | `/v1/computer/blobs` | the sealed file (`OMS1…`, raw bytes), `Content-Length` | `201 {blob_id: "b_…", size, sha256}`. The signature covers the SHA-256 of these bytes (the token is checked first, the signature when the body is in) |
+| GET | `/v1/computer/blobs/<id>` | – | the sealed file, only for the addressee of a stored message that names it (else `404`) |
+
+**The stream.** `GET /v1/computer/live` is a signed call (the signature is made once, when the stream opens). At most
+**2 streams per Mac**; a third gets `429 too_many_streams`. A bad `Last-Event-ID` → `422 invalid`. A comment line
+` ping` comes every 25 s. The stream ends when the Mac is signed out, blocked or removed, or its person is Reset.
+
+| Event | `id:` | `data:` |
+|---|---|---|
+| `places` | – | the answer of `GET /v1/computer/places`, sent first and again whenever it changed (a switch, a tick, a right, a workspace's new seal key) |
+| `mac` | opaque cursor | one waiting request: `{seq, id: "mq_…", kind: "req", from: "ws_…", to: "ph_…", action, envelope, blob_id?}`; `envelope` is the signed message as the workspace sent it |
+
+A `mac` event goes out for a request that is not taken yet, still inside its 2 minutes, from a workspace that passes
+the reach rules now (all four; for `mac.check` rules 1-3). The Mac resumes with `Last-Event-ID: <last id>`; without
+it every waiting request comes again. A request stays on offer until the Mac acks it. Each stream gets each request
+once.
+
+### The workspace side (workspace auth)
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| PUT | `/v1/mac/on` | `{on: bool}` | `200 {on, by, at, workspace_on, workspace_at}`: This Mac on or off for this workspace (Personal sets it; off by default). `on`, `by`, `at` are the admin's switch (read only here) |
+| PUT | `/v1/mac/seal-key` | `{envelope}`: the workspace's seal key, `sig_v` 1 (Ed25519), purpose `seal-key`, signed by the workspace's registered key, signed bytes `{"v":1,"ws":"ws_…","name":"…","seal":"<65 bytes SEC1 uncompressed, base64url>","created_ms":<int > 0, at most 5 minutes ahead of the relay's clock>}` (exactly these five fields; `name` 1-80 characters, no control characters) | as the Mac's `PUT /v1/computer/seal-key`: `201`, `200`, `409 stale`, `422`, `403 wrong_sender` (`ws` is another workspace). The workspace sends a new one every 24 h |
+| GET | `/v1/mac/devices` | – | `{on, by, at, workspace_on, workspace_at, items: [{id: "ph_…", name, kind: "computer", person: {id, name}, online, last_seen, ticked, sign_key: {alg: "p256", public_key, key_id}, seal}]}`: the signed-in Macs of the workspace's owners that pass rules 1-3 (`ticked` says rule 4). `online` = the Mac has a stream open now. `seal` = the Mac's signed statement or `null` |
+| POST | `/v1/mac/requests` | `{envelope}`: a `mac` request, `sig_v` 1, purpose `msg`, signed with the workspace's key (fields: `mac.md` §2) | `201 {id, status: "queued"}`; `200 {id, status: "duplicate"}` for the same bytes again; see the checks below |
+| GET | `/v1/mac/results?wait=0..30` | – | `{items: [item]}`, oldest first, at most 50, until acked. Long-polls up to `wait` seconds (default 0) when nothing waits. `422 invalid` for a bad `wait` |
+| POST | `/v1/mac/results/ack` | `{ids: ["mr_…"\|"ma_…"\|"mk_…", …]}` (1-100) | `200 {acked: n}`. The rows and their files go now; an id that is not this workspace's is skipped |
+| POST | `/v1/mac/blobs` | the sealed file (`OMS1…`, raw bytes) | `201 {blob_id, size, sha256}` (checks as for a Mac's upload) |
+| GET | `/v1/mac/blobs/<id>` | – | the sealed file, only for the addressee of a stored message that names it (else `404`) |
+
+A result item is `{seq, id, kind, from, to, envelope, action?, reply_to?, status?, blob_id?, relay?}`:
+
+| `kind` | What | `envelope` |
+|---|---|---|
+| `res` | a Mac's `mac_result` (`status` and `reply_to` repeated outside, for convenience; the signed bytes decide) | the signed message |
+| `check` | a Mac's `mac_check` step of the key check | the signed message |
+| `relay` | the relay's own `not_delivered` for a request (`relay: true`, `status: "not_delivered"`, `reply_to` = the request id, `id` = `mr_…`). Unsigned, `envelope: null`: **a hint, never proof** | `null` |
+
+**Checks of `POST /v1/mac/requests`**, in this order (the first that fails answers):
+
+| Status, error | When |
+|---|---|
+| `401 unauthorized` | workspace token |
+| `422` msgsig codes | the workspace's key: no usable key `unknown_key`, `key_withdrawn`, `key_blocked` (as `POST /v1/messages`); then envelope, key id, signature, strict reading: `bad_envelope`, `missing_signature`, `unknown_key`, `bad_signature`, `bad_json` |
+| `422 bad_field` | the signed bytes must hold exactly `v` 1, `id`, `from`, `to`, `type` `"mac"`, `action`, `created_ms`, `expires_ms`, `sealed`, nothing else; `id` = `mq_` + 26 Crockford base32 characters (capital letters, no I L O U); `to` = `ph_` + 10; `action` from the list in `mac.md` §2; `expires_ms` > `created_ms` and at most `created_ms` + 120000; `created_ms` at most 60 s ahead of the relay's clock and `expires_ms` at most 3 minutes from now (no request made for later); `sealed` as in `mac.md` §2.2 |
+| `403 wrong_sender` | `from` is not the calling workspace |
+| `200 duplicate` / `409 replayed` | the id is known: the same signed bytes → `duplicate`, other bytes → `replayed` (msgsig.md step 6) |
+| `422 expired` | `expires_ms` has passed |
+| `403 not_reachable` | the Mac is unknown, signed out, blocked or not this workspace's owner's, or the reach rules fail (rule 4 is not needed for `mac.check`) |
+| `409 not_ready` | the Mac has not sent its seal key yet |
+| `429 rate_limited` | a limit below; `retry_after` seconds |
+| `422 signed_mismatch` | the file named in `sealed` was not uploaded by this workspace, or its size or hash differs, or another message names it already |
+
+Nothing of a refused request is kept (the count and the file claim are undone together). The relay does not open
+`sealed` and does not look at an inline body beyond its size and `OMS1` start.
+
+**Life of a request.** A request waits for the Mac **2 minutes** (`expires_ms`). Taking it (`ack`) ends the 2 minutes.
+When the Mac has not acked by `expires_ms` the relay marks it and writes a `not_delivered` row for the workspace
+(also at once when the Mac signs out, is blocked or removed). That row is only a hint: the Mac may have taken the
+request just before. A **signed** `mac_result` for the request is still taken afterwards (`201`), as long as the
+request row exists (1 day at most). Rows of requests and results are deleted when acked (results), and in any case
+after 24 h.
+
+**Limits** (counted by the relay; `429 rate_limited` with `retry_after` seconds in the body and `Retry-After` in the
+header; the Mac and the workspace count again on their side):
+
+| Counter | Default | Notes |
+|---|---|---|
+| requests per workspace and Mac pair | 30 a minute, 300 a day | |
+| requests per Mac (all workspaces) | 600 a day | |
+| bytes of files per sender | 1 GB a day | per workspace and per Mac, counted on upload; an upload whose `Content-Length` would pass the day is refused before it is read |
+| uploads at once | 2 per sender | more → `429 busy` (when the relay itself is short of upload room: `503 busy`); each upload may take 5 minutes (`408 request_timeout`) |
+| sign-in starts | 10 an hour per address | `POST /v1/computer/signin` |
+| streams | 2 per Mac | `429 too_many_streams` |
+
+`mac.cancel` and `mac.check` are not counted in the request limits; they have their own fixed limit of 20 a minute per
+workspace and Mac pair. The first three are an admin setting (below).
+
+**Files** are sealed by the sender before upload (`mac.md` §1): the relay checks only the size (at most 25 MB of
+plaintext, so at most 25 MiB + 89 bytes sealed) and the start `OMS1`, seals the bytes again with its own master key (AAD
+`mac:<blob_id>`) and keeps them as files in the folder `mac-blobs/` of its data folder, not in the database, so a
+backup can leave the folder out. A workspace uploads only while both switches (rules 2 and 3) are on, else
+`403 not_reachable`. The upload answer's `sha256` is of the sealed bytes. Only the addressee of a stored
+message that names the file may fetch it, a request's file only while that request is open (in its 2 minutes, not
+taken, not answered, not ended) (`application/octet-stream`, `nosniff`, `no-store`). A file is deleted when
+the addressee takes the message: the workspace when it acks the result, the Mac when it acks the request (so the
+addressee **fetches before it acks**); after 24 h at the latest; after 1 h when no message names it. A message names
+a file once.
+
+### Admin (admin listener only)
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| PUT | `/admin/api/workspaces/<id>/mac` | `{on: bool}` | `200 {on, by, at, workspace_on, workspace_at}`: the switch **May use a person's Mac** (default off). `404` unknown workspace. History line `mac_switch` |
+| POST | `/admin/api/computers/<id>/signout` | – | `204`: the Mac's token ends at once; the person may sign it in again. `404 not_found` "No such Mac." |
+| POST | `/admin/api/computers/<id>/block` | – | `204`: signed out, **removed**, and its sign key remembered: its next sign-in is `403 blocked`, for any person and also after the person is removed, until the admin unblocks. `404` as above |
+| DELETE | `/admin/api/people/<id>/mac-blocks/<key>` | – | `204`; `<key>` = the blocked key as in `mac_blocks[].key`. `404` "No such blocked Mac." |
+| GET / PUT | `/admin/api/mac-limits` | PUT: any of `{pair_per_minute, pair_per_day, mac_per_day, bytes_per_day}` (whole numbers from 1 to 600, 100000, 100000 and 100 GiB; a field left out keeps its value) | `{pair_per_minute, pair_per_day, mac_per_day, bytes_per_day}`. `422 invalid` for a number outside its range. A history line `mac_limits` |
+
+The admin history (`GET /admin/api/history`) gets the kinds `mac_signin`, `mac_signout`, `mac_workspace` (a workspace
+turned This Mac on or off), `mac_switch`, `mac_block`, `mac_unblock` and `mac_limits`, each with a plain line. Requests
+and results are not written to it.
+Fields added to older objects:
+
+- **Workspace list** (`GET /admin/api/workspaces`): every item has `mac: {on, by, at, workspace_on, workspace_at}`
+  (`by` is `admin` or `null`; times RFC 3339 or `null`).
+- **Person** (`GET /admin/api/people`, `…/<id>`, in `relay-signin.md`): `macs: [{id, name, last_seen, online,
+  signed_in, fingerprint}]` and `mac_blocks: [{key, name, fingerprint, at}]`. `key` = the sign key as 66 hex
+  characters, `fingerprint` as in msgsig.md "Version 2". `signed_in` is false after a sign-out. `online` = its stream
+  was seen in the last 60 s (`GET /v1/mac/devices` has the live value). `phones`
+  of a person never lists a Mac.
+- **Phones** (`GET /admin/api/phones`): a Mac is an item with `kind: "computer"`, `paired` = signed in, `workspaces: []`.
+  `DELETE /admin/api/phones/<id>` removes it like any device; use Block to refuse its key too.
+
+**What the relay sees, and what it does not.** It sees which workspace uses which Mac, the action name, the times,
+the sizes and the result status. It never sees arguments, results or files: they are sealed (HPKE) before they reach
+it, and it cannot make the Mac act, because the Mac checks the workspace's signature and the key check the person
+did (`mac.md` §1). A relay that lies about keys is the one thing sealing cannot stop alone; the key check exists
+for that.
 
 ## Sign in with the relay (Login 3, ORCH-3033)
 

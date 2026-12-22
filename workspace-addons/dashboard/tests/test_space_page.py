@@ -244,3 +244,134 @@ def test_take_out_of_run_now():
 
 def test_run_now_has_the_start_timeout():
     assert actions._op_timeout("space.run", {}) == 180
+
+
+# --- ORCH-4511: the Links tab ----------------------------------------------------------------------------------
+
+
+def _member(tid, **kw):
+    return {"id": tid, "created_at": "2026-12-10T08:00:00Z", **kw}
+
+
+def test_space_links_come_from_ticket_links_step_proof_and_notes_newest_first():
+    members = [
+        _member(
+            "t_aaaaaa",
+            refs=[
+                {
+                    "kind": "github-pr",
+                    "url": "https://github.com/o/r/pull/3",
+                    "at": "2026-12-18T15:10:00Z",
+                    "by": "agent:claude",
+                    "title": "Only normal pay",
+                    "status": "merged",
+                },
+                {"kind": "ticket", "url": "t_bbbbbb"},
+            ],
+            checklist=[
+                {
+                    "text": "Share the list as a page",
+                    "evidence": [
+                        {
+                            "type": "url",
+                            "ref": "https://publish.example.ch/p/abc",
+                            "by": "agent:claude",
+                            "at": "2026-12-18T15:22:00Z",
+                        },
+                        {"type": "note", "ref": "not a link"},
+                    ],
+                }
+            ],
+            note="Lohn: https://lohnrechner.bfs.admin.ch/ and more.",
+        ),
+    ]
+    got = data.space_links(members)
+    assert [x["url"] for x in got] == [
+        "https://publish.example.ch/p/abc",
+        "https://github.com/o/r/pull/3",
+        "https://lohnrechner.bfs.admin.ch/",
+    ]
+    evidence, pr, note = got
+    assert (
+        evidence["from"] == "step"
+        and evidence["step"] == "Share the list as a page"
+        and evidence["kind"] == "published"
+    )
+    assert (
+        pr["kind"] == "pr"
+        and pr["status"] == "merged"
+        and pr["title"] == "Only normal pay"
+        and pr["by"] == "helper"
+    )
+    assert note["from"] == "note" and note["kind"] == "page" and note["at"] == "2026-12-10T08:00:00Z"
+
+
+def test_the_same_address_on_two_tickets_is_one_row_with_both():
+    url = "https://www.jobs.ch/de/stellenangebote/detail/1"
+    members = [
+        _member(
+            "t_aaaaaa",
+            refs=[{"kind": "url", "url": url, "at": "2026-12-17T10:00:00Z", "by": "human:Severin"}],
+        ),
+        _member(
+            "t_bbbbbb", refs=[{"kind": "url", "url": url, "at": "2026-12-18T10:00:00Z", "by": "agent:claude"}]
+        ),
+    ]
+    (row,) = data.space_links(members)
+    assert row["ticket"] == "t_aaaaaa" and row["also"] == ["t_bbbbbb"] and row["by"] == "Severin"
+    assert row["at"] == "2026-12-18T10:00:00Z"
+
+
+def test_documents_and_to_do_notes_are_links_too():
+    got = data.space_links([], [("d1", "CV: https://docs.google.com/document/d/x/edit")])
+    assert got == [
+        {
+            "url": "https://docs.google.com/document/d/x/edit",
+            "kind": "document",
+            "title": "",
+            "status": "",
+            "from": "todo",
+            "step": "",
+            "by": "",
+            "at": "",
+            "ticket": "d1",
+            "also": [],
+        }
+    ]
+
+
+def test_the_space_page_carries_its_links(space):
+    root, sid = space
+    spaces.todo(root, sid, BY, text="Find ads", note="See https://www.jobup.ch/de/jobs/1")
+    view = data.load_space(root, sid)
+    assert [x["url"] for x in view["links"]] == ["https://www.jobup.ch/de/jobs/1"]
+
+
+def test_odd_addresses_in_a_note_never_break_the_space():
+    got = data.space_links(
+        [
+            _member(
+                "t_aaaaaa",
+                note="see http://[x and (https://www.jobs.ch/a) and **https://jobs.ch/b/** and https://JOBS.ch/b",
+            )
+        ]
+    )
+    assert [x["url"] for x in got] == ["http://[x", "https://www.jobs.ch/a", "https://jobs.ch/b/"]
+    assert got[0]["kind"] == "page"
+
+
+def test_space_links_reads_tickets_through_shown(monkeypatch, tmp_path):
+    """ORCH-4511: with root, every ticket goes through history.shown_ticket first (an unproven `by` never shows as the person)."""
+    seen = []
+
+    def fake_shown(root, t):
+        seen.append(t["id"])
+        return {**t, "refs": [{**r, "by": "sync"} for r in t.get("refs") or []]}
+
+    from orch import history
+
+    monkeypatch.setattr(history, "shown_ticket", fake_shown)
+    members = [{"id": "t_a", "refs": [{"kind": "url", "url": "https://x.ch/a", "by": "human:mallory"}]}]
+    (row,) = data.space_links(members, root=tmp_path)
+    assert seen == ["t_a"]
+    assert row["by"] == ""

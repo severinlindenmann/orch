@@ -19,9 +19,12 @@ module.exports = {
     must(await page.locator('.rlog-item', { hasText: 'Switched the Reviewer' }).count() === 0, 'what a rule did shows with the switch off');
 
     // People leaves the helper's change out
+    // Anna's row: Settings home (c-settings-home) may have switched Away mode on the same server before, so the log
+    // can hold more Away mode rows than this one (CI run 50559783073)
+    const annaAway = () => page.locator('.rlog-item', { hasText: 'Away mode' }).filter({ hasText: 'Anna' });
     await page.getByRole('button', { name: 'People' }).click();
     must(await page.locator('.rlog-item', { hasText: 'Second look on bigger work' }).count() === 0, 'People still shows the helper change');
-    must(await page.locator('.rlog-item', { hasText: 'Away mode' }).count() === 1, 'People lost a change by a person');
+    must(await annaAway().count() === 1, 'People lost a change by a person');
     await page.getByRole('button', { name: 'Everyone' }).click();
 
     // the switch adds what the rule did
@@ -30,7 +33,7 @@ module.exports = {
     must((await text()).includes('What a rule did'), 'the row has no "What a rule did" mark');
 
     // a row opens in place
-    const row = page.locator('.rlog-item', { hasText: 'Away mode' });
+    const row = annaAway();
     await row.locator('summary').click();
     const more = row.locator('.rlog-more');
     must((await more.innerText()).includes('Before') && (await more.innerText()).includes('Who can change this'), 'the opened row has no Before or Who can change this');

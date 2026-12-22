@@ -82,7 +82,10 @@ pub fn phone(c: &Connection, h: &HeaderMap) -> Res<(String, String, Vec<String>)
         .optional()?;
     match row {
         // a web device has no token: only its session gets in
-        Some((Some(hh), name, ws, kind)) if kind != "web" && ct_eq(&hh, &token_hash(tok)) => {
+        // a Mac (`computer`, ORCH-4450) never uses the phone routes: no feed, no chats, no answers
+        Some((Some(hh), name, ws, kind))
+            if kind != "web" && kind != "computer" && ct_eq(&hh, &token_hash(tok)) =>
+        {
             // an old browser link stops at the end of its grace time (ORCH-4140)
             if kind == "browser" && crate::webapp::old_links_ended(c) {
                 return Err(gone(

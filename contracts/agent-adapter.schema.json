@@ -111,6 +111,28 @@
             "args": { "const": ["--add-dir", "{dir}"] }
           }
         },
+        "mcp_handover": {
+          "type": "object", "additionalProperties": false, "required": ["format", "args"],
+          "description": "Optional (ORCH-4405). How the workspace's MCP server list (the workspace file plus the servers an admin shared, mcplist.py) reaches this tool at each start: `args` are inserted before the `--` that starts the prompt (at the end when there is none). format: a per-run JSON file ({mcp_file}) in one of two JSON shapes (servers-json/1: type stdio or http; local-json/1: type local or http with a tools list), or one inline TOML table ({mcp_table}) for a config override (toml-table/1). strict_args: added while the workspace gives helpers only orch's list (workspace.tool_mcp off). own: where the tool keeps its own servers (read only), to turn them off per start (own_off args with {name}, or enabled = false in the toml-table/1 table). if_help_has: hand over only when the installed tool's --help names this option. Never a key: only a program with its arguments or an https address.",
+          "properties": {
+            "format": { "enum": ["servers-json/1", "toml-table/1", "local-json/1"] },
+            "args": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
+            "strict_args": { "type": "array", "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
+            "if_help_has": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "own_off": { "type": "object", "additionalProperties": false, "required": ["args"], "properties": { "if_help_has": { "type": "string", "minLength": 1, "maxLength": 64 }, "args": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } } } },
+            "home_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" },
+            "home": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "own": { "type": "array", "maxItems": 8, "items": { "type": "object", "additionalProperties": false, "required": ["file", "format", "path"], "properties": { "file": { "type": "string", "minLength": 1, "maxLength": 200 }, "format": { "enum": ["json", "toml"] }, "path": { "type": "array", "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } } } } }
+          }
+        },
+        "account_connectors": {
+          "type": "object", "additionalProperties": false, "required": ["label", "off_env"],
+          "description": "Optional (ORCH-4407). The tool's account-wide connectors (servers that come with the person's account, not with a file). Helper runs in a workspace get off_env (plain settings, never a key) unless the workspace turned them on (workspace.account_connectors on). label: how the Skills page names them.",
+          "properties": {
+            "label": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "off_env": { "type": "object", "minProperties": 1, "maxProperties": 4, "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "additionalProperties": { "type": "string", "maxLength": 64 } }
+          }
+        },
         "detect": {
           "oneOf": [
             { "type": "null" },

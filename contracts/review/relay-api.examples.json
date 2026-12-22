@@ -1409,10 +1409,7 @@
       },
       "body": {
         "name": "Severin's iPhone",
-        "workspaces": [
-          "ws_pilatus001",
-          "ws_home000001"
-        ]
+        "person": "rp_severin0000001"
       }
     },
     "response": {
@@ -1425,7 +1422,7 @@
     }
   },
   {
-    "_note": "Admin: change which workspaces the phone may reach.",
+    "_note": "Admin: shorten the list of a phone paired before phones belonged to a person (ORCH-4504; a phone with a person follows the person's rights).",
     "request": {
       "method": "PATCH",
       "path": "/admin/api/phones/ph_iphone0001",

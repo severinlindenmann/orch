@@ -61,10 +61,12 @@ module.exports = {
     // the space notes on the Files tab
     await page.getByRole('tab', { name: /Files/ }).click();
     await page.waitForFunction(() => location.hash.endsWith('/files'));
+    await page.locator('.space-notes-fold > summary').click();  // ORCH-4511: the notes fold to one line
     const notes = page.locator('textarea[data-sp-notes]');
     await notes.fill('Two children need gluten-free food.');
     await act('space.notes', () => notes.evaluate(n => n.blur()));
     await reload();
+    must((await page.locator('.space-notes-fold > summary').innerText()).includes('Two children need gluten-free food.'), 'the folded notes do not show the new words');
     must(await page.locator('textarea[data-sp-notes]').inputValue() === 'Two children need gluten-free food.', 'the space notes are gone after a reload');
 
     // delete the to-do from its ⋯ menu

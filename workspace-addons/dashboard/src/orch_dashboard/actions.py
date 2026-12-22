@@ -39,6 +39,7 @@ except ImportError:  # standalone use without orch: nothing runs
 
 MAX_TEXT = 2000
 LONG_TEXT = 1500  # a longer new-ticket text is kept as a file (note.md), the Note stays short
+PASTED = "note.md"  # tickets.PASTED_NAME
 MAX_LONG = 500_000  # characters of one long text (core refuses a file over 2 MB)
 # Mirror of orch.tickets (ATTACH_TEXT/ATTACH_IMAGES/ATTACH_AUDIO/ATTACH_ORIGINALS/ATTACH_MAX): refuse early, before a
 # ticket is made. orch decides.
@@ -350,9 +351,13 @@ def _ticket_new(a):
             "human_review",
             "keep_key",
             "start_when",
+            "space",
         ),
     )
     flags = [f"--parent={_tid(a['parent'])}"] if a.get("parent") else []
+    # ORCH-4500: the New ticket page's Space: a space, or "auto" (the one it clearly fits); none = no field
+    if a.get("space"):
+        flags.append("--space=auto" if a["space"] == "auto" else f"--space={_sid(a['space'])}")
     # ORCH-4061: Start after a ticket; the core checks the ticket and the event
     if a.get("start_when") is not None:
         flags += _start_when_flags(a["start_when"])
@@ -408,6 +413,10 @@ def _new_texts(a) -> dict:
     for k in ("note", "done_when"):
         if a.get(k):
             texts[k] = _text(a[k], k)
+    if (
+        a.get("long_text") is not None
+    ):  # ORCH-4312: checked for secrets by the core, which keeps it as note.md
+        texts["long_text"] = _text(a["long_text"], "text", limit=MAX_LONG)
     return texts
 
 
@@ -456,13 +465,8 @@ def attachments(op, args) -> list[tuple[str, bytes]]:
     if op not in ("ticket.new", "ticket.paste", "ticket.attach") or not isinstance(args, dict):
         return []
     out: list[tuple[str, bytes]] = []
-    long_text = args.get("long_text")
-    if op == "ticket.paste":
-        long_text = args.get("text") if len(args.get("text") or "") > LONG_TEXT else None
-    if long_text is not None:
-        out.append(("note.md", _text(long_text, "text", limit=MAX_LONG).encode("utf-8")))
-        if len(out[0][1]) > ATTACH_MAX:
-            raise BadRequest("The text is too long (at most 2 MB).")
+    # ORCH-4312: a long text goes to `orch ticket new` on stdin with the other texts (checked for secrets there,
+    # kept as note.md by the core), never as a file attached after the ticket is made
     files = args.get("files")
     if files is None:
         return out
@@ -596,9 +600,14 @@ def _ticket_edit(a):
             "priority",
             "kept_open",
             "if_revision",
+            "keep_key",
         ),
     )
     flags = []
+    if "keep_key" in a:  # ORCH-4312: Keep it as a key and save on a ticket's text; the core finds the value
+        if not _edit_texts(a):
+            raise BadRequest("Keep it as a key goes with the text that holds the password or token.")
+        flags.append(f"--keep-key={_key_name(a['keep_key'])}")
     if "kept_open" in a:  # ORCH-2581: Keep open / Stop keeping open in a ticket's menu on the Tickets page
         if not isinstance(a["kept_open"], bool):
             raise BadRequest("kept_open is true or false.")
@@ -864,6 +873,7 @@ SETTING_NUMBERS = {
     "workspace.live_idle_minutes": (1, 10080),
     "workflow.prepare_daily_limit": (0, 500),
     "workflow.dispatcher_helpers": (1, 10),
+    "workflow.budget_cap_percent": (50, 100),  # ORCH-4520: the Queue tab's Use of the weekly budget
     "github.merge_per_hour": (1, 200),
     "github.pr_per_hour": (1, 200),
     "github.comment_per_hour": (1, 200),
@@ -1201,9 +1211,16 @@ def _log(a):
 def _chat_say(a):
     """The person writes in Chat (history by "you", via dashboard; the background host starts the helper).
     With `ticket`: in that ticket's chat on the Chats page (a chat line on the ticket, handed to its helper)."""
-    _only(a, ("text", "new", "ticket", "files"))
+    _only(a, ("text", "new", "ticket", "files", "chat", "id", "mentions", "on", "model", "fresh"))
     if a.get("ticket") is not None:
-        if _flag(a.get("new")) or a.get("files"):
+        if (
+            _flag(a.get("new"))
+            or a.get("files")
+            or a.get("chat")
+            or a.get("id")
+            or a.get("mentions")
+            or a.get("on")
+        ):
             raise BadRequest("A ticket chat has no new conversation and no files here.")
         return ["chat", "say"], ["--ticket", _tid(a.get("ticket"))], [_text(a.get("text"))]
     # files: names already attached to the Chat ticket (ticket.attach first, as the ticket page does)
@@ -1211,10 +1228,72 @@ def _chat_say(a):
     if not isinstance(files, list) or len(files) > 10:
         raise BadRequest("A Chat message takes up to 10 files.")
     flags = ["--new"] if _flag(a.get("new")) else []
+    if a.get("chat") is not None and not flags:  # ORCH-4585: write in this chat of the list
+        flags.append("--chat=" + _mid(a.get("chat"), "chat"))
+    if a.get("id") is not None:  # the page's own id: a send tried twice is kept once
+        mid = a.get("id")
+        if not isinstance(mid, str) or not re.fullmatch(r"m_[a-z0-9]{16}", mid):
+            raise BadRequest("That is not a message id.")
+        flags.append("--id=" + mid)
     for name in files:
         # one argv item, even for a name that starts with "-"
         flags.append("--file=" + _text(name, "file name", limit=255))
+    # ORCH-4588: picks from the @ list; what a new chat works on and the model it answers on
+    mentions = a.get("mentions") or []
+    if not isinstance(mentions, list) or len(mentions) > 8:
+        raise BadRequest("A Chat message takes up to 8 mentions.")
+    for m in mentions:
+        flags.append("--mention=" + _pick(m, MENTION_KINDS))
+    on = a.get("on")
+    if on is not None:
+        if not isinstance(on, dict):
+            raise BadRequest("That is not a ticket or a space.")
+        flags.append("--on=" + _pick(on, ("ticket", "space")))
+        if _flag(on.get("anyway")):
+            flags.append("--anyway")
+    if a.get("model") is not None:
+        flags.append("--model=" + _chat_model_word(a.get("model")))
+    if a.get("fresh") is not None:  # Start a fresh chat: from this chat, with a new helper session
+        if "--new" not in flags:
+            raise BadRequest("A fresh chat is a new chat.")
+        flags.append("--fresh=" + _mid(a.get("fresh"), "chat"))
     return ["chat", "say"], flags, [_text(a.get("text"), empty=bool(files))]
+
+
+MENTION_KINDS = ("ticket", "space", "workspace", "person", "helper")
+_PICK_ID = re.compile(r"(t|s|ws|pr)_[a-z0-9]{4,32}")
+CHAT_MODELS = ("auto", "fast", "best", "haiku", "sonnet", "opus")
+
+
+def _pick(m, kinds) -> str:
+    """kind:id of a pick from the @ list (core checks it again)."""
+    if not isinstance(m, dict) or m.get("kind") not in kinds or not isinstance(m.get("id"), str):
+        raise BadRequest("That is not something to mention.")
+    if not _PICK_ID.fullmatch(m["id"]):
+        raise BadRequest("That is not something to mention.")
+    return m["kind"] + ":" + m["id"]
+
+
+def _chat_model_word(v) -> str:
+    if v not in CHAT_MODELS:
+        raise BadRequest("Pick auto, fast, best, haiku, sonnet or opus.")
+    return v
+
+
+def _chat_on(a):
+    """ORCH-4588: a chat works on a ticket or a space ({kind, id, anyway}), or on nothing (leave)."""
+    _only(a, ("chat", "kind", "id", "anyway", "leave"))
+    cid = _mid(a.get("chat"), "chat")
+    if _flag(a.get("leave")):
+        return ["chat", "on", cid], ["--leave"], []
+    target = _pick({"kind": a.get("kind"), "id": a.get("id")}, ("ticket", "space"))
+    ref = target.split(":", 1)[1] if a.get("kind") == "ticket" else target
+    return ["chat", "on", cid], ["--anyway"] if _flag(a.get("anyway")) else [], [ref]
+
+
+def _chat_model(a):
+    _only(a, ("chat", "model"))
+    return ["chat", "model", _mid(a.get("chat"), "chat")], [], [_chat_model_word(a.get("model"))]
 
 
 TICKET_CHAT_READER = "dashboard"  # data.DASHBOARD_READER: one read mark for this computer's dashboard
@@ -1230,6 +1309,134 @@ def _chat_read(a):
             raise BadRequest("That is not a workspace.")
         return ["chat", "read", ws], [], []
     return ["chat", "read", _tid(a.get("ticket"))], ["--reader", TICKET_CHAT_READER], []
+
+
+def _mid(v, what="message") -> str:
+    if not isinstance(v, str) or not re.fullmatch(r"m_[a-z0-9]{10,64}", v):
+        raise BadRequest(f"That is not a {what} id.")
+    return v
+
+
+# ORCH-4590: a connection or key card in Chat. Delete and its Undo are ops (the person's grant, PERSON_GRANT_OPS);
+# Show and Copy are the route /api/chat/key (chat_key below): the value is never in a click's kept answer.
+CHAT_KEY_ID = re.compile(r"ck_[0-9a-f]{16}")
+
+
+def _chat_key_id(v) -> str:
+    if not isinstance(v, str) or not CHAT_KEY_ID.fullmatch(v):
+        raise BadRequest("That is not a card.")
+    return v
+
+
+def _chat_key_delete(a):
+    _only(a, ("id", "undo"))
+    return ["chat", "kept", _chat_key_id(a.get("id")), "undo" if _flag(a.get("undo")) else "delete"], [], []
+
+
+def chat_key(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:
+    """Show or Copy on a card (POST /api/chat/key): `orch chat kept <id> show|copy --json` with the person's
+    grant, the value read from its answer and handed only to this request (never logged, never kept as a click's
+    answer, never in the state). The server checks first that it is the owner's own session, not an add-on page."""
+    if not isinstance(args, dict):
+        raise BadRequest("The arguments must be an object.")
+    _only(args, ("id", "how"))
+    if not session:
+        raise NeedsPerson(SIGNIN)
+    cid, how = _chat_key_id(args.get("id")), args.get("how")
+    if how not in ("show", "copy"):
+        raise BadRequest("Show or copy.")
+    if not orch_bin:
+        raise Unavailable("The orch command is not available here.")
+    env, fds = _person_env(root, orch_bin, "chat.key.show", session)
+    try:
+        r = _run_with_fds(
+            [*argv0(orch_bin), "chat", "kept", cid, how, "--by", actor(root), "--json"],
+            fds,
+            check=False,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        return 504, "That took too long. Please try again.", None
+    except OSError:
+        raise Unavailable("The orch command could not be started.") from None
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        out = None
+    if r.returncode == 0 and isinstance(out, dict) and isinstance(out.get("value"), str):
+        return 200, "", {"value": out["value"]}
+    msg = out.get("error") if isinstance(out, dict) else None
+    if not msg:
+        msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")
+    return 422, str(msg)[:300], None
+
+
+# ORCH-4585: what the person does to a chat in the list (rename, pin, delete with Undo, read), to an answer
+# (Good / Not good, Try again) and making a chat a ticket, a space or an epic (and Undo right after).
+def _chat_name(a):
+    _only(a, ("chat", "title"))
+    return (
+        ["chat", "name", _mid(a.get("chat"), "chat")],
+        [],
+        [_text(a.get("title"), "name", empty=True, limit=80)],
+    )
+
+
+def _chat_pin(a):
+    _only(a, ("chat", "on"))
+    return ["chat", "pin", _mid(a.get("chat"), "chat")], [] if _flag(a.get("on", True)) else ["--off"], []
+
+
+def _chat_delete(a):
+    _only(a, ("chat", "undo"))
+    return ["chat", "delete", _mid(a.get("chat"), "chat")], ["--undo"] if _flag(a.get("undo")) else [], []
+
+
+def _chat_seen(a):
+    _only(a, ("chat",))
+    return ["chat", "seen", _mid(a.get("chat"), "chat")], [], []
+
+
+def _chat_rate(a):
+    _only(a, ("id", "value"))
+    if a.get("value") not in ("good", "bad", "none"):
+        raise BadRequest("Say good, bad or none.")
+    return ["chat", "rate", _mid(a.get("id")), a["value"]], [], []
+
+
+def _chat_again(a):
+    _only(a, ("id",))
+    return ["chat", "again", _mid(a.get("id"))], [], []
+
+
+def _chat_card(a):
+    _only(a, ("chat",))
+    return ["chat", "card", _mid(a.get("chat"), "chat")], [], []
+
+
+def _chat_make(a):
+    _only(a, ("chat", "kind", "title", "steps"))
+    kind = a.get("kind", "ticket")
+    if kind not in ("ticket", "space", "epic"):
+        raise BadRequest("Make a ticket, a space or an epic.")
+    flags = ["--kind", kind]
+    if a.get("title") is not None:
+        flags.append("--title=" + _text(a.get("title"), "title", limit=200))
+    steps = a.get("steps") or []
+    if not isinstance(steps, list) or len(steps) > 8:
+        raise BadRequest("An epic takes up to 8 tickets.")
+    for step in steps:
+        flags.append("--step=" + _text(step, "ticket", limit=200))
+    return ["chat", "make", _mid(a.get("chat"), "chat")], flags, []
+
+
+def _chat_unmake(a):
+    _only(a, ("chat",))
+    return ["chat", "unmake", _mid(a.get("chat"), "chat")], [], []
 
 
 def _chat_make_ticket(a):
@@ -1408,7 +1615,7 @@ def _run_start(a):
     """Start a helper on the ticket: continue its last conversation, or fresh; the Start choice (ORCH-362) can
     name the tool (`--agent`, a name from `orch agents`); orch refuses a tool it does not know.
     prepare: Save without starting (ORCH-738) only prepares the ticket; it goes alone, with no other flag."""
-    _only(a, ("ticket", "fresh", "take_over", "agent", "prepare"))
+    _only(a, ("ticket", "fresh", "take_over", "agent", "prepare", "priority"))
     if _flag(a.get("prepare")):
         if any(a.get(k) is not None for k in ("fresh", "take_over", "agent")):
             raise BadRequest("Prepare goes alone: no tool, fresh start or take-over with it.")
@@ -1421,7 +1628,30 @@ def _run_start(a):
         if not isinstance(agent, str) or not AGENT.fullmatch(agent):
             raise BadRequest("That is not a tool name.")
         flags += ["--agent", agent]
+    prio = a.get("priority")  # ORCH-4520: the Queue tab's Put first in line, when every helper place is taken
+    if prio is not None:
+        if prio not in ("high", "normal", "low"):
+            raise BadRequest("The priority is high, normal or low.")
+        flags.append(f"--priority={prio}")
     return ["run", "start", _tid(a.get("ticket"))], flags, []
+
+
+def _ticket_wait(a):
+    """ORCH-4520, the Queue tab: start this ticket after another one (`orch wait <id> --on ticket:<ref> --event
+    review|done`), or no longer wait (`--clear`: it is back in To do). The core refuses a loop, itself, a Dropped
+    ticket and an event that already happened."""
+    _only(a, ("ticket", "on", "event", "clear"))
+    tid = _tid(a.get("ticket"))
+    if _flag(a.get("clear")):
+        if a.get("on") is not None or a.get("event") is not None:
+            raise BadRequest("Clear goes alone.")
+        return ["wait", tid], ["--clear"], []
+    on, event = a.get("on"), a.get("event", "review")
+    if not (isinstance(on, str) and TICKET_REF.fullmatch(on)):
+        raise BadRequest("Pick the ticket it starts after.")
+    if event not in START_WHEN_EVENTS:
+        raise BadRequest("It starts when the other ticket is in Review or Done.")
+    return ["wait", tid], [f"--on=ticket:{on}", f"--event={event}"], []
 
 
 def _session_reopen(a):
@@ -1968,7 +2198,15 @@ def addon_add(root: Path, orch_bin: str | None, args) -> tuple[int, str, dict | 
     return 202, "", page_job
 
 
-ADDON_LINK_DO = ("read", "add", "look", "update", "back")
+ADDON_LINK_DO = (
+    "read",
+    "add",
+    "look",
+    "update",
+    "back",
+    "own_read",
+    "own_on",
+)  # own_*: made here (ORCH-4321)
 # An add-on from a link is a program that runs as the owner on this computer (ORCH-4320): only the owner's own
 # sign-in link at this computer may add, update or take it back; never another person's sign-in or a framed page.
 ADDON_LINK_OWNER_ONLY = (
@@ -1994,9 +2232,11 @@ def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[i
     if do not in ADDON_LINK_DO:
         raise BadRequest("That is not something orch can do with an add-on from a link.")
     expect = args.get("expect")
-    if do in ("add", "update") and not (isinstance(expect, str) and SHA_RE.fullmatch(expect)):
+    if do in ("add", "update", "own_on") and not (isinstance(expect, str) and SHA_RE.fullmatch(expect)):
         raise BadRequest("Read the add-on's card first.")
-    if do in ("add", "look", "update", "back") and not (isinstance(name, str) and ADDON.fullmatch(name)):
+    if do in ("add", "look", "update", "back", "own_read", "own_on") and not (
+        isinstance(name, str) and ADDON.fullmatch(name)
+    ):
         raise BadRequest("Pick an add-on.")
     try:
         from orch import addongit
@@ -2018,6 +2258,10 @@ def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[i
             argv = ["addon", "add", spec, "--commit", commit, "--yes", "--expect", expect, "--json"]
         else:
             argv = ["addon", "add", link.strip(), "--preview", "--json"]
+    elif do == "own_read":  # an add-on made in this workspace: its card (ORCH-4321)
+        argv = ["addon", "add", name, "--preview", "--json"]
+    elif do == "own_on":  # exactly what the card showed: refused when the folder changed since
+        argv = ["addon", "add", name, "--yes", "--expect", expect, "--json"]
     elif do == "look":
         argv = ["addon", "update", name, "--preview", "--json"]
     elif do == "update":
@@ -2049,7 +2293,7 @@ def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[i
         lines = [ln for ln in (r.stderr or "").splitlines() if ln.strip() and not ln.startswith("Next")]
         text = str(said or (lines[0] if lines else "That did not work. Nothing was changed."))
         return 409, text.removeprefix("Refused: ")[:600], None
-    if do != "read" and do != "look":
+    if do not in ("read", "look", "own_read"):
         forget_static()
         _audit(root, "addon.link", {"name": name or data.get("name", ""), "do": do})
     return 200, "", {"do": do, "card": data}
@@ -2379,6 +2623,15 @@ def _space_notes(a):
     return ["space", "notes", _sid(a.get("space"))], [], [text]
 
 
+def _space_lead(a):
+    """ORCH-4227: the Chat tab starts or stops the space's lead helper (`orch space lead start|stop`)."""
+    _only(a, ("space", "cmd"))
+    cmd = a.get("cmd")
+    if cmd not in ("start", "stop"):
+        raise BadRequest("The lead helper starts or stops.")
+    return ["space", "lead", cmd, _sid(a.get("space"))], [], []
+
+
 def _space_plain(cmd):
     def build(a):
         _only(a, ("space",))
@@ -2494,6 +2747,18 @@ OPS = {
     "chat.say": _chat_say,
     "chat.read": _chat_read,
     "chat.make_ticket": _chat_make_ticket,
+    "chat.name": _chat_name,
+    "chat.pin": _chat_pin,
+    "chat.on": _chat_on,
+    "chat.model": _chat_model,
+    "chat.delete": _chat_delete,
+    "chat.seen": _chat_seen,
+    "chat.rate": _chat_rate,
+    "chat.again": _chat_again,
+    "chat.card": _chat_card,
+    "chat.make": _chat_make,
+    "chat.key.delete": _chat_key_delete,  # ORCH-4590: Delete from the key store, and its Undo
+    "chat.unmake": _chat_unmake,
     "chat.move": _chat_move,
     "inbox.put": _inbox_put,
     "inbox.new": _inbox_new,
@@ -2510,6 +2775,7 @@ OPS = {
     "space.unrun": _space_unrun,
     "space.remove": _space_remove,
     "space.notes": _space_notes,
+    "space.lead": _space_lead,
     "space.finish": _space_plain("finish"),
     "space.reopen": _space_plain("reopen"),
     "check.add": _check_add,
@@ -2523,6 +2789,7 @@ OPS = {
     "session.reopen": _session_reopen,
     "session.new": _session_new,
     "run.stop": _run_stop,
+    "ticket.wait": _ticket_wait,
     "run.interrupt": _run_interrupt,
     "session.end": _session_end,
     "session.bind": _session_bind,
@@ -2987,13 +3254,16 @@ def epic_new(root: Path, orch_bin: str | None, args: dict, session: bool) -> tup
         # ORCH-3708: refused here, before the epic exists (inside run_op they failed after it was made)
         if "steps" in step:
             raise BadRequest(f"Ticket {number} cannot hold tickets of its own.")
-        if "keep_key" in step:
-            raise BadRequest("Keep it as a key works for one ticket at a time. Save the parts without it.")
+        if "keep_key" in step and not session:  # storing a key is the signed-in person's click
+            raise NeedsPerson(SIGNIN)
         try:
             build_argv("ticket.new", {**step, "parent": "t_aaaaaa"}, root)
             attachments("ticket.new", step)
         except BadRequest as e:
             raise BadRequest(f"Ticket {number}: {e}") from None
+    refused = epic_parts_secret(root, rest, steps)  # ORCH-4312: before the epic exists
+    if refused is not None:
+        return refused
     status, text, out = run_op(root, orch_bin, "ticket.new", rest, session)
     if status != 200 or not isinstance(out, dict):
         return status, text, out
@@ -3017,6 +3287,62 @@ def epic_new(root: Path, orch_bin: str | None, args: dict, session: bool) -> tup
         else:
             failed.append({"index": index, "message": msg})
     return 200, "", {**out, "steps": {"made": made, "failed": failed}}
+
+
+def _part_texts(step: dict) -> dict:
+    """A part's texts as the core checks them (the long text under the name its refusal uses)."""
+    texts = {k: step[k] for k in ("title", "note", "done_when") if isinstance(step.get(k), str) and step[k]}
+    if isinstance(step.get("long_text"), str):
+        texts["pasted text"] = step["long_text"]  # tickets.LONG_TEXT_FIELD
+    return texts
+
+
+def epic_parts_secret(root: Path, epic: dict, steps: list) -> tuple[int, str, dict | None] | None:
+    """ORCH-4312: every part of an epic is checked for a password or token before the epic is made, with the
+    core's own scanner, so a refused part never leaves a half-made epic. A part that holds one value the core
+    can cut answers like a refused new ticket (422, the plain refusal, `keep_key`) plus `keep_part` (its
+    position): the page offers Keep it as a key for that part and sends the whole epic again. A part that
+    already says keep_key is checked as the core will (name free, the rest clean); names stay distinct across
+    the epic and its parts. None when every part passes. Without the core (the stand-alone page service) the
+    core checks each part as it is made."""
+    try:
+        from orch import keepkey
+        from orch import tickets as core
+        from orch.errors import Refused, SecretInTicket
+    except ImportError:
+        return None
+    taken = {epic["keep_key"]} if isinstance(epic.get("keep_key"), str) else set()
+    for index, step in enumerate(steps):
+        name = step.get("keep_key")
+        if isinstance(name, str):
+            if name in taken:
+                return (
+                    422,
+                    f"Part {index + 1}: there is already a key named {name}. Choose another name.",
+                    None,
+                )
+            taken.add(name)
+    for index, step in enumerate(steps):
+        texts = _part_texts(step)
+        try:
+            if isinstance(step.get("keep_key"), str):
+                keepkey.take(root, step["keep_key"], texts)
+            else:
+                core.no_secret(root, texts, "ticket")
+        except SecretInTicket as e:
+            extra = getattr(e, "extra", None) or {}
+            plain = str(extra.get("plain") or e)
+            name = extra.get("keep_name")
+            if not (isinstance(name, str) and KEY_NAME.fullmatch(name)):
+                return 422, f"Part {index + 1}: {plain}"[:500], None
+            base, n = name, 2
+            while name in taken:  # the number always fits in the 32 characters of a name
+                name, n = f"{base[: 31 - len(str(n))]}-{n}", n + 1
+            text = f"Part {index + 1}: " + plain.removesuffix(" Remove it and try again.")
+            return 422, text[:500], {"keep_key": name, "keep_part": index}
+        except Refused as e:
+            return 422, f"Part {index + 1}: " + str(e).removeprefix("Refused: ")[:480], None
+    return None
 
 
 def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) -> tuple[int, str, dict | None]:
@@ -3092,11 +3418,9 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         return 200, "", None
     if orch_bin == SELF and turns_review_off(op, args) and not session:  # ORCH-424: only the signed-in person
         raise NeedsPerson(SIGNIN)
-    if op == "ticket.new" and isinstance(args, dict) and "keep_key" in args:
-        if not session:  # storing a key is the signed-in person's click, never an add-on page's
-            raise NeedsPerson(SIGNIN)
-        if "steps" in args:
-            raise BadRequest("Keep it as a key works for one ticket at a time. Save the parts without it.")
+    keeps = op in ("ticket.new", "ticket.edit") and isinstance(args, dict) and "keep_key" in args
+    if keeps and not session:  # storing a key is the signed-in person's click, never an add-on page's
+        raise NeedsPerson(SIGNIN)
     if op == "ticket.new" and isinstance(args, dict) and "steps" in args:
         return epic_new(root, orch_bin, args, session)
     argv = build_argv(op, args, root)
@@ -3237,9 +3561,15 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             _data.copies_disk_forget(root)
         if files and op == "ticket.attach":
             out = {**(out if isinstance(out, dict) else {}), "id": args["ticket"]}
+        if isinstance(out, dict) and ("long_text_file" in out or "long_text_failed" in out):
+            note = {
+                "saved": [out["long_text_file"]] if isinstance(out.get("long_text_file"), str) else [],
+                "failed": [PASTED] if "long_text_failed" in out else [],
+            }  # ORCH-4312: kept by the core
+            out["attached"] = note
         if files and isinstance(out, dict) and isinstance(out.get("id"), str) and TID.fullmatch(out["id"]):
             feedback = op == "ticket.attach" and args.get("feedback") is True
-            out["attached"] = _attach_all(
+            more = _attach_all(
                 root,
                 orch_bin,
                 out["id"],
@@ -3247,11 +3577,19 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
                 feedback=feedback,
                 request=op in ("ticket.new", "ticket.paste"),
             )
+            note = (
+                out.get("attached") if isinstance(out.get("attached"), dict) else {"saved": [], "failed": []}
+            )
+            out["attached"] = {k: [*note.get(k, []), *more[k]] for k in ("saved", "failed")}
         return 200, "", out if isinstance(out, dict) else None
     if op == "review.answer":  # JSON the page reads: the code decides what it says (changed = look again)
         return 422, review_error(out, r.stderr, r.returncode), None
     msg = out.get("error") if isinstance(out, dict) else None
-    if op == "ticket.new" and isinstance(out, dict) and out.get("code") == "secret_in_ticket":
+    if (
+        op in ("ticket.new", "ticket.edit")
+        and isinstance(out, dict)
+        and out.get("code") == "secret_in_ticket"
+    ):
         return secret_refusal(out)
     if not msg:
         msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")
@@ -3376,6 +3714,8 @@ PERSON_GRANT_OPS = frozenset(
     {
         "logins.renew",
         "logins.status",
+        "chat.key.delete",  # ORCH-4590: Delete and Undo on a card in Chat (chatkeys.delete: renew.person_only)
+        "chat.key.show",  # Show and Copy (chat_key, through /api/chat/key)
         "run.local",  # ORCH-3272: a "!" line runs only for the signed-in person (orch run local refuses without)
         "run.local.stop",
         "card.once",  # ORCH-3274: Run once, and Allow without asking / Remove (the person's clicks only)
