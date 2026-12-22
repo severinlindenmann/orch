@@ -5739,8 +5739,8 @@ def asking_ticket(root: Path) -> str | None:
 
 def _question_wait(ticket: dict, q: dict) -> dict:
     """The `waiting_on` of a ticket that now waits on q. ORCH-4859: it keeps what the question interrupts, so
-    the answer can put it back: `wait` = the wait the ticket had, `was` = "open" for a ticket in Backlog that a
-    session outside orch's runs asked on. An add-on's or orch's own question settles its ticket itself."""
+    the answer can put it back: `wait` = the wait the ticket had, `was` = "open" for a ticket in Backlog that
+    a session outside orch's runs asked on. An add-on's or orch's own question settles its ticket itself."""
     out = {"kind": "question", "ref": q["id"]}
     cur = ticket.get("waiting_on")
     if ticket["status"] == "waiting" and isinstance(cur, dict):

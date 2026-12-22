@@ -2263,9 +2263,9 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     the answer goes to that helper's session, never to a helper of the ticket it was asked on.
     ORCH-2510: a live session outside orch's runs that works the ticket (holders.py) gets the answer from the
     ticket itself; no helper is started next to it.
-    An agent's own answer, or an add-on's question, starts nothing. ORCH-4859: nor does the answer to a question
-    of a session outside orch's runs, nor one on a ticket that waits on something else; whoever asked reads it on
-    the ticket. Returns the start result, if any.
+    An agent's own answer, or an add-on's question, starts nothing. ORCH-4859: nor does the answer to a
+    question of a session outside orch's runs, nor one on a ticket that waits on something else; whoever asked
+    reads it on the ticket. Returns the start result, if any.
     wait=False (a person's answer command): the start runs in a detached `orch run _resume`, so the answer
     returns right after it is saved; a start can take minutes (filling the ticket's copy, a slow disk)."""
     if by.startswith("agent:"):

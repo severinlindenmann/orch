@@ -1,5 +1,5 @@
-"""ORCH-4859: a question keeps the wait it interrupts and the answer puts it back; an answer starts a helper only
-when a helper run of orch asked and the ticket waits on nothing else."""
+"""ORCH-4859: a question keeps the wait it interrupts and the answer puts it back; an answer starts a helper
+only when a helper run of orch asked and the ticket waits on nothing else."""
 
 import json
 
@@ -27,8 +27,9 @@ def _ask(run, tid, *extra, helper=None, text="Which way?", by="agent:claude"):
             env.setenv("ORCH_RUN", "r_asker12345")
             env.setenv("ORCH_TICKET", helper)
         code, out, err = run(
-            "ask", tid, text, "--option", "A", "--option", "B", "--recommend", "A", *extra, "--by", by, "--json"
-        )  # fmt: skip
+            *("ask", tid, text, "--option", "A", "--option", "B", "--recommend", "A"),
+            *(*extra, "--by", by, "--json"),
+        )
     assert code == 0, err
     return json.loads(out)
 
