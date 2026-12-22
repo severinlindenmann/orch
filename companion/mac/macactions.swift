@@ -661,6 +661,8 @@ func macActionsSelftest() -> Int {
     check(macCleanPutName("...") == nil && macCleanPutName("a/b:c.pdf") == "abc.pdf", "put names")
     // links
     check(macOpenableURL("https://github.com/x/pull/1") != nil, "https opens")
+    check(macOpenableURL("shortcuts://run-shortcut?name=Backup") == nil && macOpenableURL("SHORTCUTS://x-callback-url/run-shortcut?name=Backup") == nil,
+          "a link never runs a Shortcut (ORCH-4667)")
     for u in ["http://x.example", "file:///etc/passwd", "smb://srv/share", "https://user:pw@x.example", "https://x.example/a b",
               "javascript:alert(1)", "https://", "https://x.example/\u{0007}"] {
         check(macOpenableURL(u) == nil, "\(u) does not open")
