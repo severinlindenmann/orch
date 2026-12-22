@@ -227,13 +227,14 @@ def line(got: Near | None) -> str | None:
 
 def needs_text(accounts: list[dict], root: Path, at: datetime) -> str:
     """The text under "every account is at or near its limit" in `orch usage needs`, on Home and on the phone: when
-    work goes on and what can be done, without a command."""
+    work goes on and what can be done, without a command. Home shows it without the title, so it says all by itself."""
     on = [a for a in accounts if a.get("on") and not a.get("removed") and not a.get("missing")]
     takers = [a for a in on if _takes_work(a) and (a.get("active") or not a.get("held_out"))]
     fulls = [a for a in takers if _full(a, at)]
     back = _first_back(fulls, at) if fulls and len(fulls) == len(takers) else None
     if back:
-        text = f"Helpers wait and go on by themselves when {back[1]['label']} starts again ({_words(back[0], root)})."
+        who = f"{fulls[0]['label']} is full" if len(fulls) == 1 else onebox.many_full(len(fulls))
+        text = f"{who}. Helpers wait and go on by themselves when {back[1]['label']} starts again ({_words(back[0], root)})."
     else:
         text = "Usage has no account to switch to, so helpers may stop until a limit resets."
     up, off = _raise(fulls, at), _off_with_room(accounts, "subscription", at)

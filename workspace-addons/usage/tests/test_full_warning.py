@@ -131,7 +131,7 @@ def test_the_list_follows_switching_and_says_all_full_once(cli, switcher, ws, ba
     warned = [x for x in cli("list")[1].splitlines() if x.startswith("Warning:")]
     assert len(warned) == 1 and warned[0].startswith("Warning: All 3 accounts are full.")
     (row,) = [r for r in switching.needs_rows(ws, now) if r["kind"] == "usage:all-at-limit"]
-    assert row["text"].startswith("Helpers wait and go on by themselves when ")
+    assert row["text"].startswith("All 3 accounts are full. Helpers wait and go on by themselves when ")
     assert row["text"].endswith("To go on sooner, add an API key in Usage.")
     assert "Raise a limit" not in row["text"] and "orch usage" not in row["text"]
 
