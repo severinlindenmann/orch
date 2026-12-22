@@ -77,6 +77,7 @@ ALLOW = {
     "orch/adapters.py": {"usage": _TOKENS},
     "orch/cli_record.py": {"skills": _SKILLS, "usage": _TOKENS},
     "orch/collect_execjson.py": {"usage": _TOKENS},
+    "orch/collect_streamjson.py": {"usage": _TOKENS},
     "orch/chatmeter.py": {"usage": _TOKENS},
     "orch/keystart.py": {"usage": _TOKENS},
     "orch/livespend.py": {"usage": _TOKENS},

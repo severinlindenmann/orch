@@ -11,9 +11,9 @@ from orch import hider
 from orch.collect_execjson import detail_name
 from orch.record import RecordWriter, read_detail, read_run
 
-from orch_insights.collector import StreamJsonMapper, collect, map_stream
+from orch.collect_streamjson import StreamJsonMapper, collect, map_stream
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 FIX = ROOT / "workspace/tests/fixtures/w2b/claude"
 SCHEMA = json.loads((ROOT / "contracts/activity.schema.json").read_text())
 VALIDATOR = jsonschema.Draft202012Validator(SCHEMA, format_checker=jsonschema.FormatChecker())
@@ -221,7 +221,7 @@ def test_unsafe_id_dedupes_with_a_hook_line_through_the_writer(store):
     "interrupt, code", [(None, "tool_failed"), (False, "tool_failed"), (True, "interrupted")]
 )
 def test_a_failure_hook_maps_to_a_failed_end_with_a_fixed_code(interrupt, code):
-    from orch_insights.collector import hook_line
+    from orch.collect_streamjson import hook_line
 
     raw = {
         "hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "tool_use_id": "toolu_f1",
@@ -533,7 +533,7 @@ def test_collect_real_symlinked_run_file_raises_tampered(store, tmp_path):
 
 def test_reading_a_skill_file_is_a_skill_use():
     """ORCH-3487: orch's blocks say "Read .agents/skills/<name>/SKILL.md"; that read is a use of the skill."""
-    from orch_insights.collector import describe_tool
+    from orch.collect_streamjson import describe_tool
 
     used = lambda name, inp: describe_tool(name, inp)[0]
     assert used("Read", {"file_path": "/w/.agents/skills/orch/SKILL.md"})["name"] == "orch"
@@ -553,7 +553,7 @@ def test_reading_a_skill_file_is_a_skill_use():
 
 
 def test_plugin_connection_counts_under_its_server_name():
-    from orch_insights.collector import describe_tool
+    from orch.collect_streamjson import describe_tool
 
     assert describe_tool("mcp__plugin_playwright_playwright__browser_click", {})[0]["name"] == "playwright"
     assert (
@@ -564,7 +564,7 @@ def test_plugin_connection_counts_under_its_server_name():
 
 
 def test_editing_a_skill_file_is_not_a_use():
-    from orch_insights.collector import describe_tool
+    from orch.collect_streamjson import describe_tool
 
     assert (
         describe_tool("Bash", {"command": "sed -i '' 's/a/b/' .agents/skills/orch/SKILL.md"})[0]["kind"]
