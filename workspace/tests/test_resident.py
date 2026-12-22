@@ -285,6 +285,28 @@ def test_another_workspace_or_a_broken_request_is_not_taken(ws):
         assert r._one(there) is False, bad
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a link needs a right on Windows")
+@pytest.mark.parametrize("where", ["run", "run/resident", "run/resident/resident.log"])
+def test_a_link_in_its_place_is_never_followed(ws, tmp_path, monkeypatch, where):
+    import shutil
+
+    other = tmp_path / "other"
+    (other / "resident").mkdir(parents=True)
+    kept = other / "resident.log"
+    kept.write_text("mine")
+    (other / "resident" / "resident.log").write_text("mine")
+    monkeypatch.setattr(procs, "service_start", lambda *a, **k: pytest.fail("started"))
+    p = ws / ".orch" / where
+    if p.is_dir():
+        shutil.rmtree(p)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.symlink_to(kept if where.endswith(".log") else other)
+    with pytest.raises(OSError, match="link"):
+        resident.start(ws)
+    assert kept.read_text() == (other / "resident" / "resident.log").read_text() == "mine"
+    p.unlink()
+
+
 def test_callers_share_workers_and_keep_who_they_are(ws):
     base = {"PATH": "/bin", "HOME": "/h", "ORCH_ADDON": "automation"}
     a = resident._env({**base, "ORCH_AUTOMATION_NONCE": "1", "SHLVL": "2", "PWD": "/x"})

@@ -35,6 +35,7 @@ import hashlib
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -86,6 +87,37 @@ def _name(root: Path) -> str:
 
 def _dir(root: Path) -> Path:
     return Path(root) / ".orch" / "run" / "resident"
+
+
+def _is_link(p: Path) -> bool:
+    """A symbolic link, or a Windows junction (Path.is_junction needs Python 3.12)."""
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return False
+    reparse = getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return stat.S_ISLNK(st.st_mode) or bool(reparse and getattr(st, "st_reparse_tag", 0) == 0xA0000003)
+
+
+def _made_dir(root: Path) -> Path:
+    """The folder, made for this user only. Refused when it or a folder above it in .orch is a link (or a
+    Windows junction): a workspace from someone else must not lead these files somewhere else."""
+    d = _dir(root)
+    for p in (d.parent.parent, d.parent, d):
+        if p != d.parent.parent:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(p, 0o700)
+        if _is_link(p) or not p.is_dir():
+            raise OSError(f"{p} is a link or no folder: not used")
+    return d
+
+
+def _open_log(p: Path):
+    """The log, emptied; a link in its place is refused."""
+    if p.is_symlink():
+        raise OSError(f"{p} is a link: not used")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    return os.fdopen(os.open(p, flags, 0o600), "wb")
 
 
 def _env(environ=None) -> dict:
@@ -275,11 +307,10 @@ def start(root: Path) -> None:
     from orch import procs
 
     root = Path(os.path.realpath(root))
-    d = _dir(root)
-    d.mkdir(parents=True, exist_ok=True)
+    d = _made_dir(root)
     env = {**os.environ, "ORCH_ROOT": str(root)}
     env.pop("ORCH_ADDON", None)  # it belongs to no add-on; each request brings its caller's
-    with open(d / "resident.log", "wb") as log:  # the last start's words, for a look after a crash
+    with _open_log(d / "resident.log") as log:  # the last start's words, for a look after a crash
         procs.service_start(
             root,
             [sys.executable, *_SELF, "--dir", str(root)],
@@ -347,8 +378,7 @@ class Resident:
     def serve(self) -> int:
         from orch import procs
 
-        d = _dir(self.root)
-        d.mkdir(parents=True, exist_ok=True)
+        d = _made_dir(self.root)
         with procs.file_lock(d / "run.lock", wait=0.5) as got:
             if not got:
                 return 0  # one runs already
