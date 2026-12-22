@@ -1,6 +1,5 @@
 """The one "needs a look" rule over the counts of `orch record counts` (R4.3): the list of what helpers used
-and the
-health check that proposes fixes both ask here, and they are pages of different add-ons (ORCH-4795).
+and the health check that proposes fixes both ask here, and they are pages of different add-ons (ORCH-4795).
 A skill needs a look when it was used at least LOOK_MIN_USES times and LOOK_SHARE of those uses failed or were
 refused; a key or connection needs a look at its first refusal."""
 

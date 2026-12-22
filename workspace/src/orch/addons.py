@@ -123,8 +123,7 @@ def tier_of(name: str) -> dict:
 # one loses it on update (_retire_removed): its skill and its block in the instruction files go and it leaves
 # the workspace's add-on list. The person's own files (the sheets/ folder) and the add-on's folder under
 # .orch/addons stay as they are. One whose parts went into other add-ons (Insights, ORCH-4795) is named in
-# their
-# manifests (`[replaces.<name>]`, addonmoved.py).
+# their manifests (`[replaces.<name>]`, addonmoved.py).
 REMOVED_ADDONS = ("sheets", "insights")
 
 
