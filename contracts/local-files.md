@@ -491,7 +491,7 @@ and marked `local: true`. `.orch/local/` is in `.orch/.gitignore` (the team's `.
 
 MCP apps (the small app a connected MCP server offers with a tool answer) are kept as
 `.orch/local/mcp-apps/<id>.json`: `html`, `server`, `tools` (name to `title` and `read_only`: the tools the app may
-call) and `ui` (the page's `_meta.ui`). `<id>` is the sha256 of the file's bytes; a reader refuses a file that does
+call), `ui` (the page's `_meta.ui`) and `at` (the server's source and address). `<id>` is the sha256 of the file's bytes; a reader refuses a file that does
 not match its name. `.orch/local/mcp-calls.jsonl` says what became of every call an app made, one line per step: `time`, `from` (`app`),
 `server`, `tool`, `outcome` (`sent` before the call, then `ok` or `failed`; `asked`, `refused`), `why`, `yes_by` (who said yes, when the call needed a yes) and `arguments_sha256`, never the contents;
 past 1 MB it starts over and the full one stays as `mcp-calls.1.jsonl`. orch.mcpapps is the only writer.

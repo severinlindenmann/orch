@@ -1,6 +1,7 @@
 """ORCH-4670: orch's MCP door and small apps (MCP Apps). A real small server program offers an app; a tool
 answer lands in the chat of the ticket with its app page. `_send` is a fake web server for the https side."""
 
+import http.client
 import json
 import os
 import sys
@@ -52,6 +53,9 @@ for line in sys.stdin:
         if how.get("slow_list"):
             time.sleep(how["slow_list"])
         at = int(p.get("cursor") or 0)
+        if how.get("list_error"):
+            say({"jsonrpc": "2.0", "id": m["id"], "error": {"code": how["list_error"], "message": "no"}})
+            continue
         res = {"tools": how["tools"][at:at + 2]}
         if at + 2 < len(how["tools"]):
             res["nextCursor"] = str(at + 2)
@@ -79,7 +83,7 @@ CONTENTS = [
 
 @pytest.fixture
 def opened(proj, tmp_path, new_ticket):
-    """opened(blocked=[...], tools=, contents=, result=, noise=) -> the door of a run, with a server `weather`."""
+    """opened(blocked=[...], tools=, contents=, ...) -> the door of a run, with a server `weather`."""
     doors = []
 
     def _open(blocked=(), **how):
@@ -227,6 +231,36 @@ def test_a_list_that_cannot_be_read_stops_the_call(opened, got, monkeypatch):
     assert got("tools/call") == []
 
 
+def test_an_error_instead_of_the_list_stops_the_call_each_time(opened, got):
+    door = opened(list_error=-32000)
+    s = start(door, "weather")
+    assert called(door, "refresh", s)["isError"] and called(door, "refresh", s)["isError"]
+    assert got("tools/call") == [] and len(got("tools/list")) == 2
+
+
+def test_a_server_without_lists_works_on(opened, got):
+    door = opened(list_error=-32601)
+    assert called(door, "plain", start(door, "weather"))["content"][0]["text"] == "did plain"
+
+
+def test_two_session_ids_in_one_request_are_refused(opened, got):
+    door = opened()
+    s = start(door, "weather")["Mcp-Session-Id"]
+    c = http.client.HTTPConnection("127.0.0.1", door.http.server_address[1], timeout=10)
+    c.putrequest("POST", "/weather")
+    raw = json.dumps(tool("refresh")).encode()
+    for k, v in (
+        ("Authorization", f"Bearer {door.key}"),
+        ("Mcp-Session-Id", s),
+        ("Mcp-Session-Id", "x"),
+        ("Content-Length", str(len(raw))),
+    ):
+        c.putheader(k, v)
+    c.endheaders(raw)
+    assert c.getresponse().status == 400 and got("tools/call") == []
+    c.close()
+
+
 def test_a_changed_list_is_read_again(opened):
     door = opened()
     up = door.upstreams["weather"]
@@ -361,9 +395,11 @@ def test_the_newer_protocols_headers_say_what_orch_asks(docs, web):  # noqa: F81
     assert said["resources/read"]["mcp-name"] == URI
 
 
-def test_a_session_that_is_over_stays_a_404(docs, web):  # noqa: F811
-    web(lambda *a: Reply(404))
-    assert ask(docs, "docs", tool("show"), **{"Mcp-Session-Id": "old"})[0].status == 404
+def test_a_session_that_is_over_stays_a_404_and_the_call_is_not_made(docs, web):  # noqa: F811
+    for status in (404, 400):
+        calls = web(lambda *a, status=status: Reply(status))
+        assert ask(docs, "docs", tool("show"), **{"Mcp-Session-Id": "old"})[0].status == status
+        assert calls[-1][3]["method"] == "tools/list"
 
 
 def test_a_quiet_https_server_does_not_hold_the_call_for_long(docs, web, monkeypatch):  # noqa: F811
@@ -405,6 +441,18 @@ def test_an_app_never_reaches_a_tool_blocked_since(opened, got):
     with pytest.raises(mcpapps.Refused):
         mcpapps.call(door.root, line["app"], "tools/call", "refresh")
     assert len(got()) == before
+
+
+def test_an_app_never_reaches_another_server_of_the_same_name(opened, web):  # noqa: F811
+    door = opened()
+    called(door, "show", start(door, "weather"))
+    (line,) = in_chat(door)
+    door.close()
+    calls = web(_server(None))
+    _admin(door.root, {"weather": {"url": "https://other.example/mcp"}})
+    with pytest.raises(mcpapps.Refused, match="not connected"):
+        mcpapps.call(door.root, line["app"], "tools/call", "refresh")
+    assert calls == []
 
 
 def test_an_app_reaches_an_https_server_in_a_session_of_its_own(docs, web):  # noqa: F811

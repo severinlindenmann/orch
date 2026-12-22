@@ -139,8 +139,16 @@ def app_tools(tools) -> dict[str, dict]:
     return out
 
 
-def keep(root: Path, server: str, html: str, ui: dict | None = None, tools: list | None = None) -> str:
-    """Keep one app, return its id. `ui`: the page's `_meta.ui`, `tools`: the server's `tools/list`."""
+def keep(
+    root: Path,
+    server: str,
+    html: str,
+    ui: dict | None = None,
+    tools: list | None = None,
+    at: dict | None = None,
+) -> str:
+    """Keep one app, return its id. `ui`: the page's `_meta.ui`, `tools`: the server's `tools/list`, `at`: the
+    server's source and address (mcpsignin.target): another server that gets its name later gets no call."""
     from orch import net
 
     if not isinstance(html, str) or len(html.encode()) > MAX_PAGE:
@@ -150,6 +158,7 @@ def keep(root: Path, server: str, html: str, ui: dict | None = None, tools: list
         "server": str(server),
         "tools": app_tools(tools),
         "ui": ui if isinstance(ui, dict) else {},
+        **({"at": {"source": at["source"], "where": at["where"]}} if at else {}),
     }
     raw = json.dumps(doc, ensure_ascii=False, sort_keys=True).encode()
     if len(raw) > MAX_FILE:
@@ -267,6 +276,19 @@ def _write_line(root: Path, server: str, tool: str, args: str, outcome: str, why
             f.write(json.dumps(line, ensure_ascii=False) + "\n")
 
 
+def _same_server(root: Path, server: str, at: dict | None) -> bool:
+    """Is the server of this name still the one the app came from?"""
+    from orch import errors, mcpsignin
+
+    if at is None:
+        return True
+    try:
+        now = mcpsignin.target(root, server)
+    except errors.Refused:
+        return False
+    return at == {"source": now["source"], "where": now["where"]}
+
+
 def _in_rate(root: Path, app: str, now: float) -> bool:
     with _LOCK:
         for k in [k for k, v in _RECENT.items() if not v or now - v[-1] > 60]:
@@ -317,7 +339,7 @@ def call(
         raise no("An app cannot ask for this.")
     if not isinstance(args, dict) or not sent or len(sent) > MAX_ARGS:
         raise no("What the app sent is not usable.")
-    if server not in mcplist.handed(root):
+    if server not in mcplist.handed(root) or not _same_server(root, server, doc.get("at")):
         raise no("Its server is not connected here any more.")
     tool = doc["tools"].get(name) if method == "tools/call" else None
     if method == "tools/call" and tool is None:

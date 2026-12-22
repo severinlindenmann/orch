@@ -38,6 +38,7 @@ END_WAIT = 2.0
 BACKLOG = 200
 MAX_LISTS = 50  # parts of one server's tool list orch reads by itself
 MAX_PAGES = 20  # app pages of one server kept in memory for a run
+NO_METHOD = -32601  # JSON-RPC: the server does not know this request
 MCP_META = "io.modelcontextprotocol/"  # what the newer protocol says in every request
 
 
@@ -51,9 +52,17 @@ def make(door, name: str, source: str, server: dict):
 class ServerError(Refused):
     """The server's own error answer to a request of orch's."""
 
+    def __init__(self, text: str, error=None):
+        super().__init__(text)
+        self.code = error.get("code") if isinstance(error, dict) else None
+
 
 class NoSession(Refused):
-    """The helper's session is over on the server's side: its own request says so, and it starts a new one."""
+    """The helper's session is over: it gets this status, and its tool starts a new session by itself."""
+
+    def __init__(self, text: str, status: int):
+        super().__init__(text)
+        self.status = status
 
 
 class Upstream:
@@ -213,8 +222,10 @@ class Upstream:
             for _ in range(MAX_LISTS):
                 try:
                     res = self.own(lane, "tools/list", params, until)
-                except ServerError:  # it has no list: there is nothing to know
-                    break
+                except ServerError as e:
+                    if e.code == NO_METHOD and not params:  # it has no list, so no tool only for an app
+                        return
+                    raise  # not known: the call is not made
                 self._learn(res["tools"] if isinstance(res.get("tools"), list) else [])
                 if not isinstance(res.get("nextCursor"), str):
                     break
@@ -225,12 +236,10 @@ class Upstream:
                 self._whole = self._changes == before
 
     def for_helpers(self, lane, tool: str) -> bool:
-        """May the helper call this tool? A tool orch has not seen in a list yet is looked up first."""
+        """May the helper call this tool? One orch has not seen in a list yet is looked up first; when that
+        fails it raises, and the call is not made."""
         if tool not in self.tools:
-            try:
-                self.list_tools(lane)
-            except NoSession:  # the call itself meets the same end
-                return True
+            self.list_tools(lane)
         return mcpapps.visible_to(self.tools.get(tool), "model")
 
     def app_answer(self, lane, msg: dict):
@@ -249,7 +258,7 @@ class Upstream:
                 with contextlib.suppress(Refused):
                     self.list_tools(lane)  # all the tools the app may call, not only those seen so far
                 mine = [t for t in self.tools.values() if t["name"] not in self.blocked]
-                app = mcpapps.keep(self.door.root, self.name, html, ui, mine)
+                app = mcpapps.keep(self.door.root, self.name, html, ui, mine, at=self.target)
             mcpapps.answer(
                 self.door.root,
                 self.door.tid,
@@ -294,7 +303,7 @@ class Upstream:
         got = self._own(headers, mcpdoor.with_apps(msg), until)
         if isinstance(got.get("result"), dict):
             return got["result"]
-        raise ServerError(f"{self.name} answered with an error.")
+        raise ServerError(f"{self.name} answered with an error.", got.get("error"))
 
     def _hello(self) -> dict:
         from orch import __version__
@@ -477,7 +486,7 @@ class Remote(Upstream):
         if not mcpdoor.is_request(msg):
             return {}
         if r.status in (400, 404):
-            raise NoSession(f"{self.name} answered {r.status}.")
+            raise NoSession(f"{self.name} answered {r.status}.", r.status)
         if r.status != 200:
             raise Refused(f"{self.name} answered {r.status}.")
         kind = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
@@ -844,7 +853,7 @@ class Piped(Upstream):
         with self._lock:
             s = self.sessions.get(headers.get("mcp-session-id") or "")
         if s is None or not s.alive:
-            raise NoSession(f"{self.name} has no such session.")
+            raise NoSession("No such session.", 404 if "mcp-session-id" in headers else 400)
         return s.ask(msg, until)
 
     def begin(self, until: float):

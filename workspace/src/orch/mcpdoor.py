@@ -523,9 +523,14 @@ class _Handler(BaseHTTPRequestHandler):
         }
 
     def do_POST(self) -> None:
+        from orch import mcpdoor_up
+
         up = self._upstream()
         if up is None:
             return
+        if len(self.headers.get_all("Mcp-Session-Id") or []) > 1:  # one here, another there
+            self.close_connection = True
+            return self.plain(400)
         size = self.headers.get("Content-Length") or ""
         if not re.fullmatch(r"[0-9]{1,12}", size) or int(size) > MAX_BODY:
             self.close_connection = True
@@ -552,6 +557,10 @@ class _Handler(BaseHTTPRequestHandler):
                     return self.message(failed(msg, text)) if is_request(msg) else self.plain(202)
                 call.then = up.app_answer(lane, msg)
             up.post(self, with_apps(msg), call)
+        except mcpdoor_up.NoSession as e:
+            if call is not None:
+                call.end("error")
+            self.plain(e.status, str(e).encode())
         except (Refused, BadMessage) as e:  # in plain words, never with a sign-in in it
             if call is not None:
                 call.end("error")
