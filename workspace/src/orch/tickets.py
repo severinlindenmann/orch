@@ -6744,18 +6744,32 @@ def run_started(root: Path, tid: str, run: str, agent: str) -> None:
 
 
 def run_ended(root: Path, tid: str, run: str) -> None:
-    """The run ended: its record gets the end time and its whole minutes. A run with no record (it never got
-    going) or one that ended already is left alone."""
+    """The run ended: its record gets the end time and its whole working minutes (ORCH-4717: a live session
+    that stood open over night is not work); the time from start to end where the agent tool keeps no
+    conversation. A run with no record (it never got going) or one that ended already is left alone."""
+    ended, minutes = now(), None
+    with contextlib.suppress(Exception):  # read before the ticket's lock is taken: a long file takes a moment
+        from orch import usage
+
+        t = load(root, tid)
+        r = _run_entry(t, run)
+        if r is not None and not r.get("ended"):
+            start, end = (
+                datetime.fromisoformat(str(x).replace("Z", "+00:00")).timestamp()
+                for x in (r["started"], ended)
+            )
+            minutes = max(0, round((end - start) / 60))
+            worked = usage.worked_seconds(root, t, start, end)
+            if worked is not None:
+                minutes = min(minutes, round(worked / 60))
 
     def op(t):
         r = _run_entry(t, run)
         if r is None or r.get("ended"):
             return NO_WRITE
-        r["ended"] = now()
-        with contextlib.suppress(TypeError, ValueError):
-            start = datetime.fromisoformat(str(r["started"]).replace("Z", "+00:00"))
-            end = datetime.fromisoformat(r["ended"].replace("Z", "+00:00"))
-            r["minutes"] = max(0, round((end - start).total_seconds() / 60))
+        r["ended"] = ended
+        if minutes is not None:
+            r["minutes"] = minutes
 
     apply_op(root, tid, op, by=SYSTEM, keep_revision=True)
 
