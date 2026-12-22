@@ -288,3 +288,78 @@ def test_another_person_signs_out_only_their_own_devices(live, monkeypatch, righ
     req(port, "POST", "/session/end", {"all": True}, cookie=cookie, page=page)
     assert owners[0] in {r["sid"] for r in dashlogin.list_sessions(root)}
     assert req(port, "GET", "/session/list", **link)[0] == 200  # the owner is still in
+
+
+def _cards(root):
+    """A ticket with a helper's own question, a card orch made that acts on the setup, and a made card that is a
+    ticket's own field."""
+    from orch import tickets
+
+    tid = tickets.create(root, "Cards", "human:t")["id"]
+    ids = {}
+    for name, kind in (("plain", None), ("setup", "update:request"), ("field", "wait:start-when")):
+        _, q = tickets.ask(root, tid, f"{name}?", ["Yes", "No"], None, "agent:claude", kind=kind)
+        ids[name] = q["id"]
+    return tid, ids
+
+
+CARD_ARGS = {
+    "answer": lambda tid, q: {"ticket": tid, "question": q, "answer": "Yes", "digest": "a" * 64},
+    "review.answer": lambda tid, q: {"ticket": tid, "key": q, "verdict": "ok", "digest": "a" * 64},
+    "question.discard": lambda tid, q: {"ticket": tid, "question": q},
+}
+
+
+@pytest.mark.parametrize("op", sorted(CARD_ARGS))
+def test_a_card_that_changes_the_setup_is_the_owners(live, op):  # noqa: F811
+    """ORCH-5001: Update now, Always allow or Turn on a rule through a card is the same change as its button."""
+    root, _start, _calls = live
+    tid, ids = _cards(root)
+    args = CARD_ARGS[op]
+    assert actions.everyone_may(op, args(tid, ids["plain"]), root) is True
+    assert actions.everyone_may(op, args(tid, ids["field"]), root) is True
+    assert actions.everyone_may(op, args(tid, ids["setup"]), root) is False
+    assert actions.everyone_may(op, args(tid, "q99"), root) is False, "a card that cannot be read"
+    assert actions.everyone_may(op, args("t_nosuch1", "q1"), root) is False
+    assert actions.everyone_may(op, args(tid, ids["setup"])) is False, "no workspace to look it up in"
+    assert actions.everyone_may("review.answer", {"ticket": tid, "key": "review", "verdict": "ok"}, root)
+    tok = actions.REQUEST_PERSON.set("relay.rp_sev01")
+    try:
+        with pytest.raises(actions.NeedsPerson, match="Only the owner can answer this card"):
+            actions.run_op(root, pagesession.SELF, op, args(tid, ids["setup"]), session=True)
+    finally:
+        actions.REQUEST_PERSON.reset(tok)
+
+
+@pytest.mark.parametrize("door", ["relay", "password"])
+def test_another_person_answers_a_helpers_question_but_no_setup_card(live, monkeypatch, door):  # noqa: F811
+    root, start, calls = live
+    tid, ids = _cards(root)
+    port = start()
+    cookie, page = (
+        _relay_signin(monkeypatch, "member") if door == "relay" else _password(monkeypatch, owner=False)
+    )
+    for op, args in CARD_ARGS.items():
+        body = {"op": op, "args": args(tid, ids["setup"])}
+        for key in (page, None):
+            st, _, text = req(port, "POST", "/api/act", body, cookie=cookie, page=key)
+            assert st == 403 and text.startswith(b"Only the owner can answer this card"), (op, st, text)
+    assert not calls
+    body = {"op": "answer", "args": CARD_ARGS["answer"](tid, ids["plain"])}
+    st, _, text = req(port, "POST", "/api/act", body, cookie=cookie, page=page)
+    assert b"Only the owner" not in text and any("answer" in argv for argv in calls), (st, text)
+
+
+@pytest.mark.parametrize("door", ["link", "relay", "password"])
+def test_the_owner_answers_every_card(live, monkeypatch, door):  # noqa: F811
+    root, start, calls = live
+    tid, ids = _cards(root)
+    port = start()
+    if door == "link":
+        kw = _link(root, port)
+    else:
+        c, p = _relay_signin(monkeypatch, "owner") if door == "relay" else _password(monkeypatch, owner=True)
+        kw = {"cookie": c, "page": p}
+    body = {"op": "answer", "args": CARD_ARGS["answer"](tid, ids["setup"])}
+    st, _, text = req(port, "POST", "/api/act", body, **kw)
+    assert b"Only the owner" not in text and any("answer" in argv for argv in calls), (st, text)

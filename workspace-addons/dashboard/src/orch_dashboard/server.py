@@ -3106,7 +3106,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # outside code that runs as the owner: the sign-in link's session only (ORCH-4320)
             return self._send(403, actions.ADDON_LINK_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         if self._other_person() and not actions.everyone_may(body.get("op"), body.get("args"), self.root):
-            return self._send(403, actions.OWNER_ONLY.encode(), "text/plain; charset=utf-8")  # ORCH-4980
+            why = actions.owner_only_why(body.get("op"))  # ORCH-4980
+            return self._send(403, why.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
         if tok is not None:  # a password, outside-account or (retired) token sign-in acts as its own person
             if body.get("op") in ("person.set", "person.add"):  # never the computer's "You: ..."

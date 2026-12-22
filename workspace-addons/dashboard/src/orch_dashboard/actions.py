@@ -2969,6 +2969,35 @@ def _is_terminal(root: Path | None, args: dict) -> bool:
         return False
 
 
+# ORCH-5001: a card orch or an add-on made itself (its kind is "<maker>:<what>": an update, an allow for another
+# workspace, a rule to turn on) acts on the setup when it is answered, so it is the owner's like the button that
+# does the same. A helper's own question (no such kind) is work on a ticket. The list says which made cards
+# everyone may answer; a kind nobody put here is the owner's.
+EVERYONE_CARD_KINDS = frozenset({"wait:start-when"})  # when a ticket starts: a ticket's own field
+CARD_OPS = frozenset({"answer", "review.answer", "question.discard"})
+CARD_OWNER_ONLY = (
+    "Only the owner can answer this card, because the answer changes the setup. Ask the owner to answer it."
+)
+
+
+def _owners_card(root: Path | None, op: str, a: dict) -> bool:
+    """Is this answer for a card only the owner may answer? A ticket or card that cannot be read counts as the
+    owner's (fail closed); arguments that name none are refused by the op itself, in its own words."""
+    tid, qid = a.get("ticket"), a.get("key" if op == "review.answer" else "question")
+    if not (isinstance(tid, str) and TID.fullmatch(tid) and isinstance(qid, str) and QID.fullmatch(qid)):
+        return False  # no card named (or the ticket's own Check): nothing of the setup is answered
+    if root is None:
+        return True
+    try:
+        from orch import tickets
+
+        q = next(x for x in tickets.load(root, tid).get("questions") or [] if x.get("id") == qid)
+    except Exception:  # noqa: BLE001 - no such ticket or card, or a file that cannot be read
+        return True
+    kind = q.get("kind")
+    return isinstance(kind, str) and ":" in kind and kind not in EVERYONE_CARD_KINDS
+
+
 def everyone_may(op, args, root: Path | None = None) -> bool:
     """May a person who is not the owner do this (ORCH-4980)? Anything not listed: no."""
     a = args if isinstance(args, dict) else {}
@@ -2977,7 +3006,14 @@ def everyone_may(op, args, root: Path | None = None) -> bool:
         return isinstance(addon, str) and isinstance(verb, str) and (addon, verb) in EVERYONE_ACTS
     if not isinstance(op, str) or op not in EVERYONE_OPS:
         return False
+    if op in CARD_OPS and _owners_card(root, op, a):
+        return False
     return not (op.startswith("session.") and _is_terminal(root, a))  # a shell on this computer
+
+
+def owner_only_why(op) -> str:
+    """The sentence a person who is not the owner reads when everyone_may said no."""
+    return CARD_OWNER_ONLY if op in CARD_OPS and op in EVERYONE_OPS else OWNER_ONLY
 
 
 # ORCH-4350: this request is the workspace's owner on their own password or remote sign-in (tokenlogin.is_owner,
@@ -3435,7 +3471,9 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             ADDON_LINK_OWNER_ONLY
         )  # outside code runs as the owner: never another person's click
     if REQUEST_PERSON.get() and not REQUEST_OWNER.get() and not everyone_may(op, args, root):
-        raise NeedsPerson(OWNER_ONLY)  # ORCH-4980: the server refuses it first; this is the second wall
+        raise NeedsPerson(
+            owner_only_why(op)
+        )  # ORCH-4980: the server refuses it first; this is the second wall
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
     if op == "addon.link":  # an add-on from a git link (ORCH-4320)
