@@ -186,6 +186,7 @@
     if (r.status === 401) return cut();
     if (!r.ok || !r.body) return feedAgain(gen, r.status === 429);
     setConn('live'); F.tries = 0;
+    refreshSoon(); // what came in the old format before the stream was open
     const pet = () => { clearTimeout(F.dog); F.dog = setTimeout(() => ctl.abort(), 70000); };
     pet();
     const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -201,7 +202,8 @@
           let line = buf.slice(0, i); buf = buf.slice(i + 1);
           if (line.endsWith('\r')) line = line.slice(0, -1);
           if (line === '') {
-            if (ev.data != null && (!ev.event || ev.event === 'msg')) { try { feedTake(JSON.parse(ev.data)); } catch (_) { /* not one item: skipped */ } redraw(); }
+            if (ev.event === 'changed') refreshSoon(); // something in the old format (ORCH-4939): read over /v1/phone/*
+            else if (ev.data != null && (!ev.event || ev.event === 'msg')) { try { feedTake(JSON.parse(ev.data)); } catch (_) { /* not one item: skipped */ } redraw(); }
             if (ev.id) { F.cursor = ev.id; feedSaveSoon(); }
             ev = {}; continue;
           }

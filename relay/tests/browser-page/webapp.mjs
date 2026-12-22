@@ -80,11 +80,53 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
 
   // she writes to Sales desk: the write carries her browser's key proof and arrives from her browser
   await page.getByText('Quote Meier AG').first().click();
-  await page.getByPlaceholder('Write about this ticket').fill('Please send it today.');
+  await page.getByLabel('Write about this ticket').fill('Please send it today.');
   await page.getByRole('button', { name: 'Send' }).click();
   await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Please send it today.' }).first().waitFor();
   const got = (await inboxOf(sales)).find((m) => m.type === 'text' && m.body?.text === 'Please send it today.');
   must(got && got.from === dev.id, 'Sales desk got her text from her browser');
+
+  // ORCH-4939 at phone width: the box's hint is readable in full, a text on its way has one mark (the clock)
+  await page.setViewportSize({ width: 390, height: 844 });
+  const hintFits = () => page.locator('[data-composer] input[name=text]').evaluate((el) => {
+    const cs = getComputedStyle(el), g = document.createElement('canvas').getContext('2d');
+    g.font = cs.font;
+    return g.measureText(el.placeholder).width <= el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  });
+  must(await hintFits(), 'the hint of the ticket box is readable in full at 390');
+  await page.screenshot({ path: `${OUT}/webapp-ticket-box-390.png` });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // a helper's text and question in the old format show within 2 seconds while the page says Live
+  await page.locator('#b-conn[data-conn=live]').waitFor();
+  const within2s = async (what, send, loc) => {
+    // right after a read, so the 10 s timer is far away and only the live stream can bring it in time
+    await page.waitForResponse((r) => r.url().includes('/v1/phone/messages'), { timeout: 15000 });
+    await page.waitForTimeout(1500);
+    const from = Date.now();
+    await send();
+    const ok = await loc.first().waitFor({ timeout: 2000 }).then(() => true, () => false);
+    must(ok && (await page.locator('#b-conn').getAttribute('data-conn')) === 'live', `${what} within 2 s while Live (${Date.now() - from} ms)`);
+  };
+  await page.locator('.x-filter [data-tab=chats]').click();
+  await within2s('an old-format text shows in the Chats list', () => wsSend(sales, { to: 'phones', type: 'text', body: { text: 'The printer is back.' } }), page.locator('#b-list').getByText('The printer is back.'));
+  await page.locator('#b-list').getByText('Sales desk').first().click();
+  const chat = page.getByRole('log', { name: 'Chat with Sales desk' });
+  await chat.waitFor();
+  await within2s('an old-format text shows in the open chat', () => wsSend(sales, { to: 'phones', type: 'text', body: { text: 'Toner is here too.' } }), chat.getByText('Toner is here too.'));
+  await within2s('an old-format question shows in the open chat', () => wsSend(sales, { to: 'phones', type: 'question', ticket: 't_dddddd', key: 'S-2', body: { question_id: 'q0', text: 'Order more paper?', options: ['Order', 'Wait'], recommended: 'Order' } }), chat.getByText('Order more paper?'));
+  // the lines above were read by nobody yet: her own text waits, with the clock and no dot
+  await page.getByLabel('Write a message').fill('Thank you.');
+  await page.getByRole('button', { name: 'Send' }).click();
+  const waits = chat.locator('.msg-state.x-wait').first();
+  await waits.waitFor();
+  must((await waits.locator('svg').count()) === 1 && (await waits.evaluate((el) => getComputedStyle(el, '::before').display)) === 'none', 'Waiting to send shows one mark');
+  await page.setViewportSize({ width: 390, height: 844 });
+  must(await hintFits(), 'the hint of the chat box is readable in full at 390');
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: `${OUT}/webapp-waiting-390.png` });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await tickets(page);
+  await page.getByText('Quote Meier AG').first().click();
 
   // a plain answer needs no code; Always asks for a fresh one first
   await wsSend(sales, { to: 'phones', type: 'question', ticket: 't_aaaaaa', key: 'S-1', body: { question_id: 'q1', text: 'Add the 5% discount?', options: ['Yes', 'No'], recommended: 'Yes' } });

@@ -201,9 +201,10 @@
     const g = o && o.group;
     const note = !reachable(w) ? 'Not reachable. Your message waits until it is back.' : g ? 'Everyone in this group reads it.' : !t ? 'A new message starts a new ticket.' : status(t) === 'done' ? 'Saved for the next run.' : mentionables().length ? 'Your helper reads it after the current step. Type @ to ask another workspace in this chat.' : 'Your helper reads it after the current step.';
     const label = g ? 'Write to the group' : t ? 'Write about this ticket' : 'Write a message';
+    const hint = t ? 'Write a message' : label; // the longer label is cut at phone width (ORCH-4939); the title says which ticket
     return `<form class="x-composer" data-composer${g ? ` data-group="${esc(g.key)}"` : ''}><div class="menu-pop x-mentions" role="listbox" aria-label="Workspaces in this chat" data-mention-list hidden></div><div class="x-staged" data-staged>${V.staged.map((f, i) => `<span class="x-chip">${fileChip(f)}<button type="button" class="btn ghost icon xs" data-unstage="${i}" aria-label="Remove ${esc(f.name)}">${ic('x', 14)}</button></span>`).join('')}</div>
       <div class="x-composer-line"><label class="btn icon ghost" aria-label="Add files or photos">${ic('clip', 18)}<input type="file" class="sr-only" data-attach multiple></label>
-      <input class="input" name="text" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(label)}"${V.sending ? ' readonly' : ''}${t && mentionables().length ? ' role="combobox" aria-autocomplete="list" aria-expanded="false"' : ''}>
+      <input class="input" name="text" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(hint)}"${V.sending ? ' readonly' : ''}${t && mentionables().length ? ' role="combobox" aria-autocomplete="list" aria-expanded="false"' : ''}>
       ${geoButton()}${micButton('composer')}
       <button class="btn primary" type="submit" aria-label="Send"${V.sending ? ' disabled aria-busy="true"' : ''}>${ic('send', 16)}<span class="x-send-word">Send</span></button></div>
       ${V.rec === 'composer' ? recBar() : ''}<p class="meta" data-note>${esc(note)}</p></form>`;

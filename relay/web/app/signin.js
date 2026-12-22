@@ -32,6 +32,18 @@
       snapSave(); pushStateSave(); if (P.out.length) outboxFlush();
     } catch (e) { if (e instanceof Cut) cut(); } finally { busy = false; }
   }
+  // The live stream says something came in the old format (ORCH-4939): read it now, at most once a second; a read
+  // that is already running may have missed it, so another one follows it.
+  let soon = null, lastSoon = 0;
+  function refreshSoon() {
+    if (soon) return;
+    soon = setTimeout(() => {
+      soon = null;
+      if (!DEV || document.hidden) return; // a hidden page reads again when it is shown
+      if (busy || !D.loaded) return refreshSoon();
+      lastSoon = Date.now(); refresh();
+    }, Math.max(100, lastSoon + 1000 - Date.now()));
+  }
   async function startApp(welcome) {
     setState('app');
     clearInterval(timer);

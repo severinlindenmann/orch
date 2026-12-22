@@ -2839,6 +2839,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-foot .msg-time{margin-top:0}
 .device-app .msg-files{display:grid;gap:var(--s1)}
 .device-app .x-wait{color:var(--text);display:inline-flex;align-items:center;gap:var(--s1)}
+.device-app .x-wait::before{display:none} /* the clock is its mark */
 .device-app .msg-bubble.is-card .qcard{margin:0}
 .device-app .x-own{border-style:dashed;justify-content:flex-start;gap:var(--s2)}
 .device-app .x-own .ic{flex:none}
