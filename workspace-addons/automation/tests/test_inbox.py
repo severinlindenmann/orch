@@ -315,6 +315,12 @@ def test_another_webhook_or_a_running_helper_is_not_held_up(ws):
     assert "fresh news" in "\n".join(_notes(ws, "t_ping0001")), "a live helper gets it at once"
 
 
+def test_a_broken_call_does_not_stop_the_others(ws):
+    add_ticket(ws, "t_ping0001", status="active")
+    relay_on(ws, [{**_ping("m_1", "x"), "body": "broken"}, _ping("m_2", "fine")])
+    assert Scheduler(ws).tick(T(8)) == ["t_ping0001"]
+
+
 def test_calls_for_two_tickets_stay_apart(ws):
     add_ticket(ws, "t_ping0001", status="active")
     add_ticket(ws, "t_ping0002", status="active")

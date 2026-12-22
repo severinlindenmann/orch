@@ -1156,8 +1156,8 @@ class Scheduler:
         ticket waits for) is no repeat."""
         groups: dict[str, list[tuple[dict, str]]] = {}
         for m in calls:
-            body = m.get("body") or {}
-            if body.get("inbox") is True:
+            body = m.get("body")
+            if not isinstance(body, dict) or body.get("inbox") is True:
                 continue  # an Inbox address call waits there (ORCH-4006)
             frm = str(m.get("from") or "")
             # ORCH-4404: the relay itself writes `from` (webhook:<id>); the ticket match and the check both go
@@ -1189,7 +1189,7 @@ class Scheduler:
         """Take these calls out of the inbox, write each different one on the ticket once, start one helper."""
         notes: dict[tuple[str, str], list] = {}  # (webhook, payload) -> [message id, check line, how often]
         for m, checked_id in group:
-            mid, payload = m["id"], str((m.get("body") or {}).get("payload", ""))
+            mid, payload = m["id"], str(m["body"].get("payload", ""))
             # ORCH-4404: a webhook made with --check-first is checked before it wakes the ticket;
             # a suspicious call waits as a Release or Drop card (core keeps it, per message id)
             rated = orchcli.call(

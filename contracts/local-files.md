@@ -308,7 +308,7 @@ One JSON line per decision, schema `orch.sorted/1`:
 {"schema": "orch.sorted/1", "id": "m_…", "at": "…Z", "source": "phone|workspace|webhook|call|other",
  "from": "ph_…|ws_…", "from_name"?: "Marco's iPhone", "type"?: "text|file", "summary": "≤200 chars",
  "summary_source": "sender|first_line|orch", "files"?: [{"name", "size"?}], "sent_at"?: "…Z",
- "ticket": {"id": "t_…", "key": "ORCH-12"} | null, "reason": "named|reply|their_ticket|waiting|new|chat|refused|point",
+ "ticket": {"id": "t_…", "key": "ORCH-12"} | null, "reason": "named|reply|their_ticket|waiting|together|new|chat|refused|point",
  "decision": "route", "by": "orch|human:…|agent:…", "note"?: "made ORCH-12, waiting for your OK"}
 ```
 
@@ -372,7 +372,7 @@ automatic sort, ORCH-3063) puts an item from the list on an open ticket (not Cha
   (a phone's files) are attached to the ticket; others are named "(not saved here)". The ticket keeps the item id in
   `ext.relay.messages` (as the router does), so the same item on the same ticket again, or an item the router put
   there, writes nothing and wakes nothing.
-- **List line:** `{"decision": "place", "ticket": {…}, "reason": "guess|put|named", "by": …}` plus the item's own
+- **List line:** `{"decision": "place", "ticket": {…}, "reason": "guess|put|named|together", "by": …}` plus the item's own
   fields (source, from, summary, files), so the newest line still says where the item is now; the arrival stays in
   `earlier`. Reasons: `guess` "guessed from the content", `put` "put here by hand", `named` "names the ticket". A
   person's put also counts a guess right or wrong, as a move does.

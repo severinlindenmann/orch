@@ -100,7 +100,10 @@ def test_a_thank_you_that_answers_no_ticket_makes_none(proj, run, rel):
     assert _work(proj) == [] and relay.pickups(proj) == []
 
 
-@pytest.mark.parametrize("ours", ["Shall we take plan A?", "Please confirm that you saved it."])
+@pytest.mark.parametrize(
+    "ours",
+    ["Shall we take plan A?", "Please confirm that you saved it.", "All set here. Send me the invoice."],
+)
 def test_ok_thanks_to_our_question_is_an_answer_and_starts_the_helper(proj, run, rel, ours):
     connect(run, rel)
     tid = _ticket(proj)

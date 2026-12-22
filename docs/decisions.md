@@ -367,3 +367,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its place, and the phone view sends a ticket's files byte for byte. The password check reads the metadata
   (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
   This replaces "no location metadata" of the 2026-12-08 phone video line.
+- 2026-12-22 (ORCH-4720, owner pick S, the small version): **thanks and repeated pings start no helper.** A text from
+  another workspace that says thank you and nothing else (fixed phrases, `orch/thanks.py`, no model) is one line on the
+  ticket it answers: no new ticket, no question, no helper, a finished ticket stays finished. One other word, a question
+  mark, or an open question of ours it may answer, and it goes to a helper as before. Calls of one webhook for one ticket
+  are grouped: the first starts a helper at once, more within 10 minutes wait in the inbox and go together, the same call
+  is written once. A file sent up to 2 minutes before its text goes on that text's ticket. Not built (the full version):
+  a "for information" mark and a warning at five runs a day.

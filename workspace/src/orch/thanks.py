@@ -58,8 +58,16 @@ _ASKS = re.compile(
     r"|tell (?:me|us)|gib\w* bescheid|ok to|okay to)\b",
     re.IGNORECASE,
 )
+# an order without a please: a sentence of ours that starts with what they should do
+_ORDER = re.compile(
+    r"(?:^|[.!:;\n])\s*(?:[-*]\s*)?(?:(?:now|then|also|so|and)\s+)?(?:send|give|check|reply|answer|share|review|update|make|add"
+    r"|do|run|look|read|write|use|fix|test|install|remove|delete|keep|wait|start|stop|set|put|approve|decide"
+    r"|schick\w*|send\w*|prüf\w*|mach\w*|antwort\w*|schau\w*|lies|schreib\w*)\b",
+    re.IGNORECASE,
+)
 
 
 def asks(text) -> bool:
     """Does a text of ours ask for something? Then "OK, thanks" may be the answer, and a helper reads it."""
-    return bool(_ASKS.search(str(text or "")))
+    said = str(text or "")
+    return bool(_ASKS.search(said) or _ORDER.search(said))
