@@ -65,6 +65,7 @@ TEXT = {
     "tsx",
     "jsx",
     "mjs",
+    "ipynb",  # ORCH-3941: a notebook, drawn as its cells by the file viewer (never run)
 }
 AUDIO = {
     "m4a": "audio/mp4",
@@ -262,8 +263,8 @@ def read_file(root: Path, tid: str, kind: str, name, download: bool = False) -> 
     media = ext in AUDIO or ext in VIDEO or ext == "pdf"
     if not download and ext not in TEXT and ext not in IMAGES and not media:
         return nope
-    # a picture is held to the 25 MB upload limit, not the 2 MB text one
-    big = phone or media or download or ext in IMAGES
+    # a picture is held to the 25 MB upload limit, not the 2 MB text one; a notebook too (its plots are inside it)
+    big = phone or media or download or ext in IMAGES or ext == "ipynb"
     try:
         data = safefile.read_ticket_file(
             root, tid, kind, name, MAX_DOWNLOAD if download else MAX_PHONE if big else MAX_BYTES

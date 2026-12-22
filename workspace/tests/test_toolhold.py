@@ -219,3 +219,11 @@ def test_asking_one_tool_leaves_the_other_checks_due(proj, new_ticket, tool, wen
     assert not health.due(proj)
     health.check(proj, only=health.helper_recipes()[0]["name"])
     assert not health.due(proj)
+
+
+def test_with_the_checks_off_a_missing_tool_holds_nothing(proj, new_ticket, tool, went, monkeypatch):
+    """The other tests start faked helpers on computers without the tool: those starts never wait."""
+    tool["found"] = False
+    monkeypatch.setenv("ORCH_NO_HEALTH_CHECK", "1")
+    tid = new_ticket("Go")
+    assert _start(proj, tid) is None and went == [(tid, AUTO)] and tool["asked"] == 0

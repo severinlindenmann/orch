@@ -50,6 +50,8 @@ def state(root: Path, agent: str | None = None, *, ask: bool = False) -> dict:
         return {"state": UNCLEAR, "label": None, "line": None}
     label = r["label"]
     binary = adapters.find_binary(r["command"][0])
+    if not binary and not health.may_ask():  # tests: which tools this computer has decides nothing
+        return {"state": UNCLEAR, "label": label, "line": None}
     if not binary:
         return {"state": GONE, "label": label, "line": MISSING.format(label=label)}
 

@@ -159,6 +159,13 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "ext unset": (f"orch ext unset {K} <add-on>", f"orch ext unset {K} <add-on>.budget"),
     "needs": ("orch needs",),
     "counts": ("orch counts",),
+    "lock": (f"orch lock take browser:gmail --ticket {K}", "orch lock list"),
+    "lock take": (
+        f"orch lock take browser:gmail --ticket {K}",
+        f"orch lock take deploy:shop --ticket {K} --for 1h",
+    ),
+    "lock free": ("orch lock free browser:gmail",),
+    "lock list": ("orch lock list",),
     "review": ("orch review list", "orch review link"),
     "review list": ("orch review list", "orch review list --answered"),
     "review answer": (f"orch review answer {K} q1 --verdict ok",),

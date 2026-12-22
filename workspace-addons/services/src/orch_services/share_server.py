@@ -58,6 +58,7 @@ class Server(ThreadingHTTPServer):
 class Handler(SimpleHTTPRequestHandler):
     mark = ""
     root = ""
+    workspace: Path | None = None
 
     def end_headers(self):
         self.send_header(HEADER, self.mark)
@@ -91,12 +92,15 @@ class Handler(SimpleHTTPRequestHandler):
         asked = super().translate_path(self.path)
         path = os.path.realpath(asked)
         bad = not self._allowed(asked)
+        served = [path]
         if not bad and os.path.isdir(path):
-            for index in self.index_pages:
-                page = os.path.join(path, index)
-                if os.path.lexists(page):
-                    bad = not self._allowed(page)
-                    break
+            # every index page there, not only the first: which one is sent is decided below, by Python's server
+            pages = [os.path.join(path, index) for index in self.index_pages]
+            pages = [page for page in pages if os.path.lexists(page)]
+            bad = not all(self._allowed(page) for page in pages)
+            served = [os.path.realpath(page) for page in pages]
+        if not bad:  # mac.md §2.1: a file from the person's Mac is not shared
+            bad = any(from_mac(self.workspace, Path(p)) for p in served if os.path.isfile(p))
         if bad:
             self.send_error(404)
             return None
@@ -134,11 +138,28 @@ class Handler(SimpleHTTPRequestHandler):
         sys.stderr.write(f"{self.address_string()} {format % args}\n")
 
 
-def make(folder: Path, port: int, mark: str) -> Server:
+def from_mac(workspace: Path | None, path: Path) -> bool:
+    """A file from the person's Mac (mac.md §2.1). This server runs alone (`-I`): where the core cannot be
+    asked, nothing is served once the workspace has a list of such files."""
+    try:
+        from orch import macheld
+    except ImportError:
+        return workspace is not None and os.path.lexists(workspace / ".orch" / "local" / "mac-held.json")
+    return macheld.file_held(workspace, path)
+
+
+def workspace_of(folder: str) -> Path | None:
+    """The workspace a shared folder lies in (a share started before `--workspace` was passed)."""
+    return next((p for p in (Path(folder), *Path(folder).parents) if (p / ".orch").is_dir()), None)
+
+
+def make(folder: Path, port: int, mark: str, workspace: Path | None = None) -> Server:
     root = os.path.realpath(folder)
     if private_path(root):
         raise ValueError(f"{folder} lies in a private folder and is never shared.")
-    handler = type("ShareHandler", (Handler,), {"mark": mark, "root": root})
+    handler = type(
+        "ShareHandler", (Handler,), {"mark": mark, "root": root, "workspace": workspace or workspace_of(root)}
+    )
     return Server((HOST, port), partial(handler, directory=root))
 
 
@@ -147,13 +168,14 @@ def main(argv=None) -> int:
     ap.add_argument("--dir", required=True)
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--mark", required=True)
+    ap.add_argument("--workspace")
     a = ap.parse_args(argv)
     folder = Path(a.dir)
     if not folder.is_dir():
         sys.stderr.write(f"The folder {folder} does not exist.\n")
         return 2
     try:
-        srv = make(folder, a.port, a.mark)
+        srv = make(folder, a.port, a.mark, Path(a.workspace) if a.workspace else None)
     except ValueError as e:
         sys.stderr.write(f"{e}\n")
         return 2
