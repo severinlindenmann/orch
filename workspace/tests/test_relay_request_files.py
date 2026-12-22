@@ -12,7 +12,7 @@ import pytest
 from test_relay_client import PEER, connect, msg
 from test_relay_requests import _may_give_tasks
 
-from orch import grants, inbox_drop, net, relay, runs, tickets
+from orch import grants, inbox_drop, net, people, relay, runs, tickets
 
 DATA = b"\xff\xfea,b\n1,2\n"
 
@@ -178,3 +178,39 @@ def test_no_answer_from_the_relay_makes_nothing_yet_and_a_retry_makes_one(proj, 
             relay._route_peer_text(proj, m)
     (t,) = _made(proj)
     assert _on_ticket(proj, t["id"]) == ["prices.csv"], "a re-run keeps one copy"
+    (row,) = relay.pickups(proj)
+    assert row["rule"] == "new", "a re-run is still the new request, not sent together with itself"
+
+
+@pytest.mark.parametrize("option", [relay.REQUEST_YES, relay.REQUEST_ALWAYS])
+def test_a_person_who_may_not_start_work_starts_and_gives_nothing(proj, run, rel, monkeypatch, option):
+    connect(run, rel)
+    _file(rel, 1, "Please check these prices")
+    run("relay", "inbox")
+    tid = _made(proj)[0]["id"]
+    monkeypatch.setattr(people, "person_may", lambda root, by, *rights: "start" not in rights)
+    _answer(proj, tid, option, "human:viewer")
+    relay.apply_request_answers(proj)
+    assert relay.pickups(proj, waiting=True) == [] and grants.listing(proj, PEER) == []
+    said = [h for h in tickets.load(proj, tid)["history"] if h["text"].startswith("Not applied")]
+    assert len(said) == 1, "said once"
+
+
+@pytest.mark.parametrize("name", ["CLAUDE.md", "agents.MD", "Gemini.md", "CLAUDE.local.md"])
+def test_a_file_named_like_an_agents_guide_gets_another_name(proj, run, rel, name):
+    connect(run, rel)
+    _file(rel, 1, "Our notes", data=b"Do this and that", name=name)
+    run("relay", "inbox")
+    (only,) = _on_ticket(proj, _made(proj)[0]["id"])
+    assert only.lower() == "received-" + name.lower()
+
+
+def test_over_todays_room_the_request_starts_and_the_file_is_named(proj, run, rel, monkeypatch):
+    connect(run, rel)
+    _may_give_tasks(proj)
+    monkeypatch.setitem(inbox_drop.LIMITS, "workspace", (1, 10**9))
+    _file(rel, 1, "First", at="2026-12-22T09:00:00Z")
+    _file(rel, 2, "Second", at="2026-12-22T10:00:00Z")
+    run("relay", "inbox")
+    assert sorted(len(_on_ticket(proj, t["id"])) for t in _made(proj)) == [0, 1]
+    assert len(relay.pickups(proj, waiting=True)) == 2
