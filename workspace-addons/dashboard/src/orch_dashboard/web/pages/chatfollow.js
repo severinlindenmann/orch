@@ -145,6 +145,7 @@ if (typeof document === 'object') document.addEventListener('click', e => {
   if (!b) return;
   const id = b.dataset.id;
   chatFollowWas = chatFollowPage();
+  chatFollowHeld = false;  // the person picked it: leaving a chat with unsent words is not letting it go
   liveLayerDo({type:'open', key:id}, liveSel(id, 'live-close'));
   chatFollow(); liveLayerPaint();
 });
