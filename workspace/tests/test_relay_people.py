@@ -418,13 +418,13 @@ def test_ticket_show_names_the_phone_writer_and_the_answering_person(proj, run, 
     qmid = next(m["id"] for m in reversed(rel.sent) if m.get("type") == "question")
     _answer(rel, run, "m_shw0000000000002", MAX, tid, qmid, word="yes")
     out = run("ticket", "show", tid)[1]
-    assert "Answered q1: Book it? - yes (Max)" in out
+    assert "Answered q1: Book it? - yes (Max, on Max phone)" in out
     assert "human:pr_" not in out
     people.rename(proj, "Lea", "Lea B")
     lea_line = next(h for h in tickets.load(proj, tid)["history"] if h.get("person") == team["lea"])
     assert people.line_who(people.names(proj), lea_line["by"], lea_line["person"]) == "Lea B"
     people.remove(proj, "Max")
-    assert "(Max (removed))" in run("ticket", "show", tid)[1]
+    assert "(Max (removed), on Max phone)" in run("ticket", "show", tid)[1]
 
 
 def test_line_who_keeps_old_actors_and_works_with_the_list_off():

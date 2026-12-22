@@ -1,0 +1,272 @@
+"""ORCH-4722 (the owner picked the full version, 22 Dec 2026): fewer and clearer questions to the person.
+
+Outdated questions leave by themselves, an answered one is not asked again, several steps fit in one won't-do
+card, an answer names the phone it came from, and a helper hears when the ticket changed before it asked."""
+
+import json
+
+import pytest
+
+from orch import review, runs, runs_live, tickets
+from orch.errors import Refused
+
+
+@pytest.fixture
+def tk(proj, run):
+    code, out, _ = run("ticket", "new", "Invoice export", "--json", "--by", "agent:x")
+    assert code == 0
+    tid = json.loads(out)["id"]
+    for step in ("Write the export", "Test on Windows", "Test on Linux"):
+        assert run("check", "add", tid, step, "--by", "agent:x")[0] == 0
+    return proj, tid
+
+
+def ask(run, tid, text="Which format?", options=("CSV", "XLSX"), *extra):
+    args = [a for o in options for a in ("--option", o)]
+    code, out, err = run("ask", tid, text, *args, *extra, "--by", "agent:x")
+    assert code == 0, out + err
+    return out
+
+
+def questions(root, tid):
+    return tickets.load(root, tid)["questions"]
+
+
+def answer(root, tid, qid, text, **kw):
+    return tickets.answer(root, tid, qid, text, "human:sam", "dashboard", **kw)
+
+
+# ---- never ask again what is answered
+
+
+def test_the_same_question_again_gives_the_answer_and_no_card(tk, run):
+    root, tid = tk
+    ask(run, tid)
+    answer(root, tid, "q1", "CSV")
+    before = tickets.load(root, tid)
+    out = ask(run, tid, "which  format", ("xlsx", "CSV"))
+    assert "Not asked again: q1" in out and "CSV" in out
+    after = tickets.load(root, tid)
+    assert len(after["questions"]) == 1 and after["status"] == before["status"]
+    assert after["revision"] == before["revision"] and review.stack(root) == []
+
+
+@pytest.mark.parametrize("said", ["Ask me tomorrow", "Neither, use JSON"])
+def test_an_answer_in_own_words_does_not_stand(tk, run, said):
+    root, tid = tk
+    ask(run, tid)
+    answer(root, tid, "q1", said)
+    ask(run, tid)
+    assert len(questions(root, tid)) == 2
+
+
+def test_a_newer_answer_in_own_words_beats_an_older_pick(tk, run, monkeypatch):
+    root, tid = tk
+    ask(run, tid)
+    answer(root, tid, "q1", "CSV")
+    with monkeypatch.context() as m:
+        m.setattr(tickets, "ANSWER_STANDS", 0)
+        ask(run, tid)
+    answer(root, tid, "q2", "Hold it")
+    ask(run, tid)
+    assert len(questions(root, tid)) == 3
+
+
+def test_an_old_answer_other_options_or_a_repeat_ask_anew(tk, run, monkeypatch):
+    root, tid = tk
+    ask(run, tid, "Publish the post?", ("Yes", "No"))
+    answer(root, tid, "q1", "Yes")
+    ask(run, tid, "Publish the post?", ("Yes", "Tomorrow"))
+    assert len(questions(root, tid)) == 2
+    answer(root, tid, "q2", "Tomorrow")
+    t = tickets.load(root, tid)
+    # a ticket on a schedule: the yes of the last run is not the yes of this one
+    assert tickets.standing_answer(t, "Publish the post?", ["Yes", "No"])["id"] == "q1"
+    t["ext"] = {"some-addon": {"recurring": True}}
+    assert tickets.standing_answer(t, "Publish the post?", ["Yes", "No"]) is None
+    monkeypatch.setattr(tickets, "now", lambda: "2099-01-01T00:00:00Z")
+    t.pop("ext")
+    assert tickets.standing_answer(t, "Publish the post?", ["Yes", "No"]) is None
+
+
+def test_another_step_or_a_helpers_own_answer_asks_the_person(tk, run):
+    root, tid = tk
+    ask(run, tid, "Which format?", ("CSV", "XLSX"), "--check", "c1")
+    answer(root, tid, "q1", "CSV")
+    ask(run, tid, "Which format?", ("CSV", "XLSX"), "--check", "c2")
+    assert len(questions(root, tid)) == 2
+    tickets.answer(root, tid, "q2", "CSV", "agent:x", "cli")
+    ask(run, tid, "Which format?", ("CSV", "XLSX"), "--check", "c2")
+    assert len(questions(root, tid)) == 3
+
+
+def test_another_helpers_question_is_not_replaced(tk, run):
+    root, tid = tk
+    ask(run, tid)
+    tickets.ask(root, tid, "Which format?", ["CSV", "PDF"], None, "agent:y")
+    assert [q["answer"] for q in questions(root, tid)] == [None, None]
+
+
+def test_a_taken_back_question_can_be_asked_again(tk, run):
+    root, tid = tk
+    ask(run, tid)
+    tickets.take_back(root, tid, "q1", "not now", "agent:x")
+    ask(run, tid)
+    assert questions(root, tid)[1]["answer"] is None
+
+
+# ---- outdated questions leave by themselves
+
+
+def test_a_finished_step_takes_its_question_back(tk, run):
+    root, tid = tk
+    ask(run, tid, "Which format?", ("CSV", "XLSX"), "--check", "c1")
+    ask(run, tid, "Which colour?", ("Red", "Blue"))
+    assert run("check", "done", tid, "c1", "--note", "wrote it", "--by", "agent:x")[0] == 0
+    q1, q2 = questions(root, tid)
+    assert q1["taken_back"]["reason"] == tickets.STEP_FINISHED and q2["answer"] is None
+    t = tickets.load(root, tid)
+    assert t["status"] == "waiting" and t["waiting_on"] == {"kind": "question", "ref": "q2"}
+
+
+def test_the_last_question_gone_ends_the_wait(tk, run):
+    root, tid = tk
+    ask(run, tid, "Which format?", ("CSV", "XLSX"), "--check", "c1")
+    run("check", "done", tid, "c1", "--note", "wrote it", "--by", "agent:x")
+    t = tickets.load(root, tid)
+    assert t["status"] != "waiting" and t["waiting_on"] is None and review.stack(root) == []
+
+
+def test_the_same_question_with_other_answers_replaces_the_open_one(tk, run):
+    root, tid = tk
+    ask(run, tid)
+    ask(run, tid, "Which format?", ("CSV", "PDF"))
+    q1, q2 = questions(root, tid)
+    assert q1["taken_back"]["reason"] == tickets.ASKED_AGAIN and q2["answer"] is None
+    assert tickets.load(root, tid)["waiting_on"]["ref"] == "q2" and len(review.stack(root)) == 1
+
+
+# ---- several steps in one won't-do card
+
+BOTH = "Mark steps c2 and c3 as won't do?"
+WONT = ("yes", "No, run them in CI")
+
+
+def test_one_yes_marks_every_step(tk, run):
+    root, tid = tk
+    ask(run, tid, BOTH, WONT, "--check", "c2", "--check", "c3")
+    (card,) = review.stack(root)
+    assert "Test on Windows" in card["about"] and "Test on Linux" in card["about"]
+    answer(root, tid, "q1", "yes")
+    assert [c.get("wont_do", False) for c in tickets.load(root, tid)["checklist"]] == [False, True, True]
+
+
+def test_the_review_card_marks_every_step_too(tk, run):
+    root, tid = tk
+    ask(run, tid, BOTH, WONT, "--check", "c2", "--check", "c3")
+    review.decide(root, tid, "q1", "ok", "yes", by="human:sam", via="dashboard")
+    assert [c.get("wont_do", False) for c in tickets.load(root, tid)["checklist"]] == [False, True, True]
+
+
+def test_a_no_marks_none_and_a_finished_step_is_left_alone(tk, run):
+    root, tid = tk
+    ask(run, tid, BOTH, WONT, "--check", "c2", "--check", "c3")
+    run("check", "done", tid, "c2", "--note", "ran it", "--by", "agent:x")
+    assert questions(root, tid)[0]["answer"] is None  # c3 still needs the answer
+    answer(root, tid, "q1", "yes")
+    c2, c3 = tickets.load(root, tid)["checklist"][1:]
+    assert c2["done"] and not c2.get("wont_do") and c3["wont_do"]
+    ask(run, tid, "Mark step c1 as won't do?", WONT, "--check", "c1")
+    answer(root, tid, "q2", WONT[1])
+    assert not tickets.load(root, tid)["checklist"][0].get("wont_do")
+
+
+def test_several_steps_only_in_the_exact_words(tk, run):
+    root, tid = tk
+    for text in ("Mark step c2 as won't do?", "Which format?", "Mark steps c2 and c1 as won't do?"):
+        with pytest.raises(Refused, match="Mark steps c2 and c3 as won't do"):
+            tickets.ask(root, tid, text, list(WONT), None, "agent:x", check=["c2", "c3"])
+    assert questions(root, tid) == []
+
+
+def test_the_steps_are_part_of_what_the_person_was_shown():
+    q = {"id": "q1", "text": BOTH, "options": list(WONT), "check": "c2", "checks": ["c2", "c3"]}
+    assert tickets.question_digest(q) != tickets.question_digest({**q, "checks": ["c2", "c1"]})
+
+
+# ---- the name of the phone
+
+
+def test_an_answer_names_the_phone(tk, run):
+    root, tid = tk
+    ask(run, tid)
+    with tickets.answered_on("Viki iPhone"):
+        tickets.answer(root, tid, "q1", "CSV", "human:sam", "phone")
+    q = questions(root, tid)[0]
+    assert q["device"] == "Viki iPhone"
+    assert "(human:sam, on Viki iPhone)" in run("ticket", "show", tid)[1]
+    assert "Viki iPhone" in runs_live._answer_words(root, tid, q)
+
+
+@pytest.mark.parametrize(
+    ("by", "via", "name"),
+    [
+        ("human:Viki_iPhone", "phone", "Viki iPhone"),
+        ("human:sam", "dashboard", "Viki iPhone"),
+        ("human:sam", "phone", None),
+    ],
+)
+def test_no_phone_name_where_it_says_nothing(tk, run, by, via, name):
+    root, tid = tk
+    ask(run, tid)
+    with tickets.answered_on(name):
+        tickets.answer(root, tid, "q1", "CSV", by, via)
+    assert "device" not in questions(root, tid)[0]
+
+
+# ---- the ticket changed
+
+
+def test_a_helper_hears_that_the_person_wrote_before_it_asked(tk, run, monkeypatch):
+    root, tid = tk
+    monkeypatch.setattr(
+        runs, "unread_for_finish", lambda r, t: [{"by": "human:sam", "text": "Use CSV", "at": "x"}]
+    )
+    out = ask(run, tid)
+    assert "the ticket changed before you asked" in out and "--take-back q1" in out
+    monkeypatch.setattr(runs, "unread_for_finish", lambda r, t: [])
+    assert "Hint" not in ask(run, tid, "Which colour?", ("Red", "Blue"))
+
+
+def test_new_words_name_the_questions_asked_before_them(tk, run):
+    root, tid = tk
+    ask(run, tid)
+    late = [{"by": "human:sam", "at": "2099-01-01T00:00:00Z", "text": "Use CSV"}]
+    said = runs_live._still_open(root, tid, late)
+    assert "q1: Which format?" in said and "--take-back" in said
+    assert runs_live._still_open(root, tid, [{**late[0], "at": "2020-01-01T00:00:00Z"}]) == ""
+    assert runs_live._still_open(root, tid, [{**late[0], "by": "agent:y"}]) == ""
+    answer(root, tid, "q1", "CSV")
+    assert runs_live._still_open(root, tid, late) == ""
+
+
+def test_a_paired_phone_gives_its_name_through_the_relay(tk, run):
+    """The whole way: the phone's own label says who, this workspace's phone list says which phone."""
+    from orch import net, relay
+
+    root, tid = tk
+    ask(run, tid)
+    d = root / ".agents" / "skills" / "orch-relay"
+    d.mkdir(parents=True, exist_ok=True)
+    phone = {"id": "ph_a1b2c3d4e5", "name": "Viki\u202e iPhone"}
+    (d / "workspaces.json").write_text(json.dumps({"workspaces": [], "phones": [phone]}))
+    digest = tickets.question_digest(questions(root, tid)[0])
+    net.secrets_dir(root).mkdir(parents=True, exist_ok=True)
+    asked = {"to": "phones", "ticket": tid, "question_id": "q1", "question_digest": digest}
+    relay._asked_path(root).write_text(json.dumps({"m_q": asked}))
+    body = {"question_id": "q1", "answer": "CSV", "answered_by": "human:sam"}
+    msg = {"id": "m_a", "type": "answer", "from": phone["id"], "reply_to": "m_q", "body": body}
+    said, where = relay._apply_answer(root, msg)
+    assert where == tid, said
+    q = questions(root, tid)[0]
+    assert (q["answer"], q["answered_by"], q["device"]) == ("CSV", "human:sam", "Viki iPhone")

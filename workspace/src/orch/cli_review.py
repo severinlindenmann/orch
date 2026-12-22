@@ -783,6 +783,7 @@ def _answered(root: Path, limit: int | None = None) -> list[dict]:
                     "key": q["id"],
                     "by": q.get("answered_by"),
                     "via": q.get("via"),
+                    **({"device": q["device"]} if q.get("device") else {}),
                     "at": q.get("at"),
                     "card": q.get("card") or {},
                     "shown": q.get("shown"),

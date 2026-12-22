@@ -36,10 +36,14 @@
     },
     {
      "who": "orch",
-     "text": "Stopped within 10 seconds, or a script failed?",
+     "text": "Did not start, or a script failed?",
      "branch": [
       {
-       "if": "Yes",
+       "if": "The helper did not start",
+       "then": "Tries again by itself, later each time; asks you only when that did not help"
+      },
+      {
+       "if": "A script failed",
        "then": "Asks you: Try again or Leave it"
       },
       {

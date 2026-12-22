@@ -340,6 +340,8 @@ def _merge(base, a, b, now):
         for q in t.get("questions", []):
             if q.get("check") in ren[side]:
                 q["check"] = ren[side][q["check"]]
+            if isinstance(q.get("checks"), list):
+                q["checks"] = [ren[side].get(c, c) if isinstance(c, str) else c for c in q["checks"]]
     _renumber_clashes(
         ctx,
         base.get("questions", []),
