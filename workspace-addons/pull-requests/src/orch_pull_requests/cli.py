@@ -272,7 +272,7 @@ def _tend(root: Path) -> dict:
 
 def _round(root: Path) -> None:
     """One round of the background watcher: read the linked pull requests (the Pull requests page and the live
-    state on tickets), then the Health card's checks, then the Merge when green and failed-checks round. A failed
+    state on tickets), then the Merge when green and failed-checks round, then the Health card's checks. A failed
     read never stops that round."""
     from . import health, poll
 
@@ -283,10 +283,12 @@ def _round(root: Path) -> None:
     except Exception as e:  # noqa: BLE001 - one bad read never ends the round
         print(f"Pull requests: {e.__class__.__name__}: {str(e)[:200]}", flush=True)
     try:
-        health.tend(root, _github)
-    except Exception as e:  # noqa: BLE001 - the Health card never ends the round
-        print(f"Health: {e.__class__.__name__}: {str(e)[:200]}", flush=True)
-    _watch_round(root)
+        _watch_round(root)
+    finally:  # last: a slow server never holds up a merge
+        try:
+            health.tend(root, _github)
+        except Exception as e:  # noqa: BLE001 - the Health card never ends the round
+            print(f"Health: {e.__class__.__name__}: {str(e)[:200]}", flush=True)
 
 
 def _page_cmd(args, root: Path) -> int:

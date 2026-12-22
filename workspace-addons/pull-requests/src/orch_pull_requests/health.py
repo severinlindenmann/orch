@@ -51,12 +51,11 @@ def servers_on(root: Path) -> list[str]:
 def server_ok(root: Path, name: str) -> bool:
     """Does the server answer `ok` at /health?"""
     from orch import net
-    from orch.errors import Refused
 
     try:
         url = net.load_service(root, name)["url"] + "/health"
         _, raw = net.call("GET", url, timeout=TIMEOUT, limit=256, redirects=False, retry=False)
-    except (Refused, OSError, ValueError, TypeError):
+    except Exception:  # noqa: BLE001 - refused, down, garbled or a broken connection file: all "no answer"
         return False
     return raw.decode("utf-8", "replace").split()[:1] == ["ok"]
 
@@ -111,10 +110,13 @@ def view(root: Path, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     data = load(root)
     at = poll._stamp(data.get("checked_at"))
+    old = at is None or now - at > OLD_SECS  # an old answer is never shown as good or bad
     servers = data.get("servers") if isinstance(data.get("servers"), dict) else {}
     on = servers_on(root)  # turned off since the last answer: not named any more
     chips = [
-        {"label": f"{label}: works", "tone": "good"}
+        {"label": f"{label}: not known", "tone": "neutral"}
+        if old
+        else {"label": f"{label}: works", "tone": "good"}
         if servers[name] is True
         else {"label": f"{label}: no answer", "tone": "bad"}
         for name, label in SERVERS
@@ -122,7 +124,7 @@ def view(root: Path, now: float | None = None) -> dict:
     ]
     base = data.get("base")
     if isinstance(base, dict) and base.get("name"):
-        words, tone = BASE_CHIP.get(base.get("state"), ("not known", "neutral"))
+        words, tone = BASE_CHIP.get("" if old else base.get("state"), ("not known", "neutral"))
         chips.append({"label": f"{str(base['name'])[:24]}: {words}", "tone": tone})
     chips.append(_queue_chip(root))
     out = {
@@ -132,7 +134,7 @@ def view(root: Path, now: float | None = None) -> dict:
     }
     if at is None:
         out["notice"] = "The first check has not run yet."
-    elif now - at > OLD_SECS:
-        out["notice"] = "Not checked for a while, so this may be old."
+    elif old:
+        out["notice"] = "Not checked for a while."
         out["notice_tone"] = "warn"
     return out

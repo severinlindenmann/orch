@@ -11,6 +11,7 @@ from orch_pull_requests import cli, health, store
 
 NOW = 1_800_000_000.0
 PR = "https://github.com/acme/app/pull/7"
+MARK = "made-up-for-this-test"
 GREEN = {"workflowName": "ci", "conclusion": "success"}
 RED = {"workflowName": "docs", "conclusion": "failure"}
 
@@ -40,7 +41,7 @@ def on(ws, monkeypatch):
         if connected:
             d = ws / ".orch" / "secrets"
             d.mkdir(exist_ok=True)
-            doc = {"url": url, "workspace": "ws_x", "token": "secret-token"}
+            doc = {"url": url, "workspace": "ws_x", "token": MARK}
             (d / f"{name}.json").write_text(json.dumps(doc), encoding="utf-8")
 
     turn_on.active = active
@@ -91,7 +92,7 @@ def test_all_four_in_one_row(ws, on, server):
         "Merge queue: works": "good",
     }  # fmt: skip
     assert [p for p, _ in server.seen] == ["/health", "/health"]
-    assert "secret-token" not in str(server.seen)  # an open address: no token leaves
+    assert MARK not in str(server.seen)  # an open address: no token leaves
 
 
 def test_a_server_that_is_off_is_neither_asked_nor_named(ws, on, server):
@@ -170,8 +171,34 @@ def test_it_asks_every_five_minutes_and_says_when_the_answer_is_old(ws, on):
     assert health.tend(ws, Hub([]), NOW) is True
     assert health.tend(ws, Hub([]), NOW + health.EVERY_SECS - 1) is False
     assert "notice" not in health.view(ws, NOW + health.EVERY_SECS)
-    assert "may be old" in health.view(ws, NOW + health.OLD_SECS + 1)["notice"]
+    assert "Not checked for a while" in health.view(ws, NOW + health.OLD_SECS + 1)["notice"]
     assert health.tend(ws, Hub([]), NOW + health.EVERY_SECS) is True
+
+
+def test_an_old_answer_is_never_shown_as_good(ws, on, server):
+    on("relay", server.url)
+    store.add(ws, PR, None, "agent:x", base="develop")
+    store.set_state(ws, PR, store.MERGED, "merged on green")
+    health.tend(ws, Hub([GREEN]), NOW)
+    assert labels(ws, NOW + health.OLD_SECS + 1) == {
+        "Relay: not known": "neutral", "develop: not known": "neutral",
+        "Merge queue: works": "good",  # read now, not from the file
+    }  # fmt: skip
+
+
+def test_a_garbled_answer_or_a_broken_connection_file_is_no_answer(ws, on, monkeypatch):
+    from http.client import BadStatusLine
+
+    from orch import net
+
+    def garbled(*a, **k):
+        raise BadStatusLine("junk")
+
+    on("relay", "http://127.0.0.1:9")
+    on("publish", 7)
+    monkeypatch.setattr(net, "call", garbled)
+    health.tend(ws, Hub([]), NOW)
+    assert labels(ws)["Relay: no answer"] == labels(ws)["Publish: no answer"] == "bad"
 
 
 def test_a_broken_file_reads_as_not_checked_and_is_replaced(ws, on):
@@ -192,7 +219,16 @@ def test_the_watcher_round_asks_and_a_failure_never_ends_it(ws, monkeypatch):
     cli._round(ws)
     monkeypatch.setattr(health, "tend", lambda root, gh: 1 / 0)
     cli._round(ws)
-    assert done == ["health", "tend", "tend"]
+    assert done == ["tend", "health", "tend"]  # merging first: a slow server never holds it up
+
+    def merge_failed(root):
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(cli, "_watch_round", merge_failed)
+    monkeypatch.setattr(health, "tend", lambda root, gh: done.append("health"))
+    with pytest.raises(RuntimeError, match="offline"):
+        cli._round(ws)
+    assert done[-1] == "health"
 
 
 def test_the_card_command_and_the_manifest(ws, on, capsys):
