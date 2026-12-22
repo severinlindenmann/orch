@@ -5698,18 +5698,20 @@ def _plain_question(q: dict) -> bool:
     return q.get("kind") in (None, "plain") and not any(q.get(k) for k in ("action", "card", "ideas"))
 
 
+_HOW_OFTEN = {"hourly", "daily", "weekly", "monthly", "yearly"}
+_YES_NO = {"allow", "yes", "no", "always", "never"}
+
+
 def _permission_question(options) -> bool:
-    """A question for a permission: a one-time answer next to an always or a no, in the words of the allow
-    questions (relay.allow_choice: Once, Allow once, Allow this task, Decline, ...) or a helper's own ("Yes,
-    just once"). Each time is its own."""
+    """A question with a one-time answer (relay.allow_choice: Once, Allow once, Allow this task; or a helper's
+    own "Yes, just once"), whatever the other answers are: each time is its own. Only a plain how-often
+    question (Once, Daily, Weekly) is none."""
     from orch import relay
 
-    once = lasting = False
-    for o in options or []:
-        kind, words = relay.allow_choice(o), set(re.findall(r"\w+", str(o).casefold()))
-        once = once or kind == "once" or "once" in words
-        lasting = lasting or kind in ("always", "no") or bool(words & {"always", "no", "never"})
-    return once and lasting
+    words = [set(re.findall(r"\w+", str(o).casefold())) for o in options or []]
+    once = any("once" in w for w in words) or any(relay.allow_choice(o) == "once" for o in options or [])
+    said = set().union(*words)
+    return once and not (said & _HOW_OFTEN and not said & _YES_NO)
 
 
 def standing_answer(root: Path, ticket: dict, asked: dict) -> dict | None:
