@@ -39,7 +39,8 @@ PY
 )
 t "ufw is off for this test" "$(ufw status | head -1)" "Status: inactive"
 
-# 1. the metadata address (a stand-in here): root gets it, a workspace user never
+# 1. the metadata address (a stand-in here, on port 80, so Caddy stops first): root gets it, a workspace user never
+systemctl stop caddy
 ip addr add 169.254.169.254/32 dev lo
 listen root 169.254.169.254 80
 t "root reads the metadata address" "$(asks root http://169.254.169.254/)" 200
@@ -48,7 +49,7 @@ for p in $(ss -Hltnp "src 169.254.169.254" | grep -o 'pid=[0-9]*' | cut -d= -f2)
 ip addr del 169.254.169.254/32 dev lo
 
 # 2. a workspace user listens on each service port while the service is down: nobody gets an answer from them
-systemctl stop caddy orch-publish orch-relay
+systemctl stop orch-publish orch-relay
 for at in 127.0.0.1:8103 "$IP:8412" 127.0.0.1:8102 "$IP:8411" "$IP:8410" 127.0.0.1:2019; do
   listen walk-b "${at%:*}" "${at##*:}"
   t "no answer from a workspace user's listener on ${at##*:}" "$(asks root "http://$at/")" 000

@@ -441,7 +441,8 @@ R "$(tx sh -c "$SERVERPY server check --file /etc/orch-fleet/fleet.yaml isolatio
 # last, as it empties every table (Kiri's and ufw's too): the system's nftables service started, reloaded, stopped
 for act in start reload stop; do
   tx systemctl "$act" nftables >/dev/null 2>&1
-  R "$(tx nft list table inet orch_fleet_guard 2>/dev/null | grep -q 'jump listen' && echo ok || echo FAIL) guard: stands after nftables $act"
+  # the whole table, compared inside the server: a pipe into grep -q here fails now and then under pipefail
+  R "$(tx sh -c 'nft -nn list table inet orch_fleet_guard | cmp -s - /etc/orch-fleet/guard.listing' && echo ok || echo FAIL) guard: stands after nftables $act"
 done
 tx ufw --force enable >/dev/null 2>&1
 collect rollback
