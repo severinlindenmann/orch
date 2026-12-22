@@ -1567,18 +1567,21 @@ function triageCounts() {
 }
 const triageTotal = n => [...triagePicked].reduce((sum, id) => sum + (n[id] || 0), 0);
 const triageTitle = total => total ? 'Triage · ' + (total === 1 ? '1 ticket' : total + ' tickets') : 'Pick a lane with tickets';
+// ORCH-4802: a signed-out helper cannot triage: the menu says so before the click, not after it
+const triageOff = () => window.DashHelpers.helperStartReason(state?.logins);
 function triageButton() {
   const n = triageCounts();
   if (snapshot || !tickets().length) return null;
   const title = h('strong', {'data-key':'triage-title'}, triageTitle(triageTotal(n)));
-  const start = triageStart(); start.disabled = triageStarting || !triageTotal(n);
+  const off = triageOff();
+  const start = triageStart(); start.disabled = triageStarting || !!off || !triageTotal(n);
   const boxes = TRIAGE_LANES.filter(([id]) => n[id]).map(([id, label]) => {
     const box = h('input', {type:'checkbox', 'data-key':'triage-lane-' + id});
     box.checked = triagePicked.has(id);
     box.addEventListener('change', () => {
       if (box.checked) triagePicked.add(id); else triagePicked.delete(id);
       const total = triageTotal(triageCounts());
-      title.textContent = triageTitle(total); start.disabled = triageStarting || !total;
+      title.textContent = triageTitle(total); start.disabled = triageStarting || !!off || !total;
     });
     return h('label', {className:'check-label'}, box, label + ' · ' + n[id]);
   });
@@ -1588,7 +1591,8 @@ function triageButton() {
     h('div', {className:'menu-pop menu-pop-wide', role:'dialog', 'aria-label':'Triage'},
       h('div', {className:'row between'}, title, start),
       h('div', {className:'grid-2', role:'group', 'aria-label':'Lanes to go through'}, boxes),
-      h('p', {className:'meta'}, 'A helper updates, groups and closes them. Each change gets a line.')));
+      h('p', {className:'meta'}, 'A helper updates, groups and closes them. Each change gets a line.'),
+      h('p', {className:'meta', 'data-key':'triage-cost'}, off || window.DashHelpers.startCostWords(null, '') + '.')));
 }
 function triageStart() {
   const node = button('Start triage', 'outline sm', startTriage);

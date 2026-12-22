@@ -249,3 +249,6 @@ so the CLI, the page and the phone say the same thing.
   first, "ORCH-12 · title · status"), When it (is in Review / is Done), Remove, one line what happens; Save ticket
   becomes Save and wait ("Nothing starts now. When it starts it may cost money.") and Start now steps aside. The other
   ticket already in Review: the line warns and Save reads Save and start. Looks: kit `.start-when`.
+
+## ORCH-4802
+- Triage menu: says a start uses paid helper time; with a signed-out helper it says why and Start triage is off (uxcore-17).
