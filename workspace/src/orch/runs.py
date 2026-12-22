@@ -1249,8 +1249,8 @@ def _last_seen(rec: dict) -> float | None:
 
 def clear_dead(root: Path, tid: str, by: str, at: float | None = None) -> bool:
     """ORCH-4860, run tend: the record of a helper that was killed with its wrapper (a restart, kill -9) goes
-    with its run files once it was last seen than DEAD_RECORD_SECONDS. The ticket is settled
-    first, so a pass cut off in between does the rest next time. Input that waits stays queued."""
+    with its run files DEAD_RECORD_SECONDS after it was last seen. The ticket is settled first, so a pass cut
+    off in between does the rest next time. Input that waits stays queued."""
     at = time.time() if at is None else at
 
     def old(rec: dict | None) -> bool:
