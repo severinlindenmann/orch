@@ -102,7 +102,13 @@ def dispatch(args, root: Path) -> bool:
         return True
     if cmd == "add":
         p = people.add(root, args.name, _rights(args.rights) if args.rights else None, expect=expect, by=by)
-        _out(args, {"ok": True, "person": p}, f"Added {p['name']} [{p['id']}]")
+        line = f"Added {p['name']} [{p['id']}]"
+        if p.pop("personal_skills_off", False):
+            line += (
+                "\nHelpers here no longer get your personal skills, because the workspace is shared now. "
+                "All of them back: orch config set workspace.personal_skills on"
+            )
+        _out(args, {"ok": True, "person": p}, line)
         return True
     if cmd == "rename":
         p = people.rename(root, args.who, args.name, expect=expect, by=by)
