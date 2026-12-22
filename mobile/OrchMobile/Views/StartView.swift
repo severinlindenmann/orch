@@ -23,6 +23,8 @@ struct StartView: View {
     private var rows: [StartRow] { StartRules.listed(StartRules.rows(model.workspaces)) }
     /// The ones the person hid, the same on every surface (ORCH-4525).
     private var away: [StartRow] { StartRules.away(StartRules.rows(model.workspaces)) }
+    /// The workspaces whose dot is on the screen: the hint under the list explains only those.
+    private var dotIds: Set<String> { Set((rows + (awayOpen ? away : [])).map(\.id)) }
 
     var body: some View {
         NavigationStack {
@@ -39,7 +41,7 @@ struct StartView: View {
                     TapProblemLine()
                     ForEach(rows) { row in hideable(row) }
                     if !away.isEmpty { awayList }
-                    if StartRules.showsPrivateHint(reach) {
+                    if StartRules.showsPrivateHint(reach.filter { dotIds.contains($0.key) }) {
                         Text(StartRules.privateHint).themeFont(13).foregroundStyle(Theme.muted)
                             .accessibilityIdentifier("start-private-hint")
                     }
