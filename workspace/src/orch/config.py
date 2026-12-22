@@ -899,7 +899,7 @@ def set_sort_mode(root: Path, value: str, by: str | None = None) -> str:
 
 # ORCH-3063: the sources that get a guess (inbox_suggest.reachable); ORCH-3062: call = points of calls;
 # ORCH-4001: computer = drops into the Inbox by a person at this computer (CLI, dashboard)
-# ORCH-4002: mail, webhook and tool (outside ways into the Inbox; their guesses reach only linked tickets)
+# ORCH-4002: mail, webhook and tool (outside ways into the Inbox; by itself only with a clear code, ORCH-4499)
 SORT_ON_SOURCES = ("phone", "workspace", "call", "computer", "mail", "webhook", "tool")
 
 

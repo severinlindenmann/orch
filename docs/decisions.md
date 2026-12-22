@@ -375,3 +375,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
   design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
   keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.
+- 2026-12-22 (ORCH-4499, owner pick A on q1): **outside Inbox items get a proposed ticket; only a clear booking code
+  goes by itself.** A mail, webhook or tool item may be proposed any open ticket. With sorting on for its source, it
+  goes there by itself only when a clear code (6 or more capital letters and digits, really mixed) stands on exactly
+  one open ticket: a note, never a start. A ticket key, a plain number and the model's guess stay proposals at any
+  level, because a sender can be faked. This replaces "mail gets no guess" and "only linked tickets" of ORCH-4006.

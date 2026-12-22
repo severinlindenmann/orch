@@ -351,11 +351,12 @@ def drop(
 
 
 def linked(root: Path, source: str, frm: str, rows: dict[str, dict] | None = None) -> set[str]:
-    """ORCH-4006: the ticket ids an outside sender may be matched to (a proposal it names, a guess).
+    """ORCH-4006: the ticket ids an outside sender is linked to: it may name them in its own field, and the model
+    sees them first. (A guess may propose any open ticket to a mail, webhook or tool: ORCH-4499.)
     - another workspace: the tickets it sent us or we wrote to it about (the router's rule);
     - a webhook: the ticket its address was made for (the relay says it with each call), and
     - a webhook or a tool: the tickets a person already put its drops on.
-    Mail is linked to nothing: a From line can be forged, so a mail waits until a person puts it."""
+    Mail is linked to nothing: a From line can be forged."""
     if source == "workspace":
         from orch import inbox_suggest
 
