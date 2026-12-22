@@ -85,7 +85,7 @@ const foldResults=(items,apart)=>{const inList=it=>it.kind==='check'&&!!it.inLis
  const tested=rows.every(r=>r.inList.tested),list={id:LIST_ID,kind:'results',cardKind:'',kindLabel:'Results',icon:'check',lane:'look',laneName:LANES.look,ticket:n+' tickets',title:n+' results are ready to close',listTitle:n+' results ready to close',
   why:(tested?'For each one, everything you asked for is done and tested.':'For each one, every step is done, with evidence.')+' None has a picture to look at.',
   rows:rows.map(r=>Object.assign({},r,{got:r.inList.got})),digest:rows.map(r=>r.id+'@'+r.digest).join('|'),okLabel:'Close all '+n,noLabel:'One by one',suggest:'ok',
-  left:{tone:'ok',title:'All steps are done on all '+n,text:'Evidence check: every step is shown.'},then:'The '+n+' tickets are done. Nothing else starts. You can undo it.',noThen:'Opens that one as its own card, to comment or keep it working.',
+  left:{tone:'ok',title:'All steps are done on all '+n,text:'Every step has its evidence.'},then:'The '+n+' tickets are done. Nothing else starts. You can undo it.',noThen:'Opens that one as its own card, to comment or keep it working.',
   attention:{group:'quick',name:GROUPS.quick,why:'finished, nothing to look at'},files:[],links:[],answers:[],parts:[],openParts:[],facts:[],ideas:[],text:'',raw:{}};
  const at=items.indexOf(rows[0]);return items.filter(it=>!rows.includes(it)||it===rows[0]).map((it,i)=>i===at?list:it)};
 /* how many waiting things an item stands for: the list counts its tickets, so every number on the page stays the menu badge's */
@@ -319,23 +319,24 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   /* held for o.hold ms first: Undo in that time takes the answer back for real (nothing was saved); leaving the page
      or a newer answer saves it at once */
   const k=it.id;if(held.has(k))flushOne(k);held.set(k,{body,it,t:setTimeout(()=>flushOne(k),holdMs)})};
- const flushOne=k=>{const h=held.get(k);if(!h)return;held.delete(k);clearTimeout(h.t);post(h.it,h.body);if(deck&&deck.syncUndo)deck.syncUndo()};
- const flushAll=()=>[...held.keys()].forEach(flushOne);
+ const flushOne=(k,leaving)=>{const h=held.get(k);if(!h)return;held.delete(k);clearTimeout(h.t);post(h.it,h.body,leaving===true);if(deck&&deck.syncUndo)deck.syncUndo()};
+ const flushAll=leaving=>[...held.keys()].forEach(k=>flushOne(k,leaving)),onLeave=()=>flushAll(true);/* leaving: nothing runs after the page is gone */
  const unhold=it=>{const h=held.get(it.id);if(!h)return false;held.delete(it.id);if(round)round.decided=round.decided.filter(x=>x.id!==it.id);clearTimeout(h.t);each(h.it).forEach(x=>gone.delete(sig(x)));syncGroups();if(api.release)each(h.it).forEach(x=>api.release(x));return true};
  const named=(text,names)=>{const n=names.length,line='I added '+(n===1?'a file':n+' files')+' to this ticket: '+names.join(', ')+'.';return text?text+'\n\n'+line+' Read '+(n===1?'it':'them')+' first.':line+' Read '+(n===1?'it':'them')+' and carry on.'};
  const upload=(it,body)=>{const files=body.files;if(!files||!files.length||!api.attach)return Promise.resolve({ok:true});
   return Promise.resolve().then(()=>api.attach({ticket:it.ticketId,files})).then(r=>{if(!r||!r.ok)return r||{ok:false};
    const names=Array.isArray(r.names)&&r.names.length?r.names:files.map(f=>f.name);body.note={...(body.note||{text:'',pins:[]}),text:named((body.note&&body.note.text)||'',names)};return {ok:true}})};
- /* ORCH-4902: Close all sends one answer per ticket, three at a time, each with the digest that was shown. One that is
-    refused (it changed, no connection) comes back; the others stay closed. */
- const postAll=async it=>{const todo=it.rows.slice(),bad=[];
-  const lane=async()=>{for(let r=todo.shift();r;r=todo.shift()){let res;try{res=await api.answer({id:r.id,digest:r.digest,verdict:'ok',picked:null,note:null})}catch{res=null}
+ /* ORCH-4902: Close all sends one answer per ticket, three at a time (all at once when the page is left), each with the
+    digest that was shown. One that is refused (it changed, no connection) or no longer belongs in the list (a picture
+    came while Undo was open) comes back; the others stay closed. */
+ const postAll=async(it,leaving)=>{const out=r=>lastCards.some(c=>c.id===r.id&&c.digest===r.digest&&!c.closes_in_list),todo=it.rows.slice(),bad=[];
+  const lane=async()=>{for(let r=todo.shift();r;r=todo.shift()){let res;if(out(r))res={ok:false,error:{code:'changed'}};else try{res=await api.answer({id:r.id,digest:r.digest,verdict:'ok',picked:null,note:null})}catch{res=null}
    if(res&&res.ok)continue;const e=(res&&res.error)||{code:'error',message:'Could not reach orch.'};if(api.release)api.release(r);if(e.code==='decided')continue;gone.delete(sig(r));bad.push({r,e})}};
-  await Promise.all([lane(),lane(),lane()]);if(!alive)return;if(view==='answered')drawAnswered();if(!bad.length)return;
+  await Promise.all(Array.from({length:leaving?it.rows.length:3},lane));if(!alive)return;if(view==='answered')drawAnswered();if(!bad.length)return;
   const m=String(bad[0].e.message||'Could not save your answer.'),why=bad[0].e.code==='changed'?'It changed after you saw it.':m;
   UI.toast(bad.length===1?(bad[0].r.ticket||'One ticket')+' is not closed and waits again. '+why:bad.length+' of '+it.rows.length+' tickets are not closed and wait again. '+m,null,'error');dirty=true;load(true)};
- const post=(it,body)=>{
-  if(it.rows){postAll(it);return}
+ const post=(it,body,leaving)=>{
+  if(it.rows){postAll(it,leaving);return}
   upload(it,body).then(up=>up&&up.ok?(body.verdict==='discard'&&api.discard?api.discard(body):api.answer(body)):{ok:false,error:(up&&up.error)||{code:'error',message:'The files could not be added. Your answer is waiting again.'}}).catch(()=>({ok:false,error:{code:'error',message:'Could not reach orch.'}})).then(res=>{
    if(res&&res.ok){if(view==='answered')drawAnswered();return}
    const code=res&&res.error&&res.error.code;if(api.release)api.release(it);
@@ -404,9 +405,9 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  deckEl.replaceChildren(UI.state({kind:'loading'}));waitCount(0);setView('deck');
  const tick=()=>{if(typeof document!=='undefined'&&document.visibilityState==='hidden')return;load(dirty);if(view==='answered')drawAnswered()};
  load(false);if(pollMs>0)timer=setInterval(tick,pollMs);
- const onHide=()=>{if(document.visibilityState==='hidden')flushAll()};
- if(typeof window.addEventListener==='function'){window.addEventListener('pagehide',flushAll);window.addEventListener('visibilitychange',onHide)}
- return {reload:()=>load(true),show:setView,get group(){return round?round.group:''},pick:pickGroup,destroy:()=>{flushAll();alive=false;clearInterval(timer);if(typeof window.removeEventListener==='function'){window.removeEventListener('pagehide',flushAll);window.removeEventListener('visibilitychange',onHide)}},get deck(){return deck},tick,get held(){return held.size}};
+ const onHide=()=>{if(document.visibilityState==='hidden')onLeave()};
+ if(typeof window.addEventListener==='function'){window.addEventListener('pagehide',onLeave);window.addEventListener('visibilitychange',onHide)}
+ return {reload:()=>load(true),show:setView,get group(){return round?round.group:''},pick:pickGroup,destroy:()=>{onLeave();alive=false;clearInterval(timer);if(typeof window.removeEventListener==='function'){window.removeEventListener('pagehide',onLeave);window.removeEventListener('visibilitychange',onHide)}},get deck(){return deck},tick,get held(){return held.size}};
 };
 UI.review={foldResults,weigh,laneOf:c=>cardKindOf(c).lane,mapCard,verdictWord,fmtTime,fmtDue,mapPreview,recordTitle,ticketLine,LANES,laneRank,GROUPS,ROUND};
 })();

@@ -852,3 +852,19 @@ test('ORCH-4902: Look takes one out as its own card, One by one all of them; a l
   assert.deepEqual(ids(last(linked.decks)), ['core:results', 'core:review:t_3']); assert.equal(last(linked.decks).o.start, 1);
   linked.page.destroy();
 });
+test('ORCH-4902: leaving the page sends every answer of the list at once, not three and then nothing', async () => {
+  const sent = [], five = ['1', '2', '3', '4', '5'].map(n => done(n));
+  const {decks, page} = await mount(fakeApi([five], b => { sent.push(b.id); return new Promise(() => {}); }), {hold: 60000});
+  last(decks).o.onDecide(last(decks).items[0], 'ok', null); assert.equal(sent.length, 0);
+  page.destroy();
+  await tick(5); assert.equal(sent.length, 5);
+});
+test('ORCH-4902: a result that got a picture while Undo was open is not closed; it waits as its own card', async () => {
+  const sent = [], after = [done('1'), done('2', {closes_in_list: undefined}), done('3')];
+  const {decks, toasts, page} = await mount(fakeApi([[done('1'), done('2'), done('3')], after], async b => { sent.push(b.id); return {ok: true}; }), {hold: 40});
+  last(decks).o.onDecide(last(decks).items[0], 'ok', null); await page.reload(); await tick(80);
+  assert.deepEqual(sent, ['core:review:t_1', 'core:review:t_3']);
+  assert.match(toasts[0].m, /^PIL-2 is not closed and waits again/);
+  assert.ok(ids(last(decks)).includes('core:review:t_2'));
+  page.destroy();
+});
