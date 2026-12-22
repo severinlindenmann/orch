@@ -106,7 +106,7 @@
         "full": { "args": ["-c", "sandbox_mode=\"danger-full-access\""], "approval_args": ["-c", "approval_policy=\"never\""], "unless_config": { "home_env": "CODEX_HOME", "home": ".codex", "file": "config.toml", "key": "sandbox_mode", "value": "read-only", "approval_key": "approval_policy", "approval_value": "never", "profile_key": "profile", "profiles": "profiles" }, "say": "Codex is set to read-only on this computer: it can't change files." }
       },
       "permission_choices": [{ "mode": "ask", "label": "This folder only" }, { "mode": "full", "label": "Full access" }],
-      "mcp_handover": { "format": "toml-table/1", "args": ["-c", "mcp_servers={mcp_table}"], "home_env": "CODEX_HOME", "home": ".codex", "own": [{ "file": "{tool_home}/config.toml", "format": "toml", "path": ["mcp_servers"] }, { "file": "{folder}/.codex/config.toml", "format": "toml", "path": ["mcp_servers"] }] },
+      "mcp_handover": { "format": "toml-table/1", "args": ["-c", "mcp_servers={mcp_table}"], "home_env": "CODEX_HOME", "home": ".codex", "own": [{ "file": "{tool_home}/config.toml", "format": "toml", "path": ["mcp_servers"] }, { "file": "{folder}/.codex/config.toml", "format": "toml", "path": ["mcp_servers"], "parents": true }] },
       "store_args": { "after": "exec", "args": ["--add-dir", "{store}"] },
       "hooks": null,
       "session": { "id": "from-output", "parse": "codex-exec-json/1", "missing": "no rollout found for thread id", "chat_files": { "dir_env": "CODEX_HOME", "home": ".codex", "glob": "sessions/*/*/*/rollout-*-{session}.jsonl", "lines": "items" } },
