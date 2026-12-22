@@ -497,13 +497,17 @@ def judge(
             continue
         if w.pct >= full:
             under = good = False
-            why = why or (f"{word} {w.pct:g}%, stops at {full:g}%" if full < 100 else f"{word} {w.pct:g}% of 100%")
+            why = why or (
+                f"{word} {w.pct:g}%, stops at {full:g}%" if full < 100 else f"{word} {w.pct:g}% of 100%"
+            )
         elif w.pct >= limit:
             good = False  # past the early switch, not full: left when another has room, else kept
             why = why or f"{word} {w.pct:g}%, stops at {limit:g}%"
         elif w.pct + pace.get(window, 0.0) * ahead >= limit:
             good = False
-            why = why or f"{word} {w.pct:g}%, stops at {limit:g}%, reached in under {ahead:g} min at this pace"
+            why = (
+                why or f"{word} {w.pct:g}%, stops at {limit:g}%, reached in under {ahead:g} min at this pace"
+            )
     stopped = _model_stop(a, use, model)
     if stopped:
         under = good = False
@@ -543,7 +547,9 @@ def choose(
         return Choice(active, active, cands, True, "every account is full or near its stop; staying")
     under = [c for c in cands if c.under and c.account["id"] not in skip]
     if under:
-        return Choice(under[0], active, cands, True, "every account is full or near its stop; this one has room")
+        return Choice(
+            under[0], active, cands, True, "every account is full or near its stop; this one has room"
+        )
     return Choice(None, active, cands, True, "every account is full or at its stop")
 
 

@@ -961,7 +961,9 @@ def set_limit(
             )
         else:
             limits.append(lim)
-        what = f"{'stops at' if noun == 'stop' else 'limit'} {fmt_value(value, unit)} ({PERIOD_WORDS[period]})"
+        what = (
+            f"{'stops at' if noun == 'stop' else 'limit'} {fmt_value(value, unit)} ({PERIOD_WORDS[period]})"
+        )
     limits.sort(key=lambda x: PERIODS.index(x["period"]))
     _rule_change(a, rows, who, what, rule, end)
 

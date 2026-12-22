@@ -194,7 +194,9 @@ def test_page_click_refusal_and_page_model(cli, no_switcher, ws, monkeypatch):
     from orch_usage import page
 
     m = page.build(cli_mod.gather(ws), ws)
-    assert m["share"] is None  # ORCH-4914: not on the page until a helper start uses it; the choice stays saved
+    assert (
+        m["share"] is None
+    )  # ORCH-4914: not on the page until a helper start uses it; the choice stays saved
     monkeypatch.setattr(share, "APPLIED", True)
     m = page.build(cli_mod.gather(ws), ws)
     assert m["share"]["preset"] == "even" and m["share"]["sentence"].startswith("Use the subscriptions first")

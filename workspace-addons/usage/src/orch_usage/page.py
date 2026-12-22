@@ -470,7 +470,9 @@ def build(data: dict, root: Path) -> dict:
                 "missing": bool(row.get("missing")),  # gone from the switcher, also while it is off
                 "bars": _bars(row),
                 "model_bars": _model_bars(row),
-                "model_stops": dict(rule.get("model_stops") or {}),  # also of a model the switcher does not report
+                "model_stops": dict(
+                    rule.get("model_stops") or {}
+                ),  # also of a model the switcher does not report
                 # where a window without a stop of its own stops anyway (ORCH-4848); Change rules shows it in the field
                 "default_stops": {p: v for p, v in switching.DEFAULT_EARLY.items() if v < 100.0}
                 if row["type"] == "subscription"

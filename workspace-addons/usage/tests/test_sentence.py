@@ -47,8 +47,12 @@ def test_a_preview_shows_now_and_after_and_writes_nothing(cli, ws, rules):
     before = _files(ws)
     code, view = jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--dry-run")
     assert code == 0, view
-    assert view["now"] == ["first: stops at 90% (5 hours, default), 85% (week), for every kind of work, on, place 1."]
-    assert view["after"] == ["first: stops at 90% (5 hours, default), 20% (week), for every kind of work, on, place 1."]
+    assert view["now"] == [
+        "first: stops at 90% (5 hours, default), 85% (week), for every kind of work, on, place 1."
+    ]
+    assert view["after"] == [
+        "first: stops at 90% (5 hours, default), 20% (week), for every kind of work, on, place 1."
+    ]
     assert _files(ws) == before  # the accounts file and the history are untouched
     assert store.find(store.load(ws)["accounts"], "first")["rule"]["limits"][0]["value"] == 85
 
@@ -105,8 +109,12 @@ def test_a_temporary_rule_shows_its_end_and_what_comes_back(cli, ws, rules, tick
         ticket,
     )
     (after,) = out["after"]
-    assert after.startswith("first: stops at 90% (5 hours, default), 20% (week), for every kind of work (ends at the end of 31 Dec 2026)")
-    assert after.endswith("; then back to stops at 90% (5 hours, default), 85% (week), for every kind of work.")
+    assert after.startswith(
+        "first: stops at 90% (5 hours, default), 20% (week), for every kind of work (ends at the end of 31 Dec 2026)"
+    )
+    assert after.endswith(
+        "; then back to stops at 90% (5 hours, default), 85% (week), for every kind of work."
+    )
 
 
 def test_drop_or_an_agent_answer_changes_nothing(cli, ws, rules, ticket):
@@ -214,8 +222,12 @@ def test_until_the_weekly_reset_writes_nothing_until_applied(cli, ws, ticket, fa
     )
     assert code == 0, view
     (after,) = view["after"]
-    assert after.startswith("TEAMCO: stops at 90% (5 hours, default), 20% (week), for every kind of work (ends 19 Nov 2026, 07:59 CET)")
-    assert after.endswith("; then back to stops at 90% (5 hours, default), 85% (week), for every kind of work.")
+    assert after.startswith(
+        "TEAMCO: stops at 90% (5 hours, default), 20% (week), for every kind of work (ends 19 Nov 2026, 07:59 CET)"
+    )
+    assert after.endswith(
+        "; then back to stops at 90% (5 hours, default), 85% (week), for every kind of work."
+    )
     assert _files(ws) == before
 
 
@@ -461,5 +473,7 @@ def test_previews_at_once_each_get_their_own_answer(cli, ws, rules, capsys, monk
         t.join(timeout=60)
     assert not errors, errors
     for value in (20, 30):
-        assert results[value]["after"] == [f"first: stops at 90% (5 hours, default), {value}% (week), for every kind of work, on, place 1."]
+        assert results[value]["after"] == [
+            f"first: stops at 90% (5 hours, default), {value}% (week), for every kind of work, on, place 1."
+        ]
     assert "loop line" in capsys.readouterr().out

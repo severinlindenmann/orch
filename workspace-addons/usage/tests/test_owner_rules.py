@@ -323,7 +323,9 @@ def test_every_kind_on_the_subscription_waits_when_it_is_full(cli, fake_switcher
     ans = routing.decide(ws, req(CREW(role), providers=SUB))
     assert ans["go"] is False and _answer_ok(ans)
     word = store.KIND_WORDS[routing.kind_of(req(CREW(role)))]
-    assert ans["why"].startswith(f"No room for {word}: every subscription is full or at its stop (first: week 100%")
+    assert ans["why"].startswith(
+        f"No room for {word}: every subscription is full or at its stop (first: week 100%"
+    )
     assert ans["until"] == "2026-11-18T19:59:59Z"
     assert [h["what"] for h in store.history(ws) if h["what"].startswith("warning")] == [
         f"warning: work for {word} waits"

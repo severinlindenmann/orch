@@ -3786,8 +3786,14 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .usage-e-x{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
 .usage-e-form{grid-column:1/-1}
 .usage-limrow{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s2);padding:2px}
-.usage-stoprow{display:grid;grid-template-columns:6em auto calc(var(--s9) + var(--s4)) auto auto;align-items:center;gap:var(--s1) var(--s2);padding:2px;font-size:13px}
+.usage-stoprow{display:grid;grid-template-columns:6em auto calc(var(--s9) + var(--s4)) auto minmax(5.5em,auto);align-items:center;gap:var(--s1) var(--s2);padding:2px;font-size:13px}
 .usage-stoprow .usage-num{width:100%}
+.usage-stoprow .meta{white-space:nowrap}
+@media (max-width:380px){  /* what it was goes under the field: five columns do not fit */
+ .usage-stoprow{grid-template-columns:5.5em auto calc(var(--s9) + var(--s4)) 1fr}
+ .usage-stoprow .meta:last-child{grid-column:3/-1}
+ .usage-stoprow .meta:last-child:empty{display:none}
+}
 .usage-num{width:var(--s9);min-height:32px;padding:4px var(--s2);text-align:right;font-variant-numeric:tabular-nums}
 .usage-sel{width:auto;max-width:15em;min-height:32px;padding:4px var(--s2);font-size:13px;line-height:18px}
 .usage-order{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--r1)}

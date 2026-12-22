@@ -1053,7 +1053,7 @@
     const input = h('input', {className: 'input usage-num', inputmode: 'decimal', autocomplete: 'off', value, placeholder: def != null ? num(def) : 'No stop',
       'aria-label': 'Stop for ' + a.label + ', ' + stopName(w) + (def != null ? ', empty means the default, ' + num(def) + '%' : ', empty means no stop'), 'data-f': key});
     const side = h('span', {className: 'meta'});
-    const show = v => { side.textContent = saved && v !== saved ? 'was ' + saved + '%' : def != null && !v ? 'default' : ''; };
+    const show = v => { side.textContent = v === saved ? (def != null && !v ? 'default' : '') : saved ? 'was ' + saved + '%' : def != null ? 'was ' + num(def) + '%' : 'was no stop'; };
     show(value);
     input.addEventListener('input', () => {
       const typed = clean(input.value), v = NUMBER.test(typed) ? num(Number(typed)) : typed;

@@ -97,7 +97,9 @@ def parse_value(text: str) -> tuple[float | None, str | None]:
     try:
         v = float(t)
     except ValueError:
-        raise Refused(f"'{text}' is not a number. Write a stop like 90%, a limit like $100, or none.") from None
+        raise Refused(
+            f"'{text}' is not a number. Write a stop like 90%, a limit like $100, or none."
+        ) from None
     if not (v > 0 and math.isfinite(v)):
         raise Refused("Write a number above 0. To take a stop or limit away, write none.")
     return (int(v) if v.is_integer() else round(v, 4)), unit
@@ -684,7 +686,9 @@ def run(args) -> int:
             if r.get("credit_ends"):
                 ended = store.to_time(r["credit_ends"]) <= datetime.now(UTC)
                 state += f", {'ended' if ended else 'ends'} {_local(r['credit_ends'], root)}"
-            lines.append(f"{r['order']}. {r['label']} ({state}): {_rule_text(r['rule'], when.zone(root), r['type'] == 'subscription')}")
+            lines.append(
+                f"{r['order']}. {r['label']} ({state}): {_rule_text(r['rule'], when.zone(root), r['type'] == 'subscription')}"
+            )
             credit = left.text(r["credit"], when.zone(root)) if r.get("credit") else ""
             use = (
                 _use_text(r) if r["rule"]["limits"] or not credit else ""
@@ -735,8 +739,7 @@ def run(args) -> int:
             print(
                 f"{a['label']}: "
                 + ", ".join(
-                    f"{r['label']} {_used_words(r['used'])}, {_stop_words(r)}"
-                    for r in a.get("rows", [])
+                    f"{r['label']} {_used_words(r['used'])}, {_stop_words(r)}" for r in a.get("rows", [])
                 )
                 if a.get("rows")
                 else f"{a['label']}: {a['type']}"
@@ -1565,8 +1568,12 @@ def main(argv=None) -> int:
     s.add_argument("--account", help="only this account (name or number)")
     s = p("limit", "Set where an account stops: a %% of a subscription, or a limit in dollars")
     s.add_argument("account", help=ACC)
-    s.add_argument("value", help="where it stops: 90 or 90%% (subscription), $100 (credit), or none to remove it")
-    s.add_argument("--period", help="what it counts over: 5h, week, month or until (needed when there are two)")
+    s.add_argument(
+        "value", help="where it stops: 90 or 90%% (subscription), $100 (credit), or none to remove it"
+    )
+    s.add_argument(
+        "--period", help="what it counts over: 5h, week, month or until (needed when there are two)"
+    )
     s.add_argument("--until", help="for an until limit: the last day it counts (YYYY-MM-DD)")
     s.add_argument("--resets", help="the day a monthly credit starts again, e.g. 2026-11-17")
     s.add_argument(
