@@ -47,10 +47,11 @@ function startFacts(t, o = {}) {
     running:o.running !== undefined ? o.running : run?.running === true, fix:startSignIn(t)};
 }
 // ORCH-3732: under a start greyed because the helper tool is not signed in, the one Sign in action (pages/renew.js)
-function startSignIn(t) {
+// key: its own per place, as the ticket page and the Live panel can show it at the same time (ORCH-4886)
+function startSignIn(t, key = 'start-sign-in-') {
   return reason => {
     const H = window.DashHelpers, item = H.needItems(state?.logins).find(i => i.helper && H.helperStartReason(state?.logins, i.helper) === reason);
-    return item && typeof signInAction === 'function' ? signInAction(item, 'start-sign-in-' + t.id) : null;
+    return item && typeof signInAction === 'function' ? signInAction(item, key + t.id) : null;
   };
 }
 // The place of a Start button: a host the page draws like any other node.
