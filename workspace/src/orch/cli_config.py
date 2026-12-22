@@ -17,12 +17,14 @@ from pathlib import Path
 from orch import (
     adapters,
     autoupdate,
+    challenger,
     config,
     devexpert,
     diag,
     ghlimit,
     ghmerge,
     history,
+    mcplist,
     nextstep,
     procs,
     releasekeeper,
@@ -41,6 +43,8 @@ KEYS = (
     "workspace.tags",
     "workspace.protected_machines",
     "workspace.ios_builds",
+    "workspace.tool_mcp",
+    "workspace.account_connectors",
     "workspace.permissions",
     "workspace.live_idle_minutes",
     "workspace.live_max",
@@ -56,6 +60,8 @@ KEYS = (
     "workflow.reviewer_mode",
     "workflow.reviewer_look",
     "workflow.sort",
+    "workflow.evidence_challenger",
+    "workflow.evidence_challenger_call",
     "workflow.sort_on",
     "workflow.sort_sure",
     "workflow.release_merge",
@@ -114,6 +120,12 @@ def add_parsers(sub, common) -> None:
     s.add_argument(
         "--if-current", dest="if_current", metavar="OLD", help="insights.*: refuse unless it is OLD"
     )
+    ch = c.add_parser("changes", parents=[common], help="who changed what helpers may do, newest first")
+    ch.add_argument("--area", help="only this area (its id, as --json lists them)")
+    ch.add_argument("--who", choices=("people", "helpers"), help="only changes by people, or by helpers")
+    ch.add_argument("--did", action="store_true", help="also what the rules did by themselves")
+    ch.add_argument("--before", metavar="TIME", help="only changes older than this time (the next page)")
+    ch.add_argument("--limit", type=int, default=200)
     c.add_parser("propose", parents=[common], help="a proposal for the workspace name, description and tags")
     aw = c.add_parser("ask-when", parents=[common], help="the list helpers read before they ask you")
     aw.add_argument("action", nargs="?", choices=("show", "set", "reset"), default="show")
@@ -316,6 +328,9 @@ def _ask_when(args, root: Path) -> None:
             "Only a person changes when helpers ask. Propose a line with a card: orch ask <ticket> "
             '"Add this line to When helpers ask you?" --option yes --option no'
         )
+    from orch import rulelog
+
+    before = askwhen.read(root)
     if args.action == "set":
         changed = askwhen.save(root, list(args.lines))
         text = "Saved. Helpers read the new list from their next step." if changed else "No change."
@@ -330,16 +345,102 @@ def _ask_when(args, root: Path) -> None:
         changed = False
         text = ""
     now = askwhen.read(root)
+    if changed:
+        rulelog.record(
+            root,
+            "ask",
+            "Ask list set back to orch's own list" if args.action == "reset" else _ask_change(before, now),
+            _actor(args),
+            before=_points(before),
+            after=_points(now),
+        )
     lines = "\n".join(f"- {ln}" for ln in now["lines"])
     head = "Your list:" if now["own"] else "orch's default list:"
     _out(args, {**now, "changed": changed}, (text + "\n" if text else "") + head + "\n" + lines)
+
+
+def _points(d: dict) -> str:
+    n = len(d.get("lines") or [])
+    return f"{n} point{'' if n == 1 else 's'}" + ("" if d.get("own") else " (orch's own list)")
+
+
+def _ask_change(before: dict, now: dict) -> str:
+    """One line for a changed ask list: the point added or taken out when it is one, else the count."""
+    old, new = list(before.get("lines") or []), list(now.get("lines") or [])
+    added = [ln for ln in new if ln not in old]
+    gone = [ln for ln in old if ln not in new]
+    if len(added) == 1 and not gone:
+        return f"Ask list: added “{added[0]}”"
+    if len(gone) == 1 and not added:
+        return f"Ask list: took out “{gone[0]}”"
+    return f"Ask list changed ({_points({'lines': new, 'own': True})})"
 
 
 def _shown(v) -> str:
     return ",".join(v) if isinstance(v, list) else str(v)
 
 
+def _changes(args, root: Path) -> None:
+    """`orch config changes`: every recorded change to what helpers may do, with who made it (ORCH-4334)."""
+    from orch import rulelog
+
+    rows = rulelog.read(
+        root, area=args.area, who=args.who, did=args.did, before=args.before, limit=args.limit
+    )
+    areas = rulelog.areas(root, rulelog.read(root, limit=1000), now=bool(args.json))
+    data = {
+        "started": rulelog.started(root),
+        "week_start": rulelog.week_start(),
+        "changes": rows,
+        "areas": areas,
+    }
+    if rows:
+        lines = [
+            f"{r['at'][:16].replace('T', ' ')}  {r['what']}  ({r['who_name']}"
+            + (", what a rule did" if r.get("kind") == "did" else "")
+            + ")"
+            for r in rows
+        ]
+    else:
+        lines = ["No change recorded yet."]
+    quiet = [a["label"] for a in areas if not a["last"]]
+    if quiet:
+        lines.append("No change recorded for: " + ", ".join(quiet) + ".")
+    _out(args, data, "\n".join(lines))
+
+
+def _rule_value(root: Path, key: str):
+    """The value of a recorded rule key (rulelog.CONFIG_KEYS) before or after `config set`."""
+    try:
+        return {
+            "workflow.reviewer": config.reviewer_on,
+            "workflow.auto_reviewer": config.auto_reviewer_on,
+            "workflow.away": config.away_on,
+            "workflow.reviewer_answers": config.reviewer_answers_on,
+            "workflow.reviewer_kinds": config.reviewer_kinds,
+            "workflow.reviewer_mode": config.reviewer_mode,
+            "workflow.reviewer_look": config.reviewer_look_on,
+            "workspace.protected_machines": config.protected_machines,
+        }[key](root)
+    except Exception:  # noqa: BLE001 - an unreadable value is recorded as not set
+        return None
+
+
 def _config(args, root: Path) -> None:
+    from orch import rulelog
+
+    if args.sub == "changes":
+        _changes(args, root)
+        return
+    if args.sub == "set" and args.key in rulelog.CONFIG_KEYS:  # ORCH-4334: who changed a rule
+        before = _rule_value(root, args.key)
+        _config_rest(args, root)
+        rulelog.record_config(root, args.key, before, _rule_value(root, args.key), _actor(args))
+        return
+    _config_rest(args, root)
+
+
+def _config_rest(args, root: Path) -> None:
     if args.sub == "set" and args.key in settingrules.RULES:  # ORCH-4150: one rule for terminal and page
         settingrules.guard(root, args.key, args.value, _actor(args))
     if args.sub == "ask-when":
@@ -367,6 +468,8 @@ def _config(args, root: Path) -> None:
             "workspace.tags": lambda: config.workspace_tags(root),
             "workspace.protected_machines": lambda: config.protected_machines(root),
             "workspace.ios_builds": lambda: config.ios_builds(root),
+            "workspace.tool_mcp": lambda: mcplist.tool_mcp(root),
+            "workspace.account_connectors": lambda: mcplist.account_connectors(root),
             "workspace.permissions": lambda: config.permissions(root),
             "workspace.live_idle_minutes": lambda: config.live_idle_minutes(root),
             "workspace.live_max": lambda: config.live_max(root) or "none",
@@ -382,6 +485,8 @@ def _config(args, root: Path) -> None:
             "workflow.reviewer_mode": lambda: config.reviewer_mode(root),
             "workflow.reviewer_look": lambda: config.reviewer_look_on(root),
             "workflow.sort": lambda: config.sort_mode(root),
+            "workflow.evidence_challenger": lambda: challenger.mode(root),
+            "workflow.evidence_challenger_call": lambda: challenger.call_setting(root) or "none",
             "workflow.sort_on": lambda: ",".join(config.sort_on(root)) or "none",
             "workflow.sort_sure": lambda: config.sort_sure_text(config.sort_sure_all(root)),
             "workflow.release_merge": lambda: config.release_merge_on(root),
@@ -599,6 +704,45 @@ def _config(args, root: Path) -> None:
             f"The Reviewer gives bigger finished work a second look: {args.value}."
             + ("" if config.reviewer_on(root) else " It works once workflow.reviewer is on too."),
         )
+    elif args.sub == "set" and args.key == "workflow.evidence_challenger":
+        from orch import worktrees
+
+        if args.value not in challenger.MODES:
+            raise Refused("Choose " + " or ".join(challenger.MODES) + ".")
+        who = _actor(args)
+        if args.value != "off" and (
+            not who.startswith("human:") or worktrees._agent_ticket(root) is not None
+        ):
+            raise Refused(
+                "Only a person turns this on: orch config set in their own terminal."
+            )  # it costs money
+        config.set_key(root, "workflow", "evidence_challenger", args.value)
+        _out(
+            args,
+            {"workflow.evidence_challenger": args.value},
+            "Saved: work moved to Review gets a second check of each part of Done when; its points go on the "
+            "ticket and nothing is sent back."
+            + (
+                ""
+                if challenger.call_setting(root)
+                else " Set the call too: workflow.evidence_challenger_call."
+            )
+            if args.value == "watch"
+            else "Saved: no second check of finished work.",
+        )
+    elif args.sub == "set" and args.key == "workflow.evidence_challenger_call":
+        from orch import seccall, worktrees
+
+        who = _actor(args)
+        if not who.startswith("human:") or worktrees._agent_ticket(root) is not None:  # the person's commands
+            raise Refused("Only a person sets this: orch config set in their own terminal.")
+        value = "" if args.value in ("", "none") else seccall.check_commands(args.value)
+        config.set_key(root, "workflow", "evidence_challenger_call", value or None)
+        _out(
+            args,
+            {"workflow.evidence_challenger_call": value or "none"},
+            "Saved: the evidence challenger's call.",
+        )
     elif args.sub == "set" and args.key == "workflow.sort":
         who = _actor(args)
         if args.value != "off" and not who.startswith("human:"):  # it calls a model: costs money
@@ -710,9 +854,8 @@ def _config(args, root: Path) -> None:
             args,
             {"workflow.dispatcher": value},
             (
-                f"The dispatcher keeps about {config.dispatcher_helpers(root)} helpers working while the "
-                "weekly budget is on pace, more when it is behind, fewer when it is ahead or the computer "
-                "is busy. "
+                f"The dispatcher keeps up to {config.auto_max(root)} helpers working (Helpers working at "
+                "once), fewer while the weekly budget runs ahead of pace or the computer is busy. "
                 "It works in each orch run tend pass."
             )
             if value
@@ -731,7 +874,7 @@ def _config(args, root: Path) -> None:
         _out(
             args,
             {"workflow.dispatcher_helpers": n},
-            f"Saved: {n} helpers while the budget is on pace (at most {2 * n} when it is behind).",
+            f"Saved: Helpers working at once = {n} (workspace.auto_max); the budget start keeps up to {n}.",
         )
     elif args.sub == "set" and args.key == "spaces.max_helpers":
         v = args.value.strip()
@@ -905,6 +1048,26 @@ def _config(args, root: Path) -> None:
             else "Saved: helpers may build and test the iOS app on this computer."
         )
         _out(args, {args.key: v}, text)
+    elif args.sub == "set" and args.key == "workspace.tool_mcp":
+        if _actor(args).startswith("agent:"):
+            raise Refused("Only a person changes which MCP servers helpers get.")
+        v = mcplist.set_tool_mcp(root, args.value)
+        text = (
+            "Saved: helpers get the workspace's MCP servers and the tools' own servers too."
+            if v == "on"
+            else "Saved: helpers get only the workspace's MCP servers and the ones the relay admin shared."
+        )
+        _out(args, {args.key: v}, text)
+    elif args.sub == "set" and args.key == "workspace.account_connectors":
+        if _actor(args).startswith("agent:"):
+            raise Refused("Only a person turns the tools' account connectors on or off here.")
+        v = mcplist.set_account_connectors(root, args.value)
+        text = (
+            "Saved: helpers here get the connectors of the tool's account too."
+            if v == "on"
+            else "Saved: helpers here get no connectors of the tool's account."
+        )
+        _out(args, {args.key: v}, text)
     elif args.sub == "set" and args.key == "workspace.code":
         code = config.set_code(root, args.value)
         _out(
@@ -934,8 +1097,10 @@ def _config(args, root: Path) -> None:
         _out(
             args,
             {"workspace.auto_max": n},
-            f"Saved: workspace.auto_max = {n}. orch starts at most {n} helper{'' if n == 1 else 's'} by "
-            "itself at once here; the next waits in line. Your own starts never wait for it.",
+            f"Saved: workspace.auto_max = {n}. While {n} helper{' works' if n == 1 else 's work'} here, "
+            "yours "
+            "counted too, orch starts no more by itself; the next waits in line. Your own starts never wait "
+            "for it.",
         )
     elif args.sub == "set" and args.key == "workspace.background_max":
         n = config.set_background_max(root, args.value)

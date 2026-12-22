@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 from pathlib import Path
@@ -237,9 +238,14 @@ def test_existing_claude_skills_folder_gets_per_skill_links(proj, run):
 
 def test_all_packaged_skills_have_front_matter():
     root = skills.packaged_skills_dir()
-    assert sorted(p.name for p in root.iterdir() if p.is_dir()) == ["orch", "orch-diagnose", "orch-github"]
+    assert sorted(p.name for p in root.iterdir() if p.is_dir()) == [
+        "orch",
+        "orch-addon-maker",
+        "orch-diagnose",
+        "orch-github",
+    ]
     builtin = Path(skills.__file__).parent / "builtin"  # publish and relay: built-in add-ons
-    dirs = {n: root / n for n in ("orch", "orch-diagnose", "orch-github")} | {
+    dirs = {n: root / n for n in ("orch", "orch-addon-maker", "orch-diagnose", "orch-github")} | {
         f"orch-{n}": builtin / n / "skills" / f"orch-{n}" for n in ("publish", "relay")
     }
     for n, d in dirs.items():
@@ -1335,7 +1341,9 @@ def test_reminder_hooks_of_a_run_need_the_import_check(monkeypatch, proj):
     assert adapters.reminder_doc("claude") is None and adapters.hooks_doc("claude", "r_1")["hooks"]["Stop"]
     v = {"prompt": "p", "new_session": "0" * 8 + "-0000-0000-0000-" + "0" * 12}
     argv = adapters.render("claude", "fresh", "oneshot", v, proj)
-    assert "--settings" not in argv and len(calls) == 1  # cached: asked once
+    assert len(calls) == 1  # cached: asked once
+    # no hooks: only the account-connectors off value rides in the run's settings (ORCH-4518)
+    assert json.loads(argv[argv.index("--settings") + 1]) == {"env": {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}}
     assert all(
         len(g) == 1 for g in adapters.hooks_doc("claude", "r_1")["hooks"].values()
     )  # no reminder group
@@ -1394,7 +1402,7 @@ def test_old_junction_is_migrated_and_second_init_works(proj, run, monkeypatch):
     # turn the first run's result into "a junction an old orch made" (for each skill orch installs)
     import shutil
 
-    for name in ("orch", "orch-diagnose"):
+    for name in ("orch", "orch-diagnose", "orch-addon-maker"):
         d = proj / ".agents/skills" / name
         if d.is_symlink():
             d.unlink()

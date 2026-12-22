@@ -14,7 +14,7 @@ from conftest import ensure_keys
 from fakes import WS
 from test_relay_client import msg
 
-from orch import phone_view, relay, review, tickets
+from orch import config, phone_view, relay, review, tickets
 from orch.errors import Refused
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
@@ -231,8 +231,12 @@ def test_asked_records_carry_no_mac(proj, conn):
 def test_question_without_card_fields_is_byte_identical(proj, new_ticket, conn):
     tid = new_ticket()
     t, q = tickets.ask(proj, tid, "Ok?", ["Yes"], None, "agent:claude")
+    config.set_decision_first(proj, False)  # the old card: on by default since ORCH-2408
     m = relay.send_question(proj, tickets.load(proj, tid), q)
     assert set(m["body"]) == {"question_id", "title", "text", "options", "recommended"}
+    config.set_decision_first(proj, True)
+    m = relay.send_question(proj, tickets.load(proj, tid), q)
+    assert set(m["body"]) == {"question_id", "title", "text", "options", "recommended", "decision_first"}
 
 
 # ---- sync_cards -----------------------------------------------------------------------------------------

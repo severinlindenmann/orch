@@ -255,9 +255,13 @@ class Relay:
             s["phones"] = [(f"{FIRST[k % len(FIRST)]}'s {kinds[k % len(kinds)]}",
                             sorted({(k * 3 + j * 17) % 100 for j in range(k % 4 + 1)}),
                             True if k % 2 == 0 else ("offline" if k % 3 == 0 else False)) for k in range(300)]
-        phones = [(call(self.admin, "POST", "/admin/api/phones",
-                        {"name": n, "workspaces": [ws[i]["id"] for i in idx]})["phone_id"], paired)
-                  for n, idx, paired in s["phones"]]
+        # ORCH-4504: a phone belongs to a person; the person holds the rights, the phone gets no list.
+        def add_phone(n, idx):
+            person = call(self.admin, "POST", "/admin/api/people",
+                          {"name": f"Person {n} {secrets.token_hex(3)}",
+                           "workspaces": {ws[i]["id"]: "member" for i in idx}})["id"]
+            return call(self.admin, "POST", "/admin/api/phones", {"name": n, "person": person})["phone_id"]
+        phones = [(add_phone(n, idx), paired) for n, idx, paired in s["phones"]]
         for k in range(s.get("subscribers", 0)):
             call(self.admin, "POST", "/admin/api/subscribers",
                  {"name": f"{['Dashboard wall', 'Slack bridge', 'BI export', 'Status board', 'Alert bot'][k % 5]} {k + 1}",

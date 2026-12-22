@@ -162,8 +162,7 @@
   "agent": 1
  },
  "workspace/src/orch/secretrun.py": {
-  "agent": 3,
-  "agents": 1
+  "agent": 3
  },
  "workspace/src/orch/sharedfolder.py": {
   "agent": 1
@@ -174,6 +173,9 @@
  "workspace/src/orch/tickets.py": {
   "agent": 5,
   "agents": 1
+ },
+ "workspace/src/orch/webhookcheck.py": {
+  "agent": 5
  },
  "workspace/src/orch/worktrees.py": {
   "agent": 18

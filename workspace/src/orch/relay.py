@@ -4971,6 +4971,11 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                 with contextlib.suppress(Refused, OSError):
                     commands.arrived(root, m)
             typ = m.get("type")
+            if typ == "webhook":
+                from orch import webhooklog
+
+                with contextlib.suppress(Exception):  # ORCH-4577: the page record never stops intake
+                    webhooklog.note(root, m)
             gres = _group_step(root, m) if m.get("schema") != "orch.msg/2" else None
             if m.get("schema") == "orch.msg/2":
                 # message-standard.md v2: this workspace lists only state (chatstate.READS); the relay sends
@@ -7011,7 +7016,40 @@ def refresh(root: Path) -> str:
         msg += "\nSkipped: " + "; ".join(skipped)
     if gone_line:
         msg += "\n" + gone_line
+    keys_line = _keys_to_turn_on(root, snap, names)
+    if keys_line:
+        msg += "\n" + keys_line
     return msg
+
+
+def _keys_to_turn_on(root: Path, snap: dict, names: list[str]) -> str:
+    """MGMT-137: a shared skill names the keys it needs (`requires-logins` in its header); a stored key no
+    profile uses yet is turned on for helpers with one click on the Skills page, said here once per refresh.
+    Never raises (the refresh itself already worked)."""
+    try:
+        stored = {k["name"] for k in keystore.list_keys(root) if k.get("state") != keystore.NEEDS_REENTRY}
+        used = {
+            v
+            for p in keystore.read_profiles(root).values()
+            for sect in ("env", "files")
+            for v in p.get(sect, {}).values()
+        }
+        need: dict[str, list[str]] = {}
+        for sk in snap.get("skills", []):
+            if not isinstance(sk, dict) or sk.get("name") not in names:
+                continue
+            meta = (sk.get("header") or {}).get("metadata") if isinstance(sk.get("header"), dict) else None
+            raw = meta.get("requires-logins") if isinstance(meta, dict) else None
+            for key in [x.strip() for x in raw.split(",")] if isinstance(raw, str) else []:
+                if key in stored and key not in used:
+                    need.setdefault(key, []).append(sk["name"])
+        return "\n".join(
+            f"The shared skill {', '.join(sks)} needs the key {key}: turn {key} on for helpers "
+            "on the Skills page (Logins), one click."
+            for key, sks in sorted(need.items())
+        )
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def _drop_for_gone_phones(root: Path, snap: dict, before: dict) -> str:
@@ -7230,6 +7268,10 @@ def _commit(root: Path, stage: Path, snap: dict, names: list[str], skipped: list
                 shutil.rmtree(d)
                 skills.unlink_skill(root, d.name)
     net.replace_private(stage / "mcp.json", sec / "mcp.json")
+    if pairs:  # ORCH-4405: only a file that matches this hash (kept outside the folder) counts as the admin's
+        from orch import mcplist
+
+        mcplist.record_admin(root, snap["mcp"])
     # before shared.json: a failure here leaves the old version, so the next refresh retries
     _admin_keys(root, snap["credentials"], skipped)
     skills.apply_agent_files(root)

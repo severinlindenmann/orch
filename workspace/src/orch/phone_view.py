@@ -1064,6 +1064,8 @@ def _local_proof(ticket: dict) -> list[tuple[str, str | None]]:
 
 LOAD_MAX = 5  # loads answered per pull (ORCH-3541); the rest wait for the next pull
 LOAD_AGE = 120  # seconds: an older load is dropped (the phone stopped waiting long ago)
+LOAD_COOLDOWN = 30  # seconds: the same ticket to the same phone again is not rebuilt (ORCH-3689); the
+# once-a-minute limit on the phone is not a limit here (a phone can be changed or replaced)
 _OFFICE_EXT = {
     ".pdf",
     ".zip",
@@ -1088,12 +1090,13 @@ def _away_why(data: bytes, name: str, verdict: str) -> str:
     return "unreadable"
 
 
-def _full_copy(root: Path, data: bytes, name: str) -> tuple[bytes | None, str]:
+def _full_copy(root: Path, data: bytes, name: str, photo_ok: bool = False) -> tuple[bytes | None, str]:
     """(bytes to send, verdict) for a file of a full view (Load on open): every file goes as it is, with its
-    metadata (Exif, XMP, location, PNG text chunks: owner 11 Dec, ORCH-3998), after the scan read it (a JPEG
-    photo goes when it is plain, _photo_verdict). No ticket log line: the view lists a refused file in `away`
-    instead."""
-    verdict = _scan_verdict(root, data, name, photo_ok=True)
+    metadata (Exif, XMP, location, PNG text chunks: owner 11 Dec, ORCH-3998), after the scan read it. The
+    photo rule is the normal copy's (ORCH-3689): a plain JPEG photo (_photo_verdict) goes only as proof
+    (photo_ok), a named artifact the scan can't read stays away as in the normal snapshot. No ticket log
+    line: the view lists a refused file in `away` instead."""
+    verdict = _scan_verdict(root, data, name, photo_ok=photo_ok)
     return (data if verdict == "ok" else None), verdict
 
 
@@ -1873,7 +1876,7 @@ def attachments(
                 if sum(1 for a in out if "blob_id" in a) >= ATTACHMENTS:
                     away.append(_away_row(f[0], len(f[1]), at, "count"))
                     continue
-                data, verdict = _full_copy(root, f[1], f[0])
+                data, verdict = _full_copy(root, f[1], f[0], photo_ok=True)
                 if data is None:
                     away.append(_away_row(f[0], len(f[1]), at, _away_why(f[1], f[0], verdict)))
                     continue
@@ -1975,7 +1978,7 @@ def attachments(
         if data is None:
             continue
         if full:
-            sent, verdict = _full_copy(root, data, name)
+            sent, verdict = _full_copy(root, data, name)  # no photo rule: as _scan below (ORCH-3689)
             if sent is None:
                 away.append(_away_row(name, len(data), mtimes.get(name), _away_why(data, name, verdict)))
                 continue
@@ -2419,10 +2422,21 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
     fresh = [x for x in queued if now - float(x.get("at") or 0) <= LOAD_AGE]
     take, sent, taken = fresh[:LOAD_MAX], [], set()
     phones = {p.get("id") for p in relay._read_dir(root).get("phones", [])}
+    recent = state.get("load_sent") if isinstance(state.get("load_sent"), dict) else {}
+    just_sent: dict[str, list] = {}
+    started = time.monotonic()
     for x in take:
         tid, ph = str(x.get("ticket")), str(x.get("phone"))
         if ph not in phones or not _loadable(root, state, tid, ph):
             taken.add(x.get("message"))  # refused: answered with nothing, never kept
+            continue
+        key = f"{tid} {ph}"
+        rev = _ticket_rev(root, tid)
+        if _sent_lately(recent.get(key), now) and rev is not None and recent[key][1] == rev:
+            # ORCH-3689: that phone got this page moments ago and the ticket has not changed since (every
+            # other snapshot of it goes out on a change, so it is still the newest one on the relay): no
+            # second read and scan of up to 50 files / 20 MB
+            taken.add(x.get("message"))
             continue
         view = view_for(root, tid, full=True)
         if not view:
@@ -2436,6 +2450,7 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
             continue
         taken.add(x.get("message"))
         sent.append(tid)
+        just_sent[key] = [now + (time.monotonic() - started), rev]  # from when it went
 
     def drop(st):  # only what was answered or refused here, and the old ones; a newer ask stays
         st["loads"] = [
@@ -2445,9 +2460,36 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
             and x.get("message") not in taken
             and now - float(x.get("at") or 0) <= LOAD_AGE
         ]
+        old = st.get("load_sent") if isinstance(st.get("load_sent"), dict) else {}
+        kept = {k: v for k, v in old.items() if _sent_lately(v, now)}
+        kept.update(just_sent)
+        if kept:
+            st["load_sent"] = kept
+        else:
+            st.pop("load_sent", None)
 
     update_state(root, drop)
     return sent
+
+
+def _sent_lately(rec, now: float) -> bool:
+    """A load_sent record ([when, ticket updated_at]) younger than LOAD_COOLDOWN (a clock set back: not)."""
+    return (
+        isinstance(rec, list)
+        and len(rec) == 2
+        and isinstance(rec[0], (int, float))
+        and 0 <= now - rec[0] < LOAD_COOLDOWN
+    )
+
+
+def _ticket_rev(root: Path, tid: str) -> str | None:
+    """A hash of the whole ticket (updated_at counts whole seconds: a change in the same second would hide),
+    or None when it can't be read (then never skipped)."""
+    try:
+        t = tickets.load(root, tid)
+        return hashlib.sha256(json.dumps(t, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    except Exception:
+        return None
 
 
 def _send_load(root: Path, ph: str, tid: str, view: dict) -> None:

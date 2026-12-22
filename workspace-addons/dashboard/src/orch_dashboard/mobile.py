@@ -4,6 +4,7 @@ in this file (the other dashboard sources name no add-on; a test keeps it that w
 from __future__ import annotations
 
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -54,7 +55,7 @@ def _relay_topic(a):
     )
 
 
-MOBILE_REQUIRED_ADDONS = {"relay.reply": "relay", "relay.topic": "relay"}
+MOBILE_REQUIRED_ADDONS = {"relay.reply": "relay", "relay.topic": "relay", "webhook.off": "relay"}
 
 
 def _group_ticket(a):
@@ -246,6 +247,38 @@ WEB_APP_OWNER_ONLY = (
 )
 
 
+# ORCH-4577: the Webhooks page. The list is `orch relay webhook view --json` (the core joins the relay's lists with the
+# local records); the relay is asked at most once a minute, a write skips the kept answer. Turn off deletes the address.
+WEBHOOKS_TTL = 60.0
+_WEBHOOKS: dict = {}
+WEBHOOK_ID = re.compile(r"wh_[a-z0-9]{10}")
+
+
+def load_webhooks(root: Path, orch_bin: str | None, fresh: bool = False) -> dict | None:
+    from .data import run_orch  # late: data imports this file
+
+    key = (orch_bin, str(root))
+    hit = _WEBHOOKS.get(key)
+    if hit and not fresh and time.monotonic() - hit[0] < WEBHOOKS_TTL:
+        return hit[1]
+    d = run_orch(orch_bin, ["relay", "webhook", "view", "--json"], root, timeout=20.0)
+    if not isinstance(d, dict):
+        return (
+            hit[1] if hit else None
+        )  # the relay took too long: the last answer, if any, rather than nothing
+    _WEBHOOKS[key] = (time.monotonic(), d)
+    return d
+
+
+def _webhook_off(a):
+    """Turn off on the Webhooks page: `orch relay webhook delete <id>` (the address is deleted at once)."""
+    _actions()._only(a, ("id",))
+    wid = a.get("id")
+    if not (isinstance(wid, str) and WEBHOOK_ID.fullmatch(wid)):
+        raise _bad("That is not a webhook.")
+    return ["relay", "webhook", "delete"], [], [wid]
+
+
 MOBILE_STDIN_OPS = {
     "relay.connect": _relay_connect,
     "relay.web_app": _web_app,
@@ -259,6 +292,7 @@ MOBILE_OPS = {
     "group.remove": _group_member("remove"),
     "relay.reply": _relay_reply,
     "relay.topic": _relay_topic,
+    "webhook.off": _webhook_off,
     "message.send": _relay_send,
     "contact.accept": _contact_accept,  # the Contacts block (ORCH-1203)
     "contact.withdraw": _contact_withdraw,

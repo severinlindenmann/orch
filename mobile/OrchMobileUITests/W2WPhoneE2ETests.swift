@@ -92,7 +92,8 @@ final class W2WPhoneE2ETests: XCTestCase {
         // 1. pair with Management. Its own invitation each time: an invitation works once, and on CI a failed
         //    walk gets one more try (the app starts from nothing again).
         let link = host("""
-        a = e.rel.admin.call('POST', '/admin/api/phones', {'name': 'Simulator phone', 'workspaces': [ids[M]]})
+        p = e.rel.admin.call('POST', '/admin/api/people', {'name': 'Simulator phone ' + __import__('uuid').uuid4().hex[:6], 'workspaces': {w: 'member' for w in [ids[M]]}}).json()  # ORCH-4504: a phone belongs to a person
+        a = e.rel.admin.call('POST', '/admin/api/phones', {'name': 'Simulator phone', 'person': p['id']})
         assert a.status == 201, a
         out = a.json()['link']
         """)

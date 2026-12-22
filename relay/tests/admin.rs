@@ -602,8 +602,9 @@ fn portal_shows_webhook_and_person_senders() {
 
 #[test]
 fn portal_show_code_needs_a_workspace() {
+    // ORCH-4504: a phone code needs a person (who holds the rights), no workspace list of its own
     let page = include_str!("../web/portal.html");
-    assert!(page.contains("const ws=reach.value();if(!ws.length)throw new Error("));
+    assert!(page.contains("if(!person)throw new Error('Pick the person this phone belongs to.')"));
 }
 
 #[test]
@@ -967,13 +968,7 @@ async fn admin_messages_search_day_progress_and_id() {
 async fn admin_phone_list_has_last_seen() {
     let t = start().await;
     let w = t.add_ws("W").await;
-    let (_, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "Spare", "workspaces": [w.id]})),
-        )
-        .await;
+    let (_, v) = t.phone_code(&[&w.id], json!({"name": "Spare"})).await;
     let spare = v["phone_id"].as_str().unwrap().to_string();
     let (paired, _) = t.pair_phone(&[&w]).await;
     let (_, l) = t.admin_json("GET", "/admin/api/phones", None).await;

@@ -62,7 +62,15 @@ them to run it (they paste the key when asked), or to use the Usage page (API cr
 
 It comes first in the order; a start Usage picks it runs one step at a time on that key, and the spend the helper
 reports counts against its limit (at the limit, new starts wait). The credit stays with the workspace when its
-folder is moved.
+folder is moved. An Anthropic credit added without a limit takes the monthly limit of its key's workspace in the
+Anthropic Console, when an Anthropic Admin API key is saved in the key store as `anthropic-admin` (two read-only
+calls; when they cannot read it, the credit has no limit and one line says why).
+
+**A key from the relay admin** (nothing to type here): the admin makes a shared credential named
+`anthropic-api-key` or `anthropic-api-key-<name>` (OpenAI: `openai-api-key...`) with the plain key as its value and
+gives it to this workspace. After the next relay refresh Usage lists it as "Anthropic API key from your admin", first in
+the order, and helpers start on it. It cannot be changed here; the person can still set its limit, turn it off or
+remove it. When the admin takes it back, helpers stop starting on it. Names with "admin" in them are never used.
 
 When the key's credit is used up, helpers fall back to a subscription. A person can stop that for this workspace;
 then starts wait until an API key has room again:
@@ -85,14 +93,22 @@ chat. Ask them to run it (they paste the token when asked), or to use the Usage 
     orch usage gateway "Databricks EU" --models    # the models the gateway lists (picked and not allowed marked)
     orch usage gateway "Databricks EU" --opus <name> --allow <name> <name>   # pick models; only these may be used
 
-It is then an account like the others (order, kinds of work, limits, on/off); a start Usage picks it for runs one
-step at a time through the gateway and its spend counts here. Right before such a start Usage asks the gateway
+It is then an account like the others (order, kinds of work, limits, on/off); a start Usage picks it for runs
+through the gateway, live sessions and Chat included, and its spend counts here (a live session's every minute,
+from its conversation file; an account with nothing left stops it). A gateway that signs in as a service
+principal runs one step at a time (its sign-in lasts an hour) and the ticket says so. Right before such a start Usage asks the gateway
 whether it answers (no message). The gateway policy says what happens when it does not: not set or `gateway`: the
 start waits; `fallback`: it starts on the next account and the ticket says so; `direct`: gateways are never used. A
 run keeps the account it started on. Model names come from the gateway's own list
 (Databricks: `system.ai.<model>`); helpers get only the picked Opus, Sonnet and Haiku, and a pick outside
 `--allow` is refused (`--allow all` lifts it). On the Usage page: the card's Models button. A service principal
 signs in (OAuth) before each step; the helper gets only that short-lived token, never the secret.
+
+**A gateway from the relay admin** (nothing to set up here): the admin adds a model gateway on the relay's admin
+page and gives this workspace its own key. After the next relay refresh Usage lists it as "<name> (from your admin)",
+first in the order, and helpers start on it. The person can set its limits, kinds of work and order, turn it off or
+remove it; the address, the key and the model names are the admin's and cannot be changed here. When the admin
+takes the key back, the next refresh removes the key and the account.
 
 **What is left on an API credit** (in dollars; the person reads it at the provider and tells you; never a key).
 Write amounts without $ or in single quotes: in a shell an unquoted $74 turns into 4.
@@ -165,6 +181,18 @@ Usage looks every 30 seconds while it runs (`orch start`). It keeps the first ac
 limits and would not reach one within 10 minutes at the current pace, and moves on before the limit. Every switch, a
 switch it would make while switching is off, and a warning when every account is at or near its limit land in the
 history. Switching is off until the person turns it on. Without the account switcher Usage shows and warns only.
+
+**Each helper on its own account** (`[usage] route`, ORCH-4396)
+
+    orch usage route                               # how helpers get a subscription with room now
+    orch usage route start                         # only when the person asked: each helper alone on one
+    orch usage route switch                        # only when the person asked: switch the computer's login
+
+`start`: when the account in use has no room, the start answer names the next subscriptions with room and orch runs
+only that helper on the first one that opens (the account switcher's per-start run); the computer's login stays, so
+running sessions keep their account, and Usage never switches (not before a start, not in its loop). Each run keeps
+its account for all its steps. `switch`: the login is switched as described above. A workspace that used Usage before
+keeps `switch`; a new one gets `start`, used only while the account switcher can run one helper alone.
 
 The warnings "every account is at or near its limit" and "could not switch to an account" reach the person once each
 as a row in `orch usage needs` (Home shows it). The same warning shows again only after it was gone for 10 minutes

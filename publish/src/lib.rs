@@ -243,10 +243,10 @@ async fn app_host_route(
         return apps::not_here();
     }
     if let Some(ah) = st.cfg.app_host(host).cloned() {
-        return apps::serve_host(st, ah, req).await;
+        return apps::serve_host(st, ah, Listener::Public, req).await;
     }
     match domains::route(&st, host) {
-        domains::Route::App(ah) => apps::serve_host(st, ah, req).await,
+        domains::Route::App(ah) => apps::serve_host(st, ah, Listener::Public, req).await,
         domains::Route::Closed => apps::not_here(),
         domains::Route::Publish => next.run(req).await,
     }
@@ -276,12 +276,22 @@ pub fn private_router(st: State) -> Router {
 }
 
 /// DNS rebinding guard: the private listener answers only requests whose Host is its own address
-/// (`/health` excepted); anything else gets the usual 404.
+/// (`/health` excepted); anything else gets the usual 404. A host name the operator gave an app
+/// (ORCH_PUBLISH_APP_HOSTS) goes to that app only, when its reach is private (ORCH-4443).
 async fn host_guard(
     axum::extract::State(st): axum::extract::State<State>,
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    if let Some(ah) = req
+        .headers()
+        .get(axum::http::header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| st.cfg.app_host(h))
+        .cloned()
+    {
+        return apps::serve_host(st, ah, Listener::Private, req).await;
+    }
     if req.uri().path() != "/health" {
         let want = st.cfg.private_authority();
         let got = req

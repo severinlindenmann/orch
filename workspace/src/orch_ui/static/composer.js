@@ -13,6 +13,7 @@
    layout:'box' is the Chat message box (ORCH-2171, option A of lane chat-messenger): one framed box with the words on
    top (it grows as you type), the added files inside it, and one line under them with Attach (clip and word) on the
    left and the hint ("Enter to send") and Send on the right. Send is dimmed while there is nothing to send.
+   lead (box only): nodes put first in the line under the words (the Chat's + menu, ORCH-4585).
    attach:false (box only) leaves Attach out: a chat that takes no files (a group, another workspace).
    optimistic:true (ORCH-3929): Send empties the box at once and the words and files go back only when sending fails;
    the line under the box says Sending… then Sent, or nothing with sendingText:'' (a chat that shows the message itself
@@ -43,6 +44,8 @@ const box=options.layout==='box';root.classList.toggle('composer-box',box);
 if(box)root.innerHTML=`<form><label class="sr-only" for="${esc(root.id)}-message">${esc(options.label||'Message')}</label>${fieldHTML.replace('<textarea ','<textarea class="composer-field" ')}<div class="staged-files" role="group" aria-label="Added, not sent yet"></div><p class="attachment-error" role="alert"></p><div class="composer-foot">${options.attach===false?'':`<button class="btn ghost sm" type="button" data-attach>${window.icon?window.icon('clip',16):''}${esc(options.attachLabel||'Attach')}</button>${pickHTML}`}<span data-voice-slot hidden></span><span class="grow"></span>${options.hint?`<span class="meta composer-keys">${esc(options.hint)}</span>`:''}${options.send===false?'':sendBtn}</div><p class="meta" data-delivery role="status"></p></form>`;
 else if(row)root.innerHTML=`<form><label class="sr-only" for="${esc(root.id)}-message">${esc(options.label||'Instruction for Helper')}</label><div class="staged-files" role="group" aria-label="Added, not sent yet"></div><div class="composer-line"><button class="btn ghost icon sm" type="button" data-attach aria-label="${esc(options.attachLabel||'Attach files')}" title="${esc(options.attachLabel||'Attach files')}">${window.icon?window.icon('clip',16):'+'}</button>${pickHTML}${fieldHTML}<span data-voice-slot hidden></span>${options.send===false?'':sendBtn}</div><p class="attachment-error" role="alert"></p>${options.hint!=null?`<p class="meta composer-hint">${esc(options.hint)}</p>`:''}<p class="meta" data-delivery role="status"></p></form>`;
 else root.innerHTML=`<form><label class="sr-only" for="${esc(root.id)}-message">${esc(options.label||'Instruction for Helper')}</label><textarea id="${esc(root.id)}-message" rows="2"${maxLength?` maxlength="${maxLength}"`:''} placeholder="${esc(options.placeholder||'Write an instruction, paste a screenshot, or drop files…')}"></textarea><div class="staged-files"></div><p class="attachment-error" role="alert"></p><div class="composer-actions"><button class="btn sm" type="button" data-attach>${esc(options.attachLabel||'Attach')}</button><input type="file" multiple hidden accept="${ext.map(e=>'.'+e).join(',')}"><span data-voice-slot hidden></span>${options.send===false?'':`<span class="meta">${maxFiles} files · ${mb(maxBytes)} MB each</span><button class="btn ${options.sendStyle==='outline'?'outline':'primary'} sm" type="submit">${esc(options.sendLabel||'Queue instruction')}</button>`}${interrupt?'<button class="btn sm" type="button" data-interrupt>Interrupt now</button>':''}</div>${hint}<p class="meta" data-delivery role="status"></p></form>`;
+/* lead (box only, ORCH-4585): nodes put first in the line under the words, before Attach (the Chat's + menu) */
+if(box&&options.lead){const foot=root.querySelector('.composer-foot');if(foot)foot.prepend(...[].concat(options.lead).filter(Boolean))}
 const field=root.querySelector('textarea'),input=root.querySelector('input'),list=root.querySelector('.staged-files'),error=root.querySelector('[role=alert]'),delivery=root.querySelector('[data-delivery]'),submit=root.querySelector('[type=submit]');let files=[],busy=false,sentTimer=0;/* box: Send is dimmed (not off) while there is nothing to send; the box grows with the words */const ready=()=>{if(!box)return;if(submit)submit.dataset.state=busy?'sending':field.value.trim()||files.length?'ready':'empty';field.style.height='auto';field.style.height=Math.min(field.scrollHeight,200)+'px'};
 field.value=options.draft||'';/* ORCH-1663: near the most it takes, the box says how many characters are left (with the file limits), only then */const hintEl=root.querySelector('.composer-hint'),hintWords=hintEl?hintEl.textContent:'';const nearLimit=()=>{if(!maxLength)return;const left=maxLength-field.value.length,on=left<=Math.max(50,Math.round(maxLength/10));root.toggleAttribute('data-near-limit',on);if(hintEl)hintEl.textContent=on?[hintWords,(left===1?'1 character':Math.max(0,left)+' characters')+' left'].filter(Boolean).join(' · '):hintWords};field.oninput=()=>{options.onDraft?.(field.value);nearLimit();ready()};nearLimit();
 /* the kind of a file in plain words with its icon, as draft D's message box shows it ("Picture · 212 KB", ORCH-1616) */
@@ -86,7 +89,9 @@ recorder:voice,destroy(){voice?.destroy();target.removeEventListener('dragenter'
    access, or an http address that is not this computer). One click starts, one stops; it stops by itself after maxSecs
    (5 minutes). Words only from speech recognition that runs on this computer; words:false skips it (a page that gets
    the words elsewhere, the new Focus message box through the relay: ORCH-696). A page may draw its own controls and
-   call start()/stop()/cancel(): cancel() drops the recording (no onDone). onError's code: 'blocked' or 'none'. */
+   call start()/stop()/cancel(): cancel() drops the recording (no onDone). onError's code: 'blocked' or 'none'.
+   level() (ORCH-4587) is the sound now (0 to 1, read from the microphone on this computer, nothing kept; 0 when not
+   recording or the browser cannot measure), for a page that draws the sound; level:true turns it on. */
 const VOICE_TYPES=[['audio/webm;codecs=opus','webm'],['audio/webm','webm'],['audio/ogg;codecs=opus','ogg'],['audio/mp4','m4a']];
 UI.voiceRecorder=(o={})=>{
  const MR=window.MediaRecorder,md=navigator.mediaDevices;if(!MR||!md||!md.getUserMedia)return null;
@@ -97,7 +102,10 @@ UI.voiceRecorder=(o={})=>{
  let rec=null,stream=null,chunks=[],t0=0,timer=null,speech=null,words=[],gone=false,dropped=false,asking=false,reqs=0;
  const secs=()=>Math.max(1,Math.round((Date.now()-t0)/1000)),clock=n=>Math.floor(n/60)+':'+String(n%60).padStart(2,'0');
  const tick=()=>{const n=secs();button.lastChild.textContent='Stop · '+clock(n);if(n>=maxSecs)stop()};
- const release=()=>{clearInterval(timer);timer=null;stream?.getTracks().forEach(t=>t.stop());stream=null;try{speech?.stop()}catch(_){/* already ended */}speech=null};
+ const release=()=>{clearInterval(timer);timer=null;stream?.getTracks().forEach(t=>t.stop());stream=null;try{speech?.stop()}catch(_){/* already ended */}speech=null;try{audio?.close()}catch(_){/* closed */}audio=null;meter=null};
+ let audio=null,meter=null,samples=null;  /* the sound level for level(): read on this computer, nothing is kept */
+ const listenLevel=()=>{const AC=window.AudioContext||window.webkitAudioContext;if(!o.level||!AC||!stream)return;try{audio=new AC();meter=audio.createAnalyser();meter.fftSize=512;samples=new Uint8Array(meter.fftSize);audio.createMediaStreamSource(stream).connect(meter)}catch(_){audio=null;meter=null}};
+ const level=()=>{if(!meter||!rec)return 0;meter.getByteTimeDomainData(samples);let sum=0;for(const v of samples){const d=(v-128)/128;sum+=d*d}return Math.min(1,Math.sqrt(sum/samples.length)*4)};
  async function listen(){  /* speech to words, only on this computer (Chrome's on-device recognition); else none */
   if(o.words===false)return;
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR||!('processLocally' in SR.prototype)||typeof SR.available!=='function')return;
@@ -117,12 +125,12 @@ UI.voiceRecorder=(o={})=>{
   rec.onstop=()=>{const n=secs(),type=rec.mimeType||kind[0];rec=null;release();idle();if(!gone)o.onState?.(false,{cancelled:dropped,empty:!chunks.length});if(gone||dropped||!chunks.length)return;
    const ext=/mp4/.test(type)?'m4a':/ogg/.test(type)?'ogg':'webm',d=new Date(),name='voice-note-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0')+'.'+ext;
    const file=new File(chunks,name,{type:type.split(';')[0]});o.onDone?.(file,words.join(' ').trim(),n)};
-  rec.start(1000);t0=Date.now();button.disabled=false;button.classList.add('rec');button.setAttribute('aria-pressed','true');button.title='Stop recording';button.setAttribute('aria-label','Stop recording');
+  rec.start(1000);t0=Date.now();listenLevel();button.disabled=false;button.classList.add('rec');button.setAttribute('aria-pressed','true');button.title='Stop recording';button.setAttribute('aria-label','Stop recording');
   button.innerHTML=icon('stop')+'<span></span>';tick();timer=setInterval(tick,500);o.onState?.(true,{});listen()}
  function stop(){if(rec&&rec.state!=='inactive'){try{speech?.stop()}catch(_){/* ended */}setTimeout(()=>{if(rec&&rec.state!=='inactive')rec.stop()},speech?400:0)}}
  function cancel(){dropped=true;if(rec&&rec.state!=='inactive'){rec.stop();return}
   if(asking){asking=false;reqs++;idle();if(!gone)o.onState?.(false,{cancelled:true,empty:true})}}  /* still asking: at once; a microphone granted later is released */
  button.onclick=()=>rec?stop():start();
- return {button,start,stop,cancel,secs:()=>rec?secs():0,get recording(){return !!rec},destroy(){gone=true;asking=false;reqs++;if(rec&&rec.state!=='inactive')rec.stop();release()}};
+ return {button,start,stop,cancel,level,secs:()=>rec?secs():0,get recording(){return !!rec},destroy(){gone=true;asking=false;reqs++;if(rec&&rec.state!=='inactive')rec.stop();release()}};
 };
 document.addEventListener('DOMContentLoaded',()=>document.querySelectorAll('[data-composer-demo]').forEach(root=>UI.composer(root,root.dataset.composerDemo==='voice'?{voice:true,accept:[...DEMO_EXT,'webm','ogg','m4a'],attachLabel:'Add file'}:root.dataset.composerDemo==='box'?{layout:'box',interrupt:false,enterSends:true,sendLabel:'Send',placeholder:'Message your helper',hint:'Enter to send'}:root.dataset.composerDemo==='strip'?{layout:'box',voice:true,interrupt:false,sendStyle:'outline',sendLabel:'Add to ticket',attachLabel:'Choose files',placeholder:'Drop a mail, a link or a file, or paste',hint:''}:root.dataset.composerDemo==='row'?{layout:'row',interrupt:false,attachLabel:'Add files',sendLabel:'Send',placeholder:'Message the helper',hint:'Paste a screenshot or drop files here · up to 10 files, 25 MB each'}:{})));})();

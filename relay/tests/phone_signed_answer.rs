@@ -54,13 +54,7 @@ async fn setup() -> Setup {
         .await;
     assert_eq!(s, 201, "{v}");
     let pk = sk(42);
-    let (_, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "P", "workspaces": [ws.id]})),
-        )
-        .await;
+    let (_, v) = t.phone_code(&[&ws.id], json!({"name": "P"})).await;
     let code = v["link"]
         .as_str()
         .unwrap()

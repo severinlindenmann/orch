@@ -1022,7 +1022,7 @@ def _release_locked(root: Path, tid: str, rec: dict) -> None:
 
 
 def _drop_run_files(root: Path, run: str) -> None:
-    for leftover in (f"env-{run}.json", f"prompt-{run}.txt", f"hooks-{run}.json"):
+    for leftover in (f"env-{run}.json", f"prompt-{run}.txt", f"hooks-{run}.json", f"mcp-{run}.json"):
         (run_dir(root) / leftover).unlink(missing_ok=True)  # files made for this run only
 
 
@@ -2224,7 +2224,14 @@ def plan(
             f"{config.live_idle_minutes(root)} minutes, so its cache is gone."
         )
     model = None
-    if a.get("model_args") and ticket.get("general") is not True:  # Chat keeps the tool's own setting
+    if a.get("model_args") and ticket.get("general") is True and not prepare:
+        from orch import (
+            chatlist,
+        )  # ORCH-4588: the model the newest Chat message asked for (None: the tool's own)
+
+        with contextlib.suppress(Exception):
+            model = chatlist.next_model(root)
+    elif a.get("model_args") and ticket.get("general") is not True:  # Chat keeps the tool's own setting
         if prepare:
             from orch import modelpick
 
@@ -2295,11 +2302,21 @@ def plan(
         if argv is None:
             raise Refused(f"'{name}' cannot run in {mode} mode here.")
     argv = store_access(argv, name, root, workdir_for(root, read(root, tid), tid), tid)
+    # ORCH-4405: the workspace's MCP server list (workspace + admin) goes to whichever tool runs
+    from orch import mcplist
+
+    claim = read(root, tid) or {}
+    argv, mcp_note = mcplist.hand_over(root, name, argv, claim.get("run") or tid, folder=folder)
     binary = (a.get("detect") or {}).get("binary")
     if (
         argv and binary and argv[0] == binary and not shutil.which(binary)
     ):  # not on the PATH of a clean start: use where it really is
         argv = [adapters.find_binary(binary) or binary, *argv[1:]]
+    subscription = (read(root, tid) or {}).get("subscription") if not prepare else None
+    if subscription:  # ORCH-4396: every process of this run on the subscription it started on
+        from orch import acctrun
+
+        argv = acctrun.wrap(argv, subscription, name, root)
     perm_note = adapters.permission_note(name, root, perm, person)
     return {
         "agent": name,
@@ -2314,10 +2331,23 @@ def plan(
         "prompt": v["prompt"],
         "item_ids": [i["id"] for i in items],
         "fresh_why": cold_note,
-        "note": " ".join(n for n in (cold_note, perm_note) if n) or None,
+        "note": " ".join(n for n in (cold_note, perm_note, mcp_note) if n) or None,
+        "mcp_note": mcp_note,
         "permission_note": perm_note,
         "permissions": perm or config.permissions(root),
     }
+
+
+def keep_subscription(root: Path, tid: str, run: str, subscription: dict | None, by: str) -> None:
+    """ORCH-4396: the subscription this run started on, on its record before the first process (plan() wraps
+    every process of the run with it). A new run's record starts without one. Label, number, stable id."""
+    if not subscription:
+        return
+    set_process_fields(root, tid, run, subscription=subscription)
+    from orch import acctrun
+
+    with contextlib.suppress(Exception):
+        tickets.log(root, tid, acctrun.start_line(subscription), by)
 
 
 LONG_CONVERSATION_BYTES = 2_000_000  # a saved conversation this big is long: well over 100k tokens
@@ -2431,6 +2461,8 @@ def _ask_addons(
         name = out["agent"]
     if out.get("key") and out.get("account"):  # Usage picked a credit for this start (e.g. a model gateway)
         picked.update(account=out["account"], key=out["key"], why=out.get("why") or "")
+    elif out.get("subscriptions"):  # ORCH-4396: this helper alone on a stored subscription (acctrun)
+        picked["subscriptions"] = out["subscriptions"]
     return name, out.get("model"), out.get("model_by")
 
 
@@ -2535,8 +2567,9 @@ def start(
 ) -> dict:
     """Start (or continue) the agent on a ticket. mode None = live in tmux when the agent and the machine can,
     else one turn at a time (oneshot). agent: a registry name for this run instead of [workspace] agent.
-    credit: run on an API key ({"account", "key", "why"}, keystart.py): one step at a time, the key given only
-    to the helper, the reason and the spend on the ticket.
+    credit: run on an API key ({"account", "key", "why"}, keystart.py): one step at a time (a model gateway
+    with its own token may run live, ORCH-4376), the key given only to the helper, the reason and the spend
+    on the ticket.
     over_limit: start even when the helper limit is reached (a red develop must not wait, ORCH-699).
     model: orch's model for this start (the security review helper: opus, ORCH-2950); an add-on's answer
     does not change it, a person's choice on the ticket still wins.
@@ -2587,6 +2620,14 @@ def start(
                 tickets.start_model(root, tid, model_hint, hint_by, "orch")
 
     adapters.check_start_folder(name, root)  # live or oneshot, any agent: before anything is claimed
+    subscription = None
+    if picked.get("subscriptions") and not _prepare:
+        from orch import acctrun
+
+        # the ticket's last run on a subscription: tried first, so a resumed conversation stays on its account
+        before = (read(root, tid) or {}).get("subscription")
+        subscription, said_sub = acctrun.pick(name, picked.pop("subscriptions"), root, previous=before)
+        notes += said_sub
     if picked and not _prepare:
         from orch import keystart
 
@@ -2602,20 +2643,30 @@ def start(
         # helper that ends between that look and the claim never lets a start through on a spent credit
         if not _prepare:
             _credit_allowed(root, tid, by, name, credit)
+    one_step = None  # why this credit cannot open a live session (keystart.live_refusal); None: it can
     if credit is not None:
-        if mode == "live":
-            notes.append("A start on an API key works one step at a time; it does not open a live session.")
+        from orch import keystart
+
+        one_step = keystart.live_refusal(root, credit)
+        if one_step == keystart.KEY_ONE_STEP and mode == "live":
+            notes.append(one_step)
+    key_live = credit is not None and one_step is None  # ORCH-4376: a model gateway may run live
     said = len(notes)  # what is said from here on is about how the run works (kept on its record, ORCH-2391)
     live_ok = runs_live.available(a)
     asked = mode
-    if mode in (None, "live") and credit is None and not _prepare and no_live_reason(a, live_ok) == "no-tmux":
+    if (
+        mode in (None, "live") and (credit is None or key_live) and not _prepare
+        and no_live_reason(a, live_ok) == "no-tmux"
+    ):  # fmt: skip
         # the live view is on: a start that would open a live terminal is never turned into one step with
         # nothing to open because tmux is missing; it is refused with the line that gets tmux (ORCH-2482)
         why = runs_live.tmux_missing(root)
         if why:
             raise Refused(f"No helper started: {why}")
-    if credit is not None:
+    if credit is not None and not key_live:
         mode = "oneshot"
+        if one_step == keystart.SP_ONE_STEP and asked != "oneshot" and live_ok:
+            notes.append(one_step)  # the ticket says why this start has no live session (on its record)
     elif mode is None and any(i.get("live_retry") for i in undelivered(root, tid)):
         mode = "oneshot"  # a live session did not take this input (check_submit): one step at a time now
     elif mode is None:
@@ -2635,7 +2686,9 @@ def start(
     no_live = (
         None
         if mode == "live"
-        else no_live_reason(a, live_ok, credit=credit is not None, asked=asked, by=by, prepare=_prepare)
+        else no_live_reason(
+            a, live_ok, credit=credit is not None and not key_live, asked=asked, by=by, prepare=_prepare
+        )
     )
 
     def start_opts(how: str) -> dict:
@@ -2660,9 +2713,11 @@ def start(
             priority=priority,
             model_hint=model_hint,
             over_limit=over_limit,
-            start=runs_live.again("live", agent, fresh, allow),
+            start=runs_live.again("live", agent, fresh, allow, credit),
             start_opts=start_opts("live"),
             retry_of=_retry_of,
+            credit=credit,
+            subscription=subscription,
         )
         r["notes"] = notes + r.get("notes", []) + ([notice] if notice else [])
         if gone:
@@ -2728,6 +2783,10 @@ def start(
             set_process_fields(root, tid, rec["run"], credit=credit)
             with contextlib.suppress(Exception):
                 tickets.log(root, tid, keystart.start_line(credit), by)
+            if one_step == keystart.SP_ONE_STEP:  # ORCH-4376: the ticket says why there is no live session
+                with contextlib.suppress(Exception):
+                    tickets.log(root, tid, one_step, "orch")
+        keep_subscription(root, tid, rec["run"], subscription, by)
         p = plan(
             root,
             tid,
@@ -2944,6 +3003,17 @@ def _agent_environ(root: Path) -> dict:
     if os.name != "nt":  # a run started from a terminal app: none of its variables or folders (ORCH-3317)
         env = launchenv.without_terminal(env)
     return {**env, "ORCH_ROOT": str(root)}
+
+
+def _mcp_env(root: Path, tid: str) -> dict:
+    """ORCH-4406: the MCP sign-in tokens of the servers this start hands over, as env (refreshed
+    first; never in a file). Never blocks a start."""
+    try:
+        from orch import mcpsignin
+
+        return mcpsignin.helper_env(root, tid)
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def open_log(path: Path):
@@ -3247,6 +3317,7 @@ def _wrap(
         tickets.run_started(root, tid, run, name)
     env = {
         **_agent_environ(root),
+        **_mcp_env(root, tid),  # before the tool's own settings and orch's names: never over them
         **adapters.run_env(name, root),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,
@@ -3420,6 +3491,77 @@ def _permission_env(root: Path, tid: str, name: str, env: dict, mode: str | None
         return out
 
 
+def _live_key(
+    root: Path, run: str, tid: str, name: str, credit: dict, env: dict, argv: list[str], work: Path, sid
+):
+    """The tool's environment with the gateway's address, token and model names (keystart.handoff, the key
+    use recorded first), and the meter that counts the session's spend (its first row written now: a paid
+    session that cannot be counted never starts). Refused in plain words, never with the token."""
+    from orch import keystart, livespend
+
+    keystart.no_core_dumps()
+    hand = keystart.handoff(root, run, tid, name, credit, env, argv[0] if argv else "")
+    try:
+        out = adapters.with_binary_dir(hand.env, argv)
+    finally:
+        hand.close()
+        hand.forget()
+    meter = livespend.Meter(root, tid, run, name, credit, out, work, [sid] if sid else [])
+    try:
+        meter.start()
+    except OSError:
+        raise Refused("orch could not write down the spend of this session, so it did not start.") from None
+    return out, meter
+
+
+def _live_sessions(root: Path, tid: str, name: str) -> list[str]:
+    """The conversation ids the ticket holds for this tool here (the tool's start hook records a new one)."""
+    with contextlib.suppress(Exception):
+        sid = tickets.sessions_for(root, tid, tickets.load(root, tid), name, host())
+        return [sid] if sid else []
+    return []
+
+
+def _count_live(root: Path, tid: str, run: str, name: str, credit: dict, meter, proc, stop) -> None:
+    """Every minute while the session runs: its new spend into the spend log. The account is asked again
+    whenever new tokens came in (also of a model with no price: unknown dollars are not free) and at least
+    every livespend.CHECK_EVERY looks; when it has nothing left (the add-ons with before_start refuse the
+    credit, as at a start) the session is stopped with plain words. Never raises: counting must not end
+    the session."""
+    from orch import livespend, startask
+
+    quiet = 0
+    while not stop.wait(livespend.interval()):
+        before = sum(meter.totals()[1:])
+        with contextlib.suppress(Exception):  # a look that failed is tried again next minute
+            meter.look(_live_sessions(root, tid, name))
+        quiet += 1
+        if stop.is_set() or (sum(meter.totals()[1:]) == before and quiet < livespend.CHECK_EVERY):
+            continue
+        quiet = 0
+        try:
+            startask.ask(root, tid, f"agent:{name}", "oneshot", name, True, credit=credit)
+        except startask.Wait as w:
+            with contextlib.suppress(Exception):
+                said = f"orch stopped the live session on {credit['account']}: {w.why}"
+                tickets.log(root, tid, said, "orch")
+            with contextlib.suppress(Exception):
+                proc.terminate()
+            return
+        except Exception:  # noqa: BLE001 - an add-on that cannot answer stops nothing
+            continue
+
+
+def _live_spend_end(root: Path, tid: str, name: str, credit: dict, meter) -> None:
+    """The last look once the tool ended, then the ticket's line of what the session cost on its account."""
+    from orch import keystart
+
+    with contextlib.suppress(Exception):
+        meter.look(_live_sessions(root, tid, name))
+    with contextlib.suppress(Exception):
+        tickets.log(root, tid, keystart.end_line(credit, meter.turns()), f"agent:{name}")
+
+
 def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_session: str | None) -> int:
     """The pane process of a live run: the agent runs on the pane's terminal; this waits for it to end."""
     rec = read(root, tid)
@@ -3431,6 +3573,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         tickets.run_started(root, tid, run, name)
     env = {
         **_agent_environ(root),
+        **_mcp_env(root, tid),  # before the tool's own settings and orch's names: never over them
         **adapters.run_env(name, root),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,
@@ -3445,17 +3588,40 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         import signal
 
         signal.signal(signal.SIGINT, signal.SIG_IGN)  # Escape/^C belong to the agent, not to this wrapper
+    credit = rec.get("credit") if isinstance(rec.get("credit"), dict) else None
+    meter = None
     try:
+        work = workdir_for(root, rec, tid)
         env = _permission_env(root, tid, name, env)  # the mode the caller planned this start in, just now
-        proc = subprocess.Popen(argv, cwd=workdir_for(root, rec, tid), env=env)
-    except OSError as e:
-        print(f"orch could not start the agent: {e}", file=sys.stderr)
+        if credit is not None:  # ORCH-4376: a model gateway; the key goes to the tool's process alone
+            env, meter = _live_key(root, run, tid, name, credit, env, argv, work, rec.get("spend_session"))
+        proc = subprocess.Popen(argv, cwd=work, env=env)
+    except (OSError, Refused) as e:
+        said = (
+            f"orch could not hand the API key to the helper: {e}"
+            if isinstance(e, Refused)
+            else f"The agent could not be started: {e}"
+        )
+        print(said if isinstance(e, Refused) else f"orch could not start the agent: {e}", file=sys.stderr)
+        if meter is not None:  # the session never ran: it cost nothing (not unknown)
+            from orch import keystart
+
+            with contextlib.suppress(Exception):
+                keystart.write_spend(root, f"{run}:live", tid, credit, 0.0)
         with contextlib.suppress(Exception):
-            tickets.wait_for_start(root, tid, f"The agent could not be started: {e}", f"agent:{name}")
+            tickets.wait_for_start(root, tid, said, f"agent:{name}")
         release(root, tid, run)
-        return 127
+        return 127 if isinstance(e, OSError) else 1
+    finally:
+        env = {}  # nothing below needs it; a key in it does not stay around in this frame
     current["proc"] = proc
     set_process_fields(root, tid, run, agent_pid=proc.pid, agent_pid_started=pid_started(proc.pid))
+    counter = None
+    if meter is not None:
+        counter = threading.Thread(
+            target=_count_live, args=(root, tid, run, name, credit, meter, proc, current["stop"]), daemon=True
+        )
+        counter.start()
     with contextlib.suppress(Exception):  # the tool's first-run screens: passed here, never blocks the run
         from orch import runs_live
 
@@ -3474,6 +3640,9 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
     current["stop"].set()  # nothing more is checked or written by the watcher from here on
     if watcher is not None:
         watcher.join(30)  # one check at most: run lock wait 10 s + its tmux calls (3 s each)
+    if counter is not None:
+        counter.join(30)
+        _live_spend_end(root, tid, name, credit, meter)
     if os.name != "nt" and os.getpgrp() == os.getpid():
         # ORCH-2502: the MCP servers the tool left in this pane end with it. Only as the pane's own process
         # (it leads the group): never in a group this process merely shares with whoever started it

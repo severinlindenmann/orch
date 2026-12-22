@@ -224,6 +224,7 @@ def test_answer_from_phone_updates_ticket(proj, run, new_ticket, rel):
         "text": "DATE or TIMESTAMP?",
         "options": ["DATE", "TIMESTAMP"],
         "recommended": "TIMESTAMP",
+        "decision_first": True,  # on by default since ORCH-2408
     }
     rel.inbox.append(
         msg(
@@ -450,6 +451,27 @@ def test_refresh_skips_a_shared_skill_removed_here(proj, run, rel, monkeypatch):
     (proj / ".orch/skills-removed.json").write_text("{broken")  # a damaged list hides nothing
     run("relay", "refresh")
     assert (d / "SKILL.md").read_bytes() == b"new"
+
+
+def test_refresh_names_a_shared_key_a_shared_skill_needs_until_helpers_may_use_it(proj, run, rel, ghome):
+    """MGMT-137: a shared skill names its key in requires-logins; the refresh says the one click that turns it
+    on for helpers, and stops saying it once that click made the profile."""
+    from orch import cli_secret
+
+    connect(run, rel)
+    sk = skill_snapshot({"SKILL.md": b"---\nname: acme-sql\n---\n"})
+    sk["header"] = {"name": "acme-sql", "metadata": {"requires-logins": "acme-db, not-stored"}}
+    rel.snapshot.update(version=9, skills=[sk], credentials={"acme-db": "pg://db.example/x"})
+    code, out, err = run("relay", "refresh")
+    assert code == 0, err
+    assert (
+        "The shared skill acme-sql needs the key acme-db: turn acme-db on for helpers on the Skills page"
+        in out
+    )
+    assert "not-stored" not in out  # only keys that are here
+    cli_secret.let_helpers_use_key(proj, "acme-db", "human:anna", ["acme-sql"])
+    code, out, err = run("relay", "refresh")
+    assert code == 0 and "needs the key" not in out, err
 
 
 def test_refresh_skips_a_skill_for_another_platform_and_says_why(proj, run, rel, monkeypatch):
@@ -3558,7 +3580,7 @@ def test_a_question_tells_the_phone_the_decision_first_lines_only_with_the_switc
     """ORCH-2187 (Focused review F), contracts/vectors/question-decision-first-v1.json: with [workflow]
     decision_first on, a question to the phones carries decision_first plus the helper's "If you wait" and
     "What matters" lines (one line each, cut like the title); a question without them carries only the flag.
-    Off (the default): the body is as before (RULE A)."""
+    Off (on is the default since ORCH-2408): the body is as before (RULE A)."""
     from conftest import CONTRACTS, ensure_keys
 
     from orch import addons, config, relay, tickets
@@ -3579,6 +3601,7 @@ def test_a_question_tells_the_phone_the_decision_first_lines_only_with_the_switc
         if_wait=full["if_wait"].replace(" ends ", "  ends\n"), facts=full["facts"],
     )  # fmt: skip
     tickets.ask(proj, tid, "Any colour?", ["red", "blue"], None, "agent:claude")
+    config.set_decision_first(proj, False)
     t = tickets.load(proj, tid)
     new_keys = {"decision_first", "if_wait", "facts"}
     relay.send_question(proj, t, t["questions"][0])

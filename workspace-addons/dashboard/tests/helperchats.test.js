@@ -1,0 +1,170 @@
+// The helper's chats on the Chat page (ORCH-4585, draft E of ORCH-4569): the list, the open chat, the answer tools,
+// the card and what Send hands on. Loads chat.js and helperchats.js in a context with a tiny node tree.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const PAGES = path.join(__dirname, '../src/orch_dashboard/web/pages');
+function context(chat = {}, hash = '') {
+  const h = (tag, attrs, ...children) => ({tag, attrs:attrs || {}, style:{}, children:children.flat(Infinity).filter(c => c != null && c !== ''),
+    append(...nodes){this.children.push(...nodes);}, prepend(...nodes){this.children.unshift(...nodes);},
+    addEventListener(){}, get textContent(){return this.children.map(c => typeof c === 'object' ? c.textContent : c).join('');}});
+  const c = vm.createContext({h, fragment:(...children) => h('fragment', {}, children),
+    array:v => Array.isArray(v) ? v : [], clean:v => String(v ?? ''), snapshot:false,
+    state:{workspace:'Fish', chat:{day:'2026-12-20', messages:[], chats:[], ...chat}}, ticketOf:() => null, time:() => '', date:v => v,
+    MutationObserver:class {observe(){}}, document:{documentElement:{}}, CSS:{supports:() => false},
+    iconEl:name => h('i', {'data-icon':name}), window:{addEventListener(){}}, location:{hash, origin:'', pathname:'/'}, render(){}, setTimeout:() => 0,
+    queueMicrotask:() => {}, navigator:{onLine:true}});
+  for (const f of ['chat.js', 'helperchats.js']) vm.runInContext(fs.readFileSync(path.join(PAGES, f), 'utf8'), c);
+  // the page's let and const names live in the script scope, not on the context: read them through getters
+  const names = ['chatUi', 'hcUi', 'hcQueue', 'chatAnswerTools', 'chatSayArgs', 'chatThreadEnd', 'chatAboveBox', 'chatHelperChats', 'hcRow'];
+  const live = vm.runInContext('({' + names.map(n => `get ${n}(){return ${n}}`).join(',') + '})', c);
+  const out = Object.create(c);
+  for (const n of names) Object.defineProperty(out, n, {get:() => live[n]});
+  for (const n of ['state', 'location']) Object.defineProperty(out, n, {get:() => c[n], set:v => { c[n] = v; }});
+  return out;
+}
+const nodes = (n, pick, out = []) => { if (n && typeof n === 'object') { if (pick(n)) out.push(n); (n.children || []).forEach(x => nodes(x, pick, out)); } return out; };
+const CHATS = [
+  {id:'m_pin0000000000000a', title:'Price list for the partners', pinned:true, last_at:'2026-12-17T10:00:00Z', count:2},
+  {id:'m_news000000000000a', title:'When is the newsletter due?', last_at:'2026-12-20T10:42:00Z', count:4, unread:true},
+  {id:'m_form000000000000a', title:'Contact form on the pricing page', last_at:'2026-12-20T09:00:00Z', count:3, made:{kind:'ticket', id:'t_abcdef', key:'ORCH-612'}},
+  {id:'m_surv000000000000a', title:'Supplier survey', last_at:'2026-12-19T15:00:00Z', count:2},
+  {id:'m_idea000000000000a', title:'Ideas for the team day', last_at:'2026-12-10T15:00:00Z', count:2},
+];
+
+test('the list groups chats as Pinned, Today, Yesterday and Earlier, with the ticket chip and the unread dot', () => {
+  const c = context({chats:CHATS}, '#chat/m_form000000000000a');
+  c.chatUi.open = 'chat';
+  const list = c.hcList();
+  const heads = nodes(list, n => n.tag === 'h2').map(n => n.textContent);
+  assert.deepEqual(heads, ['Pinned', 'Today', 'Yesterday', 'Earlier']);
+  const rows = nodes(list, n => n.attrs?.['data-hc'] === 'open');
+  assert.deepEqual(rows.map(r => r.attrs['data-id']), CHATS.map(x => x.id).filter(id => id !== 'm_pin0000000000000a').reduce((a, id) => a, ['m_pin0000000000000a', 'm_news000000000000a', 'm_form000000000000a', 'm_surv000000000000a', 'm_idea000000000000a']));
+  const form = rows.find(r => r.attrs['data-id'] === 'm_form000000000000a');
+  assert.equal(form.attrs['aria-current'], 'true');
+  assert.match(form.textContent, /ORCH-612/);
+  const news = rows.find(r => r.attrs['data-id'] === 'm_news000000000000a');
+  assert.equal(nodes(news, n => n.attrs?.['aria-label'] === 'New answer').length, 1);
+  assert.equal(rows[0].attrs.href, '#chat/m_pin0000000000000a');
+});
+
+test('search filters by name and says so when nothing is found', () => {
+  const c = context({chats:CHATS});
+  c.chatUi.open = 'chat'; c.chatUi.search = 'survey';
+  assert.deepEqual(nodes(c.hcList(), n => n.attrs?.['data-hc'] === 'open').map(r => r.attrs['data-id']), ['m_surv000000000000a']);
+  c.chatUi.search = 'zebra';
+  const none = c.hcList();
+  assert.match(none.textContent, /No chats found for “zebra”/);
+  assert.equal(nodes(none, n => n.attrs?.['data-hc'] === 'search-clear').length, 1);
+});
+
+test('the open chat follows its address; without one it is the newest, and New chat is empty', () => {
+  const msgs = [{id:'m_news000000000000a', by:'you', text:'When?', chat:'m_news000000000000a'}, {id:'m_x00000000000000b', by:'helper', text:'Tuesday', chat:'m_news000000000000a'},
+    {id:'m_form000000000000a', by:'you', text:'Form', chat:'m_form000000000000a'}];
+  const c = context({chats:[CHATS[1], CHATS[2]], messages:msgs});
+  c.chatUi.open = 'chat';
+  const ids = () => JSON.stringify(c.chatConversation().map(m => m.id));
+  assert.equal(ids(), JSON.stringify(['m_news000000000000a', 'm_x00000000000000b']));
+  c.location.hash = '#chat/m_form000000000000a';
+  assert.equal(ids(), JSON.stringify(['m_form000000000000a']));
+  c.location.hash = '#chat'; c.hcUi.conv = 'new';
+  assert.equal(ids(), '[]');
+  assert.equal(c.chatHelperChats(), true);
+});
+
+test('Try again keeps both answers: the newest shows "2 of 2" and the arrows go back', () => {
+  const c = context();
+  const list = [{id:'m_q', by:'you', text:'Tue or Thu?'}, {id:'m_a1', by:'helper', text:'Tuesday'}, {id:'m_a2', by:'helper', text:'Thursday', again_of:'m_a1'}];
+  let shown = c.hcVersions(list);
+  assert.equal(shown.length, 2);
+  assert.equal(shown[1].text, 'Thursday');
+  assert.deepEqual({...shown[1].versions}, {base:'m_a1', at:1, of:2});
+  c.hcUi.ver.m_a1 = 0;
+  shown = c.hcVersions(list);
+  assert.equal(shown[1].text, 'Tuesday');
+});
+
+test('the newest answer has Copy, Try again, Good, Not good and its follow-up questions; an older one no Try again', () => {
+  const msgs = [{id:'m_news000000000000a', by:'you', text:'When?', chat:'m_news000000000000a'},
+    {id:'m_a00000000000000a', by:'helper', text:'Tuesday', chat:'m_news000000000000a'},
+    {id:'m_q00000000000000b', by:'you', text:'Who checks?', chat:'m_news000000000000a'},
+    {id:'m_a00000000000000b', by:'helper', text:'You do.', chat:'m_news000000000000a', follow:['Who writes the opening text?', 'Remind me on Monday'], feedback:'good'}];
+  const c = context({chats:[CHATS[1]], messages:msgs});
+  c.chatUi.open = 'chat';
+  const newest = c.chatAnswerTools(msgs[3], {}), older = c.chatAnswerTools(msgs[1], {});
+  const words = n => nodes(n, x => x.attrs?.['data-hc']).map(x => x.attrs['data-hc'] + (x.attrs['data-value'] ? ':' + x.attrs['data-value'] : ''));
+  assert.deepEqual(words(newest), ['copy', 'again', 'rate:good', 'rate:bad', 'ask', 'ask']);
+  assert.deepEqual(words(older), ['copy', 'rate:good', 'rate:bad']);
+  assert.equal(nodes(newest, n => n.attrs?.['data-value'] === 'good')[0].attrs['aria-pressed'], 'true');
+  assert.match(newest.textContent, /Thanks, noted/);
+  assert.equal(c.chatAnswerTools(msgs[2], {}), null, 'nothing under your own message');
+});
+
+test('Send names the open chat, a new chat says new, and every send carries its own id', () => {
+  const c = context({chats:[CHATS[1]]}, '#chat/m_news000000000000a');
+  c.chatUi.open = 'chat';
+  const a = c.chatSayArgs({text:'hi', new:true});
+  assert.equal(a.chat, 'm_news000000000000a'); assert.equal(a.new, undefined);
+  assert.match(a.id, /^m_[a-z0-9]{16}$/);
+  c.location.hash = '#chat/m_gone000000000000a';
+  const gone = c.chatSayArgs({text:'hi'});
+  assert.equal(gone.new, true, 'a deleted chat starts a new one'); assert.equal(gone.chat, undefined);
+  c.location.hash = '#chat/' + a.id;
+  assert.equal(c.chatSayArgs({text:'more'}).chat, a.id, 'a chat this page just started is written to');
+  c.location.hash = '#chat'; c.hcUi.conv = 'new';
+  const b = c.chatSayArgs({text:'hi'});
+  assert.equal(b.new, true); assert.equal(b.chat, undefined);
+});
+
+test('the card shows what the helper filled in and offers the three ways, then the made line with Undo', () => {
+  const c = context({chats:[CHATS[2]]}, '#chat/m_form000000000000a');
+  c.chatUi.open = 'chat';
+  c.hcUi.card = {chat:'m_form000000000000a', status:'ready', kind:'ticket', data:{title:'Fix the contact form', about:'The form sends to an old address.', done_when:'A test message arrives.', files:['error.png'], steps:['Change the address', 'Send a test'], from_helper:true}};
+  const card = c.chatThreadEnd();
+  assert.match(card.textContent, /This sounds like work for a ticket\./);
+  assert.match(card.textContent, /The helper will \(2 steps\)/);
+  const acts = nodes(card, n => n.attrs?.['data-hc']).map(n => n.attrs['data-hc'] + (n.attrs['data-kind'] ? ':' + n.attrs['data-kind'] : ''));
+  assert.deepEqual(acts, ['card-make', 'card-make', 'card-kind:ticket', 'card-kind:space', 'card-kind:epic', 'card-close']);
+  assert.match(card.textContent, /Make ticket and start/);
+  c.hcUi.card.kind = 'epic';
+  assert.match(c.chatThreadEnd().textContent, /This sounds like work for an epic\..*The tickets inside \(2 steps\).*Only make it.*Make epic and start/s);
+  c.hcUi.card = {chat:'m_form000000000000a', status:'made', made:{kind:'ticket', id:'t_abcdef', key:'ORCH-612'}, started:true};
+  const made = c.chatThreadEnd();
+  assert.match(made.textContent, /Ticket ORCH-612 made\. Its helper starts now\. The chat goes on in the ticket\./);
+  assert.deepEqual(nodes(made, n => n.attrs?.['data-hc']).map(n => n.attrs['data-hc']), ['card-undo']);
+  c.location.hash = '#chat/m_news000000000000a';
+  assert.equal(c.chatThreadEnd(), null, 'the card belongs to its own chat');
+});
+
+test('the chat menu: a made chat offers no second ticket, a new chat only the keyboard', () => {
+  const c = context({chats:CHATS}, '#chat/m_form000000000000a');
+  c.chatUi.open = 'chat';
+  const items = cid => nodes(c.hcMenu(cid, c.hcRow(cid)), n => n.attrs?.role === 'menuitem').map(n => n.attrs['data-hc']);
+  assert.deepEqual(items('m_form000000000000a'), ['rename', 'pin', 'link', 'keys', 'delete']);
+  assert.deepEqual(items('m_news000000000000a'), ['make', 'rename', 'pin', 'link', 'keys', 'delete']);
+  assert.deepEqual(items('new'), ['keys']);
+  assert.match(c.hcMenu('m_pin0000000000000a', c.hcRow('m_pin0000000000000a')).textContent, /Unpin/);
+});
+
+test('a message written while the helper works waits above the box with Edit and Remove', () => {
+  const c = context({chats:[CHATS[1]], running:true}, '#chat/m_news000000000000a');
+  c.chatUi.open = 'chat';
+  c.hcQueue.push({id:'m_w00000000000000a', chat:'m_news000000000000a', text:'And the second part?'});
+  const box = c.chatAboveBox();
+  assert.match(box.textContent, /And the second part\?.*Sends when the helper is free/s);
+  assert.deepEqual(nodes(box, n => n.attrs?.['data-hc']).map(n => n.attrs['data-hc']), ['wait-edit', 'wait-remove']);
+  c.location.hash = '#chat';
+  c.hcUi.conv = 'new';
+  assert.equal(c.chatAboveBox(), null, 'only in its own chat');
+});
+
+test('without the list of chats (an older core) the page is as before', () => {
+  const c = context();
+  delete c.state.chat.chats;
+  c.chatUi.open = 'chat';
+  assert.equal(c.chatHelperChats(), false);
+  assert.equal(c.chatAnswerTools({id:'m_a', by:'helper', text:'x'}, {}), null);
+  assert.deepEqual(c.chatSayArgs({text:'x', new:true}), {text:'x', new:true});
+});
