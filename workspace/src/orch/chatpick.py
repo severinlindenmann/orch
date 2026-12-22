@@ -384,8 +384,8 @@ def _tell(root: Path, pid: str, sender: str, text: str, mid: str) -> bool:
     ok = False
     for ph in phones:
         try:
-            relay.scan_outgoing(root, {"text": said})
-            relay._message(root, ph, "text", {"text": said, "general": True}, None, None)
+            words = relay.chat_wire(root, ph, said)[1]
+            relay._message(root, ph, "text", {"text": words, "general": True}, None, None)
             ok = True
         except Exception as e:  # noqa: BLE001 - one phone that cannot be reached never stops the others
             with contextlib.suppress(Exception):

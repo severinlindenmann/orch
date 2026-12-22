@@ -5460,19 +5460,7 @@ def ask(
         expect_wait = start_when.pop("expect", None)
         act = {**(act or {}), "start_when": start_when}
     _guard_question(root, text, options, recommended, check)
-    no_secret(
-        root,
-        {
-            "text": text,
-            "options": list(options),
-            "recommended": recommended,
-            "because": because,
-            "if_wait": if_wait,
-            "facts": facts,
-            "ideas": ideas,
-        },
-        "question",
-    )
+    # ORCH-4718 (owner, 22 Dec): a question and its answer are saved with no password check
     for part in (
         text,
         *options,
@@ -5529,7 +5517,6 @@ def ask(
             from orch import cardcontext
 
             quoted = cardcontext.quote(root, ticket, said_ref)
-            no_secret(root, {"said": quoted["words"]}, "question")
         q = {
             "id": _next_id(ticket["questions"], "q"),
             "text": text.strip(),
@@ -5943,7 +5930,6 @@ def answer(
     if not text.strip():
         raise Refused("An answer needs text. Write it: orch answer <ticket> <question> '<answer>'")
     text = text.strip()
-    no_secret(root, {"answer": text}, "answer")
 
     person_click = by.startswith("human:") and (via != "cli" or not agent_tool())
 

@@ -110,17 +110,6 @@ def check_line(text) -> str:
     return s
 
 
-def _no_secret(root: Path, text: str) -> None:
-    from orch import secretscan
-
-    try:
-        found = secretscan.find(text, root)
-    except Exception:  # noqa: BLE001  fail closed: a line the scan could not read does not run
-        found = [{"kind": "unchecked"}]
-    if found:
-        raise Refused("The command looks like it holds a secret. Keep secrets out of the chat.")
-
-
 def _shell(line: str) -> list[str]:
     if os.name == "nt":
         ps = shutil.which("pwsh") or shutil.which("powershell") or "powershell"
@@ -205,7 +194,6 @@ def start(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
         raise Refused(PERSON_REFUSAL)
     t = tickets.load(root, tid)
     line = check_line(text)
-    _no_secret(root, line)
     with _admit(root, tid):  # one start at a time per ticket: the limit holds for clicks at the same moment
         return _start(root, t, by, line)
 

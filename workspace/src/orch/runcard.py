@@ -385,7 +385,6 @@ def parse(root: Path, command, changes=None, undo=None, *, login: bool = False) 
         _refuse("The command has a hidden or control character.")
     if any(c in _SHELL for c in command):
         _refuse("One command only, no shell operators (; | & < > $ ` or backslash).")
-    _no_secret(root, command)
     try:
         argv = shlex.split(command, posix=True)
     except ValueError:
@@ -441,17 +440,6 @@ def other_words(argv: list[str]) -> tuple[str, str | None]:
     if tuple(argv[:2]) == ("brew", "upgrade"):
         return f"Updates {', '.join(argv[2:])} to the newest version with Homebrew", None
     return "Runs " + " ".join(argv), None  # a shape a test adds (runcard.OTHER_OPS)
-
-
-def _no_secret(root: Path, text: str) -> None:
-    from orch import secretscan
-
-    try:
-        found = secretscan.find(text, root)
-    except Exception:  # noqa: BLE001  fail closed
-        found = [{"kind": "unchecked"}]
-    if found:
-        _refuse("The command looks like it holds a password or key. A card never carries one.")
 
 
 def _line(v, what: str) -> str | None:

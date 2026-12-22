@@ -81,7 +81,6 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
     t = tickets.load(root, tid)
     tid = t["id"]
     line = check(text)
-    localrun._no_secret(root, line)  # noqa: SLF001
     if why := runcard.cardrun_blocked(root):
         raise Refused(why.replace("a card cannot run", "the chat cannot run"))
     cwd = str(Path(root).resolve())

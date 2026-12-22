@@ -367,3 +367,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its place, and the phone view sends a ticket's files byte for byte. The password check reads the metadata
   (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
   This replaces "no location metadata" of the 2026-12-08 phone video line.
+- 2026-12-22 (ORCH-4718, owner picked "Full version" on q1): **no password check on what is written in a chat or a
+  question.** Chat texts, chat names, chat cards, commands typed in a chat, questions with their options and answers
+  and Run cards are saved as written, also with a publish link, a token or a password in them. A ticket made from
+  such a chat leaves that line out. A chat text to the phones is never refused: a password leaves this computer only
+  as [hidden]. This narrows R5.2 for these texts only: ticket texts, evidence, files, relay sends to other
+  workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
