@@ -496,9 +496,9 @@ def make(
         made = _made(mm, msgs)
         if made and tickets.ticket_path(root, made["id"]).exists():
             return {**made, "again": True}
-        name = " ".join(str(title or title_of(msgs, mm)).split())[:200] or "From a chat"
-        if _kept(root, name) != name:  # ORCH-4718: a chat may hold a password, a ticket's title may not
-            name = "From a chat"
+        name = " ".join(str(title or title_of(msgs, mm)).split())
+        # ORCH-4718: a chat may hold a password, a ticket's title may not (checked whole, then cut)
+        name = name[:200] if name and _kept(root, name) == name else "From a chat"
         tickets.no_secret(root, {"title": name, "steps": list(steps or [])}, "Ticket")
         clean_steps = [" ".join(str(s).split())[:200] for s in (steps or []) if str(s).strip()][:MAX_STEPS]
         if kind == "epic" and not clean_steps:

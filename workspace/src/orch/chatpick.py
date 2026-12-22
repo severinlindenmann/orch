@@ -380,11 +380,11 @@ def _tell(root: Path, pid: str, sender: str, text: str, mid: str) -> bool:
         phones = _phones_of(people.load(root), pid)
     except Exception:  # noqa: BLE001
         return False
-    said = f"{sender} mentioned you in Chat: {text}"[:2000]
+    said = f"{sender} mentioned you in Chat: {text}"
     ok = False
     for ph in phones:
         try:
-            words = relay.chat_wire(root, ph, said)[1]
+            words = relay.chat_wire(root, ph, said)[1][:2000]  # hidden first, then cut: never half a key
             relay._message(root, ph, "text", {"text": words, "general": True}, None, None)
             ok = True
         except Exception as e:  # noqa: BLE001 - one phone that cannot be reached never stops the others

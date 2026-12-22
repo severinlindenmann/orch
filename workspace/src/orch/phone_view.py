@@ -708,6 +708,9 @@ def _clean_full(t: str) -> str:
     return clean_untrusted(t, len(t) * 3 + 16)  # NFC grows a text by at most three times
 
 
+_PICTURE_STARTS = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF8", b"RIFF")
+
+
 def _has_secret(data: bytes, name: str | None = None) -> bool:
     """The file scan is the SAME function as `orch secret scan` (secretscan.find, line by line with the
     detection of redact: patterns, key=value, spaced values, flag values and URL userinfo), so a file the
@@ -717,8 +720,9 @@ def _has_secret(data: bytes, name: str | None = None) -> bool:
     shape, and `name` says how the file is read (program code, a page, a style sheet, a test), as at every
     other file door (secretscan.scan_file, ORCH-4718)."""
     scans = secretscan.passes(data)
-    # a picture with no proof: a label counts only in a run of plain text (#997)
-    coded = len(scans) == 1 and not secretscan._is_utf8_text(data)
+    # a picture's own bytes with no proof: a label counts only in a run of plain text (#997). Never its
+    # unpacked metadata (_meta_readings): that is text, and every line of it is read.
+    coded = len(scans) == 1 and (data.startswith(_PICTURE_STARTS) or data[4:8] == b"ftyp")
     return any(_scrubbed(blob, labels, name, coded) for blob, labels in scans)
 
 

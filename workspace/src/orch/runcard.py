@@ -573,6 +573,9 @@ def _tail(text: str, n: int = TAIL_LINES) -> str:
 
 
 def _log(root: Path, row: dict) -> None:
+    line = " ".join(row.get("argv") or [])
+    if line and (hidden := masked(root, line)) != line:
+        row = {**row, "argv": [hidden]}  # ORCH-4718: a card may hold a password, a log never does (R5.2)
     with contextlib.suppress(OSError):
         d = root / ".orch" / "logs"
         d.mkdir(parents=True, exist_ok=True)

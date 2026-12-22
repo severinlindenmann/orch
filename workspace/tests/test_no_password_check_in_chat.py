@@ -9,7 +9,7 @@ import pytest
 from fakes import WS
 from test_ticket_view import APP_TOKEN, PHONE, PUB, _shared
 
-from orch import chat, chatlist, keystore, net, onesend, phone_view, relay, tickets
+from orch import chat, chatlist, chatpick, keystore, net, onesend, phone_view, relay, runcard, tickets
 from orch.errors import Refused
 
 TOKEN = "ghp_" + "A1b2C3d4E5" * 3
@@ -172,3 +172,26 @@ def test_a_plain_question_goes_to_the_phone_as_before(proj, run, new_ticket, con
     msg = next(m for m in conn.sent if m["type"] == "question")
     assert msg["to"] == "phones" and msg["body"]["options"] == ["a", "b"]
     assert "options" not in net.read_json(relay._asked_path(proj), {})[msg["id"]]
+
+
+def test_a_mention_is_hidden_before_it_is_cut(proj, run, conn, monkeypatch):
+    """A key across the 2000 character cut never leaves as its first half."""
+    monkeypatch.setattr(chatpick, "_phones_of", lambda doc, pid: [PHONE])
+    head = "Ann mentioned you in Chat: "
+    text = "a " * ((1990 - len(head)) // 2) + TOKEN
+    assert chatpick._tell(proj, "p1", "Ann", text, "m_1")
+    sent = conn.sent[-1]["body"]["text"]
+    assert len(sent) <= 2000 and TOKEN[:8] not in sent
+
+
+def test_a_ticket_title_is_checked_before_it_is_cut(proj, run):
+    cid = json.loads(run("chat", "say", "hi", "--by", ME, "--json")[1])["chat"]
+    made = chatlist.make(proj, cid, "ticket", title="a " * 95 + TOKEN, by=ME)
+    assert tickets.load(proj, made["id"])["title"] == "From a chat"
+
+
+def test_the_run_card_log_never_holds_a_password(proj):
+    runcard._log(proj, {"argv": ["echo", TOKEN]})
+    runcard._log(proj, {"argv": ["echo", "hi"]})
+    rows = [json.loads(x) for x in (proj / ".orch/logs/card-runs.jsonl").read_text().splitlines()]
+    assert TOKEN not in json.dumps(rows[0]) and rows[1]["argv"] == ["echo", "hi"]

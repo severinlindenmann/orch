@@ -105,3 +105,8 @@ def test_a_picture_orch_cannot_decode_needs_a_run_of_text():
     odd = b"\x89PNG\r\n\x1a\n" + noise
     assert not phone_view._has_secret(odd + b"\x00\npw=" + b"Zx81q\n\x00" + noise)
     assert phone_view._has_secret(odd + b"\x00password=" + PW.encode() + b"\x00" + noise)
+
+
+def test_a_short_password_in_a_pictures_metadata_is_found():
+    """Metadata is text (a PNG comment: keyword, NUL, words), never read as coded picture data."""
+    assert phone_view._has_secret(b"Comment\x00pw=Zx81q")
