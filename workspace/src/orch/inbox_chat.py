@@ -36,6 +36,7 @@ WHY = {
     "reply": "a reply to it",
     "their_ticket": "their ticket",
     "waiting": "it was waiting on them",
+    "together": "sent together with their request",
     "new": "made a new ticket",
     "chat": "kept in Chat",
     "put": "moved by you",

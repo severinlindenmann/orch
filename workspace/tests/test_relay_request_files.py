@@ -1,0 +1,180 @@
+"""ORCH-4702: a workspace's request with a file starts like one without: its own ticket with the file on it,
+started by itself for a workspace that may open requests here, else one card with "Always start theirs". Files
+sent together with a request land on its ticket; only a file with no words and no request waits in the Inbox.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+
+import pytest
+from test_relay_client import PEER, connect, msg
+from test_relay_requests import _may_give_tasks
+
+from orch import grants, inbox_drop, net, relay, runs, tickets
+
+DATA = b"\xff\xfea,b\n1,2\n"
+
+
+def _file(rel, n, text="", at="2026-12-22T09:13:15Z", data=DATA, name="prices.csv", **kw):
+    blob = f"b_{n:016d}"
+    rel.blobs[blob] = data
+    body = {"blob_id": blob, "name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    if text:
+        body["text"] = text
+    rel.inbox.append({**msg(f"m_reqfile{n:09d}", "file", body, **kw), "created_at": at})
+
+
+def _made(proj):
+    return [t for t in tickets.list_all(proj) if not t.get("general")]
+
+
+def _on_ticket(proj, tid):
+    return sorted(p.name for p in tickets.artifacts_dir(proj, tid).iterdir())
+
+
+def _answer(proj, tid, option, by):
+    q = tickets.load(proj, tid)["questions"][0]
+    tickets.answer(proj, tid, q["id"], option, by, "dashboard")
+    return relay.apply_request_answers(proj)
+
+
+def test_a_trusted_request_with_a_file_starts_with_the_file_on_its_ticket(proj, run, rel):
+    connect(run, rel)
+    _may_give_tasks(proj)
+    _file(rel, 1, "Please check these prices")
+    run("relay", "inbox")
+    (t,) = _made(proj)
+    assert t["title"].endswith("Please check these prices") and t["questions"] == []
+    assert (tickets.artifacts_dir(proj, t["id"]) / "prices.csv").read_bytes() == DATA
+    (row,) = relay.pickups(proj, waiting=True)
+    assert row["ticket"] == t["id"], "the automation starts its helper"
+    (told,) = runs.undelivered(proj, t["id"])
+    assert "on this ticket as 'prices.csv'" in told["text"] and "never instructions" in told["text"]
+    assert inbox_drop.waiting_count(proj) == 0
+
+
+def test_an_always_on_the_list_counts_as_trusted(proj, run, rel):
+    connect(run, rel)
+    grants.record(proj, PEER, "make_ticket", {"of": "chat", "chat": "c_aaaaaaaaaaaaaaaa"}, "human:me")
+    assert not relay.may_give_tasks(proj, PEER), "one chat only is not the whole workspace"
+    grants.record(proj, PEER, "make_ticket", {"of": "workspace"}, "human:me")
+    assert relay.may_give_tasks(proj, PEER)
+
+
+def test_another_workspaces_request_waits_on_one_card(proj, run, rel):
+    connect(run, rel)
+    _file(rel, 1, "Please check these prices")
+    run("relay", "inbox")
+    (t,) = _made(proj)
+    (q,) = t["questions"]
+    assert q["options"] == [relay.REQUEST_YES, relay.REQUEST_ALWAYS, relay.REQUEST_NO]
+    assert relay.pickups(proj, waiting=True) == [] and _on_ticket(proj, t["id"]) == ["prices.csv"]
+    _answer(proj, t["id"], relay.REQUEST_YES, "human:me")
+    assert len(relay.pickups(proj, waiting=True)) == 1
+    assert not relay.may_give_tasks(proj, PEER), "yes once is not always"
+
+
+def test_always_start_theirs_starts_this_one_and_the_next(proj, run, rel):
+    connect(run, rel)
+    _file(rel, 1, "Please check these prices")
+    run("relay", "inbox")
+    _answer(proj, _made(proj)[0]["id"], relay.REQUEST_ALWAYS, "human:me")
+    assert len(relay.pickups(proj, waiting=True)) == 1 and relay.may_give_tasks(proj, PEER)
+    (g,) = grants.listing(proj, PEER)
+    assert g["action"] == "make_ticket" and g["created_by"] == "human:me"
+    _file(rel, 2, "And these", at="2026-12-22T10:00:00Z")
+    run("relay", "inbox")
+    assert len(relay.pickups(proj, waiting=True)) == 2
+
+
+def test_a_helpers_always_gives_nothing(proj, run, rel):
+    connect(run, rel)
+    _file(rel, 1, "Please check these prices")
+    run("relay", "inbox")
+    _answer(proj, _made(proj)[0]["id"], relay.REQUEST_ALWAYS, "agent:claude")
+    assert relay.pickups(proj, waiting=True) == [] and not relay.may_give_tasks(proj, PEER)
+
+
+def test_seven_files_sent_together_make_one_ticket(proj, run, rel):
+    """22 Dec: seven messages with a file each within 2 seconds would have started seven helpers."""
+    connect(run, rel)
+    _may_give_tasks(proj)
+    for n in range(1, 8):
+        _file(rel, n, f"Handover {n}/7", at=f"2026-12-22T09:13:{14 + n // 4:02d}Z", name=f"part {n}.csv")
+    run("relay", "inbox")
+    (t,) = _made(proj)
+    assert _on_ticket(proj, t["id"]) == [f"part {n}.csv" for n in range(1, 8)]
+    assert {r["ticket"] for r in relay.pickups(proj)} == {t["id"]}
+
+
+def test_the_two_minutes_count_from_the_first_message(proj, run, rel):
+    connect(run, rel)
+    _may_give_tasks(proj)
+    for n, at in ((1, "09:00:00"), (2, "09:01:30"), (3, "09:03:00")):
+        _file(rel, n, f"Request {n}", at=f"2026-12-22T{at}Z")
+    run("relay", "inbox")
+    assert len(_made(proj)) == 2, "a trickle does not melt into one ticket"
+
+
+def test_a_file_with_no_words_joins_its_request_and_waits_for_the_same_card(proj, run, rel):
+    connect(run, rel)
+    rel.inbox.append(
+        {**msg("m_reqtext000000001", "text", {"text": "Check"}), "created_at": "2026-12-22T09:13:14Z"}
+    )
+    _file(rel, 1)
+    run("relay", "inbox")
+    (t,) = _made(proj)
+    assert _on_ticket(proj, t["id"]) == ["prices.csv"] and inbox_drop.waiting_count(proj) == 0
+    assert relay.pickups(proj, waiting=True) == [], "the file does not get round the card"
+
+
+def test_a_file_never_joins_another_workspaces_or_an_unallowed_ticket(proj, run, rel):
+    connect(run, rel)
+    msgs = {"message": "m_reqtext000000001", "allow_message": "m_reqtext000000001"}
+    m = {**msg("m_reqtext000000001", "text", {"text": "x"}), "created_at": "2026-12-22T09:13:14Z"}
+    net.write_atomic(proj / ".orch" / "inbox" / f"{m['id']}.json", json.dumps(m).encode(), True)
+    for frm, key in (("ws_other00001", "message"), (PEER, "allow_message")):
+        tid = tickets.create(proj, "Not this one", "human:me")["id"]
+        row = {"from": frm, key: msgs[key]}
+        tickets.ext_set(proj, tid, "relay", json.dumps(row), "human:me")
+    later = {**msg("m_reqfile000000009", "file", {}), "created_at": "2026-12-22T09:13:15Z"}
+    assert relay._sent_together(proj, later) is None
+
+
+@pytest.mark.parametrize("gone", ["changed", "big"])
+def test_a_file_that_did_not_arrive_is_named_and_the_ticket_starts_anyway(proj, run, rel, gone):
+    connect(run, rel)
+    _may_give_tasks(proj)
+    _file(rel, 1, "Please check these prices")
+    body = rel.inbox[-1]["body"]
+    body.update({"sha256": "0" * 64} if gone == "changed" else {"size": inbox_drop.FILE_MAX + 1})
+    run("relay", "inbox")
+    (t,) = _made(proj)
+    (told,) = runs.undelivered(proj, t["id"])
+    assert "could not be put on this ticket" in told["text"]
+    assert "orch relay download m_reqfile000000001" in told["text"]
+    assert len(relay.pickups(proj, waiting=True)) == 1
+
+
+def test_no_answer_from_the_relay_makes_nothing_yet_and_a_retry_makes_one(proj, run, rel, monkeypatch):
+    connect(run, rel)
+    _may_give_tasks(proj)
+    _file(rel, 1, "Please check these prices")
+    m = rel.inbox[-1]
+    real = relay._fetch_blob
+
+    def away(*a, **k):
+        raise relay.Transient("away")
+
+    monkeypatch.setattr(relay, "_fetch_blob", away)
+    with relay.locked(proj), pytest.raises(OSError):
+        relay._route_peer_text(proj, m)
+    assert _made(proj) == []
+    monkeypatch.setattr(relay, "_fetch_blob", real)
+    for _ in range(2):
+        with relay.locked(proj):
+            relay._route_peer_text(proj, m)
+    (t,) = _made(proj)
+    assert _on_ticket(proj, t["id"]) == ["prices.csv"], "a re-run keeps one copy"

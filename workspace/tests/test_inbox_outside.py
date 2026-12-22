@@ -212,7 +212,7 @@ def test_making_an_inbox_address_asks_the_relay_for_one(proj, monkeypatch):
 # ------------------------------------------------------------------ another workspace
 
 
-def test_a_file_from_a_workspace_that_reaches_no_ticket_waits_in_the_inbox(proj, run, rel, starts):
+def test_a_file_from_a_workspace_with_no_words_and_no_request_waits_in_the_inbox(proj, run, rel, starts):
     connect(run, rel)
     data = b"a,b\n1,2\n"
     rel.blobs["b_peerfile00000001"] = data
@@ -221,7 +221,6 @@ def test_a_file_from_a_workspace_that_reaches_no_ticket_waits_in_the_inbox(proj,
         "name": "prices.csv",
         "size": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
-        "text": "Our new prices",
     }
     rel.inbox.append(msg("m_peer000000000001", "file", body))
     out = run("relay", "inbox")[1]
