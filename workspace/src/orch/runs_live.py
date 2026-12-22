@@ -1675,7 +1675,8 @@ ACCOUNT_WAIT = 6.0  # ... and shows its prompt again within this
 
 def account_question(root: Path, rec: dict) -> dict | None:
     """The tool's question "this session belongs to another account" (adapter `live.account_question`) on the
-    visible pane: {"on": the row to choose is the selected one}. None: no such question, or a doubt. The same
+    visible pane: {"on": the row to choose is the selected one, "held": a message sits right above the
+    question, the one that brought it up and was not sent}. None: no such question, or a doubt. The same
     words quoted in the agent's output do not count: the question has its title on a row of its own, the row
     to choose and a selected row under it, its footer at the bottom, and no prompt box below the title."""
     rule = (adapters.load(rec["agent"], root).get("live") or {}).get("account_question")
@@ -1695,7 +1696,9 @@ def account_question(root: Path, rec: dict) -> dict | None:
     selected = [o for ln, o in zip(rows, options, strict=True) if _PROMPT_GLYPH.match(ln)]
     if len(selected) != 1 or not any(o.startswith(rule["choose"]) for o in options):
         return None
-    return {"on": selected[0].startswith(rule["choose"])}
+    above = [ln for ln in lines[: tops[-1]] if not _BORDER.match(ln)][-1:]
+    held = any(_PROMPT_GLYPH.match(ln) and _PROMPT_GLYPH.sub("", ln, count=1).strip() for ln in above)
+    return {"on": selected[0].startswith(rule["choose"]), "held": held}
 
 
 def _account_run(root: Path, tid: str, run: str) -> dict | None:
@@ -1727,15 +1730,17 @@ def answer_account(root: Path, tid: str, run: str, stop=None) -> str | None:
         if not q["on"] or (stop is not None and stop.is_set()) or not _enter(root, tid, QUICK):
             return None
         before = rec.get("live")
+        held = q["held"] or bool(rec.get("submit"))
     _log_submit(root, tid, run, "answered the tool's account question: go on with the account in use")
-    _send_held(root, tid, run, before, stop)
+    _send_held(root, tid, run, before, held, stop)
     label = adapters.load(rec["agent"], root)["label"]
     return f"Answered {label}'s account question: the session goes on with the account in use now."
 
 
-def _send_held(root: Path, tid: str, run: str, before: dict | None, stop=None) -> None:
+def _send_held(root: Path, tid: str, run: str, before: dict | None, held: bool, stop=None) -> None:
     """After the answer: the message that brought the question up was not sent. Still in the box: Enter. An
-    empty box: Up brings it back, then Enter. Nothing is pressed when the tool went on by itself (its hook
+    empty box: Up brings it back, then Enter; only when a message was held back (else Up would bring an old
+    one, sent twice). Nothing is pressed when the tool went on by itself (its hook
     wrote a new state) or the screen is in any doubt. It waits outside the run lock: the hook takes it."""
     time.sleep(ACCOUNT_SETTLE)
     end = time.monotonic() + ACCOUNT_WAIT
@@ -1747,6 +1752,8 @@ def _send_held(root: Path, tid: str, run: str, before: dict | None, stop=None) -
             rule, boxed = _dialog_rule(rec["agent"], root), _prompt_box(rec["agent"], root)
             why = _hold_reason(root, tid, rule, boxed)
             if why is None:
+                if not held:
+                    return
                 tmux(root, "send-keys", "-t", target(tid), "Up", timeout=QUICK)
                 time.sleep(PASTE_DELAY)
                 if _hold_reason(root, tid, rule, boxed) != "text":

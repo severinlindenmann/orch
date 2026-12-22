@@ -143,6 +143,14 @@ def test_keys_that_never_arrive_press_no_enter(proj, helper, screen):
     assert set(screen.keys) == {"Down"} and _said(proj, tid) == []
 
 
+def test_no_old_message_is_sent_again_when_none_was_held_back(proj, helper, screen, monkeypatch):
+    tid, run = helper()
+    real = screen.text
+    monkeypatch.setattr(screen, "text", lambda: real().replace("❯ New input on orch ticket", "● All done."))
+    assert runs_live.answer_account(proj, tid, run)
+    assert screen.keys == ["Down", "Down", "Down", "Enter"] and screen.sent == []
+
+
 def test_a_message_still_in_the_box_is_sent_without_up(proj, helper, screen):
     tid, run = helper()
     screen.resends = True
@@ -251,7 +259,7 @@ tty.setraw(0)
 at, asking, box = 0, True, ""
 def draw():
     if asking:
-        rows = ["  This session belongs to another account", ""]
+        rows = ["❯ held message", B, "  This session belongs to another account", ""]
         rows += [("  ❯ " if i == at else "    ") + o for i, o in enumerate(OPTIONS)]
         rows += ["", "  Enter to confirm · Esc to exit"]
         put = ""
