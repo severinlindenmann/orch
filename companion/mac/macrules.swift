@@ -28,10 +28,19 @@ let macFeatures: [MacFeature] = [
     MacFeature(id: "files_get", title: "Get a file", note: "Copy one file onto the ticket.", actions: ["mac.files_get"], defaultRule: .ask),
     MacFeature(id: "files_put", title: "Put a file", note: "Always into Downloads › From orch.", actions: ["mac.files_put"], defaultRule: .ask),
     MacFeature(id: "clipboard", title: "Clipboard", note: "Put text on it or read it.", actions: ["mac.clipboard_set", "mac.clipboard_get"], defaultRule: .ask),
+    // wave 2 (ORCH-4580): only Off or Ask (every session is allowed on its own card or started by the person)
+    MacFeature(id: "control", title: "Mouse and keyboard", note: "Only in a session you allow, at most 15 minutes.", actions: ["mac.session"], defaultRule: .off),
 ]
 
+/// Actions that act inside a running session (design note ORCH-4660 §3): no rule or card of their own, the session
+/// decides; not counted in the Mac's day limit (the session has its own).
+let macSessionActions: Set<String> = ["mac.control", "mac.screen_read", "mac.session_end"]
+
+/// Features with no "Allowed" choice.
+let macAskOnlyFeatures: Set<String> = ["control"]
+
 /// Every action a workspace may send (message-standard.md §13.3).
-let macActions: Set<String> = Set(macFeatures.flatMap(\.actions) + ["mac.cancel", "mac.check"])
+let macActions: Set<String> = Set(macFeatures.flatMap(\.actions) + ["mac.cancel", "mac.check"]).union(macSessionActions)
 
 func macFeature(for action: String) -> MacFeature? { macFeatures.first { $0.actions.contains(action) } }
 
@@ -185,10 +194,18 @@ func macOutcomeWords(_ a: MacActivity) -> String {
         case "paused": return "Refused: workspace paused"
         case "rate_limited": return "Refused: too many requests today"
         case "locked": return "Refused: Mac locked"
-        default: return "Refused"
+        case "needs_permission": return "Refused: needs Accessibility"
+        case "session_busy": return "Refused: a session is already running"
+        case "never_listed": return "Refused: that app is never allowed"
+        case "app_not_allowed": return "Refused: app or site outside the session"
+        case "unknown_browser": return "Refused: a browser orch cannot check"
+        case "no_ticket": return "Refused: no ticket"
+        case "no_sign": return "Refused: this Companion cannot show the sign yet"
+        default: return a.reason.hasPrefix("stopped_") ? "Refused: the session had ended" : "Refused"
         }
     case ("expired", _): return "No answer in 5 minutes"
     case ("cancelled", _): return "Taken back by the helper"
+    case ("ended", _): return macStopWords(a.reason)
     case ("ran_out", _): return "Ran out before this Mac took it"
     default: return a.outcome
     }
@@ -210,6 +227,10 @@ func macActionWords(_ action: String) -> String {
     case "mac.clipboard_set": return "to put text on the clipboard"
     case "mac.clipboard_get": return "what is on the clipboard"
     case "mac.tell": return "to show you a message"
+    case "mac.session": return "to use your mouse and keyboard"
+    case "mac.control": return "mouse and keyboard steps"
+    case "mac.screen_read": return "to read the front window"
+    case "mac.session_end": return "to end its session"
     default: return action
     }
 }
@@ -311,7 +332,8 @@ func macLogicSelftest() -> Int {
               "mac.files_get", "mac.files_put", "mac.clipboard_set", "mac.clipboard_get"] {
         check(d(a) == .ask, "\(a) asks by default")
     }
-    check(Set(macFeatures.flatMap(\.actions)).count == 13, "13 actions")
+    check(Set(macFeatures.flatMap(\.actions)).count == 14, "14 actions with a rule (wave 2: mac.session)")
+    check(d("mac.session") == .refuse(decided: "off", reason: "off"), "mouse and keyboard is off by default")
     check(d("mac.cancel") == .allow(decided: "rule") && d("mac.check") == .allow(decided: "rule"), "cancel and check always")
     var off = s; off.on = false
     check(d("mac.status", off) == .refuse(decided: "off", reason: "off"), "master switch off")

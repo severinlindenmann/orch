@@ -754,3 +754,13 @@ def test_a_text_file_is_still_read_and_a_secret_in_it_still_stops_the_send(proj,
         with pytest.raises(Refused, match="nothing was sent"):
             relay_problems.share(proj, made["ref"], looked=looked)
     assert not srv.problems and not srv.blobs
+
+
+def test_a_file_from_this_mac_added_to_a_report_stays_on_the_workspace(proj):
+    from orch import macheld
+
+    shot = b"\x89PNG\r\n\x1a\n from the Mac"
+    macheld.add(proj, shot)
+    made = make(proj, files=[("screen.png", shot)])
+    with pytest.raises(Refused, match="came from your Mac"):
+        relay_problems.scan(proj, Path(made["path"]))

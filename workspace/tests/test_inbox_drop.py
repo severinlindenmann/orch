@@ -461,3 +461,35 @@ def test_a_phone_drop_stops_fetching_at_20_files(proj):
     assert len(fetched) == inbox_drop.PARTS_MAX and len(r["items"]) == inbox_drop.PARTS_MAX + 1
     words = next(x["id"] for x in r["items"] if "name" not in x)
     assert "10 more files were not taken" in inbox_drop._message(proj, words)["body"]["text"]
+
+
+# ------------------------------------------------------------------ any type of file (ORCH-4692)
+
+ZIP = b"PK\x03\x04handover"
+
+
+def test_a_person_puts_a_zip_from_another_workspace_on_a_ticket(proj):
+    tid = _ticket(proj, "Handover")
+    r = inbox_drop.drop(proj, [("werkhof.zip", ZIP)], source="workspace", frm="Werkhof", by=ME)
+    res = inbox_drop.put(proj, [r["items"][0]["id"]], tid, how="person", by=ME)
+    assert res["files"] == ["werkhof.zip"] and res["failed"] == []
+    assert (tickets.artifacts_path(proj, tid) / "werkhof.zip").read_bytes() == ZIP
+
+
+def test_an_outside_zip_no_person_put_waits_and_the_persons_own_does_not(proj):
+    tid = _ticket(proj, "Handover")
+    out = inbox_drop.drop(proj, [("a.zip", ZIP)], source="workspace", frm="Werkhof", by=ME)
+    with pytest.raises(Refused, match="cannot be attached"):
+        inbox_drop.put(proj, [out["items"][0]["id"]], tid, how="agent", by="agent:x")
+    assert _row(proj, out["items"][0]["id"])["ticket"] is None
+    own = inbox_drop.drop(proj, [("b.zip", ZIP)], by=ME)
+    res = inbox_drop.put(proj, [own["items"][0]["id"]], tid, how="agent", by="agent:x")
+    assert res["files"] == ["b.zip"]
+
+
+def test_a_program_stays_in_the_inbox_and_the_whole_reason_is_shown(proj):
+    tid = _ticket(proj, "Handover")
+    r = inbox_drop.drop(proj, [("setup.exe", b"MZ")], by=ME)
+    with pytest.raises(Refused, match=r"zip the file\.\)$"):
+        inbox_drop.put(proj, [r["items"][0]["id"]], tid, how="person", by=ME)
+    assert _row(proj, r["items"][0]["id"])["ticket"] is None

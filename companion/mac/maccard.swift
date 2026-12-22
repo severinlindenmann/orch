@@ -26,6 +26,7 @@ func macCardQuestion(_ a: MacAsk) -> String {
     case "mac.clipboard_set": return "Put text on the clipboard?"
     case "mac.clipboard_get": return "Read the clipboard?"
     case "mac.tell": return "Show a message from a helper?"
+    case "mac.session": return "Let a helper use your mouse and keyboard?"
     default: return "Use this Mac?"
     }
 }
@@ -45,6 +46,17 @@ func macCardRows(_ a: MacAsk) -> [(String, String)] {
     case "mac.open_url": rows.append(("Link", a.what))
     case "mac.files_put": rows.append(("Goes to", a.what))
     case "mac.clipboard_set": rows.append(("Text", a.what))
+    case "mac.session":
+        // ORCH-4580: the apps by the name and place Launch Services knows, never the helper's words
+        guard let x = a.session else { break }
+        rows.append(("For", "\(x.minutes) minutes. Any move of yours stops it."))
+        for b in x.apps {
+            let place = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b).map { ($0.path as NSString).deletingLastPathComponent }
+            rows.append(("App", place.map { "\(macAppName(b)) (\($0))" } ?? "\(b) (not on this Mac)"))
+            if macMacroApps.contains(b) { rows.append(("", "\(macAppName(b)) can run macros.")) }
+        }
+        if !x.sites.isEmpty { rows.append(("Sites", x.sites.joined(separator: ", "))) }
+        if !x.why.isEmpty { rows.append(("Why", x.why)) }
     case "mac.screenshot": rows.append(("What", "\(a.what.prefix(1).uppercased() + a.what.dropFirst()). You see the picture before it is sent."))
     default: if !a.what.isEmpty { rows.append(("What", a.what)) }
     }

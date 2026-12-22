@@ -1,7 +1,8 @@
 //! Companion uses my Mac, end to end with the real app (ORCH-4451): the relay of this crate, orch Companion's Mac part
 //! (`orch-companion --mac-agent`, plain test keys) and a workspace played by this test. Companion signs in with
 //! password and authenticator code, lists the workspace, ticks it after the two-code key check, takes a request from
-//! its stream, asks on its card, and sends signed and sealed answers back.
+//! its stream, asks on its card, and sends signed and sealed answers back. Then wave 2 (ORCH-4580): a watched session
+//! on a test Mac, steps, a screen read, and the stops on the owner's move and the lock.
 //! Runs only when ORCH_COMPANION_BIN names a built app binary (macOS: `companion/mac/build.sh`, then
 //! `ORCH_COMPANION_BIN=".../orch Companion.app/Contents/MacOS/orch-companion" cargo test --test mac_companion`).
 mod common;
@@ -647,5 +648,226 @@ async fn companion_signs_in_ticks_after_the_codes_and_asks_on_its_card() {
         ["You said No", "Allowed by your rule", "Refused: turned off"],
         "{a}"
     );
+
+    // 8. wave 2 (ORCH-4580): mouse and keyboard in a watched session. The app runs a test Mac (no event is posted or
+    // listened to on the computer running the test); relay, sealing, the card, the session and its stops are real.
+    let opened = |res: &Value, action: &str| -> Value {
+        let sealed = unb64(res["sealed"]["inline"].as_str().expect("sealed"));
+        let pt = open(
+            &ws.seal,
+            &info("res", res["id"].as_str().unwrap(), &mac, &ws.w.id, action),
+            &sealed,
+        )
+        .expect("opens");
+        let n = u32::from_be_bytes(pt[..4].try_into().unwrap()) as usize;
+        serde_json::from_slice(&pt[4..4 + n]).unwrap()
+    };
+    let numbers = "com.apple.iWork.Numbers";
+    let (_, _) = ws
+        .ask(
+            &t,
+            &mac,
+            &mac_seal,
+            "mac.session",
+            json!({"minutes": 5, "apps": [numbers]}),
+        )
+        .await;
+    let res = ws.next(&t, "res").await;
+    assert_eq!(
+        (res["status"].as_str(), res["decided"].as_str()),
+        (Some("refused"), Some("off")),
+        "off until the person turns it on"
+    );
+    app.say("rule control ask").await;
+    app.wait("ok").await;
+    let (id, _) = ws
+        .ask(
+            &t,
+            &mac,
+            &mac_seal,
+            "mac.session",
+            json!({"minutes": 5, "apps": [numbers], "why": "Fill the offer prices"}),
+        )
+        .await;
+    let card = app.wait("card").await;
+    assert_eq!(
+        (
+            card["card"]["request"].as_str(),
+            card["card"]["action"].as_str()
+        ),
+        (Some(id.as_str()), Some("mac.session"))
+    );
+    app.say(&format!("answer {id} once")).await;
+    let started = app.wait("session").await["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let res = ws.next(&t, "res").await;
+    assert_eq!(res["status"], "done", "{res}");
+    let body = opened(&res, "mac.session");
+    assert_eq!(body["sid"].as_str(), Some(started.as_str()));
+    assert_eq!(
+        body["apps"][0],
+        numbers.to_lowercase(),
+        "bundle ids are kept in lower case"
+    );
+
+    // the helper reads the screen, clicks and types; a token on the screen is hidden on the Mac
+    let (_, _) = ws
+        .ask(
+            &t,
+            &mac,
+            &mac_seal,
+            "mac.screen_read",
+            json!({"sid": started}),
+        )
+        .await;
+    let res = ws.next(&t, "res").await;
+    let screen = opened(&res, "mac.screen_read");
+    assert_eq!(screen["items"][0]["el"], "e1");
+    assert_eq!(screen["items"][1]["value"], "token [hidden]", "{screen}");
+    let t0 = std::time::Instant::now();
+    let (_, _) = ws.ask(&t, &mac, &mac_seal, "mac.control", json!({"sid": started, "steps": [{"click": {"el": "e1"}}, {"type": "1250"}, {"press": "return"}]})).await;
+    let res = ws.next(&t, "res").await;
+    let round_trip = t0.elapsed();
+    assert_eq!(res["status"], "done", "{res}");
+    assert_eq!(opened(&res, "mac.control")["done"], 3);
+    eprintln!("round trip of one batch of steps (relay, Mac, signed answer): {round_trip:?}");
+    app.say("posted").await;
+    let posted = app.wait("posted").await;
+    assert_eq!(posted["posted"].as_array().unwrap().len(), 3, "{posted}");
+    assert_eq!(posted["posted"][1], "type 1250");
+
+    // refused: a wrong session id, a key outside the allowlist, another ticket's session
+    let (_, _) = ws
+        .ask(
+            &t,
+            &mac,
+            &mac_seal,
+            "mac.control",
+            json!({"sid": format!("ms_{}", crockford26()), "steps": [{"type": "x"}]}),
+        )
+        .await;
+    let res = ws.next(&t, "res").await;
+    assert_eq!(
+        (res["status"].as_str(), res["reason"].as_str()),
+        (Some("refused"), Some("no_session"))
+    );
+    let (_, _) = ws
+        .ask(
+            &t,
+            &mac,
+            &mac_seal,
+            "mac.control",
+            json!({"sid": started, "steps": [{"press": "cmd+q"}]}),
+        )
+        .await;
+    let res = ws.next(&t, "res").await;
+    assert_eq!(
+        (res["status"].as_str(), res["reason"].as_str()),
+        (Some("failed"), Some("bad_args"))
+    );
+
+    // the owner's hand: a tiny move is noise, a real move stops the session at once
+    app.say("owner move 1 1").await;
+    assert_eq!(app.wait("owner").await["stop"], "");
+    app.say("owner move 6 2").await;
+    // the stop reaches the bar (Resume offered) before the move's own line
+    assert_eq!(
+        app.wait("stopped").await["stopped"],
+        "owner_input",
+        "Resume is offered"
+    );
+    assert_eq!(app.wait("owner").await["stop"], "owner_input");
+    let (_, _) = ws
+        .ask(
+            &t,
+            &mac,
+            &mac_seal,
+            "mac.control",
+            json!({"sid": started, "steps": [{"type": "2"}]}),
+        )
+        .await;
+    let res = ws.next(&t, "res").await;
+    assert_eq!(
+        (res["status"].as_str(), res["reason"].as_str()),
+        (Some("refused"), Some("stopped_owner_input"))
+    );
+    app.say("posted").await;
+    assert_eq!(
+        app.wait("posted").await["posted"].as_array().unwrap().len(),
+        3,
+        "nothing more was posted"
+    );
+
+    // the owner resumes within 30 s; locking the Mac ends it for good
+    app.say("resume").await;
+    assert_eq!(app.wait("resumed").await["resumed"], true);
+    tokio::time::sleep(Duration::from_millis(150)).await; // the calm check: 100 ms after the owner's last input
+    let (_, _) = ws
+        .ask(
+            &t,
+            &mac,
+            &mac_seal,
+            "mac.control",
+            json!({"sid": started, "steps": [{"type": "2"}]}),
+        )
+        .await;
+    assert_eq!(ws.next(&t, "res").await["status"], "done");
+    app.say("lock").await;
+    app.wait("ok").await;
+    let (_, _) = ws
+        .ask(
+            &t,
+            &mac,
+            &mac_seal,
+            "mac.control",
+            json!({"sid": started, "steps": [{"type": "3"}]}),
+        )
+        .await;
+    let res = ws.next(&t, "res").await;
+    assert_eq!(
+        (res["status"].as_str(), res["reason"].as_str()),
+        (Some("refused"), Some("stopped_locked"))
+    );
+    app.say("resume").await;
+    assert_eq!(
+        app.wait("resumed").await["resumed"],
+        false,
+        "a lock cannot be resumed"
+    );
+
+    // a browser orch cannot read the tab of is refused before any card (review ORCH-4663)
+    let (_, _) = ws
+        .ask(
+            &t,
+            &mac,
+            &mac_seal,
+            "mac.session",
+            json!({"minutes": 5, "apps": ["org.test.browser.zen"]}),
+        )
+        .await;
+    let res = ws.next(&t, "res").await;
+    assert_eq!(
+        (res["status"].as_str(), res["reason"].as_str()),
+        (Some("refused"), Some("unknown_browser"))
+    );
+
+    // Activity: the session and its end are written down
+    app.say("activity").await;
+    let a = app.wait("activity").await;
+    let acts: Vec<(&str, &str)> = a["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| {
+            (
+                l["action"].as_str().unwrap(),
+                l["outcome"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert!(acts.contains(&("mac.session", "done")), "{a}");
+    assert!(acts.contains(&("mac.session", "ended")), "{a}");
     app.say("quit").await;
 }

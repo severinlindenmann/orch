@@ -157,6 +157,7 @@ KIT_TYPES = {
     ".md": "text/plain; charset=utf-8",
     ".json": "application/json",
     ".csv": "text/csv; charset=utf-8",
+    ".ipynb": "text/plain; charset=utf-8",
     ".txt": "text/plain; charset=utf-8",
     ".webm": "video/webm",
     ".wav": "audio/wav",
@@ -3312,6 +3313,19 @@ def act_reply(body: dict, extra) -> dict:
         sid = extra["space"].get("id")  # ORCH-4224: the page opens the new space
         if isinstance(sid, str) and re.fullmatch(r"s_[a-z0-9]{6,16}", sid):
             reply["space"] = {"id": sid}
+    if body.get("op") == "space.run" and isinstance(extra, dict) and isinstance(extra.get("items"), list):
+        # ORCH-4502: what each one did (started, waits for a free helper, waits for another), for the toast and rows
+        reply["run_now"] = {
+            "items": [
+                {
+                    "item": str(x.get("item"))[:20],
+                    "key": str(x.get("key") or "")[:40],
+                    "state": x.get("state") if x.get("state") in ("started", "line", "after") else "line",
+                }
+                for x in extra["items"][:20]
+                if isinstance(x, dict)
+            ]
+        }
     if (
         body.get("op") == "run.start"
         and isinstance(extra, dict)

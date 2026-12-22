@@ -82,7 +82,7 @@ When you see `New input on orch ticket <id>` or `Your task for orch ticket <id> 
 See what a run is doing with `orch run status <id>`; a person can send you a message with `orch run send <id> "<text>"`.
 New information for a running or idle helper always goes with `orch run send <id> "<text>"`; `orch run start <id> --text` is only the first brief of a new start.
 Every run at once: `orch run list` (signal `idle` = at its prompt with nothing running, `waiting` = on a person, a time or a command such as a CI watcher); the last lines of a live screen: `orch run screen <id>` (read-only).
-A live helper that stops at its prompt with open steps (no question, no wait, nothing running) is sent on by its own session within a minute, with no repeat set up. Look after every helper in one pass (for a script that repeats): `orch run tend` ends sessions whose ticket is finished or only waits, sends on a helper that stopped with open steps within a minute (the second time the ticket moves up to Opus), reminds any other helper idle 20 minutes once, starts it fresh when it is still idle 10 minutes later, and starts tickets waiting in line; `--dry-run` only says what it would do. Put a ticket in line with a priority: `orch run start <id> --priority high|normal|low` (used when every slot is taken).
+A live helper that stops at its prompt with open steps (no question, no wait, nothing running) is sent on by its own session within a minute, with no repeat set up. Look after every helper in one pass (for a script that repeats): `orch run tend` ends sessions whose ticket is finished or only waits, sends on a helper that stopped with open steps within a minute (the second time the ticket moves up to Opus), reminds any other helper idle 20 minutes once, starts it fresh when it is still idle 10 minutes later, answers the tool's question about a switched account (go on with the account in use now), and starts tickets waiting in line; `--dry-run` only says what it would do. Put a ticket in line with a priority: `orch run start <id> --priority high|normal|low` (used when every slot is taken).
 The dispatcher (only when the owner turned on `workflow.dispatcher`): the same pass starts more helpers up to a target that follows the weekly budget pace of the account helpers use now (aiming at `workflow.budget_cap_percent`, default 100) and the computer's load (`workflow.dispatcher_helpers` while on pace), high priority tickets first and low last, then Factory run work, Ready, then Backlog tickets; tickets with a question, a wait, a schedule or a person as owner are left alone.
 The Reviewer (for a script that repeats, only when the person turned on `workflow.reviewer`): `orch review tend` marks a ticket in Review Done for the person when its pull requests are merged with green checks, every task has evidence and the change is small; bigger changes, or a part of Done when that no task covers, stay in Review with one line why; `--dry-run` only says it. When the person also turned on `workflow.reviewer_answers`, the same pass answers a plain question for them with your recommended option after 30 minutes, unless it names concept, words, look, money, production or something that cannot be undone; so recommend the option you would pick. What it accepted and answered: `orch review accepted [--since yesterday]`. In Reviewer mode "propose" (`workflow.reviewer_mode`, set by the person) nothing closes by itself: the pass writes "The Reviewer proposes to accept" or "... to send it back" and the person clicks on Review.
 Its second look (only when the person also turned on `workflow.reviewer_look`): bigger work it leaves waits in line, and one helper on the small model checks each Done-when part and the pictures, then decides each ticket with `orch review verdict <ticket> accept|back|leave "<one line>" --point "<point>: shown"` (only for tickets in that line; never for your own ticket).
@@ -155,6 +155,8 @@ a command and names the workflow. Only the person changes the setting.
     orch space remove "<space>" <ticket|d1>   # a ticket leaves the space (stays a ticket); a to-do is deleted
     orch space notes "<space>" "<text>" --add   # also: orch space edit, orch space finish, orch space reopen
     orch space send "<space>" <ticket|d1> [--model sonnet]   # send a helper off on it (a to-do becomes a ticket first)
+    orch space run "<space>" d1 d2 d3 --after d2=d1  # start together; d2 starts after d1 reaches Review
+    orch space unrun "<space>" <ticket>             # take a waiting ticket out before it starts
     orch space hold "<space>" <ticket> ...   # the space's lead takes tickets; run it again within 30 min to keep them
     orch space release "<space>" [<ticket>]   # the lead lets one or all go (finished tickets go by themselves)
 
@@ -232,10 +234,10 @@ To keep a text file, a picture or a file you made (pptx, docx, xlsx, pdf) with a
 
 **The work needs a bigger model**
 
-orch starts a ticket on Opus unless it is clearly a small, mechanical fix (a typo, a word, a label, one
-line), which starts on Sonnet; design, look, layout, concept, security and feature work always start on
-Opus, and the ticket shows in one line why. When your plan shows design, security or several parts, or you
-failed twice at the same problem, move the ticket up; one history line says why:
+orch starts every ticket on Sonnet. It picks Opus itself only when the kind of work is a draft or design, the
+ticket holds several tickets, or its plan has 8 or more open tasks; the ticket shows in one line why. Once your
+tasks are written, judge the plan yourself: when the work itself is design, security or several parts, or you
+failed twice at the same problem, move the ticket up (a word in the text is no reason); one history line says why:
 
     orch ticket model <id> up --why "<what makes it hard, a few plain words>"
 
@@ -360,6 +362,16 @@ time just to look whether a pull request merged or a ticket finished: every such
 Told to stand down or to stay out of a ticket: stop working on it and say so in one line. While another live
 session works on that ticket, orch sends you no reminders and starts no second helper on it. When nobody else
 does, mark it: `orch wait <id> --on "external:<who does it>"` (quiet, no reminders until it is cleared).
+
+**Take turns on a shared thing** (a signed-in browser, a mailbox, an app other helpers also change)
+
+    orch lock take browser:<name> --ticket <id>   # waits up to 90 s for its turn; exit 2 = still taken: do other steps, try again
+    orch lock free browser:<name>                 # right after the step, not at the end of the ticket
+    orch lock list                                # what is in use now; use the name that is already there
+
+Names: `browser:<name>`, `mailbox:<name>`, `deploy:<app>`. Take `deploy:<app>` before your first edit of an app's shared
+files and keep it until the deploy is out, so nobody ships your half-done files. A lock ends by itself after 15 minutes
+(`--for 1h`, at most 2h; take it again to keep it), when your session ends or when the ticket goes to Review.
 
 **Sub-tickets**
 
