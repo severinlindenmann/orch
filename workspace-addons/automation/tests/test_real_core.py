@@ -50,7 +50,19 @@ def folder():
     base.mkdir(exist_ok=True)
     d = Path(tempfile.mkdtemp(prefix="automation-", dir=base))
     yield d
+    (d / "go").touch()  # a helper still waiting may end now
+    end = time.monotonic() + 30
+    while (left := _at_work(d)) and time.monotonic() < end:
+        time.sleep(0.2)
     shutil.rmtree(d, ignore_errors=True)
+    assert not left, f"still at work after the test: {left}"
+
+
+def _at_work(folder: Path) -> list[str]:
+    """The programs started from this folder (its Python, orch and agent.sh) that have not ended yet: one that
+    still writes would bring the removed folder back."""
+    out = subprocess.run(["ps", "-axo", "pid=,args="], capture_output=True, text=True, check=True).stdout
+    return [x.strip() for x in out.splitlines() if str(folder) in x]
 
 
 def _installed(folder: Path) -> str:
