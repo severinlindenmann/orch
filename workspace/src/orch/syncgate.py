@@ -147,7 +147,7 @@ def _looks_like_orch(pid: int) -> bool:
 def _cmd_is_orch(cmd: str) -> bool:
     """The orch program, or an add-on of it. The sync step itself runs in an add-on's process, started as
     `python -P -m orch_sync ...` (addons.command) or by its script `orch-sync`: read as "not orch", its live
-    gate counted as left behind on macOS and Linux, so writers passed it and a second step took it over."""
+    hold counted as left behind on macOS and Linux, so writers passed it and a second step took it over."""
     toks = cmd.split()
     if any(_ORCH_PROGRAM.fullmatch(re.split(r"[\\/]", t)[-1]) for t in toks):
         return True  # the orch program itself (tool script or pipx/uv shim), or an add-on's script

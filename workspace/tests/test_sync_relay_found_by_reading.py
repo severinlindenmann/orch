@@ -1,4 +1,4 @@
-"""ORCH-5037: six bugs of the sync gate and the relay client found by reading, one test each (each failed
+"""ORCH-5037: six bugs of the sync step's write hold (syncgate) and the relay client found by reading, one test each (each failed
 on develop before its fix)."""
 
 import json
@@ -35,7 +35,7 @@ def _away(*_a):
     raise e
 
 
-# 1. the sync gate: the sync add-on's own process counts as orch ----------------------------------
+# 1. syncgate: the sync add-on's own process counts as orch ----------------------------------
 
 
 @pytest.mark.parametrize(
@@ -54,9 +54,9 @@ def test_an_add_on_of_orch_counts_as_orch(cmd, want):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows reads no command line: every live holder counts")
-def test_the_gate_of_a_running_sync_add_on_is_live(tmp_path):
-    """The sync step holds the gate from the add-on's process (`python -P -m orch_sync`). Its gate was judged
-    left behind, so other writers went on writing into the merge."""
+def test_the_hold_of_a_running_sync_add_on_is_live(tmp_path):
+    """The sync step holds the write hold from the add-on's process (`python -P -m orch_sync`). Its hold was
+    judged left behind, so other writers went on writing into the merge."""
     pkg = tmp_path / "lib" / "orch_sync"
     pkg.mkdir(parents=True)
     (pkg / "__main__.py").write_text("import time\nprint('up', flush=True)\ntime.sleep(60)\n")
@@ -69,14 +69,14 @@ def test_the_gate_of_a_running_sync_add_on_is_live(tmp_path):
     try:
         assert p.stdout.readline().strip() == b"up"
         start = procs.pid_started(p.pid)
-        gate = syncgate.gate_path(root)
-        gate.parent.mkdir(parents=True)
-        gate.write_text(json.dumps({"pid": p.pid, "start_time": start, "step_id": "s1"}))
+        held = syncgate.gate_path(root)
+        held.parent.mkdir(parents=True)
+        held.write_text(json.dumps({"pid": p.pid, "start_time": start, "step_id": "s1"}))
         step = syncgate.step_path(root, "s1")
         step.parent.mkdir(parents=True)
         step.write_text(json.dumps({"pid": p.pid, "step_id": "s1"}))
         assert syncgate.live_holder(root) is not None
-        assert syncgate.clear_stale(root) is False and gate.exists()
+        assert syncgate.clear_stale(root) is False and held.exists()
     finally:
         p.kill()
         p.wait()
