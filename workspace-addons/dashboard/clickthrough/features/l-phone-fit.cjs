@@ -64,8 +64,12 @@ module.exports = {
     const pill = page.locator('main summary.pill').first();
     await pill.waitFor({ timeout: 15000 });
     const hits = await pill.evaluate(el => {
+      const dock = document.getElementById('live-dock');  // a Live pane another click-through left open lies over the page
+      if (dock) dock.style.visibility = 'hidden';
       const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.bottom;
-      return [2, -12, -37].map(d => { const at = document.elementFromPoint(x, y + d); return at === el || el.contains(at) ? 'ok' : (at?.outerHTML || 'nothing').slice(0, 80); });
+      const got = [2, -12, -37].map(d => { const at = document.elementFromPoint(x, y + d); return at === el || el.contains(at) ? 'ok' : (at?.outerHTML || 'nothing').slice(0, 80); });
+      if (dock) dock.style.visibility = '';
+      return got;
     });
     if (hits.some(h => h !== 'ok')) problems.push('390 #ticket: the state is not 44 px to tap: ' + JSON.stringify(hits));
     await shot('ticket-state');
