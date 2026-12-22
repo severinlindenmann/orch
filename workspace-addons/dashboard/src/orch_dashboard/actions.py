@@ -2969,10 +2969,11 @@ def _is_terminal(root: Path | None, args: dict) -> bool:
         return False
 
 
-# ORCH-5001: a card orch or an add-on made itself (its kind is "<maker>:<what>": an update, an allow for another
-# workspace, a rule to turn on) acts on the setup when it is answered, so it is the owner's like the button that
-# does the same. A helper's own question (no such kind) is work on a ticket. The list says which made cards
-# everyone may answer; a kind nobody put here is the owner's.
+# ORCH-5001: a card orch or an add-on made itself acts on the setup when it is answered (an update, an allow for
+# another workspace, a rule to turn on, a release to production), so it is the owner's like the button that does the
+# same. Such a card has a kind "<maker>:<what>", or one of orch's own programs asked it (anyone who is not a
+# helper's tool). A helper's own question is work on a ticket. The list says which made cards everyone may answer;
+# a kind nobody put here is the owner's.
 EVERYONE_CARD_KINDS = frozenset({"wait:start-when"})  # when a ticket starts: a ticket's own field
 CARD_OPS = frozenset({"answer", "review.answer", "question.discard"})
 CARD_OWNER_ONLY = (
@@ -2995,7 +2996,26 @@ def _owners_card(root: Path | None, op: str, a: dict) -> bool:
     except Exception:  # noqa: BLE001 - no such ticket or card, or a file that cannot be read
         return True
     kind = q.get("kind")
-    return isinstance(kind, str) and ":" in kind and kind not in EVERYONE_CARD_KINDS
+    if isinstance(kind, str) and kind in EVERYONE_CARD_KINDS:
+        return False
+    return (isinstance(kind, str) and ":" in kind) or not _helper_asked(root, q.get("asked_by"))
+
+
+def _helper_asked(root: Path, by) -> bool:
+    """Did a helper (an agent tool this workspace knows) or a person ask this card, or was the asker not kept?
+    False for one of orch's own programs, whose cards act on the setup."""
+    if not isinstance(by, str) or not by.startswith("agent:"):
+        return True
+    name = by.removeprefix("agent:")
+    if name == "unknown":  # a helper whose tool orch does not recognise (tickets._helper_tool)
+        return True
+    try:
+        from orch import adapters
+
+        adapters.load(name, root)
+    except Exception:  # noqa: BLE001 - no agent tool of that name here: a program of orch
+        return False
+    return True
 
 
 def everyone_may(op, args, root: Path | None = None) -> bool:

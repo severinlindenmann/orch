@@ -297,8 +297,14 @@ def _cards(root):
 
     tid = tickets.create(root, "Cards", "human:t")["id"]
     ids = {}
-    for name, kind in (("plain", None), ("setup", "update:request"), ("field", "wait:start-when")):
-        _, q = tickets.ask(root, tid, f"{name}?", ["Yes", "No"], None, "agent:claude", kind=kind)
+    for name, kind, by in (
+        ("plain", None, "agent:claude"),
+        ("setup", "update:request", "agent:claude"),
+        ("field", "wait:start-when", "agent:helper-watcher"),
+        ("program", None, "agent:release-keeper"),  # "Deploy it to production now?" has no kind
+        ("person", None, "human:t"),
+    ):
+        _, q = tickets.ask(root, tid, f"{name}?", ["Yes", "No"], None, by, kind=kind)
         ids[name] = q["id"]
     return tid, ids
 
@@ -318,7 +324,11 @@ def test_a_card_that_changes_the_setup_is_the_owners(live, op):  # noqa: F811
     args = CARD_ARGS[op]
     assert actions.everyone_may(op, args(tid, ids["plain"]), root) is True
     assert actions.everyone_may(op, args(tid, ids["field"]), root) is True
+    assert actions.everyone_may(op, args(tid, ids["person"]), root) is True
     assert actions.everyone_may(op, args(tid, ids["setup"]), root) is False
+    assert actions.everyone_may(op, args(tid, ids["program"]), root) is False, (
+        "a card one of orch's programs asked"
+    )
     assert actions.everyone_may(op, args(tid, "q99"), root) is False, "a card that cannot be read"
     assert actions.everyone_may(op, args("t_nosuch1", "q1"), root) is False
     assert actions.everyone_may(op, args(tid, ids["setup"])) is False, "no workspace to look it up in"
