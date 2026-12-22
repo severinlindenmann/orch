@@ -45,6 +45,9 @@
   Check sign-in show as off ("Off for helpers here, like all account connectors"). The tab's intro line says add once (orch mcp add)
   and sign in once (orch mcp signin). Demo: playwright (no sign-in needed), CRM (sign in again), the switch off, Gmail off.
 
+- ORCH-4622 (orch mcp import): a program that opens its own browser to sign in shows "Signs in on this computer" as its
+  line and under Sign-in in the panel; nothing to press. Demo: Groceries.
+
 - ORCH-4715 (personal skills in shared workspaces): from the second person on, this computer's skills are off for helpers
   here; each keeps its normal switch. A new row "Claude account skills" (In your Claude account, last in the list) is
   the one switch for the skills of the signed-in account, off by default. It shows only while personal skills are off

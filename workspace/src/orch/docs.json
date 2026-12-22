@@ -1232,6 +1232,7 @@
    "good": [
     "A helper can add a server, but only a person gives the OK and signs in.",
     "A tool's own account connectors (from its web account) are off in helper runs until you turn them on on the Skills page.",
+    "A server set up inside a helper tool can move in with its key. The tool's own copy still works outside orch until you remove it there.",
     "The Skills page shows each server's source, its one sign-in state and which tools get it."
    ],
    "related": [
@@ -1248,6 +1249,10 @@
      [
       "orch mcp add <name> --url <address> --block <tool>",
       "leave single tools out, for example to keep a drive read-only"
+      ],
+      [
+      "orch mcp import <name>",
+      "move a server set up inside a helper tool into this workspace"
      ],
      [
       "orch mcp ok <name> --seen <version>",

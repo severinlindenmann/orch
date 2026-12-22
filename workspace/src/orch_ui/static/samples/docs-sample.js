@@ -1237,13 +1237,13 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "Opens its own local address for each helper run and stands between the helper and the servers",
-     "detail": "It adds the sign-in to each call, renews it during the run and refuses blocked tools. The helper never gets the sign-in.",
+     "text": "At every helper start, hands the list and a fresh sign-in to the tool",
+     "detail": "Each tool that can take them gets both; the Skills page names a tool that cannot.",
      "decision": true,
      "branch": [
       {
        "if": "The sign-in ran out and cannot be renewed",
-       "then": "The ticket and the helper are told that a person signs in again"
+       "then": "The start writes on the ticket to sign in again"
       },
       {
        "if": "The tool has servers of its own or of your account",
@@ -1253,13 +1253,14 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "helper",
-     "text": "Uses the servers; orch notes each call without its contents",
+     "text": "Uses the servers it got, with the one sign-in",
      "end": true
     }
    ],
    "good": [
     "A helper can add a server, but only a person gives the OK and signs in.",
     "A tool's own account connectors (from its web account) are off in helper runs until you turn them on on the Skills page.",
+    "A server set up inside a helper tool can move in with its key. The tool's own copy still works outside orch until you remove it there.",
     "The Skills page shows each server's source, its one sign-in state and which tools get it."
    ],
    "related": [
@@ -1274,8 +1275,8 @@ window.DOCS_SAMPLE = {
       "add a server once; a program goes after two dashes"
      ],
      [
-      "orch mcp add <name> --url <address> --block <tool>",
-      "leave single tools out, for example to keep a drive read-only"
+      "orch mcp import <name>",
+      "move a server set up inside a helper tool into this workspace"
      ],
      [
       "orch mcp ok <name> --seen <version>",
@@ -1288,10 +1289,6 @@ window.DOCS_SAMPLE = {
      [
       "orch mcp list",
       "what helpers get, with each sign-in state"
-     ],
-     [
-      "orch mcp log --ticket <id>",
-      "which helper used which tool, and what was refused"
      ]
     ],
     "files": [
@@ -1302,10 +1299,6 @@ window.DOCS_SAMPLE = {
      [
       "<orch home>/keys/<workspace>/",
       "each sign-in and the admin's servers, outside the folder"
-     ],
-     [
-      ".orch/run/mcp-calls/",
-      "one line per tool call, kept 30 days; never contents"
      ]
     ]
    },

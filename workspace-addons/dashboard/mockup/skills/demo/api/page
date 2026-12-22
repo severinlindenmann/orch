@@ -539,6 +539,28 @@
    "reach": "Claude, Codex, Copilot (if its version can)"
   },
   {
+   "id": "service:workspace:groceries",
+   "kind": "service",
+   "name": "Groceries",
+   "server": "groceries",
+   "where": "workspace",
+   "on": true,
+   "switch": "claude",
+   "can_off": true,
+   "description": "Program on this computer: npx",
+   "tools": {
+    "Claude": "on",
+    "Codex": "on"
+   },
+   "problems": [],
+   "actions": [],
+   "signin": "Signs in on this computer",
+   "signin_state": "own",
+   "can_delete": false,
+   "looks": [],
+   "reach": "Claude, Codex, Copilot (if its version can)"
+  },
+  {
    "id": "service:mine:context7",
    "kind": "service",
    "name": "context7",
