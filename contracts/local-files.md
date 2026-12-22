@@ -375,7 +375,11 @@ automatic sort, ORCH-3063) puts an item from the list on an open ticket (not Cha
   `ext.relay.messages` (as the router does), so the same item on the same ticket again, or an item the router put
   there, writes nothing and wakes nothing. An item that did not come by the person's own ways in (computer, phone)
   also sets `ext.relay.outside: true`, in the first write of a ticket made from it; the mark stays when the item is
-  taken back, and the dispatcher never moves such a ticket from Backlog to Ready.
+  taken back, and the dispatcher never moves such a ticket from Backlog to Ready. The same mark goes on a ticket
+  that gets a mail, a chat, a call (its transcript, summary, next steps or to-dos), a webhook call, or a message,
+  status or answer of another workspace. An add-on sets it with `tickets.outside_ext()` (a new ticket's first write)
+  or `tickets.mark_outside()` (before the words go on a ticket). A Chat line of orch with such words (a call's card)
+  has `outside: true`, so a ticket made from it is marked too.
 - **List line:** `{"decision": "place", "ticket": {…}, "reason": "guess|put|named", "by": …}` plus the item's own
   fields (source, from, summary, files), so the newest line still says where the item is now; the arrival stays in
   `earlier`. Reasons: `guess` "guessed from the content", `put` "put here by hand", `named` "names the ticket". A

@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import as_helper, jrun
+from conftest import as_helper, jrun, marked
 
 PY = sys.executable
 SRC = Path(__file__).resolve().parents[1] / "src" / "orch_personal"
@@ -795,3 +795,14 @@ def test_a_helper_never_sees_the_inbox_state_of_a_mail(cli, outlook, monkeypatch
     assert code == 0 and "in_inbox" not in d
     helper = api.Who(helper=True, by="agent:x", ticket="t_abc123")
     assert not any("in_inbox" in r for r in api.inbox_list(outlook, helper, "mail")["items"])
+
+
+def test_a_mail_put_on_a_ticket_marks_it_as_from_outside(cli, outlook, fake_orch):
+    """ORCH-4968: someone else's words never start a helper by themselves."""
+    assert not marked(outlook, "t_abc123")
+    assert jrun(cli, "use", "DM1-12", "mail", "outlook~m1")[0] == 0 and marked(outlook, "t_abc123")
+
+
+def test_a_chat_put_on_a_ticket_marks_it_as_from_outside(cli, teams, fake_orch):
+    assert not marked(teams, "t_abc123")
+    assert jrun(cli, "use", "DM1-12", "messages", "teams~c1")[0] == 0 and marked(teams, "t_abc123")

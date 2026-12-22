@@ -10,10 +10,27 @@ import json
 
 import pytest
 from test_dispatcher import NOW, _refill_on, _status, calm, starts  # noqa: F401 - fixtures
+from test_companion_summary import _delivered, model  # noqa: F401 - fixture
+from test_companion_ws import _wid, fake, rec_home  # noqa: F401 - fixtures
 from test_inbox_place import _item
 from test_relay_client import PEER, PHONE, connect, msg
 
-from orch import chat, chatlist, dispatcher, inbox_chat, inbox_drop, inbox_place, inbox_sorted, relay, tickets
+from orch import (
+    chat,
+    chatlist,
+    companion_summary,
+    companion_ws,
+    dispatcher,
+    inbox_chat,
+    inbox_daily,
+    inbox_drop,
+    inbox_place,
+    inbox_points,
+    inbox_sorted,
+    relay,
+    tickets,
+    webhookcheck,
+)
 
 ME = "human:tester"
 OUTSIDE = ["mail", "webhook", "workspace", "tool"]
@@ -232,3 +249,145 @@ def test_a_fetched_report_says_who_sent_it_before_it_is_unpacked(proj, run, rel,
     with pytest.raises(Refused, match="Nothing was kept"):
         relay_problems.fetch(proj, "p_1")
     assert seen == [PEER]
+
+
+# ---- second review (ORCH-4816, ORCH-4968): the one mark every way in sets ---------------------------
+
+
+def _outside(proj, tid):
+    return ((tickets.load(proj, tid).get("ext") or {}).get("relay") or {}).get("outside") is True
+
+
+def test_the_shared_mark_holds_a_ticket_an_addon_made_or_changed(proj, calm, starts, made):  # noqa: F811
+    """What the Context and Personal add-ons call; their own tests check that they do."""
+    _refill_on(proj)
+    new = tickets.create(proj, "Said in a mail", ME, ext=tickets.outside_ext())["id"]
+    old, own = _backlog(proj), _backlog(proj, "My own")
+    assert tickets.mark_outside(proj, old) is True
+    rev = tickets.load(proj, old)["revision"]
+    assert tickets.mark_outside(proj, old) is False and tickets.load(proj, old)["revision"] == rev
+    assert made[0] is True and _pass(proj) == [own]
+    assert _status(proj, new) == _status(proj, old) == "open"
+
+
+def test_the_mark_keeps_what_the_relay_wrote_on_the_ticket(proj):
+    tid = _backlog(proj, ext={"relay": {"messages": ["m_1"], "from": PHONE}})
+    tickets.mark_outside(proj, tid)
+    assert tickets.load(proj, tid)["ext"]["relay"] == {"messages": ["m_1"], "from": PHONE, "outside": True}
+
+
+def test_a_status_of_another_workspace_marks_the_ticket(proj, run, rel, calm, starts, monkeypatch):  # noqa: F811
+    connect(run, rel)
+    _refill_on(proj)
+    tid = _backlog(proj)
+    monkeypatch.setattr(relay, "_answered_ticket", lambda root, m: (tid, False))
+    m = msg("m_note000000000001", "text", {"text": "Half done", "update": {"kind": "note"}})
+    relay._note_peer_status(proj, m)
+    assert _outside(proj, tid)
+    t = tickets.load(proj, tid)
+    t["ext"]["relay"]["messages"] = []  # many newer messages later: the id is off the list
+    tickets.save(proj, t)
+    assert _pass(proj) == [] and _status(proj, tid) == "open"
+
+
+def test_a_second_start_with_the_same_name_marks_the_ticket(proj, run, rel):
+    connect(run, rel)
+    tid = _backlog(proj, ext={"relay": {"from": PEER, "start_key": "weekly"}})
+    assert relay._ticket_for(proj, msg("m_start00000000009", "start", {"key": "weekly"})) == tid
+    assert _outside(proj, tid)
+
+
+@pytest.mark.parametrize("frm,marked", [(PEER, True), (PHONE, False)])
+def test_a_start_on_a_ticket_here_marks_it_unless_the_phone_asked(proj, run, rel, monkeypatch, frm, marked):
+    from orch import commands
+
+    connect(run, rel)
+    tid = _backlog(proj)
+    monkeypatch.setattr(commands, "record", lambda root, m: {"ticket": tid})
+    monkeypatch.setattr(commands, "is_open_chat", lambda root, m: False)
+    m = msg("m_start00000000010", "start", {"key": "k", "title": "Go on"}, frm=frm, v2={})
+    assert relay._ticket_for(proj, m) == tid and _outside(proj, tid) is marked
+
+
+def test_a_task_handed_over_again_marks_the_copy(proj, run, rel, monkeypatch):
+    connect(run, rel)
+    tid = _backlog(proj)
+    monkeypatch.setattr(relay, "_linked_copy", lambda root, m: tickets.load(root, tid))
+    m = msg("m_again00000000002", "delegate", {"title": "Add it", "text": "x"})
+    assert relay._ticket_for(proj, m) == tid and _outside(proj, tid)
+
+
+@pytest.mark.parametrize("via,marked", [("relay", True), ("subscriber", True), ("phone", False)])
+def test_an_answer_that_is_not_the_persons_marks_the_ticket(proj, monkeypatch, via, marked):
+    tid = _backlog(proj)
+    _, q = tickets.ask(proj, tid, "Which one?", ["A", "B"], "A", "agent:x")
+    digest = tickets.question_digest(q)
+    asked = {"ticket": tid, "question_id": q["id"], "question_digest": digest}
+    who = "human:me" if via == "phone" else "agent:other"
+    monkeypatch.setattr(relay, "_answer_asked", lambda root, m: (asked, ""))
+    monkeypatch.setattr(relay, "_card_plain", lambda *a: None)
+    monkeypatch.setattr(relay, "_answer_by", lambda *a: (who, via))
+    monkeypatch.setattr(relay, "_to_waiting_agent", lambda *a: None)
+    note, on = relay._apply_answer_checked(proj, msg("m_ans0000000000001", "answer", {"answer": "A"}))
+    assert on == tid, note
+    assert _outside(proj, tid) is marked
+
+
+@pytest.mark.parametrize("checked", [False, True])
+def test_a_webhook_call_marks_the_ticket_it_wakes(proj, monkeypatch, checked):
+    tid = _backlog(proj)
+    monkeypatch.setattr(webhookcheck, "is_checked", lambda root, wid: checked)
+    monkeypatch.setattr(webhookcheck, "rate", lambda root, raw: {"verdict": "safe", "by": "x"})
+    webhookcheck.check_call(proj, "m_1", "wh_1", tid, "Please pay this", "agent:automation")
+    assert _outside(proj, tid)
+
+
+# ---- calls ------------------------------------------------------------------------------------------------
+
+
+def test_a_companion_ticket_for_a_recording_is_marked_in_its_first_write(tmp_path, fake, made):  # noqa: F811
+    _, wid = _wid(tmp_path, fake)
+    assert companion_ws.new_ticket(wid, "Weekly call", "rec1")["ok"] and made == [True]
+
+
+def test_a_transcript_put_on_a_ticket_marks_it(tmp_path, fake, rec_home, model):  # noqa: F811
+    root, _, t = _delivered(tmp_path, fake, rec_home)
+    assert _outside(root, t["id"])
+
+
+@pytest.mark.parametrize("step", ["summary", "todos"])
+def test_a_calls_summary_or_todos_mark_a_ticket_from_before(tmp_path, fake, rec_home, model, step):  # noqa: F811
+    root, wid, t = _delivered(tmp_path, fake, rec_home)
+    if step == "todos":
+        companion_summary.summarize(wid, t["key"], "rec1")
+    tickets.ext_unset(root, t["id"], "relay", ME)  # the transcript came before the mark existed
+    act = companion_summary.add_todos if step == "todos" else companion_summary.summarize
+    assert act(wid, t["key"], "rec1")["ok"] and _outside(root, t["id"])
+
+
+@pytest.mark.parametrize("whole", [False, True])
+def test_a_chat_ticket_made_from_a_calls_card_stays_in_backlog(proj, calm, starts, made, whole):  # noqa: F811
+    _refill_on(proj)
+    inbox_sorted.add_point(
+        proj,
+        {"id": "m_call_2", "source": "call", "from": "call", "summary": "Pay Ben", "point": {"who": "Ben"}},
+    )
+    point = {"id": "m_call_2", "at": "", "who": "Ben", "ticket": None, "score": 0}
+    chat.record(proj, "m_ask3", "you", "dashboard", "What was in the call?", convo_start=True)
+    assert inbox_points._card(proj, {"id": "c1", "title": "Weekly"}, {"points": [point], "put": []}, False)
+    chat.record(proj, "p2", "helper", "helper", "Ready", refs=[{"kind": "proposal", "title": "Pay Ben"}])
+    if whole:
+        (c,) = chatlist.chats(proj)
+        tid = chatlist.make(proj, c["id"], "ticket", by=ME)["id"]
+    else:
+        tid = chat.make_ticket(proj, "p2", by=ME)["ticket"]
+    assert made == [True] and _pass(proj) == [] and _status(proj, tid) == "open"
+
+
+def test_the_daily_card_in_chat_counts_as_outside(proj, monkeypatch):
+    seen = []
+    monkeypatch.setattr(inbox_daily, "card", lambda root, day: {"came": 1})
+    monkeypatch.setattr(inbox_daily, "text", lambda c: "What came in")
+    monkeypatch.setattr(inbox_daily.config, "sort_mode", lambda root: "suggest")
+    monkeypatch.setattr(chat, "record", lambda *a, **kw: seen.append(kw))
+    assert inbox_daily.post(proj)["posted"] and seen == [{"outside": True}]

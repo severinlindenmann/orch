@@ -3015,6 +3015,8 @@ def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[s
         digest = asked.get("question_digest")
         if not isinstance(digest, str) or not digest:  # no digest of the question as sent: never unchecked
             raise Refused(QUESTION_UNCHECKABLE)
+        if via != "phone":  # another workspace's or system's words, not the person's
+            tickets.mark_outside(root, asked["ticket"])
         t, q = tickets.answer(
             root,
             asked["ticket"],
@@ -6478,6 +6480,7 @@ def _note_peer_status(root: Path, msg: dict) -> tuple[str, str | None]:
         if mid in r.get("messages", []):
             return tickets.NO_WRITE
         r["messages"] = [*r.get("messages", []), mid][-50:]
+        r["outside"] = True  # stays when the id drops off the list (dispatcher.refill)
         tickets.add_history(t, _by_relay(frm), line, "relay")
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
@@ -6650,6 +6653,8 @@ def _ticket_for(root: Path, msg: dict) -> str:
     b, by = msg["body"], f"agent:relay from {msg['from']}"
     peer = clean_untrusted(name_of(root, msg["from"]), 60) or msg["from"]
     v2 = isinstance(msg.get("v2"), dict)
+    # the lasting mark beside the message id, which drops off the list; the person's own phone needs none
+    mark = {} if msg["from"].startswith("ph_") else tickets.outside_ext()["relay"]
     if v2:  # a v2 command (commands.py): a phone is named as the person's phone, never by its id
         from orch import commands
 
@@ -6673,7 +6678,7 @@ def _ticket_for(root: Path, msg: dict) -> str:
                 by=by,
             )
             more = [*t.get("ext", {}).get("relay", {}).get("messages", []), msg["id"]]
-            tickets.ext_set(root, on, "relay", json.dumps({"messages": more[-20:]}), by)
+            tickets.ext_set(root, on, "relay", json.dumps({"messages": more[-20:], **mark}), by)
             return on
     if msg["type"] == "start" and not v2:
         for t in tickets.list_all(root):
@@ -6686,7 +6691,7 @@ def _ticket_for(root: Path, msg: dict) -> str:
                 if (atid := _allow_ticket(root, msg["id"])) is not None and atid != t["id"]:
                     _merge_allow(root, atid, t["id"], by)  # before the record below: safe to run twice
                 more = [*r.get("messages", []), msg["id"]]
-                tickets.ext_set(root, t["id"], "relay", json.dumps({"messages": more[-20:]}), by)
+                tickets.ext_set(root, t["id"], "relay", json.dumps({"messages": more[-20:], **mark}), by)
                 return t["id"]
         # outside text is data: the key is cleaned and cut as the inbox line and the allow question show it
         title = f"Relay task {' '.join(clean_untrusted(str(b['key']), 48).split()) or 'without a name'}"
@@ -6707,7 +6712,7 @@ def _ticket_for(root: Path, msg: dict) -> str:
                 lambda tk: tickets.add_history(tk, by, f"{peer} handed this task over again", "relay"),
                 by=by,
             )
-            upd: dict = {"messages": more[-20:]}
+            upd: dict = {"messages": more[-20:], **mark}
             if card := _shared_card(msg):
                 upd["shared_card"] = card
                 _note_shared(root, copy["id"], by)
@@ -6730,7 +6735,7 @@ def _ticket_for(root: Path, msg: dict) -> str:
         tickets.apply_op(root, tid, retitle, by=tickets.SYSTEM)
     else:
         # a re-run after a crash finds this ticket (allow_message) and reuses it, never makes a second
-        first = {"allow_message": msg["id"], "from": msg["from"]}
+        first = {"allow_message": msg["id"], "from": msg["from"], **mark}
         tid = tickets.create(root, title, by, ext={"relay": first})["id"]
         if line := _allow_history(root, msg):
             tickets.apply_op(root, tid, lambda tk: tickets.add_history(tk, by, line, "relay"), by=by)

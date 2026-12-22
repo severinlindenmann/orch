@@ -355,6 +355,7 @@ def deliver(wid: str, key: str, path: str, rec: str) -> dict:
     name = f"meeting-{rec}.md"
     try:
         tickets.no_secret(root, {"transcript": data.decode("utf-8")}, "file")
+        tickets.mark_outside(root, tid)  # what people said in a call: never started by itself
         res = tickets.attach(root, tid, name, data, ACTOR, exact=name)
         if not res.get("existed"):
             tickets.apply_op(
@@ -426,7 +427,8 @@ def new_ticket(wid: str, title: str, rec: str) -> dict:
             made[slot] = "pending:" + clean  # written down before the ticket is made
             _save_delivered(made)
             try:
-                t = tickets.create(root, clean, ACTOR)
+                # made for a recording, whose words follow: marked in the first write
+                t = tickets.create(root, clean, ACTOR, ext=tickets.outside_ext())
             except Refused:
                 made.pop(slot, None)
                 _save_delivered(made)

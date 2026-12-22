@@ -402,7 +402,7 @@ def _pass(root: Path, dry_run: bool, now: float) -> dict:
         t = tickets.create(
             root, title, BY,
             fields={"note": _note(root, folder, man, note, expected)},
-            ext={"relay": {"outside": True}} if o else None,  # shared by someone else through the relay
+            ext=tickets.outside_ext() if o else None,  # shared by someone else through the relay
         )  # fmt: skip
         seen[ref] = {"ticket": t["id"], "at": now, **({"about": "feature"} if wish else {})}
         _save(root, state)  # saved right after the ticket: a report never makes two tickets

@@ -341,3 +341,79 @@ def test_file_names_no_os_allows_are_cleaned_and_kept_otherwise():
     assert store.file_name("Prüfung Ä.docx", taken) == "Prüfung Ä.docx"
     assert store.file_name("prüfung ä.docx", taken) == "prüfung ä (2).docx"
     assert store.file_name("README", taken) == "README"
+
+
+# ---- words from outside never start a helper by themselves (ORCH-4968) ------------------------------------
+
+
+def _marked(ws, tid):
+    from orch import tickets
+
+    return ((tickets.load(ws, tid).get("ext") or {}).get("relay") or {}).get("outside") is True
+
+
+MAIL = ("--kind", "mail", "--from", "Anna", "--text", "Please pay this")
+
+
+def test_a_ticket_made_from_a_kept_mail_is_marked_in_its_first_write(cli, ws, monkeypatch):
+    from orch import tickets
+
+    first, real = [], tickets.create
+
+    def spy(root, *a, **kw):
+        t = real(root, *a, **kw)
+        first.append(_marked(root, t["id"]))
+        return t
+
+    monkeypatch.setattr(tickets, "create", spy)
+    cid = jrun(cli, "add", "Invoice", *MAIL, *PERSON)[1]["item"]["id"]
+    assert jrun(cli, "choose", cid, "new", *PERSON)[0] == 0
+    cid = jrun(cli, "add", "Invoice 2", *MAIL, *PERSON)[1]["item"]["id"]
+    assert jrun(cli, "act", "new-ticket", cid, *PERSON)[0] == 0
+    assert first == [True, True]
+
+
+@pytest.mark.parametrize("way", ["add", "choose", "link", "act-link", "accept"])
+def test_a_mail_put_on_a_ticket_marks_it(cli, ws, t, way):
+    key = t.t1["key"]
+    named = ("--ticket", key) if way == "add" else ()
+    cid = jrun(cli, "add", "Invoice", *MAIL, *named, *PERSON)[1]["item"]["id"]
+    if way == "accept":
+        jrun(cli, "propose", cid, key)
+        assert not _marked(ws, t.t1["id"])  # a proposal puts nothing on the ticket
+    argv = {
+        "choose": ("choose", cid, "add", "--ticket", key),
+        "link": ("link", cid, key),
+        "act-link": ("act", "link", cid, "--value", key),
+        "accept": ("act", "accept", cid),
+    }.get(way)
+    assert argv is None or jrun(cli, *argv, *PERSON)[0] == 0
+    assert _marked(ws, t.t1["id"]) and not _marked(ws, t.t2["id"])
+
+
+def test_the_persons_own_note_marks_nothing(cli, ws, t):
+    cid = jrun(cli, "add", "My idea", "--text", "Do it", *PERSON)[1]["item"]["id"]
+    assert jrun(cli, "link", cid, t.t1["key"], *PERSON)[0] == 0
+    new = jrun(cli, "add", "Idea 2", "--text", "Do it", *PERSON)[1]["item"]["id"]
+    made = jrun(cli, "choose", new, "new", *PERSON)[1]["tickets"][0]
+    assert not _marked(ws, t.t1["id"]) and not _marked(ws, made)
+
+
+@pytest.mark.parametrize(
+    "header,outside",
+    [
+        ({"kind": "note", "added_by": "human:me"}, False),
+        ({"kind": "file", "added_by": "human:me"}, False),
+        ({"kind": "note", "added_by": "human:me", "from": "Anna"}, True),
+        ({"kind": "text", "added_by": "human:me", "source": "Mail app"}, True),
+        ({"kind": "call", "added_by": "human:me"}, True),
+        ({"kind": "chat", "added_by": "human:me"}, True),
+        ({"kind": "something_new", "added_by": "human:me"}, True),
+        ({"kind": "note", "added_by": "agent:claude"}, True),
+        ({"kind": "file", "added_by": "orch"}, True),
+    ],
+)
+def test_what_counts_as_from_outside(header, outside):
+    from orch_context import store
+
+    assert store.from_outside(header) is outside

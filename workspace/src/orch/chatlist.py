@@ -520,7 +520,7 @@ def make(
             name,
             who,
             fields={"note": note[:2000]},
-            ext={"relay": {"outside": True}} if any(map(chat._from_workspace, msgs)) else None,
+            ext=tickets.outside_ext() if any(map(chat._outside_words, msgs)) else None,
             epic=kind == "epic",
             space=space["id"] if space else None,
         )

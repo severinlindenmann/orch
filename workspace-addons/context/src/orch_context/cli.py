@@ -76,6 +76,16 @@ def _key(root: Path, tid: str) -> str:
         return tid
 
 
+def _mark_outside(root: Path, header: dict, tids: list[str]) -> None:
+    """Before an item goes on a ticket: one with someone else's words marks the ticket as from outside, so no
+    helper starts on it by itself (a person starts it)."""
+    from orch import tickets
+
+    if store.from_outside(header):
+        for tid in tids:
+            tickets.mark_outside(root, tid)
+
+
 def _history(root: Path, tids: list[str], title: str, by: str, verb: str = "added") -> None:
     """One line on each newly linked (or unlinked) ticket; its helper reads the item with orch context show."""
     from orch import tickets
@@ -189,6 +199,7 @@ def cmd_add(root: Path, args) -> int:
     header.update({"added_at": store.now(), "added_by": by})
     person = by.startswith("human:")
     if tids and person:  # a person who names the ticket has decided where it goes
+        _mark_outside(root, header, tids)
         header.update({"tickets": tids, "choice": "add_to_ticket", "choice_by": by, "choice_at": store.now()})
     else:
         header.update({"proposed": tids, "choice": "open"} if tids else {"choice": "open"})
@@ -302,6 +313,8 @@ def _choice_words(choice: str) -> str:
 
 
 def _do_link(root: Path, cid: str, tids: list[str], by: str) -> tuple:
+    _mark_outside(root, store.get(root, cid).header, tids)
+
     def change(it):
         new = store.link(it, tids)
         if it.header["choice"] == "open":
@@ -374,12 +387,14 @@ def cmd_choose(root: Path, args) -> int:
     if choice == "new_ticket":
         from orch import tickets
 
-        t = tickets.create(root, it.header["title"], by)
+        ext = tickets.outside_ext() if store.from_outside(it.header) else None
+        t = tickets.create(root, it.header["title"], by, ext=ext)  # marked in its first write
         tids = [t["id"]]
     elif choice == "add_to_ticket":
         if not args.ticket:
             raise Refused(f"Name the ticket: orch context choose {args.id} add --ticket <ticket>")
         tids = _tickets(root, args.ticket)
+        _mark_outside(root, it.header, tids)
     else:
         tids = []
 

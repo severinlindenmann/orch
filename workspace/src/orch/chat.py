@@ -300,8 +300,10 @@ def record(
     summary: str | None = None,
     chat: str | None = None,
     follow: list[str] | None = None,
+    outside: bool = False,
 ) -> dict:
     """Add one Chat text to its day's file (once per message id). by: "you" or the workspace id.
+    outside: orch wrote the line but it holds words from outside (a call): a ticket made from it is marked.
     files: [{name, size}] attached to the Chat ticket with this message (chat_files checked them).
     chat (ORCH-4585): the chat it belongs to; None = chatlist.chat_for_record decides (a new conversation
     starts one, an answer goes where the person wrote). follow: up to 3 short follow-up questions of an answer."""
@@ -310,6 +312,8 @@ def record(
     entry: dict = {"id": mid, "at": at, "by": by, "via": via, "text": str(text)[:MAX_TEXT], "day": day}
     if convo_start:
         entry["convo_start"] = True
+    if outside:
+        entry["outside"] = True
     if short := tickets.clean_summary(summary):
         entry["summary"] = short  # the helper's own short line of a long answer (O-19)
     if files:
@@ -940,6 +944,11 @@ def _from_workspace(m: dict) -> bool:
     return m.get("via") == "workspace" and bool(re.fullmatch(r"ws_[a-z0-9]{10}", str(m.get("by") or "")))
 
 
+def _outside_words(m: dict) -> bool:
+    """A Chat line with words from outside: another workspace's, or orch's card of a call (record's `outside`)."""
+    return _from_workspace(m) or m.get("outside") is True
+
+
 def _asks(m: dict) -> bool:
     """A Chat line that asks for something: the person's, or another workspace's. Never the helper's own."""
     return m.get("by") == "you" or _from_workspace(m)
@@ -1030,7 +1039,7 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
                 tickets.placeholder_title(title if title is not None else proposals[0]["title"]),
                 who,
                 fields={"note": note[:2000]},
-                ext={"relay": {"outside": True}} if any(map(_from_workspace, conversation)) else None,
+                ext=tickets.outside_ext() if any(map(_outside_words, conversation)) else None,
                 tid=making["id"],
                 title_auto=title is None,
             )

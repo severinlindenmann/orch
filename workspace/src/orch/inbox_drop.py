@@ -672,7 +672,7 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
         n = sum(1 for e in items if e.get("files"))
         name = (words or f"{n} file{'s' if n != 1 else ''} from the Inbox")[:120]
     # the mark is in the ticket's first write: no moment where it looks like the person's own words
-    ext = {"relay": {"outside": True}} if any(not is_own(e) for e in items) else None
+    ext = tickets.outside_ext() if any(not is_own(e) for e in items) else None
     t = tickets.create(root, name, by, ext=ext)
     res = put(root, [e["id"] for e in items], t["id"], how="person", by=by, reason="new")
     return {**res, "new": True, "title": t.get("title")}

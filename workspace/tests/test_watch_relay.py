@@ -169,6 +169,17 @@ def test_an_event_starts_the_ticket_once_and_is_confirmed(ws, run, rel, new_tick
     assert _watch_texts(rel, "unwatch") == []
 
 
+def test_an_event_marks_the_ticket_as_from_outside(ws, run, rel, new_ticket, starts):
+    """Its title is the other workspace's words: it never starts from Backlog by itself (ORCH-4968)."""
+    tid = _waiting(ws, run, new_ticket)
+    rel.inbox.append(
+        _msg({"kind": "event", "ticket": "MKT-7", "event": "review", "status": "review",
+              "for": _key(ws, tid), "re": _re(rel), "title": "Do this"})
+    )  # fmt: skip
+    assert run("relay", "inbox")[0] == 0
+    assert tickets.load(ws, tid)["ext"]["relay"]["outside"] is True
+
+
 def test_an_event_from_another_workspace_or_for_another_event_starts_nothing(
     ws, run, rel, new_ticket, starts
 ):
