@@ -39,6 +39,7 @@ def live(proj, run, monkeypatch):
         return subprocess.CompletedProcess(a, 0, "0 0\n", "")
 
     monkeypatch.setattr(runs_live, "tmux", fake)
+    monkeypatch.setattr(runs_live, "tmux_bin", lambda: "tmux")  # the pane is there on Windows too
     monkeypatch.setattr(runs_live, "_pane_drawn", lambda: pane["drawn"])
     monkeypatch.setattr(runs_live, "PANE_GRAIN", 0.0)
     return pane
