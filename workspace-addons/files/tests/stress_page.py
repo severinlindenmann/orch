@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "workspace" / "src"
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "e2e"))
 
 import headless
+from orch import pagesession
 
 from orch_files.server import make_server
 
@@ -32,6 +33,8 @@ FLAT = "Exports/camera-2026"
 def run(root: Path, shots: Path | None) -> dict:
     from playwright.sync_api import sync_playwright
 
+    pagesession.vouch_key(root, create=True)  # the dashboard's word for a signed-in reader (ORCH-4975)
+    word = {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(root) or ""}
     srv = make_server(root, 0, background=True)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}/"
@@ -39,7 +42,9 @@ def run(root: Path, shots: Path | None) -> dict:
     try:
         with sync_playwright() as p:
             b = headless.launch(p.chromium)  # the shared start: no keychain window (ORCH-615)
-            pg = b.new_context(viewport={"width": 1280, "height": 860}, bypass_csp=True).new_page()
+            pg = b.new_context(
+                viewport={"width": 1280, "height": 860}, bypass_csp=True, extra_http_headers=word
+            ).new_page()
             errors: list[str] = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
 

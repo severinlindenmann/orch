@@ -172,10 +172,11 @@ def measure(root: Path) -> dict:
     import threading
 
     from orch import pagesession
+
     from orch_files.server import make_server
 
     pagesession.vouch_key(root, create=True)
-    VOUCH[pagesession.READ_VOUCH_HEADER] = pagesession.read_vouch_key(root)
+    VOUCH[pagesession.READ_VOUCH_HEADER] = pagesession.read_vouch_key(root) or ""
     t0 = time.monotonic()
     first = index.refresh(root)
     out: dict = {"files": first.total, "first_build_s": round(time.monotonic() - t0, 1)}

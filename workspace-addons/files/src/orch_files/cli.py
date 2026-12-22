@@ -67,7 +67,9 @@ def _open_browser(root: Path, url: str) -> None:
 
 def _manage(args, root: Path) -> int:
     if args.cmd in ("start", "open"):
-        page = _dashboard_page(root) if args.cmd == "open" else None  # no dashboard: said before anything starts
+        page = (
+            _dashboard_page(root) if args.cmd == "open" else None
+        )  # no dashboard: said before anything starts
         cur = service.start(root)
         url = page or service.url(cur["port"])
         data, message = {"running": True, "pid": cur["pid"], "url": url}, url

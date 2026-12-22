@@ -404,11 +404,20 @@ def test_left_counts_against_the_own_limit_the_card_shows():
 # ---------------------------------------------------------------- the page server
 
 
+@pytest.fixture(autouse=True)
+def _vouch_key(monkeypatch):
+    """The workspace's private vouch key, without a real key folder (its own tests: test_vouched_for in core)."""
+    from orch import pagesession
+
+    monkeypatch.setattr(
+        pagesession, "vouch_key", lambda root, create=False: "workspace-vouch-key-" + "k" * 30
+    )
+
+
 def _reader(ws):
     """What the dashboard sends for a signed-in person who only reads."""
     from orch import pagesession
 
-    pagesession.vouch_key(ws, create=True)
     return {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(ws)}
 
 

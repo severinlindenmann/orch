@@ -11,6 +11,16 @@ from orch_files import preview, server, state
 WAIT = 60
 
 
+@pytest.fixture(autouse=True)
+def _vouch_key(monkeypatch):
+    """The workspace's private vouch key, without a real key folder (its own tests: test_vouched_for in core)."""
+    from orch import pagesession
+
+    monkeypatch.setattr(
+        pagesession, "vouch_key", lambda root, create=False: "workspace-vouch-key-" + "k" * 30
+    )
+
+
 @pytest.fixture
 def srv(built):
     s = server.make_server(built, 0, background=False)
@@ -26,7 +36,7 @@ def vouch(s, act=True):
     from orch import pagesession
 
     root = s.indexer.root
-    key = pagesession.vouch_key(root, create=True)
+    key = pagesession.vouch_key(root)
     if act:
         return {pagesession.VOUCH_HEADER: key}
     return {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(root)}
@@ -161,7 +171,15 @@ def test_files_are_served_sandboxed_and_private_ones_never(srv):
 
 def test_reads_need_the_dashboards_word_on_this_computer_too(srv):
     """ORCH-4975: a program on this computer sets Host and Sec-Fetch-Site freely; only the vouch opens /api/."""
-    paths = ("status", "tree", "folder?p=Finance", "tickets", "ticket-files?ids=t_abc123", "search?q=a", "recent")
+    paths = (
+        "status",
+        "tree",
+        "folder?p=Finance",
+        "tickets",
+        "ticket-files?ids=t_abc123",
+        "search?q=a",
+        "recent",
+    )
     paths += ("new", "starred", "preview?p=notes.md", "file?p=notes.md")
     for p in paths:
         code, _h, body = get(srv, "/api/" + p, signed_in=False)
@@ -178,7 +196,9 @@ def test_a_click_needs_the_word_of_someone_who_may_act(srv, built):
     reader = vouch(srv, act=False)
     assert post(srv, body, who={})[0] == 403
     assert post(srv, body, who=reader)[0] == 403
-    assert post(srv, body, who={"X-Orch-Person": reader["X-Orch-Reader"]})[0] == 403  # a reader's word never acts
+    assert (
+        post(srv, body, who={"X-Orch-Person": reader["X-Orch-Reader"]})[0] == 403
+    )  # a reader's word never acts
     assert state.load(built)["show_ignored"] is False
     assert post(srv, body)[0] == 200
 

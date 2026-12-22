@@ -76,9 +76,9 @@ def _open(args, root: Path) -> int:
         return refuse(why)
     page = f"{base}/#addon/focus/t/{tid}"
     print(json.dumps({"url": page}) if args.json else page)
-    if not args.no_open and not args.json:
-        if term.is_terminal(sys.stdout):  # a person opens it: the one-time sign-in token rides along (H1)
-            pagelaunch.open_browser(pagelaunch.launch_url(root, "dashboard", page))
+    # a person at a terminal opens it: the one-time sign-in token rides along (H1)
+    if not args.no_open and not args.json and term.is_terminal(sys.stdout):
+        pagelaunch.open_browser(pagelaunch.launch_url(root, "dashboard", page))
     return 0
 
 

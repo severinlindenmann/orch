@@ -28,13 +28,21 @@ from orch_factory.store import Store
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
 
-def reader():
-    """What the dashboard sends for a signed-in person who only reads (the workspace is ORCH_ROOT of the ws fixture)."""
+@pytest.fixture(autouse=True)
+def _vouch_key(monkeypatch):
+    """The workspace's private vouch key, without a real key folder (its own tests: test_vouched_for in core)."""
     from orch import pagesession
 
-    root = Path(os.environ["ORCH_ROOT"])
-    pagesession.vouch_key(root, create=True)
-    return {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(root)}
+    monkeypatch.setattr(
+        pagesession, "vouch_key", lambda root, create=False: "workspace-vouch-key-" + "k" * 30
+    )
+
+
+def reader():
+    """What the dashboard sends for a signed-in person who only reads."""
+    from orch import pagesession
+
+    return {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(Path())}
 
 
 def request(srv, path, method="GET", headers=None, host=None, signed_in=True):
@@ -727,8 +735,8 @@ def test_status_and_start_return_the_page_url(ws, run, monkeypatch):
         status = run("status")
         assert status["url"] == out["url"] and status["pid"] == out["pid"]
         assert service.page_url(ws) == out["url"]
-        code, home, _ = http_get(out["url"], "/api/home")
-        assert code == 200 and home["watcher"] is True
+        assert http_get(out["url"], "/api/home") == 403  # its own address, no sign-in (ORCH-4975)
+        assert pageapi.home(ws)["watcher"] is True
         view = run("view")
         assert any(
             b.get("title") == "Factory page" and b["items"][0]["link"] == "addon:" for b in view["blocks"]
@@ -743,9 +751,8 @@ def test_status_and_start_return_the_page_url(ws, run, monkeypatch):
 def http_get(url, path):
     host = url.removeprefix("http://")
     c = http.client.HTTPConnection(host, timeout=10)
-    c.request("GET", path, headers={"Host": host, **reader()})
-    r = c.getresponse()
-    return r.status, json.loads(r.read()), r
+    c.request("GET", path, headers={"Host": host})
+    return c.getresponse().status
 
 
 def test_page_url_needs_a_verified_watcher(ws):
@@ -876,6 +883,13 @@ def test_handover_crew_rows_use_one_plain_word_mapping(ws, run, srv):
 
 
 # ---- fix wave b5: the page frame first, the newest draft, the draft's questions as cards ----------------------
+
+
+def test_opened_without_the_sign_in_the_page_says_where_to_open_it():
+    """ORCH-4975: a 403 is not "did not answer in time" with a Try again that can never work."""
+    js = _page_js()
+    assert "{status: response.status}" in js and "error.status === 403" in js
+    assert "'Sign in to see Factory'" in js
 
 
 def _page_js():
@@ -1285,12 +1299,10 @@ def test_a_stopped_factory_names_the_workspace_and_viewing_starts_nothing(ws, ru
 
 
 def test_the_workspace_s_own_name_is_shown_when_it_has_one(ws, run, srv, monkeypatch):
-    import types
+    from orch import config
 
     order, _ = started(ws, run)
-    config = types.SimpleNamespace(workspace_name=lambda root: "Acme marketing")
-    monkeypatch.setitem(sys.modules, "orch", types.SimpleNamespace(config=config))
-    monkeypatch.setitem(sys.modules, "orch.config", config)
+    monkeypatch.setattr(config, "workspace_name", lambda root: "Acme marketing")
     assert get(srv, "/api/home")[1]["workspace"] == "Acme marketing"
     assert _home_row(srv, order)["waiting"] == {"kind": "watcher", "workspace": "Acme marketing"}
 

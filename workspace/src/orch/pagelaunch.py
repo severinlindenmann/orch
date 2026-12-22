@@ -236,8 +236,8 @@ def open_browser(url: str) -> bool:
 
 
 def dashboard_url(root: Path, page: str) -> tuple[str | None, str | None]:
-    """(the address of this workspace's dashboard, None) for an add-on that opens its page `page` in it, started
-    when it is on but not running; or (None, why there is none)."""
+    """(the address of this workspace's dashboard, None) for an add-on that opens its page `page` in it; the
+    dashboard is started when it is on but not running. Else (None, why there is none)."""
     from orch import addons, services
 
     if "dashboard" not in addons.active_manifests(root):

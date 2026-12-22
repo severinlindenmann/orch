@@ -37,12 +37,12 @@ def test_page_and_its_script_are_served(ws):
         srv.server_close()
 
 
-def test_reads_need_the_dashboards_word_on_this_computer_too(ws):
+def test_reads_need_the_dashboards_word_on_this_computer_too(ws, monkeypatch):
     """ORCH-4975: a program on this computer sets Host and Sec-Fetch-Site freely; only the vouch opens /api/."""
     from orch import pagesession
 
     root, _ = ws
-    pagesession.vouch_key(root, create=True)
+    monkeypatch.setattr(pagesession, "vouch_key", lambda root, create=False: "workspace-vouch-key-" + "k" * 30)
     reader = {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(root)}
     srv = server.make_server(root, 0, nonce="0" * 32)
     threading.Thread(target=srv.serve_forever, daemon=True).start()

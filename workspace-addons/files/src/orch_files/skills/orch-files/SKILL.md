@@ -35,7 +35,7 @@ ticket file), `found` (`name` or `text`) and for a text hit the matching `line`.
 
 **The page** (only when the person asks)
 
-    orch files open              # starts the page and opens it
+    orch files open              # starts the page and opens it in the dashboard (its sign-in)
     orch files status --json
 
 ## Naming files you make

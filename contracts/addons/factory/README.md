@@ -171,6 +171,9 @@ dashboard answers done only when orch delivered the words (`delivered` > 0) or q
 answers `{type: "orch.send.done", id, ticket, delivered, queued, started}` (the page says *Sent* or *Saved*) or `{type: "orch.send.failed", id, error}`;
 one at a time. Outside the dashboard the page shows a link to the ticket instead.
 
+Every `/api/` answer needs the dashboard's word for a signed-in person (`X-Orch-Person` or `X-Orch-Reader`, checked by
+`orch.pagesession.vouched_for`); without it `403` "Sign in to see the Factory page …", on `127.0.0.1` too (ORCH-4975).
+
 | GET | Answer (JSON) |
 |---|---|
 | `/api/home` | `{"generated_at", "orders": [order summary], "autopilot": {"on", "until", "decided_today"} \| null, "watcher": true}`; an order summary also has `working`, `draft_v`, `starting` (the stage about to start, the first one too) and `waiting` (ORCH-277: why no helper works on a started run right now, null while the order or a crew ticket is Working: `{"kind": "you"\|"time"\|"ticket"\|"held"\|"watcher"\|"stuck"\|"starting"\|"idle", "task"?, "until"?, "why"?, "since"?}`; `held` = core refused the manager start, its words kept by the watcher in `watch.json` until a start goes through). `stuck` = the watcher started the manager again for the same standstill 3 times and nothing moved. The page words it in one line with what moves it on; the order page then says Waiting, not Running. The watcher starts the manager again itself when a started run stands still (idle or starting) for 2 minutes, the same standstill again after 30 minutes, at most 3 times (`still` in `watch.json`) |
