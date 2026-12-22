@@ -229,7 +229,9 @@ jobs:
   sync:
     if: inputs.suites
     runs-on: ${{ fromJSON(inputs.checks) }}
-    timeout-minutes: 10
+    # 20, not 10: about 4 minutes normally, but on a starved orch edge its pytest alone took 8:30 and the job was
+    # cancelled with every test green (ORCH-4765, run 51045095948).
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: workspace-addons/sync
