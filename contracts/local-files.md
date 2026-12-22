@@ -155,7 +155,9 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   during a pause or a night starts one after the other. A start that is held keeps one place in the line
   (`.orch/run/pending/<ticket>.jsonl`, `via: "slots"`) and starts by itself when a place is free; `orch run status`
   says why it waits. A person's own start is never held by this, nor is more input for a helper already at work, the
-  Chat or the Manager. A ticket in Backlog is never picked by the dispatcher. When a helper ends or is stopped, the
+  Chat or the Manager. A ticket in Backlog is never picked by the dispatcher; with `workflow.ready_low` set (default 0 =
+  off, ORCH-4652) it moves up to `workflow.ready_fill` (default 8) from Backlog to Ready when fewer tickets than
+  `ready_low` can start. When a helper ends or is stopped, the
   processes its tool started (MCP servers and their browsers) are ended with it. `orch doctor` names the limit and
   the current count. Set it with `orch config set workspace.auto_max 2`.
 - **Sessions outside orch's runs** (ORCH-2510): a ticket write by `orch` for an agent tool with no orch run (a person's
