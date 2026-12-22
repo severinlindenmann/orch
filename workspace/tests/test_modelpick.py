@@ -70,7 +70,7 @@ _REAL = json.loads(_FIXTURE.read_text(encoding="utf-8"))
 @pytest.mark.parametrize("row", _REAL, ids=[r["ticket"] for r in _REAL])
 def test_pick_on_real_tickets(row):
     """ORCH-4716: real ticket texts, most of which got Opus for a word or a plan that was not there (`was` =
-    the reason shown then). Each starts small, also under a parent; the reason claims nothing about the text."""
+    the reason shown then). Each starts small, also under a parent; the reason says nothing of the text."""
     t = {"id": "t_abcdef", "title": row["title"], "note": row["note"], "parent": "t_parent1"}
     name, why = modelpick.pick(t)
     assert (name, why) == (row["want"], modelpick.SMALL_FIRST)

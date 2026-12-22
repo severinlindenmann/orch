@@ -367,3 +367,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its place, and the phone view sends a ticket's files byte for byte. The password check reads the metadata
   (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
   This replaces "no location metadata" of the 2026-12-08 phone video line.
+- 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
+  its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
+  design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
+  design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
+  keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.
