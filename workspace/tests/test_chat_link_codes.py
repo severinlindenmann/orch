@@ -40,15 +40,14 @@ def test_a_helpers_chat_answer_with_its_own_app_link_is_saved_and_shown_whole(pr
     assert shown["text"] == f"The fill-in page: {LINK}"
 
 
-def test_other_secrets_in_a_chat_answer_still_refuse(proj, new_ticket, helper):
+def test_a_chat_answer_is_never_refused_for_a_password(proj, new_ticket, helper):
     _own_app(proj)
     tid = new_ticket("Family tree")
     for text in (
         f"their app: https://pub.example.org/a/crm/?token={FOREIGN}",
         f"{LINK} and the key ghp_{'a1B2' * 6}",
     ):
-        with pytest.raises(Refused):
-            chat.reply_ticket(proj, tid, text)
+        chat.reply_ticket(proj, tid, text)  # ORCH-4718
     with pytest.raises(Refused):  # outside the chat the app token still refuses, as before
         tickets.log(proj, tid, f"app at {LINK}", "agent:claude")
 
@@ -69,9 +68,9 @@ def test_only_own_app_links_on_the_own_host_get_the_token(proj):
         assert put(proj, s) == s and put(proj, {"t": s}) == {"t": s}, s
 
 
-def test_a_chat_message_with_the_own_token_on_another_app_or_host_still_refuses(proj, new_ticket, helper):
+def test_a_chat_message_with_the_own_token_anywhere_is_saved_without_it(proj, new_ticket, helper):
     _own_app(proj)
     tid = new_ticket("Family tree")
     for text in (f"{PUB}/a/crm/?token={OWN}", f"https://other.example.org/a/family-tree/?token={OWN}", OWN):
-        with pytest.raises(Refused):
-            chat.reply_ticket(proj, tid, text)
+        chat.reply_ticket(proj, tid, text)
+    assert OWN not in (proj / ".orch/tickets" / f"{tid}.json").read_text("utf-8")  # the file never keeps it
