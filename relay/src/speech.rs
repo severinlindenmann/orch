@@ -427,12 +427,7 @@ pub async fn generate(
     let (db, key) = (&app.db, &app.key);
     let (text, lang) = {
         let c = db.lock().unwrap();
-        let since: i64 = c
-            .query_row(
-                "SELECT COALESCE(paired_at, created_at) FROM phones WHERE id=?1",
-                [phone],
-                |r| r.get(0),
-            )
+        let reads = crate::webapp::reads(&c, phone)
             .optional()?
             .ok_or_else(none)?;
         // a v1 text with the /v1/phone/messages filter: to this phone, or to `phones` after it paired, from its
@@ -442,9 +437,9 @@ pub async fn generate(
         let m = c
             .query_row(
                 &format!("SELECT id,payload,type FROM messages WHERE id=:id AND from_addr IN (SELECT value FROM json_each(:workspaces))
-                   AND ((type='text' AND ((to_addr='phones' AND stored_at>=:since) OR to_addr=:phone))
+                   AND ((type='text' AND ((to_addr='phones' AND stored_at>=:since) OR to_addr IN (SELECT value FROM json_each(:devices))))
                      OR (type LIKE 'm2:message:%' AND {}))", crate::feed::DEVICE_VISIBLE),
-                rusqlite::named_params! {":id": msg_id, ":workspaces": list, ":since": since, ":phone": phone, ":after": 0},
+                rusqlite::named_params! {":id": msg_id, ":workspaces": list, ":since": reads.since, ":devices": reads.ids_json(), ":after": 0},
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,

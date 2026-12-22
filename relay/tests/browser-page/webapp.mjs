@@ -67,7 +67,7 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   const sc = cookies.find((c) => c.name === '__Host-orch_app');
   must(sc && sc.httpOnly && sc.secure && sc.sameSite === 'Strict' && sc.path === '/', 'the session is an HttpOnly, Secure, SameSite=Strict __Host- cookie');
   must(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('token'), 'no token in localStorage');
-  // what the workspaces send from now on (a device sees what came after it signed in, as a phone does)
+  // what the workspaces send from now on (her first browser: it sees what comes after she signed in)
   await wsSend(sales, { to: 'phones', type: 'text', ticket: 't_aaaaaa', key: 'S-1', body: { text: 'Quote for Meier AG is ready.', update: { kind: 'note', title: 'Quote Meier AG' }, ticket_view: view('Quote Meier AG') } });
   await wsSend(lab, { to: 'phones', type: 'text', ticket: 't_bbbbbb', key: 'L-1', body: { text: 'Lab text', update: { kind: 'note', title: 'Lab plan' }, ticket_view: view('Lab plan') } });
   await wsSend(hidden, { to: 'phones', type: 'text', ticket: 't_cccccc', key: 'B-1', body: { text: 'Board text', update: { kind: 'note', title: 'Board plan' }, ticket_view: view('Board plan') } });

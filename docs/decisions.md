@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-22 (ORCH-4940, owner): Signing in to the relay web app again shows the person's earlier chats and tickets: a
+  browser reads what the person's earlier browsers and phone could read, for the workspaces the person still has a
+  right on. Phones keep their rule (what came after they paired). Owner picked A over an empty chat with a line (q1).
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.
