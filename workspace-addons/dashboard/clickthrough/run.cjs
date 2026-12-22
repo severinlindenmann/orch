@@ -9,6 +9,8 @@
 //   node workspace-addons/dashboard/clickthrough/run.cjs --part 1/2       every 2nd click-through from the 1st (CI runs
 //                                                                          the parts as jobs at once, ORCH-1118)
 //   node workspace-addons/dashboard/clickthrough/run.cjs --quarantined    only the QUARANTINED ones (nightly, ORCH-2363)
+//   node workspace-addons/dashboard/clickthrough/run.cjs --spare-mac      with any of the above: on a spare Mac when
+//                                                                          one is on, else here; pictures come back
 //
 // Each click-through (features/*.cjs) does a thing, reloads the page, checks the result is still there, and fails on
 // any console error or uncaught exception. The server is the real dashboard with working actions (server.py): a click
@@ -40,6 +42,8 @@ const path = require('node:path');
 const readline = require('node:readline');
 const { spawn, execFileSync } = require('node:child_process');
 const catalogue = require('./catalogue.cjs');
+const spareMac = require('../../../scripts/spare_mac.cjs');
+const spare = require('./spare.cjs');
 
 const REPO = path.resolve(__dirname, '..', '..', '..');
 let SIZE = { width: 1280, height: 900 };
@@ -63,9 +67,10 @@ const runEnv = dir => ({ HOME: dir, USERPROFILE: dir, ORCH_HOME: path.join(dir, 
 const envArgs = env => ['-i', ...Object.entries(env).map(([k, v]) => `${k}=${v}`)];
 
 function args(argv) {
-  const o = { only: null, out: null, list: false, part: null, quarantined: false };
+  const o = { only: null, out: null, list: false, part: null, quarantined: false, spareMac: false, words: [] };
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
+    const a = argv[i], from = i;
+    if (a === '--spare-mac') { o.spareMac = true; continue; }
     if (a === '--list') o.list = true;
     else if (a === '--quarantined') o.quarantined = true;
     else if (a === '--only') o.only = new Set(argv[++i].split(',').map(s => s.replace(/\.cjs$/, '')));
@@ -77,6 +82,7 @@ function args(argv) {
     }
     else if (a === '--size') { const [w, h] = argv[++i].split('x').map(Number); SIZE = { width: w, height: h }; }
     else throw new Error(`unknown option ${a}`);
+    if (a !== '--out') o.words.push(...argv.slice(from, i + 1));   // what --spare-mac passes on
   }
   return o;
 }
@@ -669,6 +675,9 @@ async function main() {
   const picked = pick(all, o);
   if (o.only && picked.length !== o.only.size) throw new Error(`no such click-through: ${[...o.only].filter(n => !all.some(c => c.file === n + '.cjs')).join(', ')}`);
   if (o.quarantined && !picked.length) { console.log('No click-through is quarantined.'); return 0; }
+  if (o.spareMac) return spare.send(o.words, o.out);
+  const away = spareMac.onSpareMac();
+  if (away) o.out = spare.prepare();
   const todo = o.part ? part(picked, o.part) : picked;
   if (o.part) console.log(`part ${o.part.n} of ${o.part.of}: ${todo.length} of ${picked.length} click-throughs`);
   if (o.out) fs.mkdirSync(o.out, { recursive: true });
@@ -743,6 +752,7 @@ async function main() {
   if (secondTry.length) console.log(`passed on second try: ${secondTry.join(', ')}`);
   for (const r of v.unsteady) console.log(`FAILED (known unsteady, does not count): ${r.c.file} (${UNSTEADY[r.c.file]} fixes it)`);
   if (v.failed.length) console.log(`failed: ${v.failed.map(r => r.c.file).join(', ')}`);
+  if (away) { spareMac.sendFiles(o.out); await new Promise(done => process.stdout.write('', done)); }
   return v.code;
 }
 
@@ -788,6 +798,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { args, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });
