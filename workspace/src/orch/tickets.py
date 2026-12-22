@@ -6157,6 +6157,9 @@ def record_answered(
     return apply_op(root, tid, op, by=by)[1]
 
 
+PAST_WAIT_GRACE = 300  # seconds: "until now" from a script, and clocks a little apart
+
+
 def waiting_value(kind: str, ref: str | None = None, until: str | None = None) -> dict:
     if kind not in WAIT_KINDS:
         raise Refused(f"A wait kind is one of: {', '.join(WAIT_KINDS)}.")
@@ -6326,6 +6329,15 @@ def _new_wait(
         w = waiting_value("time", until=until)
         from .net import when as _local_when
 
+        # ORCH-4802: a wait that is over already is a mistyped date. Only `orch wait` asks: a stored one
+        # stays editable
+        oldest = datetime.now(UTC) - timedelta(seconds=PAST_WAIT_GRACE)
+        if w["until"] < oldest.strftime("%Y-%m-%dT%H:%M:%SZ"):
+            here = datetime.now().astimezone()
+            raise Refused(
+                f"{_local_when(w['until'])} is in the past (now: {here:%a %d %b %Y %H:%M}). "
+                "Give a time that is still to come."
+            )
         return w, f"Waiting until {_local_when(w['until'])}"
     kind, sep, ref = on.partition(":")
     if not sep or kind not in WAIT_KINDS or kind == "time":

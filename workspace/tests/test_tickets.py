@@ -226,7 +226,7 @@ def test_wait_until_without_a_zone_is_local_time_and_the_reply_says_so(proj, run
         code, out, _ = run("wait", tid, "--until", "2030-11-20 08:00")
         assert code == 0
         assert read(proj, tid)["waiting_on"]["until"] == "2030-11-20T07:00:00Z"
-        assert "until Wed 20 Nov 08:00 (local time)" in out
+        assert "until Wed 20 Nov 2030 08:00 (local time)" in out
     finally:
         monkeypatch.undo()
         time.tzset()
@@ -234,11 +234,11 @@ def test_wait_until_without_a_zone_is_local_time_and_the_reply_says_so(proj, run
 
 def test_wait_until_and_on(proj, run, new_ticket, validate):
     tid = new_ticket()
-    assert run("wait", tid, "--until", "2026-11-05T08:00:00+01:00")[0] == 0
+    assert run("wait", tid, "--until", "2030-11-05T08:00:00+01:00")[0] == 0
     t = read(proj, tid)
     validate(t)
     assert t["status"] == "waiting"
-    assert t["waiting_on"] == {"kind": "time", "until": "2026-11-05T07:00:00Z"}
+    assert t["waiting_on"] == {"kind": "time", "until": "2030-11-05T07:00:00Z"}
     assert "wake_at" not in t and "type" not in t
     for on, want in (
         ("ticket:t_other1", {"kind": "ticket", "ref": "t_other1"}),

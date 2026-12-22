@@ -85,10 +85,18 @@ def test_open_question_row_and_answered_one_gone(proj, run):
     assert _rows(run) == []
 
 
+def _overdue(proj, tid):
+    """A time wait whose time has passed (`orch wait` takes only a coming one)."""
+    p = proj / ".orch" / "tickets" / f"{tid}.json"
+    t = json.loads(p.read_text(encoding="utf-8"))
+    t["status"], t["waiting_on"] = "waiting", {"kind": "time", "until": "2020-01-01T00:00:00Z"}
+    p.write_text(json.dumps(t), encoding="utf-8")
+
+
 def test_overdue_time_wait_and_future_wait(proj, run):
     run("init")
     late, later = _ticket(run, "Late"), _ticket(run, "Later")
-    assert run("wait", late, "--until", "2020-01-01T00:00:00Z")[0] == 0
+    _overdue(proj, late)
     assert run("wait", later, "--until", "2999-01-01T00:00:00Z")[0] == 0
     (row,) = _rows(run)
     assert row["id"] == f"core:wait:{late}" and row["kind"] == "overdue-wait" and row["tone"] == "warn"
@@ -112,7 +120,7 @@ def test_overdue_wait_of_other_kind(proj, run):
 def test_order_needs_you_then_bad_then_warn_and_no_silent_row(proj, run):
     run("init")
     a, b = _ticket(run, "A"), _ticket(run, "B")
-    run("wait", a, "--until", "2020-01-01T00:00:00Z")
+    _overdue(proj, a)
     run("ask", b, "Which?")
     assert [r["tone"] for r in _rows(run)] == ["needs-you", "warn"]
     assert all(r["kind"] != "silent" for r in _rows(run))
