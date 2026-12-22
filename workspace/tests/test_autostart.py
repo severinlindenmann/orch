@@ -7,6 +7,7 @@ import os
 import sys
 
 import pytest
+
 from orch import adapters, addons, autostart, cli_status, launchenv
 
 posix = pytest.mark.skipif(os.name == "nt", reason="shell script stand-ins; systemd is Linux only")

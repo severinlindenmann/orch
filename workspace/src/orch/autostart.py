@@ -1,9 +1,9 @@
 """`orch start --install-service` (Linux): this workspace's background add-ons come back after a restart.
 
-One systemd user unit per workspace in ~/.config/systemd/user, under the person's own account (no admin rights).
-It runs the same `orch start --no-open` a person types, with the PATH of the terminal that installed it plus the
-folders the agent tools were found in: the service manager's own PATH has no ~/.local/bin and no npm folder
-(ORCH-4460). `orch stop --remove-service` and `orch uninstall` take it out again."""
+One systemd user unit per workspace in ~/.config/systemd/user, under the person's own account (no admin
+rights). It runs the same `orch start --no-open` a person types, with the PATH of the terminal that installed
+it plus the folders the agent tools were found in: the service manager's own PATH has no ~/.local/bin and no
+npm folder (ORCH-4460). `orch stop --remove-service` and `orch uninstall` take it out again."""
 
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ LINUX_ONLY = (
 )
 NO_MANAGER = (
     "The service manager of your account (systemd) does not answer here, so orch cannot install a service. "
-    "Sign in to this computer directly as this user (not through su or sudo) and try again. Nothing was changed."
+    "Sign in to this computer directly as this user (not through su or sudo) and try again. "
+    "Nothing was changed."
 )
 HOME_ELSEWHERE = (
     "This terminal uses another home folder than your account's service manager, so a service installed here "
