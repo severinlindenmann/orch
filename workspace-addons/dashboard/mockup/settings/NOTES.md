@@ -370,9 +370,9 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 
 ## A check file that waits for the person (#1549)
 
-- `settings-helper.html` › What helpers need: "Databricks dev" says `Not approved yet` (warning tone) with one
-  `Approve` button; the window (`dialog-approve`) shows what the check runs with Copy, one line on what happens next,
-  `[Cancel] [Approve]`. Same window from the Home banner (`home.html?login=approve`).
+- `settings-helper.html` › What helpers need: "Databricks dev" says `Not allowed yet` (warning tone) with one
+  `Allow` button; the window (`dialog-approve`) shows what the check runs with Copy, one line on what happens next,
+  `[Cancel] [Allow]`. Same window from the Home banner (`home.html?login=approve`).
 
 ## Plain terminal switch in People, description once (ORCH-1684, 25 Nov)
 

@@ -95,6 +95,10 @@ def test_login_words_follow_home():
         "The Wiki connection stopped working."
     )
     assert counts.stopped_logins({"items": [{"state": "works"}, {"state": "soon"}]}) == []
+    # ORCH-4858: the word for a login check that waits for the person's click is Allow
+    assert counts._login_words({"label": "Team wiki", "state": "unreachable", "approve": "new"}) == (
+        "The Team wiki login waits for you to allow it."
+    )
 
 
 def test_a_never_signed_in_login_is_not_signed_in_yet():

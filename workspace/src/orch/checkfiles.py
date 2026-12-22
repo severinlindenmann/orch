@@ -288,7 +288,7 @@ def _how_to_approve(e: dict) -> str:
 def waiting_rows(root: Path) -> list[dict]:
     """A row for every check file that waits for the person (new, changed or broken). Nothing runs; the row
     says how to approve it (the command shown with Copy, never run by orch), what it runs and the short hash
-    of the content (the dashboard's Approve button shows both and sends that hash back)."""
+    of the content (the dashboard's Allow button shows both and sends that hash back)."""
     rows = []
     for e in entries(root):
         if e["status"] == "approved" and e["recipe"]:
@@ -320,7 +320,7 @@ def waiting_rows(root: Path) -> list[dict]:
                 "how": how,
                 "sign_in": sign_in,
                 "approve": e["status"] if r else "broken",
-                # what the dashboard's Approve shows before the click, and the content it approves (#1549)
+                # what the dashboard's Allow shows before the click, and the content it approves (#1549)
                 **({"runs": runs(r), "hash": short(e["digest"])} if r else {}),
             }
         )
@@ -433,9 +433,7 @@ def approve(root: Path, name: str, by: str | None = None, seen: str | None = Non
     if not e:
         raise Refused(f"There is no check called {name}. See them with: orch checks list")
     if not e["recipe"]:
-        raise Refused(
-            f"The check {name} cannot be read, so it cannot be approved. Fix it with {TEMPLATE_FILE}."
-        )
+        raise Refused(f"The check {name} cannot be read, so it cannot run. Fix it with {TEMPLATE_FILE}.")
     seen = (seen or "").strip().lower()
     if len(seen) < SHORT or not e["digest"].startswith(seen):
         head = (

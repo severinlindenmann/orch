@@ -220,7 +220,7 @@ Saved from the real ticket page (draft ORCH-730 section 6, draft folder draft-74
 
 ## Role page (ORCH-827)
 `ticket-role.html`: a ticket that runs by itself, as the owner picked draft A2 on ORCH-812. Header chip "Runs by
-itself", Run now and Pause (Turn on while paused); tabs Overview · Runs · Schedule · Chat · Files. States by the
+itself", Run now and Pause (Turn on while paused); tabs Overview · Runs · Repeats · Chat · Files. States by the
 preview controls (`?state=running|question|paused`), tabs by `?tab=role-runs|role-schedule|role-chat|role-files`.
 About this role shows the same totals as the Automation page block "What the roles found": runs, findings, their
 tickets fixed / open / dropped, files nobody opened (unknown where nothing was measured). The look is in the master

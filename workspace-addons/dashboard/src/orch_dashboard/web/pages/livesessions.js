@@ -38,7 +38,7 @@ function liveNow(s) {
   // ORCH-1663: never the status word again ("Working / Working", "Open / Open"): one plain sentence of what is true
   if (s.kind === 'terminal') return 'A shell in the workspace folder.';  // never "this computer" (R4.1a, ORCH-2503)
   if (s.status === 'idle') return 'Waits for your next message.';
-  // a word of its own ("On hold", "Blocked") is on the status already: no second line for it
+  // a word of its own ("Waiting", "Blocked") is on the status already: no second line for it
   return s.status === 'working' && ['', 'Working'].includes(String(s.word || '')) ? 'No step started yet.' : '';
 }
 // How long it stays, in plain words (ORCH-1684: no "stays warm", no "the conversation is kept")

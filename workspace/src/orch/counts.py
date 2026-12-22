@@ -279,7 +279,7 @@ def _login_words(item: dict) -> str:
     """The Blocked now row of a stopped login: "The Team portal login stopped working."
     (DashHelpers.needStoppedWord)."""
     if item.get("approve") in ("new", "changed"):
-        tail = " waits for you to approve it"
+        tail = " waits for you to allow it"
     elif item.get("approve") == "broken":
         tail = " cannot be read"
     elif item.get("state") == "unreachable":
