@@ -113,7 +113,8 @@ def test_a_programs_key_goes_over_as_its_variable(proj, person):
     got = mcpimport.move(proj, ["weather"])
     assert got[0]["key"] == "moved" and got[0]["dropped"] == ["startup_timeout_sec"]
     assert _listed(proj) == {"weather": {"command": ["uvx", "weather-mcp"]}}
-    assert mcpsignin.helper_env(proj) == {"WEATHER_API_KEY": KEY}
+    rec = mcpsignin.read(proj, "weather")
+    assert (rec["env"], rec["access_token"]) == ("WEATHER_API_KEY", KEY)
     assert KEY not in json.dumps(got)
 
 

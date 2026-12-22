@@ -378,3 +378,5 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-22 (ORCH-4618, owner pick C on ORCH-4617): **a helper never gets an MCP server or its sign-in, only orch's own
   door.** One local address per server for each run; orch starts programs, signs in, renews, blocks tools and logs calls
   in one place, so a new helper tool needs only "point at an address" and no per-tool block or key options.
+  Known limit: a helper runs as the same user, so it could swap the files of a local server program and get that one
+  program's key.

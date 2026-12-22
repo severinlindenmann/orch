@@ -1244,13 +1244,9 @@
     "cmds": [
      [
       "orch mcp add <name> --url <address>",
-      "add a server once; a program goes after two dashes"
+      "add a server once (a program goes after two dashes); --block leaves out single tools"
      ],
      [
-      "orch mcp add <name> --url <address> --block <tool>",
-      "leave single tools out, for example to keep a drive read-only"
-      ],
-      [
       "orch mcp import <name>",
       "move a server set up inside a helper tool into this workspace"
      ],

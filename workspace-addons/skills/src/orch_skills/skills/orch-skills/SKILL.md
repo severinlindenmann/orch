@@ -44,7 +44,7 @@ refused.
     orch mcp list                              # what helpers get: source, state, one sign-in state per server
     orch mcp add <name> --url https://...      # a server for this workspace (or: orch mcp add <name> -- <program> [args])
     orch mcp add <name> --url https://... --block create_file,delete_file   # single tools helpers do not get
-    orch mcp import                            # the servers set up inside Claude, Codex or Copilot (names only, no keys)
+    orch mcp import                            # the servers set up inside a helper tool (names only, no keys)
     orch mcp import <name>                     # move one in: its key goes to orch's key store (a person only)
     orch mcp remove <name>
     orch mcp ok <name> --seen <version>        # a person's OK for a new or changed server (a person only)
