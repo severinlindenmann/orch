@@ -57,3 +57,6 @@
   (Sign in again when the last one ran out), and no command to type. It opens the dashboard's one Sign in window over
   the page (sign-in.html: waiting, wrong address, the account, account not shown, done). A signed-in row says "Signed in
   as <account>" when the service names it. Demo: Playwright browser (Sign in), CRM (Sign in again).
+  When a sign-in runs out while a helper uses it, its call waits 5 minutes: one Sign in again button on the ticket, in
+  Chat (above the message box), on Home (Blocked now) and as a phone message; after that the notice says the helper
+  went on without it.

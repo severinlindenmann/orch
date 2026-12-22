@@ -127,6 +127,10 @@ def forget(root: Path, name: str) -> bool:
     d = _dir(root, create=False)
     if d is None:
         return False
+    from orch import mcpwaits, mcpweb
+
+    mcpweb.forget(root, name)
+    mcpwaits.clear(root, name)
     gone = False
     with lock(root, name):  # never while a refresh writes: a signed-out server does not come back
         for suffix in (".json", ".pending.json"):
@@ -314,6 +318,9 @@ def save_oauth(root: Path, t: dict, tokens: dict, oauth: dict, account: str | No
     """Keep the outcome of orch's sign-in flow (mcpoauth.finish) for target t."""
     with lock(root, t["name"]):
         _save_oauth(root, t, tokens, oauth, account)
+    from orch import mcpwaits
+
+    mcpwaits.clear(root, t["name"])  # every helper that waits for it goes on, and the notices go
 
 
 def _lasts(expires_at) -> int | None:
@@ -389,7 +396,13 @@ def needles(root: Path) -> dict[str, str]:
     """Every sign-in value, for output hiding (keystore.all_needles)."""
     out: dict[str, str] = {}
     with contextlib.suppress(Refused, OSError):
-        for rec in _all(root):
+        from orch import mcpweb
+
+        waiting = [  # signed in on the page, not confirmed by the person yet
+            {"name": f"held-{i}", "oauth": h.get("oauth"), **(h.get("tokens") or {})}
+            for i, h in enumerate(mcpweb.held(root))
+        ]
+        for rec in [*_all(root), *waiting]:
             for k in ("access_token", "refresh_token"):
                 if isinstance(rec.get(k), str) and len(rec[k]) >= 8:
                     out[f"mcp-{rec['name']}-{k}"] = rec[k]
@@ -432,7 +445,7 @@ def _good(rec: dict, name: str, refused: str | None) -> tuple[dict | None, str |
     if rec.get("state") == AGAIN or not rec.get("access_token"):
         return None, f"{name} needs a new sign-in: orch mcp signin {name}"
     if refused is not None and rec["access_token"] == refused:
-        if rec.get("kind") != "oauth" or not rec.get("refresh_token"):
+        if rec.get("kind") != "oauth":
             return None, f"{name} refused its sign-in: orch mcp signin {name}"
         return None, None
     exp = rec.get("expires_at")

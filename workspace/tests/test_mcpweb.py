@@ -187,3 +187,28 @@ def test_the_account_is_asked_for_only_where_it_is_offered(two, web):  # noqa: F
     mcpoauth.finish(two, "docs", _answer(got["url"]))
     assert mcpsignin.read(two, "docs")["account"] is None  # the token never goes to another host
     assert not any("elsewhere" in c[1] for c in f.calls)
+
+
+def test_a_held_sign_in_is_hidden_ends_by_itself_and_with_a_sign_out(page, web, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(mcpweb, "GUARD_LOOK", 0.02)
+    web({("POST", AS + "/token"): (200, {}, dict(TOKEN))})
+    held = mcpweb._dir(page, "docs") / "held.json"
+    st = _begin(page)
+    mcpweb.paste(page, "docs", st["id"], _answer(st["link"]))
+    assert {"at-22222222", "rt-22222222"} <= set(
+        mcpsignin.needles(page).values()
+    )  # never in a helper's output
+    mcpsignin.forget(page, "docs")
+    assert not held.exists() and mcpweb.status(page, "docs")["state"] == "none"
+    st = _begin(page)
+    mcpweb.paste(page, "docs", st["id"], _answer(st["link"]))
+    f = mcpweb._dir(page, "docs") / "state.json"
+    f.write_text(json.dumps({**json.loads(f.read_text()), "at": time.time() - 601}))
+    end = time.time() + 5
+    while held.exists() and time.time() < end:
+        time.sleep(0.02)
+    assert not held.exists()  # the worker dropped it, nobody asked
+    st = _begin(page)
+    mcpweb.paste(page, "docs", st["id"], _answer(st["link"]))
+    held.write_text(json.dumps({**json.loads(held.read_text()), "at": time.time() - 601}))
+    assert mcpweb.held(page) == [] and not held.exists()  # its worker was killed: the next look removes it

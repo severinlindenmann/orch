@@ -151,3 +151,44 @@ function serverSignin(item, {done} = {}) {
   begin(false);
   return d;
 }
+
+// Sign in again (ORCH-4619): a service's sign-in ran out while a helper used it (state.signins, the core's mcpwaits.rows:
+// [{name, label, waits:[{ticket, until, waiting}]}]). One button on Home, the ticket and in Chat; it opens the window above.
+function serverSignins() {
+  return typeof snapshot !== 'undefined' && snapshot ? [] : array(state?.signins).filter(r => r && r.name && array(r.waits).length);
+}
+const signinClock = iso => window.UI?.clock ? window.UI.clock(iso) : '';
+// the wait as it is now: a page that was not read again after the time says so by itself
+const signinWaits = w => !!w && w.waiting === true && Date.parse(w.until) > Date.now();
+function serverSigninAgain(row, ticket, key) {
+  const wait = array(row.waits).find(w => signinWaits(w) && (!ticket || w.ticket === ticket.id));
+  const t = wait && (ticket || tickets().find(x => x.id === wait.ticket));
+  const label = clean(row.label);
+  const b = button('Sign in again', 'outline sm', () => serverSignin({name:row.name, label, ticket:t ? (typeof t.key === 'string' && t.key !== t.id ? t.key : 'your ticket') : ''}));
+  b.dataset.key = key;
+  b.setAttribute('aria-label', 'Sign in again to ' + label);
+  return b;
+}
+// Home, Blocked now: one row per service, with the ticket whose helper waits first
+function serverSigninRow(row) {
+  const key = 'signin-again-' + row.name, wait = row.waits[0], t = tickets().find(x => x.id === wait.ticket), at = signinClock(wait.until);
+  const link = t ? h('a', {href:href(t.id), 'data-key':key + '-ticket'}, window.DashHelpers.keyTag(t, h), clean(t.title)) : 'in Chat';
+  const more = row.waits.length - 1;
+  const why = [...(signinWaits(wait) ? ['A helper waits until ' + at + ': ', link] : ['The helper went on without it at ' + at + ': ', link]),
+    more ? ' and ' + more + (more === 1 ? ' more ticket' : ' more tickets') : null];
+  return blockedRow(key, 'signin', h('strong', {}, clean(row.label) + ' needs you to sign in again.'), why, serverSigninAgain(row, null, key + '-go'));
+}
+// The ticket and its chat: this ticket's waits. chat: the words of a conversation.
+function serverSigninNotices(ticket, {chat = false} = {}) {
+  if (!ticket || ['done', 'dropped'].includes(ticket.status)) return [];
+  return serverSignins().flatMap(row => {
+    const wait = row.waits.find(w => w.ticket === ticket.id);
+    if (!wait) return [];
+    const at = signinClock(wait.until), label = clean(row.label), key = (chat ? 'chat' : 'ticket') + '-signin-' + row.name;
+    const words = !signinWaits(wait) ? `The helper went on without it at ${at}. Sign in, and it can use ${label} again.`
+      : chat ? `Your answer goes on as soon as you sign in. The helper waits until ${at}.`
+      : `The helper waits until ${at}. After that it goes on without ${label}.`;
+    return [h('div', {className:'banner attn', role:'status', 'data-key':key}, h('div', {className:'grow'}, h('strong', {}, label + ' needs you to sign in again.'), h('p', {}, words)),
+      serverSigninAgain(row, chat && !ticket.key ? null : ticket, key + '-go'))];
+  });
+}
