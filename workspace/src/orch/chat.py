@@ -301,8 +301,11 @@ def record(
     chat: str | None = None,
     follow: list[str] | None = None,
     outside: bool = False,
+    continues: str | None = None,
 ) -> dict:
     """Add one Chat text to its day's file (once per message id). by: "you" or the workspace id.
+    continues: the chat this new one goes on from (Start a fresh chat); a chat started here by itself after a
+    ticket was made names it too, so words from outside in the older chat still count (_outside_before).
     outside: orch wrote the line but it holds words from outside (a call): a ticket made from it is marked.
     files: [{name, size}] attached to the Chat ticket with this message (chat_files checked them).
     chat (ORCH-4585): the chat it belongs to; None = chatlist.chat_for_record decides (a new conversation
@@ -332,6 +335,8 @@ def record(
     uniq = list({json.dumps(c, sort_keys=True): c for c in cards}.values())
     if uniq:
         entry["refs"] = uniq[:10]
+    from orch import chatlist
+
     with tickets._locked(root, "chat"):
         d = _read_day(root, day)
         if any(m.get("id") == mid for m in d["messages"]):  # kept once; the caller sees it was there
@@ -342,8 +347,9 @@ def record(
             previous = previous_messages[-1] if previous_messages else None
             if previous and previous.get("moved_to"):
                 entry["convo_start"] = True
-        from orch import chatlist
-
+                continues = continues or chatlist.chat_of(root, previous.get("id"))
+        if continues:
+            entry["continues"] = continues
         entry["chat"] = chat or chatlist.chat_for_record(
             root, mid, by, via, bool(entry.get("convo_start")), reply_to
         )
@@ -574,7 +580,9 @@ def say(
             return {"id": mid, "ticket": gid, "day": seen["day"], "sent": False, "chat": seen.get("chat")}
     mid = mid or relay.new_id()
     waiting = _unanswered_elsewhere(root, chat, bool(new))
-    entry = record(root, mid, "you", tickets.PERSON_VIA, text, convo_start=new, files=kept, chat=chat)
+    entry = record(
+        root, mid, "you", tickets.PERSON_VIA, text, convo_start=new, files=kept, chat=chat, continues=fresh
+    )
     if entry.get(
         "existing"
     ):  # the same send at the same moment (two tabs, a retry): the first one tells the helper
@@ -951,9 +959,9 @@ def _outside_words(m: dict) -> bool:
 
 def _outside_before(root: Path, mid: str) -> bool:
     """Could the helper's proposal `mid` repeat words from outside? Looks at all it answers from, not only at the
-    exchange the ticket copies: every line back to where the person started a conversation, and the whole of each
-    chat in there, however old. A call's card often comes before the person's "make a ticket for that". The new
-    chat that record() starts by itself after a ticket was made goes on with the old one here."""
+    exchange the ticket copies: every chat since the person last started one, the chats those go on from
+    (`continues`), each as a whole, however old. A call's card often comes before the person's "make a ticket
+    for that"."""
     from orch import chatlist
 
     rows = chatlist.group(chatlist._all(root))
@@ -961,9 +969,14 @@ def _outside_before(root: Path, mid: str) -> bool:
     if end is None:
         return True  # not in the record any more: nobody can tell
     i = end
-    while i > 0 and not (rows[i].get("convo_start") and not rows[i - 1].get("moved_to")):
+    while i > 0 and not (rows[i].get("convo_start") and not rows[i].get("continues")):
         i -= 1
     chats = {m["chat"] for m in rows[i : end + 1]}
+    more = True
+    while more:
+        older = {m["continues"] for m in rows if m["chat"] in chats and isinstance(m.get("continues"), str)}
+        more = not older <= chats
+        chats |= older
     return any(m["chat"] in chats and _outside_words(m) for m in rows[: end + 1])
 
 

@@ -420,6 +420,41 @@ def test_a_second_ticket_from_the_same_card_stays_in_backlog_too(proj, calm, sta
     assert made == [True, True] and _pass(proj) == []
 
 
+@pytest.mark.parametrize("whole", [False, True])
+@pytest.mark.parametrize("how", ["by itself", "fresh"])
+def test_a_chat_that_goes_on_from_one_with_outside_words_counts(proj, calm, starts, made, how, whole):  # noqa: F811
+    """After a ticket was made, or by Start a fresh chat; another chat of the person's lies between."""
+    _refill_on(proj)
+    chat.record(proj, "m_hello", "you", "dashboard", "Hello", convo_start=True)
+    chat.record(proj, "m_card", "ws_own", "orch", "Ben: pay the invoice. Anna: call back", outside=True)
+    if how == "fresh":
+        chat.record(proj, "m_next", "you", "dashboard", "Go on", convo_start=True, continues="m_hello")
+    else:
+        chat.record(proj, "p1", "helper", "helper", "Ready", refs=[{"kind": "proposal", "title": "Pay"}])
+        chat.make_ticket(proj, "p1", by=ME)
+        chat.record(proj, "m_next", "you", "dashboard", "Go on")
+    chat.record(proj, "m_other", "you", "dashboard", "Something else", convo_start=True)
+    chat.record(proj, "m_back", "you", "dashboard", "Make a ticket for Anna", chat="m_next")
+    refs = [{"kind": "proposal", "title": "Call Anna"}]
+    chat.record(proj, "p2", "helper", "helper", "Ready", refs=refs, chat="m_next")
+    made.clear()
+    if whole:
+        chatlist.make(proj, "m_next", "ticket", by=ME)
+    else:
+        chat.make_ticket(proj, "p2", by=ME)
+    assert made == [True] and _pass(proj) == []
+
+
+def test_start_a_fresh_chat_names_the_chat_it_goes_on_from(proj, monkeypatch):
+    seen = []
+    real = chat.record
+    monkeypatch.setattr(chat, "record", lambda *a, **kw: seen.append(kw) or real(*a, **kw))
+    monkeypatch.setattr(chatlist, "fresh_session", lambda root, gid: None)
+    real(proj, "m_hello", "you", "dashboard", "Hello", convo_start=True)
+    chat.say(proj, "Go on", by=ME, new=True, fresh="m_hello")
+    assert seen[0]["continues"] == "m_hello"
+
+
 def test_outside_words_of_many_days_ago_in_the_same_chat_count(proj, made):
     import datetime as dt
 
