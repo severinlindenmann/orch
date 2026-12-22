@@ -1573,8 +1573,9 @@ const TRIAGE_ROWS = [['merge_left', 'built, only the merge is left', 'wait for t
   ['wait_passed', 'waited for a day that has passed', 'go back to To do'], ['waits_backlog', 'wait for a ticket in Backlog'], ['parent_closed', 'belong to a ticket that is closed'],
   ['look_alike', 'have titles that look alike'], ['stale', 'had no change for two weeks']];
 let triageLook = null, triageState = '', triageBusyRule = '';  // the last answer · '' | loading | error · the click under way: run | undo
-const triageBody = h('div', {className:'stack', 'data-key':'triage-rules'});
+let triageBody = null;  // one element for every redraw of the page, made with the first menu
 function drawTriage() {
+  triageBody ||= h('div', {className:'stack', 'data-key':'triage-rules'});
   const look = triageLook, off = !!triageBusyRule;
   const btn = (label, key, op, cls) => {
     const b = button(triageBusyRule === op ? 'Working…' : label, cls, () => triageDo(op));
@@ -1583,13 +1584,13 @@ function drawTriage() {
     return b;
   };
   if (!look) {
-    if (triageState !== 'error') return triageBody.replaceChildren(h('p', {className:'meta', role:'status'}, 'Looking at the tickets…'));
+    if (triageState !== 'error') return triageBody.replaceChildren?.(h('p', {className:'meta', role:'status'}, 'Looking at the tickets…'));
     const again = button('Try again', 'outline sm', loadTriage); again.setAttribute('data-keep-open', '');
-    return triageBody.replaceChildren(h('p', {role:'alert'}, 'orch could not look at the tickets.'), again);
+    return triageBody.replaceChildren?.(h('p', {role:'alert'}, 'orch could not look at the tickets.'), again);
   }
   const rows = TRIAGE_ROWS.filter(([id]) => look.counts[id]), acts = TRIAGE_ROWS.slice(0, 3).some(([id]) => look.counts[id]);
   const asks = !look.card && TRIAGE_ROWS.slice(3).some(([id]) => look.counts[id]);
-  triageBody.replaceChildren(...[
+  triageBody.replaceChildren?.(...[
     h('div', {className:'row between'}, h('strong', {'data-key':'triage-count'}, rows.length ? 'Triage · ' + look.tickets + ' of ' + look.open + ' tickets' : 'Nothing to triage'),
       acts || asks ? btn('Triage now', 'triage-run', 'run', 'outline sm') : null),
     rows.length ? h('p', {className:'meta'}, 'orch does this by rule, with a line on each ticket and Undo. No helper, no cost.')
