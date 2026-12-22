@@ -2,7 +2,8 @@
 //! every workspace the person has a right on, with its name, icon, colour, dashboard address and whether it was
 //! heard from lately. Used by
 //! - the web app's home "Your workspaces" (`GET /app/places`, the person's own browser: also pins and the local
-//!   dashboard port, `local_port`, which a workspace sends in `X-Orch-Local-Port`),
+//!   dashboard port, `local_port`, which a workspace sends in `X-Orch-Local-Port`; both only for a workspace the
+//!   web app may open for this person, ORCH-4842),
 //! - the dashboards' switcher (`POST /v1/signin/places`, workspace auth): only for a live sign-in of that person
 //!   on the asking workspace, named by the hand-over id the exchange gave (`handover`). Never pins, ports or the
 //!   rights of others: a workspace learns names and dashboard addresses of the other workspaces of a person who is
@@ -92,6 +93,9 @@ pub fn places_of(
     person: &str,
     own: bool,
 ) -> rusqlite::Result<Vec<Value>> {
+    // pins and the port follow the web app's switches (ORCH-4842): `[]` and `null` where the web app is off or
+    // vetoed, or while the person's "Phones and browsers" is off
+    let web_on = own && crate::webapp::devices_on(c, person)?;
     let mut st = c.prepare(
         "SELECT w.id, w.name, w.last_seen, w.dashboard_url, w.local_port,
                 COALESCE(w.web_app=1 AND w.web_app_veto=0, 0)
@@ -125,9 +129,15 @@ pub fn places_of(
             "last_seen": last.map(fmt_time), "web_app": web_app});
         crate::look::add_to(c, &mut item, false);
         if own {
-            item["local_port"] = if online { port.into() } else { Value::Null };
-            crate::pins::add_to_phone_card(c, key, &mut item);
-            // add_to_phone_card wrote dashboard_url again from the same column: same value
+            item["local_port"] = Value::Null;
+            item["pins"] = json!([]);
+            if web_on && web_app {
+                if online {
+                    item["local_port"] = port.into();
+                }
+                crate::pins::add_to_phone_card(c, key, &mut item);
+                // add_to_phone_card wrote dashboard_url again from the same column: same value
+            }
         }
         out.push(item);
     }
