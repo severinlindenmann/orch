@@ -19,7 +19,6 @@ NOT_CONNECTED_EMPTY = (
 # ORCH-3736 (B2): the not-connected page's one filled button starts the connection: Chat, where a helper connects it
 ASK_HELPER = {"label": "Ask in Chat", "to": "app:chat"}
 
-REPOS_SHOWN = 8  # kept for older callers; the page shows one table of every open pull request
 MOST_ROWS = 100
 CHECKS_TEXT = {"passed": "Passed", "running": "Running", "failed": "Failed", "none": "No checks"}
 MERGE_TEXT = {
@@ -51,17 +50,6 @@ CHIPS = 30  # pull requests shown in one stage of a merge queue
 RECENT_GROUPS = 12  # the bars under "Merged lately"
 # the State column is the tab: one word per kind, its colour; the detail sits in "What is going on"
 TONE = {"Checks failed": "bad", "Has a conflict": "warn", "Ready to merge": "good"}
-
-
-def checks_text(c: dict) -> str:
-    word = c.get("word") or "none"
-    if word == "failed" and c.get("failed_names"):
-        return ("Failed: " + ", ".join(c["failed_names"][:2]))[:200]
-    if word == "running" and c.get("running"):
-        return f"Running ({c['running']} left)"
-    if word == "passed" and c.get("passed"):
-        return f"Passed ({c['passed']})"
-    return CHECKS_TEXT.get(word, "No checks")
 
 
 def _clean(text: str) -> str:

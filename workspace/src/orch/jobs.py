@@ -19,7 +19,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import math
 import os
 import re
 import secrets
@@ -161,12 +160,6 @@ def _rule(events: list[dict], ev: dict, cap: int) -> str | None:
 
 
 # --- building an event ---
-def _plain_number(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise JobError("invalid")
-    return value
-
-
 def _ids(environ) -> tuple[str, str]:
     run, ticket = environ.get("ORCH_RUN"), environ.get("ORCH_TICKET")
     if not run or not ticket:

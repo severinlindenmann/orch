@@ -75,17 +75,6 @@ POLL_SECONDS = 1.0
 PING_SECONDS = 15.0
 
 
-def _ticket_title(root, tid: str) -> str:
-    """The ticket's title for the proof card (plain text, capped; the card shows it as text only)."""
-    from orch import tickets
-
-    try:
-        t = tickets.load(root, tid).get("title")
-    except Refused:
-        return tid
-    return t[:200] if isinstance(t, str) and t.strip() else tid
-
-
 class RecordError(Refused):
     """A refusal with a contract error code (`{"error", "code"}`, exit 2)."""
 

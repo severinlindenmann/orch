@@ -543,11 +543,6 @@ def _instead(w: str) -> str:
     return w.removeprefix("lasts until ")
 
 
-def summary_line(fc: dict) -> str:
-    """One line for `orch usage list`: 'Lead lasts until Tue 21:00; Code not used today; ...'."""
-    return "; ".join(f"{r['word']} {r['words']}" for r in fc["kinds"])
-
-
 # ---------------------------------------------------------------- the warning (Home and phone)
 
 

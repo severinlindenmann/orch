@@ -56,13 +56,6 @@ FILE_CSP = (
 )
 ACTIVE_FOR = 90  # seconds after the last page request the background check keeps running
 CHECK_EVERY = 30
-SAFE_TYPES = {
-    "picture": None,
-    "video": None,
-    "audio": None,
-    "pdf": "application/pdf",
-    "page": "text/html; charset=utf-8",
-}
 
 
 def _web(name: str) -> bytes:

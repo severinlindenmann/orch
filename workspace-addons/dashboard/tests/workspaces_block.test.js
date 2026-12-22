@@ -100,3 +100,9 @@ test('no workspace yet: this workspace and the empty state, no filter', () => {
   assert.match(words(root), /No other workspaces yet/);
   assert.equal(root.cls('wsc-me').length, 1);
 });
+
+// ORCH-4703: the add-on page puts a card around every block; this one brings its own cards, so its heading sat on the border.
+test('the add-on page puts no second card around the workspaces block', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
+  assert.match(src, /querySelectorAll\('\.blk:not\(\.blk-above, \.blk-wsc\)'\)\.forEach\(n => n\.classList\.add\('card'\)\)/);
+});
